@@ -410,7 +410,11 @@ impl Vulkan {
                         )
                     } {
                         display.output = Some(output);
-                        return Err(Box::new(error));
+                        return Err(format!(
+                            "output {} present wait during pause failed: {error}",
+                            display.info.name
+                        )
+                        .into());
                     };
                 }
                 if let Err(error) = unsafe {
@@ -419,7 +423,11 @@ impl Vulkan {
                         .wait_for_fences(&[output.frame.fence], true, wait_timeout)
                 } {
                     display.output = Some(output);
-                    return Err(Box::new(error));
+                    return Err(format!(
+                        "output {} render fence wait during pause failed: {error}",
+                        display.info.name
+                    )
+                    .into());
                 }
                 unsafe {
                     destroy_output(output);
@@ -458,7 +466,7 @@ impl Vulkan {
             .iter()
             .map(|display| display.info.clone())
             .collect::<Vec<_>>();
-        let mut failure = None;
+        let mut failure: Option<Box<dyn Error>> = None;
         let wait_timeout = self.wait_timeout();
         for display in &mut self.outputs {
             let output = display.output.as_mut().ok_or("DRM output is inactive")?;
@@ -471,7 +479,13 @@ impl Vulkan {
                 &infos,
                 wait_timeout,
             ) {
-                failure.get_or_insert(error);
+                failure.get_or_insert_with(|| {
+                    format!(
+                        "output {} frame submission failed: {error}",
+                        display.info.name
+                    )
+                    .into()
+                });
                 break;
             }
         }
@@ -494,7 +508,13 @@ impl Vulkan {
                     output.frame.present_id += 1;
                 }
                 Err(error) => {
-                    failure.get_or_insert(error.into());
+                    failure.get_or_insert_with(|| {
+                        format!(
+                            "output {} present wait for ID {} failed: {error}",
+                            display.info.name, output.frame.present_id
+                        )
+                        .into()
+                    });
                 }
             }
         }
@@ -552,7 +572,13 @@ impl Vulkan {
             unsafe {
                 output
                     .device
-                    .wait_for_fences(&[output.frame.fence], true, wait_timeout)?;
+                    .wait_for_fences(&[output.frame.fence], true, wait_timeout)
+                    .map_err(|error| {
+                        format!(
+                            "output {} self-test render fence wait failed: {error}",
+                            display.info.name
+                        )
+                    })?;
             }
         }
 

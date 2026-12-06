@@ -770,9 +770,18 @@ fn compare(reference: &[u8], readback: &[u8], extent: [u32; 2]) -> Comparison {
     }
     result.mismatch_count = count_mismatched_pixels(reference, readback);
     if reference.len() != readback.len() {
-        let pixel = (reference.len().min(readback.len()) / 4) as u32;
-        let x = pixel % extent[0].max(1);
-        let y = pixel / extent[0].max(1);
+        let width = extent[0].max(1);
+        let height = extent[1].max(1);
+        let pixel = (reference.len().min(readback.len()) / 4) as u64;
+        let pixel_count = u64::from(width) * u64::from(height);
+        let (x, y) = if pixel >= pixel_count {
+            (width - 1, height - 1)
+        } else {
+            (
+                (pixel % u64::from(width)) as u32,
+                (pixel / u64::from(width)) as u32,
+            )
+        };
         if result.first_mismatch.is_none() {
             result.first_mismatch = Some([x, y]);
         }

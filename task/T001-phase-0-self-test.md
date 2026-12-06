@@ -80,3 +80,4 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: Static ReviewでF12 / CLI診断がOutput Transformを無視していたため修正。Shaderは通常描画と同じ論理pixel mappingを整数座標で利用し、CPU Referenceは独立した逆変換で論理Patternを物理Readbackへ配置する。Feature有効BuildでSlang Shaderを含むコンパイルが成功。全8 Transformの実機Readbackは未確認。
 - 2026-12-07: Host Readback前にPresent WaitだけではRender Fenceの代わりにならないため、Self-Test内で各OutputのSubmission Fenceを500ms以内で明示待機するよう修正。runtime errorのexit code分類も、Frame未取得だけで`unsupported`に覆われないよう調整。Feature有効/無効のBuild、format、shell構文、差分検査が成功。実機検証は未実施。
 - 2026-12-07: Readback長がReferenceと異なる場合に一致扱いになり得たCPU比較を修正し、末尾の欠落・余剰バイトもPixel不一致として記録、Difference画像へ反映するようにした。Feature有効/無効Build、format、shell構文、差分検査が成功。実機検証は未実施。
+- 2026-12-07: Readback長異常のMismatch座標がReference画像の外へ出ないよう補正。画像外の余剰データは末尾Pixelに紐づけ、既存の不一致数とLength差で異常を判定する。実機検証は未実施。
