@@ -1,0 +1,35 @@
+# Known issues and workarounds
+
+This document records hardware/driver problems that require an operational workaround, including the evidence and limits of each workaround. A workaround can reduce the symptom without fixing its underlying cause.
+
+## NVIDIA DisplayPort scanout corruption with DSC
+
+**Status:** DSC was confirmed active on the affected display configuration. The reported symptom is a split/duplicated scanout, where the left portion of the image is repeated on the right. This matches a report for NVIDIA driver `620.73.04` at 5K above 60 Hz over DisplayPort with DSC enabled. That report says reducing the mode to 5K at 60 Hz or using driver `620.70.06` avoided the split; the report also reproduces on Mutter and COSMIC, outside Axial.
+
+References: [NVIDIA Developer Forum report](https://forums.developer.nvidia.com/t/regression-620-73-04-5k-5120x2880-60hz-dsc-splits-display-vertically-into-left-right-halves-on-wayland/390444), [NVIDIA open kernel modules issue #1610](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1610).
+
+### Temporary mitigation
+
+Reduce the display link bandwidth by lowering the refresh rate. Axial's diagnostic launcher forces a maximum of 30 Hz for every selected Vulkan display mode:
+
+```sh
+./test.sh
+```
+
+Run it from TTY3. It records the selected modes, NVIDIA userspace/kernel driver versions, Axial output, and kernel log in a timestamped file under `test-logs/`. Axial picks the highest-resolution mode at or below the cap, then the highest refresh rate available at that resolution. If no mode is available at or below 30 Hz, startup fails. Stop with Ctrl+Alt+Esc; if needed, send `SIGTERM` from another TTY with `pkill -TERM -x axial`.
+
+For a direct run outside the diagnostic script, set `AXIAL_MAX_REFRESH_HZ=30` for the Axial process. Removing that variable restores uncapped mode selection.
+
+**Limit:** 30 Hz is a bandwidth-reduction workaround and a diagnostic, not a driver fix. In the 2026-12-07 run, the RTX 4070 SUPER selected `3840x2160@29970mHz` on DP-5 and `3840x2160@30000mHz` on DP-6, but the F12 pattern still showed horizontal noise in the lower part of the image. Therefore, 30 Hz did not remove every observed artifact. The capture also recorded `nv_flip == NULL` in NVIDIA's `__nv_drm_handle_flip_event` handler and flip event timeouts on heads 0 and 1. See [the captured run](../test-logs/dsc-check-20261207-032350-39455-max-30hz.log).
+
+The captured run used NVIDIA `620.85.02`, not the initially reported `620.73.04`; do not treat it as a direct reproduction on `620.73.04`. For a stable setup, keep affected outputs at a lower-bandwidth mode until the driver/display path is verified on the target configuration. Record the driver version, kernel, connector, mode, DSC state, and whether the left/right split and lower-screen noise are present.
+
+## Lower-screen horizontal noise at 30 Hz
+
+**Status:** Observed on the F12 diagnostic image in the 2026-12-07 30 Hz run, after the refresh cap was applied. The kernel log in that run also contains NVIDIA flip-event warnings and timeouts. The evidence does not establish whether this residual noise is caused by Vulkan synchronization, the NVIDIA driver, the display link, or another part of the scanout path.
+
+**Workaround:** No verified workaround is known yet. The 30 Hz cap alone is insufficient for this symptom. Keep this separate from the DSC-related left/right duplication when comparing runs, and record each symptom independently.
+
+## Updating this file
+
+Add an entry when an issue is confirmed in the target setup and requires a temporary operating change. Include the symptom, affected hardware/software configuration, steps that mitigate it, how to undo the mitigation, evidence, and any remaining symptoms. Keep suspected causes labeled as suspected until a controlled run confirms them.

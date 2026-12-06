@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+log_dir="${AXIAL_TEST_LOG_DIR:-$script_dir/test-logs}"
+max_refresh_hz=30
+timestamp="$(date '+%Y%m%d-%H%M%S')-$$"
+log_file="$log_dir/dsc-check-${timestamp}-max-${max_refresh_hz}hz.log"
+started_at="$(date --iso-8601=seconds)"
+
+cd -- "$script_dir"
+mkdir -p -- "$log_dir"
+
+{
+    printf 'Axial display diagnostic\n'
+    printf 'Started: %s\n' "$started_at"
+    printf 'Kernel: %s\n' "$(uname -srmo)"
+    printf 'VT: %s\n' "${XDG_VTNR:-unknown}"
+    printf 'Refresh cap: %s Hz\n' "$max_refresh_hz"
+    printf 'Output layout: %s\n' "${AXIAL_OUTPUT_LAYOUT:-default}"
+    printf 'Exit: Ctrl+Alt+Esc, or from another TTY run: pkill -TERM -x axial\n'
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        printf 'NVIDIA GPU / driver:\n'
+        nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>&1 || true
+    else
+        printf 'nvidia-smi: unavailable\n'
+    fi
+    if command -v modinfo >/dev/null 2>&1; then
+        printf 'NVIDIA kernel module: %s\n' "$(modinfo -F version nvidia 2>/dev/null || printf 'unavailable')"
+    else
+        printf 'modinfo: unavailable\n'
+    fi
+    printf 'Log file: %s\n' "$log_file"
+    printf '\n--- cargo run (RUST_LOG=info) ---\n'
+} | tee "$log_file"
+
+RUST_LOG=info AXIAL_MAX_REFRESH_HZ="$max_refresh_hz" cargo run 2>&1 | tee -a "$log_file"
+pipeline_status=("${PIPESTATUS[@]}")
+run_status="${pipeline_status[0]}"
+tee_status="${pipeline_status[1]}"
+
+if command -v journalctl >/dev/null 2>&1; then
+    {
+        printf '\n--- kernel log since %s ---\n' "$started_at"
+    } | tee -a "$log_file"
+    journalctl -k -b --since "$started_at" --no-pager 2>&1 | tee -a "$log_file" || true
+else
+    printf '\njournalctl: unavailable; kernel log not captured\n' | tee -a "$log_file"
+fi
+
+{
+    printf '\n--- process exit ---\n'
+    printf 'cargo run exit status: %s\n' "$run_status"
+    printf 'Finished: %s\n' "$(date --iso-8601=seconds)"
+} | tee -a "$log_file"
+
+if (( run_status != 0 )); then
+    exit "$run_status"
+fi
+exit "$tee_status"
