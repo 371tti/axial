@@ -18,6 +18,7 @@ pub type ValidationMessages = Arc<Mutex<Vec<(&'static str, String)>>>;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub duration: Duration,
+    pub continuous: bool,
     pub report_path: PathBuf,
 }
 
@@ -119,6 +120,7 @@ impl Config {
         let mut duration = None;
         let mut pattern = None;
         let mut readback = false;
+        let mut continuous = true;
         let mut report_path = None;
         let mut index = 1;
         while index < args.len() {
@@ -143,6 +145,7 @@ impl Config {
                     pattern = Some(value.clone());
                 }
                 "--readback" => readback = true,
+                "--static" => continuous = false,
                 "--report" => {
                     index += 1;
                     let value = args.get(index).ok_or("--report requires a path")?;
@@ -162,6 +165,7 @@ impl Config {
         let _pattern = pattern.ok_or("--pattern diagnostic is required")?;
         Ok(Some(Self {
             duration: duration.ok_or("--duration is required")?,
+            continuous,
             report_path: report_path.ok_or("--report is required")?,
         }))
     }
@@ -186,6 +190,10 @@ impl Session {
 
     pub fn duration(&self) -> Duration {
         self.config.duration
+    }
+
+    pub fn continuous(&self) -> bool {
+        self.config.continuous
     }
 
     pub fn validation_messages(&self) -> ValidationMessages {
@@ -477,6 +485,7 @@ impl Session {
                     .ok().map(|value| value.trim().to_owned()),
             },
             "pattern": { "name": "diagnostic", "version": 1 },
+            "render_mode": if self.config.continuous { "continuous" } else { "static" },
             "reference": {
                 "implementation": "independent_cpu_integer",
                 "coordinate_mapping": "logical_output_pixels_to_physical_image",

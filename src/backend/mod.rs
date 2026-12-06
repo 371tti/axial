@@ -255,7 +255,13 @@ fn run_inner(mut mode: RunMode<'_>) -> Result<(), Box<dyn Error>> {
             if Instant::now() >= deadline {
                 break;
             }
-            compositor.app.dirty = true;
+            if mode
+                .self_test
+                .as_deref()
+                .is_some_and(crate::self_test::Session::continuous)
+            {
+                compositor.app.dirty = true;
+            }
         }
         let timeout = if compositor.output.is_active() && compositor.app.dirty {
             Duration::ZERO

@@ -38,6 +38,7 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - 起動後の同期・Presentation・描画エラーは、最初のReadback前に発生しても`failed` / exit code `1`とする。Output初期化失敗や検証機能・必須Readbackの実行不能は`unsupported` / exit code `2`とする。
 - `cargo fmt --all -- --check`、`cargo build --features debug-test`、`cargo build`、`bash -n test.sh`、`git diff --check`が成功。警告なし。
 - Feature有効時にVT1から起動を試す安全なCLI smokeで、TTY制限により終了コード2と`unsupported` JSON Reportが生成された。これは引数・初期化失敗Report経路の確認であり、GPUや描画経路の検証ではない。
+- `--static`を指定した場合は最初の診断FrameをReadbackした後に再描画を強制せず、指定Durationまで待機する。省略時はFrame IDを更新する連続描画となり、Reportに`render_mode`を記録する。
 - 実機起動は未実施。この作業環境はVT1かつTTYではなく、要求されたTTY3・RTX 4070 SUPERでの自己診断確認はできていない。
 
 ## Implementation notes
@@ -55,6 +56,8 @@ TTY3から次を実行する。30Hz上限はDSC切り分け用で、DSC無効化
 ```bash
 ./test.sh --self-test 10
 ```
+
+静止パターンは`./test.sh --self-test 10 --static`で実行する。直接起動ではCLIに`--static`を追加する。
 
 このスクリプトは通常の`test.sh`と同じ30Hz上限・Kernel Log収集を適用し、JSONを`test-logs/`に保存する。直接起動する場合:
 
