@@ -27,10 +27,13 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 
 ## Current evidence
 
-- `src/main.rs`にはCLI引数処理がなく、通常起動で`backend::run()`を呼ぶ。
-- `src/wm.rs`のF12は`debug_output`を切り替え、`shaders/composite.slang`が診断パターンを出す。
-- `src/vulkan.rs`のRender TargetはDevice Localで、GPU ReadbackとCPU Reference比較はない。
-- `src/vulkan.rs`はPresent完了を`wait_for_present(..., u64::MAX)`で待つ。完了通知の欠落時に終了しない懸念があり、診断で観測可能にする必要がある。
+- `src/main.rs`のCLIと`debug-test`専用モジュールを実装済み。Featureはデフォルト無効で、`serde_json`もFeature有効時だけ依存する。
+- 診断パターンにRGB Bars、Grayscale、Checkerboard、色分けした境界、四隅、上向き矢印、Frame ID表示を実装した。CPU Referenceは別のRust実装で生成する。
+- Compute Target Bufferを毎Frame ReadbackしてRGBA8に正規化し、完全一致で比較する。Surfaceが`TRANSFER_SRC`を許す場合はPresentation Imageも別StageとしてReadbackする。未対応ならそのStageを`unsupported`と記録する。
+- JSONに環境、物理/論理Extent、Transform、Refresh Rate、GPU/Driver/Vulkan情報、Format、Color Space、Readback Stage別のFrame数・Hash・比較結果・Validation Messageを記録する。不一致時はStageごとに最初のReference / Readback / Difference画像をRaw RGBAで保存する。
+- 自己診断時のGPU Fence / Present Waitは500ms Timeoutを使い、完了しない場合はPassにしない。通常起動の無期限Waitは未変更で、原因調査Task T003に残す。
+- `cargo check --features debug-test`と`cargo check`は両方成功。警告なし。
+- 実機起動は未実施。この作業環境はVT1かつTTYではなく、要求されたTTY3・RTX 4070 SUPERでの自己診断確認はできていない。
 
 ## Implementation notes
 
@@ -40,6 +43,25 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - GPU処理中のBufferをReadback目的で再利用しない。GPU完了とPresentation完了を混同しない。
 - 描画ShaderとCPU Referenceで座標変換実装を共有しない。
 
+## 実機での起動方法
+
+TTY3から次を実行する。30Hz上限はDSC切り分け用で、DSC無効化の証明ではない。
+
+```bash
+./test.sh --self-test 10
+```
+
+このスクリプトは通常の`test.sh`と同じ30Hz上限・Kernel Log収集を適用し、JSONを`test-logs/`に保存する。直接起動する場合:
+
+```bash
+AXIAL_MAX_REFRESH_HZ=30 cargo run --features debug-test -- \
+  --self-test --duration 10 --pattern diagnostic --readback \
+  --report test-logs/self-test.json
+```
+
+Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測されたValidation Errorなしを示す。Presentation Image ReadbackがDriver/Surfaceにより非対応でも、そのStageは`unsupported`として明示し、Compute出力の比較結果とは分けて読む。物理Displayの目視とTest Matrixは引き続き必要。
+
 ## Progress log
 
 - 2026-12-07: 現行コードを確認。CLI、Readback比較なし。Present完了は無期限wait。実装着手前。
+- 2026-12-07: Feature-gated CLI、CPU Reference、Compute Target Readback、任意のPresentation Image Readback、Synchronization Validation記録を実装。Feature有効/無効の`cargo check`が成功。TTY3実機起動と正常終了の確認待ち。

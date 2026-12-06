@@ -11,6 +11,7 @@ pub fn scene(
     outputs: &[OutputInfo],
     width: u32,
     height: u32,
+    frame_id: u64,
 ) -> Vec<u32> {
     let (desktop_x, desktop_y, desktop_width, desktop_height) = bounds(outputs);
     let overview = wm.overview();
@@ -35,8 +36,8 @@ pub fn scene(
             .filter(|window| window.image.is_some())
             .count()
     };
-    let mut scene = vec![0; 17 + count * 10];
-    scene[..17].copy_from_slice(&[
+    let mut scene = vec![0; 18 + count * 10];
+    scene[..18].copy_from_slice(&[
         width,
         height,
         count as u32,
@@ -54,10 +55,11 @@ pub fn scene(
         desktop_x as u32,
         desktop_y as u32,
         u32::from(wm.debug_output),
+        frame_id as u32,
     ]);
 
     if !wm.debug_output {
-        let mut metadata = 17;
+        let mut metadata = 18;
         for (index, window) in wm.windows.iter().enumerate() {
             let Some(image) = &window.image else { continue };
             let pixels = scene.len();

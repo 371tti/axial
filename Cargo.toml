@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 build = "build.rs"
 
+[features]
+default = []
+debug-test = ["dep:serde_json"]
+
 [dependencies]
 ash = "0.38"
 calloop = { version = "0.14", features = ["signals"] }
@@ -18,4 +22,5 @@ smithay = { version = "0.7", default-features = false, features = [
   "backend_session_libseat",
   "backend_udev",
 ] }
+serde_json = { version = "1", optional = true }
 

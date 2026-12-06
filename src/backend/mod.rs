@@ -34,6 +34,14 @@ use crate::{
 
 mod agent;
 
+#[derive(Default)]
+struct RunMode<'a> {
+    #[cfg(feature = "debug-test")]
+    self_test: Option<&'a mut crate::self_test::Session>,
+    #[cfg(not(feature = "debug-test"))]
+    _marker: std::marker::PhantomData<&'a ()>,
+}
+
 struct Compositor {
     display: Display<App>,
     app: App,
@@ -82,6 +90,18 @@ impl Compositor {
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
+    run_inner(RunMode::default())
+}
+
+#[cfg(feature = "debug-test")]
+pub fn run_self_test(session: &mut crate::self_test::Session) -> Result<(), Box<dyn Error>> {
+    run_inner(RunMode {
+        self_test: Some(session),
+    })
+}
+
+#[cfg_attr(not(feature = "debug-test"), allow(unused_mut, unused_variables))]
+fn run_inner(mut mode: RunMode<'_>) -> Result<(), Box<dyn Error>> {
     let vt: i32 = std::env::var("XDG_VTNR")?.parse()?;
     if vt < 3 {
         return Err("Axial development sessions are restricted to TTY3 and above".into());
@@ -107,7 +127,20 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         .map(|(_, path)| path.to_owned())
         .collect::<Vec<_>>();
     log::info!("found {} DRM device(s)", paths.len());
+    #[cfg(feature = "debug-test")]
+    #[allow(unused_mut)]
+    let mut output = if mode.self_test.is_some() {
+        drm::DrmOutput::new_for_self_test(&mut session, &paths)?
+    } else {
+        drm::DrmOutput::new(&mut session, &paths)?
+    };
+    #[cfg(not(feature = "debug-test"))]
     let output = drm::DrmOutput::new(&mut session, &paths)?;
+    #[cfg(feature = "debug-test")]
+    if let Some(test) = mode.self_test.as_deref_mut() {
+        test.set_synchronization_validation_enabled();
+        record_validation_messages(&mut output, test);
+    }
     for info in output.outputs() {
         let (width, height) = info.logical_size();
         log::info!(
@@ -122,7 +155,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let input = input::create(session.clone())?;
     let input_backend = input::backend(input.clone());
     let display = Display::<App>::new()?;
-    let app = App::new(&display.handle(), output.outputs(), grid);
+    #[allow(unused_mut)]
+    let mut app = App::new(&display.handle(), output.outputs(), grid);
+    #[cfg(feature = "debug-test")]
+    if mode.self_test.is_some() {
+        app.wm.debug_output = true;
+    }
     let socket =
         std::env::var("AXIAL_WAYLAND_DISPLAY").unwrap_or_else(|_| format!("wayland-axial-{vt}"));
     let listener = ListeningSocket::bind(&socket)?;
@@ -201,7 +239,19 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     )?;
 
     log::info!("compositor event loop running on {socket}");
+    #[cfg(feature = "debug-test")]
+    let self_test_deadline = mode.self_test.as_deref_mut().map(|test| {
+        test.begin();
+        Instant::now() + test.duration()
+    });
     while !compositor.quit {
+        #[cfg(feature = "debug-test")]
+        if let Some(deadline) = self_test_deadline {
+            if Instant::now() >= deadline {
+                break;
+            }
+            compositor.app.dirty = true;
+        }
         let timeout = if compositor.output.is_active() && compositor.app.dirty {
             Duration::ZERO
         } else if compositor.agent.has_clients() {
@@ -238,6 +288,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             }
         }
         if let Some(error) = compositor.failure.take() {
+            #[cfg(feature = "debug-test")]
+            if let Some(test) = mode.self_test.as_deref_mut() {
+                record_validation_messages(&mut compositor.output, test);
+            }
             return Err(error);
         }
 
@@ -247,6 +301,16 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             compositor.app.dirty = true;
         }
         if compositor.output.is_active() && compositor.app.dirty {
+            #[cfg(feature = "debug-test")]
+            if let Some(test) = mode.self_test.as_deref_mut() {
+                let draw_result = compositor.output.draw_self_test(&compositor.app.wm);
+                record_validation_messages(&mut compositor.output, test);
+                let captures = draw_result?;
+                test.record_captures(captures);
+            } else {
+                compositor.output.draw(&compositor.app.wm)?;
+            }
+            #[cfg(not(feature = "debug-test"))]
             compositor.output.draw(&compositor.app.wm)?;
             let time = compositor.started.elapsed().as_millis() as u32;
             for window in &compositor.app.wm.windows {
@@ -254,8 +318,23 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             }
             compositor.app.dirty = false;
         }
+        #[cfg(feature = "debug-test")]
+        if let Some(test) = mode.self_test.as_deref_mut() {
+            record_validation_messages(&mut compositor.output, test);
+        }
+    }
+    #[cfg(feature = "debug-test")]
+    if let Some(test) = mode.self_test.as_deref_mut() {
+        record_validation_messages(&mut compositor.output, test);
     }
     Ok(())
+}
+
+#[cfg(feature = "debug-test")]
+fn record_validation_messages(output: &mut drm::DrmOutput, test: &mut crate::self_test::Session) {
+    for (severity, message) in output.take_validation_messages() {
+        test.record_validation_message(severity, message);
+    }
 }
 
 fn send_frame_callbacks(

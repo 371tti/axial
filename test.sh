@@ -7,6 +7,21 @@ max_refresh_hz=30
 timestamp="$(date '+%Y%m%d-%H%M%S')-$$"
 log_file="$log_dir/dsc-check-${timestamp}-max-${max_refresh_hz}hz.log"
 started_at="$(date --iso-8601=seconds)"
+self_test=0
+self_test_duration=10
+self_test_report="$log_dir/self-test-${timestamp}.json"
+
+if [[ "${1:-}" == "--self-test" ]]; then
+    self_test=1
+    self_test_duration="${2:-10}"
+    if [[ $# -gt 2 ]]; then
+        printf 'Usage: %s [--self-test [duration-seconds]]\n' "$0" >&2
+        exit 2
+    fi
+elif [[ $# -gt 0 ]]; then
+    printf 'Usage: %s [--self-test [duration-seconds]]\n' "$0" >&2
+    exit 2
+fi
 
 cd -- "$script_dir"
 mkdir -p -- "$log_dir"
@@ -17,6 +32,10 @@ mkdir -p -- "$log_dir"
     printf 'Kernel: %s\n' "$(uname -srmo)"
     printf 'VT: %s\n' "${XDG_VTNR:-unknown}"
     printf 'Refresh cap: %s Hz\n' "$max_refresh_hz"
+    if (( self_test )); then
+        printf 'Self-test duration: %s seconds\n' "$self_test_duration"
+        printf 'Self-test JSON report: %s\n' "$self_test_report"
+    fi
     printf 'Output layout: %s\n' "${AXIAL_OUTPUT_LAYOUT:-default}"
     printf 'Exit: Ctrl+Alt+Esc, or from another TTY run: pkill -TERM -x axial\n'
     if command -v nvidia-smi >/dev/null 2>&1; then
@@ -34,8 +53,15 @@ mkdir -p -- "$log_dir"
     printf '\n--- cargo run (RUST_LOG=info) ---\n'
 } | tee "$log_file"
 
-RUST_LOG=info AXIAL_MAX_REFRESH_HZ="$max_refresh_hz" cargo run 2>&1 | tee -a "$log_file"
-pipeline_status=("${PIPESTATUS[@]}")
+if (( self_test )); then
+    RUST_LOG=info AXIAL_MAX_REFRESH_HZ="$max_refresh_hz" cargo run --features debug-test -- \
+        --self-test --duration "$self_test_duration" --pattern diagnostic --readback \
+        --report "$self_test_report" 2>&1 | tee -a "$log_file"
+    pipeline_status=("${PIPESTATUS[@]}")
+else
+    RUST_LOG=info AXIAL_MAX_REFRESH_HZ="$max_refresh_hz" cargo run 2>&1 | tee -a "$log_file"
+    pipeline_status=("${PIPESTATUS[@]}")
+fi
 run_status="${pipeline_status[0]}"
 tee_status="${pipeline_status[1]}"
 

@@ -67,7 +67,7 @@ float3 focus_border(float3 color, uint m, float2 point, float zoom) {
 
 float3 windows_color(float3 background, float2 point, float zoom) {
     for (uint i = 0; i < scene[2]; i++) {
-        uint m = 17 + i * 10;
+        uint m = 18 + i * 10;
         if (!contains_window(m, point)) continue;
         background = over(background, sample_window(m, point));
         background = focus_border(background, m, point, zoom);
@@ -92,35 +92,82 @@ uint bgra(float3 color) {
     return b | (g << 8) | (r << 16) | 0xff000000;
 }
 
-float3 debug_color(uint2 pixel, uint2 extent) {
+uint bgra8(uint3 color) {
+    return color.b | (color.g << 8) | (color.r << 16) | 0xff000000;
+}
+
+uint3 debug_color(uint2 pixel, uint2 extent, uint frame_id) {
     uint short_side = min(extent.x, extent.y);
     uint band = max(1u, short_side / 16);
     uint corner = max(band * 2, short_side / 8);
-    float3 color = float3(0.08, 0.09, 0.12);
+    uint3 color = uint3(20, 22, 30);
 
-    if (pixel.y < band) color = float3(1.0, 0.0, 0.0); // top: red
-    if (pixel.x >= extent.x - band) color = float3(0.0, 1.0, 0.0); // right: green
-    if (pixel.y >= extent.y - band) color = float3(0.0, 0.25, 1.0); // bottom: blue
-    if (pixel.x < band) color = float3(1.0, 1.0, 0.0); // left: yellow
+    if (((pixel.x / 16 + pixel.y / 16) & 1) != 0) color = uint3(32, 34, 42);
 
-    if (pixel.x < corner && pixel.y < corner) color = float3(1.0, 0.0, 1.0); // top-left
-    else if (pixel.x >= extent.x - corner && pixel.y < corner) color = float3(0.0, 1.0, 1.0); // top-right
-    else if (pixel.x >= extent.x - corner && pixel.y >= extent.y - corner) color = float3(1.0, 0.5, 0.0); // bottom-right
-    else if (pixel.x < corner && pixel.y >= extent.y - corner) color = float3(1.0, 1.0, 1.0); // bottom-left
+    uint bars_y = corner + band;
+    uint bars_height = max(1u, band);
+    if (pixel.y >= bars_y && pixel.y < bars_y + bars_height) {
+        uint bar = min(pixel.x * 6 / extent.x, 5u);
+        switch (bar) {
+            case 0: color = uint3(255, 0, 0); break;
+            case 1: color = uint3(0, 255, 0); break;
+            case 2: color = uint3(0, 0, 255); break;
+            case 3: color = uint3(255, 255, 255); break;
+            case 4: color = uint3(128, 128, 128); break;
+            default: color = uint3(0, 0, 0); break;
+        }
+    }
 
-    float2 from_center = float2(pixel) + 0.5 - float2(extent) * 0.5;
-    float short_side_f = float(short_side);
-    float head_height = max(20.0, short_side_f * 0.09);
-    float stem_height = max(24.0, short_side_f * 0.12);
-    float head_half_width = max(8.0, short_side_f * 0.035);
-    float stem_half_width = max(2.0, short_side_f * 0.009);
-    bool arrow_head = from_center.y >= -head_height
-        && from_center.y < -head_height * 0.35
-        && abs(from_center.x) <= (from_center.y + head_height) / (head_height * 0.65) * head_half_width;
-    bool arrow_stem = from_center.y >= -head_height * 0.35
-        && from_center.y <= stem_height
-        && abs(from_center.x) <= stem_half_width;
-    if (arrow_head || arrow_stem) color = float3(1.0, 1.0, 1.0);
+    uint grayscale_y = bars_y + bars_height + max(1u, band / 4);
+    uint grayscale_height = max(1u, band / 2);
+    if (pixel.y >= grayscale_y && pixel.y < grayscale_y + grayscale_height) {
+        uint gray = pixel.x * 255 / max(1u, extent.x - 1);
+        color = uint3(gray, gray, gray);
+    }
+
+    if (pixel.x % 128 == 0) color = uint3(64, 192, 255);
+    if (pixel.y % 128 == 0) color = uint3(255, 160, 64);
+    if (pixel.x % 128 == 0 && pixel.y % 128 == 0) color = uint3(255, 255, 255);
+
+    if (pixel.y < band) color = uint3(255, 0, 0); // top: red
+    if (pixel.x >= extent.x - band) color = uint3(0, 255, 0); // right: green
+    if (pixel.y >= extent.y - band) color = uint3(0, 64, 255); // bottom: blue
+    if (pixel.x < band) color = uint3(255, 255, 0); // left: yellow
+
+    if (pixel.x == band || pixel.y == band
+        || pixel.x == extent.x - band - 1
+        || pixel.y == extent.y - band - 1) color = uint3(255, 255, 255);
+
+    if (pixel.x < corner && pixel.y < corner) color = uint3(255, 0, 255); // top-left
+    else if (pixel.x >= extent.x - corner && pixel.y < corner) color = uint3(0, 255, 255); // top-right
+    else if (pixel.x >= extent.x - corner && pixel.y >= extent.y - corner) color = uint3(255, 128, 0); // bottom-right
+    else if (pixel.x < corner && pixel.y >= extent.y - corner) color = uint3(255, 255, 255); // bottom-left
+
+    uint center_x = extent.x / 2;
+    uint center_y = extent.y / 2;
+    uint head_height = max(20u, short_side * 9 / 100);
+    uint stem_height = max(24u, short_side * 12 / 100);
+    uint head_half_width = max(8u, short_side * 35 / 1000);
+    uint stem_half_width = max(2u, short_side * 9 / 1000);
+    uint head_end = head_height * 65 / 100;
+    uint dx = pixel.x > center_x ? pixel.x - center_x : center_x - pixel.x;
+    int dy = int(pixel.y) - int(center_y) + int(head_height);
+    bool arrow_head = dy >= 0
+        && uint(dy) < head_end
+        && dx * head_end <= uint(dy) * head_half_width;
+    bool arrow_stem = dy >= int(head_end)
+        && dy <= int(head_end + stem_height)
+        && dx <= stem_half_width;
+    if (arrow_head || arrow_stem) color = uint3(255, 255, 255);
+
+    uint marker_x = center_x > 16 ? center_x - 16 : 0;
+    uint marker_y = center_y + short_side / 4;
+    if (pixel.y >= marker_y && pixel.y < marker_y + 8 && pixel.x >= marker_x) {
+        uint bit = pixel.x - marker_x;
+        if (bit < 32) color = (frame_id & (1u << bit)) == 0
+            ? uint3(0, 0, 0)
+            : uint3(255, 255, 255);
+    }
 
     return color;
 }
@@ -131,7 +178,7 @@ void composite(uint3 id : SV_DispatchThreadID) {
     uint2 extent = uint2(scene[0], scene[1]);
     if (any(id.xy >= extent)) return;
     if (scene[16] != 0) {
-        output[id.y * extent.x + id.x] = bgra(debug_color(id.xy, extent));
+        output[id.y * extent.x + id.x] = bgra8(debug_color(id.xy, extent, scene[17]));
         return;
     }
     bool overview = scene[10] != 0;

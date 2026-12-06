@@ -25,7 +25,23 @@ pub struct DrmOutput {
 
 impl DrmOutput {
     pub fn new(session: &mut LibSeatSession, paths: &[PathBuf]) -> Result<Self, Box<dyn Error>> {
-        let mut vulkan = Vulkan::new(paths)?;
+        Self::new_with_vulkan(session, paths, Vulkan::new)
+    }
+
+    #[cfg(feature = "debug-test")]
+    pub fn new_for_self_test(
+        session: &mut LibSeatSession,
+        paths: &[PathBuf],
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::new_with_vulkan(session, paths, Vulkan::new_for_self_test)
+    }
+
+    fn new_with_vulkan(
+        session: &mut LibSeatSession,
+        paths: &[PathBuf],
+        create_vulkan: fn(&[PathBuf]) -> Result<Vulkan, Box<dyn Error>>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut vulkan = create_vulkan(paths)?;
         let layout = output_layout()?;
         let fd = session.open(vulkan.drm_path(), OFlags::RDWR | OFlags::CLOEXEC)?;
         let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
@@ -86,6 +102,19 @@ impl DrmOutput {
     }
     pub fn draw(&mut self, wm: &crate::wm::WindowManager) -> Result<(), Box<dyn Error>> {
         self.vulkan.draw(wm)
+    }
+
+    #[cfg(feature = "debug-test")]
+    pub fn draw_self_test(
+        &mut self,
+        wm: &crate::wm::WindowManager,
+    ) -> Result<Vec<crate::self_test::FrameCapture>, Box<dyn Error>> {
+        self.vulkan.draw_self_test(wm)
+    }
+
+    #[cfg(feature = "debug-test")]
+    pub fn take_validation_messages(&mut self) -> Vec<(&'static str, String)> {
+        self.vulkan.take_validation_messages()
     }
 
     pub fn pause(&mut self) -> Result<(), Box<dyn Error>> {
