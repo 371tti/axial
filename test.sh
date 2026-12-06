@@ -3,9 +3,9 @@ set -uo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 log_dir="${AXIAL_TEST_LOG_DIR:-$script_dir/test-logs}"
-max_refresh_hz=30
+max_refresh_hz="${AXIAL_MAX_REFRESH_HZ:-30}"
 timestamp="$(date '+%Y%m%d-%H%M%S')-$$"
-log_file="$log_dir/dsc-check-${timestamp}-max-${max_refresh_hz}hz.log"
+log_file="$log_dir/axial-diagnostic-${timestamp}.log"
 started_at="$(date --iso-8601=seconds)"
 self_test=0
 self_test_duration=10
@@ -31,7 +31,9 @@ mkdir -p -- "$log_dir"
     printf 'Started: %s\n' "$started_at"
     printf 'Kernel: %s\n' "$(uname -srmo)"
     printf 'VT: %s\n' "${XDG_VTNR:-unknown}"
-    printf 'Refresh cap: %s Hz\n' "$max_refresh_hz"
+    printf 'Default refresh cap: %s Hz\n' "$max_refresh_hz"
+    printf 'Selected outputs: %s\n' "${AXIAL_OUTPUTS-(all connected)}"
+    printf 'Per-output refresh caps: %s\n' "${AXIAL_OUTPUT_REFRESH_HZ-(none)}"
     if (( self_test )); then
         printf 'Self-test duration: %s seconds\n' "$self_test_duration"
         printf 'Self-test JSON report: %s\n' "$self_test_report"

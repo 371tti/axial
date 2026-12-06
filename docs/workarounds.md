@@ -10,15 +10,15 @@ References: [NVIDIA Developer Forum report](https://forums.developer.nvidia.com/
 
 ### Temporary mitigation
 
-Reduce the display link bandwidth by lowering the refresh rate. Axial's diagnostic launcher forces a maximum of 30 Hz for every selected Vulkan display mode:
+Reduce the display link bandwidth by lowering the refresh rate. `test.sh` defaults to a global maximum of 30 Hz for every selected Vulkan display mode:
 
 ```sh
-./test.sh
+AXIAL_MAX_REFRESH_HZ=30 ./test.sh
 ```
 
-Run it from TTY3. It records the selected modes, NVIDIA userspace/kernel driver versions, Axial output, and kernel log in a timestamped file under `test-logs/`. Axial picks the highest-resolution mode at or below the cap, then the highest refresh rate available at that resolution. If no mode is available at or below 30 Hz, startup fails. Stop with Ctrl+Alt+Esc; if needed, send `SIGTERM` from another TTY with `pkill -TERM -x axial`.
+Run it from TTY3. It records the selected outputs, global and per-output refresh caps, selected modes, NVIDIA userspace/kernel driver versions, Axial output, and kernel log in timestamped files under `test-logs/`. Axial picks the highest-resolution mode at or below each output's cap, then the highest refresh rate available at that resolution. Per-output limits use `AXIAL_OUTPUT_REFRESH_HZ='DP-5=30;DP-6=30'`; an output-specific limit overrides the global cap. `AXIAL_OUTPUTS=DP-5` selects only the named connected connector. If no mode is available under a selected cap, startup fails. Stop with Ctrl+Alt+Esc; if needed, send `SIGTERM` from another TTY with `pkill -TERM -x axial`.
 
-For a direct run outside the diagnostic script, set `AXIAL_MAX_REFRESH_HZ=30` for the Axial process. Removing that variable restores uncapped mode selection.
+For a direct run outside the diagnostic script, set `AXIAL_MAX_REFRESH_HZ=30` for the Axial process. Removing that variable restores uncapped mode selection. When using `test.sh`, a caller-provided `AXIAL_MAX_REFRESH_HZ` overrides its 30 Hz default, so set it to `30` when applying this workaround. Leave `AXIAL_OUTPUT_REFRESH_HZ` unset or set every selected output to at most 30 Hz.
 
 **Limit:** 30 Hz is a bandwidth-reduction workaround and a diagnostic, not a driver fix. In the 2026-12-07 run, the RTX 4070 SUPER selected `3840x2160@29970mHz` on DP-5 and `3840x2160@30000mHz` on DP-6, but the F12 pattern still showed horizontal noise in the lower part of the image. Therefore, 30 Hz did not remove every observed artifact. The capture also recorded `nv_flip == NULL` in NVIDIA's `__nv_drm_handle_flip_event` handler and flip event timeouts on heads 0 and 1. See [the captured run](../test-logs/dsc-check-20261207-032350-39455-max-30hz.log).
 

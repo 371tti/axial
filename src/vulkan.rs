@@ -69,6 +69,7 @@ struct FrameSync {
 struct DisplayOutput {
     info: OutputInfo,
     display: vk::DisplayKHR,
+    max_refresh_hz: Option<u32>,
     plane: u32,
     acquired: bool,
     output: Option<Output>,
@@ -278,6 +279,7 @@ impl Vulkan {
         &mut self,
         drm_fd: RawFd,
         mut info: OutputInfo,
+        max_refresh_hz: Option<u32>,
     ) -> Result<OutputInfo, Box<dyn Error>> {
         self.drm_fd = drm_fd;
         let acquire = ash::ext::acquire_drm_display::Instance::new(&self._entry, &self.instance);
@@ -303,6 +305,8 @@ impl Vulkan {
             &self.instance,
             self.physical_device,
             display,
+            &info.name,
+            max_refresh_hz,
             &reserved_planes,
             {
                 #[cfg(feature = "debug-test")]
@@ -321,6 +325,7 @@ impl Vulkan {
                 self.outputs.push(DisplayOutput {
                     info: info.clone(),
                     display,
+                    max_refresh_hz,
                     plane,
                     acquired: true,
                     output: Some(output),
@@ -340,6 +345,8 @@ impl Vulkan {
         let mut modes = Vec::with_capacity(self.outputs.len());
         for index in 0..self.outputs.len() {
             let handle = self.outputs[index].display;
+            let output_name = self.outputs[index].info.name.clone();
+            let max_refresh_hz = self.outputs[index].max_refresh_hz;
             let reserved_planes = self
                 .outputs
                 .iter()
@@ -359,6 +366,8 @@ impl Vulkan {
                 &self.instance,
                 self.physical_device,
                 handle,
+                &output_name,
+                max_refresh_hz,
                 &reserved_planes,
                 {
                     #[cfg(feature = "debug-test")]
@@ -597,20 +606,16 @@ impl Vulkan {
         instance: &Instance,
         physical_device: vk::PhysicalDevice,
         display_handle: vk::DisplayKHR,
+        output_name: &str,
+        max_refresh_hz: Option<u32>,
         reserved_planes: &[u32],
         request_presentation_readback: bool,
     ) -> Result<(Output, (i32, i32), i32, u32), Box<dyn Error>> {
         let display = ash::khr::display::Instance::new(entry, instance);
-        let max_refresh_hz = match std::env::var("AXIAL_MAX_REFRESH_HZ") {
-            Ok(value) => Some(value.parse::<u32>()?),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(error) => return Err(error.into()),
-        };
         let max_refresh_millihz = match max_refresh_hz {
-            Some(0) => return Err("AXIAL_MAX_REFRESH_HZ must be greater than zero".into()),
             Some(hz) => Some(
                 hz.checked_mul(1000)
-                    .ok_or("AXIAL_MAX_REFRESH_HZ is too large")?,
+                    .ok_or("output refresh limit is too large")?,
             ),
             None => None,
         };
@@ -626,7 +631,7 @@ impl Vulkan {
                     mode.parameters.refresh_rate,
                 )
             })
-            .ok_or("No Vulkan display mode satisfies AXIAL_MAX_REFRESH_HZ")?;
+            .ok_or("No Vulkan display mode satisfies the selected output refresh limit")?;
         let planes =
             unsafe { display.get_physical_device_display_plane_properties(physical_device)? };
         let plane = (0..planes.len() as u32)
@@ -690,8 +695,9 @@ impl Vulkan {
         let refresh_limit =
             max_refresh_hz.map_or_else(|| "unlimited".to_owned(), |hz| format!("{hz}Hz"));
         log::info!(
-            "Vulkan display {:?}: mode={}x{}@{}mHz max_refresh={} plane={} stack={} extent={}x{} current_transform={:?} pre_transform={:?}",
+            "Vulkan display {:?} ({}): mode={}x{}@{}mHz max_refresh={} plane={} stack={} extent={}x{} current_transform={:?} pre_transform={:?}",
             display_handle,
+            output_name,
             mode.parameters.visible_region.width,
             mode.parameters.visible_region.height,
             mode.parameters.refresh_rate,
