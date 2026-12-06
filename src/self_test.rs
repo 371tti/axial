@@ -481,6 +481,7 @@ impl Session {
             "environment": {
                 "axial_version": env!("CARGO_PKG_VERSION"),
                 "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
+                "test_case": std::env::var("AXIAL_TEST_CASE").ok(),
                 "kernel_release": fs::read_to_string("/proc/sys/kernel/osrelease")
                     .ok().map(|value| value.trim().to_owned()),
             },

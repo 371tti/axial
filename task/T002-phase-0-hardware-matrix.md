@@ -25,6 +25,7 @@ T001のSelf-Testが実機で起動し、Readbackと終了処理を報告でき�
 ## Output selection and mode controls
 
 - `AXIAL_OUTPUTS=DP-5`のように接続済みConnector名を指定すると、単独OutputのCaseを実行できる。未接続名や重複名は起動エラーになる。
+- `AXIAL_TEST_CASE=T07`のようにCase IDを渡すと、TTYログとJSON Reportの環境情報に同じIDを記録する。
 - `AXIAL_MAX_REFRESH_HZ=30`は全Output共通上限。`AXIAL_OUTPUT_REFRESH_HZ='DP-5=60;DP-6=30'`でOutput別上限を設定でき、個別値はglobal上限より優先する。
 - 例: `AXIAL_OUTPUTS=DP-5 AXIAL_MAX_REFRESH_HZ=60 ./test.sh --self-test 10`、または`AXIAL_OUTPUT_REFRESH_HZ='DP-5=60;DP-6=30' ./test.sh --self-test 10`。
 - 静止診断Readbackは`./test.sh --self-test 10 --static`、Frame IDを変化させる連続診断Readbackは`./test.sh --self-test 10`で取得する。
@@ -37,3 +38,4 @@ T001のSelf-Testが実機で起動し、Readbackと終了処理を報告でき�
 - 2026-12-07: T01–T10の単独Outputと混在Refresh Rateを再現できるようConnector選択とOutput別capを実装。`test.sh`は30Hzを既定値とし、選択条件を記録する。
 - 2026-12-07: `cargo build`と`cargo build --features debug-test`、`cargo fmt --all -- --check`、`bash -n test.sh`、`git diff --check`が成功。実機Matrixと性能測定は未実施。
 - 2026-12-07: 診断の静止ケースを実行できるようSelf-Testに`--static`を追加。省略時の連続描画と既定CLIは維持し、test.shログとJSONに実行Modeを記録する。
+- 2026-12-07: `AXIAL_TEST_CASE`でPhase 0 Case IDをログとJSONに結びつける。
