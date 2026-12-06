@@ -24,6 +24,12 @@ For a direct run outside the diagnostic script, set `AXIAL_MAX_REFRESH_HZ=30` fo
 
 The captured run used NVIDIA `620.85.02`, not the initially reported `620.73.04`; do not treat it as a direct reproduction on `620.73.04`. For a stable setup, keep affected outputs at a lower-bandwidth mode until the driver/display path is verified on the target configuration. Record the driver version, kernel, connector, mode, DSC state, and whether the left/right split and lower-screen noise are present.
 
+## NVIDIA DRM flip-event timeouts on R620 drivers
+
+The Axial `620.85.02` capture also recorded `Flip event timeout` and `nv_flip == NULL`. Separate reports describe the same kernel messages on NVIDIA `620.70.06` / `620.73.04` with multiple displays. One report covers an RTX 5080 with two 4K DisplayPort displays; NVIDIA staff replied that internal bug 7126445 had been filed and was being investigated ([report and response](https://forums.developer.nvidia.com/t/620-release-feedback-discussion/388030?page=5), [two-4K KMS report](https://forums.developer.nvidia.com/t/620-70-06-620-73-04-rtx-5080-2x-4k-displayport-kms-clients-never-get-a-flip-flip-event-timeout-atomic-modeset-22-xorg-fine-615-78-08-fine/389706)).
+
+**Limit:** These reports make the matching Axial kernel messages a relevant presentation-path lead. They do not establish that NVIDIA caused Axial's duplicated scanout or lower-screen noise: the Axial capture used `620.85.02`, and GPU, kernel, compositor, and display modes differ. Keep the rendered-image corruption and flip-event messages as separate observations until an A/B run on the target configuration connects them.
+
 ## Lower-screen horizontal noise at 30 Hz
 
 **Status:** Observed on the F12 diagnostic image in the 2026-12-07 30 Hz run, after the refresh cap was applied. The kernel log in that run also contains NVIDIA flip-event warnings and timeouts. The evidence does not establish whether this residual noise is caused by Vulkan synchronization, the NVIDIA driver, the display link, or another part of the scanout path.
