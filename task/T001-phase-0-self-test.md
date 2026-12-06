@@ -71,3 +71,4 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: Feature有効/無効Build、format、Shell構文、差分検査が成功。VT1からの安全なsetup-failure smokeでJSONと終了コード2を確認。実機描画の検査は未実施。
 - 2026-12-07: 静的ReviewでValidation callback userdataのInstance teardown中の寿命不足を修正。Validation Message sinkをSessionと共有し、終了処理で追加されたMessageを最終Reportへ反映するようにした。Feature有効/無効の`cargo build`が成功。実機検証は未実施。
 - 2026-12-07: 必須FrameまたはCompute Readbackが欠ける状態を`unsupported` / exit code `2`に分類するよう修正。Presentation Image Readbackの任意非対応は引き続き個別Stageで表示する。
+- 2026-12-07: 上記終了状態の修正後に`cargo fmt --all`、Feature有効/無効の`cargo build`、`git diff --check`が成功。実機検証はTTY3での起動が必要。
