@@ -68,6 +68,8 @@ struct FrameSync {
     present_wait: ash::khr::present_wait::Device,
     present_id: u64,
     present_pending: bool,
+    #[cfg(feature = "debug-test")]
+    swapchain_image_index: Option<u32>,
 }
 
 struct DisplayOutput {
@@ -634,6 +636,11 @@ impl Vulkan {
                 vulkan_api_version: self.api_version.clone(),
                 driver_version: self.driver_version,
                 frame_id: output.frame.present_id.saturating_sub(1),
+                swapchain_image_index: output
+                    .frame
+                    .swapchain_image_index
+                    .expect("the self-test frame acquired a swapchain image"),
+                swapchain_image_count: output.images.len() as u32,
                 surface_current_transform: format!("{:?}", output.surface_current_transform),
                 swapchain_pre_transform: format!("{:?}", output.swapchain_pre_transform),
                 readbacks,
@@ -968,6 +975,8 @@ impl Vulkan {
                 present_wait,
                 present_id: 1,
                 present_pending: false,
+                #[cfg(feature = "debug-test")]
+                swapchain_image_index: None,
             },
             source,
             source_memory,
@@ -1120,6 +1129,10 @@ fn submit_frame(
             output.frame.image_available,
             vk::Fence::null(),
         )?;
+        #[cfg(feature = "debug-test")]
+        {
+            output.frame.swapchain_image_index = Some(image_index);
+        }
         output
             .device
             .reset_command_buffer(output.command_buffer, vk::CommandBufferResetFlags::empty())?;

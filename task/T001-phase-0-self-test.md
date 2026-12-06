@@ -30,7 +30,7 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - `src/main.rs`のCLIと`debug-test`専用モジュールを実装済み。Featureはデフォルト無効で、`serde_json`もFeature有効時だけ依存する。
 - 診断パターンにRGB Bars、Grayscale、Checkerboard、色分けした境界、四隅、上向き矢印、Frame ID表示を実装した。CPU Referenceは別のRust実装で論理Output座標に生成し、Output Transformの逆写像でphysical Readback画像へ配置する。Shader側は通常描画と同じ整数論理座標変換を使う。Logical / Physical Extentの組み合わせがtransformと整合しない場合は失敗として記録する。
 - Compute Target Bufferを毎Frame ReadbackしてRGBA8に正規化し、完全一致で比較する。Surfaceが`TRANSFER_SRC`を許す場合はPresentation Imageも別StageとしてReadbackする。未対応ならそのStageを`unsupported`と記録する。
-- JSONに環境、物理/論理Extent、Output Transform、Surface Current Transform、Swapchain Pre-transform、Refresh Rate、GPU/Driver/Vulkan情報、Format、Color Space、Readback Stage別のFrame数・Hash・比較結果・Validation Messageを記録する。不一致時はStageごとに最初のReference / Readback / Difference画像をRaw RGBAで保存する。
+- JSONに環境、物理/論理Extent、Output Transform、Surface Current Transform、Swapchain Pre-transform、Swapchain Image Count / 比較Sampleごとの取得Index、Refresh Rate、GPU/Driver/Vulkan情報、Format、Color Space、Readback Stage別のFrame数・Hash・比較結果・Validation Messageを記録する。不一致時はStageごとに最初のReference / Readback / Difference画像をRaw RGBAで保存する。
 - 自己診断時のGPU Fence / Present Waitは500ms Timeoutを使い、完了しない場合はPassにしない。通常起動の無期限Waitは未変更で、原因調査Task T003に残す。
 - Readback CPUアクセスの前に、各OutputのSubmission Fenceを明示的に待つ。Present Waitは表示完了の通知なので、Host Readback前のRender Fence待ちとして代用しない。
 - Validation callbackのMessage BufferはSessionと共有し、Vulkan Output / Instance破棄時のMessageもself-test Reportへ取り込む。Callback userdataはInstance破棄完了まで保持する。
@@ -82,3 +82,4 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: Readback長がReferenceと異なる場合に一致扱いになり得たCPU比較を修正し、末尾の欠落・余剰バイトもPixel不一致として記録、Difference画像へ反映するようにした。Feature有効/無効Build、format、shell構文、差分検査が成功。実機検証は未実施。
 - 2026-12-07: Readback長異常のMismatch座標がReference画像の外へ出ないよう補正。画像外の余剰データは末尾Pixelに紐づけ、既存の不一致数とLength差で異常を判定する。実機検証は未実施。
 - 2026-12-07: Output TransformとVulkan SurfaceのCurrent Transform / Swapchain Pre-transform設定値をJSONへ分けて記録するよう追加。回転の設定値とWSIへ指定する変換を実機Report上で照合できる。`cargo fmt --all -- --check`、Feature有効/無効の`cargo build`が成功。実機Reportは未取得。
+- 2026-12-07: Self-Testの各比較Sampleに取得したSwapchain Image Indexを、Output情報にSwapchain Image Countを追加。Output単位のPresent IDとともに先頭の比較Sampleと不一致Sampleの画像Indexを追える。`cargo fmt --all`およびFeature有効/無効の`cargo build`が成功。実機Reportは未取得。

@@ -46,6 +46,8 @@ pub struct FrameCapture {
     pub vulkan_api_version: String,
     pub driver_version: u32,
     pub frame_id: u64,
+    pub swapchain_image_index: u32,
+    pub swapchain_image_count: u32,
     pub readbacks: Vec<ReadbackCapture>,
 }
 
@@ -59,6 +61,7 @@ struct OutputSummary {
     surface_current_transform: String,
     swapchain_pre_transform: String,
     refresh_millihz: i32,
+    swapchain_image_count: u32,
     gpu_name: String,
     vulkan_api_version: String,
     driver_version: u32,
@@ -228,6 +231,7 @@ impl Session {
                     .swapchain_pre_transform
                     .clone_from(&capture.swapchain_pre_transform);
                 summary.refresh_millihz = capture.refresh_millihz;
+                summary.swapchain_image_count = capture.swapchain_image_count;
                 summary.gpu_name.clone_from(&capture.gpu_name);
                 summary
                     .vulkan_api_version
@@ -304,6 +308,7 @@ impl Session {
                 let comparison_sample = json!({
                     "stage": stage,
                     "frame_id": capture.frame_id,
+                    "swapchain_image_index": capture.swapchain_image_index,
                     "reference_hash": reference_hash,
                     "readback_hash": readback_hash,
                     "mismatched_pixel_count": comparison.mismatch_count,
@@ -459,6 +464,7 @@ impl Session {
                     "surface_current_transform": output.surface_current_transform,
                     "swapchain_pre_transform": output.swapchain_pre_transform,
                     "refresh_millihz": output.refresh_millihz,
+                    "swapchain_image_count": output.swapchain_image_count,
                     "gpu": {
                         "name": output.gpu_name,
                         "vulkan_api_version": output.vulkan_api_version,
