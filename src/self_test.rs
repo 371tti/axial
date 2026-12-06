@@ -10,6 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 const MAX_COMPARISON_SAMPLES: usize = 16;
+pub const REQUIRED_READBACK_STAGE: &str = "compute_target_before_swapchain_copy";
 
 pub type ValidationMessages = Arc<Mutex<Vec<(&'static str, String)>>>;
 
@@ -336,23 +337,30 @@ impl Session {
             .flat_map(|output| output.readbacks.values())
             .map(|readback| readback.mismatch_count)
             .sum::<u64>();
-        let passed = !setup_failed
-            && self.presented_frames > 0
+        let required_checks_unavailable = setup_failed
+            || validation_unavailable
+            || self.presented_frames == 0
+            || self.outputs.values().any(|output| {
+                !output
+                    .readbacks
+                    .get(REQUIRED_READBACK_STAGE)
+                    .is_some_and(|readback| readback.supported && readback.frames > 0)
+            });
+        let passed = !required_checks_unavailable
             && mismatch_count == 0
             && self.errors.is_empty()
             && self.validation_errors.is_empty()
-            && !validation_unavailable
             && !self.outputs.is_empty();
         let status = if passed {
             "passed"
-        } else if setup_failed || validation_unavailable {
+        } else if required_checks_unavailable {
             "unsupported"
         } else {
             "failed"
         };
         let exit_code = if passed {
             0
-        } else if setup_failed || validation_unavailable {
+        } else if required_checks_unavailable {
             2
         } else {
             1
@@ -362,6 +370,10 @@ impl Session {
             .outputs
             .iter()
             .map(|(name, output)| {
+                let required_readback_available = output
+                    .readbacks
+                    .get(REQUIRED_READBACK_STAGE)
+                    .is_some_and(|readback| readback.supported && readback.frames > 0);
                 let readback_reports = output
                     .readbacks
                     .iter()
@@ -414,7 +426,7 @@ impl Session {
                     "dsc_state": "unknown",
                     "status": if output.presented_frames == 0 {
                         "unsupported"
-                    } else if validation_unavailable {
+                    } else if validation_unavailable || !required_readback_available {
                         "unsupported"
                     } else if output.readbacks.values().any(|readback| readback.mismatch_count > 0)
                         || !self.errors.is_empty()

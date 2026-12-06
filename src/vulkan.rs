@@ -544,7 +544,7 @@ impl Vulkan {
             let readback = output.readback.as_ref().expect("readback was allocated");
             let size = u64::from(output.extent.width) * u64::from(output.extent.height) * 4;
             let mut readbacks = vec![crate::self_test::ReadbackCapture {
-                stage: "compute_target_before_swapchain_copy".into(),
+                stage: crate::self_test::REQUIRED_READBACK_STAGE.into(),
                 supported: true,
                 format: "BGRA8 packed compute-target buffer".into(),
                 row_stride: u64::from(output.extent.width) * 4,
