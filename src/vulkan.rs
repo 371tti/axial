@@ -574,7 +574,7 @@ impl Vulkan {
             captures.push(crate::self_test::FrameCapture {
                 output_id: display.info.name.clone(),
                 extent: [output.extent.width, output.extent.height],
-                transform: format!("{:?}", display.info.transform),
+                transform: display.info.transform,
                 logical_extent: {
                     let (width, height) = display.info.logical_size();
                     [width as u32, height as u32]

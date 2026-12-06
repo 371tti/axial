@@ -1,23 +1,23 @@
 [[vk::binding(0, 0)]] StructuredBuffer<uint> scene;
 [[vk::binding(1, 0)]] RWStructuredBuffer<uint> output;
 
-float2 logical_pixel(uint2 pixel) {
+uint2 logical_pixel(uint2 pixel) {
     uint width = scene[0];
     uint height = scene[1];
     switch (scene[13]) {
-        case 1: return float2(pixel.y, width - 1 - pixel.x);
-        case 2: return float2(width - 1 - pixel.x, height - 1 - pixel.y);
-        case 3: return float2(height - 1 - pixel.y, pixel.x);
-        case 4: return float2(width - 1 - pixel.x, pixel.y);
-        case 5: return float2(height - 1 - pixel.y, width - 1 - pixel.x);
-        case 6: return float2(pixel.x, height - 1 - pixel.y);
-        case 7: return float2(pixel.y, pixel.x);
-        default: return float2(pixel);
+        case 1: return uint2(pixel.y, width - 1 - pixel.x);
+        case 2: return uint2(width - 1 - pixel.x, height - 1 - pixel.y);
+        case 3: return uint2(height - 1 - pixel.y, pixel.x);
+        case 4: return uint2(width - 1 - pixel.x, pixel.y);
+        case 5: return uint2(height - 1 - pixel.y, width - 1 - pixel.x);
+        case 6: return uint2(pixel.x, height - 1 - pixel.y);
+        case 7: return uint2(pixel.y, pixel.x);
+        default: return pixel;
     }
 }
 
 float2 screen_position(uint2 pixel) {
-    return float2(asint(scene[11]), asint(scene[12])) + logical_pixel(pixel) + 0.5
+    return float2(asint(scene[11]), asint(scene[12])) + float2(logical_pixel(pixel)) + 0.5
         - float2(asint(scene[14]), asint(scene[15]));
 }
 
@@ -178,7 +178,11 @@ void composite(uint3 id : SV_DispatchThreadID) {
     uint2 extent = uint2(scene[0], scene[1]);
     if (any(id.xy >= extent)) return;
     if (scene[16] != 0) {
-        output[id.y * extent.x + id.x] = bgra8(debug_color(id.xy, extent, scene[17]));
+        uint2 logical_extent = extent;
+        if (scene[13] == 1 || scene[13] == 3 || scene[13] == 5 || scene[13] == 7)
+            logical_extent = extent.yx;
+        output[id.y * extent.x + id.x] = bgra8(debug_color(
+            logical_pixel(id.xy), logical_extent, scene[17]));
         return;
     }
     bool overview = scene[10] != 0;

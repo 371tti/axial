@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use smithay::utils::Transform;
 
 const MAX_COMPARISON_SAMPLES: usize = 16;
 pub const REQUIRED_READBACK_STAGE: &str = "compute_target_before_swapchain_copy";
@@ -36,7 +37,7 @@ pub struct FrameCapture {
     pub logical_extent: [u32; 2],
     pub presentation_format: String,
     pub color_space: String,
-    pub transform: String,
+    pub transform: Transform,
     pub refresh_millihz: i32,
     pub gpu_name: String,
     pub vulkan_api_version: String,
@@ -199,8 +200,21 @@ impl Session {
     pub fn record_captures(&mut self, captures: Vec<FrameCapture>) {
         for capture in captures {
             self.presented_frames += 1;
-            let reference =
-                diagnostic_reference(capture.extent[0], capture.extent[1], capture.frame_id);
+            let reference = match diagnostic_reference(
+                capture.extent,
+                capture.logical_extent,
+                capture.transform,
+                capture.frame_id,
+            ) {
+                Ok(reference) => reference,
+                Err(error) => {
+                    self.record_error(format!(
+                        "{} reference generation failed: {error}",
+                        capture.output_id
+                    ));
+                    continue;
+                }
+            };
             let summary = self.outputs.entry(capture.output_id.clone()).or_default();
             summary.extent = capture.extent;
             summary.logical_extent = capture.logical_extent;
@@ -208,7 +222,7 @@ impl Session {
                 .presentation_format
                 .clone_from(&capture.presentation_format);
             summary.color_space.clone_from(&capture.color_space);
-            summary.transform.clone_from(&capture.transform);
+            summary.transform = format!("{:?}", capture.transform);
             summary.refresh_millihz = capture.refresh_millihz;
             summary.gpu_name.clone_from(&capture.gpu_name);
             summary
@@ -458,6 +472,7 @@ impl Session {
             "pattern": { "name": "diagnostic", "version": 1 },
             "reference": {
                 "implementation": "independent_cpu_integer",
+                "coordinate_mapping": "logical_output_pixels_to_physical_image",
                 "extent_space": "physical_output_image_pixels",
                 "pixel_format": "RGBA8",
             },
@@ -531,10 +546,41 @@ impl Session {
     }
 }
 
-pub fn diagnostic_reference(width: u32, height: u32, frame_id: u64) -> Vec<u8> {
-    let width_usize = width as usize;
-    let height_usize = height as usize;
-    let mut pixels = vec![0; width_usize.saturating_mul(height_usize).saturating_mul(4)];
+pub fn diagnostic_reference(
+    physical_extent: [u32; 2],
+    logical_extent: [u32; 2],
+    transform: Transform,
+    frame_id: u64,
+) -> Result<Vec<u8>, String> {
+    let [physical_width, physical_height] = physical_extent;
+    let [width, height] = logical_extent;
+    if physical_width == 0 || physical_height == 0 {
+        return Err("physical image extent must be nonzero".into());
+    }
+    let swaps_axes = matches!(
+        transform,
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+    );
+    let expected_logical_extent = if swaps_axes {
+        [physical_height, physical_width]
+    } else {
+        physical_extent
+    };
+    if logical_extent != expected_logical_extent {
+        return Err(format!(
+            "logical extent {logical_extent:?} does not match physical extent {physical_extent:?} and transform {transform:?}"
+        ));
+    }
+    let physical_width_usize = usize::try_from(physical_width)
+        .map_err(|_| "physical image width exceeds addressable memory")?;
+    let pixel_bytes = physical_width_usize
+        .checked_mul(
+            usize::try_from(physical_height)
+                .map_err(|_| "physical image height exceeds addressable memory")?,
+        )
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or("physical image extent overflows reference buffer size")?;
+    let mut pixels = vec![0; pixel_bytes];
     let short = width.min(height);
     let band = (short / 16).max(1);
     let corner = (band * 2).max(short / 8);
@@ -640,11 +686,32 @@ pub fn diagnostic_reference(width: u32, height: u32, frame_id: u64) -> Vec<u8> {
                 }
             }
 
-            let offset = (y as usize * width_usize + x as usize) * 4;
+            let (physical_x, physical_y) =
+                logical_to_physical(x, y, physical_width, physical_height, transform);
+            let offset = (physical_y as usize * physical_width_usize + physical_x as usize) * 4;
             pixels[offset..offset + 4].copy_from_slice(&color);
         }
     }
-    pixels
+    Ok(pixels)
+}
+
+fn logical_to_physical(
+    x: u32,
+    y: u32,
+    physical_width: u32,
+    physical_height: u32,
+    transform: Transform,
+) -> (u32, u32) {
+    match transform {
+        Transform::Normal => (x, y),
+        Transform::_90 => (physical_width - 1 - y, x),
+        Transform::_180 => (physical_width - 1 - x, physical_height - 1 - y),
+        Transform::_270 => (y, physical_height - 1 - x),
+        Transform::Flipped => (physical_width - 1 - x, y),
+        Transform::Flipped90 => (physical_width - 1 - y, physical_height - 1 - x),
+        Transform::Flipped180 => (x, physical_height - 1 - y),
+        Transform::Flipped270 => (y, x),
+    }
 }
 
 struct Comparison {
