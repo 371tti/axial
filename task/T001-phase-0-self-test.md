@@ -32,8 +32,10 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - Compute Target Bufferを毎Frame ReadbackしてRGBA8に正規化し、完全一致で比較する。Surfaceが`TRANSFER_SRC`を許す場合はPresentation Imageも別StageとしてReadbackする。未対応ならそのStageを`unsupported`と記録する。
 - JSONに環境、物理/論理Extent、Transform、Refresh Rate、GPU/Driver/Vulkan情報、Format、Color Space、Readback Stage別のFrame数・Hash・比較結果・Validation Messageを記録する。不一致時はStageごとに最初のReference / Readback / Difference画像をRaw RGBAで保存する。
 - 自己診断時のGPU Fence / Present Waitは500ms Timeoutを使い、完了しない場合はPassにしない。通常起動の無期限Waitは未変更で、原因調査Task T003に残す。
+- Readback CPUアクセスの前に、各OutputのSubmission Fenceを明示的に待つ。Present Waitは表示完了の通知なので、Host Readback前のRender Fence待ちとして代用しない。
 - Validation callbackのMessage BufferはSessionと共有し、Vulkan Output / Instance破棄時のMessageもself-test Reportへ取り込む。Callback userdataはInstance破棄完了まで保持する。
-- 有効Frameが得られない場合、またはOutputごとの必須Compute Readbackが得られない場合は`unsupported` / exit code `2`とし、描画不一致の`failed` / exit code `1`と区別する。
+- 起動失敗、または既知のruntime異常なしに必須Frame / Output別Compute Readbackが得られない場合は`unsupported` / exit code `2`とし、描画・同期・Presentation異常の`failed` / exit code `1`と区別する。
+- 起動後の同期・Presentation・描画エラーは、最初のReadback前に発生しても`failed` / exit code `1`とする。Output初期化失敗や検証機能・必須Readbackの実行不能は`unsupported` / exit code `2`とする。
 - `cargo fmt --all -- --check`、`cargo build --features debug-test`、`cargo build`、`bash -n test.sh`、`git diff --check`が成功。警告なし。
 - Feature有効時にVT1から起動を試す安全なCLI smokeで、TTY制限により終了コード2と`unsupported` JSON Reportが生成された。これは引数・初期化失敗Report経路の確認であり、GPUや描画経路の検証ではない。
 - 実機起動は未実施。この作業環境はVT1かつTTYではなく、要求されたTTY3・RTX 4070 SUPERでの自己診断確認はできていない。
@@ -73,3 +75,5 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: 必須FrameまたはCompute Readbackが欠ける状態を`unsupported` / exit code `2`に分類するよう修正。Presentation Image Readbackの任意非対応は引き続き個別Stageで表示する。
 - 2026-12-07: 上記終了状態の修正後に`cargo fmt --all`、Feature有効/無効の`cargo build`、`git diff --check`が成功。実機検証はTTY3での起動が必要。
 - 2026-12-07: Static ReviewでF12 / CLI診断がOutput Transformを無視していたため修正。Shaderは通常描画と同じ論理pixel mappingを整数座標で利用し、CPU Referenceは独立した逆変換で論理Patternを物理Readbackへ配置する。Feature有効BuildでSlang Shaderを含むコンパイルが成功。全8 Transformの実機Readbackは未確認。
+- 2026-12-07: Host Readback前にPresent WaitだけではRender Fenceの代わりにならないため、Self-Test内で各OutputのSubmission Fenceを500ms以内で明示待機するよう修正。runtime errorのexit code分類も、Frame未取得だけで`unsupported`に覆われないよう調整。Feature有効/無効のBuild、format、shell構文、差分検査が成功。実機検証は未実施。
+- 2026-12-07: Readback長がReferenceと異なる場合に一致扱いになり得たCPU比較を修正し、末尾の欠落・余剰バイトもPixel不一致として記録、Difference画像へ反映するようにした。Feature有効/無効Build、format、shell構文、差分検査が成功。実機検証は未実施。

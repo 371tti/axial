@@ -546,6 +546,15 @@ impl Vulkan {
             }
         }
         self.draw(wm)?;
+        let wait_timeout = self.wait_timeout();
+        for display in &self.outputs {
+            let output = display.output.as_ref().ok_or("DRM output is inactive")?;
+            unsafe {
+                output
+                    .device
+                    .wait_for_fences(&[output.frame.fence], true, wait_timeout)?;
+            }
+        }
 
         let mut captures = Vec::with_capacity(self.outputs.len());
         for display in &mut self.outputs {

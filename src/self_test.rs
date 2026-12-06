@@ -200,6 +200,23 @@ impl Session {
     pub fn record_captures(&mut self, captures: Vec<FrameCapture>) {
         for capture in captures {
             self.presented_frames += 1;
+            {
+                let summary = self.outputs.entry(capture.output_id.clone()).or_default();
+                summary.extent = capture.extent;
+                summary.logical_extent = capture.logical_extent;
+                summary
+                    .presentation_format
+                    .clone_from(&capture.presentation_format);
+                summary.color_space.clone_from(&capture.color_space);
+                summary.transform = format!("{:?}", capture.transform);
+                summary.refresh_millihz = capture.refresh_millihz;
+                summary.gpu_name.clone_from(&capture.gpu_name);
+                summary
+                    .vulkan_api_version
+                    .clone_from(&capture.vulkan_api_version);
+                summary.driver_version = capture.driver_version;
+                summary.presented_frames += 1;
+            }
             let reference = match diagnostic_reference(
                 capture.extent,
                 capture.logical_extent,
@@ -215,21 +232,10 @@ impl Session {
                     continue;
                 }
             };
-            let summary = self.outputs.entry(capture.output_id.clone()).or_default();
-            summary.extent = capture.extent;
-            summary.logical_extent = capture.logical_extent;
-            summary
-                .presentation_format
-                .clone_from(&capture.presentation_format);
-            summary.color_space.clone_from(&capture.color_space);
-            summary.transform = format!("{:?}", capture.transform);
-            summary.refresh_millihz = capture.refresh_millihz;
-            summary.gpu_name.clone_from(&capture.gpu_name);
-            summary
-                .vulkan_api_version
-                .clone_from(&capture.vulkan_api_version);
-            summary.driver_version = capture.driver_version;
-            summary.presented_frames += 1;
+            let summary = self
+                .outputs
+                .get_mut(&capture.output_id)
+                .expect("capture output summary was recorded");
             for readback in capture.readbacks {
                 let stage = readback.stage.clone();
                 let result = summary.readbacks.entry(stage.clone()).or_default();
@@ -351,33 +357,34 @@ impl Session {
             .flat_map(|output| output.readbacks.values())
             .map(|readback| readback.mismatch_count)
             .sum::<u64>();
-        let required_checks_unavailable = setup_failed
-            || validation_unavailable
-            || self.presented_frames == 0
+        let execution_failed = mismatch_count > 0
+            || !self.validation_errors.is_empty()
+            || (!setup_failed && !self.errors.is_empty());
+        let readback_unavailable = self.presented_frames == 0
             || self.outputs.values().any(|output| {
                 !output
                     .readbacks
                     .get(REQUIRED_READBACK_STAGE)
                     .is_some_and(|readback| readback.supported && readback.frames > 0)
             });
-        let passed = !required_checks_unavailable
-            && mismatch_count == 0
-            && self.errors.is_empty()
-            && self.validation_errors.is_empty()
-            && !self.outputs.is_empty();
+        let required_checks_unavailable = setup_failed
+            || validation_unavailable
+            || self.outputs.is_empty()
+            || (!execution_failed && readback_unavailable);
+        let passed = !required_checks_unavailable && !execution_failed;
         let status = if passed {
             "passed"
-        } else if required_checks_unavailable {
-            "unsupported"
-        } else {
+        } else if execution_failed {
             "failed"
+        } else {
+            "unsupported"
         };
         let exit_code = if passed {
             0
-        } else if required_checks_unavailable {
-            2
-        } else {
+        } else if execution_failed {
             1
+        } else {
+            2
         };
 
         let output_reports = self
@@ -438,15 +445,15 @@ impl Session {
                         "driver_version": output.driver_version,
                     },
                     "dsc_state": "unknown",
-                    "status": if output.presented_frames == 0 {
-                        "unsupported"
-                    } else if validation_unavailable || !required_readback_available {
-                        "unsupported"
-                    } else if output.readbacks.values().any(|readback| readback.mismatch_count > 0)
-                        || !self.errors.is_empty()
-                        || !self.validation_errors.is_empty()
+                    "status": if !self.errors.is_empty() || !self.validation_errors.is_empty()
+                        || output.readbacks.values().any(|readback| readback.mismatch_count > 0)
                     {
                         "failed"
+                    } else if output.presented_frames == 0
+                        || validation_unavailable
+                        || !required_readback_available
+                    {
+                        "unsupported"
                     } else {
                         "passed"
                     },
@@ -751,9 +758,19 @@ fn compare(reference: &[u8], readback: &[u8], extent: [u32; 2]) -> Comparison {
         bounds[2] = bounds[2].max(x);
         bounds[3] = bounds[3].max(y);
     }
-    result.mismatch_count = result
-        .first_mismatch
-        .map_or(0, |_| count_mismatched_pixels(reference, readback));
+    result.mismatch_count = count_mismatched_pixels(reference, readback);
+    if reference.len() != readback.len() {
+        let pixel = (reference.len().min(readback.len()) / 4) as u32;
+        let x = pixel % extent[0].max(1);
+        let y = pixel / extent[0].max(1);
+        if result.first_mismatch.is_none() {
+            result.first_mismatch = Some([x, y]);
+        }
+        bounds[0] = bounds[0].min(x);
+        bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x);
+        bounds[3] = bounds[3].max(y);
+    }
     result.bounding_box = result.first_mismatch.map(|_| {
         [
             bounds[0],
@@ -767,25 +784,31 @@ fn compare(reference: &[u8], readback: &[u8], extent: [u32; 2]) -> Comparison {
 
 fn count_mismatched_pixels(reference: &[u8], readback: &[u8]) -> u64 {
     reference
-        .chunks_exact(4)
-        .zip(readback.chunks_exact(4))
+        .chunks(4)
+        .zip(readback.chunks(4))
         .filter(|(expected, actual)| expected != actual)
         .count() as u64
-        + reference
-            .chunks_exact(4)
-            .len()
-            .abs_diff(readback.chunks_exact(4).len()) as u64
+        + reference.chunks(4).len().abs_diff(readback.chunks(4).len()) as u64
 }
 
 fn difference_image(reference: &[u8], readback: &[u8]) -> Vec<u8> {
-    let mut diff = Vec::with_capacity(reference.len().max(readback.len()));
-    for (expected, actual) in reference.chunks_exact(4).zip(readback.chunks_exact(4)) {
-        let value = expected
-            .iter()
-            .zip(actual)
-            .map(|(expected, actual)| expected.abs_diff(*actual))
+    let pixels = reference.chunks(4).len().max(readback.chunks(4).len());
+    let mut diff = Vec::with_capacity(pixels * 4);
+    for pixel in 0..pixels {
+        let expected = reference
+            .get(pixel * 4..(pixel + 1) * 4)
+            .unwrap_or_default();
+        let actual = readback.get(pixel * 4..(pixel + 1) * 4).unwrap_or_default();
+        let value = (0..4)
+            .map(|channel| {
+                expected
+                    .get(channel)
+                    .copied()
+                    .unwrap_or_default()
+                    .abs_diff(actual.get(channel).copied().unwrap_or_default())
+            })
             .max()
-            .unwrap_or(0);
+            .unwrap_or_default();
         diff.extend_from_slice(&[value, value, value, 255]);
     }
     diff
