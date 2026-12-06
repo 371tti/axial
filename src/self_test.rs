@@ -3,12 +3,15 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
 
 const MAX_COMPARISON_SAMPLES: usize = 16;
+
+pub type ValidationMessages = Arc<Mutex<Vec<(&'static str, String)>>>;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -91,6 +94,7 @@ pub struct Session {
     validation_warnings: Vec<String>,
     validation_errors: Vec<String>,
     synchronization_validation: bool,
+    validation_messages: ValidationMessages,
     errors: Vec<String>,
     artifacts: Vec<Artifact>,
 }
@@ -172,6 +176,7 @@ impl Session {
             validation_warnings: Vec::new(),
             validation_errors: Vec::new(),
             synchronization_validation: false,
+            validation_messages: Arc::new(Mutex::new(Vec::new())),
             errors: Vec::new(),
             artifacts: Vec::new(),
         }
@@ -179,6 +184,10 @@ impl Session {
 
     pub fn duration(&self) -> Duration {
         self.config.duration
+    }
+
+    pub fn validation_messages(&self) -> ValidationMessages {
+        Arc::clone(&self.validation_messages)
     }
 
     pub fn begin(&mut self) {
@@ -301,6 +310,15 @@ impl Session {
     }
 
     pub fn finish(mut self, backend_error: Option<String>) -> u8 {
+        let validation_messages = std::mem::take(
+            &mut *self
+                .validation_messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        for (severity, message) in validation_messages {
+            self.record_validation_message(severity, message);
+        }
         if let Some(error) = backend_error {
             self.record_error(error);
         }

@@ -32,14 +32,17 @@ impl DrmOutput {
     pub fn new_for_self_test(
         session: &mut LibSeatSession,
         paths: &[PathBuf],
+        validation_messages: crate::self_test::ValidationMessages,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::new_with_vulkan(session, paths, Vulkan::new_for_self_test)
+        Self::new_with_vulkan(session, paths, |paths| {
+            Vulkan::new_for_self_test(paths, validation_messages)
+        })
     }
 
     fn new_with_vulkan(
         session: &mut LibSeatSession,
         paths: &[PathBuf],
-        create_vulkan: fn(&[PathBuf]) -> Result<Vulkan, Box<dyn Error>>,
+        create_vulkan: impl FnOnce(&[PathBuf]) -> Result<Vulkan, Box<dyn Error>>,
     ) -> Result<Self, Box<dyn Error>> {
         let mut vulkan = create_vulkan(paths)?;
         let layout = output_layout()?;

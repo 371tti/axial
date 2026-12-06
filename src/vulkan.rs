@@ -103,7 +103,7 @@ impl Vulkan {
     pub fn new(paths: &[PathBuf]) -> Result<Self, Box<dyn Error>> {
         #[cfg(feature = "debug-test")]
         {
-            return Self::new_inner(paths, false);
+            return Self::new_inner(paths, false, None);
         }
         #[cfg(not(feature = "debug-test"))]
         {
@@ -112,13 +112,19 @@ impl Vulkan {
     }
 
     #[cfg(feature = "debug-test")]
-    pub fn new_for_self_test(paths: &[PathBuf]) -> Result<Self, Box<dyn Error>> {
-        Self::new_inner(paths, true)
+    pub fn new_for_self_test(
+        paths: &[PathBuf],
+        validation_messages: crate::self_test::ValidationMessages,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::new_inner(paths, true, Some(validation_messages))
     }
 
     fn new_inner(
         paths: &[PathBuf],
         #[cfg(feature = "debug-test")] enable_validation: bool,
+        #[cfg(feature = "debug-test")] validation_message_sink: Option<
+            crate::self_test::ValidationMessages,
+        >,
     ) -> Result<Self, Box<dyn Error>> {
         let entry = unsafe { Entry::load()? };
         let app = vk::ApplicationInfo::default()
@@ -187,7 +193,7 @@ impl Vulkan {
                 extensions.push(name.as_ptr());
             }
             validation_layer_names.push(layer.as_ptr());
-            let messages = Arc::new(Mutex::new(Vec::new()));
+            let messages = validation_message_sink.expect("self-test validation sink is required");
             debug_create_info =
                 debug_create_info.user_data(Arc::as_ptr(&messages) as *mut std::ffi::c_void);
             validation_messages = Some(messages);
@@ -949,15 +955,19 @@ impl Drop for Vulkan {
             }
             return;
         }
+        #[cfg(feature = "debug-test")]
+        let validation = self.validation.take();
         unsafe {
             #[cfg(feature = "debug-test")]
-            if let Some(validation) = self.validation.take() {
+            if let Some(validation) = &validation {
                 validation
                     .loader
                     .destroy_debug_utils_messenger(validation.messenger, None);
             }
             self.instance.destroy_instance(None);
         }
+        #[cfg(feature = "debug-test")]
+        drop(validation);
     }
 }
 

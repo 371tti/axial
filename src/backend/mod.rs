@@ -130,7 +130,12 @@ fn run_inner(mut mode: RunMode<'_>) -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "debug-test")]
     #[allow(unused_mut)]
     let mut output = if mode.self_test.is_some() {
-        drm::DrmOutput::new_for_self_test(&mut session, &paths)?
+        let validation_messages = mode
+            .self_test
+            .as_deref()
+            .expect("self-test mode was checked")
+            .validation_messages();
+        drm::DrmOutput::new_for_self_test(&mut session, &paths, validation_messages)?
     } else {
         drm::DrmOutput::new(&mut session, &paths)?
     };
