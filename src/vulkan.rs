@@ -28,6 +28,10 @@ struct Output {
     format: vk::Format,
     #[cfg(feature = "debug-test")]
     color_space: vk::ColorSpaceKHR,
+    #[cfg(feature = "debug-test")]
+    surface_current_transform: vk::SurfaceTransformFlagsKHR,
+    #[cfg(feature = "debug-test")]
+    swapchain_pre_transform: vk::SurfaceTransformFlagsKHR,
     surface_loader: ash::khr::surface::Instance,
     surface: vk::SurfaceKHR,
     command_pool: vk::CommandPool,
@@ -630,6 +634,8 @@ impl Vulkan {
                 vulkan_api_version: self.api_version.clone(),
                 driver_version: self.driver_version,
                 frame_id: output.frame.present_id.saturating_sub(1),
+                surface_current_transform: format!("{:?}", output.surface_current_transform),
+                swapchain_pre_transform: format!("{:?}", output.swapchain_pre_transform),
                 readbacks,
             });
         }
@@ -719,6 +725,8 @@ impl Vulkan {
         } else {
             caps.current_extent
         };
+        let surface_current_transform = caps.current_transform;
+        let swapchain_pre_transform = surface_current_transform;
         let presentation_readback_supported = request_presentation_readback
             && caps
                 .supported_usage_flags
@@ -741,8 +749,8 @@ impl Vulkan {
             planes[plane as usize].current_stack_index,
             extent.width,
             extent.height,
-            caps.current_transform,
-            caps.current_transform,
+            surface_current_transform,
+            swapchain_pre_transform,
         );
         let format = unsafe {
             surface_loader.get_physical_device_surface_formats(physical_device, surface)?
@@ -812,7 +820,7 @@ impl Vulkan {
                     .image_array_layers(1)
                     .image_usage(image_usage)
                     .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-                    .pre_transform(caps.current_transform)
+                    .pre_transform(swapchain_pre_transform)
                     .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
                     .present_mode(vk::PresentModeKHR::FIFO)
                     .clipped(true),
@@ -945,6 +953,10 @@ impl Vulkan {
             format: format.format,
             #[cfg(feature = "debug-test")]
             color_space: format.color_space,
+            #[cfg(feature = "debug-test")]
+            surface_current_transform,
+            #[cfg(feature = "debug-test")]
+            swapchain_pre_transform,
             surface_loader,
             surface,
             command_pool,

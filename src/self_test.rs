@@ -39,6 +39,8 @@ pub struct FrameCapture {
     pub presentation_format: String,
     pub color_space: String,
     pub transform: Transform,
+    pub surface_current_transform: String,
+    pub swapchain_pre_transform: String,
     pub refresh_millihz: i32,
     pub gpu_name: String,
     pub vulkan_api_version: String,
@@ -54,6 +56,8 @@ struct OutputSummary {
     presentation_format: String,
     color_space: String,
     transform: String,
+    surface_current_transform: String,
+    swapchain_pre_transform: String,
     refresh_millihz: i32,
     gpu_name: String,
     vulkan_api_version: String,
@@ -217,6 +221,12 @@ impl Session {
                     .clone_from(&capture.presentation_format);
                 summary.color_space.clone_from(&capture.color_space);
                 summary.transform = format!("{:?}", capture.transform);
+                summary
+                    .surface_current_transform
+                    .clone_from(&capture.surface_current_transform);
+                summary
+                    .swapchain_pre_transform
+                    .clone_from(&capture.swapchain_pre_transform);
                 summary.refresh_millihz = capture.refresh_millihz;
                 summary.gpu_name.clone_from(&capture.gpu_name);
                 summary
@@ -446,6 +456,8 @@ impl Session {
                     "presentation_format": output.presentation_format,
                     "color_space": output.color_space,
                     "transform": output.transform,
+                    "surface_current_transform": output.surface_current_transform,
+                    "swapchain_pre_transform": output.swapchain_pre_transform,
                     "refresh_millihz": output.refresh_millihz,
                     "gpu": {
                         "name": output.gpu_name,
