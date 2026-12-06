@@ -1,11 +1,11 @@
 # T002 — Phase 0 Hardware Matrix
 
 **Status:** Pending  
-**Plan:** [Validation Protocol §1](../plans/full/Rendering-Validation-and-Benchmark.md#1-phase-0-validation-scope)
+**Plan:** [Validation Protocol §1](../plans/full/Rendering-Validation-and-Benchmark.md#1-phase-0-validation-scope), [§3](../plans/full/Rendering-Validation-and-Benchmark.md#3-performance-baseline)
 
 ## Goal
 
-RTX 4070 SUPERと対象の4Kディスプレイ2台で、T01–T10、指定された通常Scene代表操作、VT / Session、30分以上のT10連続描画を記録する。
+RTX 4070 SUPERと対象の4Kディスプレイ2台で、T01–T10、指定された通常Scene代表操作、VT / Session、30分以上のT10連続描画、および現在のDirect Display経路の性能Baselineを記録する。
 
 ## Acceptance criteria
 
@@ -14,6 +14,9 @@ RTX 4070 SUPERと対象の4Kディスプレイ2台で、T01–T10、指定され
 - 実画面の縞、複製、ちらつき、Rotation、Pixel欠落・反復、Frame混在、意図しないTearingを確認。
 - Driver / Modeが原因という結論は独立した対照条件で裏付ける。
 - 各RunのJSON Reportと、実画面・Kernel・Driver情報を関連づけて記録する。
+- Rendering Validation and Benchmark Protocol §3のB01–B08をRelease Buildで計測する。Validation、GPU Readback、Forced GPU Synchronizationを無効にし、各Runを15秒Warm-up + 60秒計測、5回繰り返す。
+- Outputごと・RunごとのRaw MeasurementをJSONまたはCSVで保存し、個別Runの統計と各Run p95の中央値をMarkdown要約へ記録する。
+- 正確に取得できないMetricは推定値またはN/Aと取得方法を明記し、異なるRefresh RateのOutputを混ぜて集計しない。
 
 ## Execution dependency
 
@@ -22,3 +25,4 @@ T001のSelf-Testが実機で起動し、Readbackと終了処理を報告でき�
 ## Progress log
 
 - 2026-12-07: 実機試験は未実施。ユーザー提供の過去写真と`docs/workarounds.md`の記録は既知の観測として扱い、合格証拠にはしない。
+- 2026-12-07: Phase 0 Gateに含まれる性能BaselineがTask条件から漏れていたため、B01–B08のRelease計測・反復・Raw Data保存条件を追加。性能計測は正確性検証とは別Runで行う。実機測定は未実施。
