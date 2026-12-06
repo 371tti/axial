@@ -8,7 +8,7 @@
 |---|---|---|---|
 | [T001](T001-phase-0-self-test.md) | Phase 0用feature-gated CLI self-testとGPU Readback比較 | In progress | — |
 | [T002](T002-phase-0-hardware-matrix.md) | RTX 4070 SUPER / 4K 2出力の必須Test Matrixを実機検証 | Pending | T001 |
-| [T003](T003-phase-0-root-cause.md) | Readback・同期・Presentationの証拠に基づく描画異常の修正 | Pending | T001 |
+| [T003](T003-phase-0-root-cause.md) | Readback・同期・Presentationの証拠に基づく描画異常の修正 | In progress | T001 |
 | [T004](T004-phase-1-resource-lifetime.md) | Phase 1: Device/Queue共有、Timeline同期、Buffer所有権と寿命 | Pending | Phase 0 gate |
 | [T005](T005-phase-2-scheduling.md) | Phase 2: Output別Event-driven schedulingとbounded backpressure | Pending | T004 |
 | [T006](T006-phase-3-atomic-kms.md) | Phase 3: DRM Atomic KMS Presentation Backend | Pending | T004, T005 |

@@ -32,7 +32,8 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - Compute Target Bufferを毎Frame ReadbackしてRGBA8に正規化し、完全一致で比較する。Surfaceが`TRANSFER_SRC`を許す場合はPresentation Imageも別StageとしてReadbackする。未対応ならそのStageを`unsupported`と記録する。
 - JSONに環境、物理/論理Extent、Transform、Refresh Rate、GPU/Driver/Vulkan情報、Format、Color Space、Readback Stage別のFrame数・Hash・比較結果・Validation Messageを記録する。不一致時はStageごとに最初のReference / Readback / Difference画像をRaw RGBAで保存する。
 - 自己診断時のGPU Fence / Present Waitは500ms Timeoutを使い、完了しない場合はPassにしない。通常起動の無期限Waitは未変更で、原因調査Task T003に残す。
-- `cargo check --features debug-test`と`cargo check`は両方成功。警告なし。
+- `cargo fmt --all -- --check`、`cargo build --features debug-test`、`cargo build`、`bash -n test.sh`、`git diff --check`が成功。警告なし。
+- Feature有効時にVT1から起動を試す安全なCLI smokeで、TTY制限により終了コード2と`unsupported` JSON Reportが生成された。これは引数・初期化失敗Report経路の確認であり、GPUや描画経路の検証ではない。
 - 実機起動は未実施。この作業環境はVT1かつTTYではなく、要求されたTTY3・RTX 4070 SUPERでの自己診断確認はできていない。
 
 ## Implementation notes
@@ -65,3 +66,4 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 
 - 2026-12-07: 現行コードを確認。CLI、Readback比較なし。Present完了は無期限wait。実装着手前。
 - 2026-12-07: Feature-gated CLI、CPU Reference、Compute Target Readback、任意のPresentation Image Readback、Synchronization Validation記録を実装。Feature有効/無効の`cargo check`が成功。TTY3実機起動と正常終了の確認待ち。
+- 2026-12-07: Feature有効/無効Build、format、Shell構文、差分検査が成功。VT1からの安全なsetup-failure smokeでJSONと終了コード2を確認。実機描画の検査は未実施。

@@ -1,6 +1,6 @@
 # T003 — Phase 0 Root Cause and Correction
 
-**Status:** Pending  
+**Status:** In progress
 **Plan:** [Architecture Phase 0](../plans/full/Rendering-Architecture.md#phase-0-correctness-and-baseline), [Validation Protocol §1.3](../plans/full/Rendering-Validation-and-Benchmark.md#13-additional-isolation-runs)
 
 ## Goal
@@ -18,3 +18,6 @@ ReadbackとPresentation/同期の記録を用いて描画破損の発生段階�
 ## Progress log
 
 - 2026-12-07: 調査候補は複数残っており、現時点で根本原因は未確定。
+- 2026-12-07: 既存の30Hz実行ログではRTX 4070 SUPER、NVIDIA 620.85.02、DP-5 `3840x2160@29970mHz`、DP-6 `3840x2160@30000mHz`を確認。画面下部の水平ノイズが残り、Kernel Logに`nv_flip == NULL`とhead 0/1のflip event timeoutがある。終了自体は正常だが、当該実行はself-testではなく、GPU Readback・Vulkan Validation結果もないため、原因箇所やDriver起因を確定する証拠ではない。詳細は[30Hz実行ログ](../test-logs/dsc-check-20261207-032350-39455-max-30hz.log)と[既知問題・回避策](../docs/workarounds.md)。
+- 2026-12-07: 静的コード確認では、`Vulkan::create_output()`が出力ごとにVkDeviceとQueue、Swapchain、Frame同期物を作成している。単一Physical Deviceにつき1 Logical Deviceという設計方針と異なるため調査候補として残すが、これだけでは描画破損との因果関係は示せない。また通常経路はPresent完了を無期限waitし、各出力のsubmit後に出力ごとにwaitする。いずれも変更せず、実機self-testのReadback・Validation・Present結果と照合する。
+- 次の切り分けはTTY3で`./test.sh --self-test 10`を実行し、Compute Targetと対応可能なPresentation Imageの比較結果、Vulkan/Synchronization Validation、Kernel Log、実画面の症状を同じ実行記録に揃える。現環境はVT1かつ非TTYであり、この操作と物理画面確認は実施できない。
