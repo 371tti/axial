@@ -1086,6 +1086,7 @@ fn submit_frame(
     infos: &[OutputInfo],
     wait_timeout: u64,
 ) -> Result<(), Box<dyn Error>> {
+    let acquire_wait_stage = vk::PipelineStageFlags::TRANSFER;
     let scene = render::scene(
         wm,
         info,
@@ -1227,7 +1228,7 @@ fn submit_frame(
         let image = output.images[image_index as usize];
         output.device.cmd_pipeline_barrier(
             output.command_buffer,
-            vk::PipelineStageFlags::TOP_OF_PIPE,
+            acquire_wait_stage,
             vk::PipelineStageFlags::TRANSFER,
             vk::DependencyFlags::empty(),
             &[],
@@ -1358,7 +1359,7 @@ fn submit_frame(
             output.queue,
             &[vk::SubmitInfo::default()
                 .wait_semaphores(&[output.frame.image_available])
-                .wait_dst_stage_mask(&[vk::PipelineStageFlags::TRANSFER])
+                .wait_dst_stage_mask(&[acquire_wait_stage])
                 .command_buffers(&[output.command_buffer])
                 .signal_semaphores(&[output.frame.render_finished])],
             output.frame.fence,

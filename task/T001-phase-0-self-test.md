@@ -39,7 +39,7 @@ TTYから実行できる自己診断CLIを実装し、現行の通常描画・GP
 - `cargo fmt --all -- --check`、`cargo build --features debug-test`、`cargo build`、`bash -n test.sh`、`git diff --check`が成功。警告なし。
 - Feature有効時にVT1から起動を試す安全なCLI smokeで、TTY制限により終了コード2と`unsupported` JSON Reportが生成された。これは引数・初期化失敗Report経路の確認であり、GPUや描画経路の検証ではない。
 - `--static`を指定した場合は最初の診断FrameをReadbackした後に再描画を強制せず、指定Durationまで待機する。省略時はFrame IDを更新する連続描画となり、Reportに`render_mode`を記録する。
-- 実機起動は未実施。この作業環境はVT1かつTTYではなく、要求されたTTY3・RTX 4070 SUPERでの自己診断確認はできていない。
+- TTY3実機で2回起動を確認。両Runとも2 OutputのCompute Target / Presentation Image Readbackは完全一致したが、各Run 1 Frameで停止し、両OutputのAcquire後Image Layout TransitionにSynchronization Validationの`WRITE_AFTER_READ`が出た。Self-Testは`failed`。詳細はT003の実機記録を参照。
 
 ## Implementation notes
 
@@ -83,3 +83,4 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: Readback長異常のMismatch座標がReference画像の外へ出ないよう補正。画像外の余剰データは末尾Pixelに紐づけ、既存の不一致数とLength差で異常を判定する。実機検証は未実施。
 - 2026-12-07: Output TransformとVulkan SurfaceのCurrent Transform / Swapchain Pre-transform設定値をJSONへ分けて記録するよう追加。回転の設定値とWSIへ指定する変換を実機Report上で照合できる。`cargo fmt --all -- --check`、Feature有効/無効の`cargo build`が成功。実機Reportは未取得。
 - 2026-12-07: Self-Testの各比較Sampleに取得したSwapchain Image Indexを、Output情報にSwapchain Image Countを追加。Output単位のPresent IDとともに先頭の比較Sampleと不一致Sampleの画像Indexを追える。`cargo fmt --all`およびFeature有効/無効の`cargo build`が成功。実機Reportは未取得。
+- 2026-12-07: TTY3実機でSelf-Testを2回実施。各RunはValidation Errorを検出して`failed`となり、修正前の現行経路では2 Output各1 FrameのみReadback。実機検証は継続。
