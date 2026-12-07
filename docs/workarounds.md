@@ -36,6 +36,8 @@ The Axial `620.85.02` capture also recorded `Flip event timeout` and `nv_flip ==
 
 **Workaround:** No verified workaround is known yet. The 30 Hz cap alone is insufficient for this symptom. Keep this separate from the DSC-related left/right duplication when comparing runs, and record each symptom independently.
 
+After fixing the Acquire-to-layout-transition validation error, a 2026-12-07 self-test still produced the same lower-screen noise in the user's photo. Both Compute Target and pre-present Presentation Image Readbacks matched the CPU reference exactly, with no Vulkan or Synchronization Validation messages, but each output completed only one frame in 24.8 seconds and the kernel log still recorded flip timeouts on both heads. This narrows the observed fault to after the captured Presentation Image or to a condition not represented by that readback; it does not identify the cause. No mitigation is verified. The next controlled isolation is to run DP-5 and DP-6 separately at the same 30 Hz cap and compare their artifacts and per-stage call timings.
+
 ## Updating this file
 
 Add an entry when an issue is confirmed in the target setup and requires a temporary operating change. Include the symptom, affected hardware/software configuration, steps that mitigate it, how to undo the mitigation, evidence, and any remaining symptoms. Keep suspected causes labeled as suspected until a controlled run confirms them.

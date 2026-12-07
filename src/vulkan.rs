@@ -12,6 +12,8 @@ use std::{
 
 #[cfg(feature = "debug-test")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "debug-test")]
+use std::time::Instant;
 
 use ash::{Device, Entry, Instance, vk};
 
@@ -70,6 +72,8 @@ struct FrameSync {
     present_pending: bool,
     #[cfg(feature = "debug-test")]
     swapchain_image_index: Option<u32>,
+    #[cfg(feature = "debug-test")]
+    timings_ns: crate::self_test::FrameTimingsNs,
 }
 
 struct DisplayOutput {
@@ -502,13 +506,24 @@ impl Vulkan {
             if !output.frame.present_pending {
                 continue;
             }
-            match unsafe {
+            #[cfg(feature = "debug-test")]
+            let present_wait_started = Instant::now();
+            let present_wait_result = unsafe {
                 output.frame.present_wait.wait_for_present(
                     output.swapchain,
                     output.frame.present_id,
                     wait_timeout,
                 )
-            } {
+            };
+            #[cfg(feature = "debug-test")]
+            {
+                output.frame.timings_ns.present_wait = present_wait_started
+                    .elapsed()
+                    .as_nanos()
+                    .min(u128::from(u64::MAX))
+                    as u64;
+            }
+            match present_wait_result {
                 Ok(()) => {
                     output.frame.present_pending = false;
                     output.frame.present_id += 1;
@@ -573,19 +588,29 @@ impl Vulkan {
         }
         self.draw(wm)?;
         let wait_timeout = self.wait_timeout();
-        for display in &self.outputs {
-            let output = display.output.as_ref().ok_or("DRM output is inactive")?;
-            unsafe {
+        for display in &mut self.outputs {
+            let output = display.output.as_mut().ok_or("DRM output is inactive")?;
+            #[cfg(feature = "debug-test")]
+            let capture_fence_wait_started = Instant::now();
+            let capture_fence_wait_result = unsafe {
                 output
                     .device
                     .wait_for_fences(&[output.frame.fence], true, wait_timeout)
-                    .map_err(|error| {
-                        format!(
-                            "output {} self-test render fence wait failed: {error}",
-                            display.info.name
-                        )
-                    })?;
+            };
+            #[cfg(feature = "debug-test")]
+            {
+                output.frame.timings_ns.capture_fence_wait = capture_fence_wait_started
+                    .elapsed()
+                    .as_nanos()
+                    .min(u128::from(u64::MAX))
+                    as u64;
             }
+            capture_fence_wait_result.map_err(|error| {
+                format!(
+                    "output {} self-test render fence wait failed: {error}",
+                    display.info.name
+                )
+            })?;
         }
 
         let mut captures = Vec::with_capacity(self.outputs.len());
@@ -641,6 +666,7 @@ impl Vulkan {
                     .swapchain_image_index
                     .expect("the self-test frame acquired a swapchain image"),
                 swapchain_image_count: output.images.len() as u32,
+                timings_ns: output.frame.timings_ns,
                 surface_current_transform: format!("{:?}", output.surface_current_transform),
                 swapchain_pre_transform: format!("{:?}", output.swapchain_pre_transform),
                 readbacks,
@@ -977,6 +1003,8 @@ impl Vulkan {
                 present_pending: false,
                 #[cfg(feature = "debug-test")]
                 swapchain_image_index: None,
+                #[cfg(feature = "debug-test")]
+                timings_ns: crate::self_test::FrameTimingsNs::default(),
             },
             source,
             source_memory,
@@ -1086,6 +1114,10 @@ fn submit_frame(
     infos: &[OutputInfo],
     wait_timeout: u64,
 ) -> Result<(), Box<dyn Error>> {
+    #[cfg(feature = "debug-test")]
+    {
+        output.frame.timings_ns = crate::self_test::FrameTimingsNs::default();
+    }
     let acquire_wait_stage = vk::PipelineStageFlags::TRANSFER;
     let scene = render::scene(
         wm,
@@ -1097,9 +1129,15 @@ fn submit_frame(
     );
     let bytes = (scene.len() * std::mem::size_of::<u32>()) as u64;
     unsafe {
+        #[cfg(feature = "debug-test")]
+        let render_fence_wait_started = Instant::now();
         output
             .device
             .wait_for_fences(&[output.frame.fence], true, wait_timeout)?;
+        #[cfg(feature = "debug-test")]
+        {
+            output.frame.timings_ns.render_fence_wait = elapsed_ns(render_fence_wait_started);
+        }
         if bytes > output.source_capacity {
             output.device.destroy_buffer(output.source, None);
             output.device.free_memory(output.source_memory, None);
@@ -1124,12 +1162,19 @@ fn submit_frame(
         )?;
         ptr::copy_nonoverlapping(scene.as_ptr() as *const u8, mapped.cast(), bytes as usize);
         output.device.unmap_memory(output.source_memory);
-        let (image_index, _) = output.swapchain_loader.acquire_next_image(
+        #[cfg(feature = "debug-test")]
+        let acquire_started = Instant::now();
+        let acquire_result = output.swapchain_loader.acquire_next_image(
             output.swapchain,
             wait_timeout,
             output.frame.image_available,
             vk::Fence::null(),
-        )?;
+        );
+        #[cfg(feature = "debug-test")]
+        {
+            output.frame.timings_ns.acquire_next_image = elapsed_ns(acquire_started);
+        }
+        let (image_index, _) = acquire_result?;
         #[cfg(feature = "debug-test")]
         {
             output.frame.swapchain_image_index = Some(image_index);
@@ -1355,7 +1400,9 @@ fn submit_frame(
         );
         output.device.end_command_buffer(output.command_buffer)?;
         output.device.reset_fences(&[output.frame.fence])?;
-        output.device.queue_submit(
+        #[cfg(feature = "debug-test")]
+        let queue_submit_started = Instant::now();
+        let queue_submit_result = output.device.queue_submit(
             output.queue,
             &[vk::SubmitInfo::default()
                 .wait_semaphores(&[output.frame.image_available])
@@ -1363,7 +1410,12 @@ fn submit_frame(
                 .command_buffers(&[output.command_buffer])
                 .signal_semaphores(&[output.frame.render_finished])],
             output.frame.fence,
-        )?;
+        );
+        #[cfg(feature = "debug-test")]
+        {
+            output.frame.timings_ns.queue_submit = elapsed_ns(queue_submit_started);
+        }
+        queue_submit_result?;
         let ids = [output.frame.present_id];
         let wait = [output.frame.render_finished];
         let swapchains = [output.swapchain];
@@ -1375,11 +1427,23 @@ fn submit_frame(
             .image_indices(&indices)
             .push_next(&mut present_id);
         output.frame.present_pending = true;
-        output
+        #[cfg(feature = "debug-test")]
+        let queue_present_started = Instant::now();
+        let queue_present_result = output
             .swapchain_loader
-            .queue_present(output.queue, &present)?;
+            .queue_present(output.queue, &present);
+        #[cfg(feature = "debug-test")]
+        {
+            output.frame.timings_ns.queue_present = elapsed_ns(queue_present_started);
+        }
+        queue_present_result?;
     }
     Ok(())
+}
+
+#[cfg(feature = "debug-test")]
+fn elapsed_ns(started: Instant) -> u64 {
+    started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
 }
 
 unsafe fn create_buffer(

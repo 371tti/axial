@@ -84,3 +84,14 @@ Exit code `0`はCPU Reference一致、Synchronization Validation有効、観測�
 - 2026-12-07: Output TransformとVulkan SurfaceのCurrent Transform / Swapchain Pre-transform設定値をJSONへ分けて記録するよう追加。回転の設定値とWSIへ指定する変換を実機Report上で照合できる。`cargo fmt --all -- --check`、Feature有効/無効の`cargo build`が成功。実機Reportは未取得。
 - 2026-12-07: Self-Testの各比較Sampleに取得したSwapchain Image Indexを、Output情報にSwapchain Image Countを追加。Output単位のPresent IDとともに先頭の比較Sampleと不一致Sampleの画像Indexを追える。`cargo fmt --all`およびFeature有効/無効の`cargo build`が成功。実機Reportは未取得。
 - 2026-12-07: TTY3実機でSelf-Testを2回実施。各RunはValidation Errorを検出して`failed`となり、修正前の現行経路では2 Output各1 FrameのみReadback。実機検証は継続。
+- 2026-12-07: Acquire後のImage Layout TransitionのStage修正後、TTY3でSelf-Testを再実行。JSONは`passed`、Synchronization Validationは有効でerror/warningなし、DP-5/DP-6双方のCompute TargetとPresentation Image Readbackは完全一致した。一方で各Outputは1 Frameのみ、要求10秒に対し経過24.8秒。ユーザー撮影の画面では以前と同じ下側ノイズが残り、Kernel Logにも両headのFlip Timeoutが記録された。内部画像一致は物理Scanout正常の証明にならない。JSON: [self-test-20261207-114744-89065.json](../test-logs/self-test-20261207-114744-89065.json)、Log: [axial-diagnostic-20261207-114744-89065.log](../test-logs/axial-diagnostic-20261207-114744-89065.log)。
+- 2026-12-07: 次回のOutput単独比較でAcquire / Queue Submit / Queue Present / Present Wait / Fence Waitの所要時間を比較できるよう、`debug-test`時だけ各StageのNanosecond計測をJSONの比較Sampleへ追加。通常Buildには計測コードを含めない。TTY3での再確認待ち。
+
+## 下側ノイズのOutput単独比較
+
+一度に変更する条件をOutput数だけにするため、DP-5とDP-6を個別に同じ30Hz・連続診断で実行する。写真、JSONの`duration_ms` / `presented_frame_count` / `timings_ns`、Kernel Logを比較する。
+
+```bash
+AXIAL_TEST_CASE=DP-5-single AXIAL_OUTPUTS=DP-5 ./test.sh --self-test 10
+AXIAL_TEST_CASE=DP-6-single AXIAL_OUTPUTS=DP-6 ./test.sh --self-test 10
+```

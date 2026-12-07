@@ -48,7 +48,18 @@ pub struct FrameCapture {
     pub frame_id: u64,
     pub swapchain_image_index: u32,
     pub swapchain_image_count: u32,
+    pub timings_ns: FrameTimingsNs,
     pub readbacks: Vec<ReadbackCapture>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameTimingsNs {
+    pub render_fence_wait: u64,
+    pub acquire_next_image: u64,
+    pub queue_submit: u64,
+    pub queue_present: u64,
+    pub present_wait: u64,
+    pub capture_fence_wait: u64,
 }
 
 #[derive(Default)]
@@ -309,6 +320,14 @@ impl Session {
                     "stage": stage,
                     "frame_id": capture.frame_id,
                     "swapchain_image_index": capture.swapchain_image_index,
+                    "timings_ns": {
+                        "render_fence_wait": capture.timings_ns.render_fence_wait,
+                        "acquire_next_image": capture.timings_ns.acquire_next_image,
+                        "queue_submit": capture.timings_ns.queue_submit,
+                        "queue_present": capture.timings_ns.queue_present,
+                        "present_wait": capture.timings_ns.present_wait,
+                        "capture_fence_wait": capture.timings_ns.capture_fence_wait,
+                    },
                     "reference_hash": reference_hash,
                     "readback_hash": readback_hash,
                     "mismatched_pixel_count": comparison.mismatch_count,
