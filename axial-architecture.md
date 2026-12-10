@@ -1,0 +1,693 @@
+# Axial Architecture
+
+## 1. Overview
+
+Axial は、2 次元論理空間上の矩形を合成する Vulkan ベースの Wayland Compositor である。
+
+- Axis-Aligned Rectangle を基本プリミティブとする。
+- Graphics Pipeline と GPU の固定機能を活用する。
+- WM の操作体系・空間構成・描画表現を自由に変更可能とする。
+- 状態の所有権を明確にし、論理状態の変更を Single Writer に限定する。
+- 不要な抽象化・コピー・待機・特殊処理経路を導入しない。
+- Protocol・GPU API・外部リソースの利用契約を守る。
+
+本書は初期実装の仕様であり、将来の完成形を規定するものではない。
+汎用的な機構で複雑性を管理するのではなく、対象範囲を制限して複雑性そのものを減らす。
+
+## 2. Crate Structure
+
+```text
+       axial-wm
+           │
+      axial-core
+       /       \
+axial-renderer  axial-wl
+```
+
+| Crate | 責務 |
+|---|---|
+| `axial-renderer` | GPU Resource、Texture、Shader、描画実行、GPU 同期 |
+| `axial-wl` | Wayland Protocol、Surface、Input、Session、DRM/KMS |
+| `axial-core` | EventLoop、WM API、描画入力生成、描画・表示の調停 |
+| `axial-wm` | Layout、Interaction、Camera、Animation、Policy |
+
+Renderer と WL は互いに依存しない。Renderer は単独利用可能とし、Core は両者を統合する WM 開発用 Runtime Library とする。
+
+Core は境界で必要な値・FD・ID を受け渡す。これらの受け渡しだけを目的とした汎用 Backend Interface や追加 Crate は導入しない。
+
+## 3. State Ownership
+
+| 状態 | 所有主体 |
+|---|---|
+| Protocol State / SurfaceTree / Window Role | WL / Smithay |
+| Protocol Pending State | WL / Smithay |
+| Seat / Focus / Grab / Output | WL |
+| DRM Framebuffer / KMS 利用状態 | WL |
+| Window Placement / Order / Camera / Animation | WM |
+| Surface と現在の Texture の対応 | Core |
+| 描画需要 / 提出と表示の対応 | Core |
+| Texture / Pipeline / RenderTarget / GPU Submission | Renderer |
+
+論理状態は単一の EventLoop 上で変更する。状態変更の途中で描画を開始しない。
+
+WM の論理配置、WL の SurfaceTree、Core の Texture 対応から、描画直前に一時的な DrawList を生成する。Renderer は永続的な Scene を持たない。
+
+```text
+WM Layout ──────────────┐
+WL SurfaceTree ─────────┼─ Core: DrawList ─ Renderer ─ KMS
+Core Surface Texture ───┘
+```
+
+- 同じ論理状態を別の Registry に複製しない。
+- 共有可変状態・連鎖的な変更通知・全体の状態世代管理を導入しない。
+- GPU が実行中に参照するリソースとパラメータのみを利用終了まで固定する。
+- Scene 全体の不変化、ArcSwap、永続 Snapshot は不要とする。
+
+## 4. WM Runtime
+
+```rust
+fn main() {
+    axial_core::run(AxialWm::new());
+}
+
+trait WindowManager {
+    fn update(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        event: Event,
+    ) -> WmResponse;
+
+    fn layout(
+        &self,
+        desktop: &DesktopView<'_>,
+        now: Instant,
+    ) -> Layout;
+}
+```
+
+`update` は WM 内部の状態を変更し、Runtime・Protocol に対する要求を返す。`layout` は現在の配置を生成する副作用のない処理とする。
+
+```rust
+struct WmResponse {
+    actions: Vec<Action>,
+    input: InputDisposition,
+}
+
+enum Action {
+    Focus(Option<WindowId>),
+    Configure(WindowId, ConfigureRequest),
+    Close(WindowId),
+    Redraw,
+}
+
+enum InputDisposition {
+    Forward,
+    Consume,
+}
+```
+
+型は設計上の概念を示すものであり、公開 API の厳密なシグネチャは実装時に確定する。
+
+- WM は ID・値型・読み取り専用 View を使用する。
+- Wayland Object・Vulkan Handle・Runtime 内部への可変参照を公開しない。
+- WM 内部の配置変更を Command として表現する必要はない。
+- `DesktopView` は呼び出し時に構築し、長期保持しない。
+- 入力の消費・転送は WL の Grab・Serial・Seat の規則に従う。転送済みの押下と解放の整合性を維持する。
+- Protocol 要求は対象 ID と状態を検証して適用する。
+
+WM は同一 Process 内で実行する。IPC・Serialization・Hot Reload は導入しない。
+
+### Configure
+
+Configure は非同期要求とし、応答待ちで EventLoop を停止しない。
+
+```text
+WM Request → Configure → Client ACK / Commit → Event → Updated Layout
+```
+
+ACK と Buffer Commit は区別する。応答まで現在の確定済み Content を使用し、配置・拡大縮小は WM が決定する。
+
+複数 Client の応答を待ち合わせる Transaction・Timeout Engine は設けない。
+
+## 5. Logical Space / Layout
+
+初期実装では単一の論理空間と単一の Viewport を使用する。World は座標系であり、Image や独立した Registry を持たない。
+
+```rust
+struct Rect {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+}
+
+struct Camera {
+    origin: [i64; 2],
+    fractional_offset: [f64; 2],
+    scale: f64,
+}
+
+struct Layout {
+    camera: Camera,
+    items: Vec<LayoutItem>,
+    next_frame: bool,
+}
+
+enum LayoutItem {
+    Window(WindowPlacement),
+    Rectangle(RectanglePlacement),
+}
+
+struct WindowPlacement {
+    window: WindowId,
+    origin: [i64; 2],
+    scale: f64,
+    effect: Effect,
+}
+```
+
+- World 座標は i64 の論理ピクセル座標で保持する。
+- Camera 原点との差分を整数演算で求めてから浮動小数点へ変換する。
+- 座標演算は Overflow を検査する。非有限値・非正の Scale・不正な Rect を拒否する。
+- 遠方の矩形は f32 への変換前に除外する。巨大な可視矩形の変換精度は検証済みの座標範囲に制限する。
+- Window の Scale と Camera の Scale は描画座標への変換に反映する。
+- 描画順序は配列順とする。Depth Buffer・数値 Layer は使用しない。
+- Window の移動は原点の変更によって行い、SurfaceTree の各座標を更新しない。
+
+Group・Element Registry・SceneGraph は導入しない。Window のグループ操作は WM の配置方針として実装する。
+
+`RectanglePlacement` は装飾等の矩形、`Effect` は Shader と固定形式の Parameters、および必要な Visual Bounds を表す。
+
+## 6. Composition
+
+Core は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、Viewport 座標の DrawList を生成する。
+
+```rust
+struct DrawItem {
+    rect: RenderRect,
+    uv: [[f32; 2]; 4],
+    texture: Option<TextureRef>,
+    shader: ShaderId,
+    parameters: Parameters,
+}
+```
+
+- SurfaceTree は Smithay の順序付き Traversal を利用する。
+- Buffer Transform・Buffer Scale・Surface Offset・Subsurface Position を反映する。
+- XDG Window Geometry と Surface のローカル座標を区別する。
+- Popup の座標・描画順序・Grab は Protocol の規則に従う。
+- UV によって回転・反転・切り出しを表現する。
+- Shader による変形を含む Visual Bounds で Viewport Culling を行う。
+- Visual Bounds を保証できない描画は Culling しない。
+- 同じ Texture を複数の DrawItem から参照可能とする。
+- DrawList は実行直前に生成し、未実行の DrawList を蓄積しない。
+
+論理形状と視覚的な変形は区別する。Shader が変形する場合も、描画契約と Bounds を WM が定義する。
+
+## 7. State Update
+
+独立した Transaction System は導入しない。Wayland の Pending State と同期 Subsurface の原子性は Smithay の状態確定機構を利用する。
+
+```text
+Protocol Commit
+    → Smithay State Applied
+    → Reflect All Related Surface Changes
+    → Notify WM / Apply Actions
+    → Invalidate
+```
+
+- Commit の通知と実際の状態確定を区別する。
+- 同期 Subsurface の未確定状態を独立して描画しない。
+- 確定した親子の Content・Geometry・Order をすべて反映してから描画可能とする。
+- 確定した Buffer を処理する際は、読み取りと必要な割り当てを検証し、失敗した場合は不整合な状態を描画せず Protocol に適合する失敗処理を行う。
+- WM は単一の `update` 内で複数 Window を変更できる。
+- 描画前に複数の Commit が確定した場合、順序どおりに状態を反映し、最新の確定済み状態を描画する。
+
+原子性は EventLoop の処理境界によって確保する。非同期処理や外部 Protocol 要求をまたぐ原子性・Rollback は提供しない。
+
+## 8. Texture / SHM
+
+初期実装の Client Buffer は SHM のみとする。内部生成 Texture も許容する。
+
+Core は Surface ごとの現在の Texture を保持する。Renderer は Texture の Image・Staging・Upload 状態を管理する。
+
+Frame・FrameStream・FramePolicy・Content Registry は導入しない。
+
+```text
+Client SHM
+    → CPU Copy into Renderer-owned Staging
+    → GPU Upload
+    → Sampled Image
+```
+
+新しい Buffer が確定した時点で Client Memory を Renderer 所有の Staging にコピーする。Core は WL の読み取り処理と Renderer の Staging Allocation を接続する。
+
+- Smithay の SHM 読み取り機構を利用し、Format・Extent・Stride・Offset・メモリ範囲を検証する。
+- ARGB8888 / XRGB8888 を初期対応 Format とする。
+- 初期実装では新たに確定した Buffer を全体コピーする。部分 Damage によるコピー最適化は行わない。
+- 同じ `wl_buffer` の再 Attach も新たな Content として扱い、ID の一致だけでコピーを省略しない。
+- 新たな Buffer の Attach を伴わない Commit は、既存のコピー済み Content を維持して確定した Surface State を反映する。
+- NULL Buffer の Attach が確定した場合は Content を除去する。
+- Client Memory を今後参照しないことを確認した時点で、WL が Buffer Release を処理する。未確定状態や複数 Surface での利用も考慮し、同じ Buffer の残存利用を無視しない。
+- コピー済み Texture の寿命は `wl_buffer` の寿命から独立させる。
+
+Texture は論理的に不変とし、更新時は参照を置き換える。
+GPU Allocation は実際の利用完了後に再利用してよい。
+
+GPU Upload は Texture が初めて描画される Submission に含める。独立した Upload Job Queue は持たない。描画前に置き換えられた未使用 Texture は破棄できる。
+
+Upload 完了後は Staging を解放する。GPU が使用中の Texture と Staging は Submission が保持する。
+
+### Resource Limits
+
+Buffer Extent、Client ごとの Surface / Buffer / Protocol Resource 数、未処理 Frame Callback 数、Staging Memory、GPU Memory に有限の上限を設ける。
+
+- 個々のサイズだけでなく、Current・Pending・InFlight を含む実際の総使用量を制限する。
+- 計算時の整数 Overflow と割り当て失敗を処理する。
+- 上限超過時は未処理要求を無制限に保持せず、該当する Protocol のエラー処理、または Client の切断を行う。
+- 汎用 Backpressure / Admission Engine は導入しない。
+
+## 9. Renderer
+
+Renderer の入力は RenderTarget・DrawList・描画時刻である。Window・Surface・World を認識しない。
+
+```rust
+impl Renderer {
+    fn render(
+        &mut self,
+        target: RenderTargetId,
+        items: &[DrawItem],
+        time: RenderTime,
+    ) -> Result<(), RenderError>;
+
+    fn poll_completion(&mut self) -> Result<Completion, RenderError>;
+}
+```
+
+```text
+Required Uploads
+    → Graphics Pipeline
+    → Ordered Draws
+    → Hardware Blending
+    → RenderTarget
+```
+
+- 単一 PhysicalDevice / LogicalDevice / Graphics Queue。
+- GPU Submission は同時に 1 件まで。
+- Vulkan Dynamic Rendering と Synchronization2 を使用する。
+- 頂点は Vertex Shader 内で生成する。
+- Rasterization・Clipping・Scissor・Blending は GPU の固定機能を使用する。
+- 初期実装は通常の Descriptor Set と DrawItem ごとの Draw Call を許容する。
+- 描画順序を変更する Batching は行わない。
+- Viewport 全体を再描画する。
+
+Upload・Draw・外部出力に必要な命令と Barrier を直接記録する。汎用 RenderGraph・Operation Graph・自動 Hazard Analysis は導入しない。
+
+## 10. Shader / Animation
+
+WM は起動時に信頼された Shader を登録できる。Shader は Slang から SPIR-V にコンパイルする。
+
+共通 Interface は固定する。
+
+- 矩形座標・UV
+- Texture / Sampler
+- 固定形式の Element Parameters
+- Viewport Parameters
+- 相対描画時刻
+
+Shader Interface と必要な Device Limits を検証する。
+Vertex Shader は頂点生成・座標変換・視覚的変形、Fragment Shader は Sampling・色変換・装飾・視覚効果を担当する。
+
+描画結果の書き込みは Color Attachment に限定する。任意の Storage Buffer / Image 書き込み、Compute Shader、動的 Interface 生成は導入しない。Shader は信頼された WM のコードであり、外部 Shader を隔離する仕組みは設けない。
+
+### Animation
+
+WM が開始時刻・継続時間・終了状態を所有する。Parameters と相対時刻を渡し、単純な補間は Shader 内で実行可能とする。
+
+`layout` の `next_frame` は表示中の Animation に継続描画が必要な場合に true とする。
+
+```text
+Layout(now) → Parameters / Time → Render
+```
+
+Animation Engine・TransitionTable・Keyframe Registry は導入しない。
+
+- Animation の開始時に描画需要を発行する。
+- 非表示 Animation のためだけに描画を継続しない。
+- 終了状態を評価して描画するまで需要を失わない。
+- 終了状態を含む表示に失敗した場合は再描画する。
+- 入力判定に反映する論理的な変形は WM が定義する。
+
+## 11. Color / Alpha
+
+初期色域は sRGB とし、合成表現は Linear RGB + Premultiplied Alpha とする。
+
+| 入力 | Alpha 表現 | Linear Premultiplied への変換 |
+|---|---|---|
+| XRGB8888 | Opaque | `Decode(RGB)`、Alpha = 1 |
+| ARGB8888 | Premultiplied Encoded | `Decode(RGB / Alpha) * Alpha` |
+
+Client Content は sRGB と仮定する。Alpha が 0 の場合は RGB を 0 とし、Alpha 自体には TransferFunction を適用しない。
+
+ARGB8888 は UNORM Texture から取得し、Shader で明示的に変換する。初期 Sampling は Nearest に限定する。
+
+固定機能による Premultiplied Source-over Blending：
+
+```text
+ColorBlendOp   = ADD
+SrcColorFactor = ONE
+DstColorFactor = ONE_MINUS_SRC_ALPHA
+AlphaBlendOp   = ADD
+SrcAlphaFactor = ONE
+DstAlphaFactor = ONE_MINUS_SRC_ALPHA
+```
+
+Shader の出力は Linear Premultiplied とする。背景を含む最終画像は不透明とし、sRGB に符号化して Scanout する。
+
+対象 GPU で sRGB Attachment と Export / Scanout の互換性が得られる場合は直接描画する。得られない場合は Linear Attachment と最終 Encode Pass を使用する。
+
+初期実装では Phase 0 で一方の経路に固定する。両方の汎用切り替え機構は導入しない。TransferFunction の二重適用を禁止する。
+
+HDR・広色域・ICC Profile・汎用 Color Management は扱わない。
+
+## 12. GPU Synchronization / Lifetime
+
+Renderer は単一の InFlight Submission を保持する。
+
+```rust
+struct Submission {
+    // Fence, CommandBuffer, Descriptor and execution resources
+    resources: Vec<ResourceRef>,
+}
+```
+
+- GPU が使用する Texture・Staging・Pipeline・Descriptor・Target 等を完了まで保持する。
+- 論理状態の更新によって提出済みの描画入力が変化しないようにする。
+- GPU Completion は Fence の状態によって確認する。
+- 初期実装は InFlight 時のみ EventLoop の Timer で Fence を非ブロッキング Poll する。Busy Loop は行わない。
+- GPU Completion を待つために EventLoop を停止しない。
+- Command Buffer・Descriptor・一時メモリは GPU 完了後に再利用する。
+
+Barrier は固定された経路ごとに明示する。
+
+```text
+Host Write → Upload / Transfer Write → Shader Read
+External Target Acquire → Color Attachment
+Color Attachment → External Target Release
+```
+
+非 Coherent Host Memory では必要な Flush を行う。Image Layout・必要なアクセス同期・外部 Queue Family Ownership を Vulkan と対象 Driver の契約に従って処理する。
+
+InFlight 1 や Fence 完了を理由に Memory Dependency を省略しない。
+
+GPU Completion と KMS による利用終了は独立した条件である。
+
+汎用 AccessState Engine・複数 Queue・Timeline Scheduler・固定フレーム数によるリソース解放は導入しない。
+
+## 13. Physical Output
+
+Single GPU・Single Output を前提とし、Vulkan WSI は使用しない。
+
+```text
+Vulkan RenderTarget
+    → DMA-BUF Export
+    → DRM Framebuffer
+    → Atomic KMS
+    → Display
+```
+
+Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
+
+### Capability
+
+- `VK_EXT_physical_device_drm` により Vulkan と DRM Device を対応付ける。
+- Rendering・External Memory Export・KMS Scanout の共通 Format / Modifier を検証する。
+- Vulkan の External Image Format Capability と Plane Layout を取得する。
+- DRM Framebuffer の Fourcc・Modifier・Plane・Pitch・Offset を正しく設定する。
+- Modifier の内部構造を独自に解釈しない。
+- FD の寿命と所有権移譲を RAII で管理する。
+
+最初は実機で確認した単一の構成を対象とする。必要な機能がない環境では原因を明示して終了する。
+
+### Double Buffering
+
+RenderTarget は 2 枚、未完了の PageFlip は 1 件までとする。
+
+```text
+Available → Rendering → Ready → Queued → ScanningOut
+    ↑                                          │
+    └────── Replaced by a completed flip ──────┘
+```
+
+この図はライフサイクルを表し、GPU と KMS の状態を重複して保持する統合 State Registry を設けない。
+
+- 初回 Modeset は有効な描画済み Target を用いて行う。初回には旧 Front が存在しない場合がある。
+- GPU と KMS の双方から利用されていない Target のみを描画先に選択する。
+- GPU 完了と外部 Ownership Release を確認してから Atomic KMS Commit を行う。
+- Commit 成功時は新 Target を Queued とし、旧 Front は引き続き ScanningOut として扱う。
+- PageFlip 完了時に新 Target を Front とし、置き換えられた旧 Front を再利用可能とする。
+- KMS Commit 失敗時は旧 Front を維持する。新 Target は未 Queued であることを確認した場合のみ再利用できる。
+- KMS の利用状態が不明な場合は Target を再利用せず、安全な停止に移行する。
+- 初期構成・Mode 設定には Atomic Test Commit を利用する。
+
+初期実装では GPU 完了前の KMS 提出、追加 Scanout Buffer、Direct Scanout、Hardware Overlay、Hardware Cursor を導入しない。
+
+## 14. Scheduling / EventLoop
+
+描画需要は単一の Dirty Flag で管理する。
+
+```rust
+struct RenderDemand {
+    dirty: bool,
+}
+```
+
+Dirty の発生源は確定済み Surface の変化、WM の配置・Camera・Parameters・Cursor の変更、Animation の開始、処理可能な可視 Surface の Frame Callback 要求とする。
+
+```text
+CanRender = Dirty
+         && GpuIdle
+         && NoPendingPageFlip
+         && TargetAvailable
+```
+
+描画可能になった時点で最新状態から Layout と DrawList を生成する。
+
+- Submit 成功時に今回の需要を消費する。`layout.next_frame` が true の場合は次回の需要を維持する。
+- Submit 後の状態変更は Dirty を再設定する。
+- Submit / KMS Commit の失敗時は再描画需要を失わない。再試行には有限の間隔・回数を設ける。
+- 可視 Surface の Frame Callback だけが存在する場合も、初期実装では 1 回描画して進行させる。提出済みの Callback を重ねて描画需要に数えない。
+- 非表示 Surface の Callback だけで描画を継続しない。
+
+```text
+EventLoop
+    → Dispatch Wayland / Input / DRM / Timer
+    → Reflect Committed State
+    → Update WM / Apply Actions
+    → Process GPU Completion / Presentation
+    → Render If Possible
+    → Wait For Events
+```
+
+GPU Completion と PageFlip は別の Event とする。PageFlip を継続描画の進行基準とし、独立した FrameClock・Deadline Prediction・Slack Scheduling は導入しない。
+
+状態変更を処理する区間と描画を開始する区間を分離する。イベントの連続供給によって描画が永久に延期されないよう、Dispatch の処理量を制限する。
+
+描画需要も未完了の実行もない場合は EventLoop を休止させ、GPU を実行しない。
+
+## 15. Wayland / Input
+
+Smithay を利用する。初期 Protocol は `wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` とする。
+
+必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
+
+基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
+
+### Frame Callback
+
+Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。
+
+初期実装では PageFlip 成功を通知の基準とする。
+
+- Submission の対象となる可視 Surface の確定済み Callback を WL がまとめて取得し、対応する表示結果まで保持する。
+- 表示成功時は該当 Callback を一度だけ通知し、提出後に確定した Callback は次回以降に処理する。
+- 表示失敗時は未通知 Callback を次回の処理対象に戻す。破棄済み Surface 等の Callback は Protocol に従って処理する。
+- 非表示 Surface の Callback は抑制し、再表示時に処理を再開する。
+- 初期実装では Occlusion Culling を行わないため、完全遮蔽は判定しない。
+
+Buffer Release は Client Memory の利用終了に基づいて独立に処理する。Presentation Feedback は初期実装では公開しない。
+
+### Input
+
+WL は Input Device・Seat・Serial・Focus・Grab を管理する。WM は操作の消費・Focus 方針・Window 操作を決定する。
+
+Core は WM の論理 Layout と WL の確定済み SurfaceTree から Hit Test を行う。
+
+```text
+Output Position
+    → Inverse Camera Transform
+    → Inverse Window Transform
+    → Surface-local Position
+    → Input Region Test
+```
+
+- 描画順序の逆順で探索する。
+- 描画と Hit Test は同じ論理配置規則を使用する。
+- 初期実装では Hit Test は現在の論理状態・時刻に基づく。実表示時刻の Animation との厳密な一致は保証しない。
+- Shader による視覚的変形への自動追従は行わない。必要な論理的変形は WM が指定する。
+- 装飾・Popup・Subsurface・Input Region・Cursor の扱いを区別する。
+- WM の操作判断は Protocol 上の Grab や Serial の規則を無効化しない。
+
+## 16. Initialization / Error Handling
+
+```text
+Initialize → Active → Shutdown
+```
+
+起動時に Session・GPU・Output・Mode・Format / Modifier を確定する。初期化不能な構成では原因を明示して終了する。
+
+一時的な KMS エラーは有限の再試行を許容する。継続不能な場合は安全に停止する。
+
+Device Lost は致命的エラーとし、正常な GPU Completion として扱わない。
+Output 消失・Session Revocation・継続不能な構成変更では新規描画と権限を失った KMS 操作を停止する。
+
+終了時は Session の規則に従い、可能な範囲で Scanout を停止し、GPU・KMS・DRM Framebuffer の利用状態に応じてリソースを破棄する。
+
+通常経路では `vkDeviceWaitIdle` を使用しない。正常終了時の GPU 完了待ちは許容する。Device Lost や権限喪失時に完了を無条件に仮定しない。
+
+自動 Device Recovery・DeviceEpoch・復旧用画像バックアップは導入しない。
+
+## 17. Initial Scope
+
+| 項目 | 初期実装 |
+|---|---|
+| PhysicalDevice / LogicalDevice / Graphics Queue | 各 1 |
+| GPU InFlight / EventLoop | 各 1 |
+| Output / Seat | 各 1 |
+| Logical Space / Viewport | 各 1 |
+| Client Buffer | SHM（ARGB8888 / XRGB8888） |
+| Scanout | DMA-BUF Export / Atomic KMS |
+| Scanout Buffer | 2 枚 |
+| State Management | Single Writer |
+| Composition | 一時的な DrawList |
+| Scheduling | Dirty Flag / PageFlip |
+| Descriptor | 通常の Descriptor Set |
+| Sampling | Nearest |
+| Color | Linear Premultiplied / sRGB |
+| WM | 同一 Process |
+| Animation | WM / Shader Parameters |
+
+### 非対応・非導入事項
+
+- Client DMA-BUF Import / Explicit Sync Protocol
+- 複数 GPU / 複数 Output / 複数 Seat
+- Fractional Scaling Protocol / Viewporter / Presentation Feedback
+- FIFO / Commit Timing Protocol / XWayland
+- Direct Scanout / Hardware Overlay / Hardware Cursor
+- 矩形単位の Damage Tracking / Occlusion Culling
+- Compute 合成 / HDR / ICC Profile / 広色域
+- Bindless / 大規模 Instancing / Texture Atlas
+- WM IPC / Hot Reload / Device Recovery / Hotplug Recovery
+- 永続 Scene / ECS / 汎用 SceneGraph / RenderGraph
+- 汎用 Transaction / Frame Queue / Resource Hazard Engine
+
+非対応機能のための Placeholder・Trait・Registry・設定項目は作らない。
+
+SHM のみをサポートする初期実装は、Axial の基礎を検証するための Compositor であり、一般的な GPU アクセラレーション対応 Client の日常利用を保証するものではない。
+
+## 18. Implementation Order
+
+### Phase 0 — Hardware Verification
+
+- Vulkan と DRM Device の対応付け。
+- 必須 Feature と External Memory Capability の検証。
+- RenderTarget の Export と DRM Framebuffer の作成。
+- Atomic KMS による実機表示と Double Buffering。
+- GPU と KMS の Ownership / Layout / Lifetime の検証。
+- sRGB 出力経路の確定。
+
+最初に最大の環境依存リスクを解消する。この段階では WM や汎用 Renderer を構築する必要はない。
+
+### Phase 1 — Renderer
+
+- Texture Upload・矩形・UV・Draw Order。
+- Linear Premultiplied Alpha Blending。
+- 単一 Submission・Fence・Resource Lifetime。
+- Wayland に依存しない Offscreen Rendering の検証。
+
+### Phase 2 — Minimal Compositor
+
+- Smithay・EventLoop・SHM Surface。
+- XDG Shell・Popup・Subsurface。
+- Input・Focus・Cursor。
+- Buffer Release・Frame Callback。
+- 物理 Output への表示と有限の Resource Limits。
+
+### Phase 3 — Axial WM
+
+- i64 Logical Space・Camera。
+- 自由な Window Placement と Interaction。
+- 固定 Interface の Custom Shader・Animation。
+
+ここまでを初期実装とする。
+
+### 次段階
+
+日常利用に向け、Client DMA-BUF Import と適切な Implicit / Explicit Synchronization、外部 Buffer の利用権・Release を優先して追加する。
+その後の複数 Output・描画品質・性能改善は、具体的な要求と計測結果に基づいて決定する。
+将来機能の内部構造は本書では規定しない。
+
+## 19. Acceptance Criteria
+
+- [ ] 対象 GPU / Output で Vulkan から Atomic KMS への表示が成立する。
+- [ ] SHM Client の表示・移動・Resize ができる。
+- [ ] 同期 Subsurface の関連状態が途中経過を表示せず反映される。
+- [ ] Popup・Focus・Grab・Input Region・Cursor が整合する。
+- [ ] Buffer Release 後の Client Memory 再利用が安全である。同一 Buffer の再 Attach・複数利用・Detach・破棄も確認する。
+- [ ] GPU 実行中の Texture 置換・Window 破棄が安全である。
+- [ ] 非表示 Surface の再表示と Frame Callback の進行が正常である。
+- [ ] 提出後の Commit に対する Frame Callback を早期通知しない。
+- [ ] Camera の遠方移動、拡大縮小、座標 Overflow を検証する。
+- [ ] Alpha 0、半透明合成、描画順序、sRGB 出力が参照値と整合する。
+- [ ] 静止画面で不要な GPU Submission を継続しない。
+- [ ] Animation の終了状態が表示される。
+- [ ] 過剰な Client 供給や割り当て失敗時にも使用量が無制限に増加しない。
+- [ ] KMS Commit 失敗時に ScanningOut / Queued Target を再利用しない。
+- [ ] Vulkan Validation Layer で未解決のエラーがない。
+- [ ] Custom Shader と Animation によって Axial 固有の表現が可能である。
+
+Validation Layer の成功だけで外部同期や Protocol の正当性が保証されるわけではない。実機試験と失敗経路の試験も行う。
+
+## 20. Design Invariants
+
+1. 各論理状態には唯一の所有主体が存在する。
+2. 論理状態の変更は Single Writer に限定する。
+3. 確定済みの状態のみを使用し、関連する状態更新の途中で描画しない。
+4. 描画入力は必要になった時点で生成する。
+5. GPU が参照する内容は利用終了まで変更・破棄しない。
+6. Client Buffer・GPU Execution・Physical Presentation の寿命を区別する。
+7. リソースの再利用は実際の利用完了に基づく。
+8. 描画需要がない場合は描画せず、未実行の描画 Job を蓄積しない。
+9. 不要なコピー・待機・中間表現を導入しない。
+10. Protocol と GPU API の正当性を単純化の対象にしない。
+11. 具体的な要求の存在しない機構を導入しない。
+
+```text
+WM       = Policy / Logical Space
+Core     = Runtime / Coordination
+WL       = Protocol / Device I/O
+Renderer = Resources / Draw Execution
+```
+
+## References
+
+実装時には採用した Smithay のバージョン、対象 Vulkan Driver、Linux DRM/KMS の仕様を確認する。
+
+- [Wayland Protocol Specification](https://wayland.freedesktop.org/docs/html/apa.html)
+- [Smithay — Wayland Compositor](https://docs.rs/smithay/latest/smithay/wayland/compositor/)
+- [Smithay — DRM Backend](https://smithay.github.io/smithay/smithay/backend/drm/index.html)
+- [Vulkan Specification — Synchronization and Cache Control](https://docs.vulkan.org/spec/latest/chapters/synchronization.html)
+- [Vulkan Specification — Additional Capabilities](https://docs.vulkan.org/spec/latest/chapters/capabilities.html)
+- [Linux DRM/KMS Documentation](https://docs.kernel.org/gpu/drm-kms.html)
+
+本書は設計仕様であり、実装済み・動作検証済みであることを示すものではない。
