@@ -1,0 +1,7 @@
+[package]
+name = "axial-wm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axial-core = { path = "../axial-core" }

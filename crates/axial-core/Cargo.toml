@@ -1,0 +1,9 @@
+[package]
+name = "axial-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axial-renderer = { path = "../axial-renderer" }
+axial-wl = { path = "../axial-wl" }
+smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend"] }

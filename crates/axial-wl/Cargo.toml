@@ -1,0 +1,9 @@
+[package]
+name = "axial-wl"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+drm = "0.14.1"
+libc = "0.2"
+smithay = { version = "0.7.0", default-features = false, features = ["backend_libinput", "backend_session_libseat", "backend_udev", "desktop", "wayland_frontend"] }

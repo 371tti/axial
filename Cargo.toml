@@ -3,4 +3,15 @@ name = "axial"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = [
+    "crates/axial-core",
+    "crates/axial-renderer",
+    "crates/axial-wl",
+    "crates/axial-wm",
+]
+resolver = "3"
+
 [dependencies]
+axial-core = { path = "crates/axial-core" }
+axial-wm = { path = "crates/axial-wm" }
