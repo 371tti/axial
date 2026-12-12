@@ -16,8 +16,8 @@ use wayland_client::{
     backend::WaylandError,
     delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_region, wl_registry, wl_seat,
-        wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
+        wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
 use wayland_protocols::xdg::shell::client::{
@@ -69,6 +69,7 @@ struct Client {
     frames: Vec<(u32, u32)>,
     synced: bool,
     key_serial: Option<u32>,
+    pointer_enter: Option<u32>,
 }
 
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
@@ -83,6 +84,23 @@ delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &wl_pointer::WlPointer,
+        e: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            wl_pointer::Event::Enter { serial, .. } => s.pointer_enter = Some(serial),
+            wl_pointer::Event::Leave { .. } => s.pointer_enter = None,
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(
@@ -361,6 +379,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let shm: wl_shm::WlShm = registry.bind(client.globals["wl_shm"], 1, &qh, ());
     let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 1, &qh, ());
     let _keyboard = seat.get_keyboard(&qh, ());
+    let pointer = seat.get_pointer(&qh, ());
     let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
     let root = comp.create_surface(&qh, ());
     let shell = xdg.get_xdg_surface(&root, &qh, ());
@@ -519,6 +538,54 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), root.id().protocol_id());
 
+    // Cursor offsets change the hotspot for the whole tree, independently
+    // of the zoomed window beneath it and of the current cursor buffer.
+    let serial = client.pointer_enter.unwrap();
+    let cursor = comp.create_surface(&qh, ());
+    let badge = comp.create_surface(&qh, ());
+    let badge_role = subs.get_subsurface(&badge, &cursor, &qh, ());
+    badge_role.set_position(0, 1);
+    file.write_all_at(&[255, 0, 0, 255, 0, 255, 0, 255], 220)?;
+    badge.attach(Some(&pair), 0, 0);
+    badge.commit();
+    pointer.set_cursor(serial, Some(&cursor), 1, 0);
+    cursor.offset(2, -1);
+    cursor.attach(Some(&pair), 0, 0);
+    cursor.commit();
+    sync(&mut client, &mut server)?;
+    let check_cursor = |rt: &mut Runtime<FixedLayout>, x, y| -> Result<()> {
+        let items = rt.desktop.draw(&layout)?.items;
+        let pixels = rt
+            .renderer
+            .render_offscreen(RenderTargetId::FIRST, &items, 0.)?;
+        for row in [y, y + 1] {
+            assert_eq!(&pixels.as_chunks::<4>().0[row * 96 + x], &[0, 255, 0, 255]);
+        }
+        Ok(())
+    };
+    check_cursor(&mut server, 14usize, 14usize)?;
+    cursor.attach(None, 0, 0);
+    cursor.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.draw(&layout)?.visible.len(), 2);
+    cursor.attach(Some(&pair), 0, 0);
+    cursor.commit();
+    sync(&mut client, &mut server)?;
+    check_cursor(&mut server, 14, 14)?;
+    pointer.set_cursor(serial, Some(&cursor), 0, 0);
+    pointer.set_cursor(serial.wrapping_sub(1), None, 0, 0);
+    sync(&mut client, &mut server)?;
+    check_cursor(&mut server, 13, 15)?;
+    pointer.set_cursor(serial, None, 0, 0);
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.draw(&layout)?.items.len(), 2);
+    pointer.set_cursor(serial, Some(&cursor), 0, 0);
+    cursor.destroy();
+    badge_role.destroy();
+    badge.destroy();
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.draw(&layout)?.items.len(), 3);
+
     // A key-triggered menu uses the serial actually delivered to this client.
     server.focus(Some(hit.window))?;
     server.control.keyboard_input(
@@ -575,10 +642,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .renderer
         .render(RenderTargetId::SECOND, &list.items, 0.)?;
     drop(list);
+    let released = client.releases;
     root.attach(Some(&red), 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;
-    assert_eq!(client.releases, 3);
+    assert_eq!(client.releases, released + 1);
     let until = Instant::now() + Duration::from_secs(3);
     while server.renderer.poll_completion()?.is_none() {
         if Instant::now() > until {

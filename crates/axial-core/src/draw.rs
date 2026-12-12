@@ -1,9 +1,9 @@
 use std::{cell::Cell, collections::HashSet};
 
 use axial_renderer::{Content, DrawItem};
-use axial_wl::CursorImage;
 use smithay::{
     desktop::PopupManager,
+    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, Size, Transform},
     wayland::{
@@ -295,8 +295,8 @@ impl Desktop {
         let pointer = self.pointer.map(f64::floor);
         let effect = Effect::default();
         match &self.cursor {
-            CursorImage::Hidden => {}
-            CursorImage::Default => {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Named(_) => {
                 list.items.push(DrawItem {
                     rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
                     uv: uv(Transform::Normal),
@@ -305,18 +305,26 @@ impl Desktop {
                     parameters: effect.parameters,
                 });
             }
-            CursorImage::Surface(root, hotspot) => {
+            CursorImageStatus::Surface(root) => {
+                let hotspot = with_states(root, |states| {
+                    states
+                        .data_map
+                        .get::<CursorImageSurfaceData>()
+                        .unwrap()
+                        .lock()
+                        .unwrap()
+                        .hotspot
+                });
                 let mut result = Ok(());
                 self.tree(
                     root,
-                    hotspot.map(|n| -i64::from(n)),
+                    [-i64::from(hotspot.x), -i64::from(hotspot.y)],
                     |surface, content, local, _| {
                         let rect = Projection {
                             position: pointer,
                             scale: 1.,
                         }
                         .offset(local)
-                        .offset(content.origin.map(i64::from))
                         .rect(content.size.map(f64::from));
                         match visible_rect(rect, 1., effect, self.size) {
                             Ok(Some(rect)) => {

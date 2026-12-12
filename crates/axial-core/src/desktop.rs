@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use axial_renderer::{Renderer, TextureFormat, TextureRef, is_device_lost};
-use axial_wl::{BufferUpdate, CursorImage, ShmFormat, SurfaceCommit, WaylandControl};
+use axial_wl::{BufferUpdate, ShmFormat, SurfaceCommit, WaylandControl};
 use smithay::{
+    input::pointer::CursorImageStatus,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::Transform,
     wayland::{
@@ -72,7 +73,7 @@ pub(super) struct Desktop {
     pub surfaces: HashMap<WlSurface, Surface>,
     pub size: [u32; 2],
     pub pointer: [f64; 2],
-    pub cursor: CursorImage,
+    pub cursor: CursorImageStatus,
     pub arrow: TextureRef,
     pub dirty: bool,
 }
@@ -85,7 +86,7 @@ impl Desktop {
             surfaces: HashMap::new(),
             size,
             pointer: size.map(|p| f64::from(p) / 2.0),
-            cursor: CursorImage::Default,
+            cursor: CursorImageStatus::default_named(),
             arrow: arrow(renderer)?,
             dirty: true,
         })
@@ -119,8 +120,8 @@ impl Desktop {
     }
 
     pub fn destroy_surface(&mut self, surface: &WlSurface) {
-        if matches!(&self.cursor, CursorImage::Surface(cursor, _) if cursor == surface) {
-            self.cursor = CursorImage::Default;
+        if matches!(&self.cursor, CursorImageStatus::Surface(cursor) if cursor == surface) {
+            self.cursor = CursorImageStatus::default_named();
             self.dirty = true;
         }
         self.dirty |= self.surfaces.remove(surface).is_some();
@@ -198,18 +199,6 @@ impl Desktop {
             current.origin = origin;
         }
         Ok(())
-    }
-
-    pub fn set_cursor(&mut self, cursor: CursorImage) {
-        // set_cursor supplies a new absolute hotspot. Only subsequent committed
-        // offsets may shift the image relative to that hotspot.
-        if let CursorImage::Surface(root, _) = &cursor
-            && let Some(content) = self.surfaces.get_mut(root)
-        {
-            content.origin = [0; 2];
-        }
-        self.cursor = cursor;
-        self.dirty = true;
     }
 }
 

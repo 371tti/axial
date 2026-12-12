@@ -35,7 +35,7 @@ use smithay::{
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{
-        compositor::{CompositorClientState, CompositorState, with_states},
+        compositor::{CompositorClientState, CompositorState},
         output::OutputHandler,
         selection::{
             SelectionHandler,
@@ -56,12 +56,6 @@ pub struct OutputMode {
     pub refresh_millihz: u32,
 }
 
-pub enum CursorImage {
-    Default,
-    Hidden,
-    Surface(WlSurface, [i32; 2]),
-}
-
 const MAX_CLIENTS: usize = 256;
 const MAX_CLIENTS_PER_DISPATCH: usize = 8;
 const MAX_CALLBACKS_PER_CLIENT: usize = 64;
@@ -75,7 +69,7 @@ pub enum WlEvent {
     ToplevelCreated(ToplevelSurface),
     ToplevelDestroyed(ToplevelSurface),
     ConfigureAck(WlSurface),
-    CursorImageChanged(CursorImage),
+    CursorImageChanged(CursorImageStatus),
     MoveRequest(ToplevelSurface, u32, [f64; 2]),
     ResizeRequest(ToplevelSurface, u32, [f64; 2], xdg_toplevel::ResizeEdge),
     ToplevelRequest(ToplevelSurface, ToplevelRequest),
@@ -135,22 +129,6 @@ impl SeatHandler for ProtocolState {
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
-        let image = match image {
-            CursorImageStatus::Hidden => CursorImage::Hidden,
-            CursorImageStatus::Named(_) => CursorImage::Default,
-            CursorImageStatus::Surface(surface) => {
-                let hotspot = with_states(&surface, |states| {
-                    states
-                        .data_map
-                        .get::<smithay::input::pointer::CursorImageSurfaceData>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .hotspot
-                });
-                CursorImage::Surface(surface, [hotspot.x, hotspot.y])
-            }
-        };
         self.events.push_back(WlEvent::CursorImageChanged(image));
     }
 }

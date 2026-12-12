@@ -9,6 +9,7 @@ use std::{
 };
 
 use smithay::{
+    input::pointer::CursorImageSurfaceData,
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum,
         backend::ClientId,
@@ -191,6 +192,22 @@ impl CompositorHandler for ProtocolState {
                     "buffer size is not a multiple of its scale",
                 );
                 return None;
+            }
+            // wl_surface.offset changes the cursor hotspot, including across
+            // detach/reattach. Subsurfaces share the same shifted origin.
+            if let Some(offset) = changes.delta
+                && let Some(cursor) = states.data_map.get::<CursorImageSurfaceData>()
+            {
+                let mut cursor = cursor.lock().unwrap();
+                let (Some(x), Some(y)) = (
+                    cursor.hotspot.x.checked_sub(offset.x),
+                    cursor.hotspot.y.checked_sub(offset.y),
+                ) else {
+                    surface.post_error(wl_surface::Error::InvalidOffset, "cursor hotspot overflow");
+                    return None;
+                };
+                cursor.hotspot = (x, y).into();
+                changes.delta = None;
             }
             info.extent.set(extent);
             let transform = Transform::from(attrs.buffer_transform);

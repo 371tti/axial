@@ -330,7 +330,8 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
                 WlEvent::CursorImageChanged(image) => {
-                    self.desktop.set_cursor(image);
+                    self.desktop.cursor = image;
+                    self.desktop.dirty = true;
                     None
                 }
                 WlEvent::TreeChanged => {
