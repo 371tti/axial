@@ -252,7 +252,13 @@ impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
     ) {
         // Each add/subtract appends a rectangle to Smithay's region. Counting
         // protocol objects alone cannot bound a single long-lived region.
-        if !matches!(request, wl_region::Request::Destroy) {
+        if let wl_region::Request::Add { width, height, .. }
+        | wl_region::Request::Subtract { width, height, .. } = request
+        {
+            // An empty rectangle changes no pixels. Smithay sizes are unsigned in meaning.
+            if width <= 0 || height <= 0 {
+                return;
+            }
             let len = state.region_lengths.entry(region.id()).or_default();
             if *len >= MAX_RECTS_PER_REGION || state.region_rects >= MAX_REGION_RECTS {
                 reject(region, "region rectangle limit exceeded");

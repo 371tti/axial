@@ -50,9 +50,8 @@ impl DesktopView<'_> {
                 (attrs.min_size.h, attrs.max_size.h),
             ]
             .map(|(min, max)| {
-                let min = min.max(1);
-                let max = if max == 0 { i32::MAX } else { max.max(min) };
-                [min as u32, max as u32]
+                let max = if max == 0 { i32::MAX } else { max };
+                [min.max(1) as u32, max as u32]
             })
         }))
     }

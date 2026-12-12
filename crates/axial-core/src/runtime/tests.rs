@@ -167,28 +167,89 @@ impl Dispatch<wl_callback::WlCallback, u32> for Client {
     }
 }
 
+const MODE: OutputMode = OutputMode {
+    width: 96,
+    height: 64,
+    refresh_millihz: 60_000,
+};
+
+fn connect(
+    server: &mut WaylandControl,
+    socket: &ListeningSocket,
+    path: &std::path::Path,
+) -> Result<(
+    Connection,
+    QueueHandle<Client>,
+    wl_registry::WlRegistry,
+    Client,
+)> {
+    let conn = Connection::from_socket(UnixStream::connect(path)?)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let registry = conn.display().get_registry(&qh, ());
+    conn.flush()?;
+    server.accept(socket)?;
+    server.dispatch();
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+    let mut client = Client::default();
+    queue.dispatch_pending(&mut client)?;
+    Ok((conn, qh, registry, client))
+}
+
+#[test]
+fn invalid_geometry_and_size_hints_only_disconnect_the_offending_client() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE)?;
+    for case in 0..4 {
+        let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 3, &qh, ());
+        let root = comp.create_surface(&qh, ());
+        let shell = xdg.get_xdg_surface(&root, &qh, ());
+        let top = shell.get_toplevel(&qh, ());
+        let (id, code) = match case {
+            0 => {
+                top.set_min_size(-1, 0);
+                (top.id(), xdg_toplevel::Error::InvalidSize as u32)
+            }
+            1 => {
+                top.set_min_size(100, 50);
+                top.set_max_size(0, 40);
+                root.commit();
+                (top.id(), xdg_toplevel::Error::InvalidSize as u32)
+            }
+            2 => {
+                shell.set_window_geometry(0, 0, 0, 2);
+                (shell.id(), xdg_surface::Error::InvalidSize as u32)
+            }
+            _ => {
+                let pos = xdg.create_positioner(&qh, ());
+                pos.set_parent_size(1, -1);
+                (pos.id(), xdg_positioner::Error::InvalidInput as u32)
+            }
+        };
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        assert!(conn.prepare_read().unwrap().read().is_err());
+        let err = conn.protocol_error().unwrap();
+        assert_eq!((err.object_id, err.code), (id.protocol_id(), code));
+    }
+    Ok(())
+}
+
 #[test]
 fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new(OutputMode {
-        width: 96,
-        height: 64,
-        refresh_millihz: 60_000,
-    })?;
-    let connect = |server: &mut WaylandControl| -> Result<_> {
-        let conn = Connection::from_socket(UnixStream::connect(&path)?)?;
-        let mut queue = conn.new_event_queue::<Client>();
-        let qh = queue.handle();
-        let registry = conn.display().get_registry(&qh, ());
-        conn.flush()?;
-        server.accept(&socket)?;
-        server.dispatch();
-        server.flush()?;
-        conn.prepare_read().unwrap().read()?;
-        let mut client = Client::default();
-        queue.dispatch_pending(&mut client)?;
+    let mut server = WaylandControl::new(MODE)?;
+    let surfaces = |server: &mut WaylandControl| -> Result<_> {
+        let (conn, qh, registry, client) = connect(server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
             registry.bind(client.globals["wl_compositor"], 5, &qh, ());
         let subs: wl_subcompositor::WlSubcompositor =
@@ -196,7 +257,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
         let surface = comp.create_surface(&qh, ());
         Ok((conn, qh, surface, comp, subs))
     };
-    let (good, qh, live, comp, _) = connect(&mut server)?;
+    let (good, qh, live, comp, _) = surfaces(&mut server)?;
     let check = |server: &mut WaylandControl, conn: &Connection, destroyed| -> Result<()> {
         conn.flush()?;
         server.dispatch();
@@ -209,13 +270,13 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
         Ok(())
     };
 
-    let (bad, handle, waiting, _, _) = connect(&mut server)?;
+    let (bad, handle, waiting, _, _) = surfaces(&mut server)?;
     for _ in 0..65 {
         waiting.frame(&handle, 1);
     }
     check(&mut server, &bad, 1)?;
 
-    let (bad, handle, parent, compositor, subs) = connect(&mut server)?;
+    let (bad, handle, parent, compositor, subs) = surfaces(&mut server)?;
     let child = compositor.create_surface(&handle, ());
     let _role = subs.get_subsurface(&child, &parent, &handle, ());
     for _ in 0..1025 {
@@ -223,7 +284,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     }
     check(&mut server, &bad, 2)?;
 
-    let (bad, handle, _, compositor, _) = connect(&mut server)?;
+    let (bad, handle, _, compositor, _) = surfaces(&mut server)?;
     let region = compositor.create_region(&handle, ());
     for i in 0..1025 {
         region.add(i, 0, 1, 1);
@@ -253,13 +314,8 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 #[test]
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
-    let size = [96, 64];
-    let mode = OutputMode {
-        width: size[0],
-        height: size[1],
-        refresh_millihz: 60_000,
-    };
-    let control = WaylandControl::new(mode)?;
+    let size = [MODE.width, MODE.height];
+    let control = WaylandControl::new(MODE)?;
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("wayland");
     let clients = ListeningSocket::bind_absolute(socket.clone())?;
@@ -308,7 +364,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
     let root = comp.create_surface(&qh, ());
     let shell = xdg.get_xdg_surface(&root, &qh, ());
-    let _top = shell.get_toplevel(&qh, ());
+    let top = shell.get_toplevel(&qh, ());
+    top.set_max_size(1, 1);
     root.commit();
     sync(&mut client, &mut server)?;
     assert!(client.configured);
@@ -335,6 +392,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert!(server.desktop.surfaces.is_empty());
     assert_eq!(client.releases, 0);
 
+    // The new minimum temporarily exceeds the old maximum, but this commit
+    // resets the width limit and sets a valid height limit.
+    top.set_min_size(2, 0);
+    top.set_max_size(0, 3);
     shell.set_window_geometry(1, 0, 3, 3);
     root.set_buffer_scale(2);
     root.attach(Some(&red), 0, 0);
@@ -356,6 +417,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let hit = server.desktop.hit(&layout, None)?.unwrap();
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
+    assert_eq!(
+        server.desktop.view().size_limits(hit.window),
+        Some([[2, i32::MAX as u32], [1, 3]])
+    );
 
     // A WM decoration blocks new clicks but must not steal an implicit grab.
     let [x, y] = layout.camera.origin;
@@ -409,6 +474,18 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(target(&server), root.id().protocol_id());
     role.set_sync();
     role.set_position(2, 1);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), child.id().protocol_id());
+
+    // A geometry-only change moves the local origin without a new buffer.
+    server.desktop.dirty = false;
+    shell.set_window_geometry(0, 0, 4, 3);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(server.desktop.dirty);
+    assert_eq!(target(&server), root.id().protocol_id());
+    shell.set_window_geometry(1, 0, 3, 3);
     root.commit();
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), child.id().protocol_id());

@@ -1,7 +1,8 @@
+mod dispatch;
+
 use std::error::Error;
 
 use smithay::{
-    delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, find_popup_root_surface,
     },
@@ -28,8 +29,6 @@ use smithay::{
 };
 
 use super::{BufferUpdate, ProtocolState, ToplevelRequest, WaylandControl, WlEvent};
-
-delegate_xdg_shell!(ProtocolState);
 
 fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
@@ -88,6 +87,21 @@ impl ProtocolState {
                 else {
                     return false;
                 };
+                // Both hints are double-buffered. Changing the two limits in
+                // either order is legal if the committed range is consistent.
+                let inconsistent = with_states(surface, |states| {
+                    let mut cached = states.cached_state.get::<SurfaceCachedState>();
+                    let attrs = cached.current();
+                    (attrs.max_size.w != 0 && attrs.max_size.w < attrs.min_size.w)
+                        || (attrs.max_size.h != 0 && attrs.max_size.h < attrs.min_size.h)
+                });
+                if inconsistent {
+                    toplevel.xdg_toplevel().post_error(
+                        xdg_toplevel::Error::InvalidSize,
+                        "minimum size exceeds maximum size",
+                    );
+                    return false;
+                }
                 if matches!(buffer, BufferUpdate::Content(_)) {
                     return toplevel.ensure_configured();
                 }
