@@ -6,4 +6,11 @@ edition = "2024"
 [dependencies]
 axial-renderer = { path = "../axial-renderer" }
 axial-wl = { path = "../axial-wl" }
+calloop = { version = "0.14.5", features = ["signals"] }
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend"] }
+
+[dev-dependencies]
+tempfile = "3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }

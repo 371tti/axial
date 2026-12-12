@@ -1,0 +1,300 @@
+//! The only simulated step here is confirmation of a page flip. The client
+//! talks to a real private Wayland socket and pixels come back from Vulkan.
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    io::Write,
+    os::{
+        fd::AsFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
+    path::PathBuf,
+};
+
+use axial_renderer::RenderTargetId;
+use axial_wl::OutputMode;
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
+    protocol::{
+        wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_subcompositor,
+        wl_subsurface, wl_surface,
+    },
+};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+use super::*;
+use crate::{Camera, DesktopView, Layout, LayoutItem, WindowPlacement, WmResponse};
+
+struct FixedLayout;
+
+impl WindowManager for FixedLayout {
+    fn update(&mut self, _: &DesktopView, _: Event) -> WmResponse {
+        WmResponse::default()
+    }
+
+    fn layout(&self, desktop: &DesktopView, _: Instant) -> Layout {
+        const X: i64 = 1 << 60;
+        Layout {
+            camera: Camera {
+                origin: [X, -X],
+                fractional_offset: [0.5, 0.],
+                scale: 2.,
+            },
+            items: desktop
+                .windows()
+                .filter(|w| w.mapped)
+                .map(|w| {
+                    LayoutItem::Window(WindowPlacement {
+                        window: w.id,
+                        origin: [X + 4, -X + 3],
+                        scale: 2.,
+                        effect: Default::default(),
+                    })
+                })
+                .collect(),
+            next_frame: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Client {
+    globals: HashMap<String, u32>,
+    configured: bool,
+    releases: usize,
+    frames: Vec<(u32, u32)>,
+    synced: bool,
+}
+
+delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
+delegate_noop!(Client: ignore wl_shm::WlShm);
+delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
+delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
+
+impl Dispatch<wl_registry::WlRegistry, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &wl_registry::WlRegistry,
+        e: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name, interface, ..
+        } = e
+        {
+            s.globals.insert(interface, name);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
+    fn event(
+        s: &mut Self,
+        surface: &xdg_surface::XdgSurface,
+        e: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = e {
+            surface.ack_configure(serial);
+            s.configured = true;
+        }
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        e: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = e {
+            s.releases += 1;
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, u32> for Client {
+    fn event(
+        s: &mut Self,
+        _: &wl_callback::WlCallback,
+        e: wl_callback::Event,
+        id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { callback_data } = e {
+            if *id == 0 {
+                s.synced = true;
+            } else {
+                s.frames.push((*id, callback_data));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Vulkan 1.3 and XDG_RUNTIME_DIR, no active display required"]
+fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
+    let size = [96, 64];
+    let mode = OutputMode {
+        width: size[0],
+        height: size[1],
+        refresh_millihz: 60_000,
+    };
+    let (display, clients, control) = WaylandDisplaySource::new(mode)?;
+    let socket = PathBuf::from(env::var("XDG_RUNTIME_DIR")?).join(clients.socket_name());
+    let mut server = Runtime::new(FixedLayout, Renderer::new(size[0], size[1])?, size, control)?;
+    let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;
+    event_loop.handle().insert_source(clients, |_, _, _| {})?;
+    event_loop
+        .handle()
+        .insert_source(display, |events, _, rt| rt.process(|rt| rt.wayland(events)))?;
+
+    let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let mut client = Client::default();
+    let mut sync = |client: &mut Client, rt: &mut Runtime<FixedLayout>| -> Result<()> {
+        client.synced = false;
+        conn.display().sync(&qh, 0);
+        conn.flush()?;
+        let until = Instant::now() + Duration::from_secs(3);
+        while !client.synced {
+            if Instant::now() > until {
+                return Err("private Wayland roundtrip timed out".into());
+            }
+            event_loop.dispatch(Some(Duration::from_millis(2)), rt)?;
+            if let Some(error) = rt.error.take() {
+                return Err(error);
+            }
+            rt.control.flush()?;
+            if let Some(reader) = conn.prepare_read() {
+                match reader.read() {
+                    Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    result => {
+                        result?;
+                    }
+                }
+            }
+            queue.dispatch_pending(client)?;
+        }
+        Ok(())
+    };
+    let registry = conn.display().get_registry(&qh, ());
+    sync(&mut client, &mut server)?;
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let subs: wl_subcompositor::WlSubcompositor =
+        registry.bind(client.globals["wl_subcompositor"], 1, &qh, ());
+    let shm: wl_shm::WlShm = registry.bind(client.globals["wl_shm"], 1, &qh, ());
+    let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
+    let root = comp.create_surface(&qh, ());
+    let shell = xdg.get_xdg_surface(&root, &qh, ());
+    let _top = shell.get_toplevel(&qh, ());
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(client.configured);
+    let child = comp.create_surface(&qh, ());
+    let role = subs.get_subsurface(&child, &root, &qh, ());
+    role.set_position(2, 1);
+    let mut file = tempfile::tempfile()?;
+    // Deliberately pad each row and put both buffers at nonzero offsets.
+    let mut data = vec![0x71; 240];
+    for row in 0..6 {
+        let p = row * 36 + 4;
+        data[p..p + 32].copy_from_slice(&[0, 0, 255, 0].repeat(8));
+    }
+    data[220..228].copy_from_slice(&[255, 0, 0, 255, 0, 255, 0, 255]);
+    file.write_all(&data)?;
+    let pool = shm.create_pool(file.as_fd(), 240, &qh, ());
+    let red = pool.create_buffer(4, 8, 6, 36, wl_shm::Format::Xrgb8888, &qh, ());
+    let pair = pool.create_buffer(220, 2, 1, 8, wl_shm::Format::Argb8888, &qh, ());
+    child.set_buffer_transform(wayland_client::protocol::wl_output::Transform::_90);
+    child.attach(Some(&pair), 0, 0);
+    child.frame(&qh, 1);
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert!(server.desktop.surfaces.is_empty());
+    assert_eq!(client.releases, 0);
+
+    shell.set_window_geometry(1, 0, 3, 3);
+    root.set_buffer_scale(2);
+    root.attach(Some(&red), 0, 0);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.releases, 2);
+    let layout = server.wm.layout(&server.desktop.view(), Instant::now());
+    let list = server.desktop.draw(&layout)?;
+    assert_eq!(list.visible.len(), 2);
+    file.write_all_at(&[0; 240], 0)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+    let pixel = |x: usize, y: usize| &pixels.as_chunks::<4>().0[y * 96 + x];
+    assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
+    assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
+    assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    server.desktop.pointer = [12., 15.];
+    let hit = server.desktop.hit(&layout, None)?.unwrap();
+    assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
+    assert_eq!(hit.local, [0.25, 1.25]);
+
+    server.control.begin_frame(&list.visible);
+    root.frame(&qh, 2);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    server.control.finish_frame(Some(123));
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.frames, [(1, 123)]);
+    assert!(server.control.has_callbacks());
+    server.control.begin_frame(&list.visible);
+    server.control.finish_frame(None);
+    assert!(server.control.has_callbacks());
+    server.control.begin_frame(&HashSet::new());
+    server.control.finish_frame(Some(124));
+    assert!(!server.control.has_callbacks());
+    server.control.begin_frame(&list.visible);
+    server.control.finish_frame(Some(125));
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.frames, [(1, 123), (2, 125)]);
+
+    // Replace the same buffer ID while a submission still samples the old texture.
+    server
+        .renderer
+        .render(RenderTargetId::SECOND, &list.items, 0.)?;
+    drop(list);
+    root.attach(Some(&red), 0, 0);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.releases, 3);
+    let until = Instant::now() + Duration::from_secs(3);
+    while server.renderer.poll_completion()?.is_none() {
+        if Instant::now() > until {
+            return Err("GPU timeout".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let list = server.desktop.draw(&layout)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+    assert_eq!(&pixels.as_chunks::<4>().0[6 * 96 + 3], &[0, 0, 0, 255]);
+    root.attach(None, 0, 0);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(server.desktop.draw(&layout)?.visible.is_empty());
+    Ok(())
+}

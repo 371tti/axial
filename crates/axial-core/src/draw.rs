@@ -1,481 +1,416 @@
-use std::{cell::Cell, collections::HashSet, error::Error};
+use std::collections::HashSet;
 
 use axial_renderer::{Content, DrawItem};
 use axial_wl::CursorImage;
 use smithay::{
     desktop::PopupManager,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Physical, Point, Size, Transform},
-    wayland::compositor::{
-        RegionAttributes, SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction,
-        with_states, with_surface_tree_upward,
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::{Logical, Point, Size, Transform},
+    wayland::{
+        compositor::{
+            SUBSURFACE_ROLE, SubsurfaceCachedState, SurfaceAttributes, SurfaceData,
+            TraversalAction, with_states, with_surface_tree_upward,
+        },
+        shell::xdg::SurfaceCachedState,
     },
-    wayland::shell::xdg::SurfaceCachedState,
 };
 
 use crate::{
-    Camera, Effect, Layout, LayoutItem, Rect, SurfaceId, SurfaceIds, SurfaceTextures, WindowId,
+    Camera, Effect, Layout, LayoutItem, Rect, Result, WindowId,
+    desktop::{Desktop, Surface},
 };
-
-pub(super) struct WindowSurface {
-    pub(super) id: WindowId,
-    pub(super) root: WlSurface,
-    pub(super) mapped: bool,
-}
 
 pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
-    pub visible_surfaces: HashSet<SurfaceId>,
-    pub hit_items: Vec<HitItem>,
+    pub visible: HashSet<WlSurface>,
 }
 
-pub(super) enum HitItem {
-    Surface(HitSurface),
-    Block([f32; 4]),
-}
-
-pub(super) struct HitSurface {
+#[derive(Clone, PartialEq)]
+pub(super) struct Hit {
     pub window: WindowId,
     pub surface: WlSurface,
-    pub origin: [f64; 2],
-    rect: [f32; 4],
-    scale: f64,
-    input_region: Option<RegionAttributes>,
+    pub local: [f64; 2],
 }
 
-impl DrawList {
-    pub fn hit_test(&self, position: [f64; 2]) -> Option<(WindowId, WlSurface, [f64; 2])> {
-        for item in self.hit_items.iter().rev() {
+// Keep all input geometry in f64. Only the final visible draw uses f32.
+#[derive(Clone, Copy)]
+struct Projection {
+    position: [f64; 2],
+    scale: f64,
+}
+
+impl Projection {
+    fn new(camera: Camera, world: [i64; 2], scale: f64) -> Result<Self> {
+        let scale = scale * camera.scale;
+        if !scale.is_finite() || scale <= 0. {
+            return Err("window scale must be finite and positive".into());
+        }
+        let position = [0, 1].map(|i| {
+            // Widen before subtraction. Two valid i64 coordinates can be 2^64 - 1 apart.
+            let delta = i128::from(world[i]) - i128::from(camera.origin[i]);
+            (delta as f64 - camera.fractional_offset[i]) * camera.scale
+        });
+        Ok(Self { position, scale })
+    }
+
+    fn offset(self, local: [i64; 2]) -> Self {
+        let position = [0, 1].map(|i| self.position[i] + local[i] as f64 * self.scale);
+        Self { position, ..self }
+    }
+
+    fn local(self, pointer: [f64; 2]) -> [f64; 2] {
+        [0, 1].map(|i| (pointer[i] - self.position[i]) / self.scale)
+    }
+
+    fn rect(self, size: [f64; 2]) -> [f64; 4] {
+        [
+            self.position[0],
+            self.position[1],
+            size[0] * self.scale,
+            size[1] * self.scale,
+        ]
+    }
+}
+
+struct Element<'a> {
+    rect: [f64; 4],
+    effect: Effect,
+    scale: f64,
+    source: Source<'a>,
+}
+
+enum Source<'a> {
+    Solid([f32; 4]),
+    Surface(
+        WindowId,
+        &'a WlSurface,
+        &'a Surface,
+        Projection,
+        &'a SurfaceData,
+    ),
+}
+
+impl Desktop {
+    /// Smithay visits nodes in the client's stacking order. No ancestor buffer
+    /// means its entire subsurface branch is unmapped.
+    fn tree(
+        &self,
+        root: &WlSurface,
+        origin: [i64; 2],
+        mut visit: impl FnMut(&WlSurface, &Surface, [i64; 2], &SurfaceData),
+    ) {
+        with_surface_tree_upward(
+            root,
+            origin,
+            |surface, data, parent| {
+                if self.surfaces.contains_key(surface) {
+                    TraversalAction::DoChildren(surface_origin(data, *parent))
+                } else {
+                    TraversalAction::SkipChildren
+                }
+            },
+            |surface, data, parent| {
+                if let Some(content) = self.surfaces.get(surface) {
+                    visit(surface, content, surface_origin(data, *parent), data);
+                }
+            },
+            |_, _, _| true,
+        );
+    }
+
+    pub(super) fn geometry(&self, root: &WlSurface) -> Option<Rect> {
+        if !root.is_alive() || !self.surfaces.contains_key(root) {
+            return None;
+        }
+        let mut bounds: Option<Rect> = None;
+        self.tree(root, [0; 2], |_, content, origin, _| {
+            let x0 = origin[0] + content.origin[0];
+            let y0 = origin[1] + content.origin[1];
+            let rect = Rect {
+                x0,
+                y0,
+                x1: x0 + i64::from(content.size[0]),
+                y1: y0 + i64::from(content.size[1]),
+            };
+            bounds = Some(if let Some(b) = bounds {
+                Rect {
+                    x0: b.x0.min(x0),
+                    y0: b.y0.min(y0),
+                    x1: b.x1.max(rect.x1),
+                    y1: b.y1.max(rect.y1),
+                }
+            } else {
+                rect
+            });
+        });
+        let bounds = bounds?;
+        let geometry = with_states(root, |s| {
+            s.cached_state
+                .get::<SurfaceCachedState>()
+                .current()
+                .geometry
+        });
+        if let Some(g) = geometry {
+            let (x, y) = (i64::from(g.loc.x), i64::from(g.loc.y));
+            let clipped = Rect {
+                x0: x.max(bounds.x0),
+                y0: y.max(bounds.y0),
+                x1: (x + i64::from(g.size.w)).min(bounds.x1),
+                y1: (y + i64::from(g.size.h)).min(bounds.y1),
+            };
+            if clipped.x0 < clipped.x1 && clipped.y0 < clipped.y1 {
+                return Some(clipped);
+            }
+        }
+        Some(bounds)
+    }
+
+    /// Draw and hit-test stream over the same transforms. Input never allocates
+    /// draw items, copies input regions or takes GPU references.
+    fn elements(
+        &self,
+        layout: &Layout,
+        mut visit: impl FnMut(Element<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let camera = layout.camera;
+        if !camera.scale.is_finite()
+            || camera.scale <= 0.
+            || !camera.fractional_offset.iter().all(|n| n.is_finite())
+        {
+            return Err("invalid camera transform".into());
+        }
+        for item in &layout.items {
             match item {
-                HitItem::Block(rect) if contains(*rect, position) => return None,
-                HitItem::Surface(hit) if contains(hit.rect, position) => {
-                    let local = [
-                        ((position[0] - hit.origin[0]) / hit.scale).floor() as i32,
-                        ((position[1] - hit.origin[1]) / hit.scale).floor() as i32,
-                    ];
-                    if hit
-                        .input_region
-                        .as_ref()
-                        .is_none_or(|region| region.contains((local[0], local[1])))
+                LayoutItem::Rectangle(r) => {
+                    let Rect { x0, y0, x1, y1 } = r.rect;
+                    let w = x1
+                        .checked_sub(x0)
+                        .filter(|v| *v > 0)
+                        .ok_or("invalid rectangle width")?;
+                    let h = y1
+                        .checked_sub(y0)
+                        .filter(|v| *v > 0)
+                        .ok_or("invalid rectangle height")?;
+                    let projection = Projection::new(camera, [x0, y0], 1.)?;
+                    visit(Element {
+                        rect: projection.rect([w as f64, h as f64]),
+                        effect: r.effect,
+                        scale: projection.scale,
+                        source: Source::Solid(r.color),
+                    })?;
+                }
+                LayoutItem::Window(w) => {
+                    let window = self.toplevel(w.window)?.wl_surface();
+                    let Some(geometry) = self.geometry(window) else {
+                        continue;
+                    };
+                    let projection = Projection::new(camera, w.origin, w.scale)?;
+                    let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<()> {
+                        let mut result = Ok(());
+                        self.tree(root, origin, |surface, content, local, state| {
+                            if result.is_err() {
+                                return;
+                            }
+                            let anchor = projection.offset(local);
+                            result = visit(Element {
+                                rect: anchor
+                                    .offset(content.origin)
+                                    .rect(content.size.map(f64::from)),
+                                effect: w.effect,
+                                scale: projection.scale,
+                                source: Source::Surface(w.window, surface, content, anchor, state),
+                            });
+                        });
+                        result
+                    };
+                    tree(window, [-geometry.x0, -geometry.y0])?;
+                    // PopupManager returns the topmost popup first. Its offset is
+                    // already relative to the toplevel's window geometry.
+                    for (popup, at) in PopupManager::popups_for_surface(window)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
                     {
-                        return Some((hit.window, hit.surface.clone(), hit.origin));
+                        let root = popup.wl_surface();
+                        let Some(g) = self.geometry(root) else {
+                            continue;
+                        };
+                        tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
+        let mut hit = None;
+        self.elements(layout, |element| {
+            if grab.is_none() && !contains(element.rect, self.pointer) {
+                return Ok(());
+            }
+            match element.source {
+                Source::Solid(_) if grab.is_none() => hit = None,
+                Source::Surface(window, surface, _, anchor, state) => {
+                    let local = anchor.local(self.pointer);
+                    let accepts = if let Some(grab) = grab {
+                        grab == surface
+                    } else {
+                        // The traversal already holds this surface's lock.
+                        state
+                            .cached_state
+                            .get::<SurfaceAttributes>()
+                            .current()
+                            .input_region
+                            .as_ref()
+                            .is_none_or(|region| {
+                                region.contains((local[0].floor() as i32, local[1].floor() as i32))
+                            })
+                    };
+                    if accepts {
+                        hit = Some(Hit {
+                            window,
+                            surface: surface.clone(),
+                            local,
+                        });
                     }
                 }
                 _ => {}
             }
-        }
-        None
+            Ok(())
+        })?;
+        Ok(hit)
     }
-}
 
-pub(super) fn build_draw_list(
-    layout: &Layout,
-    viewport: [u32; 2],
-    windows: &[WindowSurface],
-    surface_ids: &SurfaceIds,
-    surfaces: &SurfaceTextures,
-    pointer_position: [f64; 2],
-    cursor_image: &CursorImage,
-) -> Result<DrawList, Box<dyn Error>> {
-    if viewport.contains(&0) {
-        return Err("viewport extent must be positive".into());
-    }
-    validate_camera(layout.camera)?;
-    let mut items = Vec::new();
-    let mut visible_surfaces = HashSet::new();
-    let mut hit_items = Vec::new();
-
-    for item in &layout.items {
-        match item {
-            LayoutItem::Rectangle(rectangle) => {
-                if rectangle
-                    .color
-                    .iter()
-                    .chain(&rectangle.effect.parameters)
-                    .any(|value| !value.is_finite())
-                {
-                    return Err("rectangle color and effect parameters must be finite".into());
+    pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
+        let mut list = DrawList {
+            items: Vec::new(),
+            visible: HashSet::new(),
+        };
+        self.elements(layout, |element| {
+            let Some(rect) = visible_rect(element.rect, element.scale, element.effect, self.size)?
+            else {
+                return Ok(());
+            };
+            let (content, uv) = match element.source {
+                Source::Solid(color) => (Content::Solid(color), [[0.; 2]; 4]),
+                Source::Surface(_, surface, content, _, _) => {
+                    list.visible.insert(surface.clone());
+                    (
+                        Content::Texture(content.texture.clone()),
+                        uv(content.transform),
+                    )
                 }
-                let [x, y, width, height] =
-                    screen_rect(rectangle.rect, layout.camera, 1.0, viewport)?;
-                if width > 0.0 && height > 0.0 {
-                    hit_items.push(HitItem::Block([x, y, width, height]));
-                    items.push(DrawItem {
-                        rect: [x, y, width, height],
-                        uv: [[0.0, 0.0]; 4],
-                        content: Content::Solid(rectangle.color),
-                        shader: rectangle.effect.shader,
-                        parameters: rectangle.effect.parameters,
-                    });
-                }
-            }
-            LayoutItem::Window(placement) => {
-                if !placement.scale.is_finite() || placement.scale <= 0.0 {
-                    return Err("window scale must be finite and positive".into());
-                }
-                if placement
-                    .effect
-                    .parameters
-                    .iter()
-                    .any(|value| !value.is_finite())
-                {
-                    return Err("window effect parameters must be finite".into());
-                }
-                let window = windows
-                    .iter()
-                    .find(|window| window.id == placement.window)
-                    .ok_or("layout references an unknown window")?;
-                if !window.mapped {
-                    continue;
-                }
-
-                let geometry = with_states(&window.root, |states| {
-                    states
-                        .cached_state
-                        .get::<SurfaceCachedState>()
-                        .current()
-                        .geometry
-                        .unwrap_or_default()
+            };
+            list.items.push(DrawItem {
+                rect,
+                uv,
+                content,
+                shader: element.effect.shader,
+                parameters: element.effect.parameters,
+            });
+            Ok(())
+        })?;
+        let pointer = self.pointer.map(f64::floor);
+        let effect = Effect::default();
+        match &self.cursor {
+            CursorImage::Hidden => {}
+            CursorImage::Default => {
+                list.items.push(DrawItem {
+                    rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
+                    uv: uv(Transform::Normal),
+                    content: Content::Texture(self.arrow.clone()),
+                    shader: effect.shader,
+                    parameters: effect.parameters,
                 });
-                let mut trees = vec![(
-                    window.root.clone(),
-                    [-i64::from(geometry.loc.x), -i64::from(geometry.loc.y)],
-                )];
-                trees.extend(
-                    PopupManager::popups_for_surface(&window.root)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .map(|(popup, location)| {
-                            let geometry = popup.geometry();
-                            (
-                                popup.wl_surface().clone(),
-                                [
-                                    i64::from(location.x) - i64::from(geometry.loc.x),
-                                    i64::from(location.y) - i64::from(geometry.loc.y),
-                                ],
-                            )
-                        }),
-                );
-                let traversal_error = Cell::new(None);
-                for (tree_root, tree_origin) in trees {
-                    with_surface_tree_upward(
-                        &tree_root,
-                        tree_origin,
-                        |_, data, parent_origin| {
-                            let offset = subsurface_offset(data);
-                            match add(*parent_origin, offset) {
-                                Some(origin) => TraversalAction::DoChildren(origin),
-                                None => {
-                                    traversal_error.set(Some("subsurface position overflow"));
-                                    TraversalAction::Break
-                                }
-                            }
-                        },
-                        |surface, data, tree_origin| {
-                            if traversal_error.get().is_some() {
-                                return;
-                            }
-                            let Some(surface_id) = surface_ids.get(surface) else {
-                                return;
-                            };
-                            let Some(content) = surfaces.content(surface_id) else {
-                                return;
-                            };
-                            if content.scale <= 0 {
-                                traversal_error.set(Some("buffer scale must be positive"));
-                                return;
-                            }
-                            let Some(surface_origin) = add(*tree_origin, subsurface_offset(data))
-                                .and_then(|origin| add(placement.origin, origin))
-                                .and_then(|origin| add(origin, content.origin))
-                            else {
-                                traversal_error.set(Some("surface position overflow"));
-                                return;
-                            };
-                            let transform: Transform = content.transform.into();
-                            let size =
-                                transform
-                                    .invert()
-                                    .transform_size(Size::<f64, Physical>::from((
-                                        f64::from(content.width),
-                                        f64::from(content.height),
-                                    )));
-                            let logical_size = [
-                                size.w / f64::from(content.scale),
-                                size.h / f64::from(content.scale),
-                            ];
-                            let rect = match screen_box(
-                                surface_origin,
-                                logical_size,
-                                layout.camera,
-                                placement.scale,
-                                viewport,
-                            ) {
-                                Ok(rect) => rect,
-                                Err(_) => {
-                                    traversal_error.set(Some("invalid surface geometry"));
-                                    return;
-                                }
-                            };
-                            let [x, y, width, height] = rect;
-                            if width > 0.0 && height > 0.0 {
-                                visible_surfaces.insert(surface_id);
-                                let input_region = with_states(surface, |states| {
-                                    let mut attributes =
-                                        states.cached_state.get::<SurfaceAttributes>();
-                                    attributes.current().input_region.clone()
-                                });
-                                let scale = layout.camera.scale * placement.scale;
-                                hit_items.push(HitItem::Surface(HitSurface {
-                                    window: placement.window,
-                                    surface: surface.clone(),
-                                    origin: [
-                                        f64::from(x) - content.origin[0] as f64 * scale,
-                                        f64::from(y) - content.origin[1] as f64 * scale,
-                                    ],
-                                    rect: [x, y, width, height],
-                                    scale,
-                                    input_region,
-                                }));
-                                items.push(DrawItem {
-                                    rect: [x, y, width, height],
-                                    uv: surface_uv(transform, content.width, content.height, size),
+            }
+            CursorImage::Surface(root, hotspot) => {
+                let mut result = Ok(());
+                self.tree(
+                    root,
+                    hotspot.map(|n| -i64::from(n)),
+                    |surface, content, local, _| {
+                        let rect = Projection {
+                            position: pointer,
+                            scale: 1.,
+                        }
+                        .offset(local)
+                        .offset(content.origin)
+                        .rect(content.size.map(f64::from));
+                        match visible_rect(rect, 1., effect, self.size) {
+                            Ok(Some(rect)) => {
+                                list.visible.insert(surface.clone());
+                                list.items.push(DrawItem {
+                                    rect,
+                                    uv: uv(content.transform),
                                     content: Content::Texture(content.texture.clone()),
-                                    shader: placement.effect.shader,
-                                    parameters: placement.effect.parameters,
+                                    shader: effect.shader,
+                                    parameters: effect.parameters,
                                 });
                             }
-                        },
-                        |_, _, _| true,
-                    );
-                }
-                if let Some(error) = traversal_error.get() {
-                    return Err(error.into());
-                }
+                            Ok(None) => {}
+                            Err(e) => result = Err(e),
+                        }
+                    },
+                );
+                result?;
             }
         }
+        Ok(list)
     }
-    append_cursor(
-        pointer_position,
-        cursor_image,
-        viewport,
-        surface_ids,
-        surfaces,
-        &mut items,
-        &mut visible_surfaces,
-    )?;
-    Ok(DrawList {
-        items,
-        visible_surfaces,
-        hit_items,
-    })
 }
 
-fn append_cursor(
-    position: [f64; 2],
-    image: &CursorImage,
+fn surface_origin(data: &SurfaceData, parent: [i64; 2]) -> [i64; 2] {
+    if data.role != Some(SUBSURFACE_ROLE) {
+        return parent;
+    }
+    let p = data
+        .cached_state
+        .get::<SubsurfaceCachedState>()
+        .current()
+        .location;
+    // A tree has a finite surface quota, and each client-supplied offset is i32.
+    [parent[0] + i64::from(p.x), parent[1] + i64::from(p.y)]
+}
+
+fn contains([x, y, w, h]: [f64; 4], [px, py]: [f64; 2]) -> bool {
+    x <= px && px < x + w && y <= py && py < y + h
+}
+
+fn visible_rect(
+    rect: [f64; 4],
+    scale: f64,
+    effect: Effect,
     viewport: [u32; 2],
-    surface_ids: &SurfaceIds,
-    surfaces: &SurfaceTextures,
-    items: &mut Vec<DrawItem>,
-    visible_surfaces: &mut HashSet<SurfaceId>,
-) -> Result<(), Box<dyn Error>> {
-    const OUTPUT_CAMERA: Camera = Camera {
-        origin: [0, 0],
-        fractional_offset: [0.0, 0.0],
-        scale: 1.0,
-    };
-    match image {
-        CursorImage::Hidden => return Ok(()),
-        CursorImage::Default => {
-            let [x, y, width, height] = screen_box(
-                [position[0].floor() as i64, position[1].floor() as i64],
-                [9.0, 15.0],
-                OUTPUT_CAMERA,
-                1.0,
-                viewport,
-            )?;
-            if width > 0.0 && height > 0.0 {
-                items.push(DrawItem {
-                    rect: [x, y, width, height],
-                    uv: [[0.0, 0.0]; 4],
-                    content: Content::Solid([1.0; 4]),
-                    shader: Effect::default().shader,
-                    parameters: [0.0; 4],
-                });
-            }
-            return Ok(());
+) -> Result<Option<[f32; 4]>> {
+    let [x, y, w, h] = rect;
+    if ![x, y, w, h, x + w, y + h].iter().all(|n| n.is_finite()) || w <= 0. || h <= 0. {
+        return Err("invalid projected rectangle".into());
+    }
+    if let Some(outset) = effect.visual_outset {
+        let pad = outset * scale;
+        if !pad.is_finite() || pad < 0. {
+            return Err("invalid visual bounds".into());
         }
-        CursorImage::Surface(surface, hotspot) => {
-            let Some(surface_id) = surface_ids.get(surface) else {
-                return Ok(());
-            };
-            let Some(content) = surfaces.content(surface_id) else {
-                return Ok(());
-            };
-            if content.scale <= 0 {
-                return Err("cursor buffer scale must be positive".into());
-            }
-            let origin = [
-                (position[0].floor() as i64)
-                    .checked_sub(i64::from(hotspot[0]))
-                    .and_then(|x| x.checked_add(content.origin[0]))
-                    .ok_or("cursor x position overflow")?,
-                (position[1].floor() as i64)
-                    .checked_sub(i64::from(hotspot[1]))
-                    .and_then(|y| y.checked_add(content.origin[1]))
-                    .ok_or("cursor y position overflow")?,
-            ];
-            let transform: Transform = content.transform.into();
-            let size = transform
-                .invert()
-                .transform_size(Size::<f64, Physical>::from((
-                    f64::from(content.width),
-                    f64::from(content.height),
-                )));
-            let logical_size = [
-                size.w / f64::from(content.scale),
-                size.h / f64::from(content.scale),
-            ];
-            let [x, y, width, height] =
-                screen_box(origin, logical_size, OUTPUT_CAMERA, 1.0, viewport)?;
-            if width > 0.0 && height > 0.0 {
-                visible_surfaces.insert(surface_id);
-                items.push(DrawItem {
-                    rect: [x, y, width, height],
-                    uv: surface_uv(transform, content.width, content.height, size),
-                    content: Content::Texture(content.texture.clone()),
-                    shader: Effect::default().shader,
-                    parameters: [0.0; 4],
-                });
-            }
-            return Ok(());
+        if x + w + pad <= 0.
+            || y + h + pad <= 0.
+            || x - pad >= f64::from(viewport[0])
+            || y - pad >= f64::from(viewport[1])
+        {
+            return Ok(None);
         }
     }
-}
-
-fn contains(rect: [f32; 4], position: [f64; 2]) -> bool {
-    position[0] >= f64::from(rect[0])
-        && position[1] >= f64::from(rect[1])
-        && position[0] < f64::from(rect[0] + rect[2])
-        && position[1] < f64::from(rect[1] + rect[3])
-}
-
-fn subsurface_offset(data: &SurfaceData) -> [i64; 2] {
-    if data.role != Some("subsurface") {
-        return [0, 0];
-    }
-    let mut state = data.cached_state.get::<SubsurfaceCachedState>();
-    let location = state.current().location;
-    [i64::from(location.x), i64::from(location.y)]
-}
-
-fn add(a: [i64; 2], b: [i64; 2]) -> Option<[i64; 2]> {
-    Some([a[0].checked_add(b[0])?, a[1].checked_add(b[1])?])
-}
-
-fn validate_camera(camera: Camera) -> Result<(), Box<dyn Error>> {
-    if !camera.scale.is_finite()
-        || camera.scale <= 0.0
-        || camera
-            .fractional_offset
-            .iter()
-            .any(|value| !value.is_finite())
-    {
-        return Err("camera values must be finite and scale must be positive".into());
-    }
-    Ok(())
-}
-
-fn screen_rect(
-    rect: Rect,
-    camera: Camera,
-    item_scale: f64,
-    viewport: [u32; 2],
-) -> Result<[f32; 4], Box<dyn Error>> {
-    let width = rect
-        .x1
-        .checked_sub(rect.x0)
-        .filter(|width| *width > 0)
-        .ok_or("rectangle width is invalid")?;
-    let height = rect
-        .y1
-        .checked_sub(rect.y0)
-        .filter(|height| *height > 0)
-        .ok_or("rectangle height is invalid")?;
-    screen_box(
-        [rect.x0, rect.y0],
-        [width as f64, height as f64],
-        camera,
-        item_scale,
-        viewport,
-    )
-}
-
-fn screen_box(
-    origin: [i64; 2],
-    size: [f64; 2],
-    camera: Camera,
-    item_scale: f64,
-    viewport: [u32; 2],
-) -> Result<[f32; 4], Box<dyn Error>> {
-    if !item_scale.is_finite()
-        || item_scale <= 0.0
-        || size.iter().any(|n| !n.is_finite() || *n <= 0.0)
-    {
-        return Err("draw rectangle must have finite positive size and scale".into());
-    }
-    let world_x = origin[0]
-        .checked_sub(camera.origin[0])
-        .ok_or("camera x offset overflow")?;
-    let world_y = origin[1]
-        .checked_sub(camera.origin[1])
-        .ok_or("camera y offset overflow")?;
-    let scale = camera.scale * item_scale;
-    let x = (world_x as f64 - camera.fractional_offset[0]) * scale;
-    let y = (world_y as f64 - camera.fractional_offset[1]) * scale;
-    let width = size[0] * scale;
-    let height = size[1] * scale;
-    let right = x + width;
-    let bottom = y + height;
-    if [x, y, width, height, right, bottom]
-        .iter()
-        .any(|value| !value.is_finite())
-    {
-        return Err("draw rectangle exceeds floating-point range".into());
-    }
-    if right <= 0.0 || bottom <= 0.0 || x >= f64::from(viewport[0]) || y >= f64::from(viewport[1]) {
-        return Ok([0.0; 4]);
-    }
-    const MAX_RENDER_COORD: f64 = 8_388_608.0;
-    if [x, y, width, height]
-        .iter()
-        .any(|value| value.abs() > MAX_RENDER_COORD)
-    {
+    // Leave at least one significant fractional bit in the f32 vertex coordinates.
+    if rect.iter().any(|v| v.abs() >= 8_388_608.) {
         return Err("visible rectangle exceeds supported coordinate precision".into());
     }
-    Ok([x as f32, y as f32, width as f32, height as f32])
+    Ok(Some(rect.map(|v| v as f32)))
 }
 
-fn surface_uv(
-    transform: Transform,
-    width: u32,
-    height: u32,
-    transformed_size: Size<f64, Physical>,
-) -> [[f32; 2]; 4] {
-    let points = [
-        (0.0, 0.0),
-        (transformed_size.w, 0.0),
-        (transformed_size.w, transformed_size.h),
-        (0.0, transformed_size.h),
-    ];
-    points.map(|(x, y)| {
-        let point =
-            transform.transform_point_in(Point::<f64, Physical>::from((x, y)), &transformed_size);
-        [
-            (point.x / f64::from(width)) as f32,
-            (point.y / f64::from(height)) as f32,
-        ]
+fn uv(transform: Transform) -> [[f32; 2]; 4] {
+    let size = Size::<f32, Logical>::from((1., 1.));
+    [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|p| {
+        let q = Point::from(p).to_buffer(1., transform, &size);
+        [q.x, q.y]
     })
 }

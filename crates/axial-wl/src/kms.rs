@@ -1,24 +1,34 @@
 use std::{
+    collections::HashMap,
     error::Error,
-    fs,
+    fs::File,
+    io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
 use drm::{
-    ClientCapability, Device as DrmDevice,
+    ClientCapability, Device as _, DriverCapability,
     buffer::{DrmFourcc, DrmModifier, PlanarBuffer},
     control::{
-        AtomicCommitFlags, Device as DrmControlDevice, FbCmd2Flags, Mode, ModeTypeFlags,
-        ResourceHandle, atomic::AtomicModeReq, connector, crtc, framebuffer, plane,
+        AtomicCommitFlags as Flags, Device as _, Event, FbCmd2Flags, Mode, ModeFlags,
+        ModeTypeFlags, PlaneType, ResourceHandle, ResourceHandles, atomic::AtomicModeReq,
+        connector, crtc, framebuffer, plane, property,
     },
 };
+use smithay::{
+    backend::{
+        session::{Session as _, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent},
+    },
+    reexports::rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl},
+};
 
-use crate::{OutputMode, Session};
+use crate::OutputMode;
 
-const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 pub struct ScanoutTarget {
     pub fd: OwnedFd,
@@ -29,46 +39,12 @@ pub struct ScanoutTarget {
     pub offset: u32,
 }
 
-#[derive(Clone)]
-pub struct OutputCandidate {
-    path: PathBuf,
-    size: [u32; 2],
-    drm_device: (i64, i64),
-}
-
-impl OutputCandidate {
-    pub fn size(&self) -> [u32; 2] {
-        self.size
-    }
-
-    pub fn drm_device(&self) -> (i64, i64) {
-        self.drm_device
-    }
-}
-
-pub fn discover_outputs() -> Result<Vec<OutputCandidate>, Box<dyn Error>> {
-    let mut outputs = Vec::new();
-    for entry in fs::read_dir("/dev/dri")? {
-        let path = entry?.path();
-        if !is_card(&path) {
-            continue;
-        }
-        let Some(size) = preferred_extent(&path)? else {
-            continue;
-        };
-        let device_id = fs::metadata(&path)?.rdev();
-        outputs.push(OutputCandidate {
-            path,
-            size,
-            drm_device: (libc::major(device_id) as i64, libc::minor(device_id) as i64),
-        });
-    }
-    Ok(outputs)
-}
-
-struct ImportedTarget {
-    handle: drm::buffer::Handle,
-    framebuffer: framebuffer::Handle,
+pub struct OutputInfo {
+    pub name: String,
+    pub device: (i64, i64),
+    pub mode: OutputMode,
+    pub format: u32,
+    pub modifiers: Vec<u64>,
 }
 
 struct Card<'a>(BorrowedFd<'a>);
@@ -78,475 +54,681 @@ impl AsFd for Card<'_> {
         self.0
     }
 }
+impl drm::Device for Card<'_> {}
+impl drm::control::Device for Card<'_> {}
 
-impl DrmDevice for Card<'_> {}
-impl DrmControlDevice for Card<'_> {}
-
-struct Buffer {
-    size: (u32, u32),
-    handle: drm::buffer::Handle,
-    modifier: DrmModifier,
-    pitch: u32,
-    offset: u32,
+// libseat must receive the same fd it opened, including on a partial initialization failure.
+struct SeatDevice {
+    session: LibSeatSession,
+    fd: Option<OwnedFd>,
 }
 
-impl PlanarBuffer for Buffer {
-    fn size(&self) -> (u32, u32) {
-        self.size
-    }
-
-    fn format(&self) -> DrmFourcc {
-        DrmFourcc::Argb8888
-    }
-
-    fn modifier(&self) -> Option<DrmModifier> {
-        Some(self.modifier)
-    }
-
-    fn pitches(&self) -> [u32; 4] {
-        [self.pitch, 0, 0, 0]
-    }
-
-    fn handles(&self) -> [Option<drm::buffer::Handle>; 4] {
-        [Some(self.handle), None, None, None]
-    }
-
-    fn offsets(&self) -> [u32; 4] {
-        [self.offset, 0, 0, 0]
+impl SeatDevice {
+    fn card(&self) -> Card<'_> {
+        Card(self.fd.as_ref().unwrap().as_fd())
     }
 }
 
-pub struct KmsOutput {
-    session: Option<Session>,
-    device_fd: Option<OwnedFd>,
-    event_fd: Option<OwnedFd>,
-    targets: Vec<ImportedTarget>,
-    mode_blob: Option<u64>,
-    connector: Option<connector::Handle>,
-    crtc: Option<crtc::Handle>,
-    primary: Option<plane::Handle>,
-    size: [u32; 2],
-    front: Option<usize>,
-    queued: Option<usize>,
-    closed: bool,
-}
-
-impl KmsOutput {
-    pub fn new(
-        mut session: Session,
-        candidate: OutputCandidate,
-        targets: [ScanoutTarget; 2],
-    ) -> Result<(Self, OutputMode), Box<dyn Error>> {
-        let size = candidate.size;
-        if size.contains(&0) || targets.iter().any(|target| target.size != size) {
-            return Err("KMS targets must match a nonzero output extent".into());
+impl Drop for SeatDevice {
+    fn drop(&mut self) {
+        if let Err(error) = self.session.close(self.fd.take().unwrap()) {
+            eprintln!("closing DRM device via libseat failed: {error}");
         }
-        if targets.iter().any(|target| target.format != ARGB8888) {
-            return Err("KMS currently requires ARGB8888 scanout targets".into());
-        }
-        let device_fd = session.open_device(&candidate.path)?;
-        let event_fd = device_fd.as_fd().try_clone_to_owned()?;
-        let mut output = Self {
-            session: Some(session),
-            device_fd: Some(device_fd),
-            event_fd: Some(event_fd),
-            targets: Vec::with_capacity(2),
-            mode_blob: None,
-            connector: None,
-            crtc: None,
-            primary: None,
-            size,
-            front: None,
-            queued: None,
-            closed: false,
-        };
-        let mode = output.initialize(targets)?;
-        Ok((output, mode))
     }
+}
 
-    fn initialize(&mut self, targets: [ScanoutTarget; 2]) -> Result<OutputMode, Box<dyn Error>> {
-        let fd = self.device_fd.as_ref().ok_or("DRM device is closed")?;
-        let card = Card(fd.as_fd());
-        card.set_client_capability(ClientCapability::UniversalPlanes, true)?;
-        card.set_client_capability(ClientCapability::Atomic, true)?;
-        let resources = card.resource_handles()?;
-        let (connector, crtc, mode) = find_output(&card, &resources, self.size)?;
-        let primary = find_primary(&card, &resources, crtc)?;
-        self.connector = Some(connector);
-        self.crtc = Some(crtc);
-        self.primary = Some(primary);
+pub struct KmsDevice {
+    device: SeatDevice,
+    id: libc::dev_t,
+    config: Config,
+}
 
-        for target in targets {
-            let handle = card.prime_fd_to_buffer(target.fd.as_fd())?;
-            let buffer = Buffer {
-                size: (target.size[0], target.size[1]),
-                handle,
-                modifier: DrmModifier::from(target.modifier),
-                pitch: target.pitch,
-                offset: target.offset,
-            };
-            let framebuffer = match card.add_planar_framebuffer(&buffer, FbCmd2Flags::MODIFIERS) {
-                Ok(framebuffer) => framebuffer,
+impl KmsDevice {
+    pub fn open(
+        session: &LibSeatSession,
+        devices: &UdevBackend,
+        name: Option<&str>,
+        hz: Option<u32>,
+    ) -> Result<Self> {
+        if !session.is_active() {
+            return Err("libseat session is inactive".into());
+        }
+        let mut cards: Vec<_> = devices.device_list().collect();
+        cards.sort_by_key(|&(id, _)| id);
+        let mut errors = Vec::new();
+        for (id, path) in cards {
+            let mut session = session.clone();
+            let fd = match session.open(path, OFlags::RDWR) {
+                Ok(fd) => fd,
                 Err(error) => {
-                    card.close_buffer(handle)?;
-                    return Err(error.into());
+                    errors.push(format!("{}: {error}", path.display()));
+                    continue;
                 }
             };
-            self.targets.push(ImportedTarget {
-                handle,
-                framebuffer,
-            });
+            let device = SeatDevice {
+                session,
+                fd: Some(fd),
+            };
+            let card = device.card();
+            match Config::find(&card, id, name, hz) {
+                Ok(config) => {
+                    // libseat ignores OFlags. A stale readiness event must never block dispatch.
+                    fcntl_setfl(&card, fcntl_getfl(&card)? | OFlags::NONBLOCK)?;
+                    return Ok(Self { device, id, config });
+                }
+                Err(error) => errors.push(format!("{}: {error}", path.display())),
+            }
         }
+        Err(format!(
+            "no usable DRM output on {} ({})",
+            session.seat(),
+            errors.join(", ")
+        )
+        .into())
+    }
 
-        let blob = card.create_property_blob(&mode)?;
-        let id = blob.as_blob().ok_or("DRM mode blob has no ID")?;
-        self.mode_blob = Some(id);
-        self.commit(
-            0,
-            AtomicCommitFlags::TEST_ONLY | AtomicCommitFlags::ALLOW_MODESET,
-        )?;
-        Ok(OutputMode {
-            width: self.size[0],
-            height: self.size[1],
-            refresh_millihz: mode
-                .vrefresh()
-                .checked_mul(1000)
-                .ok_or("DRM refresh rate overflows millihertz")?,
+    pub fn info(&self) -> &OutputInfo {
+        &self.config.info
+    }
+
+    pub fn bind(self, targets: [ScanoutTarget; 2]) -> Result<KmsOutput> {
+        let card = self.device.card();
+        let requests = self.config.prepare(&card, targets)?;
+        for fb in requests.framebuffers {
+            card.atomic_commit(
+                Flags::TEST_ONLY | Flags::ALLOW_MODESET,
+                requests.flip(fb, true),
+            )
+            .map_err(|e| format!("atomic test commit for {} failed: {e}", self.info().name))?;
+        }
+        Ok(KmsOutput {
+            kms: self,
+            requests,
+            scanout: Scanout::default(),
         })
     }
+}
 
-    pub fn take_event_fd(&mut self) -> Result<OwnedFd, Box<dyn Error>> {
-        self.event_fd
-            .take()
-            .ok_or_else(|| "DRM event fd was already taken".into())
+/// Exercise the real capability, PRIME import and AddFB2 path without changing the display.
+/// The private DRM file owns every framebuffer and blob, including on early return.
+pub fn probe_scanout(
+    path: &Path,
+    name: Option<&str>,
+    hz: Option<u32>,
+    allocate: impl FnOnce(&OutputInfo) -> Result<[ScanoutTarget; 2]>,
+) -> Result<()> {
+    let fd = File::options().read(true).write(true).open(path)?;
+    let card = Card(fd.as_fd());
+    let config = Config::find(&card, fd.metadata()?.rdev(), name, hz)?;
+    let targets = allocate(&config.info)?;
+    config.prepare(&card, targets)?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct Scanout {
+    front: Option<usize>,
+    queued: Option<usize>,
+}
+
+impl Scanout {
+    fn available(&self) -> Option<usize> {
+        self.queued
+            .is_none()
+            .then(|| usize::from(self.front == Some(0)))
     }
 
-    pub fn available_target(&self) -> Option<usize> {
-        if self.queued.is_some() {
-            return None;
+    fn queue(
+        &mut self,
+        target: usize,
+        commit: impl FnOnce(bool) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.available() != Some(target) {
+            return Err(io::Error::other(
+                "attempt to scan out an unavailable target",
+            ));
         }
-        (0..2).find(|target| Some(*target) != self.front)
-    }
-
-    pub fn present(&mut self, target: usize) -> Result<(), Box<dyn Error>> {
-        if target >= self.targets.len() || self.available_target() != Some(target) {
-            return Err("KMS target is not available for presentation".into());
-        }
-        let first_modeset = self.front.is_none();
-        let flags = if first_modeset {
-            AtomicCommitFlags::ALLOW_MODESET | AtomicCommitFlags::PAGE_FLIP_EVENT
-        } else {
-            AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT
-        };
-        self.commit(target, flags)?;
+        commit(self.front.is_none())?;
         self.queued = Some(target);
         Ok(())
     }
 
-    pub fn receive_page_flip(&mut self) -> Result<Option<(usize, Duration)>, Box<dyn Error>> {
-        let fd = self.device_fd.as_ref().ok_or("DRM device is closed")?;
-        let card = Card(fd.as_fd());
-        let mut timestamp = None;
-        for event in card.receive_events()? {
-            if let drm::control::Event::PageFlip(event) = event {
-                if Some(event.crtc) != self.crtc {
-                    continue;
+    fn complete(&mut self) -> Result<()> {
+        self.front = Some(self.queued.take().ok_or("unexpected DRM page flip")?);
+        Ok(())
+    }
+}
+
+pub struct KmsOutput {
+    kms: KmsDevice,
+    requests: Requests,
+    scanout: Scanout,
+}
+
+impl KmsOutput {
+    pub fn is_active(&self) -> bool {
+        self.kms.device.session.is_active()
+    }
+
+    pub fn event_fd(&self) -> io::Result<OwnedFd> {
+        self.kms.device.card().as_fd().try_clone_to_owned()
+    }
+
+    pub fn check_device(&self, event: UdevEvent) -> Result<()> {
+        match event {
+            UdevEvent::Removed { device_id } if device_id == self.kms.id => {
+                return Err("DRM device removed".into());
+            }
+            UdevEvent::Changed { device_id } if device_id == self.kms.id => {
+                let config = &self.kms.config;
+                let info = self
+                    .kms
+                    .device
+                    .card()
+                    .get_connector(config.connector, true)?;
+                if info.state() != connector::State::Connected
+                    || !info.modes().contains(&config.mode)
+                {
+                    return Err(format!("{} disconnected or mode lost", config.info.name).into());
                 }
-                let target = self
-                    .queued
-                    .take()
-                    .ok_or("received a page flip without a queued target")?;
-                self.front = Some(target);
-                timestamp = Some((target, event.duration));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn available_target(&self) -> Option<usize> {
+        self.scanout.available()
+    }
+
+    pub fn present(&mut self, target: usize) -> io::Result<()> {
+        if !self.is_active() {
+            return Err(io::Error::other(
+                "lost libseat session before atomic commit",
+            ));
+        }
+        self.scanout.queue(target, |first| {
+            let mut flags = Flags::PAGE_FLIP_EVENT | Flags::NONBLOCK;
+            if first {
+                flags |= Flags::ALLOW_MODESET;
+            }
+            let request = self
+                .requests
+                .flip(self.requests.framebuffers[target], first);
+            self.kms.device.card().atomic_commit(flags, request)
+        })
+    }
+
+    pub fn receive_page_flip(&mut self) -> Result<Option<Duration>> {
+        let events = match self.kms.device.card().receive_events() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            result => result?,
+        };
+        let mut timestamp = None;
+        for event in events {
+            if let Event::PageFlip(event) = event {
+                if event.crtc != self.kms.config.crtc {
+                    return Err("page flip on an unexpected CRTC".into());
+                }
+                self.scanout.complete()?;
+                timestamp = Some(event.duration);
             }
         }
         Ok(timestamp)
     }
 
-    pub fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
-        self.close()
-    }
-
-    fn commit(&self, target: usize, flags: AtomicCommitFlags) -> Result<(), Box<dyn Error>> {
-        let fd = self.device_fd.as_ref().ok_or("DRM device is closed")?;
-        let card = Card(fd.as_fd());
-        let mut request = AtomicModeReq::new();
-        let connector = self.connector.ok_or("DRM connector is not initialized")?;
-        let crtc = self.crtc.ok_or("DRM CRTC is not initialized")?;
-        let primary = self.primary.ok_or("DRM primary plane is not initialized")?;
-        add_properties(
-            &card,
-            &mut request,
-            connector,
-            &[("CRTC_ID", u64::from(u32::from(crtc)))],
-        )?;
-        if flags.contains(AtomicCommitFlags::ALLOW_MODESET) {
-            add_properties(
-                &card,
-                &mut request,
-                crtc,
-                &[
-                    (
-                        "MODE_ID",
-                        u64::from(self.mode_blob.ok_or("DRM mode is not initialized")?),
-                    ),
-                    ("ACTIVE", 1),
-                ],
-            )?;
+    pub fn shutdown(self) -> Result<()> {
+        // Never issue modesets after revoke or guess that an outstanding flip finished.
+        // In those cases close the DRM file and let the kernel retire its references.
+        if !self.kms.device.session.is_active() || self.scanout.queued.is_some() {
+            return Ok(());
         }
-        add_properties(
-            &card,
-            &mut request,
-            primary,
-            &[
-                (
-                    "FB_ID",
-                    u64::from(u32::from(self.targets[target].framebuffer)),
-                ),
-                ("CRTC_ID", u64::from(u32::from(crtc))),
-                ("SRC_X", 0),
-                ("SRC_Y", 0),
-                ("SRC_W", u64::from(self.size[0]) << 16),
-                ("SRC_H", u64::from(self.size[1]) << 16),
-                ("CRTC_X", 0),
-                ("CRTC_Y", 0),
-                ("CRTC_W", u64::from(self.size[0])),
-                ("CRTC_H", u64::from(self.size[1])),
-            ],
-        )?;
-        card.atomic_commit(flags, request)
-            .map_err(|error| std::io::Error::other(format!("atomic KMS commit: {error}")))?;
+        let card = self.kms.device.card();
+        if self.scanout.front.is_some() {
+            card.atomic_commit(Flags::ALLOW_MODESET, self.requests.disable)?;
+        }
+        for fb in self.requests.framebuffers {
+            card.destroy_framebuffer(fb)?;
+        }
+        card.destroy_property_blob(self.requests.mode_blob)?;
         Ok(())
     }
+}
 
-    fn close(&mut self) -> Result<(), Box<dyn Error>> {
-        if self.closed {
-            return Ok(());
-        }
-        self.event_fd.take();
-        let mut errors = Vec::new();
-        let mut safe_to_destroy = self.session.as_ref().is_some_and(Session::is_active);
-        if !safe_to_destroy {
-            self.targets.clear();
-            self.mode_blob.take();
-            self.device_fd.take();
-            self.session.take();
-            self.closed = true;
-            return Ok(());
-        }
-        while self.queued.is_some() {
-            match self.receive_page_flip() {
-                Ok(Some(_)) => {}
-                Ok(None) => continue,
-                Err(error) => {
-                    errors.push(format!("waiting for page flip: {error}"));
-                    safe_to_destroy = false;
-                    break;
-                }
-            }
-        }
-        if safe_to_destroy && self.front.is_some() {
-            if let Err(error) = self.disable() {
-                errors.push(format!("disabling scanout: {error}"));
-                safe_to_destroy = false;
-            }
-        }
-        if let Some(fd) = self.device_fd.as_ref() {
-            let card = Card(fd.as_fd());
-            if safe_to_destroy {
-                for target in self.targets.drain(..) {
-                    if let Err(error) = card.destroy_framebuffer(target.framebuffer) {
-                        errors.push(format!("destroying framebuffer: {error}"));
-                    }
-                    if let Err(error) = card.close_buffer(target.handle) {
-                        errors.push(format!("closing GEM buffer: {error}"));
-                    }
-                }
-            } else {
-                self.targets.clear();
-            }
-            if let Some(blob) = self.mode_blob.take() {
-                if let Err(error) = card.destroy_property_blob(blob) {
-                    errors.push(format!("destroying mode blob: {error}"));
-                }
-            }
-        }
-        if let (Some(session), Some(fd)) = (self.session.as_mut(), self.device_fd.take()) {
-            if let Err(error) = session.close_device(fd) {
-                errors.push(format!("closing session device: {error}"));
-            }
-        }
-        self.session.take();
-        self.front = None;
-        self.queued = None;
-        self.closed = true;
-        if errors.is_empty() {
-            Ok(())
+struct Requests {
+    enable: AtomicModeReq,
+    disable: AtomicModeReq,
+    primary: plane::Handle,
+    fb_id: property::Handle,
+    framebuffers: [framebuffer::Handle; 2],
+    mode_blob: u64,
+}
+
+impl Requests {
+    fn flip(&self, framebuffer: framebuffer::Handle, first: bool) -> AtomicModeReq {
+        let mut request = if first {
+            self.enable.clone()
         } else {
-            Err(std::io::Error::other(errors.join("; ")).into())
-        }
-    }
-
-    fn disable(&self) -> Result<(), Box<dyn Error>> {
-        let fd = self.device_fd.as_ref().ok_or("DRM device is closed")?;
-        let card = Card(fd.as_fd());
-        let mut request = AtomicModeReq::new();
-        add_properties(
-            &card,
-            &mut request,
-            self.connector.ok_or("DRM connector is not initialized")?,
-            &[("CRTC_ID", 0)],
-        )?;
-        add_properties(
-            &card,
-            &mut request,
-            self.crtc.ok_or("DRM CRTC is not initialized")?,
-            &[("ACTIVE", 0)],
-        )?;
-        add_properties(
-            &card,
-            &mut request,
-            self.primary.ok_or("DRM primary plane is not initialized")?,
-            &[("FB_ID", 0), ("CRTC_ID", 0)],
-        )?;
-        card.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, request)?;
-        Ok(())
+            AtomicModeReq::new()
+        };
+        request.add_property(
+            self.primary,
+            self.fb_id,
+            property::Value::Framebuffer(Some(framebuffer)),
+        );
+        request
     }
 }
 
-impl Drop for KmsOutput {
-    fn drop(&mut self) {
-        let _ = self.close();
-    }
+struct Config {
+    info: OutputInfo,
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    primary: plane::Handle,
+    mode: Mode,
 }
 
-fn find_output(
-    card: &Card<'_>,
-    resources: &drm::control::ResourceHandles,
-    size: [u32; 2],
-) -> Result<(connector::Handle, crtc::Handle, Mode), Box<dyn Error>> {
-    let size = (size[0].try_into()?, size[1].try_into()?);
-    let mut fallback = None;
-    for connector in resources.connectors() {
-        let info = card.get_connector(*connector, false)?;
-        if info.state() != connector::State::Connected {
-            continue;
+impl Config {
+    fn find(card: &Card<'_>, id: libc::dev_t, name: Option<&str>, hz: Option<u32>) -> Result<Self> {
+        card.set_client_capability(ClientCapability::UniversalPlanes, true)?;
+        card.set_client_capability(ClientCapability::Atomic, true)?;
+        for cap in [
+            DriverCapability::AddFB2Modifiers,
+            DriverCapability::CRTCInVBlankEvent,
+        ] {
+            if card.get_driver_capability(cap)? == 0 {
+                return Err(format!("missing DRM capability {cap:?}").into());
+            }
         }
-        let Some(mode) = info
+        let resources = card.resource_handles()?;
+        let mut errors = Vec::new();
+        for &connector in resources.connectors() {
+            let port = card.get_connector(connector, false)?;
+            if port.state() != connector::State::Connected
+                || name.is_some_and(|n| n != port.to_string())
+            {
+                continue;
+            }
+            match Self::for_port(card, id, hz, &resources, &port) {
+                Ok(config) => return Ok(config),
+                Err(error) => errors.push(format!("{port}: {error}")),
+            }
+        }
+        if errors.is_empty() {
+            return Err(format!(
+                "no connected output matching {}",
+                name.unwrap_or("any connector")
+            )
+            .into());
+        }
+        Err(errors.join(", ").into())
+    }
+
+    fn for_port(
+        card: &Card<'_>,
+        id: libc::dev_t,
+        hz: Option<u32>,
+        resources: &ResourceHandles,
+        port: &connector::Info,
+    ) -> Result<Self> {
+        let preferred = port
             .modes()
             .iter()
-            .filter(|mode| mode.size() == size)
-            .find(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED))
-            .or_else(|| info.modes().iter().find(|mode| mode.size() == size))
-            .copied()
-        else {
-            continue;
+            .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+            .or_else(|| port.modes().first())
+            .ok_or_else(|| format!("{port} has no modes"))?;
+        let mode = match hz {
+            None => *preferred,
+            Some(hz) => *port
+                .modes()
+                .iter()
+                .filter(|m| {
+                    m.size() == preferred.size()
+                        && refresh_mhz(m).abs_diff(hz.saturating_mul(1000)) < 500
+                })
+                .min_by_key(|m| refresh_mhz(m).abs_diff(hz.saturating_mul(1000)))
+                .ok_or_else(|| {
+                    format!("{port} does not support {:?} at {hz} Hz", preferred.size())
+                })?,
         };
-        for encoder in info.encoders() {
-            let encoder = card.get_encoder(*encoder)?;
-            if let Some(crtc) = resources
-                .filter_crtcs(encoder.possible_crtcs())
-                .into_iter()
-                .next()
-            {
-                let result = (*connector, crtc, mode);
-                if mode.mode_type().contains(ModeTypeFlags::PREFERRED) {
-                    return Ok(result);
-                }
-                fallback = Some(result);
-                break;
+        let crtc = find_crtc(card, resources, port)?;
+        let (primary, format, modifiers) = find_primary(card, resources, crtc)?;
+        let (width, height) = mode.size();
+        let info = OutputInfo {
+            name: port.to_string(),
+            device: (libc::major(id).into(), libc::minor(id).into()),
+            mode: OutputMode {
+                width: width.into(),
+                height: height.into(),
+                refresh_millihz: refresh_mhz(&mode),
+            },
+            format: format as u32,
+            modifiers,
+        };
+        Ok(Self {
+            info,
+            connector: port.handle(),
+            crtc,
+            primary,
+            mode,
+        })
+    }
+
+    fn prepare(&self, card: &Card<'_>, targets: [ScanoutTarget; 2]) -> Result<Requests> {
+        let [a, b] = targets;
+        if a.modifier != b.modifier {
+            return Err("scanout buffers must have a common modifier".into());
+        }
+        let framebuffers = [self.import(card, a)?, self.import(card, b)?];
+        let mode_blob = card
+            .create_property_blob(&self.mode)?
+            .as_blob()
+            .ok_or("missing DRM mode blob")?;
+        let mut enable = AtomicModeReq::new();
+        let mut disable = AtomicModeReq::new();
+        let crtc = u64::from(u32::from(self.crtc));
+        let width = u64::from(self.info.mode.width);
+        let height = u64::from(self.info.mode.height);
+        properties(
+            card,
+            self.connector,
+            &mut enable,
+            &mut disable,
+            &[("CRTC_ID", crtc)],
+        )?;
+        properties(
+            card,
+            self.crtc,
+            &mut enable,
+            &mut disable,
+            &[("ACTIVE", 1), ("MODE_ID", mode_blob)],
+        )?;
+        let plane_props = properties(
+            card,
+            self.primary,
+            &mut enable,
+            &mut disable,
+            &[
+                ("CRTC_ID", crtc),
+                ("SRC_X", 0),
+                ("SRC_Y", 0),
+                ("SRC_W", width << 16),
+                ("SRC_H", height << 16),
+                ("CRTC_X", 0),
+                ("CRTC_Y", 0),
+                ("CRTC_W", width),
+                ("CRTC_H", height),
+            ],
+        )?;
+        let fb_id = plane_props.get("FB_ID").ok_or("missing FB_ID")?.handle();
+        disable.add_raw_property(self.primary.into(), fb_id, 0);
+        // Remove any stale cursor or overlay left on this CRTC by the previous master.
+        for handle in card.plane_handles()? {
+            if handle != self.primary && card.get_plane(handle)?.crtc() == Some(self.crtc) {
+                properties(
+                    card,
+                    handle,
+                    &mut enable,
+                    &mut disable,
+                    &[("FB_ID", 0), ("CRTC_ID", 0)],
+                )?;
+            }
+        }
+        Ok(Requests {
+            enable,
+            disable,
+            framebuffers,
+            primary: self.primary,
+            fb_id,
+            mode_blob,
+        })
+    }
+
+    fn import(&self, card: &Card<'_>, target: ScanoutTarget) -> Result<framebuffer::Handle> {
+        let mode = &self.info.mode;
+        if target.size != [mode.width, mode.height]
+            || target.format != self.info.format
+            || !self.info.modifiers.contains(&target.modifier)
+            || target.pitch == 0
+        {
+            return Err("exported DMA-BUF layout does not match the KMS plane".into());
+        }
+        let handle = card.prime_fd_to_buffer(target.fd.as_fd())?;
+        let buffer = Buffer {
+            target,
+            handle,
+            format: DrmFourcc::try_from(self.info.format)?,
+        };
+        let fb = card.add_planar_framebuffer(&buffer, FbCmd2Flags::MODIFIERS);
+        // The framebuffer now holds its own kernel reference. Never keep a GEM handle per frame.
+        card.close_buffer(handle)?;
+        Ok(fb?)
+    }
+}
+
+fn properties<H: ResourceHandle>(
+    card: &Card<'_>,
+    object: H,
+    enable: &mut AtomicModeReq,
+    disable: &mut AtomicModeReq,
+    values: &[(&str, u64)],
+) -> Result<HashMap<String, property::Info>> {
+    let props = card.get_properties(object)?.as_hashmap(card)?;
+    for &(name, value) in values {
+        let handle = props
+            .get(name)
+            .ok_or_else(|| format!("missing DRM property {name}"))?
+            .handle();
+        enable.add_raw_property(object.into(), handle, value);
+        if matches!(name, "ACTIVE" | "MODE_ID" | "CRTC_ID") {
+            disable.add_raw_property(object.into(), handle, 0);
+        }
+    }
+    Ok(props)
+}
+
+fn find_crtc(
+    card: &Card<'_>,
+    resources: &ResourceHandles,
+    port: &connector::Info,
+) -> Result<crtc::Handle> {
+    // Keep the existing binding when present. Never steal another connector's CRTC.
+    if let Some(encoder) = port.current_encoder()
+        && let Some(crtc) = card.get_encoder(encoder)?.crtc()
+    {
+        return Ok(crtc);
+    }
+    for &encoder in port.encoders() {
+        let encoder = card.get_encoder(encoder)?;
+        for crtc in resources.filter_crtcs(encoder.possible_crtcs()) {
+            if card.get_crtc(crtc)?.mode().is_none() {
+                return Ok(crtc);
             }
         }
     }
-    fallback.ok_or_else(|| "no connected output supports the render-target extent".into())
-}
-
-fn is_card(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix("card"))
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn preferred_extent(card: &Path) -> Result<Option<[u32; 2]>, Box<dyn Error>> {
-    let card_name = card
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("invalid DRM card path")?;
-    let prefix = format!("{card_name}-");
-    for entry in fs::read_dir("/sys/class/drm")? {
-        let connector = entry?.path();
-        if !connector
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(&prefix))
-            || fs::read_to_string(connector.join("status"))?.trim() != "connected"
-        {
-            continue;
-        }
-        let modes = fs::read_to_string(connector.join("modes"))?;
-        let (width, height) = modes
-            .lines()
-            .next()
-            .ok_or("connected DRM output has no modes")?
-            .split_once('x')
-            .ok_or("invalid DRM mode in sysfs")?;
-        return Ok(Some([width.parse()?, height.parse()?]));
-    }
-    Ok(None)
+    Err(format!("no available CRTC for {port}").into())
 }
 
 fn find_primary(
     card: &Card<'_>,
-    resources: &drm::control::ResourceHandles,
+    resources: &ResourceHandles,
     crtc: crtc::Handle,
-) -> Result<plane::Handle, Box<dyn Error>> {
+) -> Result<(plane::Handle, DrmFourcc, Vec<u64>)> {
     for handle in card.plane_handles()? {
-        let info = card.get_plane(handle)?;
-        if !resources
-            .filter_crtcs(info.possible_crtcs())
-            .contains(&crtc)
-            || !info.formats().contains(&ARGB8888)
+        let plane = card.get_plane(handle)?;
+        if plane.crtc().is_some_and(|c| c != crtc)
+            || !resources
+                .filter_crtcs(plane.possible_crtcs())
+                .contains(&crtc)
         {
             continue;
         }
-        for (property, value) in card.get_properties(handle)?.iter() {
-            let property = card.get_property(*property)?;
-            if property.name() == c"type"
-                && property
-                    .value_type()
-                    .convert_value(*value)
-                    .as_enum()
-                    .is_some_and(|value| value.name() == c"Primary")
-            {
-                return Ok(handle);
+        let mut primary = false;
+        let mut formats = None;
+        for (&property, &value) in card.get_properties(handle)?.iter() {
+            match card.get_property(property)?.name().to_bytes() {
+                b"type" => primary = value == PlaneType::Primary as u64,
+                b"IN_FORMATS" => formats = Some(value),
+                _ => {}
+            }
+        }
+        if primary {
+            let blob = card.get_property_blob(formats.ok_or("primary plane lacks IN_FORMATS")?)?;
+            for format in [DrmFourcc::Xrgb8888, DrmFourcc::Argb8888] {
+                let modifiers = modifiers(&blob, format as u32)?;
+                if !modifiers.is_empty() {
+                    return Ok((handle, format, modifiers));
+                }
             }
         }
     }
-    Err("no primary plane supports ARGB8888 on the selected CRTC".into())
+    Err("no primary plane for XR24 or AR24 with explicit modifiers".into())
 }
 
-fn add_properties<H: ResourceHandle>(
-    card: &Card<'_>,
-    request: &mut AtomicModeReq,
-    object: H,
-    properties: &[(&str, u64)],
-) -> Result<(), Box<dyn Error>> {
-    let object_properties = card.get_properties(object)?;
-    for (name, value) in properties {
-        let mut selected = None;
-        for (handle, _) in object_properties.iter() {
-            let property = card.get_property(*handle)?;
-            if property.name().to_bytes() == name.as_bytes() {
-                selected = Some(property.handle());
-                break;
+// drm_format_modifier_blob entries use a 64-bit bitmap over a sliding window
+// of the format table. The modifier itself is opaque.
+fn modifiers(blob: &[u8], format: u32) -> Result<Vec<u64>> {
+    let word = |i| -> Result<u32> {
+        Ok(u32::from_ne_bytes(
+            blob.get(i..i + 4)
+                .ok_or("short IN_FORMATS header")?
+                .try_into()?,
+        ))
+    };
+    if word(0)? != 1 || word(4)? != 0 {
+        return Err("unsupported IN_FORMATS version or flags".into());
+    }
+    let table = |start: u32, count: u32, size: usize| -> Result<&[u8]> {
+        let len = (count as usize)
+            .checked_mul(size)
+            .ok_or("invalid IN_FORMATS count")?;
+        blob.get(start as usize..)
+            .and_then(|b| b.get(..len))
+            .ok_or_else(|| "truncated IN_FORMATS table".into())
+    };
+    let formats = table(word(12)?, word(8)?, 4)?;
+    let entries = table(word(20)?, word(16)?, 24)?;
+    let mut out = Vec::new();
+    if let Some(index) = formats
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .position(|v| *v == format.to_ne_bytes())
+    {
+        for entry in entries.as_chunks::<24>().0 {
+            let mask = u64::from_ne_bytes(entry[..8].try_into()?);
+            let offset = u32::from_ne_bytes(entry[8..12].try_into()?) as usize;
+            if let Some(bit) = index.checked_sub(offset).filter(|&i| i < 64)
+                && mask & (1 << bit) != 0
+            {
+                let modifier = u64::from_ne_bytes(entry[16..24].try_into()?);
+                if modifier != u64::from(DrmModifier::Invalid) {
+                    out.push(modifier);
+                }
             }
         }
-        request.add_raw_property(
-            object.into(),
-            selected.ok_or_else(|| format!("DRM object is missing {name}"))?,
-            *value,
-        );
     }
-    Ok(())
+    Ok(out)
+}
+
+fn refresh_mhz(mode: &Mode) -> u32 {
+    let mut numerator = u64::from(mode.clock()) * 1_000_000;
+    let mut denominator =
+        u64::from(mode.hsync().2) * u64::from(mode.vsync().2) * u64::from(mode.vscan().max(1));
+    if mode.flags().contains(ModeFlags::INTERLACE) {
+        numerator *= 2;
+    }
+    if mode.flags().contains(ModeFlags::DBLSCAN) {
+        denominator *= 2;
+    }
+    ((numerator + denominator / 2) / denominator) as u32
+}
+
+struct Buffer {
+    target: ScanoutTarget,
+    handle: drm::buffer::Handle,
+    format: DrmFourcc,
+}
+
+impl PlanarBuffer for Buffer {
+    fn size(&self) -> (u32, u32) {
+        self.target.size.into()
+    }
+    fn format(&self) -> DrmFourcc {
+        self.format
+    }
+    fn modifier(&self) -> Option<DrmModifier> {
+        Some(self.target.modifier.into())
+    }
+    fn pitches(&self) -> [u32; 4] {
+        [self.target.pitch, 0, 0, 0]
+    }
+    fn handles(&self) -> [Option<drm::buffer::Handle>; 4] {
+        [Some(self.handle), None, None, None]
+    }
+    fn offsets(&self) -> [u32; 4] {
+        [self.target.offset, 0, 0, 0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_commits_and_queued_flips_do_not_release_the_front() {
+        let mut state = Scanout::default();
+        let busy = |_| Err(io::Error::from_raw_os_error(libc::EBUSY));
+        assert!(state.queue(0, busy).is_err());
+        state
+            .queue(0, |first| {
+                assert!(first);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(state.available(), None);
+        state.complete().unwrap();
+        assert!(state.queue(1, busy).is_err());
+        assert_eq!(state.available(), Some(1));
+        assert!(
+            state
+                .queue(0, |_| panic!("front was submitted twice"))
+                .is_err()
+        );
+        state
+            .queue(1, |first| {
+                assert!(!first);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(state.available(), None);
+        assert!(
+            state
+                .queue(1, |_| panic!("queued target was reused"))
+                .is_err()
+        );
+        state.complete().unwrap();
+        assert!(state.complete().is_err());
+        assert_eq!(state.available(), Some(0));
+    }
+
+    #[test]
+    fn modifier_bitmap_is_relative_to_its_format_offset() {
+        let mut blob = [0u8; 312];
+        for (index, value) in [1u32, 0, 65, 24, 1, 288].into_iter().enumerate() {
+            blob[4 * index..4 * index + 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        let xr = DrmFourcc::Xrgb8888 as u32;
+        blob[280..284].copy_from_slice(&xr.to_ne_bytes());
+        blob[288..296].copy_from_slice(&1u64.to_ne_bytes());
+        blob[296..300].copy_from_slice(&64u32.to_ne_bytes());
+        blob[304..].copy_from_slice(&0x0300_0000_0060_6014u64.to_ne_bytes());
+        assert_eq!(modifiers(&blob, xr).unwrap(), [0x0300_0000_0060_6014]);
+        assert!(
+            modifiers(&blob, DrmFourcc::Argb8888 as u32)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(modifiers(&blob[..311], xr).is_err());
+    }
 }

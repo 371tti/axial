@@ -1,0 +1,211 @@
+use std::{collections::HashMap, time::Instant};
+
+use smithay::{
+    backend::{
+        input::{
+            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as _, InputEvent, KeyState,
+            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+        },
+        libinput::LibinputInputBackend,
+    },
+    input::{keyboard::Keycode, pointer::AxisFrame},
+};
+
+use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
+
+#[derive(Default)]
+pub(super) struct Input {
+    keys: HashMap<u32, bool>,
+    buttons: HashMap<u32, bool>,
+    last_hit: Option<Hit>,
+    time: u32,
+}
+
+// A change of modifiers, focus policy or grab between press and release must
+// never leave an unmatched release or a stuck button in a client.
+fn forward(pressed: &mut HashMap<u32, bool>, code: u32, down: bool, decision: bool) -> bool {
+    if down {
+        *pressed.entry(code).or_insert(decision)
+    } else {
+        pressed.remove(&code).unwrap_or(false)
+    }
+}
+
+impl<W: WindowManager> Runtime<W> {
+    pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
+        match event {
+            InputEvent::Keyboard { event } => {
+                self.key(event.key_code(), event.state(), event.time_msec())?;
+            }
+            InputEvent::PointerMotion { event } => {
+                let delta = event.delta();
+                let [x, y] = self.desktop.pointer;
+                self.motion([x + delta.x, y + delta.y], event.time_msec())?;
+            }
+            InputEvent::PointerMotionAbsolute { event } => {
+                let [w, h] = self.desktop.size;
+                let pos = event.position_transformed((w as i32, h as i32).into());
+                self.motion([pos.x, pos.y], event.time_msec())?;
+            }
+            InputEvent::PointerButton { event } => {
+                self.button(
+                    event.button_code(),
+                    event.state() == ButtonState::Pressed,
+                    event.time_msec(),
+                )?;
+            }
+            InputEvent::PointerAxis { event } => {
+                let (amount, frame) = axis_frame(&event)?;
+                let target = self.hit()?;
+                let grabbed = self.control.pointer_is_grabbed();
+                let disposition = self.update(Event::PointerAxis {
+                    horizontal: amount[0],
+                    vertical: amount[1],
+                    window: target.as_ref().map(|hit| hit.window),
+                    grabbed,
+                })?;
+                if grabbed || (disposition == InputDisposition::Forward && target.is_some()) {
+                    self.point(target, event.time_msec());
+                    self.control.pointer_axis(frame);
+                }
+            }
+            _ => {}
+        }
+        self.drain_wayland()
+    }
+
+    fn key(&mut self, key: Keycode, state: KeyState, time: u32) -> Result<()> {
+        let code = key.raw();
+        let pressed = state == KeyState::Pressed;
+        let held = |key| self.input.keys.contains_key(&key);
+        // XKB keycodes are evdev + 8. Keep the exit chord available during grabs.
+        if pressed && code == 9 && (held(37) || held(105)) && (held(64) || held(108)) {
+            self.stop = true;
+            return Ok(());
+        }
+        let grabbed = self.control.keyboard_is_grabbed();
+        let disposition = self.update(Event::KeyboardKey {
+            key: code,
+            pressed,
+            grabbed,
+        })?;
+        let send = forward(
+            &mut self.input.keys,
+            code,
+            pressed,
+            grabbed || disposition == InputDisposition::Forward,
+        );
+        self.control.keyboard_input(key, state, time, send);
+        Ok(())
+    }
+
+    fn motion(&mut self, position: [f64; 2], time: u32) -> Result<()> {
+        if !position.iter().all(|v| v.is_finite()) {
+            return Err("nonfinite input coordinates".into());
+        }
+        let position =
+            [0, 1].map(|i| position[i].clamp(0., f64::from(self.desktop.size[i]).next_down()));
+        self.desktop.dirty |= position != self.desktop.pointer;
+        self.desktop.pointer = position;
+        let target = self.hit()?;
+        let grabbed = self.control.pointer_is_grabbed();
+        let disposition = self.update(Event::PointerMotion {
+            position,
+            window: target.as_ref().map(|hit| hit.window),
+            grabbed,
+        })?;
+        self.point(
+            if grabbed || disposition == InputDisposition::Forward {
+                target
+            } else {
+                None
+            },
+            time,
+        );
+        Ok(())
+    }
+
+    fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
+        let target = self.hit()?;
+        let grabbed = self.control.pointer_is_grabbed();
+        let disposition = self.update(Event::PointerButton {
+            button,
+            pressed,
+            window: target.as_ref().map(|hit| hit.window),
+            grabbed,
+        })?;
+        let send = forward(
+            &mut self.input.buttons,
+            button,
+            pressed,
+            grabbed || (disposition == InputDisposition::Forward && target.is_some()),
+        );
+        if send {
+            self.point(target, time);
+            self.control.pointer_button(button, pressed, time);
+        }
+        if !pressed {
+            self.point(self.hit()?, time);
+        }
+        Ok(())
+    }
+
+    fn hit(&self) -> Result<Option<Hit>> {
+        let layout = self.wm.layout(&self.desktop.view(), Instant::now());
+        self.desktop
+            .hit(&layout, self.control.implicit_grab_surface().as_ref())
+    }
+
+    fn point(&mut self, hit: Option<Hit>, time: u32) {
+        self.input.time = time;
+        if hit == self.input.last_hit {
+            return;
+        }
+        let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.local));
+        self.control
+            .pointer_motion(self.desktop.pointer, target, time);
+        self.input.last_hit = hit;
+    }
+
+    // A stationary pointer can cross a boundary while a client or the camera moves.
+    pub fn refresh_pointer(&mut self, layout: &Layout) -> Result<()> {
+        if self.input.buttons.values().any(|forward| !forward) {
+            return Ok(());
+        }
+        let hit = self
+            .desktop
+            .hit(layout, self.control.implicit_grab_surface().as_ref())?;
+        self.point(hit, self.input.time);
+        Ok(())
+    }
+}
+
+fn axis_frame(
+    event: &impl PointerAxisEvent<LibinputInputBackend>,
+) -> Result<([f64; 2], AxisFrame)> {
+    let source = event.source();
+    let mut frame = AxisFrame::new(event.time_msec()).source(source);
+    let mut amount = [0.; 2];
+    for (i, axis) in [Axis::Horizontal, Axis::Vertical].into_iter().enumerate() {
+        let steps = event.amount_v120(axis);
+        let Some(value) = event.amount(axis).or_else(|| steps.map(|v| v * 15. / 120.)) else {
+            continue;
+        };
+        if !value.is_finite()
+            || steps.is_some_and(|v| !(i32::MIN as f64..=i32::MAX as f64).contains(&v))
+        {
+            return Err("invalid scroll amount".into());
+        }
+        amount[i] = value;
+        frame = frame.relative_direction(axis, event.relative_direction(axis));
+        if source == AxisSource::Finger && value == 0. {
+            frame = frame.stop(axis);
+        } else {
+            frame = frame.value(axis, value);
+            if let Some(v) = steps {
+                frame = frame.v120(axis, v.round() as i32);
+            }
+        }
+    }
+    Ok((amount, frame))
+}

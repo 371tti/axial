@@ -1,0 +1,405 @@
+use std::{collections::HashMap, mem::size_of, rc::Rc, slice};
+
+use ash::vk;
+
+use super::{
+    Buffer, Content, DrawItem, MAX_DRAW_ITEMS, PushConstants, RenderTarget, RenderTargetId,
+    Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
+};
+
+fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
+    vk::ImageMemoryBarrier2::default()
+        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .image(image)
+        .subresource_range(COLOR_RANGE)
+}
+
+fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
+    vk::BufferImageCopy::default()
+        .image_subresource(
+            vk::ImageSubresourceLayers::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .layer_count(1),
+        )
+        .image_extent(extent)
+}
+
+impl Renderer {
+    pub(super) fn submit(
+        &mut self,
+        id: RenderTargetId,
+        items: &[DrawItem],
+        time: f32,
+        readback: Option<Buffer>,
+    ) -> Result<()> {
+        if self.in_flight.is_some() {
+            return Err("renderer has an unfinished submission".into());
+        }
+        if items.len() > MAX_DRAW_ITEMS || !time.is_finite() {
+            return Err("invalid draw count or rendering time".into());
+        }
+        let mut textures = Vec::new();
+        let mut indices = Vec::with_capacity(items.len());
+        let mut slots = HashMap::new();
+        for item in items {
+            let texture = self.validate_item(item)?;
+            let index = slots.entry(texture.image.view).or_insert_with(|| {
+                textures.push(Rc::clone(texture));
+                textures.len() - 1
+            });
+            indices.push(*index);
+        }
+
+        let target = &self.targets[id.index()];
+        let target_image = Rc::clone(&target.image);
+        let device = &self.vulkan.device;
+        let cmd = self.command_buffer;
+        unsafe {
+            device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
+            let sets = self.descriptors(&textures)?;
+            device.begin_command_buffer(
+                cmd,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )?;
+            for texture in &textures {
+                self.record_upload(texture);
+            }
+            self.acquire(target);
+            self.draw(target, items, &sets, indices, time);
+            if self.vulkan.scanout.is_some() {
+                self.release(target);
+            } else if let Some(buffer) = &readback {
+                self.copy_offscreen(target, buffer);
+            }
+            device.end_command_buffer(cmd)?;
+            device.reset_fences(&[self.fence])?;
+        }
+        let command = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
+        let submit = vk::SubmitInfo2::default().command_buffer_infos(slice::from_ref(&command));
+        let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
+        // Device loss on submit must be treated as pending for resource lifetime.
+        if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
+            self.targets[id.index()].layout = if self.vulkan.scanout.is_some() {
+                vk::ImageLayout::GENERAL
+            } else if readback.is_some() {
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+            } else {
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+            };
+            self.in_flight = Some(Submission {
+                target: id,
+                _image: target_image,
+                textures,
+                readback,
+            });
+        }
+        Ok(result?)
+    }
+
+    fn validate_item<'a>(&'a self, item: &'a DrawItem) -> Result<&'a TextureRef> {
+        if item.shader.0 >= self.pipelines.len()
+            || item.rect[2] <= 0.0
+            || item.rect[3] <= 0.0
+            || !item
+                .rect
+                .iter()
+                .chain(item.uv.iter().flatten())
+                .chain(&item.parameters)
+                .all(|v| v.is_finite())
+        {
+            return Err("invalid draw item geometry, shader or parameters".into());
+        }
+        match &item.content {
+            Content::Solid([r, g, b, a]) => {
+                if !(0.0..=1.0).contains(a) || ![r, g, b].iter().all(|c| (0.0..=*a).contains(*c)) {
+                    return Err("solid colors must be linear premultiplied RGBA".into());
+                }
+                Ok(&self.white_texture)
+            }
+            Content::Texture(texture) if texture.image.belongs_to(&self.vulkan) => Ok(texture),
+            Content::Texture(_) => Err("texture belongs to another Vulkan device".into()),
+        }
+    }
+
+    fn descriptors(&self, textures: &[TextureRef]) -> Result<Vec<vk::DescriptorSet>> {
+        if textures.is_empty() {
+            return Ok(Vec::new());
+        }
+        let device = &self.vulkan.device;
+        let layouts = vec![self.descriptor_set_layout; textures.len()];
+        let sets = unsafe {
+            device.reset_descriptor_pool(
+                self.descriptor_pool,
+                vk::DescriptorPoolResetFlags::empty(),
+            )?;
+            device.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(self.descriptor_pool)
+                    .set_layouts(&layouts),
+            )?
+        };
+        let views: Vec<_> = textures
+            .iter()
+            .map(|texture| {
+                vk::DescriptorImageInfo::default()
+                    .image_view(texture.image.view)
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+            })
+            .collect();
+        let writes: Vec<_> = sets
+            .iter()
+            .zip(&views)
+            .map(|(&set, image)| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(slice::from_ref(image))
+            })
+            .collect();
+        unsafe { device.update_descriptor_sets(&writes, &[]) };
+        Ok(sets)
+    }
+
+    fn barrier(&self, barrier: vk::ImageMemoryBarrier2<'_>) {
+        unsafe {
+            self.vulkan.device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default().image_memory_barriers(&[barrier]),
+            );
+        }
+    }
+
+    fn acquire(&self, target: &RenderTarget) {
+        // New images have no external owner. Reuse after a completed KMS flip requires
+        // acquiring back from the foreign display engine, even though we clear the image.
+        let mut barrier = image_barrier(target.image.handle)
+            .old_layout(target.layout)
+            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+            .dst_access_mask(
+                vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+            );
+        if target.layout == vk::ImageLayout::UNDEFINED {
+            barrier = barrier
+                .src_stage_mask(vk::PipelineStageFlags2::NONE)
+                .src_access_mask(vk::AccessFlags2::NONE);
+        } else if self.vulkan.scanout.is_some() {
+            barrier = barrier
+                .old_layout(vk::ImageLayout::GENERAL)
+                .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+                .dst_queue_family_index(self.vulkan.queue_family);
+        } else {
+            let (stage, access) = match target.layout {
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL => (
+                    vk::PipelineStageFlags2::COPY,
+                    vk::AccessFlags2::TRANSFER_READ,
+                ),
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL => (
+                    vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                ),
+                _ => unreachable!("renderer tracks every offscreen target layout"),
+            };
+            barrier = barrier.src_stage_mask(stage).src_access_mask(access);
+        }
+        self.barrier(barrier);
+    }
+
+    fn release(&self, target: &RenderTarget) {
+        self.barrier(
+            image_barrier(target.image.handle)
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::GENERAL)
+                .src_queue_family_index(self.vulkan.queue_family)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT),
+        );
+    }
+
+    fn copy_offscreen(&self, target: &RenderTarget, buffer: &Buffer) {
+        self.barrier(
+            image_barrier(target.image.handle)
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::COPY)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+        );
+        let host = vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COPY)
+            .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .buffer(buffer.handle)
+            .size(vk::WHOLE_SIZE);
+        let device = &self.vulkan.device;
+        unsafe {
+            device.cmd_copy_image_to_buffer(
+                self.command_buffer,
+                target.image.handle,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                buffer.handle,
+                &[copy_region(target.image.extent)],
+            );
+            device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default().buffer_memory_barriers(&[host]),
+            );
+        }
+    }
+
+    fn draw(
+        &self,
+        target: &RenderTarget,
+        items: &[DrawItem],
+        sets: &[vk::DescriptorSet],
+        indices: Vec<usize>,
+        time: f32,
+    ) {
+        let device = &self.vulkan.device;
+        unsafe {
+            let attachment = vk::RenderingAttachmentInfo::default()
+                .image_view(target.image.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    color: vk::ClearColorValue {
+                        float32: [0.0, 0.0, 0.0, 1.0],
+                    },
+                });
+            let rendering = vk::RenderingInfo::default()
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: self.extent,
+                })
+                .layer_count(1)
+                .color_attachments(std::slice::from_ref(&attachment));
+            device.cmd_begin_rendering(self.command_buffer, &rendering);
+            device.cmd_set_viewport(
+                self.command_buffer,
+                0,
+                &[vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: self.extent.width as f32,
+                    height: self.extent.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                }],
+            );
+            device.cmd_set_scissor(
+                self.command_buffer,
+                0,
+                &[vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: self.extent,
+                }],
+            );
+            for (item, index) in items.iter().zip(indices) {
+                let set = &sets[index];
+                let (kind, color) = match &item.content {
+                    Content::Solid(color) => (2, *color),
+                    Content::Texture(texture) => (texture.format as u32, [1.0; 4]),
+                };
+                device.cmd_bind_pipeline(
+                    self.command_buffer,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipelines[item.shader.0],
+                );
+                let push = PushConstants {
+                    rect: item.rect,
+                    uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
+                    uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
+                    color,
+                    viewport_time: [
+                        self.extent.width as f32,
+                        self.extent.height as f32,
+                        time,
+                        0.0,
+                    ],
+                    parameters: item.parameters,
+                    kind,
+                };
+                let bytes = slice::from_raw_parts(
+                    (&push as *const PushConstants).cast::<u8>(),
+                    size_of::<PushConstants>(),
+                );
+                device.cmd_push_constants(
+                    self.command_buffer,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytes,
+                );
+                device.cmd_bind_descriptor_sets(
+                    self.command_buffer,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipeline_layout,
+                    0,
+                    std::slice::from_ref(set),
+                    &[],
+                );
+                device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+            }
+            device.cmd_end_rendering(self.command_buffer);
+        }
+    }
+
+    fn record_upload(&self, texture: &Texture) {
+        let staging = texture.staging.borrow();
+        let Some(staging) = staging.as_ref() else {
+            return;
+        };
+        let image_to_transfer = image_barrier(texture.image.handle)
+            .src_stage_mask(vk::PipelineStageFlags2::NONE)
+            .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+        let buffer_to_transfer = vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::HOST)
+            .src_access_mask(vk::AccessFlags2::HOST_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .buffer(staging.handle)
+            .offset(0)
+            .size(vk::WHOLE_SIZE);
+        unsafe {
+            self.vulkan.device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&image_to_transfer))
+                    .buffer_memory_barriers(std::slice::from_ref(&buffer_to_transfer)),
+            );
+            self.vulkan.device.cmd_copy_buffer_to_image(
+                self.command_buffer,
+                staging.handle,
+                texture.image.handle,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[copy_region(texture.image.extent)],
+            );
+            let to_sample = image_barrier(texture.image.handle)
+                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            self.vulkan.device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default()
+                    .image_memory_barriers(std::slice::from_ref(&to_sample)),
+            );
+        }
+    }
+}

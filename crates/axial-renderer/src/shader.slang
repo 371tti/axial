@@ -18,7 +18,7 @@ struct VertexOutput {
 };
 
 [shader("vertex")]
-VertexOutput vertexMain(uint vertexID : SV_VertexID) {
+VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
     float2 points[6] = {
         float2(0, 0), float2(1, 0), float2(1, 1),
         float2(0, 0), float2(1, 1), float2(0, 1)
@@ -61,7 +61,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         float4 encoded = sourceTexture.Sample(sourceSampler, input.uv);
         if (pushData.kind == 0) {
             if (encoded.a == 0.0) return float4(0.0, 0.0, 0.0, 0.0);
-            result = float4(decodeSrgb(encoded.rgb / encoded.a) * encoded.a, encoded.a);
+            result = float4(decodeSrgb(saturate(encoded.rgb / encoded.a)) * encoded.a, encoded.a);
         } else {
             result = float4(decodeSrgb(encoded.rgb), 1.0);
         }
