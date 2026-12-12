@@ -25,7 +25,9 @@ use wayland_protocols::xdg::shell::client::{
 };
 
 use super::*;
-use crate::{Camera, DesktopView, Layout, LayoutItem, WindowPlacement, WmResponse};
+use crate::{
+    Camera, DesktopView, Layout, LayoutItem, Rect, RectanglePlacement, WindowPlacement, WmResponse,
+};
 
 struct FixedLayout;
 
@@ -338,7 +340,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert_eq!(client.releases, 2);
-    let layout = server.wm.layout(&server.desktop.view(), Instant::now());
+    let mut layout = server.wm.layout(&server.desktop.view(), Instant::now());
     let list = server.desktop.draw(&layout)?;
     assert_eq!(list.visible.len(), 2);
     file.write_all_at(&[0; 240], 0)?;
@@ -353,6 +355,22 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let hit = server.desktop.hit(&layout, None)?.unwrap();
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
+
+    // A WM decoration blocks new clicks but must not steal an implicit grab.
+    let [x, y] = layout.camera.origin;
+    layout.items.push(LayoutItem::Rectangle(RectanglePlacement {
+        rect: Rect {
+            x0: x + 6,
+            y0: y + 7,
+            x1: x + 8,
+            y1: y + 9,
+        },
+        color: [1.; 4],
+        effect: Default::default(),
+    }));
+    assert!(server.desktop.hit(&layout, None)?.is_none());
+    assert!(server.desktop.hit(&layout, Some(&hit.surface))?.as_ref() == Some(&hit));
+    layout.items.pop();
 
     // Stacking and position are parent state, even for a desynchronized child.
     role.place_below(&root);
@@ -370,6 +388,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), root.id().protocol_id());
+    let behind = server.desktop.draw(&layout)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &behind.items, 0.)?;
+    // Above the cursor hotspot, the red parent now covers the blue child.
+    assert_eq!(&pixels.as_chunks::<4>().0[14 * 96 + 12], &[0, 0, 255, 255]);
+    drop(behind);
     role.place_above(&root);
     root.commit();
     role.set_desync();

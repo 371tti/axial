@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet};
 
 use axial_renderer::{Content, DrawItem};
 use axial_wl::CursorImage;
@@ -8,7 +8,8 @@ use smithay::{
     utils::{Logical, Point, Size, Transform},
     wayland::{
         compositor::{
-            SurfaceAttributes, SurfaceData, TraversalAction, with_states, with_surface_tree_upward,
+            SurfaceAttributes, SurfaceData, TraversalAction, with_states,
+            with_surface_tree_downward,
         },
         shell::xdg::SurfaceCachedState,
     },
@@ -86,19 +87,22 @@ enum Source<'a> {
 }
 
 impl Desktop {
-    /// Smithay visits nodes in the client's stacking order. No ancestor buffer
-    /// means its entire subsurface branch is unmapped.
+    /// Walk front to back. A true return stops at the first hit or error.
+    /// A missing ancestor buffer unmaps its entire subsurface branch.
     fn tree(
         &self,
         root: &WlSurface,
         origin: [i64; 2],
-        mut visit: impl FnMut(&WlSurface, &Surface, [i64; 2], &SurfaceData),
+        mut visit: impl FnMut(&WlSurface, &Surface, [i64; 2], &SurfaceData) -> bool,
     ) {
-        with_surface_tree_upward(
+        let stopped = Cell::new(false);
+        with_surface_tree_downward(
             root,
             origin,
             |surface, data, parent| {
-                if self.surfaces.contains_key(surface)
+                if stopped.get() {
+                    TraversalAction::Break
+                } else if self.surfaces.contains_key(surface)
                     && let Some(origin) = surface_origin(data, *parent)
                 {
                     TraversalAction::DoChildren(origin)
@@ -110,10 +114,10 @@ impl Desktop {
                 if let Some(content) = self.surfaces.get(surface)
                     && let Some(origin) = surface_origin(data, *parent)
                 {
-                    visit(surface, content, origin, data);
+                    stopped.set(visit(surface, content, origin, data));
                 }
             },
-            |_, _, _| true,
+            |_, _, _| !stopped.get(),
         );
     }
 
@@ -141,6 +145,7 @@ impl Desktop {
             } else {
                 rect
             });
+            false
         });
         let bounds = bounds?;
         let geometry = with_states(root, |s| {
@@ -169,7 +174,7 @@ impl Desktop {
     fn elements(
         &self,
         layout: &Layout,
-        mut visit: impl FnMut(Element<'_>) -> Result<()>,
+        mut visit: impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<()> {
         let camera = layout.camera;
         if !camera.scale.is_finite()
@@ -178,7 +183,7 @@ impl Desktop {
         {
             return Err("invalid camera transform".into());
         }
-        for item in &layout.items {
+        for item in layout.items.iter().rev() {
             match item {
                 LayoutItem::Rectangle(r) => {
                     let Rect { x0, y0, x1, y1 } = r.rect;
@@ -191,12 +196,14 @@ impl Desktop {
                         .filter(|v| *v > 0)
                         .ok_or("invalid rectangle height")?;
                     let projection = Projection::new(camera, [x0, y0], 1.)?;
-                    visit(Element {
+                    if visit(Element {
                         rect: projection.rect([w as f64, h as f64]),
                         effect: r.effect,
                         scale: projection.scale,
                         source: Source::Solid(r.color),
-                    })?;
+                    })? {
+                        return Ok(());
+                    }
                 }
                 LayoutItem::Window(w) => {
                     let window = self.toplevel(w.window)?.wl_surface();
@@ -204,12 +211,9 @@ impl Desktop {
                         continue;
                     };
                     let projection = Projection::new(camera, w.origin, w.scale)?;
-                    let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<()> {
-                        let mut result = Ok(());
+                    let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
+                        let mut result = Ok(false);
                         self.tree(root, origin, |surface, content, local, state| {
-                            if result.is_err() {
-                                return;
-                            }
                             let anchor = projection.offset(local);
                             result = visit(Element {
                                 rect: anchor
@@ -219,22 +223,23 @@ impl Desktop {
                                 scale: projection.scale,
                                 source: Source::Surface(w.window, surface, content, anchor, state),
                             });
+                            !matches!(result, Ok(false))
                         });
                         result
                     };
-                    tree(window, [-geometry.x0, -geometry.y0])?;
                     // PopupManager returns the topmost popup first. Its offset is
                     // already relative to the toplevel's window geometry.
-                    for (popup, at) in PopupManager::popups_for_surface(window)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                    {
+                    for (popup, at) in PopupManager::popups_for_surface(window) {
                         let root = popup.wl_surface();
                         let Some(g) = self.geometry(root) else {
                             continue;
                         };
-                        tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])?;
+                        if tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])? {
+                            return Ok(());
+                        }
+                    }
+                    if tree(window, [-geometry.x0, -geometry.y0])? {
+                        return Ok(());
                     }
                 }
             }
@@ -246,10 +251,10 @@ impl Desktop {
         let mut hit = None;
         self.elements(layout, |element| {
             if grab.is_none() && !contains(element.rect, self.pointer) {
-                return Ok(());
+                return Ok(false);
             }
             match element.source {
-                Source::Solid(_) if grab.is_none() => hit = None,
+                Source::Solid(_) if grab.is_none() => return Ok(true),
                 Source::Surface(window, surface, _, anchor, state) => {
                     let local = anchor.local(self.pointer);
                     let accepts = if let Some(grab) = grab {
@@ -272,11 +277,12 @@ impl Desktop {
                             surface: surface.clone(),
                             local,
                         });
+                        return Ok(true);
                     }
                 }
                 _ => {}
             }
-            Ok(())
+            Ok(false)
         })?;
         Ok(hit)
     }
@@ -286,30 +292,6 @@ impl Desktop {
             items: Vec::new(),
             visible: HashSet::new(),
         };
-        self.elements(layout, |element| {
-            let Some(rect) = visible_rect(element.rect, element.scale, element.effect, self.size)?
-            else {
-                return Ok(());
-            };
-            let (content, uv) = match element.source {
-                Source::Solid(color) => (Content::Solid(color), [[0.; 2]; 4]),
-                Source::Surface(_, surface, content, _, _) => {
-                    list.visible.insert(surface.clone());
-                    (
-                        Content::Texture(content.texture.clone()),
-                        uv(content.transform),
-                    )
-                }
-            };
-            list.items.push(DrawItem {
-                rect,
-                uv,
-                content,
-                shader: element.effect.shader,
-                parameters: element.effect.parameters,
-            });
-            Ok(())
-        })?;
         let pointer = self.pointer.map(f64::floor);
         let effect = Effect::default();
         match &self.cursor {
@@ -350,11 +332,38 @@ impl Desktop {
                             Ok(None) => {}
                             Err(e) => result = Err(e),
                         }
+                        result.is_err()
                     },
                 );
                 result?;
             }
         }
+        self.elements(layout, |element| {
+            let Some(rect) = visible_rect(element.rect, element.scale, element.effect, self.size)?
+            else {
+                return Ok(false);
+            };
+            let (content, uv) = match element.source {
+                Source::Solid(color) => (Content::Solid(color), [[0.; 2]; 4]),
+                Source::Surface(_, surface, content, _, _) => {
+                    list.visible.insert(surface.clone());
+                    (
+                        Content::Texture(content.texture.clone()),
+                        uv(content.transform),
+                    )
+                }
+            };
+            list.items.push(DrawItem {
+                rect,
+                uv,
+                content,
+                shader: element.effect.shader,
+                parameters: element.effect.parameters,
+            });
+            Ok(false)
+        })?;
+        // Paint back to front, including the software cursor and its children.
+        list.items.reverse();
         Ok(list)
     }
 }
@@ -376,7 +385,8 @@ fn visible_rect(
     viewport: [u32; 2],
 ) -> Result<Option<[f32; 4]>> {
     let [x, y, w, h] = rect;
-    if ![x, y, w, h, x + w, y + h].iter().all(|n| n.is_finite()) || w <= 0. || h <= 0. {
+    let bounds = [x, y, w, h, x + w, y + h];
+    if !bounds.iter().all(|n| n.is_finite()) || w <= 0. || h <= 0. {
         return Err("invalid projected rectangle".into());
     }
     if let Some(outset) = effect.visual_outset {
@@ -393,7 +403,7 @@ fn visible_rect(
         }
     }
     // Leave at least one significant fractional bit in the f32 vertex coordinates.
-    if rect.iter().any(|v| v.abs() >= 8_388_608.) {
+    if bounds.iter().any(|v| v.abs() >= 8_388_608.) {
         return Err("visible rectangle exceeds supported coordinate precision".into());
     }
     Ok(Some(rect.map(|v| v as f32)))

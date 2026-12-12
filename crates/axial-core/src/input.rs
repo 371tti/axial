@@ -35,7 +35,11 @@ impl<W: WindowManager> Runtime<W> {
     pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
         match event {
             InputEvent::Keyboard { event } => {
-                self.key(event.key_code(), event.state(), event.time_msec())?;
+                // Multiple devices share a seat. Report only the first press and last release.
+                let state = event.state();
+                if event.count() == u32::from(state == KeyState::Pressed) {
+                    self.key(event.key_code(), state, event.time_msec())?;
+                }
             }
             InputEvent::PointerMotion { event } => {
                 let delta = event.delta();
@@ -48,11 +52,10 @@ impl<W: WindowManager> Runtime<W> {
                 self.motion([pos.x, pos.y], event.time_msec())?;
             }
             InputEvent::PointerButton { event } => {
-                self.button(
-                    event.button_code(),
-                    event.state() == ButtonState::Pressed,
-                    event.time_msec(),
-                )?;
+                let pressed = event.state() == ButtonState::Pressed;
+                if event.seat_button_count() == u32::from(pressed) {
+                    self.button(event.button_code(), pressed, event.time_msec())?;
+                }
             }
             InputEvent::PointerAxis { event } => {
                 let (amount, frame) = axis_frame(&event)?;
