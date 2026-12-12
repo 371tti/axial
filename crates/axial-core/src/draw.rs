@@ -8,8 +8,7 @@ use smithay::{
     utils::{Logical, Point, Size, Transform},
     wayland::{
         compositor::{
-            SUBSURFACE_ROLE, SubsurfaceCachedState, SurfaceAttributes, SurfaceData,
-            TraversalAction, with_states, with_surface_tree_upward,
+            SurfaceAttributes, SurfaceData, TraversalAction, with_states, with_surface_tree_upward,
         },
         shell::xdg::SurfaceCachedState,
     },
@@ -99,15 +98,19 @@ impl Desktop {
             root,
             origin,
             |surface, data, parent| {
-                if self.surfaces.contains_key(surface) {
-                    TraversalAction::DoChildren(surface_origin(data, *parent))
+                if self.surfaces.contains_key(surface)
+                    && let Some(origin) = surface_origin(data, *parent)
+                {
+                    TraversalAction::DoChildren(origin)
                 } else {
                     TraversalAction::SkipChildren
                 }
             },
             |surface, data, parent| {
-                if let Some(content) = self.surfaces.get(surface) {
-                    visit(surface, content, surface_origin(data, *parent), data);
+                if let Some(content) = self.surfaces.get(surface)
+                    && let Some(origin) = surface_origin(data, *parent)
+                {
+                    visit(surface, content, origin, data);
                 }
             },
             |_, _, _| true,
@@ -356,17 +359,10 @@ impl Desktop {
     }
 }
 
-fn surface_origin(data: &SurfaceData, parent: [i64; 2]) -> [i64; 2] {
-    if data.role != Some(SUBSURFACE_ROLE) {
-        return parent;
-    }
-    let p = data
-        .cached_state
-        .get::<SubsurfaceCachedState>()
-        .current()
-        .location;
-    // A tree has a finite surface quota, and each client-supplied offset is i32.
-    [parent[0] + i64::from(p.x), parent[1] + i64::from(p.y)]
+fn surface_origin(data: &SurfaceData, parent: [i64; 2]) -> Option<[i64; 2]> {
+    let [x, y] = axial_wl::surface_position(data)?;
+    // Each link contributes one i32 offset, and tree size is bounded.
+    Some([parent[0] + i64::from(x), parent[1] + i64::from(y)])
 }
 
 fn contains([x, y, w, h]: [f64; 4], [px, py]: [f64; 2]) -> bool {

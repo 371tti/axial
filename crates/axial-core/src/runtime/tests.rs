@@ -276,11 +276,47 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
 
+    // Stacking and position are parent state, even for a desynchronized child.
+    role.place_below(&root);
+    sync(&mut client, &mut server)?;
+    let target = |rt: &Runtime<FixedLayout>| {
+        rt.desktop
+            .hit(&layout, None)
+            .unwrap()
+            .unwrap()
+            .surface
+            .id()
+            .protocol_id()
+    };
+    assert_eq!(target(&server), child.id().protocol_id());
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), root.id().protocol_id());
+    role.place_above(&root);
+    root.commit();
+    role.set_desync();
+    role.set_position(8, 1);
+    child.offset(100, 50); // ignored for wl_subsurface
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), child.id().protocol_id());
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), root.id().protocol_id());
+    role.set_sync();
+    role.set_position(2, 1);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), child.id().protocol_id());
+
     // Change only the child's input region while the pointer stays put.
     server.refresh_pointer(&layout)?;
     server.desktop.dirty = false;
     let empty = comp.create_region(&qh, ());
     child.set_input_region(Some(&empty));
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), child.id().protocol_id());
     child.commit();
     sync(&mut client, &mut server)?;
     assert!(!server.desktop.dirty);
@@ -290,6 +326,17 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     server.refresh_pointer(&layout)?;
     let focus = server.control.pointer_focus().unwrap();
     assert_eq!(focus.id().protocol_id(), root.id().protocol_id());
+
+    // Desynchronizing publishes cached changes, but not later pending requests.
+    child.set_input_region(None);
+    child.commit();
+    child.set_input_region(Some(&empty));
+    role.set_desync();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), child.id().protocol_id());
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), root.id().protocol_id());
 
     // A key-triggered menu uses the serial actually delivered to this client.
     server.focus(Some(hit.window))?;
@@ -363,6 +410,23 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .renderer
         .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
     assert_eq!(&pixels.as_chunks::<4>().0[6 * 96 + 3], &[0, 0, 0, 255]);
+
+    // A desynchronized buffer can be ready before the parent adds the child.
+    let overlay = comp.create_surface(&qh, ());
+    let overlay_role = subs.get_subsurface(&overlay, &root, &qh, ());
+    overlay_role.set_desync();
+    overlay.attach(Some(&red), 0, 0);
+    overlay.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), root.id().protocol_id());
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), overlay.id().protocol_id());
+    role.place_below(&overlay);
+    overlay_role.destroy();
+    root.commit(); // The reference surface still exists but is no longer a sibling.
+    sync(&mut client, &mut server)?;
+    assert_eq!(target(&server), root.id().protocol_id());
     root.attach(None, 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;

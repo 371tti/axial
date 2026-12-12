@@ -16,23 +16,27 @@ use smithay::{
         protocol::{
             wl_callback::WlCallback,
             wl_compositor::WlCompositor,
+            wl_output,
             wl_region::WlRegion,
             wl_subcompositor::WlSubcompositor,
-            wl_subsurface,
             wl_surface::{self, WlSurface},
         },
     },
     utils::{Buffer, Logical, Point, Size, Transform},
     wayland::{
         compositor::{
-            Cacheable, CompositorClientState, CompositorHandler, CompositorState, RegionUserData,
-            SubsurfaceUserData, SurfaceAttributes, SurfaceUserData, get_parent, with_states,
+            Cacheable, CompositorClientState, CompositorHandler, CompositorState, RegionAttributes,
+            RegionUserData, SUBSURFACE_ROLE, SurfaceAttributes, SurfaceUserData,
+            get_region_attributes, with_states,
         },
         shell::xdg::SurfaceCachedState,
     },
 };
 
 use super::{ClientState, ProtocolState, ShmContent, WaylandControl, WlEvent};
+mod children;
+pub(super) use children::ChildUpdate;
+pub use children::surface_position;
 
 const MAX_SURFACES_PER_CLIENT: usize = 1024;
 const MAX_SURFACES: usize = 8192;
@@ -65,6 +69,10 @@ struct Changes {
     buffer: BufferUpdate,
     delta: Option<Point<i32, Logical>>,
     callbacks: Vec<WlCallback>,
+    children: Vec<ChildUpdate>,
+    input: Option<Option<RegionAttributes>>,
+    scale: Option<i32>,
+    transform: Option<wl_output::Transform>,
 }
 
 impl Cacheable for Changes {
@@ -84,6 +92,7 @@ impl Cacheable for Changes {
         }
         current.changed |= self.changed;
         current.callbacks.append(&mut self.callbacks);
+        current.children.append(&mut self.children);
         if self.delta.is_some() {
             current.delta = self.delta;
         }
@@ -93,6 +102,7 @@ impl Cacheable for Changes {
 struct SurfaceInfo {
     client_surfaces: Arc<AtomicUsize>,
     extent: Cell<Option<[u32; 2]>>,
+    position: Cell<Option<[i32; 2]>>,
 }
 
 impl CompositorHandler for ProtocolState {
@@ -119,8 +129,13 @@ impl CompositorHandler for ProtocolState {
             states.data_map.insert_if_missing(|| SurfaceInfo {
                 client_surfaces: count.clone(),
                 extent: Cell::new(None),
+                position: Cell::new(Some([0; 2])),
             });
         });
+    }
+
+    fn new_subsurface(&mut self, surface: &WlSurface, parent: &WlSurface) {
+        children::attach(surface, parent);
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -130,13 +145,14 @@ impl CompositorHandler for ProtocolState {
             let attrs = attrs.current();
             let mut changes = states.cached_state.get::<Changes>();
             let changes = changes.current();
+            self.child_updates.append(&mut changes.children);
             let previous = info.extent.get();
             let extent = match &changes.buffer {
                 BufferUpdate::Content(content) => Some([content.width, content.height]),
                 BufferUpdate::Detached => None,
                 BufferUpdate::Unchanged => previous,
             };
-            // Smithay rejects non-positive scales when the request is received.
+            // Non-positive scales were rejected at the wl_surface request boundary.
             let scale = attrs.buffer_scale as u32;
             if extent.is_some_and(|size| size.iter().any(|n| !n.is_multiple_of(scale))) {
                 surface.post_error(
@@ -230,7 +246,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     let pending = changes.pending();
                     pending.buffer = buffer;
                     pending.changed = true;
-                    if surface.version() < 5 {
+                    if surface.version() < 5 && states.role != Some(SUBSURFACE_ROLE) {
                         pending.delta = (x != 0 || y != 0).then(|| (x, y).into());
                     }
                 });
@@ -250,22 +266,47 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             }
             Request::Offset { x, y } => {
                 with_states(surface, |states| {
+                    if states.role == Some(SUBSURFACE_ROLE) {
+                        return;
+                    }
                     let mut changes = states.cached_state.get::<Changes>();
                     changes.pending().delta = Some((x, y).into());
                     changes.pending().changed = true;
                 });
                 return;
             }
-            Request::SetInputRegion { .. } => with_states(surface, |states| {
-                states.cached_state.get::<Changes>().pending().changed = true;
-            }),
-            Request::SetBufferTransform {
-                transform: WEnum::Unknown(_),
-            } => {
-                surface.post_error(
-                    wl_surface::Error::InvalidTransform,
-                    "unrecognized buffer transform",
-                );
+            // Smithay may snapshot a synchronized child during a parent-only
+            // commit. Publish client attributes only on the child's own commit.
+            Request::SetInputRegion { region } => {
+                let input = region.as_ref().map(get_region_attributes);
+                with_states(surface, |states| {
+                    states.cached_state.get::<Changes>().pending().input = Some(input);
+                });
+                return;
+            }
+            Request::SetOpaqueRegion { .. } => return, // No occlusion culling.
+            Request::SetBufferScale { scale } => {
+                if scale <= 0 {
+                    surface
+                        .post_error(wl_surface::Error::InvalidScale, "non-positive buffer scale");
+                    return;
+                }
+                with_states(surface, |states| {
+                    states.cached_state.get::<Changes>().pending().scale = Some(scale);
+                });
+                return;
+            }
+            Request::SetBufferTransform { transform } => {
+                let WEnum::Value(transform) = transform else {
+                    surface.post_error(
+                        wl_surface::Error::InvalidTransform,
+                        "unrecognized buffer transform",
+                    );
+                    return;
+                };
+                with_states(surface, |states| {
+                    states.cached_state.get::<Changes>().pending().transform = Some(transform);
+                });
                 return;
             }
             Request::Commit => with_states(surface, |states| {
@@ -273,10 +314,19 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 let pending = changes.pending();
                 pending.explicit = true;
                 let mut attrs = states.cached_state.get::<SurfaceAttributes>();
-                let scale = attrs.current().buffer_scale;
-                let transform = attrs.current().buffer_transform;
-                pending.changed |= attrs.pending().buffer_scale != scale
-                    || attrs.pending().buffer_transform != transform;
+                let attrs = attrs.pending();
+                if let Some(scale) = pending.scale.take() {
+                    pending.changed |= attrs.buffer_scale != scale;
+                    attrs.buffer_scale = scale;
+                }
+                if let Some(transform) = pending.transform.take() {
+                    pending.changed |= attrs.buffer_transform != transform;
+                    attrs.buffer_transform = transform;
+                }
+                if let Some(input) = pending.input.take() {
+                    attrs.input_region = input;
+                    pending.changed = true;
+                }
                 let mut xdg = states.cached_state.get::<SurfaceCachedState>();
                 let geometry = xdg.current().geometry;
                 pending.changed |= xdg.pending().geometry != geometry;
@@ -286,52 +336,13 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
         <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::request(
             state, client, surface, request, data, display, init,
         );
+        state.apply_children(client, display, init);
     }
 
     fn destroyed(state: &mut Self, client: ClientId, surface: &WlSurface, data: &SurfaceUserData) {
         <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::destroyed(
             state, client, surface, data,
         );
-    }
-}
-
-impl Dispatch<wl_subsurface::WlSubsurface, SubsurfaceUserData, ProtocolState> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        subsurface: &wl_subsurface::WlSubsurface,
-        request: wl_subsurface::Request,
-        data: &SubsurfaceUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        use wl_subsurface::Request;
-        if matches!(
-            request,
-            Request::SetPosition { .. } | Request::PlaceAbove { .. } | Request::PlaceBelow { .. }
-        ) && let Some(parent) = get_parent(data.surface())
-        {
-            with_states(&parent, |states| {
-                states.cached_state.get::<Changes>().pending().changed = true;
-            });
-        }
-        <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::request(
-            state, client, subsurface, request, data, display, init,
-        );
-    }
-
-    fn destroyed(
-        state: &mut Self,
-        client: ClientId,
-        sub: &wl_subsurface::WlSubsurface,
-        data: &SubsurfaceUserData,
-    ) {
-        <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::destroyed(
-            state, client, sub, data,
-        );
-        state
-            .events
-            .push(WlEvent::SubsurfaceDestroyed(data.surface().clone()));
     }
 }
 

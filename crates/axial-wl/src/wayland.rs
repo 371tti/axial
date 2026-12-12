@@ -3,7 +3,7 @@ mod surface;
 mod xdg;
 
 pub use shm::{ShmContent, ShmFormat};
-pub use surface::{BufferUpdate, SurfaceCommit};
+pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
 
 use std::{
     cell::RefCell,
@@ -125,6 +125,7 @@ struct ProtocolState {
     output_size: (i32, i32),
     events: Vec<WlEvent>,
     shm_leases: shm::ShmLeases,
+    child_updates: Vec<surface::ChildUpdate>,
     surface_count: usize,
     surface_requests: usize,
     last_press: Option<(Serial, WlSurface)>,
@@ -269,6 +270,7 @@ impl WaylandDisplaySource {
             shm_leases: Default::default(),
             surface_requests: 0,
             last_press: None,
+            child_updates: Vec::new(),
             surface_count: 0,
         };
         let state = Rc::new(RefCell::new(state));
