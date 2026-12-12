@@ -303,7 +303,9 @@ impl<W: WindowManager> Runtime<W> {
 
     pub fn drain_wayland(&mut self) -> Result<()> {
         let mut updates = Vec::new();
-        for event in self.control.take_events() {
+        // Rejecting an upload can enqueue the client's destruction events.
+        // Apply those before passing any of this batch to the WM.
+        while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
             let update = match event {
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {

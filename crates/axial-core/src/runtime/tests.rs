@@ -197,14 +197,15 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
         Ok((conn, qh, surface, comp, subs))
     };
     let (good, qh, live, comp, _) = connect(&mut server)?;
-    let check = |server: &mut WaylandControl, conn: &Connection| -> Result<()> {
+    let check = |server: &mut WaylandControl, conn: &Connection, destroyed| -> Result<()> {
         conn.flush()?;
         server.dispatch();
         // Keep the peer open. Marking it dead without running the destructors
         // used to retain its objects until an unrelated request.
-        assert!(server.take_events().iter().any(|event| {
-            matches!(event, WlEvent::SurfaceDestroyed(surface) if !surface.is_alive())
-        }));
+        let count = std::iter::from_fn(|| server.next_event())
+            .filter(|e| matches!(e, WlEvent::SurfaceDestroyed(surface) if !surface.is_alive()))
+            .count();
+        assert_eq!(count, destroyed);
         Ok(())
     };
 
@@ -212,7 +213,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     for _ in 0..65 {
         waiting.frame(&handle, 1);
     }
-    check(&mut server, &bad)?;
+    check(&mut server, &bad, 1)?;
 
     let (bad, handle, parent, compositor, subs) = connect(&mut server)?;
     let child = compositor.create_surface(&handle, ());
@@ -220,14 +221,14 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     for _ in 0..1025 {
         child.commit();
     }
-    check(&mut server, &bad)?;
+    check(&mut server, &bad, 2)?;
 
     let (bad, handle, _, compositor, _) = connect(&mut server)?;
     let region = compositor.create_region(&handle, ());
     for i in 0..1025 {
         region.add(i, 0, 1, 1);
     }
-    check(&mut server, &bad)?;
+    check(&mut server, &bad, 1)?;
 
     // Finished transactions and destroyed surfaces must return their quota.
     for _ in 0..65 {
@@ -243,7 +244,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     live.commit();
     good.flush()?;
     server.dispatch();
-    assert!(server.take_events().iter().any(|event| {
+    assert!(std::iter::from_fn(|| server.next_event()).any(|event| {
         matches!(event, WlEvent::SurfaceCommitted(commit) if commit.surface.is_alive())
     }));
     Ok(())
@@ -534,5 +535,35 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert!(server.desktop.draw(&layout)?.visible.is_empty());
+
+    // Remapping requires a fresh configure. Reject a synchronized child whose
+    // legal SHM buffer is wider than the physical device can sample.
+    client.configured = false;
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(client.configured);
+    let wide = tempfile::tempfile()?;
+    const WIDTH: i32 = 1 << 20;
+    wide.set_len((WIDTH * 4) as u64)?;
+    let pool = shm.create_pool(wide.as_fd(), WIDTH * 4, &qh, ());
+    let buffer = pool.create_buffer(0, WIDTH, 1, WIDTH * 4, wl_shm::Format::Xrgb8888, &qh, ());
+    role.set_sync();
+    child.attach(Some(&buffer), 0, 0);
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.windows.len(), 1);
+    root.attach(Some(&red), 0, 0);
+    root.commit();
+    conn.flush()?;
+    event_loop.dispatch(Some(Duration::from_secs(1)), &mut server)?;
+    if let Some(error) = server.error.take() {
+        return Err(error);
+    }
+    assert!(server.desktop.windows.is_empty());
+    assert!(server.desktop.surfaces.is_empty());
+    // The renderer is still usable after the failed allocation.
+    server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
     Ok(())
 }

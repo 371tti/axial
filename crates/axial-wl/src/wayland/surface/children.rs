@@ -182,6 +182,6 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
         <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::destroyed(
             state, client, sub, data,
         );
-        state.events.push(WlEvent::TreeChanged);
+        state.events.push_back(WlEvent::TreeChanged);
     }
 }

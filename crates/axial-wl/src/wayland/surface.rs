@@ -214,7 +214,7 @@ impl CompositorHandler for ProtocolState {
             return;
         };
         if self.xdg_commit(surface, &commit.buffer, was_mapped) && changed {
-            self.events.push(WlEvent::SurfaceCommitted(commit));
+            self.events.push_back(WlEvent::SurfaceCommitted(commit));
         }
     }
 
@@ -229,7 +229,8 @@ impl CompositorHandler for ProtocolState {
             changes.current().callbacks.clear();
         });
         self.cleanup_popups();
-        self.events.push(WlEvent::SurfaceDestroyed(surface.clone()));
+        self.events
+            .push_back(WlEvent::SurfaceDestroyed(surface.clone()));
     }
 }
 

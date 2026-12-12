@@ -108,7 +108,7 @@ struct ProtocolState {
     popups: PopupManager,
     popup_grab: Option<(Seat<Self>, PopupGrab<Self>)>,
     output_size: (i32, i32),
-    events: Vec<WlEvent>,
+    events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
     child_updates: Vec<surface::ChildUpdate>,
     region_lengths: HashMap<ObjectId, usize>,
@@ -151,7 +151,7 @@ impl SeatHandler for ProtocolState {
                 CursorImage::Surface(surface, [hotspot.x, hotspot.y])
             }
         };
-        self.events.push(WlEvent::CursorImageChanged(image));
+        self.events.push_back(WlEvent::CursorImageChanged(image));
     }
 }
 
@@ -240,7 +240,7 @@ impl WaylandControl {
             popups: PopupManager::default(),
             popup_grab: None,
             output_size: (width, height),
-            events: Vec::new(),
+            events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
             last_press: None,
@@ -338,8 +338,8 @@ impl WaylandControl {
             .dispatch_single_client(&mut self.state, client);
     }
 
-    pub fn take_events(&mut self) -> Vec<WlEvent> {
-        std::mem::take(&mut self.state.events)
+    pub fn next_event(&mut self) -> Option<WlEvent> {
+        self.state.events.pop_front()
     }
 
     pub fn flush(&mut self) -> io::Result<()> {

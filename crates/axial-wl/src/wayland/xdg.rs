@@ -155,7 +155,7 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelCreated(surface));
+        self.events.push_back(WlEvent::ToplevelCreated(surface));
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
@@ -237,7 +237,7 @@ impl XdgShellHandler for ProtocolState {
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
         if let Some((button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
             self.events
-                .push(WlEvent::MoveRequest(surface, button, pointer));
+                .push_back(WlEvent::MoveRequest(surface, button, pointer));
         }
     }
 
@@ -250,7 +250,7 @@ impl XdgShellHandler for ProtocolState {
     ) {
         if let Some((button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
             self.events
-                .push(WlEvent::ResizeRequest(surface, button, pointer, edges));
+                .push_back(WlEvent::ResizeRequest(surface, button, pointer, edges));
         }
     }
 
@@ -259,7 +259,7 @@ impl XdgShellHandler for ProtocolState {
         surface: ToplevelSurface,
         output: Option<wl_output::WlOutput>,
     ) {
-        self.events.push(WlEvent::ToplevelRequest(
+        self.events.push_back(WlEvent::ToplevelRequest(
             surface,
             ToplevelRequest::Fullscreen(output),
         ));
@@ -267,18 +267,18 @@ impl XdgShellHandler for ProtocolState {
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         self.events
-            .push(WlEvent::ToplevelRequest(surface, ToplevelRequest::Maximize));
+            .push_back(WlEvent::ToplevelRequest(surface, ToplevelRequest::Maximize));
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelRequest(
+        self.events.push_back(WlEvent::ToplevelRequest(
             surface,
             ToplevelRequest::Unmaximize,
         ));
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelRequest(
+        self.events.push_back(WlEvent::ToplevelRequest(
             surface,
             ToplevelRequest::Unfullscreen,
         ));
@@ -286,20 +286,20 @@ impl XdgShellHandler for ProtocolState {
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         self.events
-            .push(WlEvent::ToplevelRequest(surface, ToplevelRequest::Minimize));
+            .push_back(WlEvent::ToplevelRequest(surface, ToplevelRequest::Minimize));
     }
 
     fn ack_configure(&mut self, surface: WlSurface, _: Configure) {
-        self.events.push(WlEvent::ConfigureAck(surface));
+        self.events.push_back(WlEvent::ConfigureAck(surface));
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelDestroyed(surface));
+        self.events.push_back(WlEvent::ToplevelDestroyed(surface));
     }
 
     fn popup_destroyed(&mut self, _: PopupSurface) {
         self.cleanup_popups();
-        self.events.push(WlEvent::TreeChanged);
+        self.events.push_back(WlEvent::TreeChanged);
     }
 }
 

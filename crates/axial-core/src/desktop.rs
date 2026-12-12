@@ -145,8 +145,6 @@ impl Desktop {
             }
             // Rendering a partly applied synchronized subtree would expose an invalid state.
             control.reject(&surface, &error.to_string());
-            self.surfaces
-                .retain(|s, _| !s.id().same_client_as(&surface.id()));
             return Ok(None);
         }
         let mapped = self.surfaces.contains_key(&surface);
