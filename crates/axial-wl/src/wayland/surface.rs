@@ -16,14 +16,13 @@ use smithay::{
         protocol::{
             wl_callback::WlCallback,
             wl_compositor::WlCompositor,
-            wl_output,
             wl_region::WlRegion,
             wl_subcompositor::WlSubcompositor,
             wl_subsurface,
             wl_surface::{self, WlSurface},
         },
     },
-    utils::{Logical, Point},
+    utils::{Buffer, Logical, Point, Size, Transform},
     wayland::{
         compositor::{
             Cacheable, CompositorClientState, CompositorHandler, CompositorState, RegionUserData,
@@ -50,8 +49,8 @@ pub enum BufferUpdate {
 pub struct SurfaceCommit {
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
-    pub scale: i32,
-    pub transform: wl_output::Transform,
+    pub size: Option<[u32; 2]>,
+    pub transform: Transform,
     pub delta: Option<Point<i32, Logical>>,
     pub changed: bool,
 }
@@ -137,8 +136,9 @@ impl CompositorHandler for ProtocolState {
                 BufferUpdate::Detached => None,
                 BufferUpdate::Unchanged => previous,
             };
-            let scale = attrs.buffer_scale;
-            if extent.is_some_and(|size| size.iter().any(|n| !n.is_multiple_of(scale as u32))) {
+            // Smithay rejects non-positive scales when the request is received.
+            let scale = attrs.buffer_scale as u32;
+            if extent.is_some_and(|size| size.iter().any(|n| !n.is_multiple_of(scale))) {
                 surface.post_error(
                     wl_surface::Error::InvalidSize,
                     "buffer size is not a multiple of its scale",
@@ -146,12 +146,17 @@ impl CompositorHandler for ProtocolState {
                 return None;
             }
             info.extent.set(extent);
+            let transform = Transform::from(attrs.buffer_transform);
+            let size = extent.map(|[w, h]| {
+                let size = Size::<u32, Buffer>::from((w, h)).to_logical(scale, transform);
+                [size.w, size.h]
+            });
             Some((
                 SurfaceCommit {
                     surface: surface.clone(),
                     buffer: mem::take(&mut changes.buffer),
-                    scale,
-                    transform: attrs.buffer_transform,
+                    size,
+                    transform,
                     delta: changes.delta.take(),
                     changed: mem::take(&mut changes.changed),
                 },
@@ -174,7 +179,7 @@ impl CompositorHandler for ProtocolState {
             }
             *states.cached_state.get::<Changes>().pending() = Changes::default();
         });
-        self.popups.cleanup();
+        self.cleanup_popups();
         self.events.push(WlEvent::SurfaceDestroyed(surface.clone()));
     }
 }
@@ -251,6 +256,9 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 });
                 return;
             }
+            Request::SetInputRegion { .. } => with_states(surface, |states| {
+                states.cached_state.get::<Changes>().pending().changed = true;
+            }),
             Request::SetBufferTransform {
                 transform: WEnum::Unknown(_),
             } => {

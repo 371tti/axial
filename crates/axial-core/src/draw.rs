@@ -45,11 +45,7 @@ impl Projection {
         if !scale.is_finite() || scale <= 0. {
             return Err("window scale must be finite and positive".into());
         }
-        let position = [0, 1].map(|i| {
-            // Widen before subtraction. Two valid i64 coordinates can be 2^64 - 1 apart.
-            let delta = i128::from(world[i]) - i128::from(camera.origin[i]);
-            (delta as f64 - camera.fractional_offset[i]) * camera.scale
-        });
+        let position = camera.screen_position(world);
         Ok(Self { position, scale })
     }
 
@@ -124,8 +120,8 @@ impl Desktop {
         }
         let mut bounds: Option<Rect> = None;
         self.tree(root, [0; 2], |_, content, origin, _| {
-            let x0 = origin[0] + content.origin[0];
-            let y0 = origin[1] + content.origin[1];
+            let x0 = origin[0] + i64::from(content.origin[0]);
+            let y0 = origin[1] + i64::from(content.origin[1]);
             let rect = Rect {
                 x0,
                 y0,
@@ -214,7 +210,7 @@ impl Desktop {
                             let anchor = projection.offset(local);
                             result = visit(Element {
                                 rect: anchor
-                                    .offset(content.origin)
+                                    .offset(content.origin.map(i64::from))
                                     .rect(content.size.map(f64::from)),
                                 effect: w.effect,
                                 scale: projection.scale,
@@ -335,7 +331,7 @@ impl Desktop {
                             scale: 1.,
                         }
                         .offset(local)
-                        .offset(content.origin)
+                        .offset(content.origin.map(i64::from))
                         .rect(content.size.map(f64::from));
                         match visible_rect(rect, 1., effect, self.size) {
                             Ok(Some(rect)) => {

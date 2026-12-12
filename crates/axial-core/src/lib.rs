@@ -120,6 +120,26 @@ pub struct Camera {
     pub scale: f64,
 }
 
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            origin: [0; 2],
+            fractional_offset: [0.; 2],
+            scale: 1.,
+        }
+    }
+}
+
+impl Camera {
+    pub fn screen_position(self, world: [i64; 2]) -> [f64; 2] {
+        [0, 1].map(|i| {
+            // Two valid world coordinates can be 2^64 - 1 apart.
+            let delta = i128::from(world[i]) - i128::from(self.origin[i]);
+            (delta as f64 - self.fractional_offset[i]) * self.scale
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Effect {
     pub shader: ShaderId,

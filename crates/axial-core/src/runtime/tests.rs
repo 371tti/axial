@@ -18,11 +18,13 @@ use wayland_client::{
     backend::WaylandError,
     delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_subcompositor,
-        wl_subsurface, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_region, wl_registry, wl_seat,
+        wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 
 use super::*;
 use crate::{Camera, DesktopView, Layout, LayoutItem, WindowPlacement, WmResponse};
@@ -66,9 +68,12 @@ struct Client {
     releases: usize,
     frames: Vec<(u32, u32)>,
     synced: bool,
+    key_serial: Option<u32>,
 }
 
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wl_region::WlRegion);
+delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
@@ -76,6 +81,23 @@ delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
+delegate_noop!(Client: ignore xdg_popup::XdgPopup);
+delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        e: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key { serial, .. } = e {
+            s.key_serial = Some(serial);
+        }
+    }
+}
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
     fn event(
@@ -200,6 +222,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let subs: wl_subcompositor::WlSubcompositor =
         registry.bind(client.globals["wl_subcompositor"], 1, &qh, ());
     let shm: wl_shm::WlShm = registry.bind(client.globals["wl_shm"], 1, &qh, ());
+    let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 1, &qh, ());
+    let _keyboard = seat.get_keyboard(&qh, ());
     let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
     let root = comp.create_surface(&qh, ());
     let shell = xdg.get_xdg_surface(&root, &qh, ());
@@ -252,10 +276,57 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
 
+    // Change only the child's input region while the pointer stays put.
+    server.refresh_pointer(&layout)?;
+    server.desktop.dirty = false;
+    let empty = comp.create_region(&qh, ());
+    child.set_input_region(Some(&empty));
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert!(!server.desktop.dirty);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(server.desktop.dirty);
+    server.refresh_pointer(&layout)?;
+    let focus = server.control.pointer_focus().unwrap();
+    assert_eq!(focus.id().protocol_id(), root.id().protocol_id());
+
+    // A key-triggered menu uses the serial actually delivered to this client.
+    server.focus(Some(hit.window))?;
+    server.control.keyboard_input(
+        38_u32.into(),
+        smithay::backend::input::KeyState::Pressed,
+        11,
+        true,
+    );
+    sync(&mut client, &mut server)?;
+    let positioner = xdg.create_positioner(&qh, ());
+    positioner.set_size(1, 1);
+    positioner.set_anchor_rect(0, 0, 1, 1);
+    let menu = comp.create_surface(&qh, ());
+    let menu_shell = xdg.get_xdg_surface(&menu, &qh, ());
+    let popup = menu_shell.get_popup(Some(&shell), &positioner, &qh, ());
+    popup.grab(&seat, client.key_serial.unwrap());
+    menu.commit();
+    sync(&mut client, &mut server)?;
+    assert!(server.control.pointer_is_grabbed() && server.control.keyboard_is_grabbed());
+    assert_eq!(
+        server.control.keyboard_focus().unwrap().id().protocol_id(),
+        menu.id().protocol_id()
+    );
+    popup.destroy();
+    menu_shell.destroy();
+    menu.destroy();
+    sync(&mut client, &mut server)?;
+    assert!(!server.control.pointer_is_grabbed() && !server.control.keyboard_is_grabbed());
+    assert_eq!(server.control.keyboard_focus(), Some(focus));
+
     server.control.begin_frame(&list.visible);
+    server.desktop.dirty = false;
     root.frame(&qh, 2);
     root.commit();
     sync(&mut client, &mut server)?;
+    assert!(!server.desktop.dirty);
     server.control.finish_frame(Some(123));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);

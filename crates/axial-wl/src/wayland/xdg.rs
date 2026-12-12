@@ -16,7 +16,7 @@ use smithay::{
             protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{Rectangle, Serial},
+    utils::{Clock, Monotonic, Rectangle, SERIAL_COUNTER, Serial},
     wayland::{
         compositor::{get_parent, get_role, with_states},
         shell::xdg::{
@@ -39,6 +39,39 @@ fn root_surface(mut surface: WlSurface) -> WlSurface {
 }
 
 impl ProtocolState {
+    fn belongs_to(&self, focus: &WlSurface, root: &WlSurface) -> bool {
+        let base = root_surface(focus.clone());
+        base == *root
+            || self
+                .popups
+                .find_popup(&base)
+                .is_some_and(|popup| find_popup_root_surface(&popup).is_ok_and(|r| r == *root))
+    }
+
+    pub(super) fn cleanup_popups(&mut self) {
+        self.popups.cleanup();
+        let Some((seat, grab)) = &self.popup_grab else {
+            return;
+        };
+        let pointer = seat.get_pointer().unwrap();
+        if !pointer.has_grab(grab.serial()) {
+            self.popup_grab = None;
+        } else if grab.has_ended() {
+            // Unsetting Smithay's pointer grab also restores the keyboard grab.
+            self.popup_grab = None;
+            pointer.unset_grab(
+                self,
+                SERIAL_COUNTER.next_serial(),
+                Clock::<Monotonic>::new().now().as_millis(),
+            );
+        } else {
+            let keyboard = seat.get_keyboard().unwrap();
+            if keyboard.current_focus() != grab.current_grab() {
+                keyboard.set_focus(self, grab.current_grab(), SERIAL_COUNTER.next_serial());
+            }
+        }
+    }
+
     pub(super) fn xdg_commit(
         &mut self,
         surface: &WlSurface,
@@ -164,13 +197,13 @@ impl XdgShellHandler for ProtocolState {
             if serial != *pressed || !focus.is_alive() {
                 return false;
             }
-            root_surface(focus.clone()) == root
+            self.belongs_to(focus, &root)
         });
         let active_grab_authorized = pointer.has_grab(serial)
             && keyboard.has_grab(serial)
             && keyboard
                 .current_focus()
-                .is_some_and(|focus| root_surface(focus) == root);
+                .is_some_and(|focus| self.belongs_to(&focus, &root));
         if !authorized && !active_grab_authorized {
             let _ = PopupManager::dismiss_popup(&root, &popup);
             return;
@@ -178,9 +211,13 @@ impl XdgShellHandler for ProtocolState {
         let Ok(grab) = self.popups.grab_popup(root, popup, &seat, serial) else {
             return;
         };
+        self.last_press = None;
+        // Replacing a parent pointer grab can unset its keyboard grab. Install
+        // the child's keyboard grab only after that cleanup has run.
+        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Clear);
         keyboard.set_focus(self, grab.current_grab(), serial);
         keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Clear);
+        self.popup_grab = Some((seat, grab));
     }
 
     fn reposition_request(
@@ -261,7 +298,7 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
-        self.popups.cleanup();
+        self.cleanup_popups();
         self.events.push(WlEvent::PopupDestroyed(surface));
     }
 

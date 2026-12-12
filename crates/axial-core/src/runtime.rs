@@ -308,8 +308,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 WlEvent::ConfigureAck(surface, _) => id(&surface).map(Event::ConfigureAck),
                 WlEvent::CursorImageChanged(image) => {
-                    self.desktop.cursor = image;
-                    self.desktop.dirty = true;
+                    self.desktop.set_cursor(image);
                     None
                 }
                 WlEvent::PopupDestroyed(_) | WlEvent::SubsurfaceDestroyed(_) => {

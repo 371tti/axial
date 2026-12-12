@@ -18,8 +18,8 @@ use std::{
 
 use smithay::{
     backend::input::{ButtonState, KeyState, Keycode},
-    delegate_output, delegate_seat,
-    desktop::PopupManager,
+    delegate_data_device, delegate_output, delegate_seat,
+    desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, KeyboardHandle},
@@ -44,6 +44,13 @@ use smithay::{
     wayland::{
         compositor::{CompositorClientState, CompositorState, with_states},
         output::OutputHandler,
+        selection::{
+            SelectionHandler,
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                set_data_device_focus,
+            },
+        },
         shell::xdg::{Configure, PopupSurface, ToplevelSurface, XdgShellState},
         shm::ShmState,
         socket::ListeningSocketSource,
@@ -107,11 +114,14 @@ impl ClientData for ClientState {
 }
 
 struct ProtocolState {
+    display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
     shm: ShmState,
+    data_device: DataDeviceState,
     seats: SeatState<Self>,
     popups: PopupManager,
+    popup_grab: Option<(Seat<Self>, PopupGrab<Self>)>,
     output_size: (i32, i32),
     events: Vec<WlEvent>,
     shm_leases: shm::ShmLeases,
@@ -131,7 +141,10 @@ impl SeatHandler for ProtocolState {
         &mut self.seats
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        self.last_press = None;
+        set_data_device_focus(&self.display, seat, focused.and_then(Resource::client));
+    }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
         let image = match image {
@@ -155,6 +168,21 @@ impl SeatHandler for ProtocolState {
 }
 
 impl OutputHandler for ProtocolState {}
+
+impl SelectionHandler for ProtocolState {
+    type SelectionUserData = ();
+}
+
+impl DataDeviceHandler for ProtocolState {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device
+    }
+}
+
+impl ClientDndGrabHandler for ProtocolState {}
+impl ServerDndGrabHandler for ProtocolState {}
+
+delegate_data_device!(ProtocolState);
 
 pub struct WaylandDisplaySource {
     source: Generic<Display<ProtocolState>>,
@@ -222,16 +250,20 @@ impl WaylandDisplaySource {
             ],
         );
         let shm = ShmState::new::<ProtocolState>(&handle, vec![]);
+        let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, "seat0");
         let keyboard = seat.add_keyboard(Default::default(), 25, 600)?;
         let pointer = seat.add_pointer();
         let state = ProtocolState {
+            display: handle.clone(),
             compositor,
             shell,
             shm,
+            data_device,
             seats,
             popups: PopupManager::default(),
+            popup_grab: None,
             output_size: (width, height),
             events: Vec::new(),
             shm_leases: Default::default(),
@@ -316,6 +348,9 @@ impl WaylandControl {
                     FilterResult::Intercept(())
                 }
             });
+        if forward && key_state == KeyState::Pressed {
+            state.last_press = self.keyboard.current_focus().map(|focus| (serial, focus));
+        }
     }
 
     fn implicit_grab(&self) -> Option<(WlSurface, Point<f64, Logical>)> {
@@ -395,6 +430,10 @@ impl WaylandControl {
 
     pub fn pointer_is_grabbed(&self) -> bool {
         self.pointer.is_grabbed()
+    }
+
+    pub fn pointer_focus(&self) -> Option<WlSurface> {
+        self.pointer.current_focus()
     }
 
     pub fn keyboard_is_grabbed(&self) -> bool {

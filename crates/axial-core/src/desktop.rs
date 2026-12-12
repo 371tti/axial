@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use axial_renderer::{Renderer, TextureFormat, TextureRef, is_device_lost};
 use axial_wl::{BufferUpdate, CursorImage, ShmFormat, SurfaceCommit, WaylandControl};
 use smithay::{
-    reexports::wayland_server::{
-        Resource,
-        protocol::wl_surface::{self, WlSurface},
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::Transform,
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{SurfaceCachedState, ToplevelSurface},
     },
-    utils::{Buffer, Size, Transform},
-    wayland::shell::xdg::ToplevelSurface,
 };
 
 use crate::{Event, Result, WindowId, WindowView};
@@ -16,6 +16,7 @@ use crate::{Event, Result, WindowId, WindowView};
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
+    pub pointer_position: [f64; 2],
 }
 
 impl DesktopView<'_> {
@@ -32,8 +33,28 @@ impl DesktopView<'_> {
         Some(WindowView {
             id,
             mapped: geometry.is_some(),
-            size: geometry.map(|g| [(g.x1 - g.x0) as u32, (g.y1 - g.y0) as u32]),
+            // Subsurface bounds can span more than the xdg_toplevel size range.
+            size: geometry
+                .map(|g| [g.x1 - g.x0, g.y1 - g.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)),
         })
+    }
+
+    /// Committed XDG size hints, in window geometry coordinates.
+    pub fn size_limits(&self, id: WindowId) -> Option<[[u32; 2]; 2]> {
+        let root = self.desktop.windows.get(&id)?.wl_surface();
+        Some(with_states(root, |states| {
+            let mut cached = states.cached_state.get::<SurfaceCachedState>();
+            let attrs = cached.current();
+            [
+                (attrs.min_size.w, attrs.max_size.w),
+                (attrs.min_size.h, attrs.max_size.h),
+            ]
+            .map(|(min, max)| {
+                let min = min.max(1);
+                let max = if max == 0 { i32::MAX } else { max.max(min) };
+                [min as u32, max as u32]
+            })
+        }))
     }
 }
 
@@ -41,10 +62,9 @@ impl DesktopView<'_> {
 /// references it recorded, even if the client replaces or destroys a surface.
 pub(super) struct Surface {
     pub texture: TextureRef,
-    pixels: [u32; 2],
     pub size: [u32; 2],
     pub transform: Transform,
-    pub origin: [i64; 2],
+    pub origin: [i32; 2],
 }
 
 pub(super) struct Desktop {
@@ -76,6 +96,7 @@ impl Desktop {
         DesktopView {
             desktop: self,
             output_size: self.size,
+            pointer_position: self.pointer,
         }
     }
 
@@ -107,9 +128,12 @@ impl Desktop {
     }
 
     pub fn commit(&mut self, renderer: &Renderer, commit: SurfaceCommit) -> Result<Option<Event>> {
+        if !commit.changed || !commit.surface.is_alive() {
+            return Ok(None);
+        }
         let surface = commit.surface.clone();
         let was_mapped = self.surfaces.contains_key(&surface);
-        self.dirty |= commit.changed;
+        self.dirty = true;
         if let Err(error) = self.apply(renderer, commit) {
             if is_device_lost(error.as_ref()) {
                 return Err(error);
@@ -118,7 +142,6 @@ impl Desktop {
             WaylandControl::reject(&surface, &error.to_string());
             self.surfaces
                 .retain(|s, _| !s.id().same_client_as(&surface.id()));
-            self.dirty = true;
             return Ok(None);
         }
         let mapped = self.surfaces.contains_key(&surface);
@@ -136,62 +159,56 @@ impl Desktop {
         let SurfaceCommit {
             surface,
             buffer,
-            scale,
+            size,
             transform,
             delta,
             ..
         } = commit;
-        let current = self.surfaces.get(&surface);
-        let pixels = match &buffer {
-            BufferUpdate::Detached => {
-                self.surfaces.remove(&surface);
-                return Ok(());
-            }
-            BufferUpdate::Unchanged => match current {
-                Some(content) => content.pixels,
-                None => return Ok(()),
-            },
-            BufferUpdate::Content(shm) => [shm.width, shm.height],
+        let Some(size) = size else {
+            self.surfaces.remove(&surface);
+            return Ok(());
         };
-        if scale <= 0 || pixels.iter().any(|p| p % scale as u32 != 0) {
-            surface.post_error(
-                wl_surface::Error::InvalidSize,
-                "buffer dimensions must be a multiple of the surface scale",
-            );
-            return Err("invalid logical surface size".into());
-        }
-        let transform = Transform::from(transform);
-        let logical =
-            Size::<u32, Buffer>::from((pixels[0], pixels[1])).to_logical(scale as u32, transform);
-        let mut origin = current.map_or([0; 2], |content| content.origin);
+        let current = self.surfaces.get_mut(&surface);
+        let mut origin = current.as_deref().map_or([0; 2], |s| s.origin);
         if let Some(offset) = delta {
             for (dst, add) in origin.iter_mut().zip([offset.x, offset.y]) {
-                *dst = dst
-                    .checked_add(i64::from(add))
-                    .ok_or("surface offset overflow")?;
+                *dst = dst.checked_add(add).ok_or("surface offset overflow")?;
             }
         }
-        let texture = match buffer {
-            BufferUpdate::Content(shm) => {
-                let format = match shm.format {
-                    ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
-                    ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
-                };
-                renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?
-            }
-            _ => current.unwrap().texture.clone(),
-        };
-        self.surfaces.insert(
-            surface,
-            Surface {
-                texture,
-                pixels,
-                size: [logical.w, logical.h],
-                transform,
-                origin,
-            },
-        );
+        if let BufferUpdate::Content(shm) = buffer {
+            let format = match shm.format {
+                ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
+                ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
+            };
+            let texture =
+                renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?;
+            self.surfaces.insert(
+                surface,
+                Surface {
+                    texture,
+                    size,
+                    transform,
+                    origin,
+                },
+            );
+        } else if let Some(current) = current {
+            current.size = size;
+            current.transform = transform;
+            current.origin = origin;
+        }
         Ok(())
+    }
+
+    pub fn set_cursor(&mut self, cursor: CursorImage) {
+        // set_cursor supplies a new absolute hotspot. Only subsequent committed
+        // offsets may shift the image relative to that hotspot.
+        if let CursorImage::Surface(root, _) = &cursor
+            && let Some(content) = self.surfaces.get_mut(root)
+        {
+            content.origin = [0; 2];
+        }
+        self.cursor = cursor;
+        self.dirty = true;
     }
 }
 

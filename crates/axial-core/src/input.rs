@@ -158,7 +158,9 @@ impl<W: WindowManager> Runtime<W> {
 
     fn point(&mut self, hit: Option<Hit>, time: u32) {
         self.input.time = time;
-        if hit == self.input.last_hit {
+        if hit == self.input.last_hit
+            && self.control.pointer_focus().as_ref() == hit.as_ref().map(|h| &h.surface)
+        {
             return;
         }
         let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.local));
