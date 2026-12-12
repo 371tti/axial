@@ -106,7 +106,8 @@ enum DragKind {
     },
     Resize {
         id: WindowId,
-        size: [u32; 2],
+        start_size: [u32; 2],
+        configured_size: [u32; 2],
         edges: [i8; 2],
         limits: [[u32; 2]; 2],
     },
@@ -200,7 +201,8 @@ impl AxialWm {
             }
             DragKind::Resize {
                 id,
-                size,
+                start_size: size,
+                configured_size: size,
                 edges,
                 limits,
             }
@@ -216,21 +218,20 @@ impl AxialWm {
 
     fn finish_drag(&mut self, actions: &mut Vec<Action>) {
         if let Some(Drag {
-            kind: DragKind::Resize { id, .. },
+            kind:
+                DragKind::Resize {
+                    id,
+                    configured_size,
+                    ..
+                },
             ..
         }) = self.drag.take()
         {
-            actions.push(Action::Configure(
-                id,
-                ConfigureRequest {
-                    resizing: Some(false),
-                    ..Default::default()
-                },
-            ));
+            actions.push(resize(id, configured_size, false));
         }
     }
 
-    fn motion(&mut self, drag: Drag, position: [f64; 2], actions: &mut Vec<Action>) {
+    fn motion(&mut self, mut drag: Drag, position: [f64; 2], actions: &mut Vec<Action>) -> Drag {
         let delta = drag.delta(position);
         match drag.kind {
             DragKind::Pan => {
@@ -243,21 +244,26 @@ impl AxialWm {
             }
             DragKind::Resize {
                 id,
-                size,
+                start_size,
+                ref mut configured_size,
                 edges,
                 limits,
             } => {
                 let scale = self.window(id).placement.scale;
                 let size = [0, 1].map(|i| {
                     let [min, max] = limits[i];
-                    let n = f64::from(size[i]) + delta[i] * f64::from(edges[i]) / scale;
+                    let n = f64::from(start_size[i]) + delta[i] * f64::from(edges[i]) / scale;
                     (n.round() as u32).clamp(min, max)
                 });
-                actions.push(resize(id, size, true));
-                return;
+                if size != *configured_size {
+                    actions.push(resize(id, size, true));
+                    *configured_size = size;
+                }
+                return drag;
             }
         }
         actions.push(Action::Redraw);
+        drag
     }
 }
 
@@ -422,7 +428,7 @@ impl WindowManager for AxialWm {
             } => {
                 if let Some(drag) = self.drag {
                     if drag.client_grab == grabbed {
-                        self.motion(drag, position, actions);
+                        self.drag = Some(self.motion(drag, position, actions));
                         response.input = InputDisposition::Consume;
                     } else {
                         self.finish_drag(actions);
