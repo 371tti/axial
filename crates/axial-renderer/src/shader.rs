@@ -1,9 +1,12 @@
-use std::mem::size_of;
+use std::{
+    io::Cursor,
+    mem::{offset_of, size_of},
+};
 
 use ash::{vk, vk::Handle};
 use rspirv::{
-    dr::{Instruction, Module, Operand},
-    spirv,
+    dr::{Module, Operand},
+    spirv::{BuiltIn, Decoration as D, ExecutionMode, ExecutionModel, Op, StorageClass},
 };
 
 use super::{COLOR_FORMAT, PushConstants, Renderer, Result};
@@ -15,10 +18,8 @@ impl Renderer {
         fragment_bytes: &[u8],
     ) -> Result<()> {
         let device = &self.vulkan.device;
-        let vertex_words = spirv(vertex_bytes)?;
-        let fragment_words = spirv(fragment_bytes)?;
-        validate(&vertex_words, spirv::ExecutionModel::Vertex)?;
-        validate(&fragment_words, spirv::ExecutionModel::Fragment)?;
+        let vertex_words = shader_words(vertex_bytes, ExecutionModel::Vertex)?;
+        let fragment_words = shader_words(fragment_bytes, ExecutionModel::Fragment)?;
         let vertex_info = vk::ShaderModuleCreateInfo::default().code(&vertex_words);
         let vertex = unsafe { device.create_shader_module(&vertex_info, None)? };
         let fragment = match unsafe {
@@ -125,390 +126,248 @@ impl Renderer {
     }
 }
 
-fn spirv(bytes: &[u8]) -> Result<Vec<u32>> {
-    if !bytes.len().is_multiple_of(size_of::<u32>()) {
-        return Err("shader has an invalid SPIR-V byte length".into());
-    }
-    let (words, _) = bytes.as_chunks::<4>();
-    let words: Vec<_> = words.iter().map(|word| u32::from_le_bytes(*word)).collect();
-    if words.first() != Some(&0x0723_0203) {
-        return Err("shader does not contain valid SPIR-V".into());
-    }
+// Fixed Slang ABI. This checks compatibility with the host layout, not the
+// semantics of arbitrary SPIR-V. Only trusted WM stages can be registered.
+fn shader_words(bytes: &[u8], stage: ExecutionModel) -> Result<Vec<u32>> {
+    let words = ash::util::read_spv(&mut Cursor::new(bytes))?;
+    let module = rspirv::dr::load_words(&words).map_err(|e| format!("invalid SPIR-V: {e}"))?;
+    Interface(&module).validate(stage)?;
     Ok(words)
 }
 
-fn validate(words: &[u32], stage: spirv::ExecutionModel) -> Result<()> {
-    let module = rspirv::dr::load_words(words).map_err(|e| format!("invalid SPIR-V: {e}"))?;
-    let entry = match module.entry_points.as_slice() {
-        [entry] => entry,
-        _ => return Err("shader must declare exactly one entry point".into()),
-    };
-    if entry.operands.first() != Some(&Operand::ExecutionModel(stage))
-        || entry.operands.get(2)
-            != Some(&Operand::LiteralString(match stage {
-                spirv::ExecutionModel::Vertex => "vertexMain".to_owned(),
-                _ => "fragmentMain".to_owned(),
-            }))
-    {
-        return Err("shader entry point does not match its required stage and name".into());
-    }
+#[derive(Debug, PartialEq)]
+enum Slot {
+    Parameters,
+    VertexIndex,
+    Position,
+    Uv,
+    Texture,
+    Sampler,
+    Color,
+}
 
-    let types: std::collections::HashMap<_, _> = module
-        .types_global_values
-        .iter()
-        .filter_map(|inst| inst.result_id.map(|id| (id, inst)))
-        .collect();
-    let variables: Vec<_> = module
-        .types_global_values
-        .iter()
-        .filter(|inst| inst.class.opname == "Variable")
-        .collect();
-    let decorations = Decorations::new(&module);
+struct Interface<'a>(&'a Module);
 
-    let push_constants: Vec<_> = variables
-        .iter()
-        .filter(|v| storage(v) == Some(spirv::StorageClass::PushConstant))
-        .collect();
-    if push_constants.len() != 1 {
-        return Err(format!(
-            "{} shader must use exactly one fixed push-constant block (found {})",
-            stage_name(stage),
-            push_constants.len()
-        )
-        .into());
-    }
-    let push_ptr =
-        pointer_type(&types, push_constants[0]).ok_or("invalid push-constant pointer")?;
-    let members = type_operands(&types, push_ptr, "TypeStruct")?;
-    let expected = [
-        Shape::Vector(4),
-        Shape::Vector(4),
-        Shape::Vector(4),
-        Shape::Vector(4),
-        Shape::Vector(4),
-        Shape::Vector(4),
-        Shape::Uint,
-    ];
-    let offsets = [0, 16, 32, 48, 64, 80, 96];
-    if members.len() != expected.len()
-        || !decorations.has(push_ptr, spirv::Decoration::Block)
-        || members.iter().zip(expected).any(|(member, shape)| {
-            let Operand::IdRef(ty) = member else {
-                return true;
-            };
-            !matches_shape(&types, *ty, shape)
-        })
-        || offsets
+impl Interface<'_> {
+    fn validate(&self, stage: ExecutionModel) -> Result<()> {
+        use Slot::*;
+        let [entry] = self.0.entry_points.as_slice() else {
+            return Err("shader must have exactly one entry point".into());
+        };
+        let [
+            Operand::ExecutionModel(actual),
+            Operand::IdRef(function),
+            Operand::LiteralString(name),
+            ids @ ..,
+        ] = entry.operands.as_slice()
+        else {
+            return Err("invalid SPIR-V entry point".into());
+        };
+        let modes = &self.0.execution_modes;
+        let fragment_mode = [
+            Operand::IdRef(*function),
+            Operand::ExecutionMode(ExecutionMode::OriginUpperLeft),
+        ];
+        let mut missing = match stage {
+            ExecutionModel::Vertex if name == "vertexMain" && modes.is_empty() => {
+                vec![Parameters, VertexIndex, Position, Uv]
+            }
+            ExecutionModel::Fragment
+                if name == "fragmentMain"
+                    && matches!(modes.as_slice(), [m] if m.operands == fragment_mode) =>
+            {
+                vec![Parameters, Texture, Sampler, Uv, Color]
+            }
+            _ => return Err("shader entry name or execution mode does not match its stage".into()),
+        };
+        if *actual != stage {
+            return Err("shader stage mismatch".into());
+        }
+        for var in self
+            .0
+            .types_global_values
             .iter()
-            .enumerate()
-            .any(|(i, &offset)| decorations.member_offset(push_ptr, i as u32) != Some(offset))
-    {
-        return Err("shader push-constant layout does not match the renderer interface".into());
-    }
-
-    let mut descriptors = Vec::new();
-    let mut inputs = Vec::new();
-    let mut outputs = Vec::new();
-    let mut builtins = Vec::new();
-    for variable in &variables {
-        let Some(id) = variable.result_id else {
-            continue;
-        };
-        let Some(storage) = storage(variable) else {
-            continue;
-        };
-        let pointee = pointer_type(&types, variable).ok_or("invalid shader variable pointer")?;
-        match storage {
-            spirv::StorageClass::PushConstant => {}
-            spirv::StorageClass::UniformConstant => {
-                let set = decorations
-                    .get(id, spirv::Decoration::DescriptorSet)
-                    .unwrap_or(0);
-                let binding = decorations
-                    .get(id, spirv::Decoration::Binding)
-                    .ok_or("descriptor lacks a binding")?;
-                descriptors.push((set, binding, pointee));
+            .filter(|v| v.class.opcode == Op::Variable)
+        {
+            let id = var.result_id.ok_or("shader variable missing ID")?;
+            let Some(Operand::StorageClass(storage)) = var.operands.first() else {
+                return Err("shader variable missing storage class".into());
+            };
+            let ptr = var.result_type.ok_or("shader variable missing type")?;
+            let Some([Operand::StorageClass(class), Operand::IdRef(ty)]) =
+                self.ty(ptr, Op::TypePointer)
+            else {
+                return Err("invalid shader variable pointer".into());
+            };
+            if storage != class
+                || (matches!(class, StorageClass::Input | StorageClass::Output)
+                    && !ids.contains(&Operand::IdRef(id)))
+            {
+                return Err("shader variable is incompatible with the entry point".into());
             }
-            spirv::StorageClass::Input | spirv::StorageClass::Output => {
-                if let Some(location) = decorations.get(id, spirv::Decoration::Location) {
-                    let shape = if matches_shape(&types, pointee, Shape::Vector(2)) {
-                        2
-                    } else if matches_shape(&types, pointee, Shape::Vector(4)) {
-                        4
-                    } else {
-                        0
-                    };
-                    let item = (location, shape);
-                    if storage == spirv::StorageClass::Input {
-                        inputs.push(item)
-                    } else {
-                        outputs.push(item)
-                    }
-                } else if let Some(builtin) = decorations.builtin(id) {
-                    builtins.push((storage, builtin));
-                } else {
-                    return Err(
-                        "shader stage interface variable has neither Location nor BuiltIn".into(),
-                    );
-                }
-            }
-            _ => return Err("shader declares unsupported writable or uniform resources".into()),
-        }
-    }
-
-    let valid_io = match stage {
-        spirv::ExecutionModel::Vertex => {
-            inputs.is_empty()
-                && outputs == [(0, 2)]
-                && builtins.contains(&(spirv::StorageClass::Input, spirv::BuiltIn::VertexIndex))
-                && builtins.contains(&(spirv::StorageClass::Output, spirv::BuiltIn::Position))
-                && builtins.len() == 2
-                && builtin_variable(
-                    &variables,
-                    &decorations,
-                    &types,
-                    spirv::StorageClass::Input,
-                    spirv::BuiltIn::VertexIndex,
-                    Shape::Int,
-                )
-                && builtin_types(
-                    &variables,
-                    &decorations,
-                    &types,
-                    spirv::StorageClass::Output,
-                    spirv::BuiltIn::Position,
-                )
-        }
-        spirv::ExecutionModel::Fragment => {
-            inputs == [(0, 2)] && outputs == [(0, 4)] && builtins.is_empty()
-        }
-        _ => false,
-    };
-    if !valid_io {
-        return Err("shader stage locations do not match the renderer interface".into());
-    }
-
-    let valid_descriptors = if stage == spirv::ExecutionModel::Fragment {
-        descriptors.len() == 2
-            && descriptors
+            let slot = self.slot(stage, id, *storage, *ty).ok_or_else(|| {
+                format!("unsupported {stage:?} shader variable %{id} ({storage:?})")
+            })?;
+            let index = missing
                 .iter()
-                .any(|&(set, binding, ty)| set == 0 && binding == 0 && is_image(&types, ty))
-            && descriptors.iter().any(|&(set, binding, ty)| {
-                set == 0 && binding == 1 && is_type(&types, ty, "TypeSampler")
-            })
-    } else {
-        descriptors.is_empty()
-    };
-    if !valid_descriptors {
-        return Err(
-            "shader descriptors do not match sampled image binding 0 and sampler binding 1".into(),
-        );
-    }
-    Ok(())
-}
-
-fn stage_name(stage: spirv::ExecutionModel) -> &'static str {
-    match stage {
-        spirv::ExecutionModel::Vertex => "vertex",
-        spirv::ExecutionModel::Fragment => "fragment",
-        _ => "unsupported",
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Shape {
-    Float,
-    Vector(u32),
-    Uint,
-    Int,
-}
-
-fn operand_id(inst: &Instruction, index: usize) -> Option<u32> {
-    match inst.operands.get(index)? {
-        Operand::IdRef(id) => Some(*id),
-        _ => None,
-    }
-}
-
-fn storage(inst: &Instruction) -> Option<spirv::StorageClass> {
-    match inst.operands.first()? {
-        Operand::StorageClass(class) => Some(*class),
-        _ => None,
-    }
-}
-
-fn pointer_type(
-    types: &std::collections::HashMap<u32, &Instruction>,
-    variable: &Instruction,
-) -> Option<u32> {
-    let ptr = types.get(&variable.result_type?)?;
-    (ptr.class.opname == "TypePointer")
-        .then(|| operand_id(ptr, 1))
-        .flatten()
-}
-
-fn type_operands<'a>(
-    types: &std::collections::HashMap<u32, &'a Instruction>,
-    id: u32,
-    name: &str,
-) -> Result<&'a [Operand]> {
-    let ty = types.get(&id).ok_or("missing shader type")?;
-    if ty.class.opname != name {
-        return Err("shader type does not match renderer interface".into());
-    }
-    Ok(&ty.operands)
-}
-
-fn is_type(types: &std::collections::HashMap<u32, &Instruction>, id: u32, name: &str) -> bool {
-    types.get(&id).is_some_and(|ty| ty.class.opname == name)
-}
-
-fn builtin_variable(
-    variables: &[&Instruction],
-    decorations: &Decorations,
-    types: &std::collections::HashMap<u32, &Instruction>,
-    class: spirv::StorageClass,
-    builtin: spirv::BuiltIn,
-    shape: Shape,
-) -> bool {
-    variables.iter().any(|v| {
-        storage(v) == Some(class)
-            && v.result_id
-                .is_some_and(|id| decorations.builtin(id) == Some(builtin))
-            && pointer_type(types, v).is_some_and(|ty| matches_shape(types, ty, shape))
-    })
-}
-
-fn matches_shape(
-    types: &std::collections::HashMap<u32, &Instruction>,
-    id: u32,
-    shape: Shape,
-) -> bool {
-    let Some(ty) = types.get(&id) else {
-        return false;
-    };
-    match shape {
-        Shape::Float => {
-            ty.class.opname == "TypeFloat"
-                && ty.operands.first() == Some(&Operand::LiteralBit32(32))
+                .position(|s| s == &slot)
+                .ok_or_else(|| format!("unexpected or duplicate {stage:?} binding {slot:?}"))?;
+            missing.swap_remove(index);
         }
-        Shape::Uint => {
-            ty.class.opname == "TypeInt"
-                && ty.operands.first() == Some(&Operand::LiteralBit32(32))
-                && ty.operands.get(1) == Some(&Operand::LiteralBit32(0))
+        if !missing.is_empty() {
+            return Err(format!("missing {stage:?} bindings {missing:?}").into());
         }
-        Shape::Int => {
-            ty.class.opname == "TypeInt"
-                && ty.operands.first() == Some(&Operand::LiteralBit32(32))
-                && ty.operands.get(1) == Some(&Operand::LiteralBit32(1))
-        }
-        Shape::Vector(n) => {
-            ty.class.opname == "TypeVector"
-                && ty.operands.get(1) == Some(&Operand::LiteralBit32(n))
-                && operand_id(ty, 0).is_some_and(|scalar| {
-                    types.get(&scalar).is_some_and(|s| {
-                        s.class.opname == "TypeFloat"
-                            && s.operands.first() == Some(&Operand::LiteralBit32(32))
-                    })
-                })
-        }
+        Ok(())
     }
-}
 
-fn is_image(types: &std::collections::HashMap<u32, &Instruction>, id: u32) -> bool {
-    let Some(ty) = types.get(&id) else {
-        return false;
-    };
-    ty.class.opname == "TypeImage"
-        && operand_id(ty, 0).is_some_and(|scalar| matches_shape(types, scalar, Shape::Float))
-        && ty.operands.get(1) == Some(&Operand::Dim(spirv::Dim::Dim2D))
-        && matches!(ty.operands.get(2), Some(Operand::LiteralBit32(0 | 2)))
-        && ty.operands.get(3) == Some(&Operand::LiteralBit32(0))
-        && ty.operands.get(4) == Some(&Operand::LiteralBit32(0))
-        && ty.operands.get(5) == Some(&Operand::LiteralBit32(1))
-}
-
-fn builtin_types(
-    variables: &[&Instruction],
-    decorations: &Decorations,
-    types: &std::collections::HashMap<u32, &Instruction>,
-    class: spirv::StorageClass,
-    builtin: spirv::BuiltIn,
-) -> bool {
-    variables.iter().any(|v| {
-        storage(v) == Some(class)
-            && v.result_id
-                .is_some_and(|id| decorations.builtin(id) == Some(builtin))
-            && pointer_type(types, v).is_some_and(|ty| matches_shape(types, ty, Shape::Vector(4)))
-    })
-}
-
-struct Decorations {
-    values: std::collections::HashMap<(u32, spirv::Decoration), u32>,
-    builtins: std::collections::HashMap<u32, spirv::BuiltIn>,
-    offsets: std::collections::HashMap<(u32, u32), u32>,
-    markers: std::collections::HashSet<(u32, spirv::Decoration)>,
-}
-
-impl Decorations {
-    fn new(module: &Module) -> Self {
-        let mut out = Self {
-            values: Default::default(),
-            builtins: Default::default(),
-            offsets: Default::default(),
-            markers: Default::default(),
-        };
-        for annotation in &module.annotations {
-            match annotation.class.opname {
-                "Decorate" => {
-                    let Some(target) = operand_id(annotation, 0) else {
-                        continue;
-                    };
-                    let Some(Operand::Decoration(decoration)) = annotation.operands.get(1) else {
-                        continue;
-                    };
-                    out.markers.insert((target, *decoration));
-                    match (decoration, annotation.operands.get(2)) {
-                        (spirv::Decoration::BuiltIn, Some(Operand::BuiltIn(value))) => {
-                            out.builtins.insert(target, *value);
-                        }
-                        (decoration, Some(Operand::LiteralBit32(value))) => {
-                            out.values.insert((target, *decoration), *value);
-                        }
-                        _ => {}
-                    }
+    fn slot(&self, stage: ExecutionModel, id: u32, storage: StorageClass, ty: u32) -> Option<Slot> {
+        use ExecutionModel::{Fragment, Vertex};
+        use Operand::{BuiltIn as Builtin, LiteralBit32 as N};
+        use StorageClass::{Input, Output, PushConstant, UniformConstant};
+        match storage {
+            PushConstant if self.push_block(ty) => Some(Slot::Parameters),
+            UniformConstant if self.attr(id, D::DescriptorSet) == Some(&[N(0)]) => {
+                match self.attr(id, D::Binding)? {
+                    [N(0)] if self.sampled_image(ty) => Some(Slot::Texture),
+                    [N(1)] if self.ty(ty, Op::TypeSampler) == Some(&[]) => Some(Slot::Sampler),
+                    _ => None,
                 }
-                "MemberDecorate" => {
-                    if let (
-                        Some(target),
-                        Some(Operand::LiteralBit32(member)),
-                        Some(Operand::Decoration(spirv::Decoration::Offset)),
-                        Some(Operand::LiteralBit32(offset)),
-                    ) = (
-                        operand_id(annotation, 0),
-                        annotation.operands.get(1),
-                        annotation.operands.get(2),
-                        annotation.operands.get(3),
-                    ) {
-                        out.offsets.insert((target, *member), *offset);
-                    }
-                }
-                _ => {}
             }
+            Input | Output => match (
+                stage,
+                storage,
+                self.attr(id, D::BuiltIn),
+                self.attr(id, D::Location),
+            ) {
+                (Vertex, Input, Some([Builtin(BuiltIn::VertexIndex)]), None)
+                    if self.ty(ty, Op::TypeInt) == Some(&[N(32), N(1)]) =>
+                {
+                    Some(Slot::VertexIndex)
+                }
+                (Vertex, Output, Some([Builtin(BuiltIn::Position)]), None)
+                    if self.vector(ty, 4) =>
+                {
+                    Some(Slot::Position)
+                }
+                (Vertex, Output, None, Some([N(0)])) | (Fragment, Input, None, Some([N(0)]))
+                    if self.vector(ty, 2) =>
+                {
+                    Some(Slot::Uv)
+                }
+                (Fragment, Output, None, Some([N(0)])) if self.vector(ty, 4) => Some(Slot::Color),
+                _ => None,
+            },
+            _ => None,
         }
-        out
     }
 
-    fn get(&self, id: u32, decoration: spirv::Decoration) -> Option<u32> {
-        self.values.get(&(id, decoration)).copied()
+    fn ty(&self, id: u32, op: Op) -> Option<&[Operand]> {
+        self.0
+            .types_global_values
+            .iter()
+            .find(|i| i.result_id == Some(id) && i.class.opcode == op)
+            .map(|i| i.operands.as_slice())
     }
-    fn has(&self, id: u32, decoration: spirv::Decoration) -> bool {
-        self.markers.contains(&(id, decoration))
+
+    fn attr(&self, id: u32, attribute: D) -> Option<&[Operand]> {
+        self.0
+            .annotations
+            .iter()
+            .find_map(|a| match a.operands.as_slice() {
+                [Operand::IdRef(target), Operand::Decoration(d), values @ ..]
+                    if a.class.opcode == Op::Decorate && *target == id && *d == attribute =>
+                {
+                    Some(values)
+                }
+                _ => None,
+            })
     }
-    fn builtin(&self, id: u32) -> Option<spirv::BuiltIn> {
-        self.builtins.get(&id).copied()
+
+    fn float(&self, id: u32) -> bool {
+        self.ty(id, Op::TypeFloat) == Some(&[Operand::LiteralBit32(32)])
     }
-    fn member_offset(&self, id: u32, member: u32) -> Option<u32> {
-        self.offsets.get(&(id, member)).copied()
+
+    fn vector(&self, id: u32, length: u32) -> bool {
+        matches!(self.ty(id, Op::TypeVector), Some([Operand::IdRef(scalar), Operand::LiteralBit32(n)])
+            if *n == length && self.float(*scalar))
+    }
+
+    fn sampled_image(&self, id: u32) -> bool {
+        use Operand::{IdRef, LiteralBit32 as N};
+        use rspirv::spirv::{Dim, ImageFormat};
+        matches!(self.ty(id, Op::TypeImage),
+            Some([IdRef(scalar), Operand::Dim(Dim::Dim2D), N(0 | 2), N(0), N(0), N(1), Operand::ImageFormat(ImageFormat::Unknown)])
+            if self.float(*scalar))
+    }
+
+    fn push_block(&self, id: u32) -> bool {
+        use Operand::{Decoration, IdRef, LiteralBit32 as N};
+        let offsets = [
+            offset_of!(PushConstants, rect),
+            offset_of!(PushConstants, uv01),
+            offset_of!(PushConstants, uv23),
+            offset_of!(PushConstants, color),
+            offset_of!(PushConstants, viewport_time),
+            offset_of!(PushConstants, parameters),
+            offset_of!(PushConstants, kind),
+        ];
+        let Some(members) = self.ty(id, Op::TypeStruct) else {
+            return false;
+        };
+        self.attr(id, D::Block).is_some()
+            && members.len() == offsets.len()
+            && members
+                .iter()
+                .zip(offsets)
+                .enumerate()
+                .all(|(i, (member, offset))| {
+                    let IdRef(ty) = member else { return false };
+                    let valid = if i == offsets.len() - 1 {
+                        self.ty(*ty, Op::TypeInt) == Some(&[N(32), N(0)])
+                    } else {
+                        self.vector(*ty, 4)
+                    };
+                    valid
+                        && self.0.annotations.iter().any(|a| {
+                            a.class.opcode == Op::MemberDecorate
+                                && a.operands
+                                    == [
+                                        IdRef(id),
+                                        N(i as u32),
+                                        Decoration(D::Offset),
+                                        N(offset as u32),
+                                    ]
+                        })
+                })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_incompatible_shader_layout_before_pipeline_creation() -> Result<()> {
+        let words = shader_words(
+            super::super::PULSE_SHADER.fragment_spirv,
+            ExecutionModel::Fragment,
+        )?;
+        let module = rspirv::dr::load_words(&words).unwrap();
+        for decoration in [D::Binding, D::Offset, D::Location] {
+            let mut invalid = module.clone();
+            let annotation = invalid
+                .annotations
+                .iter_mut()
+                .find(|a| a.operands.contains(&Operand::Decoration(decoration)))
+                .unwrap();
+            *annotation.operands.last_mut().unwrap() = Operand::LiteralBit32(7);
+            assert!(
+                Interface(&invalid)
+                    .validate(ExecutionModel::Fragment)
+                    .is_err(),
+                "{decoration:?} mismatch accepted"
+            );
+        }
+        Ok(())
     }
 }
