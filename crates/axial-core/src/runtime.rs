@@ -7,9 +7,7 @@ use std::{
 };
 
 use axial_renderer::{Renderer, is_device_lost};
-use axial_wl::{
-    KmsDevice, KmsOutput, ToplevelRequest, WaylandControl, WaylandDisplaySource, WlEvent,
-};
+use axial_wl::{KmsDevice, KmsOutput, ToplevelRequest, WaylandControl, WlEvent};
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -21,7 +19,7 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent},
     },
-    reexports::wayland_server::Resource,
+    reexports::wayland_server::{ListeningSocket, Resource},
 };
 
 use crate::{
@@ -69,13 +67,13 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let (renderer, targets) = allocate(device.info())?;
     let mode = device.info().mode;
     let size = [mode.width, mode.height];
-    let (display, clients, control) = WaylandDisplaySource::new(mode)?;
-    let socket = clients.socket_name().to_owned();
+    let control = WaylandControl::new(mode)?;
+    let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
+    let socket = clients.socket_name().unwrap().to_owned();
     let mut rt = Runtime::new(wm, renderer, size, control)?;
     let mut output = device.bind(targets)?;
 
-    handle.insert_source(display, |events, _, rt| rt.process(|rt| rt.wayland(events)))?;
-    handle.insert_source(clients, |_, _, _| {})?;
+    rt.register_wayland(&event_loop, clients)?;
     handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
         rt.process(|rt| rt.input_event(event));
     })?;
@@ -164,6 +162,30 @@ impl<W: WindowManager> Runtime<W> {
             drm_ready: false,
             devices: Vec::new(),
         })
+    }
+
+    fn register_wayland(
+        &self,
+        event_loop: &EventLoop<'_, Self>,
+        clients: ListeningSocket,
+    ) -> Result<()> {
+        let handle = event_loop.handle();
+        let display = Generic::new(self.control.event_fd()?, Interest::READ, Mode::Level);
+        handle.insert_source(display, |_, _, rt| {
+            rt.process(|rt| {
+                rt.control.dispatch();
+                rt.drain_wayland()
+            });
+            Ok(PostAction::Continue)
+        })?;
+        handle.insert_source(
+            Generic::new(clients, Interest::READ, Mode::Level),
+            |_, socket, rt| {
+                rt.process(|rt| Ok(rt.control.accept(socket)?));
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(())
     }
 
     fn process(&mut self, action: impl FnOnce(&mut Self) -> Result<()>) {
@@ -256,7 +278,7 @@ impl<W: WindowManager> Runtime<W> {
                     start.elapsed().as_secs_f32(),
                 ) {
                     Ok(()) => {
-                        self.control.begin_frame(&list.visible);
+                        self.control.begin_frame(list.visible);
                         self.desktop.dirty = layout.next_frame;
                         deadline = Some(Instant::now() + FRAME_TIMEOUT);
                     }
@@ -280,13 +302,8 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub fn drain_wayland(&mut self) -> Result<()> {
-        let events = self.control.take_events();
-        self.wayland(events)
-    }
-
-    fn wayland(&mut self, events: Vec<WlEvent>) -> Result<()> {
         let mut updates = Vec::new();
-        for event in events {
+        for event in self.control.take_events() {
             let id = |surface: &_| self.desktop.id(surface);
             let update = match event {
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
@@ -301,21 +318,23 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.dirty = true;
                     Some(Event::WindowDestroyed(window))
                 }
-                WlEvent::SurfaceCommitted(commit) => self.desktop.commit(&self.renderer, commit)?,
+                WlEvent::SurfaceCommitted(commit) => {
+                    self.desktop
+                        .commit(&self.renderer, &mut self.control, commit)?
+                }
                 WlEvent::SurfaceDestroyed(surface) => {
                     self.desktop.destroy_surface(&surface);
                     None
                 }
-                WlEvent::ConfigureAck(surface, _) => id(&surface).map(Event::ConfigureAck),
+                WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
                 WlEvent::CursorImageChanged(image) => {
                     self.desktop.set_cursor(image);
                     None
                 }
-                WlEvent::PopupDestroyed(_) | WlEvent::SubsurfaceDestroyed(_) => {
+                WlEvent::TreeChanged => {
                     self.desktop.dirty = true;
                     None
                 }
-                WlEvent::ToplevelChanged(_) => None,
                 WlEvent::MoveRequest(top, button, pointer) => {
                     id(top.wl_surface()).map(|window| Event::WindowMoveRequest {
                         window,

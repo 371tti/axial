@@ -33,7 +33,7 @@ use smithay::{
     },
 };
 
-use super::{ClientState, ProtocolState, ShmContent, WaylandControl, WlEvent};
+use super::{ClientState, ProtocolState, ShmContent, WaylandControl, WlEvent, reject};
 mod children;
 pub(super) use children::ChildUpdate;
 pub use children::surface_position;
@@ -120,7 +120,7 @@ impl CompositorHandler for ProtocolState {
         if self.surface_count >= MAX_SURFACES
             || count.load(Ordering::Relaxed) >= MAX_SURFACES_PER_CLIENT
         {
-            WaylandControl::reject(surface, "surface limit exceeded");
+            reject(surface, "surface limit exceeded");
             return;
         }
         self.surface_count += 1;
@@ -220,7 +220,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
         use wl_surface::Request;
         state.surface_requests += 1;
         if state.surface_requests > MAX_SURFACE_REQUESTS_PER_TURN {
-            WaylandControl::reject(surface, "too many surface requests in a single dispatch");
+            reject(surface, "too many surface requests in a single dispatch");
             return;
         }
         match request {
@@ -236,7 +236,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     Some(buffer) => match state.shm_leases.attach(buffer) {
                         Ok(content) => BufferUpdate::Content(content),
                         Err(error) => {
-                            WaylandControl::reject(surface, &error.to_string());
+                            reject(surface, &error.to_string());
                             return;
                         }
                     },
@@ -367,20 +367,20 @@ impl WaylandControl {
         })
     }
 
-    pub fn begin_frame(&mut self, visible: &HashSet<WlSurface>) {
+    pub fn begin_frame(&mut self, visible: HashSet<WlSurface>) {
         let frames = &mut self.frames;
         assert!(
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
-        for surface in frames.visible.difference(visible) {
+        for surface in frames.visible.difference(&visible) {
             self.output.leave(surface);
         }
         for surface in visible.difference(&frames.visible) {
             self.output.enter(surface);
         }
-        frames.visible.clone_from(visible);
-        for surface in visible {
+        frames.visible = visible;
+        for surface in &frames.visible {
             let callbacks = with_states(surface, |states| {
                 mem::take(&mut states.cached_state.get::<Changes>().current().callbacks)
             });

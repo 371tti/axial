@@ -289,29 +289,17 @@ impl XdgShellHandler for ProtocolState {
             .push(WlEvent::ToplevelRequest(surface, ToplevelRequest::Minimize));
     }
 
-    fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
-        self.events.push(WlEvent::ConfigureAck(surface, configure));
+    fn ack_configure(&mut self, surface: WlSurface, _: Configure) {
+        self.events.push(WlEvent::ConfigureAck(surface));
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.events.push(WlEvent::ToplevelDestroyed(surface));
     }
 
-    fn popup_destroyed(&mut self, surface: PopupSurface) {
+    fn popup_destroyed(&mut self, _: PopupSurface) {
         self.cleanup_popups();
-        self.events.push(WlEvent::PopupDestroyed(surface));
-    }
-
-    fn title_changed(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelChanged(surface));
-    }
-
-    fn app_id_changed(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelChanged(surface));
-    }
-
-    fn parent_changed(&mut self, surface: ToplevelSurface) {
-        self.events.push(WlEvent::ToplevelChanged(surface));
+        self.events.push(WlEvent::TreeChanged);
     }
 }
 

@@ -6,14 +6,11 @@ pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
 
 use std::{
-    cell::RefCell,
+    collections::VecDeque,
     error::Error,
     io,
-    rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    os::fd::{AsFd, OwnedFd},
+    sync::{Arc, atomic::AtomicUsize},
 };
 
 use smithay::{
@@ -29,13 +26,9 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
-        calloop::{
-            EventSource, Interest, Mode as PollMode, Poll, PostAction, Readiness, Token,
-            TokenFactory, generic::Generic,
-        },
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            Client, Display, DisplayHandle, Resource,
+            Display, DisplayHandle, ListeningSocket, Resource,
             backend::{ClientData, ClientId, DisconnectReason, protocol::ProtocolError},
             protocol::{wl_output, wl_surface::WlSurface},
         },
@@ -51,9 +44,8 @@ use smithay::{
                 set_data_device_focus,
             },
         },
-        shell::xdg::{Configure, PopupSurface, ToplevelSurface, XdgShellState},
+        shell::xdg::{ToplevelSurface, XdgShellState},
         shm::ShmState,
-        socket::ListeningSocketSource,
     },
 };
 
@@ -79,13 +71,11 @@ const WL_DISPLAY_NO_MEMORY: u32 = 2;
 pub enum WlEvent {
     SurfaceCommitted(SurfaceCommit),
     SurfaceDestroyed(WlSurface),
-    SubsurfaceDestroyed(WlSurface),
+    TreeChanged,
     ToplevelCreated(ToplevelSurface),
     ToplevelDestroyed(ToplevelSurface),
-    ToplevelChanged(ToplevelSurface),
-    ConfigureAck(WlSurface, Configure),
+    ConfigureAck(WlSurface),
     CursorImageChanged(CursorImage),
-    PopupDestroyed(PopupSurface),
     MoveRequest(ToplevelSurface, u32, [f64; 2]),
     ResizeRequest(ToplevelSurface, u32, [f64; 2], xdg_toplevel::ResizeEdge),
     ToplevelRequest(ToplevelSurface, ToplevelRequest),
@@ -99,19 +89,13 @@ pub enum ToplevelRequest {
     Minimize,
 }
 
+#[derive(Default)]
 struct ClientState {
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
-    clients: Arc<AtomicUsize>,
 }
 
-impl ClientData for ClientState {
-    fn initialized(&self, _client_id: ClientId) {}
-
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {
-        self.clients.fetch_sub(1, Ordering::Relaxed);
-    }
-}
+impl ClientData for ClientState {}
 
 struct ProtocolState {
     display: DisplayHandle,
@@ -185,31 +169,18 @@ impl ServerDndGrabHandler for ProtocolState {}
 
 delegate_data_device!(ProtocolState);
 
-pub struct WaylandDisplaySource {
-    source: Generic<Display<ProtocolState>>,
-    state: Rc<RefCell<ProtocolState>>,
-    next_client: usize,
-}
-
 pub struct WaylandControl {
-    display: DisplayHandle,
-    state: Rc<RefCell<ProtocolState>>,
+    display: Display<ProtocolState>,
+    state: ProtocolState,
+    clients: VecDeque<ClientId>,
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     output: Output,
     frames: surface::Frames,
 }
 
-pub struct WaylandClientSource {
-    source: ListeningSocketSource,
-    display: DisplayHandle,
-    client_count: Arc<AtomicUsize>,
-}
-
-impl WaylandDisplaySource {
-    pub fn new(
-        mode: OutputMode,
-    ) -> Result<(Self, WaylandClientSource, WaylandControl), Box<dyn Error>> {
+impl WaylandControl {
+    pub fn new(mode: OutputMode) -> Result<Self, Box<dyn Error>> {
         let width: i32 = mode.width.try_into()?;
         let height: i32 = mode.height.try_into()?;
         let refresh: i32 = mode.refresh_millihz.try_into()?;
@@ -273,54 +244,97 @@ impl WaylandDisplaySource {
             child_updates: Vec::new(),
             surface_count: 0,
         };
-        let state = Rc::new(RefCell::new(state));
-        let socket = ListeningSocketSource::new_auto()?;
-        let client_count = Arc::new(AtomicUsize::new(0));
-        let control = WaylandControl {
-            display: handle.clone(),
-            state: state.clone(),
+        Ok(Self {
+            display,
+            state,
+            clients: VecDeque::new(),
             keyboard,
             pointer,
             output,
             frames: Default::default(),
-        };
-        let clients = WaylandClientSource {
-            source: socket,
-            display: handle,
-            client_count,
-        };
-        Ok((
-            Self {
-                source: Generic::new(display, Interest::READ, PollMode::Level),
-                state,
-                next_client: 0,
-            },
-            clients,
-            control,
-        ))
+        })
     }
-}
 
-fn no_memory(message: &str) -> DisconnectReason {
-    DisconnectReason::ProtocolError(ProtocolError {
-        code: WL_DISPLAY_NO_MEMORY,
-        object_id: 1,
-        object_interface: "wl_display".into(),
-        message: message.into(),
-    })
-}
+    pub fn event_fd(&self) -> io::Result<OwnedFd> {
+        self.display.as_fd().try_clone_to_owned()
+    }
 
-impl WaylandControl {
-    pub fn reject(surface: &WlSurface, message: &str) {
-        if let Some(handle) = surface.handle().upgrade()
-            && let Ok(client) = handle.get_client(surface.id())
-        {
-            handle.kill_client(client, no_memory(message));
+    pub fn accept(&mut self, socket: &ListeningSocket) -> io::Result<()> {
+        for _ in 0..MAX_CLIENTS_PER_DISPATCH {
+            let Some(stream) = socket.accept()? else {
+                break;
+            };
+            if self.clients.len() < MAX_CLIENTS {
+                let client = self
+                    .state
+                    .display
+                    .insert_client(stream, Arc::new(ClientState::default()))?;
+                self.clients.push_back(client.id());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn dispatch(&mut self) {
+        let handle = self.state.display.backend_handle();
+        for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
+            let client = self.clients.pop_front().unwrap();
+            self.state.surface_requests = 0;
+            match self
+                .display
+                .backend()
+                .dispatch_single_client(&mut self.state, client.clone())
+            {
+                Ok(_) => {
+                    let mut objects = 0;
+                    let mut callbacks = 0;
+                    if handle
+                        .with_all_objects_for(client.clone(), |object| {
+                            objects += 1;
+                            callbacks += usize::from(object.interface().name == "wl_callback");
+                        })
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    if objects > MAX_PROTOCOL_OBJECTS_PER_CLIENT
+                        || callbacks > MAX_CALLBACKS_PER_CLIENT
+                    {
+                        self.disconnect(client, "Wayland resource limit exceeded");
+                        continue;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                // The backend closes and cleans up a disconnected or invalid client.
+                Err(_) => continue,
+            }
+            self.clients.push_back(client);
         }
     }
 
+    pub fn reject(&mut self, surface: &WlSurface, message: &str) {
+        if let Some(client) = surface.client() {
+            let id = client.id();
+            self.clients.retain(|c| c != &id);
+            self.disconnect(id, message);
+        }
+    }
+
+    fn disconnect(&mut self, client: ClientId, message: &str) {
+        self.state
+            .display
+            .backend_handle()
+            .kill_client(client.clone(), no_memory(message));
+        // Outside request dispatch, kill_client only marks the connection dead.
+        // Run the backend destructors now, even if the peer never writes again.
+        let _ = self
+            .display
+            .backend()
+            .dispatch_single_client(&mut self.state, client);
+    }
+
     pub fn take_events(&mut self) -> Vec<WlEvent> {
-        std::mem::take(&mut self.state.borrow_mut().events)
+        std::mem::take(&mut self.state.events)
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
@@ -328,11 +342,8 @@ impl WaylandControl {
     }
 
     pub fn focus(&mut self, surface: Option<WlSurface>) {
-        self.keyboard.set_focus(
-            &mut self.state.borrow_mut(),
-            surface,
-            SERIAL_COUNTER.next_serial(),
-        );
+        self.keyboard
+            .set_focus(&mut self.state, surface, SERIAL_COUNTER.next_serial());
     }
 
     pub fn keyboard_focus(&self) -> Option<WlSurface> {
@@ -341,9 +352,8 @@ impl WaylandControl {
 
     pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32, forward: bool) {
         let serial = SERIAL_COUNTER.next_serial();
-        let mut state = self.state.borrow_mut();
         self.keyboard
-            .input(&mut state, key, key_state, serial, time, |_, _, _| {
+            .input(&mut self.state, key, key_state, serial, time, |_, _, _| {
                 if forward {
                     FilterResult::Forward
                 } else {
@@ -351,7 +361,7 @@ impl WaylandControl {
                 }
             });
         if forward && key_state == KeyState::Pressed {
-            state.last_press = self.keyboard.current_focus().map(|focus| (serial, focus));
+            self.state.last_press = self.keyboard.current_focus().map(|focus| (serial, focus));
         }
     }
 
@@ -389,9 +399,8 @@ impl WaylandControl {
             }
             (surface, location - local)
         });
-        let mut state = self.state.borrow_mut();
         self.pointer.motion(
-            &mut state,
+            &mut self.state,
             focus,
             &MotionEvent {
                 location,
@@ -399,14 +408,13 @@ impl WaylandControl {
                 time,
             },
         );
-        self.pointer.frame(&mut state);
+        self.pointer.frame(&mut self.state);
     }
 
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
-        let mut state = self.state.borrow_mut();
         let serial = SERIAL_COUNTER.next_serial();
         self.pointer.button(
-            &mut state,
+            &mut self.state,
             &ButtonEvent {
                 serial,
                 time,
@@ -418,16 +426,15 @@ impl WaylandControl {
                 },
             },
         );
-        self.pointer.frame(&mut state);
+        self.pointer.frame(&mut self.state);
         if pressed {
-            state.last_press = self.pointer.current_focus().map(|focus| (serial, focus));
+            self.state.last_press = self.pointer.current_focus().map(|focus| (serial, focus));
         }
     }
 
     pub fn pointer_axis(&mut self, frame: AxisFrame) {
-        let mut state = self.state.borrow_mut();
-        self.pointer.axis(&mut state, frame);
-        self.pointer.frame(&mut state);
+        self.pointer.axis(&mut self.state, frame);
+        self.pointer.frame(&mut self.state);
     }
 
     pub fn pointer_is_grabbed(&self) -> bool {
@@ -443,150 +450,20 @@ impl WaylandControl {
     }
 }
 
-impl EventSource for WaylandDisplaySource {
-    type Event = Vec<WlEvent>;
-    type Metadata = ();
-    type Ret = ();
-    type Error = io::Error;
-
-    fn process_events<F>(
-        &mut self,
-        readiness: Readiness,
-        token: Token,
-        mut callback: F,
-    ) -> Result<PostAction, io::Error>
-    where
-        F: FnMut(Vec<WlEvent>, &mut ()),
+// Inside a request handler, the backend performs cleanup as it returns from dispatch.
+fn reject(resource: &impl Resource, message: &str) {
+    if let Some(handle) = resource.handle().upgrade()
+        && let Ok(client) = handle.get_client(resource.id())
     {
-        let source = &mut self.source;
-        let state = &self.state;
-        let next_client = &mut self.next_client;
-        source.process_events(readiness, token, |_, display| {
-            // The display stays in Generic for its full registration lifetime.
-            let display = unsafe { display.get_mut() };
-            let events = {
-                let mut state = state.borrow_mut();
-                let mut clients = Vec::new();
-                let backend = display.handle().backend_handle();
-                backend.with_all_clients(|client| clients.push(client));
-                if !clients.is_empty() {
-                    let start = *next_client % clients.len();
-                    let count = clients.len().min(MAX_CLIENTS_PER_DISPATCH);
-                    for offset in 0..count {
-                        let client = clients[(start + offset) % clients.len()].clone();
-                        state.surface_requests = 0;
-                        let _ = display
-                            .backend()
-                            .dispatch_single_client(&mut *state, client.clone());
-                        let mut object_count = 0;
-                        let mut callback_count = 0;
-                        let _ = backend.with_all_objects_for(client.clone(), |object| {
-                            object_count += 1;
-                            callback_count += usize::from(object.interface().name == "wl_callback");
-                        });
-                        if object_count > MAX_PROTOCOL_OBJECTS_PER_CLIENT
-                            || callback_count > MAX_CALLBACKS_PER_CLIENT
-                        {
-                            backend
-                                .kill_client(client, no_memory("Wayland resource limit exceeded"));
-                        }
-                    }
-                    *next_client = (start + count) % clients.len();
-                }
-                std::mem::take(&mut state.events)
-            };
-            callback(events, &mut ());
-            Ok(PostAction::Continue)
-        })
-    }
-
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
-        self.source.register(poll, factory)
-    }
-
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
-        self.source.reregister(poll, factory)
-    }
-
-    fn unregister(&mut self, poll: &mut Poll) -> smithay::reexports::calloop::Result<()> {
-        self.source.unregister(poll)
+        handle.kill_client(client, no_memory(message));
     }
 }
 
-impl WaylandClientSource {
-    pub fn socket_name(&self) -> &std::ffi::OsStr {
-        self.source.socket_name()
-    }
-}
-
-impl EventSource for WaylandClientSource {
-    type Event = Client;
-    type Metadata = ();
-    type Ret = ();
-    type Error = io::Error;
-
-    fn process_events<F>(
-        &mut self,
-        readiness: Readiness,
-        token: Token,
-        mut callback: F,
-    ) -> Result<PostAction, io::Error>
-    where
-        F: FnMut(Client, &mut ()),
-    {
-        let socket = &mut self.source;
-        let display = &mut self.display;
-        let client_count = &self.client_count;
-        let mut insert_error = None;
-        let result = socket.process_events(readiness, token, |stream, _| {
-            if client_count.load(Ordering::Relaxed) >= MAX_CLIENTS {
-                return;
-            }
-            let data = ClientState {
-                compositor: CompositorClientState::default(),
-                surfaces: Arc::default(),
-                clients: client_count.clone(),
-            };
-            match display.insert_client(stream, Arc::new(data)) {
-                Ok(client) => {
-                    client_count.fetch_add(1, Ordering::Relaxed);
-                    callback(client, &mut ());
-                }
-                Err(error) => insert_error = Some(error),
-            }
-        });
-        result?;
-        if let Some(error) = insert_error {
-            return Err(error);
-        }
-        Ok(PostAction::Continue)
-    }
-
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
-        self.source.register(poll, factory)
-    }
-
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        factory: &mut TokenFactory,
-    ) -> smithay::reexports::calloop::Result<()> {
-        self.source.reregister(poll, factory)
-    }
-
-    fn unregister(&mut self, poll: &mut Poll) -> smithay::reexports::calloop::Result<()> {
-        self.source.unregister(poll)
-    }
+fn no_memory(message: &str) -> DisconnectReason {
+    DisconnectReason::ProtocolError(ProtocolError {
+        code: WL_DISPLAY_NO_MEMORY,
+        object_id: 1,
+        object_interface: "wl_display".into(),
+        message: message.into(),
+    })
 }

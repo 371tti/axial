@@ -15,9 +15,7 @@ use smithay::{
     },
 };
 
-use super::{
-    Changes, MAX_SURFACE_REQUESTS_PER_TURN, ProtocolState, SurfaceInfo, WaylandControl, WlEvent,
-};
+use super::{Changes, MAX_SURFACE_REQUESTS_PER_TURN, ProtocolState, SurfaceInfo, WlEvent, reject};
 
 pub(in crate::wayland) enum ChildUpdate {
     Attach(Weak<WlSurface>, Weak<WlSurface>),
@@ -50,7 +48,7 @@ fn queue(parent: &WlSurface, op: ChildUpdate) {
         let mut changes = data.cached_state.get::<Changes>();
         let pending = changes.pending();
         if pending.children.len() >= MAX_SURFACE_REQUESTS_PER_TURN {
-            WaylandControl::reject(parent, "too many pending subsurface operations");
+            reject(parent, "too many pending subsurface operations");
             return;
         }
         pending.children.push(op);
@@ -185,8 +183,6 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
         <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::destroyed(
             state, client, sub, data,
         );
-        state
-            .events
-            .push(WlEvent::SubsurfaceDestroyed(data.surface().clone()));
+        state.events.push(WlEvent::TreeChanged);
     }
 }

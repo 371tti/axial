@@ -2,13 +2,11 @@
 //! talks to a real private Wayland socket and pixels come back from Vulkan.
 use std::{
     collections::{HashMap, HashSet},
-    env,
     io::Write,
     os::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
     },
-    path::PathBuf,
 };
 
 use axial_renderer::RenderTargetId;
@@ -168,7 +166,55 @@ impl Dispatch<wl_callback::WlCallback, u32> for Client {
 }
 
 #[test]
-#[ignore = "requires Vulkan 1.3 and XDG_RUNTIME_DIR, no active display required"]
+fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(OutputMode {
+        width: 96,
+        height: 64,
+        refresh_millihz: 60_000,
+    })?;
+    let connect = |server: &mut WaylandControl| -> Result<_> {
+        let conn = Connection::from_socket(UnixStream::connect(&path)?)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let registry = conn.display().get_registry(&qh, ());
+        conn.flush()?;
+        server.accept(&socket)?;
+        server.dispatch();
+        server.flush()?;
+        conn.prepare_read().unwrap().read()?;
+        let mut client = Client::default();
+        queue.dispatch_pending(&mut client)?;
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let surface = comp.create_surface(&qh, ());
+        Ok((conn, qh, surface))
+    };
+    let (good, _, live) = connect(&mut server)?;
+    let (bad, qh, waiting) = connect(&mut server)?;
+    for _ in 0..65 {
+        waiting.frame(&qh, 1);
+    }
+    bad.flush()?;
+    server.dispatch();
+    // Keep the peer open. A marked-but-not-removed client used to retain all
+    // its objects until an unrelated request happened to wake up the server.
+    assert!(server.take_events().iter().any(|event| {
+        matches!(event, WlEvent::SurfaceDestroyed(surface) if !surface.is_alive())
+    }));
+    live.commit();
+    good.flush()?;
+    server.dispatch();
+    assert!(server.take_events().iter().any(|event| {
+        matches!(event, WlEvent::SurfaceCommitted(commit) if commit.surface.is_alive())
+    }));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let size = [96, 64];
     let mode = OutputMode {
@@ -176,15 +222,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         height: size[1],
         refresh_millihz: 60_000,
     };
-    let (display, clients, control) = WaylandDisplaySource::new(mode)?;
-    let socket = PathBuf::from(env::var("XDG_RUNTIME_DIR")?).join(clients.socket_name());
+    let control = WaylandControl::new(mode)?;
+    let dir = tempfile::tempdir()?;
+    let socket = dir.path().join("wayland");
+    let clients = ListeningSocket::bind_absolute(socket.clone())?;
     let mut server = Runtime::new(FixedLayout, Renderer::new(size[0], size[1])?, size, control)?;
     let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;
-    event_loop.handle().insert_source(clients, |_, _, _| {})?;
-    event_loop
-        .handle()
-        .insert_source(display, |events, _, rt| rt.process(|rt| rt.wayland(events)))?;
-
+    server.register_wayland(&event_loop, clients)?;
     let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();
@@ -368,7 +412,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert!(!server.control.pointer_is_grabbed() && !server.control.keyboard_is_grabbed());
     assert_eq!(server.control.keyboard_focus(), Some(focus));
 
-    server.control.begin_frame(&list.visible);
+    server.control.begin_frame(list.visible.clone());
     server.desktop.dirty = false;
     root.frame(&qh, 2);
     root.commit();
@@ -378,13 +422,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);
     assert!(server.control.has_callbacks());
-    server.control.begin_frame(&list.visible);
+    server.control.begin_frame(list.visible.clone());
     server.control.finish_frame(None);
     assert!(server.control.has_callbacks());
-    server.control.begin_frame(&HashSet::new());
+    server.control.begin_frame(HashSet::new());
     server.control.finish_frame(Some(124));
     assert!(!server.control.has_callbacks());
-    server.control.begin_frame(&list.visible);
+    server.control.begin_frame(list.visible.clone());
     server.control.finish_frame(Some(125));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123), (2, 125)]);

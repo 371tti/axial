@@ -127,7 +127,12 @@ impl Desktop {
         self.dirty |= self.surfaces.remove(surface).is_some();
     }
 
-    pub fn commit(&mut self, renderer: &Renderer, commit: SurfaceCommit) -> Result<Option<Event>> {
+    pub fn commit(
+        &mut self,
+        renderer: &Renderer,
+        control: &mut WaylandControl,
+        commit: SurfaceCommit,
+    ) -> Result<Option<Event>> {
         if !commit.changed || !commit.surface.is_alive() {
             return Ok(None);
         }
@@ -139,7 +144,7 @@ impl Desktop {
                 return Err(error);
             }
             // Rendering a partly applied synchronized subtree would expose an invalid state.
-            WaylandControl::reject(&surface, &error.to_string());
+            control.reject(&surface, &error.to_string());
             self.surfaces
                 .retain(|s, _| !s.id().same_client_as(&surface.id()));
             return Ok(None);
