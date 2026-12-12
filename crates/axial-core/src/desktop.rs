@@ -133,7 +133,7 @@ impl Desktop {
         control: &mut WaylandControl,
         commit: SurfaceCommit,
     ) -> Result<Option<Event>> {
-        if !commit.changed || !commit.surface.is_alive() {
+        if !commit.surface.is_alive() {
             return Ok(None);
         }
         let surface = commit.surface.clone();
@@ -167,7 +167,6 @@ impl Desktop {
             size,
             transform,
             delta,
-            ..
         } = commit;
         let Some(size) = size else {
             self.surfaces.remove(&surface);

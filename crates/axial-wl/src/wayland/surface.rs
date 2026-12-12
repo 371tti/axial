@@ -17,7 +17,7 @@ use smithay::{
             wl_callback::WlCallback,
             wl_compositor::WlCompositor,
             wl_output,
-            wl_region::WlRegion,
+            wl_region::{self, WlRegion},
             wl_subcompositor::WlSubcompositor,
             wl_surface::{self, WlSurface},
         },
@@ -39,8 +39,25 @@ pub(super) use children::ChildUpdate;
 pub use children::surface_position;
 
 const MAX_SURFACES_PER_CLIENT: usize = 1024;
-const MAX_SURFACES: usize = 8192;
+// Leave room in the renderer's 4096 draw items for compositor primitives.
+const MAX_SURFACES: usize = 2048;
 const MAX_SURFACE_REQUESTS_PER_TURN: usize = 8192;
+const MAX_PENDING_CHANGES_PER_CLIENT: usize = 1024;
+const MAX_RECTS_PER_REGION: usize = 1024;
+const MAX_REGION_RECTS: usize = 65536;
+
+// One reference per queued operation, plus the client's original. Only the
+// event loop creates references. Applying or discarding a cached commit
+// returns its slot even if the parent or the client has already disappeared.
+fn pending_slot(surface: &WlSurface) -> Option<Arc<()>> {
+    let client = surface.client()?;
+    let slots = &client.get_data::<ClientState>().unwrap().pending_changes;
+    if Arc::strong_count(slots) > MAX_PENDING_CHANGES_PER_CLIENT {
+        reject(surface, "too many unapplied surface updates");
+        return None;
+    }
+    Some(slots.clone())
+}
 
 #[derive(Default)]
 pub enum BufferUpdate {
@@ -56,7 +73,20 @@ pub struct SurfaceCommit {
     pub size: Option<[u32; 2]>,
     pub transform: Transform,
     pub delta: Option<Point<i32, Logical>>,
-    pub changed: bool,
+}
+
+struct FrameCallback(WlCallback);
+
+impl Drop for FrameCallback {
+    fn drop(&mut self) {
+        // done destroys the protocol object. Discarded state must retire it
+        // without reporting a frame that was never presented.
+        if self.0.is_alive()
+            && let Some(handle) = self.0.handle().upgrade()
+        {
+            let _ = handle.destroy_object::<ProtocolState>(&self.0.id());
+        }
+    }
 }
 
 // Only a client's explicit wl_surface.commit can consume an attachment or
@@ -64,12 +94,12 @@ pub struct SurfaceCommit {
 // child's parent applies its tree, without a new commit from the child.
 #[derive(Default)]
 struct Changes {
-    explicit: bool,
+    explicit: Option<Arc<()>>,
     changed: bool,
     buffer: BufferUpdate,
     delta: Option<Point<i32, Logical>>,
-    callbacks: Vec<WlCallback>,
-    children: Vec<ChildUpdate>,
+    callbacks: Vec<FrameCallback>,
+    children: Vec<(ChildUpdate, Arc<()>)>,
     input: Option<Option<RegionAttributes>>,
     scale: Option<i32>,
     transform: Option<wl_output::Transform>,
@@ -77,7 +107,7 @@ struct Changes {
 
 impl Cacheable for Changes {
     fn commit(&mut self, _: &DisplayHandle) -> Self {
-        if !self.explicit {
+        if self.explicit.is_none() {
             return Self::default();
         }
         if let BufferUpdate::Content(content) = &self.buffer {
@@ -145,7 +175,8 @@ impl CompositorHandler for ProtocolState {
             let attrs = attrs.current();
             let mut changes = states.cached_state.get::<Changes>();
             let changes = changes.current();
-            self.child_updates.append(&mut changes.children);
+            self.child_updates
+                .extend(changes.children.drain(..).map(|(op, _)| op));
             let previous = info.extent.get();
             let extent = match &changes.buffer {
                 BufferUpdate::Content(content) => Some([content.width, content.height]),
@@ -174,15 +205,15 @@ impl CompositorHandler for ProtocolState {
                     size,
                     transform,
                     delta: changes.delta.take(),
-                    changed: mem::take(&mut changes.changed),
                 },
+                mem::take(&mut changes.changed),
                 previous.is_some(),
             ))
         });
-        let Some((commit, was_mapped)) = result else {
+        let Some((commit, changed, was_mapped)) = result else {
             return;
         };
-        if self.xdg_commit(surface, &commit.buffer, was_mapped) {
+        if self.xdg_commit(surface, &commit.buffer, was_mapped) && changed {
             self.events.push(WlEvent::SurfaceCommitted(commit));
         }
     }
@@ -193,7 +224,9 @@ impl CompositorHandler for ProtocolState {
                 self.surface_count -= 1;
                 info.client_surfaces.fetch_sub(1, Ordering::Relaxed);
             }
-            *states.cached_state.get::<Changes>().pending() = Changes::default();
+            let mut changes = states.cached_state.get::<Changes>();
+            *changes.pending() = Changes::default();
+            changes.current().callbacks.clear();
         });
         self.cleanup_popups();
         self.events.push(WlEvent::SurfaceDestroyed(surface.clone()));
@@ -204,8 +237,40 @@ delegate_global_dispatch!(ProtocolState: [WlCompositor: ()] => CompositorState);
 delegate_global_dispatch!(ProtocolState: [WlSubcompositor: ()] => CompositorState);
 delegate_dispatch!(ProtocolState: [WlCompositor: ()] => CompositorState);
 delegate_dispatch!(ProtocolState: [WlSubcompositor: ()] => CompositorState);
-delegate_dispatch!(ProtocolState: [WlRegion: RegionUserData] => CompositorState);
 delegate_dispatch!(ProtocolState: [WlCallback: ()] => CompositorState);
+
+impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        region: &WlRegion,
+        request: wl_region::Request,
+        data: &RegionUserData,
+        display: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        // Each add/subtract appends a rectangle to Smithay's region. Counting
+        // protocol objects alone cannot bound a single long-lived region.
+        if !matches!(request, wl_region::Request::Destroy) {
+            let len = state.region_lengths.entry(region.id()).or_default();
+            if *len >= MAX_RECTS_PER_REGION || state.region_rects >= MAX_REGION_RECTS {
+                reject(region, "region rectangle limit exceeded");
+                return;
+            }
+            *len += 1;
+            state.region_rects += 1;
+        }
+        <CompositorState as Dispatch<_, RegionUserData, Self>>::request(
+            state, client, region, request, data, display, init,
+        );
+    }
+
+    fn destroyed(state: &mut Self, _: ClientId, region: &WlRegion, _: &RegionUserData) {
+        if let Some(len) = state.region_lengths.remove(&region.id()) {
+            state.region_rects -= len;
+        }
+    }
+}
 
 impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
     fn request(
@@ -260,7 +325,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         .get::<Changes>()
                         .pending()
                         .callbacks
-                        .push(callback);
+                        .push(FrameCallback(callback));
                 });
                 return;
             }
@@ -309,28 +374,33 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 });
                 return;
             }
-            Request::Commit => with_states(surface, |states| {
-                let mut changes = states.cached_state.get::<Changes>();
-                let pending = changes.pending();
-                pending.explicit = true;
-                let mut attrs = states.cached_state.get::<SurfaceAttributes>();
-                let attrs = attrs.pending();
-                if let Some(scale) = pending.scale.take() {
-                    pending.changed |= attrs.buffer_scale != scale;
-                    attrs.buffer_scale = scale;
-                }
-                if let Some(transform) = pending.transform.take() {
-                    pending.changed |= attrs.buffer_transform != transform;
-                    attrs.buffer_transform = transform;
-                }
-                if let Some(input) = pending.input.take() {
-                    attrs.input_region = input;
-                    pending.changed = true;
-                }
-                let mut xdg = states.cached_state.get::<SurfaceCachedState>();
-                let geometry = xdg.current().geometry;
-                pending.changed |= xdg.pending().geometry != geometry;
-            }),
+            Request::Commit => {
+                let Some(slot) = pending_slot(surface) else {
+                    return;
+                };
+                with_states(surface, |states| {
+                    let mut changes = states.cached_state.get::<Changes>();
+                    let pending = changes.pending();
+                    pending.explicit = Some(slot);
+                    let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+                    let attrs = attrs.pending();
+                    if let Some(scale) = pending.scale.take() {
+                        pending.changed |= attrs.buffer_scale != scale;
+                        attrs.buffer_scale = scale;
+                    }
+                    if let Some(transform) = pending.transform.take() {
+                        pending.changed |= attrs.buffer_transform != transform;
+                        attrs.buffer_transform = transform;
+                    }
+                    if let Some(input) = pending.input.take() {
+                        attrs.input_region = input;
+                        pending.changed = true;
+                    }
+                    let mut xdg = states.cached_state.get::<SurfaceCachedState>();
+                    let geometry = xdg.current().geometry;
+                    pending.changed |= xdg.pending().geometry != geometry;
+                });
+            }
             _ => {}
         }
         <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::request(
@@ -349,7 +419,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
 #[derive(Default)]
 pub(super) struct Frames {
     visible: HashSet<WlSurface>,
-    submitted: Vec<(WlSurface, Vec<WlCallback>)>,
+    submitted: Vec<(WlSurface, Vec<FrameCallback>)>,
 }
 
 impl WaylandControl {
@@ -397,7 +467,7 @@ impl WaylandControl {
             }
             if let Some(time) = timestamp_ms {
                 for callback in callbacks {
-                    callback.done(time);
+                    callback.0.done(time);
                 }
             } else {
                 with_states(&surface, |states| {

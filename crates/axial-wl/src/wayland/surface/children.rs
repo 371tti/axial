@@ -15,7 +15,7 @@ use smithay::{
     },
 };
 
-use super::{Changes, MAX_SURFACE_REQUESTS_PER_TURN, ProtocolState, SurfaceInfo, WlEvent, reject};
+use super::{Changes, ProtocolState, SurfaceInfo, WlEvent, pending_slot};
 
 pub(in crate::wayland) enum ChildUpdate {
     Attach(Weak<WlSurface>, Weak<WlSurface>),
@@ -44,14 +44,13 @@ fn position(surface: &WlSurface, at: Option<[i32; 2]>) {
 }
 
 fn queue(parent: &WlSurface, op: ChildUpdate) {
+    let Some(slot) = pending_slot(parent) else {
+        return;
+    };
     with_states(parent, |data| {
         let mut changes = data.cached_state.get::<Changes>();
         let pending = changes.pending();
-        if pending.children.len() >= MAX_SURFACE_REQUESTS_PER_TURN {
-            reject(parent, "too many pending subsurface operations");
-            return;
-        }
-        pending.children.push(op);
+        pending.children.push((op, slot));
         pending.changed = true;
     });
 }

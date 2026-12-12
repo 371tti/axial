@@ -189,21 +189,55 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
         queue.dispatch_pending(&mut client)?;
         let comp: wl_compositor::WlCompositor =
             registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let subs: wl_subcompositor::WlSubcompositor =
+            registry.bind(client.globals["wl_subcompositor"], 1, &qh, ());
         let surface = comp.create_surface(&qh, ());
-        Ok((conn, qh, surface))
+        Ok((conn, qh, surface, comp, subs))
     };
-    let (good, _, live) = connect(&mut server)?;
-    let (bad, qh, waiting) = connect(&mut server)?;
+    let (good, qh, live, comp, _) = connect(&mut server)?;
+    let check = |server: &mut WaylandControl, conn: &Connection| -> Result<()> {
+        conn.flush()?;
+        server.dispatch();
+        // Keep the peer open. Marking it dead without running the destructors
+        // used to retain its objects until an unrelated request.
+        assert!(server.take_events().iter().any(|event| {
+            matches!(event, WlEvent::SurfaceDestroyed(surface) if !surface.is_alive())
+        }));
+        Ok(())
+    };
+
+    let (bad, handle, waiting, _, _) = connect(&mut server)?;
     for _ in 0..65 {
-        waiting.frame(&qh, 1);
+        waiting.frame(&handle, 1);
     }
-    bad.flush()?;
-    server.dispatch();
-    // Keep the peer open. A marked-but-not-removed client used to retain all
-    // its objects until an unrelated request happened to wake up the server.
-    assert!(server.take_events().iter().any(|event| {
-        matches!(event, WlEvent::SurfaceDestroyed(surface) if !surface.is_alive())
-    }));
+    check(&mut server, &bad)?;
+
+    let (bad, handle, parent, compositor, subs) = connect(&mut server)?;
+    let child = compositor.create_surface(&handle, ());
+    let _role = subs.get_subsurface(&child, &parent, &handle, ());
+    for _ in 0..1025 {
+        child.commit();
+    }
+    check(&mut server, &bad)?;
+
+    let (bad, handle, _, compositor, _) = connect(&mut server)?;
+    let region = compositor.create_region(&handle, ());
+    for i in 0..1025 {
+        region.add(i, 0, 1, 1);
+    }
+    check(&mut server, &bad)?;
+
+    // Finished transactions and destroyed surfaces must return their quota.
+    for _ in 0..65 {
+        let temporary = comp.create_surface(&qh, ());
+        temporary.frame(&qh, 1);
+        temporary.commit();
+        temporary.destroy();
+    }
+    for _ in 0..1025 {
+        live.commit();
+    }
+    live.offset(1, 0);
     live.commit();
     good.flush()?;
     server.dispatch();

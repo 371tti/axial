@@ -6,7 +6,7 @@ pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     error::Error,
     io,
     os::fd::{AsFd, OwnedFd},
@@ -29,7 +29,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             Display, DisplayHandle, ListeningSocket, Resource,
-            backend::{ClientData, ClientId, DisconnectReason, protocol::ProtocolError},
+            backend::{ClientData, ClientId, DisconnectReason, ObjectId, protocol::ProtocolError},
             protocol::{wl_output, wl_surface::WlSurface},
         },
     },
@@ -93,6 +93,7 @@ pub enum ToplevelRequest {
 struct ClientState {
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
+    pending_changes: Arc<()>,
 }
 
 impl ClientData for ClientState {}
@@ -110,6 +111,8 @@ struct ProtocolState {
     events: Vec<WlEvent>,
     shm_leases: shm::ShmLeases,
     child_updates: Vec<surface::ChildUpdate>,
+    region_lengths: HashMap<ObjectId, usize>,
+    region_rects: usize,
     surface_count: usize,
     surface_requests: usize,
     last_press: Option<(Serial, WlSurface)>,
@@ -242,6 +245,8 @@ impl WaylandControl {
             surface_requests: 0,
             last_press: None,
             child_updates: Vec::new(),
+            region_lengths: HashMap::new(),
+            region_rects: 0,
             surface_count: 0,
         };
         Ok(Self {
