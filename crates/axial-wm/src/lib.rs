@@ -193,20 +193,12 @@ impl AxialWm {
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
         let gesture = std::mem::take(&mut self.gesture);
-        self.drag = None;
+        let dragging = self.drag.take().is_some();
         if let (Some(id), Some(r)) = (gesture.target, gesture.resize)
+            && (dragging || r.active)
             && desktop.window(id).is_some_and(|w| w.mapped)
         {
-            let grid = self.grid;
-            let size = r.finish(grid);
-            let moved = [0, 1].map(|i| r.edges[i] < 0 && r.changed(i));
-            if size != r.size() || moved.contains(&true) {
-                self.start_window(id, desktop, actions);
-            }
-            if moved.contains(&true) {
-                self.window(id).placement.snap(size, grid, moved);
-            }
-            actions.push(resize(id, size, false));
+            actions.push(resize(id, r.size, false));
         }
     }
 
@@ -255,8 +247,8 @@ impl AxialWm {
             }
         };
         let choose = self.drag.is_none();
-        let window = self.window(id);
-        if let Some(size) = state.motion(&mut window.placement, delta, choose) {
+        let grid = self.grid;
+        if let Some(size) = state.motion(&mut self.window(id).placement, delta, grid, choose) {
             self.start_window(id, desktop, actions);
             actions.push(resize(id, size, true));
         }
@@ -316,19 +308,19 @@ impl AxialWm {
                 .gesture
                 .resize
                 .as_ref()
-                .map(Resize::size)
+                .map(|r| r.size)
                 .or_else(|| requested_size(desktop, id))
             else {
                 return;
             };
-            let r = resize_state(desktop, id, size, [1, 1]);
-            let next = r.keyboard(axis, direction, self.grid[axis]);
-            if next != size || self.gesture.resize.is_some() {
-                self.gesture.resize = None;
+            let mut r = resize_state(desktop, id, size, [1, 1]);
+            let grid = self.grid[axis];
+            let movement = i64::from(direction) * i64::from(grid);
+            r.step(&mut self.window(id).placement, axis, movement, grid);
+            let was_resizing = self.gesture.resize.take().is_some_and(|r| r.active);
+            if r.active || was_resizing {
                 self.start_window(id, desktop, actions);
-                let w = self.window(id);
-                w.placement.anchor_resize(size, [1, 1]);
-                actions.push(resize(id, next, false));
+                actions.push(resize(id, r.size, false));
             }
         }
     }
