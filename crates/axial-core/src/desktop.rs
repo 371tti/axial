@@ -8,7 +8,7 @@ use smithay::{
     utils::Transform,
     wayland::{
         compositor::with_states,
-        shell::xdg::{SurfaceCachedState, ToplevelSurface},
+        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
     },
 };
 
@@ -18,6 +18,7 @@ pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
     pub pointer_position: [f64; 2],
+    pub focused_window: Option<WindowId>,
 }
 
 impl DesktopView<'_> {
@@ -56,6 +57,26 @@ impl DesktopView<'_> {
             })
         }))
     }
+
+    /// Latest configured size while the client still needs to acknowledge or commit it.
+    pub fn pending_size(&self, id: WindowId) -> Option<[u32; 2]> {
+        let root = self.desktop.windows.get(&id)?.wl_surface();
+        with_states(root, |states| {
+            let xdg = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            if !xdg.pending_configures().is_empty() || xdg.configure_serial != xdg.current_serial {
+                xdg.current_server_state()
+                    .size
+                    .map(|size| [size.w as u32, size.h as u32])
+            } else {
+                None
+            }
+        })
+    }
 }
 
 /// No texture retirement list. An outstanding Vulkan submission owns exactly the
@@ -92,11 +113,16 @@ impl Desktop {
         })
     }
 
-    pub fn view(&self) -> DesktopView<'_> {
+    pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
+        let focused_window = control
+            .keyboard_focus()
+            .as_ref()
+            .and_then(|surface| self.id(surface));
         DesktopView {
             desktop: self,
             output_size: self.size,
             pointer_position: self.pointer,
+            focused_window,
         }
     }
 

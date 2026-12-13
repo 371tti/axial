@@ -268,7 +268,7 @@ impl<W: WindowManager> Runtime<W> {
                 && retry.ready(now)
                 && (self.desktop.dirty || self.control.has_callbacks())
             {
-                let layout = self.wm.layout(&self.desktop.view(), now);
+                let layout = self.wm.layout(&self.desktop.view(&self.control), now);
                 self.refresh_pointer(&layout)?;
                 self.drain_wayland()?;
                 let list = self.desktop.draw(&layout)?;
@@ -405,14 +405,22 @@ impl<W: WindowManager> Runtime<W> {
             | Event::WindowStateRequested { window: w, .. }
             | Event::WindowMoveRequest { window: w, .. }
             | Event::WindowResizeRequest { window: w, .. } => self.desktop.windows.contains_key(&w),
-            Event::WindowMapped(w) => self.desktop.view().window(w).is_some_and(|v| v.mapped),
-            Event::WindowUnmapped(w) => self.desktop.view().window(w).is_some_and(|v| !v.mapped),
+            Event::WindowMapped(w) => self
+                .desktop
+                .view(&self.control)
+                .window(w)
+                .is_some_and(|v| v.mapped),
+            Event::WindowUnmapped(w) => self
+                .desktop
+                .view(&self.control)
+                .window(w)
+                .is_some_and(|v| !v.mapped),
             _ => true,
         }
     }
 
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
-        let response = self.wm.update(&self.desktop.view(), event);
+        let response = self.wm.update(&self.desktop.view(&self.control), event);
         for action in response.actions {
             match action {
                 Action::Focus(target) => self.focus(target)?,

@@ -29,11 +29,22 @@ use crate::{
     Camera, DesktopView, Layout, LayoutItem, Rect, RectanglePlacement, WindowPlacement, WmResponse,
 };
 
-struct FixedLayout;
+#[derive(Default)]
+struct FixedLayout {
+    relative_motion: Option<[f64; 2]>,
+}
 
 impl WindowManager for FixedLayout {
-    fn update(&mut self, _: &DesktopView, _: Event) -> WmResponse {
-        WmResponse::default()
+    fn update(&mut self, _: &DesktopView, event: Event) -> WmResponse {
+        let mut response = WmResponse::default();
+        if let Event::PointerMotion {
+            delta: Some(delta), ..
+        } = event
+        {
+            self.relative_motion = Some(delta);
+            response.input = InputDisposition::Consume;
+        }
+        response
     }
 
     fn layout(&self, desktop: &DesktopView, _: Instant) -> Layout {
@@ -41,7 +52,9 @@ impl WindowManager for FixedLayout {
         Layout {
             camera: Camera {
                 origin: [X, -X],
-                fractional_offset: [0.5, 0.],
+                // Window and camera y-offsets must cancel before zoom, even
+                // beyond f64's exact range, for both drawing and hit testing.
+                fractional_offset: [0.5, 0.75],
                 scale: 2.,
             },
             items: desktop
@@ -51,6 +64,7 @@ impl WindowManager for FixedLayout {
                     LayoutItem::Window(WindowPlacement {
                         window: w.id,
                         origin: [X + 4, -X + 3],
+                        fractional_offset: [0., 0.75],
                         scale: 2.,
                         effect: Default::default(),
                     })
@@ -337,7 +351,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("wayland");
     let clients = ListeningSocket::bind_absolute(socket.clone())?;
-    let mut server = Runtime::new(FixedLayout, Renderer::new(size[0], size[1])?, size, control)?;
+    let mut server = Runtime::new(
+        FixedLayout::default(),
+        Renderer::new(size[0], size[1])?,
+        size,
+        control,
+    )?;
     let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;
     server.register_wayland(&event_loop, clients)?;
     let conn = Connection::from_socket(UnixStream::connect(socket)?)?;
@@ -421,7 +440,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert_eq!(client.releases, 2);
-    let mut layout = server.wm.layout(&server.desktop.view(), Instant::now());
+    let mut layout = server
+        .wm
+        .layout(&server.desktop.view(&server.control), Instant::now());
     let list = server.desktop.draw(&layout)?;
     assert_eq!(list.visible.len(), 2);
     file.write_all_at(&[0; 240], 0)?;
@@ -432,12 +453,19 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
-    server.desktop.pointer = [12., 15.];
+    // A WM gesture gets the full relative motion even beyond the output
+    // edge. Only forwarded motion updates the cursor and the client.
+    server.motion([12., 15.], None, 1)?;
+    let delta = [190.25, -44.75];
+    server.motion([202.25, -29.75], Some(delta), 2)?;
+    assert_eq!(server.wm.relative_motion, Some(delta));
+    assert_eq!(server.desktop.pointer, [12., 15.]);
     let hit = server.desktop.hit(&layout, None)?.unwrap();
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
+    assert_eq!(server.control.pointer_focus().as_ref(), Some(&hit.surface));
     assert_eq!(
-        server.desktop.view().size_limits(hit.window),
+        server.desktop.view(&server.control).size_limits(hit.window),
         Some([[2, i32::MAX as u32], [1, 3]])
     );
 
@@ -588,6 +616,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
 
     // A key-triggered menu uses the serial actually delivered to this client.
     server.focus(Some(hit.window))?;
+    assert_eq!(
+        server.desktop.view(&server.control).focused_window,
+        Some(hit.window)
+    );
     server.control.keyboard_input(
         38_u32.into(),
         smithay::backend::input::KeyState::Pressed,
@@ -616,12 +648,51 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert!(!server.control.pointer_is_grabbed() && !server.control.keyboard_is_grabbed());
     assert_eq!(server.control.keyboard_focus(), Some(focus));
 
+    // Repeated keyboard resizes must accumulate across both unacknowledged
+    // configures and the gap between ack and buffer commit.
+    server.control.configure(
+        server.desktop.toplevel(hit.window)?,
+        Some([5, 3]),
+        None,
+        None,
+        Some(true),
+    )?;
+    server.control.configure(
+        server.desktop.toplevel(hit.window)?,
+        Some([6, 3]),
+        None,
+        None,
+        Some(false),
+    )?;
+    assert_eq!(
+        server
+            .desktop
+            .view(&server.control)
+            .pending_size(hit.window),
+        Some([6, 3])
+    );
+    sync(&mut client, &mut server)?;
+    sync(&mut client, &mut server)?;
+    assert_eq!(
+        server
+            .desktop
+            .view(&server.control)
+            .pending_size(hit.window),
+        Some([6, 3])
+    );
     server.control.begin_frame(list.visible.clone());
     server.desktop.dirty = false;
     root.frame(&qh, 2);
     root.commit();
     sync(&mut client, &mut server)?;
     assert!(!server.desktop.dirty);
+    assert_eq!(
+        server
+            .desktop
+            .view(&server.control)
+            .pending_size(hit.window),
+        None
+    );
     server.control.finish_frame(Some(123));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);

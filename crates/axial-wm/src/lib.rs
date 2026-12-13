@@ -1,3 +1,8 @@
+mod geometry;
+mod keys;
+
+use geometry::{GridMotion, Placement, Resize, snap, zoom};
+use keys::{Keys, arrow};
 use std::time::{Duration, Instant};
 
 use axial_core::{
@@ -6,12 +11,8 @@ use axial_core::{
     WmResponse,
 };
 
+pub const DEFAULT_GRID: [u32; 2] = [128, 128];
 const LEFT: u32 = 0x110;
-const RIGHT: u32 = 0x111;
-const MIDDLE: u32 = 0x112;
-// Smithay reports XKB keycodes (evdev + 8).
-const SUPER_LEFT: u32 = 133;
-const SUPER_RIGHT: u32 = 134;
 const KEY_Q: u32 = 24;
 const KEY_TAB: u32 = 23;
 const KEY_H: u32 = 43;
@@ -34,6 +35,7 @@ impl Window {
             id,
             placement: Placement {
                 anchor: [0; 2],
+                fraction: [0.; 2],
                 far_edge: [false; 2],
                 scale: 1.,
             },
@@ -55,89 +57,52 @@ impl Window {
     }
 }
 
-// The opposite edge stays fixed throughout an asynchronous resize. Derive the
-// origin from the committed geometry, even when the last commit arrives late.
+/// Only client-initiated XDG moves/resizes depend on a button grab.
 #[derive(Clone, Copy)]
-struct Placement {
-    anchor: [i64; 2],
-    far_edge: [bool; 2],
-    scale: f64,
-}
-
-impl Placement {
-    fn origin(self, size: [u32; 2]) -> [i64; 2] {
-        [0, 1].map(|i| {
-            if self.far_edge[i] {
-                self.anchor[i].saturating_sub((f64::from(size[i]) * self.scale).round() as i64)
-            } else {
-                self.anchor[i]
-            }
-        })
-    }
-
-    fn anchor_resize(&mut self, size: [u32; 2], edges: [i8; 2]) {
-        let origin = self.origin(size);
-        self.far_edge = edges.map(|edge| edge < 0);
-        self.anchor = [0, 1].map(|i| {
-            if self.far_edge[i] {
-                origin[i].saturating_add((f64::from(size[i]) * self.scale).round() as i64)
-            } else {
-                origin[i]
-            }
-        });
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Drag {
-    start: [f64; 2],
+struct ClientDrag {
     button: u32,
-    client_grab: bool,
-    camera: Camera,
-    kind: DragKind,
-}
-
-#[derive(Clone, Copy)]
-enum DragKind {
-    Pan,
-    Move {
-        id: WindowId,
-        anchor: [i64; 2],
-    },
-    Resize {
-        id: WindowId,
-        start_size: [u32; 2],
-        configured_size: [u32; 2],
-        edges: [i8; 2],
-        limits: [[u32; 2]; 2],
-    },
-}
-
-impl Drag {
-    fn window(self) -> Option<WindowId> {
-        match self.kind {
-            DragKind::Pan => None,
-            DragKind::Move { id, .. } | DragKind::Resize { id, .. } => Some(id),
-        }
-    }
-
-    fn delta(self, position: [f64; 2]) -> [f64; 2] {
-        [0, 1].map(|i| (position[i] - self.start[i]) / self.camera.scale)
-    }
+    last: [f64; 2],
 }
 
 #[derive(Default)]
+struct Gesture {
+    motion: GridMotion,
+    target: Option<WindowId>,
+    resize: Option<Resize>,
+}
+
 pub struct AxialWm {
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
     camera: Camera,
-    super_keys: u8,
-    drag: Option<Drag>,
+    keys: Keys,
+    grid: [u32; 2],
+    gesture: Gesture,
+    drag: Option<ClientDrag>,
+}
+
+impl Default for AxialWm {
+    fn default() -> Self {
+        Self::with_bindings(None, DEFAULT_GRID)
+    }
 }
 
 impl AxialWm {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// None selects both Super keys; a specific physical key uses its XKB code.
+    pub fn with_bindings(mod_key: Option<u32>, grid: [u32; 2]) -> Self {
+        assert!(grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32));
+        Self {
+            windows: Vec::new(),
+            camera: Camera::default(),
+            keys: Keys::new(mod_key),
+            grid,
+            gesture: Gesture::default(),
+            drag: None,
+        }
     }
 
     fn window(&mut self, id: WindowId) -> &mut Window {
@@ -165,24 +130,29 @@ impl AxialWm {
     }
 
     fn hide(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        if self.drag.and_then(Drag::window) == Some(id) {
-            self.finish_drag(actions);
+        if self.gesture.target == Some(id) {
+            self.finish(desktop, actions);
         }
         self.window(id).minimized = true;
         actions.extend([Action::Focus(self.top(desktop, false)), Action::Redraw]);
+    }
+
+    fn focused(&self, desktop: &DesktopView<'_>) -> Option<WindowId> {
+        let id = desktop.focused_window?;
+        self.windows
+            .iter()
+            .find(|w| w.id == id && !w.minimized && !w.fills())
+            .map(|w| w.id)
     }
 
     fn start_drag(
         &mut self,
         desktop: &DesktopView<'_>,
         id: WindowId,
-        mut drag: Drag,
+        drag: ClientDrag,
         edges: Option<[i8; 2]>,
         actions: &mut Vec<Action>,
     ) {
-        let Some(size) = desktop.window(id).and_then(|w| w.size) else {
-            return;
-        };
         if self.drag.is_some() {
             return;
         }
@@ -190,81 +160,156 @@ impl AxialWm {
         if window.minimized || window.fills() {
             return;
         }
-        window.opened = None;
-        drag.kind = if let Some(edges) = edges {
-            window.placement.anchor_resize(size, edges);
-            actions.push(resize(id, size, true));
-            let mut limits = desktop.size_limits(id).unwrap();
-            for i in 0..2 {
-                let [min, max] = limits[i];
-                limits[i][1] = desktop.output_size[i].max(size[i]).clamp(min, max);
-            }
-            DragKind::Resize {
-                id,
-                start_size: size,
-                configured_size: size,
-                edges,
-                limits,
-            }
-        } else {
-            DragKind::Move {
-                id,
-                anchor: window.placement.anchor,
-            }
+        self.finish(desktop, actions);
+        let Some(size) = requested_size(desktop, id) else {
+            return;
         };
+        self.window(id).opened = None;
+        if let Some(edges) = edges {
+            self.window(id).placement.anchor_resize(size, edges);
+            self.gesture.resize = Some(resize_state(desktop, id, size, edges));
+            actions.push(resize(id, size, true));
+        }
+        self.gesture.target = Some(id);
         self.drag = Some(drag);
         self.raise(id, actions);
     }
 
-    fn finish_drag(&mut self, actions: &mut Vec<Action>) {
-        if let Some(Drag {
-            kind:
-                DragKind::Resize {
-                    id,
-                    configured_size,
-                    ..
-                },
-            ..
-        }) = self.drag.take()
+    fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
+        let gesture = std::mem::take(&mut self.gesture);
+        self.drag = None;
+        if let (Some(id), Some(r)) = (gesture.target, gesture.resize)
+            && desktop.window(id).is_some_and(|w| w.mapped)
         {
-            actions.push(resize(id, configured_size, false));
+            let grid = self.grid;
+            let size = r.finish(grid);
+            let moved = [0, 1].map(|i| r.edges[i] < 0 && r.changed(i));
+            if moved.contains(&true) {
+                self.window(id).placement.snap(size, grid, moved);
+                actions.push(Action::Redraw);
+            }
+            actions.push(resize(id, size, false));
         }
     }
 
-    fn motion(&mut self, mut drag: Drag, position: [f64; 2], actions: &mut Vec<Action>) -> Drag {
-        let delta = drag.delta(position);
-        match drag.kind {
-            DragKind::Pan => {
-                self.camera = drag.camera;
-                pan(&mut self.camera, delta.map(|d| -d));
-            }
-            DragKind::Move { id, anchor } => {
-                self.window(id).placement.anchor =
-                    [0, 1].map(|i| anchor[i].saturating_add(delta[i].round() as i64));
-            }
-            DragKind::Resize {
-                id,
-                start_size,
-                ref mut configured_size,
-                edges,
-                limits,
-            } => {
-                let scale = self.window(id).placement.scale;
-                let size = [0, 1].map(|i| {
-                    let [min, max] = limits[i];
-                    let n = f64::from(start_size[i]) + delta[i] * f64::from(edges[i]) / scale;
-                    (n.round() as u32).clamp(min, max)
-                });
-                if size != *configured_size {
-                    actions.push(resize(id, size, true));
-                    *configured_size = size;
-                }
-                return drag;
-            }
+    fn move_window(&mut self, id: WindowId, delta: [i64; 2]) {
+        let w = self.window(id);
+        w.opened = None;
+        for (anchor, d) in w.placement.anchor.iter_mut().zip(delta) {
+            *anchor = anchor.saturating_add(d);
+        }
+    }
+
+    fn move_view(&mut self, delta: [i64; 2], carry: Option<WindowId>, actions: &mut Vec<Action>) {
+        if delta == [0; 2] {
+            return;
+        }
+        for (origin, d) in self.camera.origin.iter_mut().zip(delta) {
+            *origin = origin.saturating_add(d);
+        }
+        if let Some(id) = carry {
+            self.move_window(id, delta);
         }
         actions.push(Action::Redraw);
-        drag
     }
+
+    fn resize_motion(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        id: WindowId,
+        delta: [f64; 2],
+        actions: &mut Vec<Action>,
+    ) {
+        let mut state = match self.gesture.resize.take() {
+            Some(state) => state,
+            None => {
+                let Some(size) = requested_size(desktop, id) else {
+                    return;
+                };
+                self.gesture.target = Some(id);
+                resize_state(desktop, id, size, [0; 2])
+            }
+        };
+        let choose = self.drag.is_none();
+        let window = self.window(id);
+        window.opened = None;
+        if let Some(size) = state.motion(&mut window.placement, delta, choose) {
+            actions.push(resize(id, size, true));
+        }
+        self.gesture.resize = Some(state);
+    }
+
+    fn relative_motion(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        delta: [f64; 2],
+        actions: &mut Vec<Action>,
+    ) {
+        if delta == [0.; 2] {
+            return;
+        }
+        let delta = delta.map(|d| d / self.camera.scale);
+        let focused = self.focused(desktop);
+        if self.keys.ctrl() || !self.keys.alt() {
+            let movement = self.gesture.motion.advance(delta, self.grid);
+            self.move_view(movement, focused.filter(|_| self.keys.ctrl()), actions);
+        }
+        if self.keys.alt()
+            && let Some(id) = focused
+        {
+            self.resize_motion(desktop, id, delta, actions);
+        }
+    }
+
+    fn step(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        axis: usize,
+        direction: i8,
+        actions: &mut Vec<Action>,
+    ) {
+        let focused = self.focused(desktop);
+        if !self.keys.alt() {
+            let mut delta = [0; 2];
+            delta[axis] = i64::from(direction) * i64::from(self.grid[axis]);
+            self.move_view(delta, focused.filter(|_| self.keys.ctrl()), actions);
+        } else if !self.keys.ctrl()
+            && let Some(id) = focused
+        {
+            let Some(size) = self
+                .gesture
+                .resize
+                .as_ref()
+                .map(Resize::size)
+                .or_else(|| requested_size(desktop, id))
+            else {
+                return;
+            };
+            let r = resize_state(desktop, id, size, [1, 1]);
+            let next = r.keyboard(axis, direction, self.grid[axis]);
+            if next != size || self.gesture.resize.is_some() {
+                self.gesture.resize = None;
+                let w = self.window(id);
+                w.opened = None;
+                w.placement.anchor_resize(size, [1, 1]);
+                actions.push(resize(id, next, false));
+            }
+        }
+    }
+}
+
+fn requested_size(desktop: &DesktopView<'_>, id: WindowId) -> Option<[u32; 2]> {
+    let committed = desktop.window(id)?.size?;
+    Some(desktop.pending_size(id).unwrap_or(committed))
+}
+
+fn resize_state(desktop: &DesktopView<'_>, id: WindowId, size: [u32; 2], edges: [i8; 2]) -> Resize {
+    let mut limits = desktop.size_limits(id).unwrap();
+    for i in 0..2 {
+        let [min, max] = limits[i];
+        limits[i][1] = desktop.output_size[i].max(size[i]).clamp(min, max);
+    }
+    Resize::new(size, limits, edges)
 }
 
 fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
@@ -286,15 +331,13 @@ impl WindowManager for AxialWm {
     fn update(&mut self, desktop: &DesktopView<'_>, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
         let actions = &mut response.actions;
-        let super_down = self.super_keys != 0;
+        if self.drag.is_none()
+            && self.gesture.target.is_some()
+            && self.gesture.target != desktop.focused_window
+        {
+            self.finish(desktop, actions);
+        }
         let camera = self.camera;
-        let drag = |button, start, client_grab| Drag {
-            start,
-            button,
-            client_grab,
-            camera,
-            kind: DragKind::Pan,
-        };
         match event {
             // Let the first XDG configure give the client its preferred size.
             Event::WindowCreated(id) => self.windows.push(Window::new(id)),
@@ -303,9 +346,11 @@ impl WindowManager for AxialWm {
                 let output = desktop.output_size;
                 let scale = fit(output, size).min(1.);
                 let cascade = (self.windows.len() - 1) % 6;
+                let anchor = centered(camera, output, size, scale, cascade, self.grid);
                 let window = self.window(id);
                 window.placement = Placement {
-                    anchor: centered(camera, output, size, scale, cascade as f64 * 28.),
+                    anchor,
+                    fraction: [0.; 2],
                     far_edge: [false; 2],
                     scale,
                 };
@@ -314,8 +359,8 @@ impl WindowManager for AxialWm {
                 actions.push(Action::Redraw);
             }
             Event::WindowUnmapped(id) | Event::WindowDestroyed(id) => {
-                if self.drag.and_then(Drag::window) == Some(id) {
-                    self.drag = None
+                if self.gesture.target == Some(id) {
+                    self.finish(desktop, actions);
                 }
                 if matches!(event, Event::WindowDestroyed(_)) {
                     self.windows.retain(|w| w.id != id);
@@ -330,8 +375,8 @@ impl WindowManager for AxialWm {
                 maximized,
                 fullscreen,
             } => {
-                if self.drag.and_then(Drag::window) == Some(id) {
-                    self.finish_drag(actions);
+                if self.gesture.target == Some(id) {
+                    self.finish(desktop, actions);
                 }
                 let window = self.window(id);
                 let was_filling = window.fills();
@@ -361,7 +406,16 @@ impl WindowManager for AxialWm {
                 button,
                 pointer,
             } => {
-                self.start_drag(desktop, window, drag(button, pointer, true), None, actions);
+                self.start_drag(
+                    desktop,
+                    window,
+                    ClientDrag {
+                        button,
+                        last: pointer,
+                    },
+                    None,
+                    actions,
+                );
             }
             Event::WindowResizeRequest {
                 window,
@@ -372,120 +426,126 @@ impl WindowManager for AxialWm {
                 self.start_drag(
                     desktop,
                     window,
-                    drag(button, pointer, true),
+                    ClientDrag {
+                        button,
+                        last: pointer,
+                    },
                     Some(edges),
                     actions,
                 );
             }
             Event::KeyboardKey {
-                key: key @ (SUPER_LEFT | SUPER_RIGHT),
+                key,
                 pressed,
                 grabbed,
             } => {
-                let bit = 1 << (key - SUPER_LEFT);
-                if pressed {
-                    self.super_keys |= bit
-                } else {
-                    self.super_keys &= !bit
-                }
-                if !grabbed {
-                    response.input = InputDisposition::Consume
-                }
-            }
-            Event::KeyboardKey {
-                key,
-                pressed: true,
-                grabbed: false,
-            } if super_down => {
-                match key {
-                    KEY_Q | KEY_H => {
-                        if let Some(id) = self.top(desktop, false) {
-                            if key == KEY_Q {
-                                actions.push(Action::Close(id));
-                            } else {
-                                self.hide(id, desktop, actions);
+                let active = self.keys.active();
+                let translating = (self.keys.ctrl(), self.keys.alt());
+                if self.keys.update(key, pressed) {
+                    if self.drag.is_none() && translating != (self.keys.ctrl(), self.keys.alt()) {
+                        self.gesture.motion = GridMotion::default();
+                    }
+                    if active && !self.keys.active() && self.drag.is_none() {
+                        self.finish(desktop, actions);
+                    }
+                    if !grabbed && (active || self.keys.active()) {
+                        response.input = InputDisposition::Consume;
+                    }
+                } else if !grabbed && self.keys.active() && self.drag.is_none() {
+                    if let Some((axis, dir)) = arrow(key) {
+                        if pressed {
+                            self.step(desktop, axis, dir, actions);
+                        }
+                    } else if pressed {
+                        match key {
+                            KEY_Q | KEY_H => {
+                                if let Some(id) = desktop.focused_window {
+                                    if key == KEY_Q {
+                                        actions.push(Action::Close(id));
+                                    } else {
+                                        self.hide(id, desktop, actions);
+                                    }
+                                }
                             }
+                            KEY_TAB => {
+                                if let Some(id) = self.top(desktop, true) {
+                                    self.window(id).show();
+                                    self.raise(id, actions);
+                                    actions.push(Action::Redraw);
+                                }
+                            }
+                            KEY_0 => {
+                                self.finish(desktop, actions);
+                                self.camera = Camera::default();
+                                actions.push(Action::Redraw);
+                            }
+                            _ => return response,
                         }
                     }
-                    KEY_TAB => {
-                        if let Some(id) = self.top(desktop, true) {
-                            self.window(id).show();
-                            self.raise(id, actions);
-                            actions.push(Action::Redraw);
-                        }
-                    }
-                    KEY_0 => {
-                        self.finish_drag(actions);
-                        self.camera = Camera::default();
-                        actions.push(Action::Redraw);
-                    }
-                    _ => return response,
+                    response.input = InputDisposition::Consume;
                 }
-                response.input = InputDisposition::Consume;
             }
             Event::PointerMotion {
-                position, grabbed, ..
+                position,
+                delta,
+                grabbed,
             } => {
                 if let Some(drag) = self.drag {
-                    if drag.client_grab == grabbed {
-                        self.drag = Some(self.motion(drag, position, actions));
+                    if grabbed {
+                        let world =
+                            [0, 1].map(|i| (position[i] - drag.last[i]) / self.camera.scale);
+                        self.drag = Some(ClientDrag {
+                            last: position,
+                            ..drag
+                        });
+                        let id = self.gesture.target.unwrap();
+                        if self.gesture.resize.is_some() {
+                            self.resize_motion(desktop, id, world, actions);
+                        } else {
+                            let movement = self.gesture.motion.advance(world, self.grid);
+                            if movement != [0; 2] {
+                                self.move_window(id, movement);
+                                actions.push(Action::Redraw);
+                            }
+                        }
                         response.input = InputDisposition::Consume;
                     } else {
-                        self.finish_drag(actions);
+                        self.finish(desktop, actions);
                     }
-                }
-            }
-            Event::PointerButton {
-                button,
-                pressed: false,
-                ..
-            } => {
-                if self.drag.is_some_and(|d| d.button == button) {
-                    self.finish_drag(actions);
+                } else if !grabbed && self.keys.active() {
+                    if let Some(delta) = delta {
+                        self.relative_motion(desktop, delta, actions);
+                    }
                     response.input = InputDisposition::Consume;
                 }
             }
             Event::PointerButton {
                 button,
+                pressed,
+                grabbed,
                 window,
-                grabbed: false,
-                ..
             } => {
-                let drag = drag(button, desktop.pointer_position, false);
-                if let Some(active) = self.drag {
-                    if !active.client_grab {
-                        response.input = InputDisposition::Consume
-                    }
-                } else if super_down && button == MIDDLE {
-                    self.drag = Some(drag);
+                if !pressed && self.drag.is_some_and(|d| d.button == button) {
+                    self.finish(desktop, actions);
                     response.input = InputDisposition::Consume;
-                } else if super_down && matches!(button, LEFT | RIGHT) {
-                    if let Some(id) = window {
-                        self.start_drag(
-                            desktop,
-                            id,
-                            drag,
-                            (button == RIGHT).then_some([1, 1]),
-                            actions,
-                        );
-                    }
+                } else if !grabbed && self.keys.active() {
                     response.input = InputDisposition::Consume;
-                } else if button == LEFT
+                } else if !grabbed
+                    && pressed
+                    && button == LEFT
                     && let Some(id) = window
                 {
                     self.raise(id, actions);
                 }
             }
             Event::PointerAxis {
-                horizontal,
                 vertical,
                 grabbed: false,
                 ..
-            } if super_down => {
-                if self.drag.is_none() && (horizontal != 0. || vertical != 0.) {
+            } if self.keys.active() => {
+                if self.drag.is_none() && vertical != 0. {
                     let scale = (camera.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
                     zoom(&mut self.camera, desktop.pointer_position, scale);
-                    pan(&mut self.camera, [horizontal / scale, 0.]);
                     actions.push(Action::Redraw);
                 }
                 response.input = InputDisposition::Consume;
@@ -503,14 +563,19 @@ impl WindowManager for AxialWm {
             let Some(size) = desktop.window(window.id).and_then(|w| w.size) else {
                 continue;
             };
-            let (origin, scale) = if window.fills() {
-                (self.camera.origin, fit(output, size) / self.camera.scale)
+            let (origin, fractional_offset, scale) = if window.fills() {
+                (
+                    self.camera.origin,
+                    self.camera.fractional_offset,
+                    fit(output, size) / self.camera.scale,
+                )
             } else {
-                (window.placement.origin(size), window.placement.scale)
+                let (origin, fraction) = window.placement.origin(size);
+                (origin, fraction, window.placement.scale)
             };
             let (scale, effect, animate) = opening(window.opened, now, scale);
             if animate {
-                let position = self.camera.screen_position(origin);
+                let position = self.camera.screen_position(origin, fractional_offset);
                 next_frame |= [0, 1].into_iter().all(|i| {
                     position[i] < f64::from(output[i])
                         && position[i] + f64::from(size[i]) * scale * self.camera.scale > 0.
@@ -519,6 +584,7 @@ impl WindowManager for AxialWm {
             items.push(LayoutItem::Window(WindowPlacement {
                 window: window.id,
                 origin,
+                fractional_offset,
                 scale,
                 effect,
             }));
@@ -556,39 +622,26 @@ fn centered(
     output: [u32; 2],
     size: [u32; 2],
     scale: f64,
-    cascade: f64,
+    cascade: usize,
+    grid: [u32; 2],
 ) -> [i64; 2] {
     [0, 1].map(|i| {
         let margin = (f64::from(output[i]) / camera.scale - f64::from(size[i]) * scale) / 2.;
-        let offset =
-            margin + (cascade / camera.scale).min(margin.max(0.)) + camera.fractional_offset[i];
-        camera.origin[i].saturating_add(offset.round() as i64)
+        let offset = margin
+            + (cascade as f64 * f64::from(grid[i])).min(margin.max(0.))
+            + camera.fractional_offset[i];
+        snap(
+            camera.origin[i].saturating_add(offset.floor() as i64),
+            offset - offset.floor(),
+            grid[i],
+        )
     })
-}
-
-fn pan(camera: &mut Camera, delta: [f64; 2]) {
-    for (i, d) in delta.into_iter().enumerate() {
-        let amount = camera.fractional_offset[i] + d;
-        let whole = amount.floor();
-        let next = i128::from(camera.origin[i]) + whole as i128;
-        camera.origin[i] = next.clamp(i64::MIN.into(), i64::MAX.into()) as i64;
-        camera.fractional_offset[i] = if next == i128::from(camera.origin[i]) {
-            amount - whole
-        } else {
-            0.
-        };
-    }
-}
-
-fn zoom(camera: &mut Camera, cursor: [f64; 2], scale: f64) {
-    let factor = camera.scale.recip() - scale.recip();
-    pan(camera, cursor.map(|p| p * factor));
-    camera.scale = scale;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geometry::pan;
 
     #[test]
     fn zoom_keeps_the_world_point_under_the_cursor_even_far_from_zero() {
@@ -602,47 +655,50 @@ mod tests {
         }
         assert_eq!(camera.origin, [(1 << 60) + 1, -(1 << 60) - 1]);
         let point = [(1 << 60) + 400, -(1 << 60) + 200];
-        let cursor = camera.screen_position(point);
+        let cursor = camera.screen_position(point, [0.; 2]);
         assert!((cursor[0] - 398.75).abs() < 1e-8);
         assert!((cursor[1] - 200.25).abs() < 1e-8);
         zoom(&mut camera, cursor, 2.75);
-        let after = camera.screen_position(point);
+        let after = camera.screen_position(point, [0.; 2]);
         for i in 0..2 {
             assert!((cursor[i] - after[i]).abs() < 1e-8);
         }
     }
 
     #[test]
-    fn panning_at_double_zoom_tracks_pointer_without_accumulating_roundoff() {
+    fn grid_steps_at_double_zoom_preserve_the_zoom_anchor_and_do_not_redraw_between_steps() {
         let mut wm = AxialWm::new();
         wm.camera.scale = 2.;
-        let drag = Drag {
-            start: [30., 50.],
-            camera: wm.camera,
-            button: MIDDLE,
-            client_grab: false,
-            kind: DragKind::Pan,
-        };
-        for i in 0..=100 {
-            wm.motion(drag, [30. + f64::from(i) / 10., 39.], &mut Vec::new());
+        wm.camera.fractional_offset = [0.5, 0.25];
+        let mut actions = Vec::new();
+        for _ in 0..257 {
+            let delta = wm
+                .gesture
+                .motion
+                .advance([1. / wm.camera.scale, 0.], wm.grid);
+            wm.move_view(delta, None, &mut actions);
         }
-        assert_eq!(wm.camera.screen_position([15, 25]), [40., 39.]);
-        pan(&mut wm.camera, [i64::MIN as f64, i64::MAX as f64]);
-        assert_eq!(wm.camera.origin, [i64::MIN, i64::MAX]);
+        assert_eq!(wm.camera.origin, [128, 0]);
+        assert_eq!(wm.camera.fractional_offset, [0.5, 0.25]);
+        assert_eq!(actions.len(), 1);
+        pan(&mut wm.camera, [i64::MAX as f64, i64::MIN as f64]);
+        assert_eq!(wm.camera.origin, [i64::MAX, i64::MIN]);
     }
 
     #[test]
     fn top_left_resize_anchors_the_committed_content_until_the_client_responds() {
         let mut p = Placement {
             anchor: [100, 200],
+            fraction: [0.; 2],
             far_edge: [false; 2],
             scale: 0.5,
         };
         p.anchor_resize([400, 240], [-1, -1]);
-        assert_eq!(p.origin([400, 240]), [100, 200]);
-        assert_eq!(p.origin([80, 40]), [260, 300]);
+        assert_eq!(p.origin([400, 240]).0, [100, 200]);
+        assert_eq!(p.origin([81, 41]), ([259, 299], [0.5, 0.5]));
+        assert_eq!(p.origin([80, 40]).0, [260, 300]);
         p.anchor_resize([80, 40], [1, 0]);
-        assert_eq!(p.origin([180, 40]), [260, 300]);
+        assert_eq!(p.origin([180, 40]).0, [260, 300]);
     }
 
     #[test]

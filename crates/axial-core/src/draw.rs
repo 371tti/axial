@@ -40,12 +40,15 @@ struct Projection {
 }
 
 impl Projection {
-    fn new(camera: Camera, world: [i64; 2], scale: f64) -> Result<Self> {
+    fn new(camera: Camera, world: [i64; 2], fraction: [f64; 2], scale: f64) -> Result<Self> {
         let scale = scale * camera.scale;
         if !scale.is_finite() || scale <= 0. {
             return Err("window scale must be finite and positive".into());
         }
-        let position = camera.screen_position(world);
+        let position = camera.screen_position(world, fraction);
+        if !position.iter().all(|n| n.is_finite()) {
+            return Err("nonfinite projected coordinates".into());
+        }
         Ok(Self { position, scale })
     }
 
@@ -195,7 +198,7 @@ impl Desktop {
                         .checked_sub(y0)
                         .filter(|v| *v > 0)
                         .ok_or("invalid rectangle height")?;
-                    let projection = Projection::new(camera, [x0, y0], 1.)?;
+                    let projection = Projection::new(camera, [x0, y0], [0.; 2], 1.)?;
                     if visit(Element {
                         rect: projection.rect([w as f64, h as f64]),
                         effect: r.effect,
@@ -210,7 +213,8 @@ impl Desktop {
                     let Some(geometry) = self.geometry(window) else {
                         continue;
                     };
-                    let projection = Projection::new(camera, w.origin, w.scale)?;
+                    let projection =
+                        Projection::new(camera, w.origin, w.fractional_offset, w.scale)?;
                     let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
                         let mut result = Ok(false);
                         self.tree(root, origin, |surface, content, local, state| {

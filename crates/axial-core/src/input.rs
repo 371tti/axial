@@ -44,12 +44,16 @@ impl<W: WindowManager> Runtime<W> {
             InputEvent::PointerMotion { event } => {
                 let delta = event.delta();
                 let [x, y] = self.desktop.pointer;
-                self.motion([x + delta.x, y + delta.y], event.time_msec())?;
+                self.motion(
+                    [x + delta.x, y + delta.y],
+                    Some([delta.x, delta.y]),
+                    event.time_msec(),
+                )?;
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let [w, h] = self.desktop.size;
                 let pos = event.position_transformed((w as i32, h as i32).into());
-                self.motion([pos.x, pos.y], event.time_msec())?;
+                self.motion([pos.x, pos.y], None, event.time_msec())?;
             }
             InputEvent::PointerButton { event } => {
                 let pressed = event.state() == ButtonState::Pressed;
@@ -59,17 +63,18 @@ impl<W: WindowManager> Runtime<W> {
             }
             InputEvent::PointerAxis { event } => {
                 let (amount, frame) = axis_frame(&event)?;
-                let target = self.hit()?;
                 let grabbed = self.control.pointer_is_grabbed();
                 let disposition = self.update(Event::PointerAxis {
                     horizontal: amount[0],
                     vertical: amount[1],
-                    window: target.as_ref().map(|hit| hit.window),
                     grabbed,
                 })?;
-                if grabbed || (disposition == InputDisposition::Forward && target.is_some()) {
-                    self.point(target, event.time_msec());
-                    self.control.pointer_axis(frame);
+                if grabbed || disposition == InputDisposition::Forward {
+                    let target = self.hit()?;
+                    if grabbed || target.is_some() {
+                        self.point(target, event.time_msec());
+                        self.control.pointer_axis(frame);
+                    }
                 }
             }
             _ => {}
@@ -102,29 +107,29 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    fn motion(&mut self, position: [f64; 2], time: u32) -> Result<()> {
+    pub(super) fn motion(
+        &mut self,
+        position: [f64; 2],
+        delta: Option<[f64; 2]>,
+        time: u32,
+    ) -> Result<()> {
         if !position.iter().all(|v| v.is_finite()) {
             return Err("nonfinite input coordinates".into());
         }
         let position =
             [0, 1].map(|i| position[i].clamp(0., f64::from(self.desktop.size[i]).next_down()));
-        self.desktop.dirty |= position != self.desktop.pointer;
-        self.desktop.pointer = position;
-        let target = self.hit()?;
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerMotion {
             position,
-            window: target.as_ref().map(|hit| hit.window),
+            delta,
             grabbed,
         })?;
-        self.point(
-            if grabbed || disposition == InputDisposition::Forward {
-                target
-            } else {
-                None
-            },
-            time,
-        );
+        if !grabbed && disposition == InputDisposition::Consume {
+            return Ok(());
+        }
+        self.desktop.dirty |= position != self.desktop.pointer;
+        self.desktop.pointer = position;
+        self.point(self.hit()?, time);
         Ok(())
     }
 
@@ -154,7 +159,9 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn hit(&self) -> Result<Option<Hit>> {
-        let layout = self.wm.layout(&self.desktop.view(), Instant::now());
+        let layout = self
+            .wm
+            .layout(&self.desktop.view(&self.control), Instant::now());
         self.desktop
             .hit(&layout, self.control.implicit_grab_surface().as_ref())
     }

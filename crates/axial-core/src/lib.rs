@@ -54,8 +54,10 @@ pub enum Event {
         edges: [i8; 2],
     },
     PointerMotion {
+        /// Proposed screen position, clamped to the output.
         position: [f64; 2],
-        window: Option<WindowId>,
+        /// Full relative motion before clamping, absent on absolute devices.
+        delta: Option<[f64; 2]>,
         grabbed: bool,
     },
     PointerButton {
@@ -67,7 +69,6 @@ pub enum Event {
     PointerAxis {
         horizontal: f64,
         vertical: f64,
-        window: Option<WindowId>,
         grabbed: bool,
     },
     KeyboardKey {
@@ -131,11 +132,11 @@ impl Default for Camera {
 }
 
 impl Camera {
-    pub fn screen_position(self, world: [i64; 2]) -> [f64; 2] {
+    pub fn screen_position(self, world: [i64; 2], fraction: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|i| {
             // Two valid world coordinates can be 2^64 - 1 apart.
             let delta = i128::from(world[i]) - i128::from(self.origin[i]);
-            (delta as f64 - self.fractional_offset[i]) * self.scale
+            (delta as f64 + (fraction[i] - self.fractional_offset[i])) * self.scale
         })
     }
 }
@@ -172,6 +173,8 @@ pub enum LayoutItem {
 pub struct WindowPlacement {
     pub window: WindowId,
     pub origin: [i64; 2],
+    /// Subpixel translation in world units while moving with a fractional camera.
+    pub fractional_offset: [f64; 2],
     pub scale: f64,
     pub effect: Effect,
 }

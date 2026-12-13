@@ -23,18 +23,47 @@ target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 
 ## TTY での表示確認
 
-別の TTY にログインし、一般ユーザーでリポジトリのルートから実行します。例では GTK 4 の Zenity をソフトウェア描画で起動し、30秒で終了します。
+別の TTY にログインし、一般ユーザーでリポジトリのルートから実行します。例ではサイズ変更を試せる Zenity のテキスト表示を起動し、120秒で終了します。
 
 ```bash
 GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
-  --output DP-5 --hz 60 --duration 30 -- zenity --info --text='Axial SHM test'
+  --output DP-5 --hz 60 --duration 120 -- \
+  zenity --text-info --filename=README.md --width=800 --height=600
 ```
 
 **Ctrl + Alt + Esc** で終了します。`--` 以降に指定したクライアントの終了時にも停止します。クライアントを省くと背景とカーソルだけを確認できます。`--duration` を省くと時間制限はありません。
 
-- Super + 左ドラッグで移動、右ドラッグでサイズ変更、中ドラッグでカメラ移動
-- Super + ホイールで拡大縮小、Super + 0 でカメラをリセット
-- Super + H で最小化、Super + Tab で復元、Super + Q でウィンドウを閉じる
+## 操作
+
+**Mod は既定で左右どちらの Super キーでも使えます。** 左クリックでウィンドウにフォーカスします。Mod を押したままマウスを動かすと、カーソルの画面座標を固定して操作します。ボタンを押す必要はありません。
+
+| 押したままにするキー | 入力 | 動作 |
+| --- | --- | --- |
+| Mod | ホイール | カーソル位置を中心にズーム |
+| Mod | 矢印 / マウス移動 | Viewport を移動 |
+| Mod + Ctrl | 矢印 / マウス移動 | フォーカス中のウィンドウだけを Viewport と同量移動し、画面上の位置を維持 |
+| Mod + Alt | 矢印 / マウス移動 | フォーカス中のウィンドウをリサイズ |
+| Mod + Ctrl + Alt | マウス移動 | Ctrl の移動と Alt のリサイズを同時に実行 |
+
+- 移動はすべて固定グリッド単位です。矢印は1回1マス、マウスは動いた量を軸ごとに累積し、操作中から最寄りのマスにスナップします。タイトルバーのドラッグにも適用します。ズーム倍率を変えても論理上のマスの大きさは変わりません。
+- 矢印でのリサイズは左上を固定し、右・下で次のグリッド線まで拡大、左・上で縮小します。
+- マウスでのリサイズは、横と縦で最初に動いた方向をそれぞれ拡大方向にします。例えば左へ動かしてから下へ動かすと、右上を固定して広がります。逆に動かすと縮みます。
+- マウス操作中は Ctrl と Alt を切り替えられます。リサイズは滑らかに反映し、Mod を離したときに変更した軸のサイズと位置をグリッドに揃えます。アプリの最小・最大サイズを優先します。
+- Mod + 0 で Viewport をリセット、Mod + H で最小化、Mod + Tab で復元、Mod + Q で閉じます。
+
+Mod キーとグリッドの既定値は `super` と `128x128` 論理ピクセルです。`--` の前に `--mod home --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。
+
+### 2ウィンドウでの確認
+
+次の例では、片方をクリックして Mod + Ctrl でマウスを動かし、選んだ方だけが画面上にとどまることを確認できます。続けて Alt も押し、リサイズが加わることを試してください。
+
+```bash
+GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
+  --output DP-5 --hz 60 --duration 120 -- sh -c '
+    zenity --text-info --filename=README.md --width=800 --height=600 &
+    zenity --text-info --filename=axial-architecture.md --width=640 --height=480
+    wait'
+```
 
 Zenity を左上から中央、右端、右下へ移動し、背景に別の画面の断片が出ないか、ウィンドウやポインタが途中で切れないかを確認します。サイズ変更、クリック位置、静止後と終了時の応答も確認してください。2台接続時は `--output` を変更して1台ずつ試します。`--hz 30` と `--hz 60` の違いを調べるときは同じ出力で比較してください。周波数だけでは DSC の有無は判定できません。
 
