@@ -172,10 +172,10 @@ fn select(
             continue;
         };
         let scanout = if let Some(drm) = drm {
-            let modifiers = exportable_modifiers(instance, gpu, extent, drm.modifiers)?;
+            let modifiers = importable_modifiers(instance, gpu, extent, drm.modifiers)?;
             if modifiers.is_empty() {
                 return Err(format!(
-                    "no common single-plane sRGB render/export modifier for DRM {:#x} {}x{}",
+                    "no common single-plane sRGB render/import modifier for DRM {:#x} {}x{}",
                     drm.format, extent.width, extent.height
                 )
                 .into());
@@ -201,7 +201,7 @@ fn attachment_features() -> vk::FormatFeatureFlags {
     vk::FormatFeatureFlags::COLOR_ATTACHMENT | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
 }
 
-fn exportable_modifiers(
+fn importable_modifiers(
     instance: &ash::Instance,
     gpu: vk::PhysicalDevice,
     extent: vk::Extent2D,
@@ -255,7 +255,7 @@ fn exportable_modifiers(
             && max.height >= extent.height
             && memory
                 .external_memory_features
-                .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
+                .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
             && memory.compatible_handle_types.contains(DMA_BUF)
         {
             common.push(modifier.drm_format_modifier);

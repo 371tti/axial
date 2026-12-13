@@ -1,4 +1,4 @@
-use axial_renderer::{RenderTargetId, Renderer};
+use axial_renderer::{DrmRenderer, RenderTargetId, RenderTargetInfo, Renderer};
 use axial_wl::{OutputInfo, ScanoutTarget};
 use std::{
     path::Path,
@@ -20,7 +20,7 @@ pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2
         f64::from(mode.refresh_millihz) / 1000.,
         std::str::from_utf8(&info.format.to_le_bytes())?
     );
-    let renderer = Renderer::new_for_drm(
+    let gpu = DrmRenderer::new(
         mode.width,
         mode.height,
         major,
@@ -28,27 +28,30 @@ pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2
         info.format,
         &info.modifiers,
     )?;
-    let export = |id| -> Result<ScanoutTarget> {
-        let t = renderer.export_target(id)?;
+    let targets = info.allocate(gpu.modifiers())?;
+    let export = |bo: &ScanoutTarget| -> Result<RenderTargetInfo> {
+        let fd = std::fs::File::from(bo.fd()?);
         eprintln!(
-            "  {id:?} modifier {:#018x}, pitch {}, offset {}",
-            t.modifier, t.pitch, t.offset
+            "  GBM scanout modifier {:#018x}, pitch {}, offset {}, {} bytes",
+            u64::from(bo.modifier()),
+            bo.stride_for_plane(0),
+            bo.offset(0),
+            fd.metadata()?.len()
         );
-        Ok(ScanoutTarget {
-            fd: t.fd,
-            size: t.size,
-            format: t.format,
-            modifier: t.modifier,
-            pitch: t.pitch,
-            offset: t.offset,
+        Ok(RenderTargetInfo {
+            fd: fd.into(),
+            size: [bo.width(), bo.height()],
+            format: bo.format() as u32,
+            modifier: bo.modifier().into(),
+            pitch: bo.stride_for_plane(0),
+            offset: bo.offset(0),
         })
     };
-    let [a, b] = TARGETS.map(export);
-    let targets = [a?, b?];
+    let renderer = gpu.bind([export(&targets[0])?, export(&targets[1])?])?;
     Ok((renderer, targets))
 }
 
-/// Check DMA-BUF negotiation, rendering, export and DRM framebuffer creation.
+/// Check scanout allocation, DMA-BUF import, rendering and DRM framebuffer creation.
 /// Does not acquire a desktop session or issue a display commit.
 pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
     let mut gpu = None;

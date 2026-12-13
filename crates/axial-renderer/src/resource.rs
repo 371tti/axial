@@ -1,4 +1,9 @@
-use std::{mem::MaybeUninit, os::fd::FromRawFd, rc::Rc, slice};
+use std::{
+    mem::MaybeUninit,
+    os::fd::{AsRawFd, IntoRawFd, OwnedFd},
+    rc::Rc,
+    slice,
+};
 
 use ash::{vk, vk::Handle};
 
@@ -26,10 +31,10 @@ impl Allocation {
 
     fn allocate(
         &mut self,
-        req: vk::MemoryRequirements,
+        mut req: vk::MemoryRequirements,
         flags: vk::MemoryPropertyFlags,
         mut dedicated: vk::MemoryDedicatedAllocateInfo<'_>,
-        export: bool,
+        import: Option<OwnedFd>,
     ) -> Result<()> {
         let gpu = &self.gpu;
         if req.size > gpu.max_allocation_size
@@ -37,6 +42,14 @@ impl Allocation {
             || gpu.allocations.get() >= gpu.limits.max_memory_allocation_count
         {
             return Err("renderer memory allocation limit exceeded".into());
+        }
+        let mut import_info = vk::ImportMemoryFdInfoKHR::default();
+        if let Some(fd) = &import {
+            let api = ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
+            let mut props = vk::MemoryFdPropertiesKHR::default();
+            unsafe { api.get_memory_fd_properties(DMA_BUF, fd.as_raw_fd(), &mut props)? };
+            req.memory_type_bits &= props.memory_type_bits;
+            import_info = import_info.handle_type(DMA_BUF).fd(fd.as_raw_fd());
         }
         let types = &gpu.memory.memory_types[..gpu.memory.memory_type_count as usize];
         let (index, ty) = types
@@ -46,15 +59,18 @@ impl Allocation {
                 req.memory_type_bits & (1 << i) != 0 && ty.property_flags.contains(flags)
             })
             .ok_or("no compatible Vulkan memory type")?;
-        let mut export_info = vk::ExportMemoryAllocateInfo::default().handle_types(DMA_BUF);
         let mut info = vk::MemoryAllocateInfo::default()
             .allocation_size(req.size)
             .memory_type_index(index as u32)
             .push_next(&mut dedicated);
-        if export {
-            info = info.push_next(&mut export_info);
+        if import.is_some() {
+            info = info.push_next(&mut import_info);
         }
         self.handle = unsafe { gpu.device.allocate_memory(&info, None)? };
+        // Vulkan owns the fd only after vkAllocateMemory succeeds.
+        if let Some(fd) = import {
+            let _ = fd.into_raw_fd();
+        }
         self.bytes = req.size;
         self.coherent = ty
             .property_flags
@@ -94,12 +110,16 @@ pub(super) struct Image {
 }
 
 impl Image {
-    pub fn target(gpu: &Rc<Vulkan>, extent: vk::Extent2D) -> Result<Self> {
+    pub fn target(
+        gpu: &Rc<Vulkan>,
+        extent: vk::Extent2D,
+        buffer: Option<RenderTargetInfo>,
+    ) -> Result<Self> {
         let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-        if gpu.scanout.is_none() {
+        if buffer.is_none() {
             usage |= vk::ImageUsageFlags::TRANSFER_SRC;
         }
-        Self::new(gpu, extent, COLOR_FORMAT, usage)
+        Self::new(gpu, extent, COLOR_FORMAT, usage, buffer)
     }
 
     pub fn texture(gpu: &Rc<Vulkan>, extent: vk::Extent2D) -> Result<Self> {
@@ -108,6 +128,7 @@ impl Image {
             extent,
             TEXTURE_FORMAT,
             vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            None,
         )
     }
 
@@ -116,6 +137,7 @@ impl Image {
         extent: vk::Extent2D,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
+        buffer: Option<RenderTargetInfo>,
     ) -> Result<Self> {
         let device = &gpu.device;
         let extent = vk::Extent3D {
@@ -134,19 +156,28 @@ impl Image {
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
-        let mut modifiers;
+        let plane;
+        let mut modifier;
         let mut external;
-        let scanout = gpu
-            .scanout
-            .as_ref()
-            .filter(|_| usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT));
-        if let Some(scanout) = scanout {
-            modifiers = vk::ImageDrmFormatModifierListCreateInfoEXT::default()
-                .drm_format_modifiers(&scanout.modifiers);
+        if let Some(target) = &buffer {
+            let scanout = gpu.scanout.as_ref().unwrap();
+            if target.size != [extent.width, extent.height]
+                || target.format != scanout.format
+                || !scanout.modifiers.contains(&target.modifier)
+                || target.pitch < extent.width * 4
+            {
+                return Err("DMA-BUF does not match the negotiated render target".into());
+            }
+            plane = [vk::SubresourceLayout::default()
+                .offset(target.offset.into())
+                .row_pitch(target.pitch.into())];
+            modifier = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+                .drm_format_modifier(target.modifier)
+                .plane_layouts(&plane);
             external = vk::ExternalMemoryImageCreateInfo::default().handle_types(DMA_BUF);
             info = info
                 .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-                .push_next(&mut modifiers)
+                .push_next(&mut modifier)
                 .push_next(&mut external);
         }
         let mut image = Self {
@@ -155,11 +186,36 @@ impl Image {
             view: vk::ImageView::null(),
             extent,
         };
+        let req = unsafe { device.get_image_memory_requirements(image.handle) };
+        let import = if let Some(target) = buffer {
+            let plane = vk::ImageSubresource::default()
+                .aspect_mask(vk::ImageAspectFlags::MEMORY_PLANE_0_EXT);
+            let layout = unsafe { device.get_image_subresource_layout(image.handle, plane) };
+            let file = std::fs::File::from(target.fd);
+            let size = file.metadata()?.len();
+            if req.size > size
+                || layout.offset != u64::from(target.offset)
+                || layout.row_pitch != u64::from(target.pitch)
+                || layout
+                    .offset
+                    .checked_add(layout.size)
+                    .is_none_or(|end| end > req.size)
+            {
+                return Err(format!(
+                    "Vulkan image layout {layout:?} needs {} bytes, DMA-BUF has {size}",
+                    req.size
+                )
+                .into());
+            }
+            Some(file.into())
+        } else {
+            None
+        };
         image.memory.allocate(
-            unsafe { device.get_image_memory_requirements(image.handle) },
+            req,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
             vk::MemoryDedicatedAllocateInfo::default().image(image.handle),
-            scanout.is_some(),
+            import,
         )?;
         unsafe { device.bind_image_memory(image.handle, image.memory.handle, 0)? };
         let view_info = vk::ImageViewCreateInfo::default()
@@ -173,47 +229,6 @@ impl Image {
 
     pub fn belongs_to(&self, gpu: &Rc<Vulkan>) -> bool {
         Rc::ptr_eq(&self.memory.gpu, gpu)
-    }
-
-    pub fn export(&self) -> Result<RenderTargetInfo> {
-        let gpu = &self.memory.gpu;
-        let scanout = gpu.scanout.as_ref().ok_or("renderer has no DRM scanout")?;
-        let modifier_api =
-            ash::ext::image_drm_format_modifier::Device::new(&gpu.instance, &gpu.device);
-        let mut properties = vk::ImageDrmFormatModifierPropertiesEXT::default();
-        unsafe {
-            modifier_api.get_image_drm_format_modifier_properties(self.handle, &mut properties)?
-        };
-        let modifier = properties.drm_format_modifier;
-        if !scanout.modifiers.contains(&modifier) {
-            return Err("driver selected a DRM modifier outside the negotiated list".into());
-        }
-        // For DRM_FORMAT_MODIFIER_EXT tiling this queries the backing memory plane,
-        // even for single-plane BGRA and even when the selected modifier is LINEAR.
-        let plane =
-            vk::ImageSubresource::default().aspect_mask(vk::ImageAspectFlags::MEMORY_PLANE_0_EXT);
-        let layout = unsafe { gpu.device.get_image_subresource_layout(self.handle, plane) };
-        let minimum_pitch = u64::from(self.extent.width) * 4;
-        if layout.row_pitch < minimum_pitch
-            || layout
-                .offset
-                .checked_add(layout.size)
-                .is_none_or(|end| end > self.memory.bytes)
-        {
-            return Err("invalid Vulkan DRM memory plane layout".into());
-        }
-        let fd_info = vk::MemoryGetFdInfoKHR::default()
-            .memory(self.memory.handle)
-            .handle_type(DMA_BUF);
-        let external_fd = ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
-        Ok(RenderTargetInfo {
-            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(external_fd.get_memory_fd(&fd_info)?) },
-            size: [self.extent.width, self.extent.height],
-            format: scanout.format,
-            modifier,
-            pitch: layout.row_pitch.try_into()?,
-            offset: layout.offset.try_into()?,
-        })
     }
 }
 
@@ -249,7 +264,7 @@ impl Buffer {
             unsafe { device.get_buffer_memory_requirements(buffer.handle) },
             vk::MemoryPropertyFlags::HOST_VISIBLE,
             vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle),
-            false,
+            None,
         )?;
         unsafe { device.bind_buffer_memory(buffer.handle, buffer.memory.handle, 0)? };
         Ok(buffer)

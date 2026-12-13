@@ -164,12 +164,14 @@ impl Texture {
     }
 }
 
-impl Renderer {
-    pub fn new(width: u32, height: u32) -> Result<Self> {
-        Self::new_inner(width, height, None)
-    }
+/// The Vulkan device must be selected before the display allocator chooses a layout.
+pub struct DrmRenderer {
+    vulkan: Rc<Vulkan>,
+    extent: vk::Extent2D,
+}
 
-    pub fn new_for_drm(
+impl DrmRenderer {
+    pub fn new(
         width: u32,
         height: u32,
         drm_major: i64,
@@ -180,31 +182,53 @@ impl Renderer {
         if !matches!(&format.to_le_bytes(), b"AR24" | b"XR24") || modifiers.is_empty() {
             return Err("KMS must supply AR24 or XR24 and explicit DRM modifiers".into());
         }
-        Self::new_inner(
-            width,
-            height,
+        byte_len(width, height)?;
+        let extent = vk::Extent2D { width, height };
+        let vulkan = Vulkan::new(
             Some(DrmDevice {
                 major: drm_major,
                 minor: drm_minor,
                 format,
                 modifiers,
             }),
-        )
+            extent,
+        )?;
+        Ok(Self { vulkan, extent })
     }
 
-    fn new_inner(width: u32, height: u32, drm: Option<DrmDevice<'_>>) -> Result<Self> {
+    pub fn modifiers(&self) -> &[u64] {
+        &self.vulkan.scanout.as_ref().unwrap().modifiers
+    }
+
+    pub fn bind(self, [first, second]: [RenderTargetInfo; 2]) -> Result<Renderer> {
+        if first.modifier != second.modifier {
+            return Err("scanout buffers must have a common modifier".into());
+        }
+        Renderer::new_inner(self.vulkan, self.extent, [Some(first), Some(second)])
+    }
+}
+
+impl Renderer {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        let vulkan = Vulkan::new(drm, extent)?;
-        let target = || -> Result<RenderTarget> {
+        Self::new_inner(Vulkan::new(None, extent)?, extent, [None, None])
+    }
+
+    fn new_inner(
+        vulkan: Rc<Vulkan>,
+        extent: vk::Extent2D,
+        buffers: [Option<RenderTargetInfo>; 2],
+    ) -> Result<Self> {
+        let [first, second] = buffers.map(|buffer| -> Result<RenderTarget> {
             Ok(RenderTarget {
-                image: Rc::new(Image::target(&vulkan, extent)?),
+                image: Rc::new(Image::target(&vulkan, extent, buffer)?),
                 layout: vk::ImageLayout::UNDEFINED,
             })
-        };
+        });
         let mut renderer = Self {
             extent,
-            targets: [target()?, target()?],
+            targets: [first?, second?],
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
@@ -221,10 +245,6 @@ impl Renderer {
         };
         renderer.initialize()?;
         Ok(renderer)
-    }
-
-    pub fn export_target(&self, id: RenderTargetId) -> Result<RenderTargetInfo> {
-        self.targets[id.index()].image.export()
     }
 
     /// Fill the mapped staging allocation and return its fully initialized slice.

@@ -18,6 +18,7 @@ use drm::{
         connector, crtc, framebuffer, plane, property,
     },
 };
+use gbm::BufferObjectFlags;
 use smithay::{
     backend::{
         session::{Session as _, libseat::LibSeatSession},
@@ -30,14 +31,7 @@ use crate::OutputMode;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-pub struct ScanoutTarget {
-    pub fd: OwnedFd,
-    pub size: [u32; 2],
-    pub format: u32,
-    pub modifier: u64,
-    pub pitch: u32,
-    pub offset: u32,
-}
+pub type ScanoutTarget = gbm::BufferObject<()>;
 
 pub struct OutputInfo {
     pub name: String,
@@ -45,6 +39,36 @@ pub struct OutputInfo {
     pub mode: OutputMode,
     pub format: u32,
     pub modifiers: Vec<u64>,
+    gbm: gbm::Device<OwnedFd>,
+}
+
+impl OutputInfo {
+    /// KMS needs scanout-capable backing, which a Vulkan export alone cannot request.
+    pub fn allocate(&self, modifiers: &[u64]) -> Result<[ScanoutTarget; 2]> {
+        let format = DrmFourcc::try_from(self.format)?;
+        if modifiers.is_empty() || !modifiers.iter().all(|m| self.modifiers.contains(m)) {
+            return Err("expected Vulkan and KMS compatible modifiers".into());
+        }
+        let create = |choices: &[u64]| -> Result<ScanoutTarget> {
+            let bo = self
+                .gbm
+                .create_buffer_object_with_modifiers2(
+                    self.mode.width,
+                    self.mode.height,
+                    format,
+                    choices.iter().copied().map(DrmModifier::from),
+                    BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
+                )
+                .map_err(|e| format!("GBM scanout allocation on {} failed: {e}", self.name))?;
+            if bo.plane_count() != 1 || !choices.contains(&bo.modifier().into()) {
+                return Err("GBM did not supply the negotiated single-plane layout".into());
+            }
+            Ok(bo)
+        };
+        let first = create(modifiers)?;
+        let second = create(&[first.modifier().into()])?;
+        Ok([first, second])
+    }
 }
 
 struct Card<'a>(BorrowedFd<'a>);
@@ -78,9 +102,10 @@ impl Drop for SeatDevice {
 }
 
 pub struct KmsDevice {
+    // Drop GBM's duplicate of the DRM file before returning the original to libseat.
+    config: Config,
     device: SeatDevice,
     id: libc::dev_t,
-    config: Config,
 }
 
 impl KmsDevice {
@@ -149,7 +174,7 @@ impl KmsDevice {
     }
 }
 
-/// Exercise the real capability, PRIME import and AddFB2 path without changing the display.
+/// Exercise GBM allocation and AddFB2 without changing the display.
 /// The private DRM file owns every framebuffer and blob, including on early return.
 pub fn probe_scanout(
     path: &Path,
@@ -200,8 +225,9 @@ impl Scanout {
 }
 
 pub struct KmsOutput {
-    kms: KmsDevice,
+    // Destroy the GBM objects while the allocator's DRM file is still open.
     requests: Requests,
+    kms: KmsDevice,
     scanout: Scanout,
 }
 
@@ -296,6 +322,7 @@ impl KmsOutput {
 }
 
 struct Requests {
+    _targets: [ScanoutTarget; 2],
     enable: AtomicModeReq,
     disable: AtomicModeReq,
     primary: plane::Handle,
@@ -404,6 +431,7 @@ impl Config {
             },
             format: format as u32,
             modifiers,
+            gbm: gbm::Device::new(card.as_fd().try_clone_to_owned()?)?,
         };
         Ok(Self {
             info,
@@ -415,11 +443,24 @@ impl Config {
     }
 
     fn prepare(&self, card: &Card<'_>, targets: [ScanoutTarget; 2]) -> Result<Requests> {
-        let [a, b] = targets;
-        if a.modifier != b.modifier {
-            return Err("scanout buffers must have a common modifier".into());
-        }
-        let framebuffers = [self.import(card, a)?, self.import(card, b)?];
+        let register = |bo: &ScanoutTarget| -> Result<framebuffer::Handle> {
+            let fb = card.add_planar_framebuffer(bo, FbCmd2Flags::MODIFIERS)?;
+            let actual = card.get_planar_framebuffer(fb)?;
+            // GETFB2 creates fresh GEM handles when the caller is DRM master.
+            for handle in actual.buffers().into_iter().flatten() {
+                card.close_buffer(handle)?;
+            }
+            if actual.size() != bo.size()
+                || actual.pixel_format() != bo.format()
+                || actual.modifier() != Some(bo.modifier())
+                || actual.pitches() != bo.pitches()
+                || actual.offsets() != bo.offsets()
+            {
+                return Err(format!("DRM framebuffer differs from GBM layout: {actual:?}").into());
+            }
+            Ok(fb)
+        };
+        let framebuffers = [register(&targets[0])?, register(&targets[1])?];
         let mode_blob = card
             .create_property_blob(&self.mode)?
             .as_blob()
@@ -475,6 +516,7 @@ impl Config {
             }
         }
         Ok(Requests {
+            _targets: targets,
             enable,
             disable,
             framebuffers,
@@ -482,27 +524,6 @@ impl Config {
             fb_id,
             mode_blob,
         })
-    }
-
-    fn import(&self, card: &Card<'_>, target: ScanoutTarget) -> Result<framebuffer::Handle> {
-        let mode = &self.info.mode;
-        if target.size != [mode.width, mode.height]
-            || target.format != self.info.format
-            || !self.info.modifiers.contains(&target.modifier)
-            || target.pitch == 0
-        {
-            return Err("exported DMA-BUF layout does not match the KMS plane".into());
-        }
-        let handle = card.prime_fd_to_buffer(target.fd.as_fd())?;
-        let buffer = Buffer {
-            target,
-            handle,
-            format: DrmFourcc::try_from(self.info.format)?,
-        };
-        let fb = card.add_planar_framebuffer(&buffer, FbCmd2Flags::MODIFIERS);
-        // The framebuffer now holds its own kernel reference. Never keep a GEM handle per frame.
-        card.close_buffer(handle)?;
-        Ok(fb?)
     }
 }
 
@@ -642,33 +663,6 @@ fn refresh_mhz(mode: &Mode) -> u32 {
         denominator *= 2;
     }
     ((numerator + denominator / 2) / denominator) as u32
-}
-
-struct Buffer {
-    target: ScanoutTarget,
-    handle: drm::buffer::Handle,
-    format: DrmFourcc,
-}
-
-impl PlanarBuffer for Buffer {
-    fn size(&self) -> (u32, u32) {
-        self.target.size.into()
-    }
-    fn format(&self) -> DrmFourcc {
-        self.format
-    }
-    fn modifier(&self) -> Option<DrmModifier> {
-        Some(self.target.modifier.into())
-    }
-    fn pitches(&self) -> [u32; 4] {
-        [self.target.pitch, 0, 0, 0]
-    }
-    fn handles(&self) -> [Option<drm::buffer::Handle>; 4] {
-        [Some(self.handle), None, None, None]
-    }
-    fn offsets(&self) -> [u32; 4] {
-        [self.target.offset, 0, 0, 0]
-    }
 }
 
 #[cfg(test)]
