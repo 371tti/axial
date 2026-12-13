@@ -5,6 +5,8 @@ struct PushConstants {
     float4 color;
     float4 viewportTime;
     float4 parameters;
+    float4 fromRect;
+    float2 easingY;
     uint kind;
 };
 
@@ -17,6 +19,12 @@ struct VertexOutput {
     float2 uv : TEXCOORD0;
 };
 
+float easing() {
+    float t = pushData.viewportTime.w;
+    float s = 1.0 - t;
+    return 3.0 * s * t * (s * pushData.easingY.x + t * pushData.easingY.y) + t * t * t;
+}
+
 [shader("vertex")]
 VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
     float2 points[6] = {
@@ -27,7 +35,12 @@ VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
         pushData.uv01.xy, pushData.uv01.zw, pushData.uv23.xy,
         pushData.uv01.xy, pushData.uv23.xy, pushData.uv23.zw
     };
-    float2 pixel = pushData.rect.xy + points[vertexID] * pushData.rect.zw;
+    // Keep the endpoint exact, including when the window has travelled a long way.
+    float4 rect = pushData.rect;
+    if (pushData.viewportTime.w < 1.0) {
+        rect = lerp(pushData.fromRect, rect, easing());
+    }
+    float2 pixel = rect.xy + points[vertexID] * rect.zw;
     VertexOutput output;
     output.position = float4(
         2.0 * pixel.x / pushData.viewportTime.x - 1.0,
@@ -57,6 +70,16 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
     float4 result;
     if (pushData.kind == 2) {
         result = pushData.color;
+#if defined(AXIAL_GRID)
+        // Phase and pitch are in screen pixels. Fade each axis before lines alias.
+        float2 pitch = pushData.parameters.zw;
+        float2 pixel = input.uv * pushData.viewportTime.xy + pushData.parameters.xy;
+        float2 d = abs(pixel - round(pixel / pitch) * pitch);
+        float2 visibility = smoothstep(4.0, 12.0, pitch);
+        float2 line = (1.0 - smoothstep(0.0, 1.0, d)) * visibility;
+        float intersection = (1.0 - smoothstep(0.9, 1.9, length(d))) * min(visibility.x, visibility.y);
+        result *= max(intersection, 0.65 * max(line.x, line.y));
+#endif
     } else {
         float4 encoded = sourceTexture.Sample(sourceSampler, input.uv);
         if (pushData.kind == 0) {
@@ -66,8 +89,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
             result = float4(decodeSrgb(encoded.rgb), 1.0);
         }
     }
-#if defined(AXIAL_PULSE)
-    result *= clamp(pushData.parameters.x, 0.0, 1.0);
+#if defined(AXIAL_FADE)
+    result *= saturate(lerp(pushData.parameters.x, pushData.parameters.y, easing()));
 #endif
     return result;
 }

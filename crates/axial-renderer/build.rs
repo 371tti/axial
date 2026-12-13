@@ -5,15 +5,14 @@ fn main() {
     println!("cargo:rerun-if-changed={source}");
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
-    for (entry, stage, file, pulse) in [
-        ("vertexMain", "vertex", "vertex.spv", false),
-        ("fragmentMain", "fragment", "fragment.spv", false),
-        ("fragmentMain", "fragment", "pulse.spv", true),
+    for (entry, stage, file, define) in [
+        ("vertexMain", "vertex", "vertex.spv", None),
+        ("fragmentMain", "fragment", "fragment.spv", None),
+        ("fragmentMain", "fragment", "fade.spv", Some("-DAXIAL_FADE")),
+        ("fragmentMain", "fragment", "grid.spv", Some("-DAXIAL_GRID")),
     ] {
         let mut command = Command::new("slangc");
-        if pulse {
-            command.arg("-DAXIAL_PULSE");
-        }
+        command.args(define);
         command.args([
             "-target",
             "spirv",

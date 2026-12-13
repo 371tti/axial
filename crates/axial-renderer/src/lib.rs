@@ -47,7 +47,7 @@ impl ShaderId {
     }
 }
 
-/// Trusted Slang stages compiled to SPIR-V. A custom vertex stage must stay inside `rect`.
+/// Trusted Slang stages compiled to SPIR-V. Vertex stages must respect the interpolated rect.
 /// The fragment returns linear-premultiplied RGBA; `viewportTime.z` and `parameters` are WM values.
 #[derive(Clone, Copy)]
 pub struct ShaderSource {
@@ -55,13 +55,45 @@ pub struct ShaderSource {
     pub fragment_spirv: &'static [u8],
 }
 
-pub const PULSE_SHADER: ShaderSource = ShaderSource {
+pub const FADE_SHADER: ShaderSource = ShaderSource {
     vertex_spirv: None,
-    fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/pulse.spv")),
+    fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/fade.spv")),
 };
+
+pub const GRID_SHADER: ShaderSource = ShaderSource {
+    vertex_spirv: None,
+    fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/grid.spv")),
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct BezierSample {
+    /// Parameter solving x(t) = elapsed / duration, shared by every vertex.
+    pub t: f32,
+    pub y: [f32; 2],
+}
+
+impl BezierSample {
+    pub fn is_valid(self) -> bool {
+        (0.0..=1.0).contains(&self.t) && self.y.into_iter().all(f32::is_finite)
+    }
+
+    /// Same polynomial as the shader, for input, culling and interrupted gestures.
+    pub fn value(self) -> f32 {
+        let t = self.t;
+        let s = 1. - t;
+        3. * s * t * (s * self.y[0] + t * self.y[1]) + t * t * t
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Transition {
+    pub from: [f32; 4],
+    pub easing: BezierSample,
+}
 
 pub struct DrawItem {
     pub rect: [f32; 4],
+    pub transition: Option<Transition>,
     pub uv: [[f32; 2]; 4],
     pub content: Content,
     pub shader: ShaderId,
@@ -97,6 +129,8 @@ struct PushConstants {
     color: [f32; 4],
     viewport_time: [f32; 4],
     parameters: [f32; 4],
+    from_rect: [f32; 4],
+    easing_y: [f32; 2],
     kind: u32,
 }
 

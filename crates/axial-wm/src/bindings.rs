@@ -171,6 +171,10 @@ impl Bindings {
         self.modes.get(&self.modifiers()).copied()
     }
 
+    pub fn mod_held(&self) -> bool {
+        self.modifiers() & MOD != 0
+    }
+
     pub fn zoom(&self) -> bool {
         self.zoom == self.modifiers()
     }
@@ -184,9 +188,9 @@ impl Bindings {
         use InputDisposition::{Consume, ConsumeChord, DeferKey, Forward};
         let modifier = self.main.modifier(key);
         if modifier != 0 {
-            if pressed {
+            if pressed && !(grabbed && modifier == MOD) {
                 self.held.insert(key);
-            } else {
+            } else if !pressed {
                 self.held.remove(&key);
             }
         }

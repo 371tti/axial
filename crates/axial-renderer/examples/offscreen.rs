@@ -4,7 +4,8 @@
 use std::{error::Error, rc::Rc};
 
 use axial_renderer::{
-    Content, DrawItem, PULSE_SHADER, RenderTargetId, Renderer, ShaderId, TextureFormat, TextureRef,
+    BezierSample, Content, DrawItem, FADE_SHADER, GRID_SHADER, RenderTargetId, Renderer, ShaderId,
+    TextureFormat, TextureRef, Transition,
 };
 
 const UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
@@ -16,12 +17,14 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
         content: Content::Texture(texture),
         shader: ShaderId::DEFAULT,
         parameters: [0.; 4],
+        transition: None,
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut renderer = Renderer::new(3840, 2160)?;
-    let shader = renderer.register_shader(PULSE_SHADER)?;
+    let shader = renderer.register_shader(FADE_SHADER)?;
+    let grid_shader = renderer.register_shader(GRID_SHADER)?;
     let background = renderer.upload_texture(
         2,
         2,
@@ -48,7 +51,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             uv: UV,
             content: Content::Solid([1.; 4]),
             shader,
-            parameters: [0.5, 0., 0., 0.],
+            parameters: [0.5, 1., 0., 0.],
+            transition: Some(Transition {
+                from: [2880., 0., 960., 1080.],
+                easing: BezierSample { t: 0., y: [1., 1.] },
+            }),
         },
     ];
 
@@ -77,14 +84,71 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         // Reuse the same uploaded textures and target, reaching the final animation state.
-        items[3].parameters[0] = 1.;
+        items[3].transition = None;
         colors[0][3] = [255; 3];
     }
+
+    // A transition interpolates the source rectangle to rect using eased progress.
+    for (progress, control_y, [x, y, w, h]) in [
+        (0., [1., 1.], [400usize, 200, 1000, 200]),
+        (0.5, [1., 1.], [1100, 550, 650, 550]),
+        (0.5, [0., 0.5], [650, 325, 875, 325]),
+        (0.5, [1.5, 1.5], [1400, 700, 500, 700]),
+        (1., [0., 0.5], [1200, 600, 600, 600]),
+    ] {
+        let item = DrawItem {
+            rect: [1200., 600., 600., 600.],
+            uv: UV,
+            content: Content::Solid([1.; 4]),
+            shader: ShaderId::DEFAULT,
+            parameters: [0.; 4],
+            transition: Some(Transition {
+                from: [400., 200., 1000., 200.],
+                easing: BezierSample {
+                    t: progress,
+                    y: control_y,
+                },
+            }),
+        };
+        let pixels = renderer.render_offscreen(target, &[item], progress)?;
+        let sample = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 3840 + x];
+        let (cx, cy) = (x + w / 2, y + h / 2);
+        for (px, py) in [(x, cy), (x + w - 1, cy), (cx, y), (cx, y + h - 1)] {
+            assert_eq!(
+                sample(px, py),
+                [255; 4],
+                "inside at {px},{py}, t={progress}"
+            );
+        }
+        for (px, py) in [(x - 1, cy), (x + w, cy), (cx, y - 1), (cx, y + h)] {
+            assert_eq!(
+                sample(px, py),
+                [0, 0, 0, 255],
+                "outside at {px},{py}, t={progress}"
+            );
+        }
+    }
+
+    // The brighter intersections and thin lines must track independent pitches.
+    let grid = DrawItem {
+        rect: [0., 0., 3840., 2160.],
+        uv: UV,
+        content: Content::Solid([0.018, 0.033, 0.055, 0.06]),
+        shader: grid_shader,
+        parameters: [4., -8., 64., 48.],
+        transition: None,
+    };
+    let pixels = renderer.render_offscreen(target, &[grid], 0.)?;
+    let blue = |x: usize, y: usize| pixels[(y * 3840 + x) * 4];
+    assert_eq!(blue(61, 24), 0);
+    assert_eq!(blue(20, 57), 0);
+    assert!(blue(60, 24) > 0 && blue(20, 56) > 0);
+    assert!(blue(60, 56) > blue(60, 24) && blue(60, 56) < 80);
 
     // The submission must own all textures even as the scene disappears.
     renderer.render(RenderTargetId::SECOND, &items, 2.)?;
     drop(items);
     drop(renderer);
-    println!("offscreen: 2 × 3840×2160 BGRA8 frames matched, including alpha, UV and draw order");
+    println!("offscreen: 3840×2160 BGRA8 composition, animated bounds and grid matched");
     Ok(())
 }

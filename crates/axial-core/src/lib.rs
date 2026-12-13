@@ -2,7 +2,7 @@ use std::{error::Error, ffi::OsString};
 
 pub use axial_wl::KeyboardConfig;
 
-pub use axial_renderer::{PULSE_SHADER, ShaderId, ShaderSource};
+pub use axial_renderer::{BezierSample, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource};
 pub use desktop::DesktopView;
 pub use output::probe;
 pub use runtime::{Options, run};
@@ -122,6 +122,13 @@ pub struct Rect {
     pub y1: i64,
 }
 
+impl Rect {
+    // Subsurface bounds can span more than the xdg_toplevel size range.
+    fn size(self) -> [u32; 2] {
+        [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub origin: [i64; 2],
@@ -174,17 +181,47 @@ pub struct Layout {
 }
 
 pub enum LayoutItem {
+    Backdrop { color: [f32; 4], effect: Effect },
     Window(WindowPlacement),
     Rectangle(RectanglePlacement),
 }
 
 pub struct WindowPlacement {
     pub window: WindowId,
+    /// A fading window may remain visible after it stops accepting new input.
+    pub accepts_input: bool,
     pub origin: [i64; 2],
     /// Subpixel translation in world units while moving with a fractional camera.
     pub fractional_offset: [f64; 2],
-    pub scale: f64,
+    /// Independent axes let an old buffer follow an asynchronous XDG resize.
+    pub scale: [f64; 2],
+    pub transition: Option<WindowTransition>,
     pub effect: Effect,
+}
+
+impl WindowPlacement {
+    pub fn target_rect(&self, camera: Camera, size: [u32; 2]) -> [f64; 4] {
+        let [x, y] = camera.screen_position(self.origin, self.fractional_offset);
+        let [w, h] = [0, 1].map(|i| f64::from(size[i]) * self.scale[i] * camera.scale);
+        [x, y, w, h]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WindowTransition {
+    /// Initial screen-space window geometry, independent of later buffer commits.
+    pub from: [f64; 4],
+    pub easing: BezierSample,
+}
+
+impl WindowTransition {
+    pub fn sample(self, to: [f64; 4]) -> [f64; 4] {
+        let t = f64::from(self.easing.value());
+        if t == 1. {
+            return to;
+        }
+        std::array::from_fn(|i| self.from[i] + (to[i] - self.from[i]) * t)
+    }
 }
 
 pub struct RectanglePlacement {

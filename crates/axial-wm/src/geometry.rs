@@ -25,6 +25,40 @@ pub(super) fn zoom(camera: &mut Camera, cursor: [f64; 2], scale: f64) {
     camera.scale = scale;
 }
 
+/// The position at 100% is authoritative. A wheel gesture at a fixed cursor
+/// must never leave a fractional pan behind when Mod is released.
+#[derive(Clone, Copy)]
+pub(super) struct Viewport {
+    pub normal: Camera,
+    pub scale: f64,
+    anchor: [f64; 2],
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            normal: Camera::default(),
+            scale: 1.,
+            anchor: [0.; 2],
+        }
+    }
+}
+
+impl Viewport {
+    pub fn camera(self) -> Camera {
+        let mut camera = self.normal;
+        zoom(&mut camera, self.anchor, self.scale);
+        camera
+    }
+
+    pub fn zoom_at(&mut self, cursor: [f64; 2], scale: f64) {
+        let delta = [0, 1].map(|i| (cursor[i] - self.anchor[i]) * (self.scale.recip() - 1.));
+        pan(&mut self.normal, delta);
+        self.anchor = cursor;
+        self.scale = scale;
+    }
+}
+
 /// Always break ties in the same direction: carrying a window over zero must
 /// leave an integral number of cells between it and the viewport.
 pub(super) fn snap(value: i64, fraction: f64, step: u32) -> i64 {

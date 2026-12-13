@@ -99,13 +99,16 @@ impl Renderer {
     }
 
     fn validate_item<'a>(&'a self, item: &'a DrawItem) -> Result<&'a TextureRef> {
+        let valid_rect = |r: [f32; 4]| r[2] > 0. && r[3] > 0. && r.into_iter().all(f32::is_finite);
         if item.shader.0 >= self.pipelines.len()
-            || item.rect[2] <= 0.0
-            || item.rect[3] <= 0.0
+            || !valid_rect(item.rect)
+            || item
+                .transition
+                .is_some_and(|t| !valid_rect(t.from) || !t.easing.is_valid())
             || !item
-                .rect
+                .uv
                 .iter()
-                .chain(item.uv.iter().flatten())
+                .flatten()
                 .chain(&item.parameters)
                 .all(|v| v.is_finite())
         {
@@ -323,9 +326,11 @@ impl Renderer {
                         self.extent.width as f32,
                         self.extent.height as f32,
                         time,
-                        0.0,
+                        item.transition.map_or(1., |t| t.easing.t),
                     ],
                     parameters: item.parameters,
+                    from_rect: item.transition.map_or(item.rect, |t| t.from),
+                    easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
                     kind,
                 };
                 let bytes = slice::from_raw_parts(

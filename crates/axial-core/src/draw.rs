@@ -1,6 +1,6 @@
 use std::{cell::Cell, collections::HashSet};
 
-use axial_renderer::{Content, DrawItem};
+use axial_renderer::{Content, DrawItem, Transition};
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -16,7 +16,7 @@ use smithay::{
 };
 
 use crate::{
-    Camera, Effect, Layout, LayoutItem, Rect, Result, WindowId,
+    Effect, Layout, LayoutItem, Rect, Result, WindowId, WindowPlacement, WindowTransition,
     desktop::{Desktop, Surface},
 };
 
@@ -36,29 +36,28 @@ pub(super) struct Hit {
 #[derive(Clone, Copy)]
 struct Projection {
     position: [f64; 2],
-    scale: f64,
+    scale: [f64; 2],
 }
 
 impl Projection {
-    fn new(camera: Camera, world: [i64; 2], fraction: [f64; 2], scale: f64) -> Result<Self> {
-        let scale = scale * camera.scale;
-        if !scale.is_finite() || scale <= 0. {
-            return Err("window scale must be finite and positive".into());
+    fn window([x, y, w, h]: [f64; 4], size: [u32; 2]) -> Result<Self> {
+        let scale = [w / f64::from(size[0]), h / f64::from(size[1])];
+        if !x.is_finite() || !y.is_finite() || !scale.iter().all(|&v| v.is_finite() && v > 0.) {
+            return Err("invalid window projection".into());
         }
-        let position = camera.screen_position(world, fraction);
-        if !position.iter().all(|n| n.is_finite()) {
-            return Err("nonfinite projected coordinates".into());
-        }
-        Ok(Self { position, scale })
+        Ok(Self {
+            position: [x, y],
+            scale,
+        })
     }
 
     fn offset(self, local: [i64; 2]) -> Self {
-        let position = [0, 1].map(|i| self.position[i] + local[i] as f64 * self.scale);
+        let position = [0, 1].map(|i| self.position[i] + local[i] as f64 * self.scale[i]);
         Self { position, ..self }
     }
 
     fn local(self, pointer: [f64; 2]) -> [f64; 2] {
-        [0, 1].map(|i| (pointer[i] - self.position[i]) / self.scale)
+        [0, 1].map(|i| (pointer[i] - self.position[i]) / self.scale[i])
     }
 
     /// Keep the candidate list next to the caret, flipping above it when
@@ -93,23 +92,30 @@ impl Projection {
         [
             self.position[0],
             self.position[1],
-            size[0] * self.scale,
-            size[1] * self.scale,
+            size[0] * self.scale[0],
+            size[1] * self.scale[1],
         ]
     }
 }
 
 struct Element<'a> {
     rect: [f64; 4],
+    transition: Option<WindowTransition>,
     effect: Effect,
     scale: f64,
     source: Source<'a>,
 }
 
+impl Element<'_> {
+    fn current_rect(&self) -> [f64; 4] {
+        self.transition.map_or(self.rect, |t| t.sample(self.rect))
+    }
+}
+
 enum Source<'a> {
     Solid([f32; 4]),
     Surface(
-        WindowId,
+        &'a WindowPlacement,
         &'a WlSurface,
         &'a Surface,
         Projection,
@@ -216,6 +222,17 @@ impl Desktop {
         }
         for item in layout.items.iter().rev() {
             match item {
+                LayoutItem::Backdrop { color, effect } => {
+                    if visit(Element {
+                        rect: [0., 0., f64::from(self.size[0]), f64::from(self.size[1])],
+                        transition: None,
+                        effect: *effect,
+                        scale: 1.,
+                        source: Source::Solid(*color),
+                    })? {
+                        return Ok(());
+                    }
+                }
                 LayoutItem::Rectangle(r) => {
                     let Rect { x0, y0, x1, y1 } = r.rect;
                     let w = x1
@@ -226,11 +243,15 @@ impl Desktop {
                         .checked_sub(y0)
                         .filter(|v| *v > 0)
                         .ok_or("invalid rectangle height")?;
-                    let projection = Projection::new(camera, [x0, y0], [0.; 2], 1.)?;
+                    let projection = Projection {
+                        position: camera.screen_position([x0, y0], [0.; 2]),
+                        scale: [camera.scale; 2],
+                    };
                     if visit(Element {
                         rect: projection.rect([w as f64, h as f64]),
+                        transition: None,
                         effect: r.effect,
-                        scale: projection.scale,
+                        scale: camera.scale,
                         source: Source::Solid(r.color),
                     })? {
                         return Ok(());
@@ -241,19 +262,38 @@ impl Desktop {
                     let Some(geometry) = self.geometry(window) else {
                         continue;
                     };
-                    let projection =
-                        Projection::new(camera, w.origin, w.fractional_offset, w.scale)?;
+                    let size = geometry.size();
+                    let target = w.target_rect(camera, size);
+                    let end = Projection::window(target, size)?;
+                    let (projection, start) = if let Some(t) = w.transition {
+                        if !t.easing.is_valid() {
+                            return Err("invalid window easing".into());
+                        }
+                        (
+                            Projection::window(t.sample(target), size)?,
+                            Some((Projection::window(t.from, size)?, t.easing)),
+                        )
+                    } else {
+                        (end, None)
+                    };
                     let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
                         let mut result = Ok(false);
                         self.tree(root, origin, |surface, content, local, state| {
                             let anchor = projection.offset(local);
-                            result = visit(Element {
-                                rect: anchor
+                            let surface_rect = |p: Projection| {
+                                p.offset(local)
                                     .offset(content.origin.map(i64::from))
-                                    .rect(content.size.map(f64::from)),
+                                    .rect(content.size.map(f64::from))
+                            };
+                            result = visit(Element {
+                                rect: surface_rect(end),
+                                transition: start.map(|(from, easing)| WindowTransition {
+                                    from: surface_rect(from),
+                                    easing,
+                                }),
                                 effect: w.effect,
-                                scale: projection.scale,
-                                source: Source::Surface(w.window, surface, content, anchor, state),
+                                scale: projection.scale[0].max(projection.scale[1]),
+                                source: Source::Surface(w, surface, content, anchor, state),
                             });
                             !matches!(result, Ok(false))
                         });
@@ -303,7 +343,7 @@ impl Desktop {
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
         let mut hit = None;
         self.elements(layout, |element| {
-            if grab.is_none() && !contains(element.rect, self.pointer) {
+            if grab.is_none() && !contains(element.current_rect(), self.pointer) {
                 return Ok(false);
             }
             match element.source {
@@ -312,6 +352,8 @@ impl Desktop {
                     let local = anchor.local(self.pointer);
                     let accepts = if let Some(grab) = grab {
                         grab == surface
+                    } else if !window.accepts_input {
+                        false
                     } else {
                         // The traversal already holds this surface's lock.
                         state
@@ -326,7 +368,7 @@ impl Desktop {
                     };
                     if accepts {
                         hit = Some(Hit {
-                            window,
+                            window: window.window,
                             surface: surface.clone(),
                             local,
                         });
@@ -352,6 +394,7 @@ impl Desktop {
             CursorImageStatus::Named(_) => {
                 list.items.push(DrawItem {
                     rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
+                    transition: None,
                     uv: uv(Transform::Normal),
                     content: Content::Texture(self.arrow.clone()),
                     shader: effect.shader,
@@ -375,7 +418,7 @@ impl Desktop {
                     |surface, content, local, _| {
                         let rect = Projection {
                             position: pointer,
-                            scale: 1.,
+                            scale: [1.; 2],
                         }
                         .offset(local)
                         .rect(content.size.map(f64::from));
@@ -384,6 +427,7 @@ impl Desktop {
                                 list.visible.insert(surface.clone());
                                 list.items.push(DrawItem {
                                     rect,
+                                    transition: None,
                                     uv: uv(content.transform),
                                     content: Content::Texture(content.texture.clone()),
                                     shader: effect.shader,
@@ -400,12 +444,28 @@ impl Desktop {
             }
         }
         self.elements(layout, |element| {
-            let Some(rect) = visible_rect(element.rect, element.scale, element.effect, self.size)?
+            let Some(current) = visible_rect(
+                element.current_rect(),
+                element.scale,
+                element.effect,
+                self.size,
+            )?
             else {
                 return Ok(false);
             };
+            let (rect, transition) = if let Some(t) = element.transition {
+                (
+                    render_rect(element.rect)?,
+                    Some(Transition {
+                        from: render_rect(t.from)?,
+                        easing: t.easing,
+                    }),
+                )
+            } else {
+                (current, None)
+            };
             let (content, uv) = match element.source {
-                Source::Solid(color) => (Content::Solid(color), [[0.; 2]; 4]),
+                Source::Solid(color) => (Content::Solid(color), uv(Transform::Normal)),
                 Source::Surface(_, surface, content, _, _) => {
                     list.visible.insert(surface.clone());
                     (
@@ -416,6 +476,7 @@ impl Desktop {
             };
             list.items.push(DrawItem {
                 rect,
+                transition,
                 uv,
                 content,
                 shader: element.effect.shader,
@@ -463,11 +524,18 @@ fn visible_rect(
             return Ok(None);
         }
     }
+    render_rect(rect).map(Some)
+}
+
+fn render_rect([x, y, w, h]: [f64; 4]) -> Result<[f32; 4]> {
     // Leave at least one significant fractional bit in the f32 vertex coordinates.
-    if bounds.iter().any(|v| v.abs() >= 8_388_608.) {
+    if [x, y, w, h, x + w, y + h]
+        .iter()
+        .any(|v| v.abs() >= 8_388_608.)
+    {
         return Err("visible rectangle exceeds supported coordinate precision".into());
     }
-    Ok(Some(rect.map(|v| v as f32)))
+    Ok([x, y, w, h].map(|v| v as f32))
 }
 
 fn uv(transform: Transform) -> [[f32; 2]; 4] {

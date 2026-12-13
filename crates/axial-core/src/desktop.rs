@@ -35,9 +35,7 @@ impl DesktopView<'_> {
         Some(WindowView {
             id,
             mapped: geometry.is_some(),
-            // Subsurface bounds can span more than the xdg_toplevel size range.
-            size: geometry
-                .map(|g| [g.x1 - g.x0, g.y1 - g.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)),
+            size: geometry.map(crate::Rect::size),
         })
     }
 

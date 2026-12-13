@@ -63,9 +63,11 @@ impl WindowManager for FixedLayout {
                 .map(|w| {
                     LayoutItem::Window(WindowPlacement {
                         window: w.id,
+                        accepts_input: true,
                         origin: [X + 4, -X + 3],
                         fractional_offset: [0., 0.75],
-                        scale: 2.,
+                        scale: [2.; 2],
+                        transition: None,
                         effect: Default::default(),
                     })
                 })
@@ -549,6 +551,47 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server.desktop.view(&server.control).size_limits(hit.window),
         Some([[2, i32::MAX as u32], [1, 3]])
     );
+
+    // Halfway through a move and horizontal resize the eased window is
+    // [11, 8, 15, 12]. Its rotated child starts at (16, 12), scaled by (5, 4).
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.transition = Some(crate::WindowTransition {
+        from: [39., 22., 36., 12.],
+        easing: crate::BezierSample {
+            t: 0.5,
+            y: [1., 1.],
+        },
+    });
+    server.desktop.pointer = [17.25, 17.];
+    let moving = server.desktop.hit(&layout, None)?.unwrap();
+    assert_eq!(moving.surface, hit.surface);
+    assert_eq!(moving.local, hit.local);
+    server.desktop.pointer = [88., 58.];
+    let animated = server.desktop.draw(&layout)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
+    let row = &pixels.as_chunks::<4>().0[17 * 96..];
+    assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
+    assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    drop(animated);
+
+    // A minimizing window remains visible without receiving new clicks.
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.accepts_input = false;
+    server.desktop.pointer = [17.25, 17.];
+    assert!(server.desktop.hit(&layout, None)?.is_none());
+    assert!(server.desktop.hit(&layout, Some(&hit.surface))?.as_ref() == Some(&moving));
+    server.desktop.pointer = [12., 15.];
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.accepts_input = true;
+    w.transition = None;
 
     // A WM decoration blocks new clicks but must not steal an implicit grab.
     let [x, y] = layout.camera.origin;

@@ -1,7 +1,7 @@
 use std::{env, error::Error, fs, io, path::PathBuf};
 
 use axial_core::{KeyboardConfig, Options};
-use axial_wm::{AxialWm, DEFAULT_GRID, Shortcuts};
+use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Shortcuts};
 use serde::Deserialize;
 
 pub const EXAMPLE: &str = include_str!("../config.yaml");
@@ -14,6 +14,7 @@ pub struct Config {
     terminal: Vec<String>,
     pub grid: [u32; 2],
     shortcuts: Shortcuts,
+    animation: AnimationConfig,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -32,6 +33,7 @@ impl Default for Config {
             terminal: vec!["konsole".into(), "--separate".into()],
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),
+            animation: AnimationConfig::default(),
         }
     }
 }
@@ -83,7 +85,12 @@ impl Config {
             Ime::Ibus => Some("ibus".into()),
             Ime::Inherit => None,
         };
-        Ok(AxialWm::new(self.shortcuts, self.grid, self.terminal)?)
+        Ok(AxialWm::new(
+            self.shortcuts,
+            self.grid,
+            self.terminal,
+            self.animation,
+        )?)
     }
 }
 
@@ -123,6 +130,13 @@ mod tests {
             "ime: fcitx5\nime: ibus",
             "keyboard: {repeat_rate: -1}",
             "grid: [0, 32]",
+            "animation: {mod_zoom: 0}",
+            "animation: {grid_opacity: .nan}",
+            "animation: {duration_ms: 2001}",
+            "animation: {easing: [0, 1, 1]}",
+            "animation: {easing: [-0.1, 1, 1, 1]}",
+            "animation: {easing: [0, 1, 1.1, 1]}",
+            "animation: {easing: [0, .nan, 1, 1]}",
             "terminal: []",
             "shortcuts: {terminal: Mod+Q}",
         ] {

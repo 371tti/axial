@@ -309,6 +309,8 @@ impl Interface<'_> {
             offset_of!(PushConstants, color),
             offset_of!(PushConstants, viewport_time),
             offset_of!(PushConstants, parameters),
+            offset_of!(PushConstants, from_rect),
+            offset_of!(PushConstants, easing_y),
             offset_of!(PushConstants, kind),
         ];
         let Some(members) = self.ty(id, Op::TypeStruct) else {
@@ -322,8 +324,10 @@ impl Interface<'_> {
                 .enumerate()
                 .all(|(i, (member, offset))| {
                     let IdRef(ty) = member else { return false };
-                    let valid = if i == offsets.len() - 1 {
+                    let valid = if offset == offset_of!(PushConstants, kind) {
                         self.ty(*ty, Op::TypeInt) == Some(&[N(32), N(0)])
+                    } else if offset == offset_of!(PushConstants, easing_y) {
+                        self.vector(*ty, 2)
                     } else {
                         self.vector(*ty, 4)
                     };
@@ -349,7 +353,7 @@ mod tests {
     #[test]
     fn reject_incompatible_shader_layout_before_pipeline_creation() -> Result<()> {
         let words = shader_words(
-            super::super::PULSE_SHADER.fragment_spirv,
+            super::super::FADE_SHADER.fragment_spirv,
             ExecutionModel::Fragment,
         )?;
         let module = rspirv::dr::load_words(&words).unwrap();
