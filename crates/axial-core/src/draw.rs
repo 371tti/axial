@@ -454,10 +454,16 @@ impl Desktop {
                 return Ok(false);
             };
             let (rect, transition) = if let Some(t) = element.transition {
+                // A long pan can cross the output with both endpoints too far
+                // away for f32. Resolve those positions in f64 before narrowing,
+                // keeping the original curve for the fragment shader's fade.
+                let (from, to) = render_rect(t.from)
+                    .zip(render_rect(element.rect))
+                    .unwrap_or((current, current));
                 (
-                    render_rect(element.rect)?,
+                    to,
                     Some(Transition {
-                        from: render_rect(t.from)?,
+                        from,
                         easing: t.easing,
                     }),
                 )
@@ -524,18 +530,17 @@ fn visible_rect(
             return Ok(None);
         }
     }
-    render_rect(rect).map(Some)
+    let rect =
+        render_rect(rect).ok_or("visible rectangle exceeds supported coordinate precision")?;
+    Ok(Some(rect))
 }
 
-fn render_rect([x, y, w, h]: [f64; 4]) -> Result<[f32; 4]> {
+fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
     // Leave at least one significant fractional bit in the f32 vertex coordinates.
-    if [x, y, w, h, x + w, y + h]
+    [x, y, w, h, x + w, y + h]
         .iter()
-        .any(|v| v.abs() >= 8_388_608.)
-    {
-        return Err("visible rectangle exceeds supported coordinate precision".into());
-    }
-    Ok([x, y, w, h].map(|v| v as f32))
+        .all(|v| v.abs() < 8_388_608.)
+        .then(|| [x, y, w, h].map(|v| v as f32))
 }
 
 fn uv(transform: Transform) -> [[f32; 2]; 4] {

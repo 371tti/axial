@@ -552,46 +552,48 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Some([[2, i32::MAX as u32], [1, 3]])
     );
 
-    // Halfway through a move and horizontal resize the eased window is
-    // [11, 8, 15, 12]. Its rotated child starts at (16, 12), scaled by (5, 4).
-    let LayoutItem::Window(w) = &mut layout.items[0] else {
-        unreachable!()
-    };
-    w.transition = Some(crate::WindowTransition {
-        from: [39., 22., 36., 12.],
-        easing: crate::BezierSample {
-            t: 0.5,
-            y: [1., 1.],
-        },
-    });
-    server.desktop.pointer = [17.25, 17.];
-    let moving = server.desktop.hit(&layout, None)?.unwrap();
-    assert_eq!(moving.surface, hit.surface);
-    assert_eq!(moving.local, hit.local);
-    server.desktop.pointer = [88., 58.];
-    let animated = server.desktop.draw(&layout)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
-    let row = &pixels.as_chunks::<4>().0[17 * 96..];
-    assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
-    assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
-    drop(animated);
+    // At 7/8 progress both paths give [11, 8, 15, 12], even when neither
+    // endpoint fits in f32 with pixel precision. The rotated child starts
+    // at (16, 12), scaled by (5, 4).
+    for distance in [0, 1 << 27] {
+        let LayoutItem::Window(w) = &mut layout.items[0] else {
+            unreachable!()
+        };
+        layout.camera.origin[0] += distance;
+        w.transition = Some(crate::WindowTransition {
+            from: [39. + 14. * distance as f64, 22., 36., 12.],
+            easing: crate::BezierSample {
+                t: 0.5,
+                y: [1., 1.],
+            },
+        });
+        server.desktop.pointer = [17.25, 17.];
+        assert!(server.desktop.hit(&layout, None)?.as_ref() == Some(&hit));
+        server.desktop.pointer = [88., 58.];
+        let animated = server.desktop.draw(&layout)?;
+        let pixels =
+            server
+                .renderer
+                .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
+        let row = &pixels.as_chunks::<4>().0[17 * 96..];
+        assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
+        assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+        layout.camera.origin[0] -= distance;
+    }
 
     // A minimizing window remains visible without receiving new clicks.
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
     w.accepts_input = false;
-    server.desktop.pointer = [17.25, 17.];
-    assert!(server.desktop.hit(&layout, None)?.is_none());
-    assert!(server.desktop.hit(&layout, Some(&hit.surface))?.as_ref() == Some(&moving));
+    w.transition = None;
     server.desktop.pointer = [12., 15.];
+    assert!(server.desktop.hit(&layout, None)?.is_none());
+    assert!(server.desktop.hit(&layout, Some(&hit.surface))?.as_ref() == Some(&hit));
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
     w.accepts_input = true;
-    w.transition = None;
 
     // A WM decoration blocks new clicks but must not steal an implicit grab.
     let [x, y] = layout.camera.origin;
