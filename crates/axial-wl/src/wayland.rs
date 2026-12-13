@@ -1,3 +1,4 @@
+mod ime;
 mod shm;
 mod surface;
 mod xdg;
@@ -488,10 +489,6 @@ impl WaylandControl {
 
     pub fn pointer_focus(&self) -> Option<WlSurface> {
         self.pointer.current_focus()
-    }
-
-    pub fn keyboard_is_grabbed(&self) -> bool {
-        self.keyboard.is_grabbed()
     }
 }
 

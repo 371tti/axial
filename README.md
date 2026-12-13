@@ -53,7 +53,8 @@ shortcuts:
 ### キーボードと日本語入力
 
 - 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
-- 既定の `ime: fcitx5` は、Axial から起動した GTK と Qt のアプリに `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
+- 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に専用の Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
+- Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
 - 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
 
 ## TTY での表示確認

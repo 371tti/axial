@@ -98,6 +98,9 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         "Axial listening on {}. Ctrl+Alt+Esc to exit.",
         rt.clients.display.to_string_lossy()
     );
+    if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
+        eprintln!("axial: cannot connect Fcitx5: {error}");
+    }
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
     }

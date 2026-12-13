@@ -1,10 +1,11 @@
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io,
     os::unix::process::CommandExt,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
 };
 
+use axial_wl::WaylandControl;
 use nix::sys::signal::SigSet;
 
 use crate::Result;
@@ -41,6 +42,34 @@ impl Clients {
         if let Some(module) = &self.im_module {
             cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
         }
+        self.spawn(cmd)
+    }
+
+    pub fn connect_input_method(&mut self, control: &mut WaylandControl) -> Result<()> {
+        if self.im_module.as_deref() != Some(OsStr::new("fcitx")) {
+            return Ok(());
+        }
+        // gdbus sends descriptor 0 as a Unix FD. The session bus activates
+        // Fcitx5 if necessary and leaves other desktops' connections intact.
+        let mut cmd = Command::new("gdbus");
+        cmd.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.fcitx.Fcitx5",
+            "--object-path",
+            "/controller",
+            "--method",
+            "org.fcitx.Fcitx.Controller1.OpenWaylandConnectionSocket",
+            "0",
+        ])
+        .stdin(control.input_method_socket()?)
+        .stdout(Stdio::null());
+        self.spawn(cmd)?;
+        Ok(())
+    }
+
+    fn spawn(&mut self, mut cmd: Command) -> Result<u32> {
         let mask = self.mask;
         // SAFETY: the only operation after fork is restoring the POSIX signal mask.
         unsafe {
@@ -48,7 +77,7 @@ impl Clients {
         }
         let child = cmd
             .spawn()
-            .map_err(|e| format!("launching {program:?}: {e}"))?;
+            .map_err(|e| format!("launching {:?}: {e}", cmd.get_program()))?;
         let pid = child.id();
         self.running.push(child);
         Ok(pid)

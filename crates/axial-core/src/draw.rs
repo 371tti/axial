@@ -2,7 +2,7 @@ use std::{cell::Cell, collections::HashSet};
 
 use axial_renderer::{Content, DrawItem};
 use smithay::{
-    desktop::PopupManager,
+    desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, Size, Transform},
@@ -59,6 +59,34 @@ impl Projection {
 
     fn local(self, pointer: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|i| (pointer[i] - self.position[i]) / self.scale)
+    }
+
+    /// Keep the candidate list next to the caret, flipping above it when
+    /// there is no room below. Do this in the same coordinates as hit tests.
+    fn candidate_origin(
+        self,
+        caret: [i64; 2],
+        line_height: i64,
+        size: [i64; 2],
+        output: [u32; 2],
+    ) -> Option<[i64; 2]> {
+        let min = self.local([0.; 2]).map(|v| v.ceil() as i64);
+        let max = self.local(output.map(f64::from)).map(|v| v.floor() as i64);
+        if caret[0] < min[0]
+            || caret[0] > max[0]
+            || caret[1] + line_height < min[1]
+            || caret[1] > max[1]
+        {
+            return None;
+        }
+        let last = [0, 1].map(|i| max[i].saturating_sub(size[i]).max(min[i]));
+        let below = caret[1] + line_height;
+        let y = if below <= last[1] {
+            below
+        } else {
+            caret[1] - size[1]
+        };
+        Some([caret[0].min(last[0]), y.clamp(min[1], last[1])])
     }
 
     fn rect(self, size: [f64; 2]) -> [f64; 4] {
@@ -238,7 +266,28 @@ impl Desktop {
                         let Some(g) = self.geometry(root) else {
                             continue;
                         };
-                        if tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])? {
+                        let mut pos = [i64::from(at.x), i64::from(at.y)];
+                        if let PopupKind::InputMethod(ime) = &popup {
+                            let Some(parent) =
+                                ime.get_parent().and_then(|p| self.geometry(&p.surface))
+                            else {
+                                continue;
+                            };
+                            let cursor = ime.text_input_rectangle();
+                            let Some(origin) = projection.candidate_origin(
+                                [
+                                    pos[0] + i64::from(cursor.loc.x) - parent.x0,
+                                    pos[1] + i64::from(cursor.loc.y) - parent.y0,
+                                ],
+                                i64::from(cursor.size.h.max(0)),
+                                [g.x1 - g.x0, g.y1 - g.y0],
+                                self.size,
+                            ) else {
+                                continue;
+                            };
+                            pos = origin;
+                        }
+                        if tree(root, [pos[0] - g.x0, pos[1] - g.y0])? {
                             return Ok(());
                         }
                     }

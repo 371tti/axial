@@ -224,18 +224,51 @@ fn connect(
     wl_registry::WlRegistry,
     Client,
 )> {
-    let conn = Connection::from_socket(UnixStream::connect(path)?)?;
+    let stream = UnixStream::connect(path)?;
+    server.accept(socket)?;
+    registry_for(server, stream)
+}
+
+fn registry_for(
+    server: &mut WaylandControl,
+    stream: UnixStream,
+) -> Result<(
+    Connection,
+    QueueHandle<Client>,
+    wl_registry::WlRegistry,
+    Client,
+)> {
+    let conn = Connection::from_socket(stream)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();
     let registry = conn.display().get_registry(&qh, ());
     conn.flush()?;
-    server.accept(socket)?;
     server.dispatch();
     server.flush()?;
     conn.prepare_read().unwrap().read()?;
     let mut client = Client::default();
     queue.dispatch_pending(&mut client)?;
     Ok((conn, qh, registry, client))
+}
+
+#[test]
+fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
+    let peer = server.input_method_socket()?;
+    let (_ime, _, _, ime) = registry_for(&mut server, peer.into())?;
+    let (_app, _, _, app) = connect(&mut server, &socket, &path)?;
+    assert!(app.globals.contains_key("zwp_text_input_manager_v3"));
+    for name in [
+        "zwp_input_method_manager_v2",
+        "zwp_virtual_keyboard_manager_v1",
+    ] {
+        assert!(ime.globals.contains_key(name));
+        assert!(!app.globals.contains_key(name));
+    }
+    Ok(())
 }
 
 #[test]
