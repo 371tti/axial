@@ -72,12 +72,18 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let control = WaylandControl::new(mode, &options.keyboard)?;
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
+    let profiles = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")))
+        .ok_or("cannot locate the user data directory")?
+        .join("axial/profiles");
     let mut rt = Runtime::new(
         wm,
         renderer,
         size,
         control,
-        Clients::new(socket, mask, options.im_module),
+        Clients::new(socket, mask, options.im_module, profiles),
     )?;
     let mut output = device.bind(targets)?;
 

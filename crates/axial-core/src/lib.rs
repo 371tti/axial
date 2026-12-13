@@ -181,7 +181,12 @@ pub struct Layout {
 }
 
 pub enum LayoutItem {
-    Backdrop { color: [f32; 4], effect: Effect },
+    /// Screen-space guides never participate in hit testing.
+    Guide {
+        rect: [f64; 4],
+        color: [f32; 4],
+        effect: Effect,
+    },
     Window(WindowPlacement),
     Rectangle(RectanglePlacement),
 }

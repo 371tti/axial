@@ -585,8 +585,11 @@ impl WindowManager for AxialWm {
     }
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
-        let mut items = Vec::with_capacity(self.windows.len() + 1);
-        let mut next_frame = self.backdrop(now, &mut items);
+        let (camera, guides, mut next_frame) = self.view_at(now);
+        let mut items = Vec::with_capacity(self.windows.len() + if guides > 0. { 5 } else { 0 });
+        if guides > 0. && self.animation.grid_opacity > 0. {
+            items.push(self.grid_guide(camera, desktop.output_size, guides));
+        }
         for window in &self.windows {
             if let Some((placement, active)) =
                 window.layout(desktop, self.view, self.animation, now)
@@ -594,6 +597,16 @@ impl WindowManager for AxialWm {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;
             }
+        }
+        if guides > 0. {
+            let opacity = (self.animation.grid_opacity + 0.28).min(1.) * guides;
+            animation::viewport_frame(
+                self.view.normal,
+                camera,
+                desktop.output_size,
+                opacity,
+                &mut items,
+            );
         }
         Layout {
             camera: self.view.camera(),

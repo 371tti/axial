@@ -116,7 +116,7 @@ fn camera_at(mut from: Camera, to: Camera, t: f64) -> Camera {
 }
 
 impl AxialWm {
-    fn view_at(&self, now: Instant) -> (Camera, f32, bool) {
+    pub(super) fn view_at(&self, now: Instant) -> (Camera, f32, bool) {
         let Some(m) = &self.view_motion else {
             return (self.view.camera(), 0., false);
         };
@@ -125,8 +125,7 @@ impl AxialWm {
         };
         constrain_scale(&mut curve, m.from.scale, self.view.scale);
         let t = curve.value();
-        let opacity =
-            (m.grid_from + (m.grid_to - m.grid_from) * t).clamp(0., self.animation.grid_opacity);
+        let opacity = (m.grid_from + (m.grid_to - m.grid_from) * t).clamp(0., 1.);
         (
             camera_at(m.from, self.view.camera(), f64::from(t)),
             opacity,
@@ -142,11 +141,7 @@ impl AxialWm {
             start: now,
             from,
             grid_from,
-            grid_to: if self.bindings.mod_held() {
-                self.animation.grid_opacity
-            } else {
-                0.
-            },
+            grid_to: if self.bindings.mod_held() { 1. } else { 0. },
         });
         for window in &mut self.windows {
             if window.visible(self.animation, now) {
@@ -155,32 +150,61 @@ impl AxialWm {
         }
     }
 
-    pub(super) fn backdrop(&self, now: Instant, items: &mut Vec<LayoutItem>) -> bool {
-        let (camera, alpha, active) = self.view_at(now);
-        if alpha > 0. {
-            let pitch = self.grid.map(|n| f64::from(n) * camera.scale);
-            let phase = [0, 1].map(|i| {
-                // Choose the nearest line before converting the phase to f32.
-                let step = i64::from(self.grid[i]);
-                let offset = camera.origin[i].rem_euclid(step);
-                let nearest = if offset > step / 2 {
-                    offset - step
-                } else {
-                    offset
-                };
-                (nearest as f64 + camera.fractional_offset[i]) * camera.scale
-            });
-            items.push(LayoutItem::Backdrop {
-                color: [0.28 * alpha, 0.55 * alpha, 0.92 * alpha, alpha],
-                effect: Effect {
-                    shader: ShaderId::custom(1),
-                    parameters: [phase[0], phase[1], pitch[0], pitch[1]].map(|n| n as f32),
-                    ..Effect::default()
-                },
-            });
+    pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], opacity: f32) -> LayoutItem {
+        let alpha = opacity * self.animation.grid_opacity;
+        let pitch = self.grid.map(|n| f64::from(n) * camera.scale);
+        let phase = [0, 1].map(|i| {
+            // Choose the nearest line before converting the phase to f32.
+            let step = i64::from(self.grid[i]);
+            let offset = camera.origin[i].rem_euclid(step);
+            let nearest = if offset > step / 2 {
+                offset - step
+            } else {
+                offset
+            };
+            (nearest as f64 + camera.fractional_offset[i]) * camera.scale
+        });
+        LayoutItem::Guide {
+            rect: [0., 0., f64::from(output[0]), f64::from(output[1])],
+            color: [0.28 * alpha, 0.55 * alpha, 0.92 * alpha, alpha],
+            effect: Effect {
+                shader: ShaderId::custom(1),
+                parameters: [phase[0], phase[1], pitch[0], pitch[1]].map(|n| n as f32),
+                ..Effect::default()
+            },
         }
-        active
     }
+}
+
+/// Project the 100% viewport about the pointer, just like releasing Mod.
+/// The outline stays in screen space while the world pans underneath.
+pub(super) fn viewport_frame(
+    normal: Camera,
+    camera: Camera,
+    output: [u32; 2],
+    opacity: f32,
+    items: &mut Vec<LayoutItem>,
+) {
+    let rectangles = viewport_outline(normal, camera, output);
+    for rect in rectangles {
+        items.push(LayoutItem::Guide {
+            rect,
+            color: [0.35 * opacity, 0.68 * opacity, opacity, opacity],
+            effect: Effect::default(),
+        });
+    }
+}
+
+fn viewport_outline(normal: Camera, camera: Camera, output: [u32; 2]) -> [[f64; 4]; 4] {
+    let [x, y] = camera.screen_position(normal.origin, normal.fractional_offset);
+    let [w, h] = output.map(|n| f64::from(n) * camera.scale / normal.scale);
+    let line = 2_f64.min(w / 2.).min(h / 2.);
+    [
+        [x, y, w, line],
+        [x, y + h - line, w, line],
+        [x, y + line, line, h - 2. * line],
+        [x + w - line, y + line, line, h - 2. * line],
+    ]
 }
 
 pub(super) struct WindowMotion {
@@ -410,5 +434,42 @@ mod tests {
         view.zoom_at(cursor, 1.);
         assert_eq!(view.camera().origin, [(1 << 60) + 128, -(1 << 60)]);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
+    }
+
+    #[test]
+    fn viewport_outline_tracks_the_normal_view_under_zoom_and_pan() {
+        let normal = Camera {
+            origin: [100, -50],
+            fractional_offset: [0.5, 0.25],
+            scale: 1.,
+        };
+        let cursor = [320., 240.];
+        let mut view = Viewport::default();
+        view.normal = normal;
+        view.zoom_at(cursor, 0.9);
+        let camera = view.camera();
+        let outline = viewport_outline(normal, camera, [960, 640]);
+        assert!((outline[0][0] - 32.).abs() < 1e-9);
+        assert!((outline[0][1] - 24.).abs() < 1e-9);
+        assert_eq!(&outline[0][2..], [864., 2.]);
+        assert!((outline[1][0] - 32.).abs() < 1e-9);
+        assert!((outline[1][1] - 598.).abs() < 1e-9);
+        assert_eq!(&outline[1][2..], [864., 2.]);
+        assert!((outline[2][0] - 32.).abs() < 1e-9);
+        assert!((outline[2][1] - 26.).abs() < 1e-9);
+        assert_eq!(&outline[2][2..], [2., 572.]);
+        assert_eq!(outline[3][0], 894.);
+        assert!((outline[3][1] - 26.).abs() < 1e-9);
+        assert_eq!(&outline[3][2..], [2., 572.]);
+
+        let mut panned = normal;
+        pan(&mut panned, [40., 24.]);
+        view.normal = panned;
+        view.zoom_at(cursor, 0.9);
+        let camera = view.camera();
+        let outline = viewport_outline(panned, camera, [960, 640]);
+        assert!((outline[0][0] - 32.).abs() < 1e-9);
+        assert!((outline[0][1] - 24.).abs() < 1e-9);
+        assert_eq!(&outline[0][2..], [864., 2.]);
     }
 }

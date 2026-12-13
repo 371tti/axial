@@ -114,6 +114,7 @@ impl Element<'_> {
 
 enum Source<'a> {
     Solid([f32; 4]),
+    Guide([f32; 4]),
     Surface(
         &'a WindowPlacement,
         &'a WlSurface,
@@ -222,13 +223,17 @@ impl Desktop {
         }
         for item in layout.items.iter().rev() {
             match item {
-                LayoutItem::Backdrop { color, effect } => {
+                LayoutItem::Guide {
+                    rect,
+                    color,
+                    effect,
+                } => {
                     if visit(Element {
-                        rect: [0., 0., f64::from(self.size[0]), f64::from(self.size[1])],
+                        rect: *rect,
                         transition: None,
                         effect: *effect,
                         scale: 1.,
-                        source: Source::Solid(*color),
+                        source: Source::Guide(*color),
                     })? {
                         return Ok(());
                     }
@@ -471,7 +476,9 @@ impl Desktop {
                 (current, None)
             };
             let (content, uv) = match element.source {
-                Source::Solid(color) => (Content::Solid(color), uv(Transform::Normal)),
+                Source::Solid(color) | Source::Guide(color) => {
+                    (Content::Solid(color), uv(Transform::Normal))
+                }
                 Source::Surface(_, surface, content, _, _) => {
                     list.visible.insert(surface.clone());
                     (

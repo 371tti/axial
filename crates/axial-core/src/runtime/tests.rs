@@ -438,6 +438,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             socket.clone().into_os_string(),
             SigSet::thread_get_mask()?,
             None,
+            dir.path().join("profiles"),
         ),
     )?;
     let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;

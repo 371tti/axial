@@ -2,6 +2,7 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     os::unix::process::CommandExt,
+    path::PathBuf,
     process::{Child, Command, Stdio},
 };
 
@@ -16,16 +17,23 @@ pub(super) struct Clients {
     pub display: OsString,
     mask: SigSet,
     im_module: Option<OsString>,
+    profiles: PathBuf,
     running: Vec<Child>,
     pub startup: Option<u32>,
 }
 
 impl Clients {
-    pub fn new(display: OsString, mask: SigSet, im_module: Option<OsString>) -> Self {
+    pub fn new(
+        display: OsString,
+        mask: SigSet,
+        im_module: Option<OsString>,
+        profiles: PathBuf,
+    ) -> Self {
         Self {
             display,
             mask,
             im_module,
+            profiles,
             running: Vec::new(),
             startup: None,
         }
@@ -33,10 +41,18 @@ impl Clients {
 
     pub fn launch(&mut self, argv: &[OsString]) -> Result<u32> {
         let (program, args) = argv.split_first().ok_or("missing client command")?;
+        // Single-instance apps otherwise hand launches to another desktop.
+        // VS Code only honors VSCODE_PORTABLE if the directory already exists.
+        let code = self.profiles.join("code");
+        std::fs::create_dir_all(&code)?;
         let mut cmd = Command::new(program);
         cmd.args(args)
             .env("WAYLAND_DISPLAY", &self.display)
             .env("XDG_SESSION_TYPE", "wayland")
+            .env("VSCODE_PORTABLE", code)
+            .env("CHROME_CONFIG_HOME", &self.profiles)
+            .env_remove("VSCODE_IPC_HOOK_CLI")
+            .env_remove("CHROME_USER_DATA_DIR")
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY");
         if let Some(module) = &self.im_module {
@@ -110,10 +126,12 @@ mod tests {
     #[test]
     fn only_the_startup_command_owns_the_session_and_clients_get_the_input_environment()
     -> Result<()> {
+        let profiles = tempfile::tempdir()?;
         let mut clients = Clients::new(
             "wayland-axial-test".into(),
             SigSet::thread_get_mask()?,
             Some("fcitx".into()),
+            profiles.path().to_owned(),
         );
         let command = [
             "/bin/sh".into(),
@@ -121,6 +139,8 @@ mod tests {
             r#"test "$WAYLAND_DISPLAY" = wayland-axial-test &&
                test "$XDG_SESSION_TYPE" = wayland &&
                test -z "${DISPLAY+x}${WAYLAND_SOCKET+x}" &&
+               test -d "$VSCODE_PORTABLE" && test "$VSCODE_PORTABLE" = "$CHROME_CONFIG_HOME/code" &&
+               test -z "${VSCODE_IPC_HOOK_CLI+x}${CHROME_USER_DATA_DIR+x}" &&
                test "$GTK_IM_MODULE:$QT_IM_MODULE" = fcitx:fcitx &&
                test "$1" = 'one argument'"#
                 .into(),
