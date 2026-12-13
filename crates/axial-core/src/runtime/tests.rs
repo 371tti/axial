@@ -2,7 +2,7 @@
 //! talks to a real private Wayland socket and pixels come back from Vulkan.
 use std::{
     collections::{HashMap, HashSet},
-    io::Write,
+    io::{self, Write},
     os::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
@@ -83,6 +83,8 @@ struct Client {
     frames: Vec<(u32, u32)>,
     synced: bool,
     key_serial: Option<u32>,
+    repeat: Option<(i32, i32)>,
+    keys: Vec<(u32, wl_keyboard::KeyState)>,
     pointer_enter: Option<u32>,
 }
 
@@ -125,8 +127,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key { serial, .. } = e {
-            s.key_serial = Some(serial);
+        match e {
+            wl_keyboard::Event::RepeatInfo { rate, delay } => s.repeat = Some((rate, delay)),
+            wl_keyboard::Event::Key {
+                serial, key, state, ..
+            } => {
+                s.key_serial = Some(serial);
+                s.keys.push((key, state.into_result().unwrap()));
+            }
+            _ => {}
         }
     }
 }
@@ -230,11 +239,45 @@ fn connect(
 }
 
 #[test]
+fn keyboard_advertises_repeat_rate_and_delay_in_wire_order() -> Result<()> {
+    // Smithay accepts delay first. Swapping these starts repeating an
+    // ordinary tap after 25 ms at 600 keys per second.
+    for keyboard in [
+        KeyboardConfig::default(),
+        KeyboardConfig {
+            repeat_rate: 0,
+            repeat_delay_ms: 400,
+            ..Default::default()
+        },
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new(MODE, &keyboard)?;
+        let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 5, &qh, ());
+        let _kbd = seat.get_keyboard(&qh, ());
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        conn.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(&mut client)?;
+        assert_eq!(
+            client.repeat,
+            Some((keyboard.repeat_rate, keyboard.repeat_delay_ms))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_geometry_and_size_hints_only_disconnect_the_offending_client() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new(MODE)?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
     for case in 0..4 {
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
@@ -279,7 +322,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new(MODE)?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
     let surfaces = |server: &mut WaylandControl| -> Result<_> {
         let (conn, qh, registry, client) = connect(server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
@@ -347,7 +390,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let size = [MODE.width, MODE.height];
-    let control = WaylandControl::new(MODE)?;
+    let control = WaylandControl::new(MODE, &Default::default())?;
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("wayland");
     let clients = ListeningSocket::bind_absolute(socket.clone())?;
@@ -356,6 +399,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Renderer::new(size[0], size[1])?,
         size,
         control,
+        Clients::new(
+            socket.clone().into_os_string(),
+            SigSet::thread_get_mask()?,
+            None,
+        ),
     )?;
     let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;
     server.register_wayland(&event_loop, clients)?;
@@ -396,7 +444,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let subs: wl_subcompositor::WlSubcompositor =
         registry.bind(client.globals["wl_subcompositor"], 1, &qh, ());
     let shm: wl_shm::WlShm = registry.bind(client.globals["wl_shm"], 1, &qh, ());
-    let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 1, &qh, ());
+    let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 5, &qh, ());
     let _keyboard = seat.get_keyboard(&qh, ());
     let pointer = seat.get_pointer(&qh, ());
     let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
@@ -647,6 +695,20 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert!(!server.control.pointer_is_grabbed() && !server.control.keyboard_is_grabbed());
     assert_eq!(server.control.keyboard_focus(), Some(focus));
+    server.control.keyboard_input(
+        38_u32.into(),
+        smithay::backend::input::KeyState::Released,
+        90,
+        true,
+    );
+    sync(&mut client, &mut server)?;
+    assert_eq!(
+        client.keys,
+        [
+            (30, wl_keyboard::KeyState::Pressed),
+            (30, wl_keyboard::KeyState::Released)
+        ]
+    );
 
     // Repeated keyboard resizes must accumulate across both unacknowledged
     // configures and the gap between ack and buffer commit.

@@ -1,0 +1,48 @@
+# Axial の設定
+# ~/.config/axial/config.yaml に置きます。変更は次回の起動時に反映されます。
+# 構文と割り当ての確認  target/debug/axial --check-config --config ./config.yaml
+
+# ── キーボード ─────────────────────────────────────
+keyboard:
+  layout: jp             # 日本語配列は jp、英語配列は us
+  model: jp106           # 英語配列の例は pc105
+  variant: ""            # 通常は空欄
+  options: ""            # XKB オプションの例は ctrl:nocaps
+  repeat_delay_ms: 600   # 押し続けてからリピートを始めるまでのミリ秒
+  repeat_rate: 25        # 1秒あたりの回数。0 でリピートを無効化
+
+# ── 日本語入力 ─────────────────────────────────────
+# fcitx5 / ibus / inherit（起動元の設定を引き継ぐ）
+# Mozc の追加、変換や切り替えのキーは Fcitx5 側で設定します。
+ime: fcitx5
+
+# ── 端末とグリッド ─────────────────────────────────
+# 最初が実行ファイル、以降が引数です。空白を含む引数は引用符で囲みます。
+terminal: [konsole, --separate]
+grid: [128, 128]         # 横・縦の順。単位は論理ピクセル
+
+# ── ショートカット ─────────────────────────────────
+shortcuts:
+  mod: Super             # 左右の Super。片側だけなら LeftSuper / RightSuper
+
+  # アプリとウィンドウ
+  terminal: Home+Enter   # 端末を開く
+  close: Mod+Q           # フォーカス中のウィンドウを閉じる
+  minimize: Mod+H        # 最小化
+  restore: Mod+Tab       # 最小化したウィンドウを復元
+  reset_view: Mod+0      # 表示位置とズームをリセット
+
+  # 以下のキーを押しながら操作します。マウスボタンは不要です。
+  pan: Mod               # 矢印またはマウスで表示範囲を移動
+  carry: Mod+Ctrl        # 選択中のウィンドウを画面上に固定して移動
+  resize: Mod+Alt        # 矢印またはマウスでリサイズ
+  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズを同時に行う
+  zoom: Mod              # ホイールで拡大・縮小
+
+  # 移動とリサイズの方向キー。例として J / L / I / K にも変更できます。
+  left: Left
+  right: Right
+  up: Up
+  down: Down
+
+# Ctrl+Alt+Esc はいつでも使える終了キーです。

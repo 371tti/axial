@@ -1,13 +1,20 @@
+mod config;
+
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 use axial_core::Options;
-use axial_wm::{AxialWm, DEFAULT_GRID};
+use config::Config;
 
 const HELP: &str =
-    "Usage: axial [--output NAME] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+    "Usage: axial [--config FILE] [--output NAME] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+       axial --check-config [--config FILE]
+       axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
 
-Without --probe, run on an active TTY. Press Ctrl+Alt+Esc to exit.
+Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+Alt+Esc to exit.
+--config FILE   Read this YAML file instead of $XDG_CONFIG_HOME/axial/config.yaml
+--check-config  Validate the settings without taking over a display
+--print-config  Print the annotated default configuration
 --output    Select one connector, e.g. DP-5
 --hz        Select the nearest advertised rate at the preferred resolution (within 0.5 Hz)
 --duration  Exit automatically after this many seconds
@@ -31,6 +38,8 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     let mut mod_key = env::var_os("AXIAL_MOD");
     let mut grid = env::var_os("AXIAL_GRID");
     let mut probe = None;
+    let mut config = None;
+    let mut check = false;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -42,6 +51,12 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{HELP}");
                 return Ok(());
             }
+            Some("--print-config") => {
+                print!("{}", config::EXAMPLE);
+                return Ok(());
+            }
+            Some("--config") => config = Some(PathBuf::from(value()?)),
+            Some("--check-config") => check = true,
             Some("--probe") => probe = Some(PathBuf::from(value()?)),
             Some("--output") => {
                 options.output = Some(
@@ -69,42 +84,47 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Some(path) = probe {
-        if !options.command.is_empty() || options.duration.is_some() {
-            return Err("--probe does not start a session or take a duration or command".into());
+        if !options.command.is_empty() || options.duration.is_some() || check || config.is_some() {
+            return Err(
+                "--probe cannot be combined with --config, --check-config, --duration or a command"
+                    .into(),
+            );
         }
         return axial_core::probe(&path, options.output.as_deref(), options.hz);
     }
+    if check
+        && (!options.command.is_empty()
+            || options.duration.is_some()
+            || options.output.is_some()
+            || options.hz.is_some())
+    {
+        return Err("--check-config cannot be combined with a session or client command".into());
+    }
+    let (mut config, label) = Config::load(config)?;
+    if let Some(value) = grid {
+        config.grid = parse_grid(&string(value, "--grid / AXIAL_GRID")?)?;
+    }
     let mod_key = mod_key
-        .map(|value| parse_mod_key(&string(value, "--mod / AXIAL_MOD")?))
-        .transpose()?
-        .flatten();
-    let grid = grid
-        .map(|value| parse_grid(&string(value, "--grid / AXIAL_GRID")?))
-        .transpose()?
-        .unwrap_or(DEFAULT_GRID);
-    axial_core::run(AxialWm::with_bindings(mod_key, grid), options)
+        .map(|value| string(value, "--mod / AXIAL_MOD"))
+        .transpose()?;
+    let wm = config
+        .apply(&mut options, mod_key.as_deref())
+        .map_err(|e| format!("{label}: {e}"))?;
+    if check {
+        options
+            .keyboard
+            .check_keymap()
+            .map_err(|e| format!("{label}: {e}"))?;
+        println!("Configuration OK ({label})");
+        return Ok(());
+    }
+    axial_core::run(wm, options)
 }
 
 fn string(value: OsString, option: &str) -> Result<String, String> {
     value
         .into_string()
         .map_err(|_| format!("{option} needs a UTF-8 value"))
-}
-
-fn parse_mod_key(value: &str) -> Result<Option<u32>, String> {
-    let evdev = match value {
-        "super" => return Ok(None),
-        "leftsuper" => 125,
-        "rightsuper" => 126,
-        "home" => 102,
-        "capslock" => 58,
-        _ => value
-            .parse::<u32>()
-            .ok()
-            .filter(|&code| (1..=0x2ff).contains(&code))
-            .ok_or_else(|| "--mod needs super, leftsuper, rightsuper, home, capslock, or an evdev keycode from 1 to 767".to_string())?,
-    };
-    Ok(Some(evdev + 8))
 }
 
 fn parse_grid(value: &str) -> Result<[u32; 2], String> {
@@ -132,19 +152,7 @@ fn positive(value: OsString, option: &str) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_grid, parse_mod_key};
-
-    #[test]
-    fn parses_mod_keys_as_evdev_plus_xkb_offset() {
-        assert_eq!(parse_mod_key("super").unwrap(), None);
-        assert_eq!(parse_mod_key("leftsuper").unwrap(), Some(133));
-        assert_eq!(parse_mod_key("rightsuper").unwrap(), Some(134));
-        assert_eq!(parse_mod_key("home").unwrap(), Some(110));
-        assert_eq!(parse_mod_key("capslock").unwrap(), Some(66));
-        assert_eq!(parse_mod_key("30").unwrap(), Some(38));
-        assert!(parse_mod_key("0").is_err());
-        assert!(parse_mod_key("768").is_err());
-    }
+    use super::parse_grid;
 
     #[test]
     fn parses_positive_fixed_grid_dimensions() {

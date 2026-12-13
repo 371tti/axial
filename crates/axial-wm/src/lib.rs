@@ -1,9 +1,13 @@
+mod bindings;
 mod geometry;
 mod keys;
 
+use bindings::{Bindings, Command, Mode};
 use geometry::{GridMotion, Placement, Resize, snap, zoom};
-use keys::{Keys, arrow};
-use std::time::{Duration, Instant};
+use std::{
+    ffi::OsString,
+    time::{Duration, Instant},
+};
 
 use axial_core::{
     Action, Camera, ConfigureRequest, DesktopView, Effect, Event, InputDisposition, Layout,
@@ -13,11 +17,9 @@ use axial_core::{
 
 pub const DEFAULT_GRID: [u32; 2] = [128, 128];
 const LEFT: u32 = 0x110;
-const KEY_Q: u32 = 24;
-const KEY_TAB: u32 = 23;
-const KEY_H: u32 = 43;
-const KEY_0: u32 = 19;
 const OPEN_TIME: Duration = Duration::from_millis(180);
+
+pub use bindings::Shortcuts;
 
 struct Window {
     id: WindowId,
@@ -75,34 +77,36 @@ pub struct AxialWm {
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
     camera: Camera,
-    keys: Keys,
+    bindings: Bindings,
+    terminal: Vec<OsString>,
     grid: [u32; 2],
     gesture: Gesture,
     drag: Option<ClientDrag>,
 }
 
-impl Default for AxialWm {
-    fn default() -> Self {
-        Self::with_bindings(None, DEFAULT_GRID)
-    }
-}
-
 impl AxialWm {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// None selects both Super keys; a specific physical key uses its XKB code.
-    pub fn with_bindings(mod_key: Option<u32>, grid: [u32; 2]) -> Self {
-        assert!(grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32));
-        Self {
+    pub fn new(
+        shortcuts: Shortcuts,
+        grid: [u32; 2],
+        terminal: Vec<String>,
+    ) -> Result<Self, String> {
+        if !grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
+            return Err("grid needs two positive dimensions no greater than 2147483647".into());
+        }
+        if terminal.first().is_none_or(|arg| arg.trim().is_empty())
+            || terminal.iter().any(|arg| arg.contains('\0'))
+        {
+            return Err("terminal needs an executable followed by optional arguments".into());
+        }
+        Ok(Self {
             windows: Vec::new(),
             camera: Camera::default(),
-            keys: Keys::new(mod_key),
+            bindings: Bindings::new(shortcuts)?,
+            terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
             gesture: Gesture::default(),
             drag: None,
-        }
+        })
     }
 
     fn window(&mut self, id: WindowId) -> &mut Window {
@@ -241,6 +245,7 @@ impl AxialWm {
 
     fn relative_motion(
         &mut self,
+        mode: Mode,
         desktop: &DesktopView<'_>,
         delta: [f64; 2],
         actions: &mut Vec<Action>,
@@ -250,11 +255,15 @@ impl AxialWm {
         }
         let delta = delta.map(|d| d / self.camera.scale);
         let focused = self.focused(desktop);
-        if self.keys.ctrl() || !self.keys.alt() {
+        if mode != Mode::Resize {
             let movement = self.gesture.motion.advance(delta, self.grid);
-            self.move_view(movement, focused.filter(|_| self.keys.ctrl()), actions);
+            self.move_view(
+                movement,
+                focused.filter(|_| matches!(mode, Mode::Carry | Mode::CarryResize)),
+                actions,
+            );
         }
-        if self.keys.alt()
+        if matches!(mode, Mode::Resize | Mode::CarryResize)
             && let Some(id) = focused
         {
             self.resize_motion(desktop, id, delta, actions);
@@ -263,17 +272,18 @@ impl AxialWm {
 
     fn step(
         &mut self,
+        mode: Mode,
         desktop: &DesktopView<'_>,
         axis: usize,
         direction: i8,
         actions: &mut Vec<Action>,
     ) {
         let focused = self.focused(desktop);
-        if !self.keys.alt() {
+        if matches!(mode, Mode::Pan | Mode::Carry) {
             let mut delta = [0; 2];
             delta[axis] = i64::from(direction) * i64::from(self.grid[axis]);
-            self.move_view(delta, focused.filter(|_| self.keys.ctrl()), actions);
-        } else if !self.keys.ctrl()
+            self.move_view(delta, focused.filter(|_| mode == Mode::Carry), actions);
+        } else if mode == Mode::Resize
             && let Some(id) = focused
         {
             let Some(size) = self
@@ -439,50 +449,44 @@ impl WindowManager for AxialWm {
                 pressed,
                 grabbed,
             } => {
-                let active = self.keys.active();
-                let translating = (self.keys.ctrl(), self.keys.alt());
-                if self.keys.update(key, pressed) {
-                    if self.drag.is_none() && translating != (self.keys.ctrl(), self.keys.alt()) {
-                        self.gesture.motion = GridMotion::default();
-                    }
-                    if active && !self.keys.active() && self.drag.is_none() {
+                let before = self.bindings.mode();
+                let (input, command) = self.bindings.key(key, pressed, grabbed);
+                response.input = input;
+                let after = self.bindings.mode();
+                if self.drag.is_none() && before != after {
+                    self.gesture.motion = GridMotion::default();
+                    if after.is_none() {
                         self.finish(desktop, actions);
                     }
-                    if !grabbed && (active || self.keys.active()) {
-                        response.input = InputDisposition::Consume;
-                    }
-                } else if !grabbed && self.keys.active() && self.drag.is_none() {
-                    if let Some((axis, dir)) = arrow(key) {
-                        if pressed {
-                            self.step(desktop, axis, dir, actions);
-                        }
-                    } else if pressed {
-                        match key {
-                            KEY_Q | KEY_H => {
-                                if let Some(id) = desktop.focused_window {
-                                    if key == KEY_Q {
-                                        actions.push(Action::Close(id));
-                                    } else {
-                                        self.hide(id, desktop, actions);
-                                    }
-                                }
-                            }
-                            KEY_TAB => {
-                                if let Some(id) = self.top(desktop, true) {
-                                    self.window(id).show();
-                                    self.raise(id, actions);
-                                    actions.push(Action::Redraw);
-                                }
-                            }
-                            KEY_0 => {
-                                self.finish(desktop, actions);
-                                self.camera = Camera::default();
-                                actions.push(Action::Redraw);
-                            }
-                            _ => return response,
+                }
+                match command {
+                    Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
+                    Some(Command::Close) => {
+                        if let Some(id) = desktop.focused_window {
+                            actions.push(Action::Close(id));
                         }
                     }
-                    response.input = InputDisposition::Consume;
+                    Some(Command::Minimize) => {
+                        if let Some(id) = desktop.focused_window {
+                            self.hide(id, desktop, actions);
+                        }
+                    }
+                    Some(Command::Restore) => {
+                        if let Some(id) = self.top(desktop, true) {
+                            self.window(id).show();
+                            self.raise(id, actions);
+                            actions.push(Action::Redraw);
+                        }
+                    }
+                    Some(Command::ResetView) => {
+                        self.finish(desktop, actions);
+                        self.camera = Camera::default();
+                        actions.push(Action::Redraw);
+                    }
+                    Some(Command::Step(mode, axis, direction)) => {
+                        self.step(mode, desktop, axis, direction, actions);
+                    }
+                    None => {}
                 }
             }
             Event::PointerMotion {
@@ -512,9 +516,9 @@ impl WindowManager for AxialWm {
                     } else {
                         self.finish(desktop, actions);
                     }
-                } else if !grabbed && self.keys.active() {
+                } else if !grabbed && let Some(mode) = self.bindings.mode() {
                     if let Some(delta) = delta {
-                        self.relative_motion(desktop, delta, actions);
+                        self.relative_motion(mode, desktop, delta, actions);
                     }
                     response.input = InputDisposition::Consume;
                 }
@@ -528,7 +532,7 @@ impl WindowManager for AxialWm {
                 if !pressed && self.drag.is_some_and(|d| d.button == button) {
                     self.finish(desktop, actions);
                     response.input = InputDisposition::Consume;
-                } else if !grabbed && self.keys.active() {
+                } else if !grabbed && self.bindings.mode().is_some() {
                     response.input = InputDisposition::Consume;
                 } else if !grabbed
                     && pressed
@@ -542,7 +546,7 @@ impl WindowManager for AxialWm {
                 vertical,
                 grabbed: false,
                 ..
-            } if self.keys.active() => {
+            } if self.bindings.zoom() => {
                 if self.drag.is_none() && vertical != 0. {
                     let scale = (camera.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
                     zoom(&mut self.camera, desktop.pointer_position, scale);
@@ -667,7 +671,7 @@ mod tests {
 
     #[test]
     fn grid_steps_at_double_zoom_preserve_the_zoom_anchor_and_do_not_redraw_between_steps() {
-        let mut wm = AxialWm::new();
+        let mut wm = AxialWm::new(Shortcuts::default(), DEFAULT_GRID, vec!["test".into()]).unwrap();
         wm.camera.scale = 2.;
         wm.camera.fractional_offset = [0.5, 0.25];
         let mut actions = Vec::new();

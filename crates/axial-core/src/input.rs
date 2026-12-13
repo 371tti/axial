@@ -9,6 +9,7 @@ use smithay::{
         libinput::LibinputInputBackend,
     },
     input::{keyboard::Keycode, pointer::AxisFrame},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
 };
 
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
@@ -16,6 +17,7 @@ use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, r
 #[derive(Default)]
 pub(super) struct Input {
     keys: HashMap<u32, bool>,
+    prefix: Option<(Keycode, u32, Option<WlSurface>)>,
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
     time: u32,
@@ -97,6 +99,26 @@ impl<W: WindowManager> Runtime<W> {
             pressed,
             grabbed,
         })?;
+        // Ordinary keys such as Home can start a shortcut, but a tap should
+        // still reach the original client. Don't replay it into a new focus.
+        if self
+            .input
+            .prefix
+            .as_ref()
+            .is_some_and(|(k, _, _)| pressed || *k == key)
+            && let Some((prefix, at, focus)) = self.input.prefix.take()
+        {
+            let send = disposition != InputDisposition::ConsumeChord
+                && !grabbed
+                && focus == self.control.keyboard_focus();
+            self.input.keys.insert(prefix.raw(), send);
+            self.control
+                .keyboard_input(prefix, KeyState::Pressed, at, send);
+        }
+        if disposition == InputDisposition::DeferKey {
+            self.input.prefix = Some((key, time, self.control.keyboard_focus()));
+            return Ok(());
+        }
         let send = forward(
             &mut self.input.keys,
             code,

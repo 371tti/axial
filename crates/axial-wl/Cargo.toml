@@ -8,3 +8,4 @@ drm = "0.14.1"
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 libc = "0.2"
 smithay = { version = "0.7.0", default-features = false, features = ["backend_libinput", "backend_session_libseat", "backend_udev", "desktop", "wayland_frontend"] }
+serde = { version = "1", features = ["derive"] }

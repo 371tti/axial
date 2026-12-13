@@ -1,4 +1,6 @@
-use std::error::Error;
+use std::{error::Error, ffi::OsString};
+
+pub use axial_wl::KeyboardConfig;
 
 pub use axial_renderer::{PULSE_SHADER, ShaderId, ShaderSource};
 pub use desktop::DesktopView;
@@ -85,6 +87,8 @@ pub struct WmResponse {
 }
 
 pub enum Action {
+    /// Executable and arguments, without an intermediate shell.
+    Launch(Vec<OsString>),
     Focus(Option<WindowId>),
     Configure(WindowId, ConfigureRequest),
     Close(WindowId),
@@ -104,6 +108,10 @@ pub enum InputDisposition {
     #[default]
     Forward,
     Consume,
+    /// Keep an ordinary key press pending until it is released or a chord is resolved.
+    DeferKey,
+    /// Consume this press together with its deferred prefix.
+    ConsumeChord,
 }
 
 #[derive(Clone, Copy, Debug)]

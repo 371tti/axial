@@ -4,7 +4,7 @@
 
 ## ビルドと画面を切り替えない検証
 
-Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libudev、xkbcommon、pkg-config が必要です。以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
+Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、xkbcommon、pkg-config が必要です。以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
 ```bash
 cargo build --workspace --locked
@@ -21,17 +21,58 @@ target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 
 `--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
 
+## 設定
+
+日本語コメント付きの [config.yaml](config.yaml) を用意しています。標準の保存先は `~/.config/axial/config.yaml` です。`XDG_CONFIG_HOME` を指定している場合はその下の `axial/config.yaml` を読みます。初回は次のようにコピーできます。
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
+mkdir -p "$dir"
+cp -n config.yaml "$dir/config.yaml"
+target/debug/axial --check-config
+```
+
+変更は次回起動時に反映されます。ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。グリッドと Mod はコマンドライン、環境変数、YAML の順で優先します。
+
+変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Enter**、リサイズを **Mod + Shift**、方向キーを **J / L / I / K** にする設定です。
+
+```yaml
+terminal: [konsole, --separate]
+shortcuts:
+  terminal: Mod+Enter
+  resize: Mod+Shift
+  carry_resize: Mod+Ctrl+Shift
+  left: J
+  right: L
+  up: I
+  down: K
+```
+
+`terminal` は実行ファイルと引数の配列です。シェルは介しません。`shortcuts` では物理キー名を使い、英字の大文字・小文字は区別しません。大文字の入力には `Shift` を明示します。同じ操作条件に対する二重割り当てはエラーになります。たとえば方向キーに `H` を使うなら、最小化の `Mod+H` も変更してください。
+
+### キーボードと日本語入力
+
+- 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
+- 既定の `ime: fcitx5` は、Axial から起動した GTK と Qt のアプリに `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
+- 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
+
 ## TTY での表示確認
 
-別の TTY にログインし、一般ユーザーでリポジトリのルートから実行します。例ではサイズ変更を試せる Zenity のテキスト表示を起動し、120秒で終了します。
+別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。
+
+```bash
+target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
+```
+
+**Home + Enter** で端末を開けます。既定の端末は Konsole です。**Mod + Q** で端末を閉じても Axial は動作を続けます。**Ctrl + Alt + Esc** で Axial を終了します。`--config` を省くとユーザーの設定、`--duration` を省くと時間制限なしで起動します。
+
+サイズ変更を試す場合は、次のように Zenity のテキスト表示を起動できます。`--` の後に指定したクライアントを閉じると Axial も終了します。
 
 ```bash
 GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
   --output DP-5 --hz 60 --duration 120 -- \
   zenity --text-info --filename=README.md --width=800 --height=600
 ```
-
-**Ctrl + Alt + Esc** で終了します。`--` 以降に指定したクライアントの終了時にも停止します。クライアントを省くと背景とカーソルだけを確認できます。`--duration` を省くと時間制限はありません。
 
 ## 操作
 

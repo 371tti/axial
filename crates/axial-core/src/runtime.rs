@@ -1,8 +1,5 @@
 use std::{
     ffi::OsString,
-    io,
-    os::unix::process::CommandExt,
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -23,14 +20,17 @@ use smithay::{
 };
 
 use crate::{
-    Action, Event, InputDisposition, Result, WindowId, WindowManager,
+    Action, Event, InputDisposition, KeyboardConfig, Result, WindowId, WindowManager,
     desktop::Desktop,
     input::Input,
     output::{TARGETS, allocate},
 };
 
+mod clients;
 #[cfg(test)]
 mod tests;
+
+use clients::Clients;
 
 const GPU_POLL: Duration = Duration::from_millis(2);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -43,6 +43,8 @@ pub struct Options {
     pub hz: Option<u32>,
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
+    pub keyboard: KeyboardConfig,
+    pub im_module: Option<OsString>,
 }
 
 pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
@@ -67,10 +69,16 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let (renderer, targets) = allocate(device.info())?;
     let mode = device.info().mode;
     let size = [mode.width, mode.height];
-    let control = WaylandControl::new(mode)?;
+    let control = WaylandControl::new(mode, &options.keyboard)?;
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
-    let mut rt = Runtime::new(wm, renderer, size, control)?;
+    let mut rt = Runtime::new(
+        wm,
+        renderer,
+        size,
+        control,
+        Clients::new(socket, mask, options.im_module),
+    )?;
     let mut output = device.bind(targets)?;
 
     rt.register_wayland(&event_loop, clients)?;
@@ -88,38 +96,19 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
 
     eprintln!(
         "Axial listening on {}. Ctrl+Alt+Esc to exit.",
-        socket.to_string_lossy()
+        rt.clients.display.to_string_lossy()
     );
-    let mut child = if let Some((program, args)) = options.command.split_first() {
-        let mut cmd = Command::new(program);
-        cmd.args(args)
-            .env("WAYLAND_DISPLAY", &socket)
-            .env_remove("WAYLAND_SOCKET")
-            .env_remove("DISPLAY");
-        // SAFETY: the only operation after fork is resetting the POSIX signal mask.
-        unsafe {
-            cmd.pre_exec(move || mask.thread_set_mask().map_err(io::Error::from));
-        }
-        Some(
-            cmd.spawn()
-                .map_err(|e| format!("launching {program:?}: {e}"))?,
-        )
-    } else {
-        None
-    };
-    handle.insert_source(signals, move |event, _, rt| {
-        if event.signal() != Signal::SIGCHLD {
-            rt.stop = true;
-        } else if let Some(child) = child.as_mut() {
+    if !options.command.is_empty() {
+        rt.clients.startup = Some(rt.clients.launch(&options.command)?);
+    }
+    handle.insert_source(signals, |event, _, rt| {
+        if event.signal() == Signal::SIGCHLD {
             rt.process(|rt| {
-                if let Some(status) = child.try_wait()? {
-                    if !status.success() {
-                        return Err(format!("startup client exited with {status}").into());
-                    }
-                    rt.stop = true;
-                }
+                rt.stop |= rt.clients.reap()?;
                 Ok(())
             });
+        } else {
+            rt.stop = true;
         }
     })?;
 
@@ -139,6 +128,7 @@ pub(super) struct Runtime<W> {
     pub desktop: Desktop,
     pub control: WaylandControl,
     pub input: Input,
+    clients: Clients,
     renderer: Renderer,
     pub stop: bool,
     error: Option<Box<dyn std::error::Error>>,
@@ -147,7 +137,13 @@ pub(super) struct Runtime<W> {
 }
 
 impl<W: WindowManager> Runtime<W> {
-    fn new(wm: W, mut renderer: Renderer, size: [u32; 2], control: WaylandControl) -> Result<Self> {
+    fn new(
+        wm: W,
+        mut renderer: Renderer,
+        size: [u32; 2],
+        control: WaylandControl,
+        clients: Clients,
+    ) -> Result<Self> {
         for &source in wm.shaders() {
             renderer.register_shader(source)?;
         }
@@ -156,6 +152,7 @@ impl<W: WindowManager> Runtime<W> {
             desktop: Desktop::new(size, &renderer)?,
             control,
             input: Input::default(),
+            clients,
             renderer,
             stop: false,
             error: None,
@@ -423,6 +420,11 @@ impl<W: WindowManager> Runtime<W> {
         let response = self.wm.update(&self.desktop.view(&self.control), event);
         for action in response.actions {
             match action {
+                Action::Launch(argv) => {
+                    if let Err(error) = self.clients.launch(&argv) {
+                        eprintln!("axial: {error}");
+                    }
+                }
                 Action::Focus(target) => self.focus(target)?,
                 Action::Configure(id, req) => self.control.configure(
                     self.desktop.toplevel(id)?,

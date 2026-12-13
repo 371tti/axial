@@ -1,0 +1,139 @@
+use std::{env, error::Error, fs, io, path::PathBuf};
+
+use axial_core::{KeyboardConfig, Options};
+use axial_wm::{AxialWm, DEFAULT_GRID, Shortcuts};
+use serde::Deserialize;
+
+pub const EXAMPLE: &str = include_str!("../config.yaml");
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    keyboard: KeyboardConfig,
+    ime: Ime,
+    terminal: Vec<String>,
+    pub grid: [u32; 2],
+    shortcuts: Shortcuts,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Ime {
+    Fcitx5,
+    Ibus,
+    Inherit,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            keyboard: KeyboardConfig::default(),
+            ime: Ime::Fcitx5,
+            terminal: vec!["konsole".into(), "--separate".into()],
+            grid: DEFAULT_GRID,
+            shortcuts: Shortcuts::default(),
+        }
+    }
+}
+
+fn user_path() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".config"))
+        })
+        .map(|p| p.join("axial/config.yaml"))
+}
+
+impl Config {
+    pub fn load(explicit: Option<PathBuf>) -> Result<(Self, String), Box<dyn Error>> {
+        let required = explicit.is_some();
+        let Some(path) = explicit.or_else(user_path) else {
+            return Ok((Self::default(), "built-in defaults".into()));
+        };
+        let label = path.display().to_string();
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                let config = serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
+                Ok((config, label))
+            }
+            Err(e) if !required && e.kind() == io::ErrorKind::NotFound => Ok((
+                Self::default(),
+                format!("built-in defaults, {label} not found"),
+            )),
+            Err(e) => Err(format!("{label}: {e}").into()),
+        }
+    }
+
+    pub fn apply(
+        mut self,
+        options: &mut Options,
+        mod_key: Option<&str>,
+    ) -> Result<AxialWm, Box<dyn Error>> {
+        if let Some(key) = mod_key {
+            self.shortcuts.modifier = key.into();
+        }
+        options.keyboard = self.keyboard;
+        options.im_module = match self.ime {
+            Ime::Fcitx5 => Some("fcitx".into()),
+            Ime::Ibus => Some("ibus".into()),
+            Ime::Inherit => None,
+        };
+        Ok(AxialWm::new(self.shortcuts, self.grid, self.terminal)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printed_configuration_matches_the_built_in_defaults() {
+        let example: Config = serde_saphyr::from_str(EXAMPLE).unwrap();
+        assert_eq!(example, Config::default());
+        let mut options = Options::default();
+        example.apply(&mut options, None).unwrap();
+        assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
+        options.keyboard.check_keymap().unwrap();
+    }
+
+    #[test]
+    fn editing_one_shortcut_or_keyboard_field_preserves_the_rest() {
+        let config: Config = serde_saphyr::from_str(
+            "shortcuts: {terminal: Ctrl+Alt+T}\nkeyboard: {repeat_rate: 0}\nime: inherit",
+        )
+        .unwrap();
+        assert_eq!(config.shortcuts.terminal, "Ctrl+Alt+T");
+        assert_eq!(config.shortcuts.pan, "Mod");
+        let mut options = Options::default();
+        config.apply(&mut options, None).unwrap();
+        assert_eq!(options.keyboard.repeat_rate, 0);
+        assert_eq!(options.keyboard.repeat_delay_ms, 600);
+        assert!(options.im_module.is_none());
+    }
+
+    #[test]
+    fn invalid_settings_never_silently_revert_to_defaults() {
+        for text in [
+            "shortcuts: {teminal: Mod+Enter}",
+            "ime: fcitx5\nime: ibus",
+            "keyboard: {repeat_rate: -1}",
+            "grid: [0, 32]",
+            "terminal: []",
+            "shortcuts: {terminal: Mod+Q}",
+        ] {
+            if let Ok(config) = serde_saphyr::from_str::<Config>(text) {
+                let mut options = Options::default();
+                assert!(
+                    config.apply(&mut options, None).is_err()
+                        || options.keyboard.check_keymap().is_err(),
+                    "accepted {text}",
+                );
+            }
+        }
+    }
+}

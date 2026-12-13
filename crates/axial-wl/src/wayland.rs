@@ -19,7 +19,7 @@ use smithay::{
     desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
-        keyboard::{FilterResult, KeyboardHandle},
+        keyboard::{FilterResult, KeyboardHandle, XkbConfig, xkb},
         pointer::{
             AxisFrame, ButtonEvent, ClickGrab, CursorImageStatus, MotionEvent, PointerHandle,
         },
@@ -54,6 +54,67 @@ pub struct OutputMode {
     pub width: u32,
     pub height: u32,
     pub refresh_millihz: u32,
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeyboardConfig {
+    pub layout: String,
+    pub variant: String,
+    pub model: String,
+    pub options: String,
+    pub repeat_delay_ms: i32,
+    pub repeat_rate: i32,
+}
+
+impl Default for KeyboardConfig {
+    fn default() -> Self {
+        Self {
+            layout: "jp".into(),
+            variant: String::new(),
+            model: "jp106".into(),
+            options: String::new(),
+            repeat_delay_ms: 600,
+            repeat_rate: 25,
+        }
+    }
+}
+
+impl KeyboardConfig {
+    fn xkb(&self) -> Result<XkbConfig<'_>, Box<dyn Error>> {
+        if self.repeat_rate < 0 || self.repeat_delay_ms < 0 {
+            return Err("keyboard.repeat_rate and repeat_delay_ms must be nonnegative".into());
+        }
+        if [&self.layout, &self.variant, &self.model, &self.options]
+            .into_iter()
+            .any(|s| s.contains('\0'))
+        {
+            return Err("keyboard XKB fields cannot contain NUL".into());
+        }
+        Ok(XkbConfig {
+            layout: &self.layout,
+            variant: &self.variant,
+            model: &self.model,
+            options: Some(self.options.clone()),
+            ..Default::default()
+        })
+    }
+
+    pub fn check_keymap(&self) -> Result<(), Box<dyn Error>> {
+        let cfg = self.xkb()?;
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        xkb::Keymap::new_from_names(
+            &context,
+            cfg.rules,
+            cfg.model,
+            cfg.layout,
+            cfg.variant,
+            cfg.options,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or("failed to compile the configured XKB keymap")?;
+        Ok(())
+    }
 }
 
 const MAX_CLIENTS: usize = 256;
@@ -161,7 +222,7 @@ pub struct WaylandControl {
 }
 
 impl WaylandControl {
-    pub fn new(mode: OutputMode) -> Result<Self, Box<dyn Error>> {
+    pub fn new(mode: OutputMode, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
         let width: i32 = mode.width.try_into()?;
         let height: i32 = mode.height.try_into()?;
         let refresh: i32 = mode.refresh_millihz.try_into()?;
@@ -206,7 +267,8 @@ impl WaylandControl {
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, "seat0");
-        let keyboard = seat.add_keyboard(Default::default(), 25, 600)?;
+        let keyboard =
+            seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
         let state = ProtocolState {
             display: handle.clone(),

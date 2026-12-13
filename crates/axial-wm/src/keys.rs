@@ -1,90 +1,87 @@
-// Smithay exposes physical XKB keycodes (Linux evdev + 8).
-const SUPER_LEFT: u32 = 133;
-const SUPER_RIGHT: u32 = 134;
+use std::ffi::{CString, c_char, c_int};
 
-#[derive(Default)]
-pub(super) struct Keys {
-    physical: Option<u32>,
-    main: [bool; 2],
-    ctrl: [bool; 2],
-    alt: [bool; 2],
+pub(super) const MOD: u8 = 1;
+pub(super) const CTRL: u8 = 2;
+pub(super) const ALT: u8 = 4;
+pub(super) const SHIFT: u8 = 8;
+pub(super) const SUPER: u8 = 16;
+
+const EV_KEY: c_int = 1;
+const XKB_OFFSET: u32 = 8;
+
+#[link(name = "evdev")]
+unsafe extern "C" {
+    fn libevdev_event_code_from_name(event_type: c_int, name: *const c_char) -> c_int;
 }
 
-impl Keys {
-    pub fn new(physical: Option<u32>) -> Self {
-        Self {
-            physical,
-            ..Self::default()
+/// None selects both Super keys. When a single modifier key is remapped,
+/// its counterpart remains available for the original modifier.
+#[derive(Clone, Copy)]
+pub(super) struct ModKey(Option<u32>);
+
+impl ModKey {
+    pub fn parse(name: &str) -> Result<Self, String> {
+        if name.eq_ignore_ascii_case("super") {
+            return Ok(Self(None));
+        }
+        Ok(Self(Some(match name.parse() {
+            Ok(code) => evdev(code)?,
+            Err(_) => keycode(name)?,
+        })))
+    }
+
+    pub fn modifier(self, key: u32) -> u8 {
+        match key {
+            k if self.0 == Some(k) => MOD,
+            133 | 134 if self.0.is_none() => MOD,
+            133 | 134 => SUPER,
+            37 | 105 => CTRL,
+            64 | 108 => ALT,
+            50 | 62 => SHIFT,
+            _ => 0,
         }
     }
 
-    pub fn active(&self) -> bool {
-        self.main.contains(&true)
-    }
-
-    pub fn ctrl(&self) -> bool {
-        self.ctrl.contains(&true)
-    }
-
-    pub fn alt(&self) -> bool {
-        self.alt.contains(&true)
-    }
-
-    pub fn update(&mut self, key: u32, pressed: bool) -> bool {
-        let slot = match key {
-            k if self.physical == Some(k) => &mut self.main[0],
-            SUPER_LEFT | SUPER_RIGHT if self.physical.is_none() => {
-                &mut self.main[(key - SUPER_LEFT) as usize]
-            }
-            37 => &mut self.ctrl[0],
-            105 => &mut self.ctrl[1],
-            64 => &mut self.alt[0],
-            108 => &mut self.alt[1],
-            _ => return false,
-        };
-        *slot = pressed;
-        true
+    pub fn named_modifier(self, token: &str) -> Option<u8> {
+        match token.to_ascii_lowercase().as_str() {
+            "mod" => Some(MOD),
+            "super" if self.0.is_none() => Some(MOD),
+            "super" => Some(SUPER),
+            "ctrl" | "control" => Some(CTRL),
+            "alt" => Some(ALT),
+            "shift" => Some(SHIFT),
+            _ => None,
+        }
     }
 }
 
-pub(super) fn arrow(key: u32) -> Option<(usize, i8)> {
-    match key {
-        113 => Some((0, -1)),
-        114 => Some((0, 1)),
-        111 => Some((1, -1)),
-        116 => Some((1, 1)),
-        _ => None,
+fn evdev(code: u32) -> Result<u32, String> {
+    if !(1..=0x2ff).contains(&code) {
+        return Err("evdev keycode must be between 1 and 767".into());
     }
+    Ok(code + XKB_OFFSET)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn either_side_keeps_the_modifier_active_until_both_are_up() {
-        let mut keys = Keys::default();
-        for key in [37, 64, SUPER_RIGHT, SUPER_LEFT, 105, 108] {
-            keys.update(key, true);
-        }
-        for key in [SUPER_RIGHT, 37, 108] {
-            keys.update(key, false);
-        }
-        assert!(keys.active() && keys.ctrl() && keys.alt());
-        keys.update(105, false);
-        assert!(keys.active() && !keys.ctrl() && keys.alt());
-        keys.update(SUPER_LEFT, false);
-        assert!(!keys.active());
+pub(super) fn keycode(value: &str) -> Result<u32, String> {
+    // A single digit is the number row, e.g. Mod+0.
+    if value.len() > 1
+        && let Ok(code) = value.parse()
+    {
+        return evdev(code);
     }
-
-    #[test]
-    fn a_custom_key_replaces_both_super_keys_and_can_be_one_side_of_ctrl() {
-        let mut keys = Keys::new(Some(37));
-        assert!(!keys.update(SUPER_LEFT, true));
-        assert!(!keys.update(SUPER_RIGHT, true));
-        keys.update(37, true);
-        assert!(keys.active() && !keys.ctrl());
-        keys.update(105, true);
-        assert!(keys.active() && keys.ctrl());
+    let name = value.to_ascii_uppercase();
+    let name = match name.strip_prefix("KEY_").unwrap_or(&name) {
+        "RETURN" => "ENTER",
+        "LEFTSUPER" => "LEFTMETA",
+        "RIGHTSUPER" => "RIGHTMETA",
+        "ESCAPE" => "ESC",
+        name => name,
+    };
+    let name = CString::new(format!("KEY_{name}")).map_err(|_| "a key name cannot contain NUL")?;
+    // SAFETY: the NUL-terminated name is valid throughout the lookup.
+    let code = unsafe { libevdev_event_code_from_name(EV_KEY, name.as_ptr()) };
+    if code <= 0 {
+        return Err(format!("unknown key name {value:?}"));
     }
+    evdev(code as u32)
 }
