@@ -468,7 +468,11 @@ impl WindowManager for AxialWm {
                 let before = self.bindings.mode();
                 let mod_before = self.bindings.mod_held();
                 let (input, command) = self.bindings.key(key, pressed, grabbed);
-                response.input = input;
+                response.input = if pressed && matches!(command, Some(Command::Step(..))) {
+                    InputDisposition::Repeat
+                } else {
+                    input
+                };
                 let after = self.bindings.mode();
                 let held = self.bindings.mod_held();
                 if held != mod_before {

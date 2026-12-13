@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -14,13 +17,68 @@ use smithay::{
 
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
 
-#[derive(Default)]
 pub(super) struct Input {
     keys: HashMap<u32, bool>,
     prefix: Option<(Keycode, u32, Option<WlSurface>)>,
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
     time: u32,
+    repeat: Option<KeyRepeat>,
+    repeat_delay: Duration,
+    repeat_interval: Option<Duration>,
+}
+
+#[derive(Clone, Copy)]
+struct KeyRepeat {
+    key: Keycode,
+    next: Instant,
+}
+
+impl Input {
+    pub(super) fn new(repeat_delay_ms: i32, repeat_rate: i32) -> Self {
+        let repeat_interval = (repeat_rate > 0)
+            .then(|| Duration::from_nanos((1_000_000_000 / repeat_rate as u64).max(1)));
+        Self {
+            keys: HashMap::new(),
+            prefix: None,
+            buttons: HashMap::new(),
+            last_hit: None,
+            time: 0,
+            repeat: None,
+            repeat_delay: Duration::from_millis(repeat_delay_ms as u64),
+            repeat_interval,
+        }
+    }
+
+    pub(super) fn repeat_at(&self) -> Option<Instant> {
+        self.repeat.map(|repeat| repeat.next)
+    }
+
+    pub(super) fn repeat_due(&self, now: Instant) -> Option<Keycode> {
+        self.repeat
+            .filter(|repeat| repeat.next <= now)
+            .map(|repeat| repeat.key)
+    }
+
+    fn start_repeat(&mut self, key: Keycode) {
+        self.repeat = self.repeat_interval.map(|_| KeyRepeat {
+            key,
+            next: Instant::now() + self.repeat_delay,
+        });
+    }
+
+    fn advance_repeat(&mut self, key: Keycode, now: Instant) {
+        self.repeat = self.repeat_interval.map(|interval| KeyRepeat {
+            key,
+            next: now + interval,
+        });
+    }
+
+    fn cancel_repeat(&mut self, key: Keycode) {
+        if self.repeat.is_some_and(|repeat| repeat.key == key) {
+            self.repeat = None;
+        }
+    }
 }
 
 // A change of modifiers, focus policy or grab between press and release must
@@ -99,6 +157,11 @@ impl<W: WindowManager> Runtime<W> {
             pressed,
             grabbed,
         })?;
+        if pressed && disposition == InputDisposition::Repeat {
+            self.input.start_repeat(key);
+        } else if !pressed {
+            self.input.cancel_repeat(key);
+        }
         // Ordinary keys such as Home can start a shortcut, but a tap should
         // still reach the original client. Don't replay it into a new focus.
         if self
@@ -126,6 +189,23 @@ impl<W: WindowManager> Runtime<W> {
             grabbed || disposition == InputDisposition::Forward,
         );
         self.control.keyboard_input(key, state, time, send);
+        Ok(())
+    }
+
+    pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
+        let Some(key) = self.input.repeat_due(now) else {
+            return Ok(());
+        };
+        let disposition = self.update(Event::KeyboardKey {
+            key: key.raw(),
+            pressed: true,
+            grabbed: self.control.keyboard_is_grabbed(),
+        })?;
+        if disposition == InputDisposition::Repeat {
+            self.input.advance_repeat(key, now);
+        } else {
+            self.input.cancel_repeat(key);
+        }
         Ok(())
     }
 

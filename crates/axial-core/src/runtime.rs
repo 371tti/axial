@@ -70,6 +70,10 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let mode = device.info().mode;
     let size = [mode.width, mode.height];
     let control = WaylandControl::new(mode, &options.keyboard)?;
+    let input = Input::new(
+        options.keyboard.repeat_delay_ms,
+        options.keyboard.repeat_rate,
+    );
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
     let profiles = std::env::var_os("XDG_DATA_HOME")
@@ -83,6 +87,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         renderer,
         size,
         control,
+        input,
         Clients::new(socket, mask, options.im_module, profiles),
     )?;
     let mut output = device.bind(targets)?;
@@ -151,6 +156,7 @@ impl<W: WindowManager> Runtime<W> {
         mut renderer: Renderer,
         size: [u32; 2],
         control: WaylandControl,
+        input: Input,
         clients: Clients,
     ) -> Result<Self> {
         for &source in wm.shaders() {
@@ -160,7 +166,7 @@ impl<W: WindowManager> Runtime<W> {
             wm,
             desktop: Desktop::new(size, &renderer)?,
             control,
-            input: Input::default(),
+            input,
             clients,
             renderer,
             stop: false,
@@ -218,6 +224,7 @@ impl<W: WindowManager> Runtime<W> {
             if let Some(error) = self.error.take() {
                 return Err(error);
             }
+            self.repeat_key(Instant::now())?;
             if !output.is_active() {
                 return Ok(());
             }
@@ -299,7 +306,7 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
-            timeout = [deadline, poll, retry.after, end]
+            timeout = [deadline, poll, retry.after, end, self.input.repeat_at()]
                 .into_iter()
                 .flatten()
                 .min()

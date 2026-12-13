@@ -112,6 +112,8 @@ pub enum InputDisposition {
     DeferKey,
     /// Consume this press together with its deferred prefix.
     ConsumeChord,
+    /// Consume a WM step key and repeat it while held.
+    Repeat,
 }
 
 #[derive(Clone, Copy, Debug)]

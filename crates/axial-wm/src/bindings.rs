@@ -176,7 +176,8 @@ impl Bindings {
     }
 
     pub fn zoom(&self) -> bool {
-        self.zoom == self.modifiers()
+        let modifiers = self.modifiers();
+        self.zoom == modifiers || self.modes.contains_key(&modifiers)
     }
 
     pub fn key(
@@ -362,7 +363,7 @@ mod tests {
         assert!(b.zoom());
         assert_eq!(b.mode(), Some(Mode::Carry));
         b.key(64, true, false);
-        assert!(!b.zoom());
+        assert!(b.zoom());
         assert_eq!(b.mode(), Some(Mode::CarryResize));
         assert_eq!(b.key(46, true, false).1, None);
         b.key(134, false, false);
