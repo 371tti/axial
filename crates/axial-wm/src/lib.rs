@@ -367,14 +367,31 @@ impl WindowManager for AxialWm {
         }
         let view = self.view;
         match event {
+            Event::WorkAreaChanged => {
+                let size = work_area(desktop, false).1;
+                for window in &self.windows {
+                    if window.maximized && !window.fullscreen && desktop.window(window.id).is_some()
+                    {
+                        actions.push(Action::Configure(
+                            window.id,
+                            ConfigureRequest {
+                                size: Some(size),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
+            }
             // Let the first XDG configure give the client its preferred size.
             Event::WindowCreated(id) => self.windows.push(Window::new(id)),
             Event::WindowMapped(id) => {
                 let size = desktop.window(id).unwrap().size.unwrap();
-                let output = desktop.output_size;
+                let ([x, y], output) = work_area(desktop, false);
+                let mut camera = view.camera();
+                geometry::pan(&mut camera, [x, y].map(|n| f64::from(n) / view.scale));
                 let scale = fit(output, size).min(1.);
                 let cascade = (self.windows.len() - 1) % 6;
-                let anchor = centered(view.camera(), output, size, scale, cascade, self.grid);
+                let anchor = centered(camera, output, size, scale, cascade, self.grid);
                 let window = self.window(id);
                 window.placement = Placement {
                     anchor,
@@ -413,7 +430,7 @@ impl WindowManager for AxialWm {
                     if !was_filling {
                         window.restore_size = desktop.window(id).and_then(|w| w.size);
                     }
-                    Some(desktop.output_size)
+                    Some(work_area(desktop, window.fullscreen).1)
                 } else {
                     window.restore_size.take()
                 };
@@ -589,6 +606,22 @@ impl WindowManager for AxialWm {
     }
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
+        // A virtual seat uses the settled world geometry. Screen-space transitions
+        // and Mod guides belong to the physical viewport.
+        if let Some(camera) = desktop.viewport {
+            let items = self
+                .windows
+                .iter()
+                .filter(|w| !w.minimized)
+                .filter_map(|w| w.target(desktop, self.view))
+                .map(|(placement, _)| LayoutItem::Window(placement))
+                .collect();
+            return Layout {
+                camera,
+                items,
+                next_frame: false,
+            };
+        }
         let (camera, guides, mut next_frame) = self.view_at(now);
         let mut items = Vec::with_capacity(self.windows.len() + if guides > 0. { 5 } else { 0 });
         if guides > 0. && self.animation.grid_opacity > 0. {
@@ -617,6 +650,15 @@ impl WindowManager for AxialWm {
             items,
             next_frame,
         }
+    }
+}
+
+fn work_area(desktop: &DesktopView<'_>, fullscreen: bool) -> ([i32; 2], [u32; 2]) {
+    let [x, y, w, h] = desktop.work_area;
+    if fullscreen {
+        ([0; 2], desktop.output_size)
+    } else {
+        ([x, y], [w.max(1) as u32, h.max(1) as u32])
     }
 }
 

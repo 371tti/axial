@@ -11,7 +11,7 @@ Axial は、2 次元論理空間上の矩形を合成する Vulkan ベースの 
 - 不要な抽象化・コピー・待機・特殊処理経路を導入しない。
 - Protocol・GPU API・外部リソースの利用契約を守る。
 
-本書は初期実装の仕様であり、将来の完成形を規定するものではない。
+本書は対話セッションとエージェント利用に共通する実装仕様を示す。
 汎用的な機構で複雑性を管理するのではなく、対象範囲を制限して複雑性そのものを減らす。
 
 ## 2. Crate Structure
@@ -115,7 +115,14 @@ enum InputDisposition {
 - 入力の消費・転送は WL の Grab・Serial・Seat の規則に従う。転送済みの押下と解放の整合性を維持する。
 - Protocol 要求は対象 ID と状態を検証して適用する。
 
-WM は同一 Process 内で実行する。IPC・Serialization・Hot Reload は導入しない。
+WM は同一プロセスから直接呼び出す。外部シェルは Wayland クライアントとして接続し、Agent は起動時に指定されたローカルソケットから入力と画像を要求する。どちらも状態変更を EventLoop に集約する。
+
+### セッションとシェル
+
+- アプリとシェルに同じ Wayland 接続先と IME 設定を渡す。親の X11、固定の Wayland FD、起動トークン、別ウィンドウの CLI 接続は継承しない。ホーム、アプリ設定、認証状態は利用者のものを使う。既存の別プロファイルは移動・削除しない。
+- YAML の `shell` はセッション開始時に実行する argv。通常ウィンドウ起動と同じ処理で子プロセスを管理する。シェル終了後もセッションを維持する。
+- `zwlr_layer_shell_v1` の Background、Bottom、通常ウィンドウ、Top、Overlay の順に合成する。Layer は出力の座標に固定し、WM カメラによる移動やズームを適用しない。ヒット判定は描画の逆順を用いる。
+- パネルの予約領域を除いた矩形を通常配置・最大化に、出力全体を全画面表示に使う。キーボードの対話指定と既存の Grab を尊重する。
 
 ### Configure
 
@@ -131,7 +138,7 @@ ACK と Buffer Commit は区別する。応答まで現在の確定済み Conten
 
 ## 5. Logical Space / Layout
 
-初期実装では単一の論理空間と単一の Viewport を使用する。World は座標系であり、Image や独立した Registry を持たない。
+単一の論理空間を複数の Viewport から参照する。ウィンドウ、重なり順、コミット済み Texture は共有し、Viewport ごとにカメラと Seat を一つ持つ。主画面のアニメーションは別のカメラには適用しない。追加 Viewport は同じ出力寸法で要求時にだけ描画する。空間全体を覆う Image は作らない。
 
 ```rust
 struct Rect {
@@ -225,9 +232,17 @@ Protocol Commit
 
 原子性は EventLoop の処理境界によって確保する。非同期処理や外部 Protocol 要求をまたぐ原子性・Rollback は提供しない。
 
-## 8. Texture / SHM
+## 8. Client Buffer / Texture
 
-初期実装の Client Buffer は SHM のみとする。内部生成 Texture も許容する。
+### Linux DMA-BUF
+
+Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組だけを通知する。クライアントから受け取った寸法、Plane、Offset、Stride を検証し、FD を複製して取り込む。DMA-BUF の内容を CPU で転送しない。レンダリング完了を待つための同期と、外部所有権の移譲を区別する。
+
+単一 Plane の AR24 と XR24 を扱う。Vulkan への取り込み成功後に `wl_buffer` の作成成功を通知し、同じ Buffer への再 Attach では Image を再利用する。描画時に DMA-BUF の書き込み完了を示す sync file を取り出し、一時的な Vulkan Semaphore として GPU で待つ。Queue Family の所有権は FOREIGN から取得し、Sample 後に FOREIGN へ返す。
+
+確定済み Surface と実行中の Submission が Texture を共有する。最後の参照が消えるまで対応する Buffer の利用権を維持する。未確定の Attach、再 Attach、複数 Surface、クライアント切断でも早期 Release や二重 Release を起こさない。利用権は `wl_buffer` 単位で管理し、クライアントは Release まで同じメモリを別名でも上書きしない。
+
+### SHM
 
 Core は Surface ごとの現在の Texture を保持する。Renderer は Texture の Image・Staging・Upload 状態を管理する。
 
@@ -240,7 +255,7 @@ Client SHM
     → Sampled Image
 ```
 
-新しい Buffer が確定した時点で Client Memory を Renderer 所有の Staging にコピーする。Core は WL の読み取り処理と Renderer の Staging Allocation を接続する。
+新しい SHM Buffer が確定した時点で Client Memory を Renderer 所有の Staging にコピーする。Core は WL の読み取り処理と Renderer の Staging Allocation を接続する。
 
 - Smithay の SHM 読み取り機構を利用し、Format・Extent・Stride・Offset・メモリ範囲を検証する。
 - ARGB8888 / XRGB8888 を初期対応 Format とする。
@@ -406,11 +421,11 @@ GPU Completion と KMS による利用終了は独立した条件である。
 
 ## 13. Physical Output
 
-Single GPU・Single Output を前提とし、Vulkan WSI は使用しない。
+物理出力では同じ GPU の GBM、Vulkan、Atomic KMS を使う。
 
 ```text
-Vulkan RenderTarget
-    → DMA-BUF Export
+GBM Scanout Buffer
+    → DMA-BUF Import into Vulkan RenderTarget
     → DRM Framebuffer
     → Atomic KMS
     → Display
@@ -421,13 +436,19 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 ### Capability
 
 - `VK_EXT_physical_device_drm` により Vulkan と DRM Device を対応付ける。
-- Rendering・External Memory Export・KMS Scanout の共通 Format / Modifier を検証する。
+- Rendering・External Memory Import・KMS Scanout の共通 Format / Modifier を検証する。
 - Vulkan の External Image Format Capability と Plane Layout を取得する。
 - DRM Framebuffer の Fourcc・Modifier・Plane・Pitch・Offset を正しく設定する。
 - Modifier の内部構造を独自に解釈しない。
 - FD の寿命と所有権移譲を RAII で管理する。
 
 最初は実機で確認した単一の構成を対象とする。必要な機能がない環境では原因を明示して終了する。
+
+### Capture と Headless
+
+`render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に Frame ID と上から下に詰めた BGRA8 を渡す。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
+
+Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。追加 Seat は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
 ### Double Buffering
 
@@ -454,22 +475,7 @@ Available → Rendering → Ready → Queued → ScanningOut
 
 ## 14. Scheduling / EventLoop
 
-描画需要は単一の Dirty Flag で管理する。
-
-```rust
-struct RenderDemand {
-    dirty: bool,
-}
-```
-
-Dirty の発生源は確定済み Surface の変化、WM の配置・Camera・Parameters・Cursor の変更、Animation の開始、処理可能な可視 Surface の Frame Callback 要求とする。
-
-```text
-CanRender = Dirty
-         && GpuIdle
-         && NoPendingPageFlip
-         && TargetAvailable
-```
+主画面の描画需要は Surface、WM、Cursor、Animation の変更を示す Dirty Flag、可視 Surface の Frame Callback、主画面の取得要求のいずれかで発生する。追加 Viewport は取得要求があるときだけ描画する。双方に需要がある場合は交互に選び、追加 Viewport の要求は到着順に処理する。GPU と PageFlip の完了まで次の提出を行わない。
 
 描画可能になった時点で最新状態から Layout と DrawList を生成する。
 
@@ -497,7 +503,9 @@ GPU Completion と PageFlip は別の Event とする。PageFlip を継続描画
 
 ## 15. Wayland / Input
 
-Smithay を利用する。初期 Protocol は `wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` とする。
+Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。
+
+`wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
 
 必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
 
@@ -507,7 +515,7 @@ Smithay を利用する。初期 Protocol は `wl_compositor`、`wl_shm`、`wl_s
 
 Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。
 
-初期実装では PageFlip 成功を通知の基準とする。
+物理出力は PageFlip 成功、ヘッドレスと仮想 Viewport は描画完了を通知の基準とする。
 
 - Submission の対象となる可視 Surface の確定済み Callback を WL がまとめて取得し、対応する表示結果まで保持する。
 - 表示成功時は該当 Callback を一度だけ通知し、提出後に確定した Callback は次回以降に処理する。
@@ -557,16 +565,23 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 
 自動 Device Recovery・DeviceEpoch・復旧用画像バックアップは導入しない。
 
-## 17. Initial Scope
+### Computer Use の境界
 
-| 項目 | 初期実装 |
+- 初期状態で制御ソケットを作らない。明示した Seat ごとに、本人所有で非公開の XDG_RUNTIME_DIR に Unix ソケットを作る。同一ユーザー内でデスクトップを共有する信頼モデルである。
+- Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
+- 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
+- [操作とデータ形式](README.md#computer-use) を公開契約とする。
+
+## 17. Scope
+
+| 項目 | 仕様 |
 |---|---|
 | PhysicalDevice / LogicalDevice / Graphics Queue | 各 1 |
 | GPU InFlight / EventLoop | 各 1 |
-| Output / Seat | 各 1 |
-| Logical Space / Viewport | 各 1 |
-| Client Buffer | SHM（ARGB8888 / XRGB8888） |
-| Scanout | DMA-BUF Export / Atomic KMS |
+| Output / Seat | 物理または Headless 1、追加 Seat は指定数 |
+| Logical Space / Viewport | 空間 1、Seat ごとに Viewport 1 |
+| Client Buffer | SHM / Linux DMA-BUF |
+| Scanout | GBM / DMA-BUF Import / Atomic KMS |
 | Scanout Buffer | 2 枚 |
 | State Management | Single Writer |
 | Composition | 一時的な DrawList |
@@ -579,9 +594,9 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 
 ### 非対応・非導入事項
 
-- Client DMA-BUF Import / Explicit Sync Protocol
-- 複数 GPU / 複数 Output / 複数 Seat
-- Fractional Scaling Protocol / Viewporter / Presentation Feedback
+- Explicit Sync Protocol
+- 複数 GPU / 複数物理 Output
+- Fractional Scaling Protocol / Presentation Feedback
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - 矩形単位の Damage Tracking / Occlusion Culling
@@ -592,8 +607,6 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 - 汎用 Transaction / Frame Queue / Resource Hazard Engine
 
 非対応機能のための Placeholder・Trait・Registry・設定項目は作らない。
-
-SHM のみをサポートする初期実装は、Axial の基礎を検証するための Compositor であり、一般的な GPU アクセラレーション対応 Client の日常利用を保証するものではない。
 
 ## 18. Implementation Order
 
@@ -629,13 +642,11 @@ SHM のみをサポートする初期実装は、Axial の基礎を検証する�
 - 自由な Window Placement と Interaction。
 - 固定 Interface の Custom Shader・Animation。
 
-ここまでを初期実装とする。
+### Phase 4 — Desktop / Agent
 
-### 次段階
-
-日常利用に向け、Client DMA-BUF Import と適切な Implicit / Explicit Synchronization、外部 Buffer の利用権・Release を優先して追加する。
-その後の複数 Output・描画品質・性能改善は、具体的な要求と計測結果に基づいて決定する。
-将来機能の内部構造は本書では規定しない。
+- セッションの起動環境と外部シェル。パネルの配置、入力、予約領域を確認する。
+- 実際の EGL / Vulkan クライアントで DMA-BUF の取り込み、表示、再利用を確認する。
+- 同じ画面の描画と取得、カメラの異なる複数 Seat での入力・画像・切断を確認する。
 
 ## 19. Acceptance Criteria
 
@@ -655,6 +666,10 @@ SHM のみをサポートする初期実装は、Axial の基礎を検証する�
 - [ ] KMS Commit 失敗時に ScanningOut / Queued Target を再利用しない。
 - [ ] Vulkan Validation Layer で未解決のエラーがない。
 - [ ] Custom Shader と Animation によって Axial 固有の表現が可能である。
+- [ ] シェルの重なり順、クリック対象、予約領域、最大化・全画面化が一致する。
+- [ ] EGL / Vulkan クライアントの DMA-BUF を再利用しても同期や描画が破綻しない。
+- [ ] 主画面の取得権限と追加 Seat の入力を分離し、切断時に押下を解放する。
+- [ ] 複数 Viewport の同時要求で画像が混在せず、物理表示の進行も止まらない。
 
 Validation Layer の成功だけで外部同期や Protocol の正当性が保証されるわけではない。実機試験と失敗経路の試験も行う。
 

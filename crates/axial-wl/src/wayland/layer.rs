@@ -1,0 +1,148 @@
+use smithay::{
+    delegate_layer_shell,
+    desktop::{LayerSurface, PopupKind, layer_map_for_output},
+    reexports::wayland_server::{
+        Resource,
+        protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    },
+    utils::Rectangle,
+    wayland::{
+        compositor::with_states,
+        shell::{
+            wlr_layer::{
+                Layer, LayerSurface as ProtocolLayerSurface, LayerSurfaceData,
+                WlrLayerShellHandler, WlrLayerShellState,
+            },
+            xdg::PopupSurface,
+        },
+    },
+};
+
+use super::{ProtocolState, WlEvent};
+
+impl WlrLayerShellHandler for ProtocolState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: ProtocolLayerSurface,
+        _output: Option<WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        self.layer_surfaces.insert(
+            surface.wl_surface().clone(),
+            LayerSurface::new(surface, namespace),
+        );
+    }
+
+    fn new_popup(&mut self, _parent: ProtocolLayerSurface, popup: PopupSurface) {
+        if self
+            .popups
+            .track_popup(PopupKind::Xdg(popup.clone()))
+            .is_err()
+        {
+            popup.xdg_popup().post_error(
+                smithay::reexports::wayland_protocols::xdg::shell::server::xdg_wm_base::Error::InvalidPopupParent,
+                "could not track layer popup",
+            );
+            return;
+        }
+        popup.with_pending_state(|state| {
+            state.geometry = state
+                .positioner
+                .get_unconstrained_geometry(Rectangle::from_size(self.output_size.into()));
+        });
+        self.events.push_back(WlEvent::TreeChanged);
+    }
+
+    fn layer_destroyed(&mut self, surface: ProtocolLayerSurface) {
+        self.popups.cleanup();
+        self.remove_layer(surface.wl_surface());
+    }
+}
+
+delegate_layer_shell!(ProtocolState);
+
+impl ProtocolState {
+    pub(super) fn remove_layer(&mut self, surface: &WlSurface) {
+        if let Some(layer) = self.layer_surfaces.remove(surface) {
+            layer_map_for_output(&self.output).unmap_layer(&layer);
+            self.events.push_back(WlEvent::LayersChanged);
+        }
+    }
+
+    pub(super) fn layer_commit(
+        &mut self,
+        surface: &WlSurface,
+        mapped: bool,
+        was_mapped: bool,
+    ) -> bool {
+        let Some(layer) = self.layer_surfaces.get(surface) else {
+            return true;
+        };
+        let protocol = layer.layer_surface();
+        if mapped && !protocol.ensure_configured() {
+            return false;
+        }
+        let mut map = layer_map_for_output(&self.output);
+        if was_mapped && !mapped {
+            map.unmap_layer(layer);
+            with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<LayerSurfaceData>()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .initial_configure_sent = false;
+            });
+        } else if mapped {
+            if was_mapped {
+                map.arrange();
+            } else {
+                map.map_layer(layer).expect("single output layer map");
+            }
+        } else {
+            // Let Smithay supply the initial dimensions after anchors and margins are committed.
+            let sent = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<LayerSurfaceData>()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .initial_configure_sent
+            });
+            if !sent {
+                map.map_layer(layer).expect("single output layer map");
+                protocol.send_configure();
+                map.unmap_layer(layer);
+            }
+            return true;
+        }
+        self.events.push_back(WlEvent::LayersChanged);
+        true
+    }
+}
+
+impl super::WaylandControl {
+    pub fn mapped_layers(&self) -> Vec<(LayerSurface, [i32; 2])> {
+        let map = layer_map_for_output(&self.output);
+        let mut result = Vec::new();
+        for kind in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {
+            for layer in map.layers_on(kind) {
+                let origin = map.layer_geometry(layer).unwrap().loc - layer.bbox().loc;
+                result.push((layer.clone(), [origin.x, origin.y]));
+            }
+        }
+        result
+    }
+
+    pub fn layer_zone(&self) -> [i32; 4] {
+        let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+        [zone.loc.x, zone.loc.y, zone.size.w, zone.size.h]
+    }
+}

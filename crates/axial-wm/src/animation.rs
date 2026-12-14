@@ -214,7 +214,7 @@ pub(super) struct WindowMotion {
 }
 
 impl Window {
-    fn target(
+    pub(super) fn target(
         &self,
         desktop: &DesktopView<'_>,
         view: Viewport,
@@ -222,11 +222,10 @@ impl Window {
         let committed = desktop.window(self.id)?.size?;
         let size = desktop.pending_size(self.id).unwrap_or(committed);
         let (mut origin, mut fractional_offset, mut scale) = if self.fills() {
-            (
-                view.normal.origin,
-                view.normal.fractional_offset,
-                fit(desktop.output_size, size),
-            )
+            let (offset, area) = crate::work_area(desktop, self.fullscreen);
+            let mut camera = view.normal;
+            pan(&mut camera, offset.map(f64::from));
+            (camera.origin, camera.fractional_offset, fit(area, size))
         } else {
             let (origin, fraction) = self.placement.origin(size);
             (origin, fraction, self.placement.scale)

@@ -31,10 +31,13 @@ use smithay::{
             get_region_attributes, with_states,
         },
         shell::xdg::SurfaceCachedState,
+        viewporter::{ViewportCachedState, ensure_viewport_valid},
     },
 };
 
-use super::{ClientState, ProtocolState, ShmContent, WaylandControl, WlEvent, reject};
+use super::{
+    ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent, reject,
+};
 mod children;
 pub(super) use children::ChildUpdate;
 pub use children::surface_position;
@@ -66,13 +69,14 @@ pub enum BufferUpdate {
     Unchanged,
     Detached,
     Content(ShmContent),
+    Dmabuf(Arc<DmabufContent>),
 }
 
 pub struct SurfaceCommit {
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
     pub size: Option<[u32; 2]>,
-    pub transform: Transform,
+    pub uv: [[f32; 2]; 4],
     pub delta: Option<Point<i32, Logical>>,
 }
 
@@ -114,6 +118,9 @@ impl Cacheable for Changes {
         if let BufferUpdate::Content(content) = &self.buffer {
             content.committed();
         }
+        if let BufferUpdate::Dmabuf(content) = &self.buffer {
+            content.committed();
+        }
         mem::take(self)
     }
 
@@ -132,7 +139,8 @@ impl Cacheable for Changes {
 
 struct SurfaceInfo {
     client_surfaces: Arc<AtomicUsize>,
-    extent: Cell<Option<[u32; 2]>>,
+    // Retained across viewport-only commits, after the attachment is consumed.
+    buffer: Cell<Option<([u32; 2], bool)>>,
     position: Cell<Option<[i32; 2]>>,
 }
 
@@ -159,7 +167,7 @@ impl CompositorHandler for ProtocolState {
         with_states(surface, |states| {
             states.data_map.insert_if_missing(|| SurfaceInfo {
                 client_surfaces: count.clone(),
-                extent: Cell::new(None),
+                buffer: Cell::new(None),
                 position: Cell::new(Some([0; 2])),
             });
         });
@@ -178,15 +186,18 @@ impl CompositorHandler for ProtocolState {
             let changes = changes.current();
             self.child_updates
                 .extend(changes.children.drain(..).map(|(op, _)| op));
-            let previous = info.extent.get();
-            let extent = match &changes.buffer {
-                BufferUpdate::Content(content) => Some([content.width, content.height]),
+            let previous = info.buffer.get();
+            let buffer = match &changes.buffer {
+                BufferUpdate::Content(content) => Some(([content.width, content.height], false)),
+                BufferUpdate::Dmabuf(content) => {
+                    Some((content.size(), content.dmabuf.y_inverted()))
+                }
                 BufferUpdate::Detached => None,
                 BufferUpdate::Unchanged => previous,
             };
             // Non-positive scales were rejected at the wl_surface request boundary.
             let scale = attrs.buffer_scale as u32;
-            if extent.is_some_and(|size| size.iter().any(|n| !n.is_multiple_of(scale))) {
+            if buffer.is_some_and(|(size, _)| size.iter().any(|n| !n.is_multiple_of(scale))) {
                 surface.post_error(
                     wl_surface::Error::InvalidSize,
                     "buffer size is not a multiple of its scale",
@@ -209,18 +220,41 @@ impl CompositorHandler for ProtocolState {
                 cursor.hotspot = (x, y).into();
                 changes.delta = None;
             }
-            info.extent.set(extent);
+            info.buffer.set(buffer);
             let transform = Transform::from(attrs.buffer_transform);
-            let size = extent.map(|[w, h]| {
-                let size = Size::<u32, Buffer>::from((w, h)).to_logical(scale, transform);
-                [size.w, size.h]
-            });
+            let mut uv = [[0.; 2]; 4];
+            let size = if let Some(([w, h], inverted)) = buffer {
+                let logical = Size::<i32, Buffer>::from((w as i32, h as i32))
+                    .to_logical(scale as i32, transform);
+                if !ensure_viewport_valid(states, logical) {
+                    return None;
+                }
+                let viewport = *states.cached_state.get::<ViewportCachedState>().current();
+                let size = viewport.size().unwrap_or(logical);
+                // wp_viewport crops in surface coordinates, after buffer scale and rotation.
+                let src = viewport
+                    .src
+                    .unwrap_or_else(|| smithay::utils::Rectangle::from_size(logical.to_f64()));
+                uv = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| {
+                    let point =
+                        Point::from((src.loc.x + x * src.size.w, src.loc.y + y * src.size.h));
+                    let p = point.to_buffer(scale as f64, transform, &logical.to_f64());
+                    let v = (p.y / f64::from(h)) as f32;
+                    [
+                        (p.x / f64::from(w)) as f32,
+                        if inverted { 1. - v } else { v },
+                    ]
+                });
+                Some([size.w as u32, size.h as u32])
+            } else {
+                None
+            };
             Some((
                 SurfaceCommit {
                     surface: surface.clone(),
                     buffer: mem::take(&mut changes.buffer),
                     size,
-                    transform,
+                    uv,
                     delta: changes.delta.take(),
                 },
                 mem::take(&mut changes.changed),
@@ -230,7 +264,10 @@ impl CompositorHandler for ProtocolState {
         let Some((commit, changed, was_mapped)) = result else {
             return;
         };
-        if self.xdg_commit(surface, &commit.buffer, was_mapped) && changed {
+        if self.xdg_commit(surface, &commit.buffer, was_mapped)
+            && self.layer_commit(surface, commit.size.is_some(), was_mapped)
+            && changed
+        {
             self.events.push_back(WlEvent::SurfaceCommitted(commit));
         }
     }
@@ -245,6 +282,7 @@ impl CompositorHandler for ProtocolState {
             *changes.pending() = Changes::default();
             changes.current().callbacks.clear();
         });
+        self.remove_layer(surface);
         self.cleanup_popups();
         self.events
             .push_back(WlEvent::SurfaceDestroyed(surface.clone()));
@@ -322,13 +360,21 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 }
                 let buffer = match buffer {
                     None => BufferUpdate::Detached,
-                    Some(buffer) => match state.shm_leases.attach(buffer) {
-                        Ok(content) => BufferUpdate::Content(content),
-                        Err(error) => {
-                            reject(surface, &error.to_string());
-                            return;
+                    Some(buffer) => {
+                        if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                            BufferUpdate::Dmabuf(
+                                state.dmabuf_leases.attach(buffer.clone(), dmabuf.clone()),
+                            )
+                        } else {
+                            match state.shm_leases.attach(buffer) {
+                                Ok(content) => BufferUpdate::Content(content),
+                                Err(error) => {
+                                    reject(surface, &error.to_string());
+                                    return;
+                                }
+                            }
                         }
-                    },
+                    }
                 };
                 with_states(surface, |states| {
                     let mut changes = states.cached_state.get::<Changes>();
@@ -423,6 +469,10 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     let mut xdg = states.cached_state.get::<SurfaceCachedState>();
                     let geometry = xdg.current().geometry;
                     pending.changed |= xdg.pending().geometry != geometry;
+                    let mut viewport = states.cached_state.get::<ViewportCachedState>();
+                    let current = *viewport.current();
+                    pending.changed |= viewport.pending().dst != current.dst
+                        || viewport.pending().src != current.src;
                 });
             }
             _ => {}
@@ -474,12 +524,25 @@ impl WaylandControl {
             self.output.enter(surface);
         }
         frames.visible = visible;
-        for surface in &frames.visible {
+        Self::collect_callbacks(&mut frames.submitted, &frames.visible);
+    }
+
+    pub fn begin_virtual_frame(&mut self, visible: &HashSet<WlSurface>) {
+        // A capture drives clients outside the physical viewport without
+        // changing wl_output membership or stealing an outstanding page flip.
+        Self::collect_callbacks(&mut self.frames.submitted, visible);
+    }
+
+    fn collect_callbacks(
+        submitted: &mut Vec<(WlSurface, Vec<FrameCallback>)>,
+        visible: &HashSet<WlSurface>,
+    ) {
+        for surface in visible {
             let callbacks = with_states(surface, |states| {
                 mem::take(&mut states.cached_state.get::<Changes>().current().callbacks)
             });
             if !callbacks.is_empty() {
-                frames.submitted.push((surface.clone(), callbacks));
+                submitted.push((surface.clone(), callbacks));
             }
         }
     }

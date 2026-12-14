@@ -1,8 +1,12 @@
+mod dmabuf;
 mod ime;
+mod layer;
 mod shm;
 mod surface;
+mod toplevel_list;
 mod xdg;
 
+pub use dmabuf::DmabufContent;
 pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
 
@@ -37,7 +41,9 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
-        output::OutputHandler,
+        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
+        output::{OutputHandler, OutputManagerState},
         selection::{
             SelectionHandler,
             data_device::{
@@ -45,7 +51,10 @@ use smithay::{
                 set_data_device_focus,
             },
         },
-        shell::xdg::{ToplevelSurface, XdgShellState},
+        shell::{
+            wlr_layer::WlrLayerShellState,
+            xdg::{ToplevelSurface, XdgShellState},
+        },
         shm::ShmState,
     },
 };
@@ -125,13 +134,15 @@ const MAX_PROTOCOL_OBJECTS_PER_CLIENT: usize = 4096;
 const WL_DISPLAY_NO_MEMORY: u32 = 2;
 
 pub enum WlEvent {
+    ImportDmabuf(smithay::backend::allocator::dmabuf::Dmabuf, ImportNotifier),
     SurfaceCommitted(SurfaceCommit),
     SurfaceDestroyed(WlSurface),
     TreeChanged,
     ToplevelCreated(ToplevelSurface),
     ToplevelDestroyed(ToplevelSurface),
+    LayersChanged,
     ConfigureAck(WlSurface),
-    CursorImageChanged(CursorImageStatus),
+    CursorImageChanged(String, CursorImageStatus),
     MoveRequest(ToplevelSurface, u32, [f64; 2]),
     ResizeRequest(ToplevelSurface, u32, [f64; 2], xdg_toplevel::ResizeEdge),
     ToplevelRequest(ToplevelSurface, ToplevelRequest),
@@ -158,11 +169,17 @@ struct ProtocolState {
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
+    layer_shell: WlrLayerShellState,
     shm: ShmState,
+    dmabuf: DmabufState,
+    dmabuf_global: Option<DmabufGlobal>,
+    dmabuf_leases: dmabuf::DmabufLeases,
     data_device: DataDeviceState,
     seats: SeatState<Self>,
     popups: PopupManager,
-    popup_grab: Option<(Seat<Self>, PopupGrab<Self>)>,
+    popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
+    layer_surfaces: HashMap<WlSurface, smithay::desktop::LayerSurface>,
+    output: Output,
     output_size: (i32, i32),
     events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
@@ -171,10 +188,13 @@ struct ProtocolState {
     region_rects: usize,
     surface_count: usize,
     surface_requests: usize,
-    last_press: Option<(Serial, WlSurface)>,
+    last_press: HashMap<Seat<Self>, (Serial, WlSurface)>,
+    foreign_toplevel_list: ForeignToplevelListState,
+    foreign_toplevel_handles: HashMap<ObjectId, ForeignToplevelHandle>,
 }
 
 delegate_output!(ProtocolState);
+smithay::delegate_viewporter!(ProtocolState);
 delegate_seat!(ProtocolState);
 impl SeatHandler for ProtocolState {
     type KeyboardFocus = WlSurface;
@@ -186,12 +206,13 @@ impl SeatHandler for ProtocolState {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        self.last_press = None;
+        self.last_press.remove(seat);
         set_data_device_focus(&self.display, seat, focused.and_then(Resource::client));
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
-        self.events.push_back(WlEvent::CursorImageChanged(image));
+    fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
+        self.events
+            .push_back(WlEvent::CursorImageChanged(seat.name().into(), image));
     }
 }
 
@@ -211,11 +232,40 @@ impl ClientDndGrabHandler for ProtocolState {}
 impl ServerDndGrabHandler for ProtocolState {}
 
 delegate_data_device!(ProtocolState);
+smithay::delegate_dmabuf!(ProtocolState);
+
+impl DmabufHandler for ProtocolState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        use smithay::backend::allocator::Buffer;
+        let size = dmabuf.size();
+        if size.w <= 0 || size.h <= 0 {
+            notifier.invalid_dimensions();
+            return;
+        }
+        if dmabuf.num_planes() != 1 {
+            notifier.invalid_format();
+            return;
+        }
+        self.events
+            .push_back(WlEvent::ImportDmabuf(dmabuf, notifier));
+    }
+}
 
 pub struct WaylandControl {
     display: Display<ProtocolState>,
     state: ProtocolState,
     clients: VecDeque<ClientId>,
+    inputs: Vec<Seat<ProtocolState>>,
+    selected: usize,
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     output: Output,
@@ -223,6 +273,38 @@ pub struct WaylandControl {
 }
 
 impl WaylandControl {
+    pub fn dmabuf_imported(notifier: ImportNotifier) {
+        if let Err(error) = notifier.successful::<ProtocolState>() {
+            eprintln!("axial: DMA-BUF client disconnected during import: {error}");
+        }
+    }
+
+    pub fn enable_dmabuf(
+        &mut self,
+        formats: &[(u32, u64)],
+        device: Option<(u32, u32)>,
+    ) -> Result<(), Box<dyn Error>> {
+        if formats.is_empty() {
+            return Ok(());
+        }
+        let formats = formats
+            .iter()
+            .map(|&(code, modifier)| smithay::backend::allocator::Format {
+                code: code.try_into().expect("renderer advertised invalid fourcc"),
+                modifier: modifier.into(),
+            });
+        let display = &self.state.display;
+        let dmabuf = &mut self.state.dmabuf;
+        self.state.dmabuf_global = Some(if let Some((major, minor)) = device {
+            let feedback =
+                DmabufFeedbackBuilder::new(libc::makedev(major, minor), formats).build()?;
+            dmabuf.create_global_with_default_feedback::<ProtocolState>(display, &feedback)
+        } else {
+            dmabuf.create_global::<ProtocolState>(display, formats)
+        });
+        Ok(())
+    }
+
     pub fn new(mode: OutputMode, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
         let width: i32 = mode.width.try_into()?;
         let height: i32 = mode.height.try_into()?;
@@ -253,9 +335,11 @@ impl WaylandControl {
             Some(Scale::Integer(1)),
             Some((0, 0).into()),
         );
+        OutputManagerState::new_with_xdg_output::<ProtocolState>(&handle);
         output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
+        smithay::wayland::viewporter::ViewporterState::new::<ProtocolState>(&handle);
         let shell = XdgShellState::new_with_capabilities::<ProtocolState>(
             &handle,
             [
@@ -264,7 +348,9 @@ impl WaylandControl {
                 xdg_toplevel::WmCapabilities::Minimize,
             ],
         );
+        let layer_shell = WlrLayerShellState::new::<ProtocolState>(&handle);
         let shm = ShmState::new::<ProtocolState>(&handle, vec![]);
+        let dmabuf = DmabufState::new();
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, "seat0");
@@ -275,16 +361,24 @@ impl WaylandControl {
             display: handle.clone(),
             compositor,
             shell,
+            layer_shell,
             shm,
+            dmabuf,
+            dmabuf_global: None,
+            dmabuf_leases: Default::default(),
             data_device,
             seats,
             popups: PopupManager::default(),
-            popup_grab: None,
+            popup_grabs: HashMap::new(),
+            layer_surfaces: HashMap::new(),
+            output: output.clone(),
             output_size: (width, height),
             events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
-            last_press: None,
+            last_press: HashMap::new(),
+            foreign_toplevel_list: ForeignToplevelListState::new::<ProtocolState>(&handle),
+            foreign_toplevel_handles: HashMap::new(),
             child_updates: Vec::new(),
             region_lengths: HashMap::new(),
             region_rects: 0,
@@ -294,11 +388,43 @@ impl WaylandControl {
             display,
             state,
             clients: VecDeque::new(),
+            inputs: vec![seat],
+            selected: 0,
             keyboard,
             pointer,
             output,
             frames: Default::default(),
         })
+    }
+
+    pub fn add_seat(
+        &mut self,
+        name: &str,
+        config: &KeyboardConfig,
+    ) -> Result<usize, Box<dyn Error>> {
+        let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
+        seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
+        seat.add_pointer();
+        self.inputs.push(seat);
+        Ok(self.inputs.len() - 1)
+    }
+
+    pub fn select_seat(&mut self, index: usize) {
+        let seat = &self.inputs[index];
+        self.selected = index;
+        self.pointer = seat.get_pointer().unwrap();
+        self.keyboard = seat.get_keyboard().unwrap();
+    }
+
+    fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
+        let seat = &self.inputs[self.selected];
+        if let Some(surface) = focus {
+            self.state
+                .last_press
+                .insert(seat.clone(), (serial, surface));
+        } else {
+            self.state.last_press.remove(seat);
+        }
     }
 
     pub fn event_fd(&self) -> io::Result<OwnedFd> {
@@ -407,7 +533,7 @@ impl WaylandControl {
                 }
             });
         if forward && key_state == KeyState::Pressed {
-            self.state.last_press = self.keyboard.current_focus().map(|focus| (serial, focus));
+            self.record_press(serial, self.keyboard.current_focus());
         }
     }
 
@@ -474,7 +600,7 @@ impl WaylandControl {
         );
         self.pointer.frame(&mut self.state);
         if pressed {
-            self.state.last_press = self.pointer.current_focus().map(|focus| (serial, focus));
+            self.record_press(serial, self.pointer.current_focus());
         }
     }
 

@@ -1,6 +1,6 @@
 # Axial
 
-[仕様書](axial-architecture.md) に沿った、単一 GPU・単一出力の Wayland コンポジタです。クライアントは SHM の ARGB8888 / XRGB8888 に対応します。
+[仕様書](axial-architecture.md) に沿った、Wayland コンポジタです。物理出力 1 台またはヘッドレス出力に加え、同じウィンドウ群を見る複数の仮想 Viewport と Seat を使えます。
 
 ## ビルドと画面を切り替えない検証
 
@@ -12,14 +12,14 @@ cargo test --workspace --locked
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
-cargo test --locked -p axial-core shm_tree -- --ignored --nocapture
+cargo test --workspace --locked -- --ignored --nocapture
 grep -H '^connected$' /sys/class/drm/card*-*/status
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 ```
 
-`offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。
+`offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。`control` はヘッドレスで主画面の読み取り制限、Seat ごとの画像・操作の独立性、再接続時のキーとボタンの解放を確認します。
 
-`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
+`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
 
 ## 設定
 
@@ -80,6 +80,18 @@ animation:
 - Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
 - 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
 
+## run.sh で起動
+
+`./run.sh` はビルド後、DP-5 の 165 Hz で Alacritty を開きます。端末を閉じるか **Ctrl + Alt + Esc** で終了します。出力名、Hz、実行秒数の順に指定できます。秒数を省くと時間制限はありません。
+
+```bash
+./run.sh DP-5 60 30
+./run.sh DP-5 60 120 --capture --agent alice
+./run.sh --headless 1280x720 --duration 30 --agent seat0 -- alacritty
+```
+
+先頭がオプションなら引数をそのまま Axial に渡します。たとえば `./run.sh --output DP-5 --hz 60` なら、設定したシェルを自動起動し、端末は必要なときだけ **Home + Enter** で開けます。`AXIAL_VALIDATION=1` で Vulkan と同期の検証を有効にできます。起動先のアプリにもこの環境変数の設定が継承されます。
+
 ## TTY での表示確認
 
 別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。
@@ -93,9 +105,61 @@ target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
 サイズ変更を試す場合は、次のように Zenity のテキスト表示を起動できます。`--` の後に指定したクライアントを閉じると Axial も終了します。
 
 ```bash
-GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
+GDK_BACKEND=wayland target/debug/axial \
   --output DP-5 --hz 60 --duration 120 -- \
   zenity --text-info --filename=README.md --width=800 --height=600
+```
+
+## シェルとアプリの起動
+
+YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
+
+起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。
+
+GPU 共有に必要な機能がある環境では linux-dmabuf を公開します。対応形式は単一プレーンの ARGB8888 と XRGB8888 です。アプリが選ぶ描画方式はアプリやドライバにも依存します。動作比較には `es2gears_wayland -info` と `GSK_RENDERER=cairo zenity --info` を使えます。
+
+## Computer Use
+
+TTY を切り替えずに試す例です。Vulkan と本人所有・非公開の `XDG_RUNTIME_DIR` が必要です。
+
+```bash
+target/debug/axial --headless 1280x720 --duration 120 --capture --agent alice --agent bob -- \
+  zenity --text-info --filename=README.md --width=800 --height=500
+```
+
+- 既定では制御用ソケットを作りません。`--capture` は主画面の読み取り専用、`--agent NAME` は独立したカメラ、ポインタ、キーボードを持つ追加 Seat です。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含むため `--capture` と併用できません。
+- 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。アプリによっては最初の Seat しか認識しません。
+- `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
+- 1 行 1 要求、改行込み 256 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。
+
+| 要求 | 内容 |
+|---|---|
+| `info` | 幅、高さ、ポインタ X Y、カメラ原点 X Y、倍率、フォーカス中のウィンドウ ID（なしは 0） |
+| `windows` | ウィンドウごとの `ID,X,Y,幅,高さ` を空白区切りで返す。座標は画面基準、画面外も含む |
+| `capture` | カーソルを含む合成画像を取得 |
+| `view X Y SCALE` | 追加 Seat のカメラを整数のワールド座標と倍率 0.05〜20 に設定 |
+| `move X Y` | 画面内の絶対座標に移動 |
+| `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
+| `key 30 down` / `key 30 up` | evdev キー。30 は A |
+| `scroll DX DY` | 水平・垂直のホイール刻み数。正は右・下 |
+
+別の端末から仮想画面を取得する最小例です。キーやボタンの押下と解放は同じ接続で送ります。
+
+```python
+import os, socket
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "axial-alice.sock"))
+    with sock.makefile("rb") as stream:
+        for cmd in (b"view 0 0 1", b"windows", b"capture"):
+            sock.sendall(cmd + b"\n")
+            header = stream.readline().decode().split()
+            print(*header)
+            if header[0] == "BGRA8":
+                size = int(header[1]) * int(header[2]) * 4
+                pixels = stream.read(size)
+                assert len(pixels) == size
+                with open("frame.bgra", "wb") as out:
+                    out.write(pixels)
 ```
 
 ## 操作
@@ -118,7 +182,7 @@ GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
 
 Mod を押すとカーソルを中心に一時的に縮小し、ウィンドウの背面に薄いグリッドを表示します。ホイールで倍率を調整した後も、Mod を離すと移動先のカーソル直下の地点を保って 100% に戻ります。
 
-Mod を押している間は、離したときに戻る Viewport の範囲を青い枠で表示します。枠はウィンドウの上にも見え、入力を妨げません。端末から VS Code や Edge を起動すると専用プロファイルで別インスタンスを開きます。これらのアプリの拡張機能、設定、ログイン状態は別管理です。
+Mod を押している間は、離したときに戻る Viewport の範囲を青い枠で表示します。枠はウィンドウの上にも見え、入力を妨げません。
 
 ### アニメーションの手動確認
 
@@ -127,14 +191,14 @@ Mod を押している間は、離したときに戻る Viewport の範囲を青
 3. Mod + 矢印で移動してから Mod を離し、移動先で 100% に戻ることを確認します。
 4. Mod + Alt を押したままマウスをゆっくり左右に動かし、片側の辺だけがグリッド線ごとに移動することを確認します。離した瞬間にもう一度ずれないことも確認します。
 
-Mod キーとグリッドの既定値は `super` と `128x128` 論理ピクセルです。`--` の前に `--mod home --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。
+Mod キーとグリッドの既定値は `--print-config` で確認できます。`--` の前に `--mod home --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。
 
 ### 2ウィンドウでの確認
 
 次の例では、片方をクリックして Mod + Ctrl でマウスを動かし、選んだ方だけが画面上にとどまることを確認できます。続けて Alt も押し、リサイズが加わることを試してください。
 
 ```bash
-GDK_BACKEND=wayland GSK_RENDERER=cairo target/debug/axial \
+GDK_BACKEND=wayland target/debug/axial \
   --output DP-5 --hz 60 --duration 120 -- sh -c '
     zenity --text-info --filename=README.md --width=800 --height=600 &
     zenity --text-info --filename=axial-architecture.md --width=640 --height=480

@@ -20,6 +20,9 @@ use wayland_client::{
         wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -90,6 +93,8 @@ struct Client {
     pointer_enter: Option<u32>,
 }
 
+delegate_noop!(Client: ignore WpViewporter);
+delegate_noop!(Client: ignore WpViewport);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -434,11 +439,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Renderer::new(size[0], size[1])?,
         size,
         control,
+        Input::new(600, 25),
         Clients::new(
             socket.clone().into_os_string(),
             SigSet::thread_get_mask()?,
             None,
-            dir.path().join("profiles"),
         ),
     )?;
     let mut event_loop = EventLoop::<Runtime<FixedLayout>>::try_new()?;
@@ -537,6 +542,35 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    // A viewport-only commit crops the rotated child in logical coordinates.
+    // Scale the green half to cover both rows without another buffer attach.
+    let viewporter: WpViewporter = registry.bind(client.globals["wp_viewporter"], 1, &qh, ());
+    let viewport = viewporter.get_viewport(&child, &qh, ());
+    viewport.set_source(0., 0., 1., 1.);
+    viewport.set_destination(2, 2);
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let cropped = server.desktop.draw(&layout)?;
+    let image = server
+        .renderer
+        .render_offscreen(RenderTargetId::SECOND, &cropped.items, 0.)?;
+    assert_eq!(image.as_chunks::<4>().0[15 * 96 + 17], [0, 255, 0, 255]);
+    assert!(
+        server
+            .desktop
+            .hit_at(&layout, None, [17., 15.])?
+            .unwrap()
+            .surface
+            .id()
+            .protocol_id()
+            == child.id().protocol_id()
+    );
+    viewport.destroy();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+
     // A WM gesture gets the full relative motion even beyond the output
     // edge. Only forwarded motion updates the cursor and the client.
     server.motion([12., 15.], None, 1)?;
@@ -549,7 +583,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(hit.local, [0.25, 1.25]);
     assert_eq!(server.control.pointer_focus().as_ref(), Some(&hit.surface));
     assert_eq!(
-        server.desktop.view(&server.control).size_limits(hit.window),
+        server
+            .desktop
+            .view(&server.control)
+            .size_limits(hit.window.unwrap()),
         Some([[2, i32::MAX as u32], [1, 3]])
     );
 
@@ -742,10 +779,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(server.desktop.draw(&layout)?.items.len(), 3);
 
     // A key-triggered menu uses the serial actually delivered to this client.
-    server.focus(Some(hit.window))?;
+    server.focus(Some(hit.window.unwrap()))?;
     assert_eq!(
         server.desktop.view(&server.control).focused_window,
-        Some(hit.window)
+        Some(hit.window.unwrap())
     );
     server.control.keyboard_input(
         38_u32.into(),
@@ -792,14 +829,14 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // Repeated keyboard resizes must accumulate across both unacknowledged
     // configures and the gap between ack and buffer commit.
     server.control.configure(
-        server.desktop.toplevel(hit.window)?,
+        server.desktop.toplevel(hit.window.unwrap())?,
         Some([5, 3]),
         None,
         None,
         Some(true),
     )?;
     server.control.configure(
-        server.desktop.toplevel(hit.window)?,
+        server.desktop.toplevel(hit.window.unwrap())?,
         Some([6, 3]),
         None,
         None,
@@ -809,7 +846,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window),
+            .pending_size(hit.window.unwrap()),
         Some([6, 3])
     );
     sync(&mut client, &mut server)?;
@@ -818,7 +855,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window),
+            .pending_size(hit.window.unwrap()),
         Some([6, 3])
     );
     server.control.begin_frame(list.visible.clone());
@@ -831,7 +868,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window),
+            .pending_size(hit.window.unwrap()),
         None
     );
     server.control.finish_frame(Some(123));

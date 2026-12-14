@@ -7,7 +7,7 @@ use std::{
 
 use ash::{vk, vk::Handle};
 
-use super::{COLOR_FORMAT, DMA_BUF, RenderTargetInfo, Result, TEXTURE_FORMAT, device::Vulkan};
+use super::{COLOR_FORMAT, DMA_BUF, DmabufInfo, Result, TEXTURE_FORMAT, device::Vulkan};
 
 // Includes padding, the two output images and all live staging/readback allocations.
 const MAX_ALLOCATED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -113,10 +113,20 @@ impl Image {
     pub fn target(
         gpu: &Rc<Vulkan>,
         extent: vk::Extent2D,
-        buffer: Option<RenderTargetInfo>,
+        buffer: Option<DmabufInfo>,
     ) -> Result<Self> {
+        if let Some(target) = &buffer {
+            let scanout = gpu.scanout.as_ref().unwrap();
+            if target.size != [extent.width, extent.height]
+                || target.format != scanout.format
+                || !scanout.modifiers.contains(&target.modifier)
+                || target.pitch < extent.width * 4
+            {
+                return Err("DMA-BUF does not match the negotiated render target".into());
+            }
+        }
         let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-        if buffer.is_none() {
+        if buffer.is_none() || gpu.scanout.as_ref().unwrap().capture {
             usage |= vk::ImageUsageFlags::TRANSFER_SRC;
         }
         Self::new(gpu, extent, COLOR_FORMAT, usage, buffer)
@@ -137,7 +147,7 @@ impl Image {
         extent: vk::Extent2D,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
-        buffer: Option<RenderTargetInfo>,
+        buffer: Option<DmabufInfo>,
     ) -> Result<Self> {
         let device = &gpu.device;
         let extent = vk::Extent3D {
@@ -160,14 +170,6 @@ impl Image {
         let mut modifier;
         let mut external;
         if let Some(target) = &buffer {
-            let scanout = gpu.scanout.as_ref().unwrap();
-            if target.size != [extent.width, extent.height]
-                || target.format != scanout.format
-                || !scanout.modifiers.contains(&target.modifier)
-                || target.pitch < extent.width * 4
-            {
-                return Err("DMA-BUF does not match the negotiated render target".into());
-            }
             plane = [vk::SubresourceLayout::default()
                 .offset(target.offset.into())
                 .row_pitch(target.pitch.into())];
@@ -225,6 +227,24 @@ impl Image {
             .subresource_range(COLOR_RANGE);
         image.view = unsafe { device.create_image_view(&view_info, None)? };
         Ok(image)
+    }
+
+    pub fn import_texture(gpu: &Rc<Vulkan>, buffer: DmabufInfo) -> Result<Self> {
+        let [width, height] = buffer.size;
+        if width == 0
+            || height == 0
+            || width.max(height) > gpu.limits.max_image_dimension2_d
+            || buffer.pitch < width * 4
+        {
+            return Err("invalid DMA-BUF texture extent or pitch".into());
+        }
+        Self::new(
+            gpu,
+            vk::Extent2D { width, height },
+            TEXTURE_FORMAT,
+            vk::ImageUsageFlags::SAMPLED,
+            Some(buffer),
+        )
     }
 
     pub fn belongs_to(&self, gpu: &Rc<Vulkan>) -> bool {
@@ -314,7 +334,7 @@ impl Buffer {
         result
     }
 
-    pub fn read(self) -> Result<Vec<u8>> {
+    pub fn read(&self) -> Result<Vec<u8>> {
         let data = self.map()?;
         let device = &self.memory.gpu.device;
         let result = (|| {

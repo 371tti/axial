@@ -6,7 +6,14 @@ mod shader;
 use ash::vk;
 use device::{DrmDevice, Vulkan};
 use resource::{Buffer, Image};
-use std::{cell::RefCell, error::Error, mem::MaybeUninit, os::fd::OwnedFd, rc::Rc};
+use std::{
+    cell::RefCell,
+    error::Error,
+    mem::MaybeUninit,
+    os::fd::{AsFd, OwnedFd},
+    rc::Rc,
+    sync::Arc,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const COLOR_FORMAT: vk::Format = vk::Format::B8G8R8A8_SRGB;
@@ -14,6 +21,8 @@ const MAX_DRAW_ITEMS: usize = 4096;
 const MAX_CUSTOM_SHADERS: usize = 64;
 const DMA_BUF: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
 const TEXTURE_FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
+pub const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
+pub const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -23,9 +32,27 @@ pub enum TextureFormat {
 }
 
 pub struct Texture {
-    image: Image,
+    image: Rc<Image>,
     format: TextureFormat,
     staging: RefCell<Option<Buffer>>,
+    // Holds the client's buffer lease until the last GPU submission retires.
+    dmabuf: Option<Arc<dyn AsFd>>,
+}
+
+pub struct ImportedTexture {
+    image: Rc<Image>,
+    format: TextureFormat,
+}
+
+impl ImportedTexture {
+    pub fn attach(&self, lease: Arc<dyn AsFd>) -> TextureRef {
+        Rc::new(Texture {
+            image: self.image.clone(),
+            format: self.format,
+            staging: RefCell::new(None),
+            dmabuf: Some(lease),
+        })
+    }
 }
 
 pub type TextureRef = Rc<Texture>;
@@ -106,13 +133,14 @@ pub struct RenderTargetId(u8);
 impl RenderTargetId {
     pub const FIRST: Self = Self(0);
     pub const SECOND: Self = Self(1);
+    pub const VIRTUAL: Self = Self(2);
 
     const fn index(self) -> usize {
         self.0 as usize
     }
 }
 
-pub struct RenderTargetInfo {
+pub struct DmabufInfo {
     pub fd: OwnedFd,
     pub size: [u32; 2],
     pub format: u32,
@@ -136,10 +164,12 @@ struct PushConstants {
 
 struct Submission {
     target: RenderTargetId,
+    frame_id: u64,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
     textures: Vec<TextureRef>,
     readback: Option<Buffer>,
+    sync_semaphores: Vec<vk::Semaphore>,
 }
 
 struct RenderTarget {
@@ -150,7 +180,7 @@ struct RenderTarget {
 pub struct Renderer {
     vulkan: Rc<Vulkan>,
     extent: vk::Extent2D,
-    targets: [RenderTarget; 2],
+    targets: Vec<RenderTarget>,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<vk::Pipeline>,
     descriptor_set_layout: vk::DescriptorSetLayout,
@@ -161,6 +191,20 @@ pub struct Renderer {
     command_buffer: vk::CommandBuffer,
     fence: vk::Fence,
     in_flight: Option<Submission>,
+    next_frame_id: u64,
+    readback_buffer: Option<Buffer>,
+}
+
+/// A failed host copy does not invalidate a completed presentation target.
+pub struct CompletedFrame {
+    pub target: RenderTargetId,
+    pub readback: Option<Result<FrameReadback>>,
+}
+
+/// Pixels captured from a completed render submission, in tightly packed sRGB BGRA8 order.
+pub struct FrameReadback {
+    pub frame_id: u64,
+    pub pixels: Vec<u8>,
 }
 
 pub fn is_device_lost(error: &(dyn Error + 'static)) -> bool {
@@ -191,9 +235,10 @@ impl Texture {
         let mut staging = Buffer::new(vulkan, len, vk::BufferUsageFlags::TRANSFER_SRC)?;
         staging.fill(fill)?;
         Ok(Rc::new(Self {
-            image,
+            image: Rc::new(image),
             format,
             staging: RefCell::new(Some(staging)),
+            dmabuf: None,
         }))
     }
 }
@@ -212,6 +257,7 @@ impl DrmRenderer {
         drm_minor: i64,
         format: u32,
         modifiers: &[u64],
+        capture: bool,
     ) -> Result<Self> {
         if !matches!(&format.to_le_bytes(), b"AR24" | b"XR24") || modifiers.is_empty() {
             return Err("KMS must supply AR24 or XR24 and explicit DRM modifiers".into());
@@ -224,6 +270,7 @@ impl DrmRenderer {
                 minor: drm_minor,
                 format,
                 modifiers,
+                capture,
             }),
             extent,
         )?;
@@ -234,7 +281,7 @@ impl DrmRenderer {
         &self.vulkan.scanout.as_ref().unwrap().modifiers
     }
 
-    pub fn bind(self, [first, second]: [RenderTargetInfo; 2]) -> Result<Renderer> {
+    pub fn bind(self, [first, second]: [DmabufInfo; 2]) -> Result<Renderer> {
         if first.modifier != second.modifier {
             return Err("scanout buffers must have a common modifier".into());
         }
@@ -252,7 +299,7 @@ impl Renderer {
     fn new_inner(
         vulkan: Rc<Vulkan>,
         extent: vk::Extent2D,
-        buffers: [Option<RenderTargetInfo>; 2],
+        buffers: [Option<DmabufInfo>; 2],
     ) -> Result<Self> {
         let [first, second] = buffers.map(|buffer| -> Result<RenderTarget> {
             Ok(RenderTarget {
@@ -262,7 +309,7 @@ impl Renderer {
         });
         let mut renderer = Self {
             extent,
-            targets: [first?, second?],
+            targets: vec![first?, second?],
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
@@ -275,6 +322,8 @@ impl Renderer {
             command_buffer: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
             in_flight: None,
+            next_frame_id: 0,
+            readback_buffer: None,
             vulkan,
         };
         renderer.initialize()?;
@@ -306,6 +355,46 @@ impl Renderer {
         self.upload_shm(width, height, format, |dest| {
             Ok(dest.write_copy_of_slice(pixels))
         })
+    }
+
+    /// Formats and modifiers that this Vulkan device can import for sampled textures.
+    pub fn dmabuf_formats(&self) -> &[(u32, u64)] {
+        &self.vulkan.import_formats
+    }
+
+    pub fn dmabuf_device(&self) -> Option<(u32, u32)> {
+        self.vulkan.render_device
+    }
+
+    /// Import the allocation once. Each attach carries its own release lifetime.
+    pub fn import_dmabuf(&self, buffer: DmabufInfo) -> Result<ImportedTexture> {
+        if !self
+            .vulkan
+            .import_formats
+            .contains(&(buffer.format, buffer.modifier))
+        {
+            return Err("unsupported DMA-BUF format or modifier".into());
+        }
+        let format = match buffer.format {
+            DRM_FORMAT_ARGB8888 => TextureFormat::Argb8888Premultiplied,
+            DRM_FORMAT_XRGB8888 => TextureFormat::Xrgb8888,
+            _ => unreachable!("only ARGB8888 and XRGB8888 are advertised"),
+        };
+        Ok(ImportedTexture {
+            image: Rc::new(Image::import_texture(&self.vulkan, buffer)?),
+            format,
+        })
+    }
+
+    /// Physical outputs need a separate offscreen target for the virtual seats.
+    pub fn enable_virtual_target(&mut self) -> Result<()> {
+        if self.targets.len() == RenderTargetId::VIRTUAL.index() {
+            self.targets.push(RenderTarget {
+                image: Rc::new(Image::target(&self.vulkan, self.extent, None)?),
+                layout: vk::ImageLayout::UNDEFINED,
+            });
+        }
+        Ok(())
     }
 
     pub fn register_shader(&mut self, shader: ShaderSource) -> Result<ShaderId> {
@@ -383,11 +472,34 @@ impl Renderer {
     }
 
     pub fn render(&mut self, id: RenderTargetId, items: &[DrawItem], time: f32) -> Result<()> {
-        self.submit(id, items, time, None)
+        self.submit(id, items, time, None).map(|_| ())
+    }
+
+    /// Render and request a single GPU-to-host readback for this frame.
+    /// `poll_completion` returns the pixels once the submission fence signals.
+    pub fn render_with_readback(
+        &mut self,
+        id: RenderTargetId,
+        items: &[DrawItem],
+        time: f32,
+    ) -> Result<u64> {
+        if id != RenderTargetId::VIRTUAL && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture)
+        {
+            return Err("scanout capture was not enabled".into());
+        }
+        let buffer = match self.readback_buffer.take() {
+            Some(buffer) => buffer,
+            None => Buffer::new(
+                &self.vulkan,
+                byte_len(self.extent.width, self.extent.height)?,
+                vk::BufferUsageFlags::TRANSFER_DST,
+            )?,
+        };
+        self.submit(id, items, time, Some(buffer))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
-    /// The display path never requests a copy or waits for this fence.
+    /// Only this standalone verification path waits synchronously.
     pub fn render_offscreen(
         &mut self,
         id: RenderTargetId,
@@ -397,31 +509,43 @@ impl Renderer {
         if self.vulkan.scanout.is_some() {
             return Err("cannot read back externally owned scanout images".into());
         }
-        let len = byte_len(self.extent.width, self.extent.height)?;
-        let buffer = Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?;
-        self.submit(id, items, time, Some(buffer))?;
+        self.render_with_readback(id, items, time)?;
         self.wait_for_submission()?;
-        self.complete().readback.unwrap().read()
+        Ok(self.complete().readback.unwrap()?.pixels)
     }
 
     pub fn in_flight(&self) -> Option<RenderTargetId> {
         self.in_flight.as_ref().map(|s| s.target)
     }
 
-    pub fn poll_completion(&mut self) -> Result<Option<RenderTargetId>> {
+    pub fn poll_completion(&mut self) -> Result<Option<CompletedFrame>> {
         if self.in_flight.is_some() && unsafe { self.vulkan.device.get_fence_status(self.fence)? } {
-            Ok(Some(self.complete().target))
+            Ok(Some(self.complete()))
         } else {
             Ok(None)
         }
     }
 
-    fn complete(&mut self) -> Submission {
+    fn complete(&mut self) -> CompletedFrame {
         let submission = self.in_flight.take().unwrap();
         for texture in &submission.textures {
             texture.staging.take();
         }
-        submission
+        for semaphore in &submission.sync_semaphores {
+            unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
+        }
+        let readback = submission.readback.map(|buffer| {
+            let result = buffer.read();
+            self.readback_buffer = Some(buffer);
+            result.map(|pixels| FrameReadback {
+                frame_id: submission.frame_id,
+                pixels,
+            })
+        });
+        CompletedFrame {
+            target: submission.target,
+            readback,
+        }
     }
 
     fn wait_for_submission(&self) -> std::result::Result<(), vk::Result> {
@@ -445,6 +569,9 @@ impl Drop for Renderer {
                 std::mem::forget(self.in_flight.take());
                 return;
             }
+        }
+        if self.in_flight.is_some() {
+            self.complete();
         }
         let device = &self.vulkan.device;
         unsafe {

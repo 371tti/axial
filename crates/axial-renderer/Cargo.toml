@@ -6,4 +6,5 @@ build = "build.rs"
 
 [dependencies]
 ash = "0.38"
+nix = { version = "0.31", default-features = false, features = ["ioctl"] }
 rspirv = "0.13"

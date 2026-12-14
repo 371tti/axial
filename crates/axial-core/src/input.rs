@@ -123,26 +123,31 @@ impl<W: WindowManager> Runtime<W> {
             }
             InputEvent::PointerAxis { event } => {
                 let (amount, frame) = axis_frame(&event)?;
-                let grabbed = self.control.pointer_is_grabbed();
-                let disposition = self.update(Event::PointerAxis {
-                    horizontal: amount[0],
-                    vertical: amount[1],
-                    grabbed,
-                })?;
-                if grabbed || disposition == InputDisposition::Forward {
-                    let target = self.hit()?;
-                    if grabbed || target.is_some() {
-                        self.point(target, event.time_msec());
-                        self.control.pointer_axis(frame);
-                    }
-                }
+                self.axis(amount, frame, event.time_msec())?;
             }
             _ => {}
         }
         self.drain_wayland()
     }
 
-    fn key(&mut self, key: Keycode, state: KeyState, time: u32) -> Result<()> {
+    pub(super) fn axis(&mut self, amount: [f64; 2], frame: AxisFrame, time: u32) -> Result<()> {
+        let grabbed = self.control.pointer_is_grabbed();
+        let disposition = self.update(Event::PointerAxis {
+            horizontal: amount[0],
+            vertical: amount[1],
+            grabbed,
+        })?;
+        if grabbed || disposition == InputDisposition::Forward {
+            let target = self.hit()?;
+            if grabbed || target.is_some() {
+                self.point(target, time);
+                self.control.pointer_axis(frame);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn key(&mut self, key: Keycode, state: KeyState, time: u32) -> Result<()> {
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
         let held = |key| self.input.keys.contains_key(&key);
@@ -235,13 +240,13 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
+    pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
         let target = self.hit()?;
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerButton {
             button,
             pressed,
-            window: target.as_ref().map(|hit| hit.window),
+            window: target.as_ref().and_then(|hit| hit.window),
             grabbed,
         })?;
         let send = forward(
@@ -251,7 +256,16 @@ impl<W: WindowManager> Runtime<W> {
             grabbed || (disposition == InputDisposition::Forward && target.is_some()),
         );
         if send {
-            self.point(target, time);
+            self.point(target.clone(), time);
+            if pressed
+                && !grabbed
+                && !self.control.keyboard_is_grabbed()
+                && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
+                && self.desktop.focusable_layer(root)
+                && self.desktop.exclusive_layer().is_none()
+            {
+                self.primary_focus(Some(root.clone()));
+            }
             self.control.pointer_button(button, pressed, time);
         }
         if !pressed {

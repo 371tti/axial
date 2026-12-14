@@ -12,6 +12,7 @@ pub struct Config {
     keyboard: KeyboardConfig,
     ime: Ime,
     terminal: Vec<String>,
+    shell: Vec<String>,
     pub grid: [u32; 2],
     shortcuts: Shortcuts,
     animation: AnimationConfig,
@@ -31,6 +32,7 @@ impl Default for Config {
             keyboard: KeyboardConfig::default(),
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
+            shell: Vec::new(),
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),
             animation: AnimationConfig::default(),
@@ -79,6 +81,12 @@ impl Config {
         if let Some(key) = mod_key {
             self.shortcuts.modifier = key.into();
         }
+        if self.shell.first().is_some_and(|s| s.trim().is_empty())
+            || self.shell.iter().any(|s| s.contains('\0'))
+        {
+            return Err("shell needs an executable followed by optional arguments".into());
+        }
+        options.shell = self.shell.into_iter().map(Into::into).collect();
         options.keyboard = self.keyboard;
         options.im_module = match self.ime {
             Ime::Fcitx5 => Some("fcitx".into()),

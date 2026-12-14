@@ -69,6 +69,7 @@ dependencies = [
  "axial-wm",
  "serde",
  "serde-saphyr",
+ "tempfile",
 ]
 
 [[package]]
@@ -90,6 +91,7 @@ name = "axial-renderer"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "nix",
  "rspirv",
 ]
 

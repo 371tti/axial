@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{Renderer, is_device_lost};
-use axial_wl::{KmsDevice, KmsOutput, ToplevelRequest, WaylandControl, WlEvent};
+use axial_renderer::{RenderTargetId, Renderer, is_device_lost};
+use axial_wl::{KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent};
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -16,7 +16,7 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent},
     },
-    reexports::wayland_server::{ListeningSocket, Resource},
+    reexports::wayland_server::{ListeningSocket, Resource, protocol::wl_surface::WlSurface},
 };
 
 use crate::{
@@ -27,6 +27,7 @@ use crate::{
 };
 
 mod clients;
+mod control;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +44,10 @@ pub struct Options {
     pub hz: Option<u32>,
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
+    pub shell: Vec<OsString>,
+    pub headless: Option<[u32; 2]>,
+    pub agents: Vec<String>,
+    pub capture: bool,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
 }
@@ -58,16 +63,37 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     ])?;
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
-    let (session, notifier) = LibSeatSession::new()?;
-    handle.insert_source(notifier, |event, _, rt| {
-        if matches!(event, SessionEvent::PauseSession) {
-            rt.stop = true;
+    let (mode, renderer, mut output) = if let Some([width, height]) = options.headless {
+        if options.output.is_some() || width == 0 || height == 0 {
+            return Err("--headless needs positive dimensions and excludes --output".into());
         }
-    })?;
-    let udev = UdevBackend::new(session.seat())?;
-    let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
-    let (renderer, targets) = allocate(device.info())?;
-    let mode = device.info().mode;
+        let hz = options.hz.unwrap_or(60);
+        if !(1..=1000).contains(&hz) {
+            return Err("headless refresh must be 1..=1000 Hz".into());
+        }
+        let mode = OutputMode {
+            width,
+            height,
+            refresh_millihz: hz * 1000,
+        };
+        (mode, Renderer::new(width, height)?, None)
+    } else {
+        let (session, notifier) = LibSeatSession::new()?;
+        handle.insert_source(notifier, |event, _, rt| {
+            if matches!(event, SessionEvent::PauseSession) {
+                rt.stop = true;
+            }
+        })?;
+        let udev = UdevBackend::new(session.seat())?;
+        let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
+        let (renderer, targets) = allocate(device.info(), options.capture)?;
+        let mode = device.info().mode;
+        handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
+            rt.process(|rt| rt.input_event(event));
+        })?;
+        handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
+        (mode, renderer, Some(device.bind(targets)?))
+    };
     let size = [mode.width, mode.height];
     let control = WaylandControl::new(mode, &options.keyboard)?;
     let input = Input::new(
@@ -76,34 +102,33 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     );
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
-    let profiles = std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")))
-        .ok_or("cannot locate the user data directory")?
-        .join("axial/profiles");
     let mut rt = Runtime::new(
         wm,
         renderer,
         size,
         control,
         input,
-        Clients::new(socket, mask, options.im_module, profiles),
+        Clients::new(socket, mask, options.im_module),
     )?;
-    let mut output = device.bind(targets)?;
-
     rt.register_wayland(&event_loop, clients)?;
-    handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
-        rt.process(|rt| rt.input_event(event));
-    })?;
-    handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
-    let drm_token = handle.insert_source(
-        Generic::new(output.event_fd()?, Interest::READ, Mode::Level),
-        |_, _, rt| {
-            rt.drm_ready = true;
-            Ok(PostAction::Continue)
-        },
+    rt.register_controls(
+        &event_loop,
+        &options.keyboard,
+        &options.agents,
+        options.capture,
+        output.is_none(),
     )?;
+    let drm_token = if let Some(kms) = &output {
+        Some(handle.insert_source(
+            Generic::new(kms.event_fd()?, Interest::READ, Mode::Level),
+            |_, _, rt| {
+                rt.drm_ready = true;
+                Ok(PostAction::Continue)
+            },
+        )?)
+    } else {
+        None
+    };
 
     eprintln!(
         "Axial listening on {}. Ctrl+Alt+Esc to exit.",
@@ -111,6 +136,9 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     );
     if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
         eprintln!("axial: cannot connect Fcitx5: {error}");
+    }
+    if !options.shell.is_empty() {
+        rt.clients.launch(&options.shell)?;
     }
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
@@ -126,7 +154,11 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         }
     })?;
 
-    let result = rt.drive(&mut event_loop, &mut output, options.duration);
+    let interval = Duration::from_secs_f64(1000. / f64::from(mode.refresh_millihz));
+    let result = rt.drive(&mut event_loop, output.as_mut(), options.duration, interval);
+    let (Some(drm_token), Some(output)) = (drm_token, output) else {
+        return result;
+    };
     // Close the duplicated poll fd before returning the original fd to libseat.
     // Keep the session notifier alive until the DRM device has been returned.
     handle.remove(drm_token);
@@ -148,6 +180,8 @@ pub(super) struct Runtime<W> {
     error: Option<Box<dyn std::error::Error>>,
     drm_ready: bool,
     devices: Vec<UdevEvent>,
+    controls: control::Controls,
+    wm_focus: Option<WindowId>,
 }
 
 impl<W: WindowManager> Runtime<W> {
@@ -155,10 +189,11 @@ impl<W: WindowManager> Runtime<W> {
         wm: W,
         mut renderer: Renderer,
         size: [u32; 2],
-        control: WaylandControl,
+        mut control: WaylandControl,
         input: Input,
         clients: Clients,
     ) -> Result<Self> {
+        control.enable_dmabuf(renderer.dmabuf_formats(), renderer.dmabuf_device())?;
         for &source in wm.shaders() {
             renderer.register_shader(source)?;
         }
@@ -173,6 +208,8 @@ impl<W: WindowManager> Runtime<W> {
             error: None,
             drm_ready: false,
             devices: Vec::new(),
+            controls: Default::default(),
+            wm_focus: None,
         })
     }
 
@@ -186,6 +223,7 @@ impl<W: WindowManager> Runtime<W> {
         handle.insert_source(display, |_, _, rt| {
             rt.process(|rt| {
                 rt.control.dispatch();
+                rt.desktop.imports.retain(|buffer, _| !buffer.is_gone());
                 rt.drain_wayland()
             });
             Ok(PostAction::Continue)
@@ -209,14 +247,17 @@ impl<W: WindowManager> Runtime<W> {
     fn drive(
         &mut self,
         event_loop: &mut EventLoop<'_, Self>,
-        output: &mut KmsOutput,
+        mut output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
+        interval: Duration,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let mut deadline = None;
+        let mut next_frame = start;
+        let mut last_virtual = false;
         let mut retry = Retry::default();
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -225,43 +266,61 @@ impl<W: WindowManager> Runtime<W> {
                 return Err(error);
             }
             self.repeat_key(Instant::now())?;
-            if !output.is_active() {
-                return Ok(());
-            }
-            for event in self.devices.drain(..) {
-                output.check_device(event)?;
+            if let Some(kms) = output.as_deref_mut() {
+                if !kms.is_active() {
+                    return Ok(());
+                }
+                for event in self.devices.drain(..) {
+                    kms.check_device(event)?;
+                }
             }
             self.drain_wayland()?;
             let now = Instant::now();
             self.stop |= end.is_some_and(|until| now >= until);
 
             if std::mem::take(&mut self.drm_ready)
-                && let Some(timestamp) = output.receive_page_flip()?
+                && let Some(kms) = output.as_deref_mut()
+                && let Some(timestamp) = kms.receive_page_flip()?
             {
                 self.control
                     .finish_frame(Some(timestamp.as_millis() as u32));
                 deadline = None;
                 retry = Retry::default();
             }
-            if self.stop && output.available_target().is_some() {
+            if self.stop && deadline.is_none() {
                 return Ok(());
             }
             if self.renderer.in_flight().is_some()
-                && let Some(id) = self.renderer.poll_completion()?
+                && let Some(completed) = self.renderer.poll_completion()?
             {
-                let index = usize::from(id == TARGETS[1]);
-                match output.present(index) {
-                    Ok(()) => deadline = Some(now + FRAME_TIMEOUT),
-                    Err(error) => {
-                        self.control.finish_frame(None);
-                        self.desktop.dirty = true;
-                        deadline = None;
-                        if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
-                        {
-                            return Err(format!("atomic KMS commit failed: {error}").into());
+                let id = completed.target;
+                if let Some(result) = completed.readback {
+                    self.controls.complete(result)?;
+                }
+                if id != RenderTargetId::VIRTUAL
+                    && let Some(kms) = output.as_deref_mut()
+                {
+                    let index = usize::from(id == TARGETS[1]);
+                    match kms.present(index) {
+                        Ok(()) => deadline = Some(now + FRAME_TIMEOUT),
+                        Err(error) => {
+                            self.control.finish_frame(None);
+                            self.desktop.dirty = true;
+                            deadline = None;
+                            if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
+                            {
+                                return Err(format!("atomic KMS commit failed: {error}").into());
+                            }
+                            retry.failed(error.into())?;
                         }
-                        retry.failed(error.into())?;
                     }
+                } else {
+                    self.control.finish_frame(Some(
+                        smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                            .now()
+                            .as_millis(),
+                    ));
+                    deadline = None;
                 }
             }
             if deadline.is_some_and(|at| now >= at) {
@@ -275,26 +334,55 @@ impl<W: WindowManager> Runtime<W> {
 
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
-            if !self.stop
-                && self.renderer.in_flight().is_none()
-                && let Some(index) = output.available_target()
-                && retry.ready(now)
-                && (self.desktop.dirty || self.control.has_callbacks())
+            let wants_primary = self.desktop.dirty
+                || self.control.has_callbacks()
+                || self.controls.primary_pending();
+            let primary_due = wants_primary && (output.is_some() || now >= next_frame);
+            let virtual_due = self.controls.virtual_pending() && (!primary_due || !last_virtual);
+            if !self.stop && deadline.is_none() && (primary_due || virtual_due) && retry.ready(now)
             {
-                let layout = self.wm.layout(&self.desktop.view(&self.control), now);
-                self.refresh_pointer(&layout)?;
-                self.drain_wayland()?;
-                let list = self.desktop.draw(&layout)?;
-                match self.renderer.render(
-                    TARGETS[index],
-                    &list.items,
-                    start.elapsed().as_secs_f32(),
-                ) {
+                let (target, layout, list) = if virtual_due {
+                    let (layout, list) = self.virtual_frame(now)?;
+                    // Headless has no active scanout, so its second target is free.
+                    let target = if output.is_some() {
+                        RenderTargetId::VIRTUAL
+                    } else {
+                        RenderTargetId::SECOND
+                    };
+                    (target, layout, list)
+                } else {
+                    let index = match output.as_ref() {
+                        Some(kms) => kms.available_target().ok_or("no free scanout after flip")?,
+                        None => 0,
+                    };
+                    let layout = self.wm.layout(&self.desktop.view(&self.control), now);
+                    self.refresh_pointer(&layout)?;
+                    self.drain_wayland()?;
+                    let list = self.desktop.draw(&layout)?;
+                    (TARGETS[index], layout, list)
+                };
+                let time = start.elapsed().as_secs_f32();
+                let capture = self.controls.begin_capture(virtual_due);
+                let submission = if capture {
+                    self.renderer
+                        .render_with_readback(target, &list.items, time)
+                        .map(|_| ())
+                } else {
+                    self.renderer.render(target, &list.items, time)
+                };
+                match submission {
                     Ok(()) => {
-                        self.control.begin_frame(list.visible);
-                        self.desktop.dirty = layout.next_frame;
+                        last_virtual = virtual_due;
+                        if virtual_due {
+                            self.control.begin_virtual_frame(&list.visible);
+                        } else {
+                            self.control.begin_frame(list.visible);
+                            self.desktop.dirty = layout.next_frame;
+                            next_frame = now + interval;
+                        }
                         deadline = Some(Instant::now() + FRAME_TIMEOUT);
                     }
+                    Err(e) if capture => self.controls.complete(Err(e))?,
                     Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) => {
                         self.desktop.dirty = true;
@@ -306,16 +394,38 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
-            timeout = [deadline, poll, retry.after, end, self.input.repeat_at()]
-                .into_iter()
-                .flatten()
-                .min()
-                .map(|at| at.saturating_duration_since(now));
+            let wake = if deadline.is_none() && retry.after.is_none() && !self.stop {
+                if self.controls.virtual_pending() || (output.is_some() && self.desktop.dirty) {
+                    Some(now)
+                } else if wants_primary && output.is_none() {
+                    Some(next_frame)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if self.stop && deadline.is_none() {
+                return Ok(());
+            }
+            timeout = [
+                deadline,
+                poll,
+                retry.after,
+                end,
+                self.input.repeat_at(),
+                wake,
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|at| at.saturating_duration_since(now));
         }
     }
 
     pub fn drain_wayland(&mut self) -> Result<()> {
         let mut updates = Vec::new();
+        let mut layers_changed = false;
         // Rejecting an upload can enqueue the client's destruction events.
         // Apply those before passing any of this batch to the WM.
         while let Some(event) = self.control.next_event() {
@@ -333,16 +443,39 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.dirty = true;
                     Some(Event::WindowDestroyed(window))
                 }
+                WlEvent::ImportDmabuf(buffer, notifier) => {
+                    match self.desktop.import(&self.renderer, buffer) {
+                        Ok(()) => WaylandControl::dmabuf_imported(notifier),
+                        Err(error) => {
+                            notifier.failed();
+                            if is_device_lost(error.as_ref()) {
+                                return Err(error);
+                            }
+                            eprintln!("axial: cannot import DMA-BUF: {error}");
+                        }
+                    }
+                    None
+                }
+                WlEvent::LayersChanged => {
+                    layers_changed = true;
+                    self.desktop.dirty = true;
+                    None
+                }
                 WlEvent::SurfaceCommitted(commit) => {
                     self.desktop
                         .commit(&self.renderer, &mut self.control, commit)?
                 }
                 WlEvent::SurfaceDestroyed(surface) => {
                     self.desktop.destroy_surface(&surface);
+                    self.controls.surface_destroyed(&surface);
                     None
                 }
                 WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
-                WlEvent::CursorImageChanged(image) => {
+                WlEvent::CursorImageChanged(seat, image) => {
+                    if seat != "seat0" {
+                        self.controls.cursor(&seat, image);
+                        continue;
+                    }
                     self.desktop.cursor = image;
                     self.desktop.dirty = true;
                     None
@@ -401,11 +534,35 @@ impl<W: WindowManager> Runtime<W> {
                 updates.push(update);
             }
         }
+        if layers_changed {
+            self.desktop.layer_placements = self.control.mapped_layers();
+            let area = self.control.layer_zone();
+            if self.desktop.work_area != area {
+                self.desktop.work_area = area;
+                updates.push(Event::WorkAreaChanged);
+            }
+        }
         // The view passed to WM includes every applied member of a synchronized tree.
+        let mut refresh_agents = layers_changed;
         for event in updates {
             if self.current(event) {
+                refresh_agents |=
+                    matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_));
                 self.update(event)?;
             }
+        }
+        if layers_changed {
+            let current = self.control.keyboard_focus();
+            if self.desktop.exclusive_layer().is_some()
+                || !current
+                    .as_ref()
+                    .is_some_and(|surface| self.desktop.focusable_layer(surface))
+            {
+                self.focus(self.wm_focus)?;
+            }
+        }
+        if refresh_agents {
+            self.refresh_agent_focus();
         }
         Ok(())
     }
@@ -460,22 +617,30 @@ impl<W: WindowManager> Runtime<W> {
         if self.control.keyboard_is_grabbed() {
             return Ok(());
         }
+        self.wm_focus = id;
         let next = id.map(|id| self.desktop.toplevel(id)).transpose()?;
         if next.is_some_and(|top| !self.desktop.surfaces.contains_key(top.wl_surface())) {
             return Err("WM tried to focus an unmapped window".into());
         }
-        let old = self.control.keyboard_focus();
-        if old.as_ref() == next.map(|t| t.wl_surface()) {
-            return Ok(());
-        }
-        if let Some(id) = old.as_ref().and_then(|root| self.desktop.id(root)) {
-            self.control.activate(self.desktop.toplevel(id)?, false);
-        }
-        if let Some(top) = next {
-            self.control.activate(top, true);
-        }
-        self.control.focus(next.map(|top| top.wl_surface().clone()));
+        let target = self
+            .desktop
+            .exclusive_layer()
+            .or_else(|| next.map(|top| top.wl_surface().clone()));
+        self.primary_focus(target);
         Ok(())
+    }
+
+    pub(super) fn primary_focus(&mut self, target: Option<WlSurface>) {
+        let old = self.control.keyboard_focus();
+        if old == target {
+            return;
+        }
+        for (root, active) in [(old.as_ref(), false), (target.as_ref(), true)] {
+            if let Some(id) = root.and_then(|root| self.desktop.id(root)) {
+                self.control.activate(&self.desktop.windows[&id], active);
+            }
+        }
+        self.control.focus(target);
     }
 }
 

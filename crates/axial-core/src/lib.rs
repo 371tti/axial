@@ -33,6 +33,7 @@ pub struct WindowView {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
+    WorkAreaChanged,
     WindowCreated(WindowId),
     WindowMapped(WindowId),
     WindowUnmapped(WindowId),

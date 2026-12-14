@@ -49,24 +49,23 @@ impl ProtocolState {
 
     pub(super) fn cleanup_popups(&mut self) {
         self.popups.cleanup();
-        let Some((seat, grab)) = &self.popup_grab else {
-            return;
-        };
-        let pointer = seat.get_pointer().unwrap();
-        if !pointer.has_grab(grab.serial()) {
-            self.popup_grab = None;
-        } else if grab.has_ended() {
-            // Unsetting Smithay's pointer grab also restores the keyboard grab.
-            self.popup_grab = None;
-            pointer.unset_grab(
-                self,
-                SERIAL_COUNTER.next_serial(),
-                Clock::<Monotonic>::new().now().as_millis(),
-            );
-        } else {
-            let keyboard = seat.get_keyboard().unwrap();
-            if keyboard.current_focus() != grab.current_grab() {
-                keyboard.set_focus(self, grab.current_grab(), SERIAL_COUNTER.next_serial());
+        for (seat, grab) in std::mem::take(&mut self.popup_grabs) {
+            let pointer = seat.get_pointer().unwrap();
+            if !pointer.has_grab(grab.serial()) {
+                continue;
+            }
+            if grab.has_ended() {
+                pointer.unset_grab(
+                    self,
+                    SERIAL_COUNTER.next_serial(),
+                    Clock::<Monotonic>::new().now().as_millis(),
+                );
+            } else {
+                let keyboard = seat.get_keyboard().unwrap();
+                if keyboard.current_focus() != grab.current_grab() {
+                    keyboard.set_focus(self, grab.current_grab(), SERIAL_COUNTER.next_serial());
+                }
+                self.popup_grabs.insert(seat, grab);
             }
         }
     }
@@ -84,6 +83,7 @@ impl ProtocolState {
                     .toplevel_surfaces()
                     .iter()
                     .find(|t| t.wl_surface() == surface)
+                    .cloned()
                 else {
                     return false;
                 };
@@ -102,10 +102,15 @@ impl ProtocolState {
                     );
                     return false;
                 }
-                if matches!(buffer, BufferUpdate::Content(_)) {
-                    return toplevel.ensure_configured();
+                if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
+                    let accepted = toplevel.ensure_configured();
+                    if accepted && !was_mapped {
+                        self.map_toplevel(&toplevel);
+                    }
+                    return accepted;
                 }
                 if was_mapped && matches!(buffer, BufferUpdate::Detached) {
+                    self.unmap_toplevel(&toplevel);
                     // Smithay's automatic unmap handling depends on its renderer.
                     // On remap the client must perform a new empty commit and ACK.
                     with_states(surface, |states| {
@@ -129,9 +134,13 @@ impl ProtocolState {
             Some(XDG_POPUP_ROLE) => {
                 self.popups.commit(surface);
                 let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) else {
+                    surface.post_error(
+                        xdg_wm_base::Error::InvalidPopupParent,
+                        "popup must be parented to a toplevel, popup, or layer surface",
+                    );
                     return false;
                 };
-                if matches!(buffer, BufferUpdate::Content(_)) {
+                if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
                     return popup.ensure_configured();
                 }
                 if !popup.is_initial_configure_sent()
@@ -154,7 +163,12 @@ impl ProtocolState {
         seat: &wl_seat::WlSeat,
         serial: Serial,
     ) -> Option<(u32, [f64; 2])> {
-        let pointer = Seat::<Self>::from_resource(seat)?.get_pointer()?;
+        let seat = Seat::<Self>::from_resource(seat)?;
+        // XDG interactive drags are handled by the physical WM.
+        if seat.name() != "seat0" {
+            return None;
+        }
+        let pointer = seat.get_pointer()?;
         let start = pointer.with_grab(|active, grab| {
             (active == serial && grab.is::<ClickGrab<Self>>()).then(|| grab.start_data().clone())
         })??;
@@ -173,13 +187,19 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        let valid_parent = surface.get_parent_surface().is_some_and(|parent| {
+        let Some(parent_surface) = surface.get_parent_surface() else {
+            // A layer-shell popup receives its parent through
+            // zwlr_layer_surface_v1.get_popup immediately after this callback.
+            return;
+        };
+        let valid_parent = {
+            let parent = parent_surface;
             self.shell
                 .toplevel_surfaces()
                 .iter()
                 .any(|t| t.wl_surface() == &parent)
                 || self.popups.find_popup(&parent).is_some()
-        });
+        };
         if !valid_parent || self.popups.track_popup(surface.clone().into()).is_err() {
             surface.xdg_popup().post_error(
                 xdg_wm_base::Error::InvalidPopupParent,
@@ -207,7 +227,7 @@ impl XdgShellHandler for ProtocolState {
         };
         // A serial is not a capability on its own. It must have originated from
         // input forwarded to this client, or be the serial of its existing grab.
-        let authorized = self.last_press.as_ref().is_some_and(|(pressed, focus)| {
+        let authorized = self.last_press.get(&seat).is_some_and(|(pressed, focus)| {
             if serial != *pressed || !focus.is_alive() {
                 return false;
             }
@@ -225,13 +245,13 @@ impl XdgShellHandler for ProtocolState {
         let Ok(grab) = self.popups.grab_popup(root, popup, &seat, serial) else {
             return;
         };
-        self.last_press = None;
+        self.last_press.remove(&seat);
         // Replacing a parent pointer grab can unset its keyboard grab. Install
         // the child's keyboard grab only after that cleanup has run.
         pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Clear);
         keyboard.set_focus(self, grab.current_grab(), serial);
         keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-        self.popup_grab = Some((seat, grab));
+        self.popup_grabs.insert(seat, grab);
     }
 
     fn reposition_request(
@@ -308,7 +328,16 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.unmap_toplevel(&surface);
         self.events.push_back(WlEvent::ToplevelDestroyed(surface));
+    }
+
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.update_toplevel(&surface);
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.update_toplevel(&surface);
     }
 
     fn popup_destroyed(&mut self, _: PopupSurface) {

@@ -1,4 +1,10 @@
-use std::{collections::HashMap, mem::size_of, rc::Rc, slice};
+use std::{
+    collections::HashMap,
+    mem::size_of,
+    os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
+    rc::Rc,
+    slice,
+};
 
 use ash::vk;
 
@@ -32,7 +38,7 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
         readback: Option<Buffer>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         if self.in_flight.is_some() {
             return Err("renderer has an unfinished submission".into());
         }
@@ -51,7 +57,11 @@ impl Renderer {
             indices.push(*index);
         }
 
-        let target = &self.targets[id.index()];
+        let target = self
+            .targets
+            .get(id.index())
+            .ok_or("render target is not enabled")?;
+        let foreign = self.vulkan.scanout.is_some() && id != RenderTargetId::VIRTUAL;
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
@@ -64,38 +74,60 @@ impl Renderer {
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
             )?;
             for texture in &textures {
-                self.record_upload(texture);
+                if texture.dmabuf.is_some() {
+                    self.acquire_texture(texture);
+                } else {
+                    self.record_upload(texture);
+                }
             }
-            self.acquire(target);
+            self.acquire(target, foreign);
             self.draw(target, items, &sets, indices, time);
-            if self.vulkan.scanout.is_some() {
-                self.release(target);
-            } else if let Some(buffer) = &readback {
-                self.copy_offscreen(target, buffer);
+            if let Some(buffer) = &readback {
+                self.copy_readback(target, buffer);
+            }
+            if foreign {
+                self.release(target, readback.is_some());
+            }
+            for texture in &textures {
+                if texture.dmabuf.is_some() {
+                    self.release_texture(texture);
+                }
             }
             device.end_command_buffer(cmd)?;
             device.reset_fences(&[self.fence])?;
         }
+        let (mut sync_semaphores, waits) = self.prepare_dmabuf_sync(&textures)?;
         let command = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
-        let submit = vk::SubmitInfo2::default().command_buffer_infos(slice::from_ref(&command));
+        let submit = vk::SubmitInfo2::default()
+            .command_buffer_infos(slice::from_ref(&command))
+            .wait_semaphore_infos(&waits);
         let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
         // Device loss on submit must be treated as pending for resource lifetime.
+        let frame_id = self.next_frame_id;
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            self.targets[id.index()].layout = if self.vulkan.scanout.is_some() {
+            self.targets[id.index()].layout = if foreign {
                 vk::ImageLayout::GENERAL
             } else if readback.is_some() {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
             } else {
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
             };
+            self.next_frame_id = self.next_frame_id.wrapping_add(1);
             self.in_flight = Some(Submission {
                 target: id,
+                frame_id,
                 _image: target_image,
                 textures,
                 readback,
+                sync_semaphores,
             });
+        } else {
+            for semaphore in sync_semaphores.drain(..) {
+                unsafe { device.destroy_semaphore(semaphore, None) };
+            }
         }
-        Ok(result?)
+        result?;
+        Ok(frame_id)
     }
 
     fn validate_item<'a>(&'a self, item: &'a DrawItem) -> Result<&'a TextureRef> {
@@ -175,7 +207,7 @@ impl Renderer {
         }
     }
 
-    fn acquire(&self, target: &RenderTarget) {
+    fn acquire(&self, target: &RenderTarget, foreign: bool) {
         // New images have no external owner. Reuse after a completed KMS flip requires
         // acquiring back from the foreign display engine, even though we clear the image.
         let mut barrier = image_barrier(target.image.handle)
@@ -189,7 +221,7 @@ impl Renderer {
             barrier = barrier
                 .src_stage_mask(vk::PipelineStageFlags2::NONE)
                 .src_access_mask(vk::AccessFlags2::NONE);
-        } else if self.vulkan.scanout.is_some() {
+        } else if foreign {
             barrier = barrier
                 .old_layout(vk::ImageLayout::GENERAL)
                 .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
@@ -211,19 +243,31 @@ impl Renderer {
         self.barrier(barrier);
     }
 
-    fn release(&self, target: &RenderTarget) {
+    fn release(&self, target: &RenderTarget, readback: bool) {
         self.barrier(
             image_barrier(target.image.handle)
-                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .src_stage_mask(if readback {
+                    vk::PipelineStageFlags2::COPY
+                } else {
+                    vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+                })
+                .src_access_mask(if readback {
+                    vk::AccessFlags2::TRANSFER_READ
+                } else {
+                    vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+                })
+                .old_layout(if readback {
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+                } else {
+                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+                })
                 .new_layout(vk::ImageLayout::GENERAL)
                 .src_queue_family_index(self.vulkan.queue_family)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT),
         );
     }
 
-    fn copy_offscreen(&self, target: &RenderTarget, buffer: &Buffer) {
+    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer) {
         self.barrier(
             image_barrier(target.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -407,4 +451,103 @@ impl Renderer {
             );
         }
     }
+
+    fn acquire_texture(&self, texture: &Texture) {
+        self.barrier(
+            image_barrier(texture.image.handle)
+                .src_stage_mask(vk::PipelineStageFlags2::NONE)
+                .src_access_mask(vk::AccessFlags2::NONE)
+                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::GENERAL)
+                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+                .dst_queue_family_index(self.vulkan.queue_family),
+        );
+    }
+
+    fn release_texture(&self, texture: &Texture) {
+        self.barrier(
+            image_barrier(texture.image.handle)
+                .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .dst_stage_mask(vk::PipelineStageFlags2::NONE)
+                .dst_access_mask(vk::AccessFlags2::NONE)
+                .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .new_layout(vk::ImageLayout::GENERAL)
+                .src_queue_family_index(self.vulkan.queue_family)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT),
+        );
+    }
+
+    fn prepare_dmabuf_sync(
+        &self,
+        textures: &[TextureRef],
+    ) -> Result<(Vec<vk::Semaphore>, Vec<vk::SemaphoreSubmitInfo<'static>>)> {
+        if !textures.iter().any(|texture| texture.dmabuf.is_some()) {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let device = &self.vulkan.device;
+        let api = ash::khr::external_semaphore_fd::Device::new(&self.vulkan.instance, device);
+        let mut semaphores = Vec::new();
+        let mut waits = Vec::new();
+        let build = (|| -> Result<()> {
+            for fd in textures
+                .iter()
+                .filter_map(|texture| texture.dmabuf.as_ref())
+            {
+                let sync_fd = read_fence(fd.as_fd().as_raw_fd())?;
+                let semaphore =
+                    unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)? };
+                let import = vk::ImportSemaphoreFdInfoKHR::default()
+                    .semaphore(semaphore)
+                    .flags(vk::SemaphoreImportFlags::TEMPORARY)
+                    .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+                    .fd(sync_fd.as_raw_fd());
+                if let Err(error) = unsafe { api.import_semaphore_fd(&import) } {
+                    unsafe { device.destroy_semaphore(semaphore, None) };
+                    return Err(error.into());
+                }
+                let _ = sync_fd.into_raw_fd();
+                semaphores.push(semaphore);
+                waits.push(
+                    vk::SemaphoreSubmitInfo::default()
+                        .semaphore(semaphore)
+                        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
+                );
+            }
+            Ok(())
+        })();
+        match build {
+            Ok(()) => Ok((semaphores, waits)),
+            Err(error) => {
+                for semaphore in semaphores {
+                    unsafe { device.destroy_semaphore(semaphore, None) };
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+#[repr(C)]
+struct DmaBufSyncFile {
+    flags: u32,
+    fd: i32,
+}
+
+nix::ioctl_readwrite!(export_sync_file, b'b', 2, DmaBufSyncFile);
+
+fn read_fence(dma_buf: i32) -> Result<OwnedFd> {
+    const DMA_BUF_SYNC_READ: u32 = 1;
+    let mut request = DmaBufSyncFile {
+        flags: DMA_BUF_SYNC_READ,
+        fd: -1,
+    };
+    // DMA_BUF_IOCTL_EXPORT_SYNC_FILE returns a new fd for prior writers on success.
+    unsafe { export_sync_file(dma_buf, &mut request)? };
+    if request.fd < 0 {
+        return Err("invalid DMA-BUF sync file".into());
+    }
+    Ok(unsafe { OwnedFd::from_raw_fd(request.fd) })
 }

@@ -1,11 +1,17 @@
 use std::collections::HashMap;
 
-use axial_renderer::{Renderer, TextureFormat, TextureRef, is_device_lost};
+use axial_renderer::{
+    DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
+};
 use axial_wl::{BufferUpdate, ShmFormat, SurfaceCommit, WaylandControl};
 use smithay::{
+    backend::allocator::{
+        Buffer,
+        dmabuf::{Dmabuf, WeakDmabuf},
+    },
+    desktop::LayerSurface,
     input::pointer::CursorImageStatus,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::Transform,
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
@@ -17,6 +23,9 @@ use crate::{Event, Result, WindowId, WindowView};
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
+    pub work_area: [i32; 4],
+    /// Projection requested by an independent virtual seat.
+    pub viewport: Option<crate::Camera>,
     pub pointer_position: [f64; 2],
     pub focused_window: Option<WindowId>,
 }
@@ -82,12 +91,15 @@ impl DesktopView<'_> {
 pub(super) struct Surface {
     pub texture: TextureRef,
     pub size: [u32; 2],
-    pub transform: Transform,
+    pub uv: [[f32; 2]; 4],
     pub origin: [i32; 2],
 }
 
 pub(super) struct Desktop {
     pub windows: HashMap<WindowId, ToplevelSurface>,
+    pub imports: HashMap<WeakDmabuf, ImportedTexture>,
+    pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
+    pub work_area: [i32; 4],
     next_id: u64,
     pub surfaces: HashMap<WlSurface, Surface>,
     pub size: [u32; 2],
@@ -101,6 +113,9 @@ impl Desktop {
     pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
         Ok(Self {
             windows: HashMap::new(),
+            imports: HashMap::new(),
+            layer_placements: Vec::new(),
+            work_area: [0, 0, size[0] as i32, size[1] as i32],
             next_id: 0,
             surfaces: HashMap::new(),
             size,
@@ -119,9 +134,28 @@ impl Desktop {
         DesktopView {
             desktop: self,
             output_size: self.size,
+            work_area: self.work_area,
+            viewport: None,
             pointer_position: self.pointer,
             focused_window,
         }
+    }
+
+    pub fn exclusive_layer(&self) -> Option<WlSurface> {
+        use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
+        self.layer_placements
+            .iter()
+            .rev()
+            .find(|(layer, _)| {
+                layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
+            })
+            .map(|(layer, _)| layer.wl_surface().clone())
+    }
+
+    pub fn focusable_layer(&self, root: &WlSurface) -> bool {
+        self.layer_placements
+            .iter()
+            .any(|(layer, _)| layer.wl_surface() == root && layer.can_receive_keyboard_focus())
     }
 
     pub fn create(&mut self, top: ToplevelSurface) -> Result<WindowId> {
@@ -149,6 +183,21 @@ impl Desktop {
             self.dirty = true;
         }
         self.dirty |= self.surfaces.remove(surface).is_some();
+    }
+
+    pub fn import(&mut self, renderer: &Renderer, buffer: Dmabuf) -> Result<()> {
+        let size = buffer.size();
+        let format = buffer.format();
+        let image = renderer.import_dmabuf(DmabufInfo {
+            size: [size.w as u32, size.h as u32],
+            format: format.code as u32,
+            modifier: format.modifier.into(),
+            fd: buffer.handles().next().unwrap().try_clone_to_owned()?,
+            offset: buffer.offsets().next().unwrap(),
+            pitch: buffer.strides().next().unwrap(),
+        })?;
+        self.imports.insert(buffer.weak(), image);
+        Ok(())
     }
 
     pub fn commit(
@@ -187,7 +236,7 @@ impl Desktop {
             surface,
             buffer,
             size,
-            transform,
+            uv,
             delta,
         } = commit;
         let Some(size) = size else {
@@ -201,27 +250,31 @@ impl Desktop {
                 *dst = dst.checked_add(add).ok_or("surface offset overflow")?;
             }
         }
-        if let BufferUpdate::Content(shm) = buffer {
-            let format = match shm.format {
-                ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
-                ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
-            };
-            let texture =
-                renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?;
-            self.surfaces.insert(
-                surface,
-                Surface {
-                    texture,
-                    size,
-                    transform,
-                    origin,
-                },
-            );
-        } else if let Some(current) = current {
-            current.size = size;
-            current.transform = transform;
-            current.origin = origin;
-        }
+        let texture = match buffer {
+            BufferUpdate::Content(shm) => {
+                let format = match shm.format {
+                    ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
+                    ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
+                };
+                renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?
+            }
+            BufferUpdate::Dmabuf(content) => self
+                .imports
+                .get(&content.dmabuf.weak())
+                .ok_or("DMA-BUF import was rejected")?
+                .attach(content),
+            BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
+            BufferUpdate::Detached => unreachable!("detached buffers have no size"),
+        };
+        self.surfaces.insert(
+            surface,
+            Surface {
+                texture,
+                size,
+                uv,
+                origin,
+            },
+        );
         Ok(())
     }
 }

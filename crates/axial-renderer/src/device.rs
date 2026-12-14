@@ -2,26 +2,30 @@ use std::{cell::Cell, ffi::CStr, mem::size_of, rc::Rc};
 
 use ash::{Entry, vk};
 
-use super::{COLOR_FORMAT, DMA_BUF, PushConstants, Result, TEXTURE_FORMAT};
+use super::{
+    COLOR_FORMAT, DMA_BUF, DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, PushConstants, Result,
+    TEXTURE_FORMAT,
+};
 
-const DRM_EXTENSIONS: [&CStr; 5] = [
-    ash::ext::physical_device_drm::NAME,
+const IMPORT_EXTENSIONS: [&CStr; 4] = [
     ash::khr::external_memory_fd::NAME,
     ash::ext::external_memory_dma_buf::NAME,
     ash::ext::image_drm_format_modifier::NAME,
     ash::ext::queue_family_foreign::NAME,
 ];
-
+const EXTERNAL_SEMAPHORE_FD: &CStr = ash::khr::external_semaphore_fd::NAME;
 pub(super) struct DrmDevice<'a> {
     pub major: i64,
     pub minor: i64,
     pub format: u32,
     pub modifiers: &'a [u64],
+    pub capture: bool,
 }
 
 pub(super) struct Scanout {
     pub format: u32,
     pub modifiers: Vec<u64>,
+    pub capture: bool,
 }
 
 pub(super) struct Vulkan {
@@ -31,6 +35,8 @@ pub(super) struct Vulkan {
     pub queue: vk::Queue,
     pub queue_family: u32,
     pub scanout: Option<Scanout>,
+    pub import_formats: Vec<(u32, u64)>,
+    pub render_device: Option<(u32, u32)>,
     pub limits: vk::PhysicalDeviceLimits,
     pub memory: vk::PhysicalDeviceMemoryProperties,
     pub max_allocation_size: u64,
@@ -52,7 +58,13 @@ impl Vulkan {
             )?
         };
         let selected = select(&instance, drm.as_ref(), extent);
-        let (physical, queue_family, scanout) = match selected {
+        let Selected {
+            physical,
+            queue_family,
+            scanout,
+            import_formats,
+            render_device,
+        } = match selected {
             Ok(selected) => selected,
             Err(error) => {
                 unsafe { instance.destroy_instance(None) };
@@ -65,10 +77,16 @@ impl Vulkan {
         let mut features = vk::PhysicalDeviceVulkan13Features::default()
             .dynamic_rendering(true)
             .synchronization2(true);
-        let extensions = DRM_EXTENSIONS.map(CStr::as_ptr);
+        let mut extensions = Vec::new();
+        if scanout.is_some() || !import_formats.is_empty() {
+            extensions.extend(IMPORT_EXTENSIONS.iter().map(|name| name.as_ptr()));
+        }
+        if !import_formats.is_empty() {
+            extensions.push(EXTERNAL_SEMAPHORE_FD.as_ptr());
+        }
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(std::slice::from_ref(&queue_info))
-            .enabled_extension_names(if scanout.is_some() { &extensions } else { &[] })
+            .enabled_extension_names(&extensions)
             .push_next(&mut features);
         let device = match unsafe { instance.create_device(physical, &info, None) } {
             Ok(device) => device,
@@ -89,6 +107,8 @@ impl Vulkan {
             queue,
             queue_family,
             scanout,
+            import_formats,
+            render_device,
             limits: props.properties.limits,
             memory,
             max_allocation_size: vk11.max_memory_allocation_size,
@@ -107,33 +127,38 @@ impl Drop for Vulkan {
     }
 }
 
+struct Selected {
+    physical: vk::PhysicalDevice,
+    queue_family: u32,
+    scanout: Option<Scanout>,
+    import_formats: Vec<(u32, u64)>,
+    render_device: Option<(u32, u32)>,
+}
+
 fn select(
     instance: &ash::Instance,
     drm: Option<&DrmDevice<'_>>,
     extent: vk::Extent2D,
-) -> Result<(vk::PhysicalDevice, u32, Option<Scanout>)> {
+) -> Result<Selected> {
     for gpu in unsafe { instance.enumerate_physical_devices()? } {
-        if let Some(drm) = drm {
-            let extensions = unsafe { instance.enumerate_device_extension_properties(gpu)? };
-            let supported = |name: &CStr| {
-                extensions
-                    .iter()
-                    .any(|ext| ext.extension_name_as_c_str() == Ok(name))
-            };
-            if !supported(ash::ext::physical_device_drm::NAME) {
-                continue;
-            }
-            let mut node = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let extensions = unsafe { instance.enumerate_device_extension_properties(gpu)? };
+        let supported = |name: &CStr| {
+            extensions
+                .iter()
+                .any(|ext| ext.extension_name_as_c_str() == Ok(name))
+        };
+        let can_import = IMPORT_EXTENSIONS.iter().all(|ext| supported(ext));
+        let mut node = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        if supported(ash::ext::physical_device_drm::NAME) {
             let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut node);
             unsafe { instance.get_physical_device_properties2(gpu, &mut props) };
-            if node.has_primary == vk::FALSE
+        }
+        if drm.is_some_and(|drm| {
+            !can_import
+                || node.has_primary == vk::FALSE
                 || (node.primary_major, node.primary_minor) != (drm.major, drm.minor)
-            {
-                continue;
-            }
-            if let Some(missing) = DRM_EXTENSIONS.iter().find(|ext| !supported(ext)) {
-                return Err(format!("DRM device lacks Vulkan extension {missing:?}").into());
-            }
+        }) {
+            continue;
         }
         let props = unsafe { instance.get_physical_device_properties(gpu) };
         if props.api_version < vk::API_VERSION_1_3 {
@@ -172,7 +197,7 @@ fn select(
             continue;
         };
         let scanout = if let Some(drm) = drm {
-            let modifiers = importable_modifiers(instance, gpu, extent, drm.modifiers)?;
+            let modifiers = importable_modifiers(instance, gpu, Some((drm, extent)))?;
             if modifiers.is_empty() {
                 return Err(format!(
                     "no common single-plane sRGB render/import modifier for DRM {:#x} {}x{}",
@@ -182,6 +207,7 @@ fn select(
             }
             Some(Scanout {
                 format: drm.format,
+                capture: drm.capture,
                 modifiers,
             })
         } else {
@@ -192,7 +218,22 @@ fn select(
             }
             None
         };
-        return Ok((gpu, queue_family as u32, scanout));
+        let mut import_formats = Vec::new();
+        if can_import && supported(EXTERNAL_SEMAPHORE_FD) && sync_fd_supported(instance, gpu) {
+            for modifier in importable_modifiers(instance, gpu, None)? {
+                import_formats.push((DRM_FORMAT_ARGB8888, modifier));
+                import_formats.push((DRM_FORMAT_XRGB8888, modifier));
+            }
+        }
+        let render_device = (node.has_render != vk::FALSE)
+            .then_some((node.render_major as u32, node.render_minor as u32));
+        return Ok(Selected {
+            physical: gpu,
+            queue_family: queue_family as u32,
+            scanout,
+            import_formats,
+            render_device,
+        });
     }
     Err("no suitable Vulkan 1.3 graphics device matching requested output, extent, Dynamic Rendering, Synchronization2 and BGRA formats".into())
 }
@@ -201,30 +242,57 @@ fn attachment_features() -> vk::FormatFeatureFlags {
     vk::FormatFeatureFlags::COLOR_ATTACHMENT | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
 }
 
+fn sync_fd_supported(instance: &ash::Instance, gpu: vk::PhysicalDevice) -> bool {
+    let info = vk::PhysicalDeviceExternalSemaphoreInfo::default()
+        .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
+    let mut properties = vk::ExternalSemaphoreProperties::default();
+    unsafe {
+        instance.get_physical_device_external_semaphore_properties(gpu, &info, &mut properties)
+    };
+    properties
+        .external_semaphore_features
+        .contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE)
+}
+
 fn importable_modifiers(
     instance: &ash::Instance,
     gpu: vk::PhysicalDevice,
-    extent: vk::Extent2D,
-    kms: &[u64],
+    scanout: Option<(&DrmDevice<'_>, vk::Extent2D)>,
 ) -> Result<Vec<u64>> {
+    let (format, usage, features) = if let Some((drm, _)) = scanout {
+        let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+        let mut features = attachment_features();
+        if drm.capture {
+            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+            features |= vk::FormatFeatureFlags::TRANSFER_SRC;
+        }
+        (COLOR_FORMAT, usage, features)
+    } else {
+        (
+            TEXTURE_FORMAT,
+            vk::ImageUsageFlags::SAMPLED,
+            vk::FormatFeatureFlags::SAMPLED_IMAGE,
+        )
+    };
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
-    unsafe { instance.get_physical_device_format_properties2(gpu, COLOR_FORMAT, &mut properties) };
+    unsafe { instance.get_physical_device_format_properties2(gpu, format, &mut properties) };
     let mut supported = vec![
         vk::DrmFormatModifierPropertiesEXT::default();
         list.drm_format_modifier_count as usize
     ];
     list = list.drm_format_modifier_properties(&mut supported);
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
-    unsafe { instance.get_physical_device_format_properties2(gpu, COLOR_FORMAT, &mut properties) };
+    unsafe { instance.get_physical_device_format_properties2(gpu, format, &mut properties) };
 
     let mut common = Vec::new();
     for modifier in supported {
         if modifier.drm_format_modifier_plane_count != 1
             || !modifier
                 .drm_format_modifier_tiling_features
-                .contains(attachment_features())
-            || !kms.contains(&modifier.drm_format_modifier)
+                .contains(features)
+            || scanout
+                .is_some_and(|(drm, _)| !drm.modifiers.contains(&modifier.drm_format_modifier))
         {
             continue;
         }
@@ -234,10 +302,10 @@ fn importable_modifiers(
             .drm_format_modifier(modifier.drm_format_modifier)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
         let info = vk::PhysicalDeviceImageFormatInfo2::default()
-            .format(COLOR_FORMAT)
+            .format(format)
             .ty(vk::ImageType::TYPE_2D)
             .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-            .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .usage(usage)
             .push_next(&mut external)
             .push_next(&mut drm);
         let mut external_properties = vk::ExternalImageFormatProperties::default();
@@ -251,8 +319,8 @@ fn importable_modifiers(
         }
         let max = image.image_format_properties.max_extent;
         let memory = external_properties.external_memory_properties;
-        if max.width >= extent.width
-            && max.height >= extent.height
+        if scanout
+            .is_none_or(|(_, extent)| max.width >= extent.width && max.height >= extent.height)
             && memory
                 .external_memory_features
                 .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)

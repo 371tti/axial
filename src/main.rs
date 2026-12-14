@@ -6,7 +6,7 @@ use axial_core::Options;
 use config::Config;
 
 const HELP: &str =
-    "Usage: axial [--config FILE] [--output NAME] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--capture] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
        axial --check-config [--config FILE]
        axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
@@ -15,6 +15,9 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --config FILE   Read this YAML file instead of $XDG_CONFIG_HOME/axial/config.yaml
 --check-config  Validate the settings without taking over a display
 --print-config  Print the annotated default configuration
+--headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
+--capture   Expose a read-only local capture socket for the primary viewport
+--agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
 --output    Select one connector, e.g. DP-5
 --hz        Select the nearest advertised rate at the preferred resolution (within 0.5 Hz)
 --duration  Exit automatically after this many seconds
@@ -58,6 +61,11 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             Some("--config") => config = Some(PathBuf::from(value()?)),
             Some("--check-config") => check = true,
             Some("--probe") => probe = Some(PathBuf::from(value()?)),
+            Some("--headless") => {
+                options.headless = Some(parse_size(&string(value()?, "--headless")?)?);
+            }
+            Some("--agent") => options.agents.push(string(value()?, "--agent")?),
+            Some("--capture") => options.capture = true,
             Some("--output") => {
                 options.output = Some(
                     value()?
@@ -83,6 +91,11 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument {arg:?}, use --help for usage").into()),
         }
     }
+    if (options.headless.is_some() || options.capture || !options.agents.is_empty())
+        && (check || probe.is_some())
+    {
+        return Err("session options cannot be combined with --probe or --check-config".into());
+    }
     if let Some(path) = probe {
         if !options.command.is_empty() || options.duration.is_some() || check || config.is_some() {
             return Err(
@@ -102,7 +115,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (mut config, label) = Config::load(config)?;
     if let Some(value) = grid {
-        config.grid = parse_grid(&string(value, "--grid / AXIAL_GRID")?)?;
+        config.grid = parse_size(&string(value, "--grid / AXIAL_GRID")?)?;
     }
     let mod_key = mod_key
         .map(|value| string(value, "--mod / AXIAL_MOD"))
@@ -127,10 +140,10 @@ fn string(value: OsString, option: &str) -> Result<String, String> {
         .map_err(|_| format!("{option} needs a UTF-8 value"))
 }
 
-fn parse_grid(value: &str) -> Result<[u32; 2], String> {
+fn parse_size(value: &str) -> Result<[u32; 2], String> {
     let (width, height) = value
         .split_once('x')
-        .ok_or_else(|| "--grid needs WIDTHxHEIGHT".to_string())?;
+        .ok_or_else(|| "expected WIDTHxHEIGHT".to_string())?;
     let dimension = |part: &str| {
         part.parse::<u32>()
             .ok()
@@ -138,7 +151,7 @@ fn parse_grid(value: &str) -> Result<[u32; 2], String> {
     };
     match (dimension(width), dimension(height)) {
         (Some(width), Some(height)) => Ok([width, height]),
-        _ => Err("--grid dimensions must be positive integers no greater than 2147483647".into()),
+        _ => Err("dimensions must be positive integers no greater than 2147483647".into()),
     }
 }
 
@@ -152,14 +165,14 @@ fn positive(value: OsString, option: &str) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_grid;
+    use super::parse_size;
 
     #[test]
     fn parses_positive_fixed_grid_dimensions() {
-        assert_eq!(parse_grid("128x96").unwrap(), [128, 96]);
-        assert_eq!(parse_grid("2147483647x1").unwrap(), [i32::MAX as u32, 1]);
-        assert!(parse_grid("0x1").is_err());
-        assert!(parse_grid("1x2147483648").is_err());
-        assert!(parse_grid("1X2").is_err());
+        assert_eq!(parse_size("128x96").unwrap(), [128, 96]);
+        assert_eq!(parse_size("2147483647x1").unwrap(), [i32::MAX as u32, 1]);
+        assert!(parse_size("0x1").is_err());
+        assert!(parse_size("1x2147483648").is_err());
+        assert!(parse_size("1X2").is_err());
     }
 }

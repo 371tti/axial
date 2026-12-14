@@ -1,0 +1,124 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    process::{Child, Command},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Session(Child, tempfile::TempDir);
+
+impl Session {
+    fn start() -> io::Result<Self> {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let config = dir.path().join("config.yaml");
+        fs::write(&config, "ime: inherit\n")?;
+        let child = Command::new(env!("CARGO_BIN_EXE_axial"))
+            .arg("--config")
+            .arg(config)
+            .args([
+                "--headless",
+                "96x64",
+                "--agent",
+                "alice",
+                "--agent",
+                "bob",
+                "--capture",
+            ])
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .spawn()?;
+        Ok(Self(child, dir))
+    }
+
+    fn connect(&mut self, name: &str) -> io::Result<Client> {
+        // Startup and reconnect both wait for the server to accept a request.
+        let socket = self.1.path().join(format!("axial-{name}.sock"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(
+                self.0.try_wait()?.is_none(),
+                "Axial exited during connection"
+            );
+            if let Ok(stream) = UnixStream::connect(&socket) {
+                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut client = Client(BufReader::new(stream));
+                if let Ok(line) = client.request("info")
+                    && line.starts_with("OK ")
+                {
+                    return Ok(client);
+                }
+            }
+            assert!(Instant::now() < deadline, "could not connect to {name}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Client(BufReader<UnixStream>);
+impl Client {
+    fn request(&mut self, command: &str) -> io::Result<String> {
+        writeln!(self.0.get_mut(), "{command}")?;
+        let mut reply = String::new();
+        self.0.read_line(&mut reply)?;
+        Ok(reply.trim_end().to_owned())
+    }
+
+    fn capture(&mut self) -> io::Result<Vec<u8>> {
+        let line = self.request("capture")?;
+        let id = line.strip_prefix("BGRA8 96 64 ").expect("frame header");
+        assert!(id.parse::<u64>().is_ok());
+        let mut pixels = vec![0; 96 * 64 * 4];
+        self.0.read_exact(&mut pixels)?;
+        Ok(pixels)
+    }
+}
+
+#[test]
+#[ignore = "requires a working Vulkan device"]
+fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
+    let mut session = Session::start()?;
+    let mut primary = session.connect("seat0")?;
+    let mut alice = session.connect("alice")?;
+    let mut bob = session.connect("bob")?;
+
+    assert_eq!(
+        primary.request("button 272 down")?,
+        "ERR command unavailable"
+    );
+    let initial = primary.request("info")?;
+    let pixels = primary.capture()?;
+    assert_eq!(alice.request("view 100 50 2")?, "OK");
+    assert_eq!(alice.request("move 10 12")?, "OK");
+    assert_eq!(alice.request("info")?, "OK 96 64 10 12 100 50 2 0");
+    assert!(alice.capture()? != pixels, "moved cursor was absent");
+    for other in [&mut primary, &mut bob] {
+        assert_eq!(other.request("info")?, initial);
+        assert!(other.capture()? == pixels, "another seat's image changed");
+    }
+
+    assert_eq!(alice.request("key 30 down")?, "OK");
+    assert_eq!(alice.request("button 272 down")?, "OK");
+    drop(alice);
+    let mut alice = session.connect("alice")?;
+    for cmd in [
+        "key 30 down",
+        "button 272 down",
+        "key 30 up",
+        "button 272 up",
+    ] {
+        assert_eq!(alice.request(cmd)?, "OK", "{cmd} after reconnect");
+    }
+    Ok(())
+}

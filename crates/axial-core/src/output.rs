@@ -1,4 +1,6 @@
-use axial_renderer::{DrmRenderer, RenderTargetId, RenderTargetInfo, Renderer};
+use axial_renderer::{
+    Content, DmabufInfo, DrawItem, DrmRenderer, RenderTargetId, Renderer, ShaderId,
+};
 use axial_wl::{OutputInfo, ScanoutTarget};
 use std::{
     path::Path,
@@ -9,7 +11,7 @@ use crate::Result;
 
 pub(super) const TARGETS: [RenderTargetId; 2] = [RenderTargetId::FIRST, RenderTargetId::SECOND];
 
-pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2])> {
+pub(super) fn allocate(info: &OutputInfo, capture: bool) -> Result<(Renderer, [ScanoutTarget; 2])> {
     let (major, minor) = info.device;
     let mode = &info.mode;
     eprintln!(
@@ -27,9 +29,10 @@ pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2
         minor,
         info.format,
         &info.modifiers,
+        capture,
     )?;
     let targets = info.allocate(gpu.modifiers())?;
-    let export = |bo: &ScanoutTarget| -> Result<RenderTargetInfo> {
+    let export = |bo: &ScanoutTarget| -> Result<DmabufInfo> {
         let fd = std::fs::File::from(bo.fd()?);
         eprintln!(
             "  GBM scanout modifier {:#018x}, pitch {}, offset {}, {} bytes",
@@ -38,7 +41,7 @@ pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2
             bo.offset(0),
             fd.metadata()?.len()
         );
-        Ok(RenderTargetInfo {
+        Ok(DmabufInfo {
             fd: fd.into(),
             size: [bo.width(), bo.height()],
             format: bo.format() as u32,
@@ -56,21 +59,61 @@ pub(super) fn allocate(info: &OutputInfo) -> Result<(Renderer, [ScanoutTarget; 2
 pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
     let mut gpu = None;
     axial_wl::probe_scanout(path, name, hz, |info| {
-        let (mut renderer, targets) = allocate(info)?;
+        let (mut renderer, targets) = allocate(info, true)?;
+        let (w, h) = (info.mode.width as usize, info.mode.height as usize);
         // Visit both allocation and subsequent acquisition paths on each target.
-        for id in TARGETS.into_iter().cycle().take(4) {
-            renderer.render(id, &[], 0.)?;
+        for (step, id) in TARGETS.into_iter().cycle().take(4).enumerate() {
+            if step < 2 {
+                renderer.render(id, &[], 0.)?;
+            } else {
+                let mark = DrawItem {
+                    rect: [0., 0., (w / 3) as f32, (h / 2) as f32],
+                    transition: None,
+                    uv: [[0.; 2]; 4],
+                    shader: ShaderId::DEFAULT,
+                    parameters: [0.; 4],
+                    content: Content::Solid(if step == 2 {
+                        [1., 0., 0., 1.]
+                    } else {
+                        [0., 1., 0., 1.]
+                    }),
+                };
+                renderer.render_with_readback(id, &[mark], 0.)?;
+            }
             let start = Instant::now();
-            while renderer.poll_completion()?.is_none() {
+            let frame = loop {
+                if let Some(frame) = renderer.poll_completion()? {
+                    break frame;
+                }
                 if start.elapsed() > Duration::from_secs(5) {
                     return Err("GPU timeout during DMA-BUF probe".into());
                 }
                 std::thread::sleep(Duration::from_millis(1));
+            };
+            if step >= 2 {
+                let image = frame.readback.ok_or("missing scanout readback")??;
+                let color = if step == 2 {
+                    [0, 0, 255, 255]
+                } else {
+                    [0, 255, 0, 255]
+                };
+                let pixels = image.pixels.as_chunks::<4>().0;
+                if image.pixels.len() != w * h * 4
+                    || pixels.chunks_exact(w).enumerate().any(|(y, row)| {
+                        let (left, right) = row.split_at(if y < h / 2 { w / 3 } else { 0 });
+                        left.iter().any(|p| *p != color)
+                            || right.iter().any(|p| *p != [0, 0, 0, 255])
+                    })
+                {
+                    return Err("scanout readback mismatch".into());
+                }
             }
         }
         gpu = Some(renderer);
         Ok(targets)
     })?;
-    eprintln!("Both DRM framebuffers registered. No display commit was requested.");
+    eprintln!(
+        "Both scanout readbacks matched and DRM framebuffers registered. No display commit was requested."
+    );
     Ok(())
 }

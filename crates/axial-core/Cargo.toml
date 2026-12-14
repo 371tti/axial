@@ -7,7 +7,7 @@ edition = "2024"
 axial-renderer = { path = "../axial-renderer" }
 axial-wl = { path = "../axial-wl" }
 calloop = { version = "0.14.5", features = ["signals"] }
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+nix = { version = "0.31", default-features = false, features = ["signal", "user"] }
 smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend"] }
 
 [dev-dependencies]

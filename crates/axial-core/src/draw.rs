@@ -5,7 +5,6 @@ use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
-    utils::{Logical, Point, Size, Transform},
     wayland::{
         compositor::{
             SurfaceAttributes, SurfaceData, TraversalAction, with_states,
@@ -27,7 +26,8 @@ pub(super) struct DrawList {
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Hit {
-    pub window: WindowId,
+    pub window: Option<WindowId>,
+    pub layer: Option<WlSurface>,
     pub surface: WlSurface,
     pub local: [f64; 2],
 }
@@ -117,6 +117,13 @@ enum Source<'a> {
     Guide([f32; 4]),
     Surface(
         &'a WindowPlacement,
+        &'a WlSurface,
+        &'a Surface,
+        Projection,
+        &'a SurfaceData,
+    ),
+    Layer(
+        &'a WlSurface,
         &'a WlSurface,
         &'a Surface,
         Projection,
@@ -220,6 +227,9 @@ impl Desktop {
             || !camera.fractional_offset.iter().all(|n| n.is_finite())
         {
             return Err("invalid camera transform".into());
+        }
+        if self.layer_elements(true, &mut visit)? {
+            return Ok(());
         }
         for item in layout.items.iter().rev() {
             match item {
@@ -342,65 +352,134 @@ impl Desktop {
                 }
             }
         }
+        self.layer_elements(false, &mut visit)?;
         Ok(())
     }
 
+    fn layer_elements(
+        &self,
+        front: bool,
+        visit: &mut impl FnMut(Element<'_>) -> Result<bool>,
+    ) -> Result<bool> {
+        use smithay::wayland::shell::wlr_layer::Layer;
+        for (layer, position) in self.layer_placements.iter().rev() {
+            if matches!(layer.layer(), Layer::Top | Layer::Overlay) != front {
+                continue;
+            }
+            let projection = Projection {
+                position: position.map(f64::from),
+                scale: [1.; 2],
+            };
+            let mut tree = |root: &WlSurface, origin: [i64; 2]| {
+                let mut result = Ok(false);
+                self.tree(root, origin, |surface, content, local, state| {
+                    let anchor = projection.offset(local);
+                    result = visit(Element {
+                        rect: anchor
+                            .offset(content.origin.map(i64::from))
+                            .rect(content.size.map(f64::from)),
+                        transition: None,
+                        effect: Effect::default(),
+                        scale: 1.,
+                        source: Source::Layer(layer.wl_surface(), surface, content, anchor, state),
+                    });
+                    !matches!(result, Ok(false))
+                });
+                result
+            };
+            for (popup, at) in PopupManager::popups_for_surface(layer.wl_surface()) {
+                let root = popup.wl_surface();
+                if let Some(g) = self.geometry(root)
+                    && tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])?
+                {
+                    return Ok(true);
+                }
+            }
+            if tree(layer.wl_surface(), [0; 2])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
+        self.hit_at(layout, grab, self.pointer)
+    }
+
+    pub fn hit_at(
+        &self,
+        layout: &Layout,
+        grab: Option<&WlSurface>,
+        pointer: [f64; 2],
+    ) -> Result<Option<Hit>> {
         let mut hit = None;
         self.elements(layout, |element| {
-            if grab.is_none() && !contains(element.current_rect(), self.pointer) {
+            if grab.is_none() && !contains(element.current_rect(), pointer) {
                 return Ok(false);
             }
-            match element.source {
-                Source::Solid(_) if grab.is_none() => return Ok(true),
-                Source::Surface(window, surface, _, anchor, state) => {
-                    let local = anchor.local(self.pointer);
-                    let accepts = if let Some(grab) = grab {
-                        grab == surface
-                    } else if !window.accepts_input {
-                        false
-                    } else {
-                        // The traversal already holds this surface's lock.
-                        state
-                            .cached_state
-                            .get::<SurfaceAttributes>()
-                            .current()
-                            .input_region
-                            .as_ref()
-                            .is_none_or(|region| {
-                                region.contains((local[0].floor() as i32, local[1].floor() as i32))
-                            })
-                    };
-                    if accepts {
-                        hit = Some(Hit {
-                            window: window.window,
-                            surface: surface.clone(),
-                            local,
-                        });
-                        return Ok(true);
-                    }
+            let (window, layer, surface, anchor, state) = match element.source {
+                Source::Solid(_) => return Ok(grab.is_none()),
+                Source::Surface(w, surface, _, anchor, state)
+                    if w.accepts_input || grab.is_some() =>
+                {
+                    (Some(w.window), None, surface, anchor, state)
                 }
-                _ => {}
+                Source::Layer(root, surface, _, anchor, state) => {
+                    (None, Some(root), surface, anchor, state)
+                }
+                _ => return Ok(false),
+            };
+            let local = anchor.local(pointer);
+            let accepts = if let Some(grab) = grab {
+                grab == surface
+            } else {
+                // The traversal already holds this surface's lock.
+                state
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .current()
+                    .input_region
+                    .as_ref()
+                    .is_none_or(|region| {
+                        region.contains((local[0].floor() as i32, local[1].floor() as i32))
+                    })
+            };
+            if accepts {
+                hit = Some(Hit {
+                    window,
+                    layer: layer.cloned(),
+                    surface: surface.clone(),
+                    local,
+                });
             }
-            Ok(false)
+            Ok(accepts)
         })?;
         Ok(hit)
     }
 
     pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
+        self.draw_at(layout, self.pointer, &self.cursor)
+    }
+
+    pub fn draw_at(
+        &self,
+        layout: &Layout,
+        pointer_position: [f64; 2],
+        cursor_image: &CursorImageStatus,
+    ) -> Result<DrawList> {
         let mut list = DrawList {
             items: Vec::new(),
             visible: HashSet::new(),
         };
-        let pointer = self.pointer.map(f64::floor);
+        let pointer = pointer_position.map(f64::floor);
         let effect = Effect::default();
-        match &self.cursor {
+        match cursor_image {
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Named(_) => {
                 list.items.push(DrawItem {
                     rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
                     transition: None,
-                    uv: uv(Transform::Normal),
+                    uv: FULL_UV,
                     content: Content::Texture(self.arrow.clone()),
                     shader: effect.shader,
                     parameters: effect.parameters,
@@ -433,7 +512,7 @@ impl Desktop {
                                 list.items.push(DrawItem {
                                     rect,
                                     transition: None,
-                                    uv: uv(content.transform),
+                                    uv: content.uv,
                                     content: Content::Texture(content.texture.clone()),
                                     shader: effect.shader,
                                     parameters: effect.parameters,
@@ -476,15 +555,11 @@ impl Desktop {
                 (current, None)
             };
             let (content, uv) = match element.source {
-                Source::Solid(color) | Source::Guide(color) => {
-                    (Content::Solid(color), uv(Transform::Normal))
-                }
-                Source::Surface(_, surface, content, _, _) => {
+                Source::Solid(color) | Source::Guide(color) => (Content::Solid(color), FULL_UV),
+                Source::Surface(_, surface, content, _, _)
+                | Source::Layer(_, surface, content, _, _) => {
                     list.visible.insert(surface.clone());
-                    (
-                        Content::Texture(content.texture.clone()),
-                        uv(content.transform),
-                    )
+                    (Content::Texture(content.texture.clone()), content.uv)
                 }
             };
             list.items.push(DrawItem {
@@ -550,10 +625,4 @@ fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
         .then(|| [x, y, w, h].map(|v| v as f32))
 }
 
-fn uv(transform: Transform) -> [[f32; 2]; 4] {
-    let size = Size::<f32, Logical>::from((1., 1.));
-    [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|p| {
-        let q = Point::from(p).to_buffer(1., transform, &size);
-        [q.x, q.y]
-    })
-}
+const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
