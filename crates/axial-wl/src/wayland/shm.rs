@@ -22,7 +22,7 @@ use smithay::{
 
 use super::ProtocolState;
 
-const MAX_SHM_BYTES: usize = 64 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PENDING_SHM_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -76,11 +76,7 @@ impl ShmLeases {
                 .checked_mul(height.checked_sub(1)?)?
                 .checked_add(row)?
                 .checked_add(offset)?;
-            (width > 0
-                && height > 0
-                && stride >= row
-                && end <= len
-                && size <= MAX_SHM_BYTES)
+            (width > 0 && height > 0 && stride >= row && end <= len && size <= MAX_IMAGE_BYTES)
                 .then_some((width as u32, height as u32, data.format, size))
         })?
         .ok_or("invalid SHM buffer dimensions or row layout")?;
@@ -129,20 +125,11 @@ impl ShmContent {
         if dest.len() != self.lease.size {
             return Err("SHM staging size mismatch".into());
         }
-        with_buffer_contents(&self.lease.buffer, |source, len, data| {
+        // Attach checked the last byte. Buffer metadata is immutable and pools only grow.
+        with_buffer_contents(&self.lease.buffer, |source, _, data| {
             let offset = data.offset as usize;
             let stride = data.stride as usize;
-            let row = (data.width as usize)
-                .checked_mul(4)
-                .ok_or("SHM row size overflow")?;
-            let end = stride
-                .checked_mul((data.height as usize).checked_sub(1).ok_or("empty SHM image")?)
-                .and_then(|last| last.checked_add(row))
-                .and_then(|end| end.checked_add(offset))
-                .ok_or("SHM buffer extent overflow")?;
-            if stride < row || end > len {
-                return Err("invalid SHM row layout");
-            }
+            let row = data.width as usize * 4;
             for (y, target) in dest.chunks_exact_mut(row).enumerate() {
                 // SAFETY: the immutable buffer metadata was checked at pool creation
                 // and the last row fits the mapping. Staging is a distinct allocation.
@@ -154,8 +141,7 @@ impl ShmContent {
                     );
                 }
             }
-            Ok(())
-        })??;
+        })?;
         // SAFETY: the checked row count filled the entire slice, and the pool
         // did not fault. The SHM lease can now be released independently.
         Ok(unsafe { dest.assume_init_mut() })
@@ -182,31 +168,10 @@ smithay::reexports::wayland_server::delegate_dispatch!(
     ProtocolState: [WlBuffer: ShmBufferUserData] => ShmState
 );
 
-impl Dispatch<wl_shm::WlShm, (), ProtocolState> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        shm: &wl_shm::WlShm,
-        request: wl_shm::Request,
-        data: &(),
-        display: &DisplayHandle,
-        data_init: &mut DataInit<'_, Self>,
-    ) {
-        if let wl_shm::Request::CreatePool { size, .. } = &request
-            && (*size <= 0 || *size as usize > MAX_SHM_BYTES)
-        {
-            shm.post_error(
-                wl_shm::Error::InvalidStride,
-                "wl_shm_pool size exceeds Axial limit",
-            );
-            return;
-        }
-
-        <ShmState as Dispatch<wl_shm::WlShm, (), Self>>::request(
-            state, client, shm, request, data, display, data_init,
-        );
-    }
-}
+// A client pool can hold many buffers. Bound the bytes we copy at attach.
+smithay::reexports::wayland_server::delegate_dispatch!(
+    ProtocolState: [wl_shm::WlShm: ()] => ShmState
+);
 
 impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for ProtocolState {
     fn request(
@@ -218,12 +183,13 @@ impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for Protoc
         display: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
+        // Smithay 0.7 reports zero size but continues into a NonZeroUsize unwrap.
         if let wl_shm_pool::Request::Resize { size } = &request
-            && (*size <= 0 || *size as usize > MAX_SHM_BYTES)
+            && *size <= 0
         {
             pool.post_error(
                 wl_shm::Error::InvalidFd,
-                "wl_shm_pool size exceeds Axial limit",
+                "wl_shm_pool size must be positive",
             );
             return;
         }
