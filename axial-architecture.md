@@ -449,7 +449,19 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - Modifier の内部構造を独自に解釈しない。
 - FD の寿命と所有権移譲を RAII で管理する。
 
-最初は実機で確認した単一の構成を対象とする。必要な機能がない環境では原因を明示して終了する。
+Phase 0 は実機で確認した単一の出力構成を対象にする。製品構成では DRM Device 上の複数 Connector を列挙し、各有効出力を独立した物理 Viewport として扱う。必要な機能がない環境では原因を明示して終了する。
+
+### Multiple Outputs
+
+- 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
+- 各物理 Output は独立した Camera を持ち、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
+- Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
+- Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
+- 物理 Input の Seat は出力全体で共有する。Pointer の hit test は Output ごとの配置矩形を使い、重なり領域の入力先は Input Device に割り当てられた Output を優先する。割り当てがない相対デバイスでは最後に Pointer が入った Output を使う。
+- Output Hotplug は対象 Output の資源を作成・破棄する。GPU Submission または PageFlip 中の資源は完了確認まで保持する。
+- 複数 Output の GPU 描画と KMS 提出は Output ごとに独立した所有状態を持つ。共有 Queue は Submit を直列化するが、他 Output の PageFlip 完了を待って対象 Output の期限処理を止めない。
+
+この機能は単一 Output の Phase 0 を通過した後に実装する。重複領域、独立した Refresh Rate、Hotplug、Rotation を別々に検証する。
 
 ### Capture と Headless
 
@@ -655,6 +667,13 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 - 実際の EGL / Vulkan クライアントで DMA-BUF の取り込み、表示、再利用を確認する。
 - 同じ画面の描画と取得、カメラの異なる複数 Seat での入力・画像・切断を確認する。
 
+### Phase 5 — Multiple Physical Outputs
+
+- DRM Connector ごとの Output / Camera / Seat Input 対応。
+- Output ごとの RenderTarget、Scanout、PageFlip、Refresh Rate。
+- Output Hotplug、Mode 変更、Rotation。
+- 同一論理領域を表示する Output の重複と独立更新。
+
 ## 19. Acceptance Criteria
 
 - [ ] 対象 GPU / Output で Vulkan から Atomic KMS への表示が成立する。
@@ -677,6 +696,7 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 - [ ] EGL / Vulkan クライアントの DMA-BUF を再利用しても同期や描画が破綻しない。
 - [ ] 主画面の取得権限と追加 Seat の入力を分離し、切断時に押下を解放する。
 - [ ] 複数 Viewport の同時要求で画像が混在せず、物理表示の進行も止まらない。
+- [ ] 複数物理 Output が独立した Mode、Refresh Rate、PageFlip で動き、同じ論理領域の重複表示でも同期状態が混ざらない。
 
 Validation Layer の成功だけで外部同期や Protocol の正当性が保証されるわけではない。実機試験と失敗経路の試験も行う。
 
