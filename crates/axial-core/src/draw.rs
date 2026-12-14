@@ -220,6 +220,7 @@ impl Desktop {
         &self,
         layout: &Layout,
         primary_draw: bool,
+        extent: [u32; 2],
         mut visit: impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<()> {
         let camera = layout.camera;
@@ -299,7 +300,7 @@ impl Desktop {
                             .local([0.; 2])
                             .map(|n| n.clamp(-limit, limit).round() as i32);
                         let size = [0, 1].map(|i| {
-                            (f64::from(self.size[i]) / projection.scale[i])
+                            (f64::from(extent[i]) / projection.scale[i])
                                 .clamp(1., limit)
                                 .round() as i32
                         });
@@ -350,7 +351,7 @@ impl Desktop {
                                 ],
                                 i64::from(cursor.size.h.max(0)),
                                 [g.x1 - g.x0, g.y1 - g.y0],
-                                self.size,
+                                extent,
                             ) else {
                                 continue;
                             };
@@ -427,7 +428,7 @@ impl Desktop {
         pointer: [f64; 2],
     ) -> Result<Option<Hit>> {
         let mut hit = None;
-        self.elements(layout, false, |element| {
+        self.elements(layout, false, self.size, |element| {
             if grab.is_none() && !contains(element.current_rect(), pointer) {
                 return Ok(false);
             }
@@ -472,7 +473,7 @@ impl Desktop {
     }
 
     pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
-        self.draw_at(layout, self.pointer, &self.cursor, true)
+        self.draw_at(layout, self.pointer, &self.cursor, true, self.size)
     }
 
     pub fn draw_at(
@@ -481,6 +482,7 @@ impl Desktop {
         pointer_position: [f64; 2],
         cursor_image: &CursorImageStatus,
         primary_draw: bool,
+        extent: [u32; 2],
     ) -> Result<DrawList> {
         let mut list = DrawList {
             items: Vec::new(),
@@ -521,7 +523,7 @@ impl Desktop {
                         }
                         .offset(local)
                         .rect(content.size.map(f64::from));
-                        match visible_rect(rect, 1., effect, self.size) {
+                        match visible_rect(rect, 1., effect, extent) {
                             Ok(Some(rect)) => {
                                 list.visible.insert(surface.clone());
                                 list.items.push(DrawItem {
@@ -542,12 +544,12 @@ impl Desktop {
                 result?;
             }
         }
-        self.elements(layout, primary_draw, |element| {
+        self.elements(layout, primary_draw, extent, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,
                 element.effect,
-                self.size,
+                extent,
             )?
             else {
                 return Ok(false);

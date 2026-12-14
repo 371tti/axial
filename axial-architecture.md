@@ -608,11 +608,11 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 |---|---|
 | PhysicalDevice / LogicalDevice / Graphics Queue | 各 1 |
 | GPU InFlight / EventLoop | 各 1 |
-| Output / Seat | 物理または Headless 1、追加 Seat は指定数 |
+| Output / Seat | 同一カード上の物理出力群または Headless 1、予備 Seat は指定数 |
 | Logical Space / Viewport | 空間 1、Viewport 数は Seat 予約数から独立 |
 | Client Buffer | SHM / Linux DMA-BUF |
 | Scanout | GBM / DMA-BUF Import / Atomic KMS |
-| Scanout Buffer | 2 枚 |
+| Scanout Buffer | 物理出力ごとに 2 枚 |
 | State Management | Single Writer |
 | Composition | 一時的な DrawList |
 | Scheduling | Dirty Flag / PageFlip |

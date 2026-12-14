@@ -283,7 +283,8 @@ pub struct WaylandControl {
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     output: Output,
-    frames: surface::Frames,
+    outputs: Vec<Output>,
+    frames: Vec<surface::Frames>,
 }
 
 impl WaylandControl {
@@ -409,9 +410,44 @@ impl WaylandControl {
             selected: 0,
             keyboard,
             pointer,
-            output,
-            frames: Default::default(),
+            output: output.clone(),
+            outputs: vec![output],
+            frames: vec![Default::default()],
         })
+    }
+
+    pub fn add_output(&mut self, mode: OutputMode, x: i32) -> Result<usize, Box<dyn Error>> {
+        let width: i32 = mode.width.try_into()?;
+        let height: i32 = mode.height.try_into()?;
+        let refresh: i32 = mode.refresh_millihz.try_into()?;
+        if width <= 0 || height <= 0 || refresh <= 0 {
+            return Err("Wayland output mode must be positive".into());
+        }
+        let index = self.outputs.len();
+        let output = Output::new(
+            format!("Axial-{}", index + 1),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Axial".into(),
+                model: format!("Physical viewport {}", index + 1),
+            },
+        );
+        let output_mode = Mode {
+            size: (width, height).into(),
+            refresh,
+        };
+        output.set_preferred(output_mode);
+        output.change_current_state(
+            Some(output_mode),
+            Some(smithay::utils::Transform::Normal),
+            Some(Scale::Integer(1)),
+            Some((x, 0).into()),
+        );
+        output.create_global::<ProtocolState>(&self.state.display);
+        self.outputs.push(output);
+        self.frames.push(Default::default());
+        Ok(index)
     }
 
     pub fn add_seat(

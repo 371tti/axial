@@ -269,6 +269,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.desktop.pointer,
                 &CursorImageStatus::Hidden,
                 true,
+                self.desktop.size,
             )?
         } else {
             let seat = &self.controls.seats[index];
@@ -281,6 +282,7 @@ impl<W: WindowManager> Runtime<W> {
                     &CursorImageStatus::Hidden
                 },
                 false,
+                self.desktop.size,
             )?
         };
         Ok((layout, list))

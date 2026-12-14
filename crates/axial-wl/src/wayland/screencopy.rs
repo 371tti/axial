@@ -58,7 +58,7 @@ struct CopyRequest {
 
 struct Capture {
     cursor: bool,
-    viewport: usize,
+    viewport: Option<usize>,
     current: Mutex<Option<Frame>>,
 }
 #[derive(Default)]
@@ -110,7 +110,7 @@ capture_global!(Manager);
 
 impl Dispatch<Outputs, ()> for ProtocolState {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &Outputs,
         req: output_manager::Request,
@@ -119,17 +119,21 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
-            init.init(source, output.data::<Viewport>().map_or(0, |v| v.index));
+            let viewport = output.data::<Viewport>().map(|v| v.index).or_else(|| {
+                (smithay::output::Output::from_resource(&output).as_ref() == Some(&state.output))
+                    .then_some(0)
+            });
+            init.init(source, viewport);
         }
     }
 }
-impl Dispatch<Source, usize> for ProtocolState {
+impl Dispatch<Source, Option<usize>> for ProtocolState {
     fn request(
         _: &mut Self,
         _: &Client,
         _: &Source,
         _: source::Request,
-        _: &usize,
+        _: &Option<usize>,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -155,14 +159,19 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
+                let viewport = *source.data::<Option<usize>>().unwrap();
                 let session = init.init(
                     session,
                     Capture {
                         cursor: options.contains(manager::Options::PaintCursors),
-                        viewport: *source.data::<usize>().unwrap(),
+                        viewport,
                         current: Mutex::default(),
                     },
                 );
+                if viewport.is_none() {
+                    session.stopped();
+                    return;
+                }
                 let (w, h) = state.output_size;
                 session.buffer_size(w as u32, h as u32);
                 session.shm_format(Format::Xrgb8888);
@@ -189,7 +198,7 @@ impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
             let session = init.init(
                 session,
                 Capture {
-                    viewport: 0,
+                    viewport: None,
                     cursor: false,
                     current: Mutex::default(),
                 },
@@ -228,13 +237,13 @@ impl Dispatch<Session, Capture> for ProtocolState {
         }
     }
 }
-impl Dispatch<Frame, (usize, bool, Mutex<Attachment>)> for ProtocolState {
+impl Dispatch<Frame, (Option<usize>, bool, Mutex<Attachment>)> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         frame: &Frame,
         req: frame::Request,
-        (viewport, cursor, attachment): &(usize, bool, Mutex<Attachment>),
+        (viewport, cursor, attachment): &(Option<usize>, bool, Mutex<Attachment>),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -260,6 +269,10 @@ impl Dispatch<Frame, (usize, bool, Mutex<Attachment>)> for ProtocolState {
                 data.captured = true;
                 let Some(buffer) = data.buffer.take() else {
                     frame.post_error(frame::Error::NoBuffer, "missing buffer");
+                    return;
+                };
+                let Some(viewport) = viewport else {
+                    frame.failed(frame::FailureReason::Stopped);
                     return;
                 };
                 let pending = &mut state.copies.pending;

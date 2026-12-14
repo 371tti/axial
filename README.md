@@ -1,6 +1,6 @@
 # Axial
 
-[仕様書](axial-architecture.md) に沿った、Wayland コンポジタです。物理出力 1 台またはヘッドレス出力に加え、同じウィンドウ群を見る複数の仮想 Viewport と Seat を使えます。
+[仕様書](axial-architecture.md) に沿った、Wayland コンポジタです。同じ DRM カード上の物理出力またはヘッドレス出力に加え、同じウィンドウ群を見る複数の仮想 Viewport と Seat を使えます。
 
 ## ビルドと画面を切り替えない検証
 
@@ -134,6 +134,18 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 ```sh
 busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes
 ```
+
+## 複数の物理出力
+
+主画面と追加画面を指定する例です。端子名は実機に合わせます。
+
+```bash
+target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+```
+
+`--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面のワールド座標の左上です。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
+
+現在は追加画面を固定カメラで表示します。入力、パネル、物理画面のキャプチャは主画面用です。端子の切断時はセッションを終了します。回転と稼働中の画面追加は未対応です。
 
 ## TTY での表示確認
 

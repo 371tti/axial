@@ -311,6 +311,10 @@ impl Renderer {
         time: f32,
     ) {
         let device = &self.vulkan.device;
+        let extent = vk::Extent2D {
+            width: target.image.extent.width,
+            height: target.image.extent.height,
+        };
         unsafe {
             let attachment = vk::RenderingAttachmentInfo::default()
                 .image_view(target.image.view)
@@ -325,7 +329,7 @@ impl Renderer {
             let rendering = vk::RenderingInfo::default()
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: self.extent,
+                    extent,
                 })
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&attachment));
@@ -336,8 +340,8 @@ impl Renderer {
                 &[vk::Viewport {
                     x: 0.0,
                     y: 0.0,
-                    width: self.extent.width as f32,
-                    height: self.extent.height as f32,
+                    width: extent.width as f32,
+                    height: extent.height as f32,
                     min_depth: 0.0,
                     max_depth: 1.0,
                 }],
@@ -347,7 +351,7 @@ impl Renderer {
                 0,
                 &[vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: self.extent,
+                    extent,
                 }],
             );
             for (item, index) in items.iter().zip(indices) {
@@ -367,8 +371,8 @@ impl Renderer {
                     uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
                     color,
                     viewport_time: [
-                        self.extent.width as f32,
-                        self.extent.height as f32,
+                        extent.width as f32,
+                        extent.height as f32,
                         time,
                         item.transition.map_or(1., |t| t.easing.t),
                     ],

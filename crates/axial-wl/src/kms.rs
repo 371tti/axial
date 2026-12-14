@@ -103,7 +103,7 @@ impl Drop for SeatDevice {
 
 pub struct KmsDevice {
     // Drop GBM's duplicate of the DRM file before returning the original to libseat.
-    config: Config,
+    configs: Vec<Config>,
     device: SeatDevice,
     id: libc::dev_t,
 }
@@ -139,7 +139,11 @@ impl KmsDevice {
                 Ok(config) => {
                     // libseat ignores OFlags. A stale readiness event must never block dispatch.
                     fcntl_setfl(&card, fcntl_getfl(&card)? | OFlags::NONBLOCK)?;
-                    return Ok(Self { device, id, config });
+                    return Ok(Self {
+                        device,
+                        id,
+                        configs: vec![config],
+                    });
                 }
                 Err(error) => errors.push(format!("{}: {error}", path.display())),
             }
@@ -153,24 +157,48 @@ impl KmsDevice {
     }
 
     pub fn info(&self) -> &OutputInfo {
-        &self.config.info
+        &self.configs[0].info
     }
 
-    pub fn bind(self, targets: [ScanoutTarget; 2]) -> Result<KmsOutput> {
+    pub fn add_output(&mut self, name: &str, hz: Option<u32>) -> Result<&OutputInfo> {
         let card = self.device.card();
-        let requests = self.config.prepare(&card, targets)?;
-        for fb in requests.framebuffers {
-            card.atomic_commit(
-                Flags::TEST_ONLY | Flags::ALLOW_MODESET,
-                requests.flip(fb, true),
-            )
-            .map_err(|e| format!("atomic test commit for {} failed: {e}", self.info().name))?;
+        let used_connectors = self.configs.iter().map(|c| c.connector).collect::<Vec<_>>();
+        let used_crtcs = self.configs.iter().map(|c| c.crtc).collect::<Vec<_>>();
+        let used_planes = self.configs.iter().map(|c| c.primary).collect::<Vec<_>>();
+        let config = Config::find_available(
+            &card,
+            self.id,
+            Some(name),
+            hz,
+            &used_connectors,
+            &used_crtcs,
+            &used_planes,
+        )?;
+        self.configs.push(config);
+        Ok(&self.configs.last().unwrap().info)
+    }
+
+    pub fn bind(self, targets: Vec<[ScanoutTarget; 2]>) -> Result<KmsOutput> {
+        if targets.len() != self.configs.len() {
+            return Err("scanout target count must match output count".into());
         }
-        Ok(KmsOutput {
-            kms: self,
-            requests,
-            scanout: Scanout::default(),
-        })
+        let card = self.device.card();
+        let mut outputs = Vec::with_capacity(targets.len());
+        for (config, targets) in self.configs.iter().zip(targets) {
+            let requests = config.prepare(&card, targets)?;
+            for fb in requests.framebuffers {
+                card.atomic_commit(
+                    Flags::TEST_ONLY | Flags::ALLOW_MODESET,
+                    requests.flip(fb, true),
+                )
+                .map_err(|e| format!("atomic test commit for {} failed: {e}", config.info.name))?;
+            }
+            outputs.push(BoundOutput {
+                requests,
+                scanout: Scanout::default(),
+            });
+        }
+        Ok(KmsOutput { kms: self, outputs })
     }
 }
 
@@ -226,8 +254,12 @@ impl Scanout {
 
 pub struct KmsOutput {
     // Destroy the GBM objects while the allocator's DRM file is still open.
-    requests: Requests,
+    outputs: Vec<BoundOutput>,
     kms: KmsDevice,
+}
+
+struct BoundOutput {
+    requests: Requests,
     scanout: Scanout,
 }
 
@@ -246,16 +278,19 @@ impl KmsOutput {
                 return Err("DRM device removed".into());
             }
             UdevEvent::Changed { device_id } if device_id == self.kms.id => {
-                let config = &self.kms.config;
-                let info = self
-                    .kms
-                    .device
-                    .card()
-                    .get_connector(config.connector, true)?;
-                if info.state() != connector::State::Connected
-                    || !info.modes().contains(&config.mode)
-                {
-                    return Err(format!("{} disconnected or mode lost", config.info.name).into());
+                for config in &self.kms.configs {
+                    let info = self
+                        .kms
+                        .device
+                        .card()
+                        .get_connector(config.connector, true)?;
+                    if info.state() != connector::State::Connected
+                        || !info.modes().contains(&config.mode)
+                    {
+                        return Err(
+                            format!("{} disconnected or mode lost", config.info.name).into()
+                        );
+                    }
                 }
             }
             _ => {}
@@ -263,60 +298,79 @@ impl KmsOutput {
         Ok(())
     }
 
-    pub fn available_target(&self) -> Option<usize> {
-        self.scanout.available()
+    pub fn available_target(&self, output: usize) -> Option<usize> {
+        self.outputs.get(output)?.scanout.available()
     }
 
-    pub fn present(&mut self, target: usize) -> io::Result<()> {
+    pub fn present(&mut self, output: usize, target: usize) -> io::Result<()> {
         if !self.is_active() {
             return Err(io::Error::other(
                 "lost libseat session before atomic commit",
             ));
         }
-        self.scanout.queue(target, |first| {
+        let card = self.kms.device.card();
+        let output = self
+            .outputs
+            .get_mut(output)
+            .ok_or_else(|| io::Error::other("unknown output"))?;
+        let framebuffer = *output
+            .requests
+            .framebuffers
+            .get(target)
+            .ok_or_else(|| io::Error::other("unknown scanout target"))?;
+        output.scanout.queue(target, |first| {
             let mut flags = Flags::PAGE_FLIP_EVENT | Flags::NONBLOCK;
             if first {
                 flags |= Flags::ALLOW_MODESET;
             }
-            let request = self
-                .requests
-                .flip(self.requests.framebuffers[target], first);
-            self.kms.device.card().atomic_commit(flags, request)
+            let request = output.requests.flip(framebuffer, first);
+            card.atomic_commit(flags, request)
         })
     }
 
-    pub fn receive_page_flip(&mut self) -> Result<Option<Duration>> {
+    pub fn receive_page_flips(&mut self) -> Result<Vec<(usize, Duration)>> {
         let events = match self.kms.device.card().receive_events() {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Vec::new()),
             result => result?,
         };
-        let mut timestamp = None;
+        let mut flips = Vec::new();
         for event in events {
             if let Event::PageFlip(event) = event {
-                if event.crtc != self.kms.config.crtc {
+                let Some((index, output)) = self
+                    .kms
+                    .configs
+                    .iter()
+                    .zip(&mut self.outputs)
+                    .enumerate()
+                    .find(|(_, (config, _))| config.crtc == event.crtc)
+                else {
                     return Err("page flip on an unexpected CRTC".into());
-                }
-                self.scanout.complete()?;
-                timestamp = Some(event.duration);
+                };
+                output.1.scanout.complete()?;
+                flips.push((index, event.duration));
             }
         }
-        Ok(timestamp)
+        Ok(flips)
     }
 
     pub fn shutdown(self) -> Result<()> {
         // Never issue modesets after revoke or guess that an outstanding flip finished.
         // In those cases close the DRM file and let the kernel retire its references.
-        if !self.kms.device.session.is_active() || self.scanout.queued.is_some() {
+        if !self.kms.device.session.is_active()
+            || self.outputs.iter().any(|o| o.scanout.queued.is_some())
+        {
             return Ok(());
         }
         let card = self.kms.device.card();
-        if self.scanout.front.is_some() {
-            card.atomic_commit(Flags::ALLOW_MODESET, self.requests.disable)?;
+        for output in self.outputs {
+            if output.scanout.front.is_some() {
+                card.atomic_commit(Flags::ALLOW_MODESET, output.requests.disable)?;
+            }
+            for fb in output.requests.framebuffers {
+                card.destroy_framebuffer(fb)?;
+            }
+            card.destroy_property_blob(output.requests.mode_blob)?;
         }
-        for fb in self.requests.framebuffers {
-            card.destroy_framebuffer(fb)?;
-        }
-        card.destroy_property_blob(self.requests.mode_blob)?;
         Ok(())
     }
 }
@@ -357,6 +411,18 @@ struct Config {
 
 impl Config {
     fn find(card: &Card<'_>, id: libc::dev_t, name: Option<&str>, hz: Option<u32>) -> Result<Self> {
+        Self::find_available(card, id, name, hz, &[], &[], &[])
+    }
+
+    fn find_available(
+        card: &Card<'_>,
+        id: libc::dev_t,
+        name: Option<&str>,
+        hz: Option<u32>,
+        used_connectors: &[connector::Handle],
+        used_crtcs: &[crtc::Handle],
+        used_planes: &[plane::Handle],
+    ) -> Result<Self> {
         card.set_client_capability(ClientCapability::UniversalPlanes, true)?;
         card.set_client_capability(ClientCapability::Atomic, true)?;
         for cap in [
@@ -370,13 +436,16 @@ impl Config {
         let resources = card.resource_handles()?;
         let mut errors = Vec::new();
         for &connector in resources.connectors() {
+            if used_connectors.contains(&connector) {
+                continue;
+            }
             let port = card.get_connector(connector, false)?;
             if port.state() != connector::State::Connected
                 || name.is_some_and(|n| n != port.to_string())
             {
                 continue;
             }
-            match Self::for_port(card, id, hz, &resources, &port) {
+            match Self::for_port(card, id, hz, &resources, &port, used_crtcs, used_planes) {
                 Ok(config) => return Ok(config),
                 Err(error) => errors.push(format!("{port}: {error}")),
             }
@@ -397,6 +466,8 @@ impl Config {
         hz: Option<u32>,
         resources: &ResourceHandles,
         port: &connector::Info,
+        used_crtcs: &[crtc::Handle],
+        used_planes: &[plane::Handle],
     ) -> Result<Self> {
         let preferred = port
             .modes()
@@ -418,8 +489,8 @@ impl Config {
                     format!("{port} does not support {:?} at {hz} Hz", preferred.size())
                 })?,
         };
-        let crtc = find_crtc(card, resources, port)?;
-        let (primary, format, modifiers) = find_primary(card, resources, crtc)?;
+        let crtc = find_crtc(card, resources, port, used_crtcs)?;
+        let (primary, format, modifiers) = find_primary(card, resources, crtc, used_planes)?;
         let (width, height) = mode.size();
         let info = OutputInfo {
             name: port.to_string(),
@@ -552,17 +623,20 @@ fn find_crtc(
     card: &Card<'_>,
     resources: &ResourceHandles,
     port: &connector::Info,
+    used: &[crtc::Handle],
 ) -> Result<crtc::Handle> {
     // Keep the existing binding when present. Never steal another connector's CRTC.
     if let Some(encoder) = port.current_encoder()
         && let Some(crtc) = card.get_encoder(encoder)?.crtc()
     {
-        return Ok(crtc);
+        if !used.contains(&crtc) {
+            return Ok(crtc);
+        }
     }
     for &encoder in port.encoders() {
         let encoder = card.get_encoder(encoder)?;
         for crtc in resources.filter_crtcs(encoder.possible_crtcs()) {
-            if card.get_crtc(crtc)?.mode().is_none() {
+            if !used.contains(&crtc) && card.get_crtc(crtc)?.mode().is_none() {
                 return Ok(crtc);
             }
         }
@@ -574,10 +648,12 @@ fn find_primary(
     card: &Card<'_>,
     resources: &ResourceHandles,
     crtc: crtc::Handle,
+    used: &[plane::Handle],
 ) -> Result<(plane::Handle, DrmFourcc, Vec<u64>)> {
     for handle in card.plane_handles()? {
         let plane = card.get_plane(handle)?;
-        if plane.crtc().is_some_and(|c| c != crtc)
+        if used.contains(&handle)
+            || plane.crtc().is_some_and(|c| c != crtc)
             || !resources
                 .filter_crtcs(plane.possible_crtcs())
                 .contains(&crtc)

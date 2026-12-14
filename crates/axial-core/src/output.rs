@@ -32,26 +32,42 @@ pub(super) fn allocate(info: &OutputInfo, capture: bool) -> Result<(Renderer, [S
         capture,
     )?;
     let targets = info.allocate(gpu.modifiers())?;
-    let export = |bo: &ScanoutTarget| -> Result<DmabufInfo> {
-        let fd = std::fs::File::from(bo.fd()?);
-        eprintln!(
-            "  GBM scanout modifier {:#018x}, pitch {}, offset {}, {} bytes",
-            u64::from(bo.modifier()),
-            bo.stride_for_plane(0),
-            bo.offset(0),
-            fd.metadata()?.len()
-        );
-        Ok(DmabufInfo {
-            fd: fd.into(),
-            size: [bo.width(), bo.height()],
-            format: bo.format() as u32,
-            modifier: bo.modifier().into(),
-            pitch: bo.stride_for_plane(0),
-            offset: bo.offset(0),
-        })
-    };
     let renderer = gpu.bind([export(&targets[0])?, export(&targets[1])?])?;
     Ok((renderer, targets))
+}
+
+fn export(bo: &ScanoutTarget) -> Result<DmabufInfo> {
+    let fd = std::fs::File::from(bo.fd()?);
+    eprintln!(
+        "  GBM scanout modifier {:#018x}, pitch {}, offset {}, {} bytes",
+        u64::from(bo.modifier()),
+        bo.stride_for_plane(0),
+        bo.offset(0),
+        fd.metadata()?.len()
+    );
+    Ok(DmabufInfo {
+        fd: fd.into(),
+        size: [bo.width(), bo.height()],
+        format: bo.format() as u32,
+        modifier: bo.modifier().into(),
+        pitch: bo.stride_for_plane(0),
+        offset: bo.offset(0),
+    })
+}
+
+pub(super) fn add_scanout(
+    renderer: &mut Renderer,
+    info: &OutputInfo,
+) -> Result<([RenderTargetId; 2], [ScanoutTarget; 2])> {
+    let modifiers: Vec<_> = renderer
+        .scanout_modifiers()
+        .iter()
+        .copied()
+        .filter(|m| info.modifiers.contains(m))
+        .collect();
+    let targets = info.allocate(&modifiers)?;
+    let ids = renderer.add_scanout([export(&targets[0])?, export(&targets[1])?])?;
+    Ok((ids, targets))
 }
 
 /// Check scanout allocation, DMA-BUF import, rendering and DRM framebuffer creation.

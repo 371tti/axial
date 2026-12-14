@@ -500,8 +500,8 @@ pub(super) struct Frames {
 }
 
 impl WaylandControl {
-    pub fn has_callbacks(&self) -> bool {
-        self.frames.visible.iter().any(|surface| {
+    pub fn has_callbacks(&self, output: usize) -> bool {
+        self.frames[output].visible.iter().any(|surface| {
             surface.is_alive()
                 && with_states(surface, |states| {
                     !states
@@ -514,17 +514,17 @@ impl WaylandControl {
         })
     }
 
-    pub fn begin_frame(&mut self, visible: HashSet<WlSurface>) {
-        let frames = &mut self.frames;
+    pub fn begin_frame(&mut self, output: usize, visible: HashSet<WlSurface>) {
+        let frames = &mut self.frames[output];
         assert!(
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
         for surface in frames.visible.difference(&visible) {
-            self.output.leave(surface);
+            self.outputs[output].leave(surface);
         }
         for surface in visible.difference(&frames.visible) {
-            self.output.enter(surface);
+            self.outputs[output].enter(surface);
         }
         frames.visible = visible;
         Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());
@@ -533,10 +533,12 @@ impl WaylandControl {
     pub fn begin_virtual_frame(&mut self, visible: &HashSet<WlSurface>) {
         // A capture drives clients outside the physical viewport without
         // changing wl_output membership or stealing an outstanding page flip.
-        Self::collect_callbacks(
-            &mut self.frames.submitted,
-            visible.difference(&self.frames.visible),
-        );
+        let physical: HashSet<_> = self
+            .frames
+            .iter()
+            .flat_map(|frames| frames.visible.iter().cloned())
+            .collect();
+        Self::collect_callbacks(&mut self.frames[0].submitted, visible.difference(&physical));
     }
 
     fn collect_callbacks<'a>(
@@ -553,17 +555,18 @@ impl WaylandControl {
         }
     }
 
-    pub fn queue_flip(&mut self) {
-        debug_assert!(self.frames.flipping.is_empty());
-        mem::swap(&mut self.frames.flipping, &mut self.frames.submitted);
+    pub fn queue_flip(&mut self, output: usize) {
+        let frames = &mut self.frames[output];
+        debug_assert!(frames.flipping.is_empty());
+        mem::swap(&mut frames.flipping, &mut frames.submitted);
     }
 
-    pub fn finish_flip(&mut self, timestamp_ms: u32) {
-        Self::resolve(&mut self.frames.flipping, Some(timestamp_ms));
+    pub fn finish_flip(&mut self, output: usize, timestamp_ms: u32) {
+        Self::resolve(&mut self.frames[output].flipping, Some(timestamp_ms));
     }
 
-    pub fn finish_frame(&mut self, timestamp_ms: Option<u32>) {
-        Self::resolve(&mut self.frames.submitted, timestamp_ms);
+    pub fn finish_frame(&mut self, output: usize, timestamp_ms: Option<u32>) {
+        Self::resolve(&mut self.frames[output].submitted, timestamp_ms);
     }
 
     fn resolve(batch: &mut FrameBatch, timestamp_ms: Option<u32>) {

@@ -288,8 +288,8 @@ impl DrmRenderer {
     }
 
     pub fn bind(self, [first, second]: [DmabufInfo; 2]) -> Result<Renderer> {
-        if first.modifier != second.modifier {
-            return Err("scanout buffers must have a common modifier".into());
+        if first.modifier != second.modifier || first.size != second.size {
+            return Err("scanout buffers must have a common extent and modifier".into());
         }
         Renderer::new_inner(self.vulkan, self.extent, [Some(first), Some(second)])
     }
@@ -370,6 +370,58 @@ impl Renderer {
 
     pub fn dmabuf_device(&self) -> Option<(u32, u32)> {
         self.vulkan.render_device
+    }
+
+    /// Modifiers negotiated for physical scanout targets on this device.
+    pub fn scanout_modifiers(&self) -> &[u64] {
+        self.vulkan
+            .scanout
+            .as_ref()
+            .map_or(&[], |scanout| scanout.modifiers.as_slice())
+    }
+
+    /// Add another double-buffered physical output using the device's negotiated DRM format.
+    pub fn add_scanout(&mut self, buffers: [DmabufInfo; 2]) -> Result<[RenderTargetId; 2]> {
+        let [first, second] = buffers;
+        if self.vulkan.scanout.is_none() {
+            return Err("renderer was not created for physical scanout".into());
+        }
+        if first.modifier != second.modifier || first.size != second.size {
+            return Err("scanout buffers must have a common extent and modifier".into());
+        }
+        let [width, height] = first.size;
+        byte_len(width, height)?;
+        if width.max(height) > self.vulkan.limits.max_image_dimension2_d
+            || width
+                > self.vulkan.limits.max_viewport_dimensions[0]
+                    .min(self.vulkan.limits.max_framebuffer_width)
+            || height
+                > self.vulkan.limits.max_viewport_dimensions[1]
+                    .min(self.vulkan.limits.max_framebuffer_height)
+        {
+            return Err("scanout extent exceeds Vulkan device limits".into());
+        }
+
+        self.enable_virtual_target()?;
+        let index = self.targets.len();
+        let first_id = u8::try_from(index)
+            .map(RenderTargetId)
+            .map_err(|_| "render target limit exceeded")?;
+        let second_id = u8::try_from(index + 1)
+            .map(RenderTargetId)
+            .map_err(|_| "render target limit exceeded")?;
+        let extent = vk::Extent2D { width, height };
+        let first = RenderTarget {
+            image: Rc::new(Image::target(&self.vulkan, extent, Some(first))?),
+            layout: vk::ImageLayout::UNDEFINED,
+        };
+        let second = RenderTarget {
+            image: Rc::new(Image::target(&self.vulkan, extent, Some(second))?),
+            layout: vk::ImageLayout::UNDEFINED,
+        };
+        self.targets.push(first);
+        self.targets.push(second);
+        Ok([first_id, second_id])
     }
 
     /// Import the allocation once. Each attach carries its own release lifetime.
@@ -489,6 +541,12 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
     ) -> Result<u64> {
+        if id.index() > RenderTargetId::VIRTUAL.index() {
+            return Err("readback is only supported for the primary output".into());
+        }
+        if self.targets.get(id.index()).is_none() {
+            return Err("render target is not enabled".into());
+        }
         if id != RenderTargetId::VIRTUAL && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture)
         {
             return Err("scanout capture was not enabled".into());

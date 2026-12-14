@@ -41,6 +41,7 @@ const MAX_ATTEMPTS: u8 = 3;
 #[derive(Default)]
 pub struct Options {
     pub output: Option<String>,
+    pub secondary: Vec<(String, u32, [i64; 2])>,
     pub hz: Option<u32>,
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
@@ -54,6 +55,28 @@ pub struct Options {
     pub im_module: Option<OsString>,
 }
 
+struct Screen {
+    mode: OutputMode,
+    origin: [i64; 2],
+    targets: [RenderTargetId; 2],
+    flip: Option<Instant>,
+    dirty: bool,
+    retry: Retry,
+}
+
+impl Screen {
+    fn new(mode: OutputMode, origin: [i64; 2], targets: [RenderTargetId; 2]) -> Self {
+        Self {
+            mode,
+            origin,
+            targets,
+            flip: None,
+            dirty: true,
+            retry: Retry::default(),
+        }
+    }
+}
+
 pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
     let mask = SigSet::thread_get_mask()?;
@@ -65,9 +88,12 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     ])?;
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
+    let mut screens = Vec::new();
     let (mode, renderer, mut output) = if let Some([width, height]) = options.headless {
-        if options.output.is_some() || width == 0 || height == 0 {
-            return Err("--headless needs positive dimensions and excludes --output".into());
+        if !options.secondary.is_empty() || options.output.is_some() || width == 0 || height == 0 {
+            return Err(
+                "--headless needs positive dimensions and excludes physical outputs".into(),
+            );
         }
         let hz = options.hz.unwrap_or(60);
         if !(1..=1000).contains(&hz) {
@@ -78,6 +104,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             height,
             refresh_millihz: hz * 1000,
         };
+        screens.push(Screen::new(mode, [0; 2], TARGETS));
         (mode, Renderer::new(width, height)?, None)
     } else {
         let (session, notifier) = LibSeatSession::new()?;
@@ -87,9 +114,18 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             }
         })?;
         let udev = UdevBackend::new(session.seat())?;
-        let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
-        let (renderer, targets) = allocate(device.info(), options.capture || options.screencopy)?;
+        let mut device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
+        let (mut renderer, targets) =
+            allocate(device.info(), options.capture || options.screencopy)?;
         let mode = device.info().mode;
+        screens.push(Screen::new(mode, [0; 2], TARGETS));
+        let mut targets = vec![targets];
+        for (name, hz, origin) in &options.secondary {
+            let info = device.add_output(name, Some(*hz))?;
+            let (ids, pair) = crate::output::add_scanout(&mut renderer, info)?;
+            screens.push(Screen::new(info.mode, *origin, ids));
+            targets.push(pair);
+        }
         handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
             rt.process(|rt| rt.input_event(event));
         })?;
@@ -98,6 +134,13 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     };
     let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(mode, &options.keyboard)?;
+    let mut x = mode.width;
+    for screen in &screens[1..] {
+        control.add_output(screen.mode, i32::try_from(x)?)?;
+        x = x
+            .checked_add(screen.mode.width)
+            .ok_or("output layout too wide")?;
+    }
     if options.screencopy {
         control.enable_screencopy();
     }
@@ -174,7 +217,13 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     })?;
 
     let interval = Duration::from_secs_f64(1000. / f64::from(mode.refresh_millihz));
-    let result = rt.drive(&mut event_loop, output.as_mut(), options.duration, interval);
+    let result = rt.drive(
+        &mut event_loop,
+        output.as_mut(),
+        options.duration,
+        interval,
+        &mut screens,
+    );
     let (Some(drm_token), Some(output)) = (drm_token, output) else {
         return result;
     };
@@ -289,18 +338,19 @@ impl<W: WindowManager> Runtime<W> {
         mut output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
         interval: Duration,
+        screens: &mut [Screen],
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let mut gpu_deadline = None;
-        let mut flip_deadline = None;
+        let mut next_screen = 0;
         let mut next_frame = start;
         let mut last_virtual = false;
         let mut last_view = 0;
         let mut flip_readback = None;
-        let mut retry = Retry::default();
+
         let mut timeout = Some(Duration::ZERO);
         loop {
             event_loop.dispatch(timeout, self)?;
@@ -322,17 +372,18 @@ impl<W: WindowManager> Runtime<W> {
 
             if std::mem::take(&mut self.drm_ready)
                 && let Some(kms) = output.as_deref_mut()
-                && let Some(timestamp) = kms.receive_page_flip()?
             {
-                self.control.finish_flip(timestamp.as_millis() as u32);
-                if let Some(result) = flip_readback.take() {
-                    self.complete_capture(result, Some(timestamp))?;
+                for (index, timestamp) in kms.receive_page_flips()? {
+                    self.control
+                        .finish_flip(index, timestamp.as_millis() as u32);
+                    if index == 0
+                        && let Some(result) = flip_readback.take()
+                    {
+                        self.complete_capture(result, Some(timestamp))?;
+                    }
+                    screens[index].flip = None;
+                    screens[index].retry = Retry::default();
                 }
-                flip_deadline = None;
-                retry = Retry::default();
-            }
-            if self.stop && gpu_deadline.is_none() && flip_deadline.is_none() {
-                return Ok(());
             }
             if self.renderer.in_flight().is_some()
                 && let Some(completed) = self.renderer.poll_completion()?
@@ -342,29 +393,35 @@ impl<W: WindowManager> Runtime<W> {
                 if id != RenderTargetId::VIRTUAL
                     && let Some(kms) = output.as_deref_mut()
                 {
-                    let index = usize::from(id == TARGETS[1]);
-                    match kms.present(index) {
+                    let index = screens
+                        .iter()
+                        .position(|s| s.targets.contains(&id))
+                        .ok_or("unknown scanout target")?;
+                    let screen = &mut screens[index];
+                    match kms.present(index, usize::from(id == screen.targets[1])) {
                         Ok(()) => {
-                            self.control.queue_flip();
-                            flip_readback = completed.readback;
-                            flip_deadline = Some(now + FRAME_TIMEOUT);
+                            self.control.queue_flip(index);
+                            if index == 0 {
+                                flip_readback = completed.readback;
+                            }
+                            screen.flip = Some(now + FRAME_TIMEOUT);
                         }
                         Err(error) => {
-                            self.control.finish_frame(None);
+                            self.control.finish_frame(index, None);
                             if let Some(result) = completed.readback {
                                 self.complete_capture(result, None)?;
                             }
-                            self.desktop.dirty = true;
+                            screen.dirty = true;
                             if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
                             {
                                 return Err(format!("atomic KMS commit failed: {error}").into());
                             }
-                            retry.failed(error.into())?;
+                            screen.retry.failed(error.into())?;
                         }
                     }
                 } else {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
-                    self.control.finish_frame(Some(timestamp.as_millis()));
+                    self.control.finish_frame(0, Some(timestamp.as_millis()));
                     if let Some(result) = completed.readback {
                         self.complete_capture(result, Some(timestamp.into()))?;
                     }
@@ -373,35 +430,48 @@ impl<W: WindowManager> Runtime<W> {
             if gpu_deadline.is_some_and(|at| now >= at) {
                 return Err("GPU completion timed out, refusing to reuse the target".into());
             }
+            let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
             if flip_deadline.is_some_and(|at| now >= at) {
                 return Err("KMS page flip timed out, refusing to reuse the target".into());
             }
 
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
-            let wants_primary = self.desktop.dirty
-                || self.control.has_callbacks()
+            if std::mem::take(&mut self.desktop.dirty) {
+                for screen in screens.iter_mut() {
+                    screen.dirty = true;
+                }
+            }
+            let wants_primary = screens[0].dirty
+                || self.control.has_callbacks(0)
                 || self.controls.primary_pending()
                 || self.control.screencopy_cursor(0) == Some(true);
-            let primary_due =
-                flip_deadline.is_none() && wants_primary && (output.is_some() || now >= next_frame);
+            let due = (next_screen..screens.len())
+                .chain(0..next_screen)
+                .find(|&i| {
+                    let screen = &mut screens[i];
+                    screen.flip.is_none()
+                        && screen.retry.ready(now)
+                        && if i == 0 {
+                            wants_primary && (output.is_some() || now >= next_frame)
+                        } else {
+                            screen.dirty || self.control.has_callbacks(i)
+                        }
+                });
+            let screen_id = due.unwrap_or(0);
             let pending_view = self.controls.next_virtual(&self.control, last_view);
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
             let virtual_due = flip_readback.is_none()
                 && pending_view.is_some()
-                && (!primary_due || !last_virtual);
+                && (due.is_none() || !last_virtual);
             let viewport = if virtual_due {
                 pending_view.unwrap()
             } else {
                 0
             };
             let cursor = !virtual_due || self.control.screencopy_cursor(viewport).unwrap_or(true);
-            if !self.stop
-                && gpu_deadline.is_none()
-                && (primary_due || virtual_due)
-                && retry.ready(now)
-            {
+            if !self.stop && gpu_deadline.is_none() && (due.is_some() || virtual_due) {
                 let (target, layout, list) = if virtual_due {
                     let (layout, list) = self.virtual_frame(viewport, cursor, now)?;
                     // Headless has no active scanout, so its second target is free.
@@ -414,18 +484,45 @@ impl<W: WindowManager> Runtime<W> {
                     (target, layout, list)
                 } else {
                     let index = match output.as_ref() {
-                        Some(kms) => kms.available_target().ok_or("no free scanout after flip")?,
+                        Some(kms) => kms
+                            .available_target(screen_id)
+                            .ok_or("no free scanout after flip")?,
                         None => 0,
                     };
-                    let layout = self.wm.layout(&self.desktop.view(&self.control), now);
-                    self.refresh_pointer(&layout)?;
-                    self.drain_wayland()?;
-                    let list = self.desktop.draw(&layout)?;
-                    (TARGETS[index], layout, list)
+                    let screen = &screens[screen_id];
+                    let mut view = self.desktop.view(&self.control);
+                    let size = [screen.mode.width, screen.mode.height];
+                    if screen_id != 0 {
+                        view.viewport = Some(crate::Camera {
+                            origin: screen.origin,
+                            ..Default::default()
+                        });
+                        view.output_size = size;
+                        view.work_area = [0, 0, size[0] as i32, size[1] as i32];
+                    }
+                    let layout = self.wm.layout(&view, now);
+                    let list = if screen_id == 0 {
+                        self.refresh_pointer(&layout)?;
+                        self.drain_wayland()?;
+                        self.desktop.draw(&layout)?
+                    } else {
+                        self.desktop.draw_at(
+                            &layout,
+                            [0.; 2],
+                            &smithay::input::pointer::CursorImageStatus::Hidden,
+                            false,
+                            size,
+                        )?
+                    };
+                    (screen.targets[index], layout, list)
                 };
                 let time = start.elapsed().as_secs_f32();
-                let local = cursor && self.controls.begin_capture(viewport);
-                let capture = self.control.begin_screencopy(viewport, cursor) || local;
+                let capture = if virtual_due || screen_id == 0 {
+                    let local = cursor && self.controls.begin_capture(viewport);
+                    self.control.begin_screencopy(viewport, cursor) || local
+                } else {
+                    false
+                };
                 let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
@@ -440,8 +537,9 @@ impl<W: WindowManager> Runtime<W> {
                             last_view = viewport;
                             self.control.begin_virtual_frame(&list.visible);
                         } else {
-                            self.control.begin_frame(list.visible);
-                            self.desktop.dirty = layout.next_frame;
+                            self.control.begin_frame(screen_id, list.visible);
+                            screens[screen_id].dirty = layout.next_frame;
+                            next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
                         gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
@@ -452,8 +550,8 @@ impl<W: WindowManager> Runtime<W> {
                     }
                     Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) => {
-                        self.desktop.dirty = true;
-                        retry.failed(e)?;
+                        screens[screen_id].dirty = true;
+                        screens[screen_id].retry.failed(e)?;
                     }
                 }
             }
@@ -461,10 +559,10 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
-            let wake = if gpu_deadline.is_none() && retry.after.is_none() && !self.stop {
-                if virtual_due || primary_due {
+            let wake = if gpu_deadline.is_none() && !self.stop {
+                if virtual_due || due.is_some() {
                     Some(now)
-                } else if wants_primary && output.is_none() {
+                } else if wants_primary && output.is_none() && screens[0].retry.after.is_none() {
                     Some(next_frame)
                 } else {
                     None
@@ -479,7 +577,7 @@ impl<W: WindowManager> Runtime<W> {
                 gpu_deadline,
                 flip_deadline,
                 poll,
-                retry.after,
+                screens.iter().filter_map(|s| s.retry.after).min(),
                 end,
                 self.input.repeat_at(),
                 wake,

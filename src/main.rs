@@ -19,6 +19,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
 --capture   Expose a read-only local capture socket for the primary viewport
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
+--secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
 --output    Select one connector, e.g. DP-5
 --hz        Select the nearest advertised rate at the preferred resolution (within 0.5 Hz)
 --duration  Exit automatically after this many seconds
@@ -68,6 +69,13 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             Some("--agent") => options.agents.push(string(value()?, "--agent")?),
             Some("--screencopy") => options.screencopy = true,
             Some("--capture") => options.capture = true,
+            Some("--secondary") => {
+                let name = string(value()?, "--secondary")?;
+                let hz = positive(value()?, "--secondary")?;
+                let x = string(value()?, "--secondary")?.parse()?;
+                let y = string(value()?, "--secondary")?.parse()?;
+                options.secondary.push((name, hz, [x, y]));
+            }
             Some("--output") => {
                 options.output = Some(
                     value()?
@@ -94,6 +102,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if (options.headless.is_some()
+        || !options.secondary.is_empty()
         || options.capture
         || options.screencopy
         || !options.agents.is_empty())

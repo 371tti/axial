@@ -858,7 +858,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .pending_size(hit.window.unwrap()),
         Some([6, 3])
     );
-    server.control.begin_frame(list.visible.clone());
+    server.control.begin_frame(0, list.visible.clone());
     server.desktop.dirty = false;
     root.frame(&qh, 2);
     root.commit();
@@ -871,18 +871,18 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .pending_size(hit.window.unwrap()),
         None
     );
-    server.control.finish_frame(Some(123));
+    server.control.finish_frame(0, Some(123));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);
-    assert!(server.control.has_callbacks());
-    server.control.begin_frame(list.visible.clone());
-    server.control.finish_frame(None);
-    assert!(server.control.has_callbacks());
-    server.control.begin_frame(HashSet::new());
-    server.control.finish_frame(Some(124));
-    assert!(!server.control.has_callbacks());
-    server.control.begin_frame(list.visible.clone());
-    server.control.finish_frame(Some(125));
+    assert!(server.control.has_callbacks(0));
+    server.control.begin_frame(0, list.visible.clone());
+    server.control.finish_frame(0, None);
+    assert!(server.control.has_callbacks(0));
+    server.control.begin_frame(0, HashSet::new());
+    server.control.finish_frame(0, Some(124));
+    assert!(!server.control.has_callbacks(0));
+    server.control.begin_frame(0, list.visible.clone());
+    server.control.finish_frame(0, Some(125));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123), (2, 125)]);
 
