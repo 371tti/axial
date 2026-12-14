@@ -318,6 +318,20 @@ cargo run -p axial-rd-server
 
 既定は `127.0.0.1:7410` です。認証・暗号化はありません。接続者は共有デスクトップ内のアプリに入力できるため、信頼できない相手が接続可能な場所で公開しないでください。映像送信には Vulkan Video AV1 エンコード対応 GPU が必要です。`vidr` の Vulkan バックエンドが `ash` で `vkCmdEncodeVideoKHR` を実行します。FFmpeg は不要です。
 
+クライアント側には SDL2 と dav1d の開発ライブラリが必要です。別の端末から以下で接続します。
+
+```bash
+cargo run --release -p axial-rd-client -- 127.0.0.1:7410
+```
+
+引数の順序は `HOST:PORT [FPS [KBPS [GOP]]]` です。既定は 30 FPS、解像度と FPS に応じたビットレート（上限 12000 kbps）、GOP 長 60 です。低解像度で映像が途切れる場合はビットレートを下げてください。別マシンから使う場合はサーバーにも待受 IP とポートを渡し、TCP と同じクライアント側ポートへ UDP が届くようにします。
+
+- Ctrl + Shift + Esc で終了
+- Ctrl + Shift + PageUp / PageDown でビットレートを 1000 kbps ずつ増減
+- Home、左右の修飾キー、メディアキー、マウスなどを転送。OS が専有するショートカットは転送できない場合があります。
+
+#### 通信仕様
+
 TCP で `AXIAL-RD/1` を LF 終端で送ると `OK 幅 高さ` が返ります。満席時は `ERR session unavailable` です。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
 
 サーバーは予備 Seat のソケットに `session NAME` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。
