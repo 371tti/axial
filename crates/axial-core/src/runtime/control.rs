@@ -69,7 +69,11 @@ impl Controls {
             Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
             Err(e) => Reply::Line(format!("ERR {e}")),
         };
-        let _ = self.submitted.take().unwrap().send(reply);
+        if let Some(sender) = self.submitted.take() {
+            let _ = sender.send(reply);
+        } else if let Reply::Line(error) = reply {
+            eprintln!("axial: screencopy: {error}");
+        }
         Ok(())
     }
 
@@ -223,7 +227,9 @@ impl<W: WindowManager> Runtime<W> {
         let layout = self.layout_for(index, now);
         self.control.select_seat(0);
         let seat = &self.controls.seats[index];
-        let list = self.desktop.draw_at(&layout, seat.pointer, &seat.cursor)?;
+        let list = self
+            .desktop
+            .draw_at(&layout, seat.pointer, &seat.cursor, false)?;
         Ok((layout, list))
     }
 

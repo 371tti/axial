@@ -1,6 +1,6 @@
 mod dispatch;
 
-use std::error::Error;
+use std::{cell::Cell, error::Error};
 
 use smithay::{
     desktop::{
@@ -11,13 +11,13 @@ use smithay::{
         pointer::{ClickGrab, Focus},
     },
     reexports::{
-        wayland_protocols::xdg::shell::server::{xdg_toplevel, xdg_wm_base},
+        wayland_protocols::xdg::shell::server::{xdg_positioner, xdg_toplevel, xdg_wm_base},
         wayland_server::{
             Resource,
             protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{Clock, Monotonic, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{Clock, Logical, Monotonic, Rectangle, SERIAL_COUNTER, Serial},
     wayland::{
         compositor::{get_parent, get_role, with_states},
         shell::xdg::{
@@ -37,7 +37,61 @@ fn root_surface(mut surface: WlSurface) -> WlSurface {
     surface
 }
 
+struct PopupBounds(Cell<Rectangle<i32, Logical>>);
+
+impl WaylandControl {
+    /// Last displayed viewport in this toplevel's window-geometry coordinates.
+    pub fn set_popup_bounds(surface: &WlSurface, origin: [i32; 2], size: [i32; 2]) {
+        let bounds = Rectangle::new((origin[0], origin[1]).into(), (size[0], size[1]).into());
+        with_states(surface, |states| {
+            states
+                .data_map
+                .get_or_insert(|| PopupBounds(Cell::new(bounds)))
+                .0
+                .set(bounds);
+        });
+    }
+}
+
 impl ProtocolState {
+    pub(super) fn position_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
+        let Some(parent) = popup.get_parent_surface() else {
+            return;
+        };
+        let mut bounds = Rectangle::from_size(self.output_size.into());
+        if let Some(layer) = self.layer_surfaces.get(&parent) {
+            if let Some(rect) =
+                smithay::desktop::layer_map_for_output(&self.output).layer_geometry(layer)
+            {
+                bounds.loc = layer.bbox().loc - rect.loc;
+            }
+        } else if let Some(view) = with_states(&parent, |states| {
+            states.data_map.get::<PopupBounds>().map(|b| b.0.get())
+        }) {
+            bounds = view;
+        }
+        popup.with_pending_state(|state| {
+            state.positioner = positioner;
+            state.geometry = if positioner.anchor_edges == xdg_positioner::Anchor::None
+                && positioner.gravity == xdg_positioner::Gravity::None
+                && positioner.offset == Default::default()
+                && get_role(&parent) != Some(XDG_POPUP_ROLE)
+            {
+                let size = positioner.rect_size;
+                Rectangle::new(
+                    (
+                        bounds.loc.x + (bounds.size.w - size.w) / 2,
+                        bounds.loc.y + (bounds.size.h - size.h) / 2,
+                    )
+                        .into(),
+                    size,
+                )
+            } else {
+                positioner.get_unconstrained_geometry(bounds)
+            };
+        });
+    }
+
     fn belongs_to(&self, focus: &WlSurface, root: &WlSurface) -> bool {
         let base = root_surface(focus.clone());
         base == *root
@@ -134,10 +188,8 @@ impl ProtocolState {
             Some(XDG_POPUP_ROLE) => {
                 self.popups.commit(surface);
                 let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) else {
-                    surface.post_error(
-                        xdg_wm_base::Error::InvalidPopupParent,
-                        "popup must be parented to a toplevel, popup, or layer surface",
-                    );
+                    // Smithay validates missing parents in its pre-commit hook.
+                    // A dismissed popup can still have commits queued after popup_done.
                     return false;
                 };
                 if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
@@ -207,11 +259,7 @@ impl XdgShellHandler for ProtocolState {
             );
             return;
         }
-        surface.with_pending_state(|state| {
-            state.geometry = positioner
-                .get_unconstrained_geometry(Rectangle::from_size(self.output_size.into()));
-            state.positioner = positioner;
-        });
+        self.position_popup(&surface, positioner);
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
@@ -227,12 +275,15 @@ impl XdgShellHandler for ProtocolState {
         };
         // A serial is not a capability on its own. It must have originated from
         // input forwarded to this client, or be the serial of its existing grab.
-        let authorized = self.last_press.get(&seat).is_some_and(|(pressed, focus)| {
-            if serial != *pressed || !focus.is_alive() {
-                return false;
-            }
-            self.belongs_to(focus, &root)
-        });
+        let authorized = self
+            .last_press
+            .get(&seat)
+            .is_some_and(|(pressed, release, focus)| {
+                if (serial != *pressed && *release != Some(serial)) || !focus.is_alive() {
+                    return false;
+                }
+                self.belongs_to(focus, &root)
+            });
         let active_grab_authorized = pointer.has_grab(serial)
             && keyboard.has_grab(serial)
             && keyboard
@@ -260,11 +311,7 @@ impl XdgShellHandler for ProtocolState {
         positioner: PositionerState,
         token: u32,
     ) {
-        surface.with_pending_state(|state| {
-            state.positioner = positioner;
-            state.geometry = positioner
-                .get_unconstrained_geometry(Rectangle::from_size(self.output_size.into()));
-        });
+        self.position_popup(&surface, positioner);
         surface.send_repositioned(token);
     }
 

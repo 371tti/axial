@@ -92,6 +92,27 @@ animation:
 
 先頭がオプションなら引数をそのまま Axial に渡します。たとえば `./run.sh --output DP-5 --hz 60` なら、設定したシェルを自動起動し、端末は必要なときだけ **Home + Enter** で開けます。`AXIAL_VALIDATION=1` で Vulkan と同期の検証を有効にできます。起動先のアプリにもこの環境変数の設定が継承されます。
 
+### Discord で画面を共有する
+
+Arch Linux では次のパッケージを入れ、PipeWire と WirePlumber が動作しているユーザーで起動します。
+
+```sh
+sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire wireplumber
+AXIAL_PORTAL=1 ./run.sh DP-5 60
+```
+
+他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。画面共有を開始したら、選択画面で共有するモニターをクリックします。対象はソフトウェアカーソルを含む主画面全体です。ウィンドウ単位の共有とカーソルの非表示には未対応です。
+
+Axial は `zwlr_screencopy_manager_v1` v3 を上記の wlr バックエンドにのみ公開します。通常描画の結果を GPU から読み戻し、表示完了後に `wl_shm` の XRGB8888 バッファへ転送します。
+
+`run.sh` は `/usr/lib/xdg-desktop-portal-wlr` があれば自動で `--screencopy` を付けます。Axial 専用の D-Bus セッションで [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) を読み、画面共有を wlr に渡します。別の WM のセッションバスは変更しません。`AXIAL_PORTAL=1` でバックエンド未導入時にエラー終了し、`AXIAL_PORTAL=0` でこの自動設定を無効にできます。`--capture` は独自ソケット用で、Discord には不要です。
+
+共有先が出ない場合は Axial の端末で以下を実行します。`u 1` はモニター共有に対応していることを示します。
+
+```sh
+busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes
+```
+
 ## TTY での表示確認
 
 別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。

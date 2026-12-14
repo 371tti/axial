@@ -48,6 +48,7 @@ pub struct Options {
     pub headless: Option<[u32; 2]>,
     pub agents: Vec<String>,
     pub capture: bool,
+    pub screencopy: bool,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
 }
@@ -86,7 +87,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         })?;
         let udev = UdevBackend::new(session.seat())?;
         let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
-        let (renderer, targets) = allocate(device.info(), options.capture)?;
+        let (renderer, targets) = allocate(device.info(), options.capture || options.screencopy)?;
         let mode = device.info().mode;
         handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
             rt.process(|rt| rt.input_event(event));
@@ -95,7 +96,10 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         (mode, renderer, Some(device.bind(targets)?))
     };
     let size = [mode.width, mode.height];
-    let control = WaylandControl::new(mode, &options.keyboard)?;
+    let mut control = WaylandControl::new(mode, &options.keyboard)?;
+    if options.screencopy {
+        control.enable_screencopy();
+    }
     let input = Input::new(
         options.keyboard.repeat_delay_ms,
         options.keyboard.repeat_rate,
@@ -134,6 +138,19 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         "Axial listening on {}. Ctrl+Alt+Esc to exit.",
         rt.clients.display.to_string_lossy()
     );
+    // run.sh starts a private bus before bind_auto chooses the Wayland socket.
+    // Publish it before the shell or IME can activate the portal backend.
+    if std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
+        let status = std::process::Command::new("dbus-update-activation-environment")
+            .env("WAYLAND_DISPLAY", &rt.clients.display)
+            .arg("WAYLAND_DISPLAY")
+            .status()?;
+        if !status.success() {
+            return Err(
+                format!("updating D-Bus activation environment failed with {status}").into(),
+            );
+        }
+    }
     if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
         eprintln!("axial: cannot connect Fcitx5: {error}");
     }
@@ -244,6 +261,18 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
+    fn complete_capture(
+        &mut self,
+        result: Result<axial_renderer::FrameReadback>,
+        timestamp: Duration,
+    ) -> Result<()> {
+        self.control.finish_screencopy(
+            result.as_ref().ok().map(|frame| frame.pixels.as_slice()),
+            timestamp,
+        );
+        self.controls.complete(result)
+    }
+
     fn drive(
         &mut self,
         event_loop: &mut EventLoop<'_, Self>,
@@ -258,6 +287,7 @@ impl<W: WindowManager> Runtime<W> {
         let mut deadline = None;
         let mut next_frame = start;
         let mut last_virtual = false;
+        let mut readback = None;
         let mut retry = Retry::default();
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -284,6 +314,9 @@ impl<W: WindowManager> Runtime<W> {
             {
                 self.control
                     .finish_frame(Some(timestamp.as_millis() as u32));
+                if let Some(result) = readback.take() {
+                    self.complete_capture(result, timestamp)?;
+                }
                 deadline = None;
                 retry = Retry::default();
             }
@@ -294,9 +327,7 @@ impl<W: WindowManager> Runtime<W> {
                 && let Some(completed) = self.renderer.poll_completion()?
             {
                 let id = completed.target;
-                if let Some(result) = completed.readback {
-                    self.controls.complete(result)?;
-                }
+                readback = completed.readback;
                 if id != RenderTargetId::VIRTUAL
                     && let Some(kms) = output.as_deref_mut()
                 {
@@ -305,6 +336,10 @@ impl<W: WindowManager> Runtime<W> {
                         Ok(()) => deadline = Some(now + FRAME_TIMEOUT),
                         Err(error) => {
                             self.control.finish_frame(None);
+                            if let Some(result) = readback.take() {
+                                self.control.finish_screencopy(None, Duration::ZERO);
+                                self.controls.complete(result)?;
+                            }
                             self.desktop.dirty = true;
                             deadline = None;
                             if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
@@ -315,11 +350,11 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                 } else {
-                    self.control.finish_frame(Some(
-                        smithay::utils::Clock::<smithay::utils::Monotonic>::new()
-                            .now()
-                            .as_millis(),
-                    ));
+                    let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
+                    self.control.finish_frame(Some(timestamp.as_millis()));
+                    if let Some(result) = readback.take() {
+                        self.complete_capture(result, timestamp.into())?;
+                    }
                     deadline = None;
                 }
             }
@@ -336,7 +371,8 @@ impl<W: WindowManager> Runtime<W> {
             // through a batch of related commits or WM operations.
             let wants_primary = self.desktop.dirty
                 || self.control.has_callbacks()
-                || self.controls.primary_pending();
+                || self.controls.primary_pending()
+                || self.control.screencopy_pending();
             let primary_due = wants_primary && (output.is_some() || now >= next_frame);
             let virtual_due = self.controls.virtual_pending() && (!primary_due || !last_virtual);
             if !self.stop && deadline.is_none() && (primary_due || virtual_due) && retry.ready(now)
@@ -362,7 +398,8 @@ impl<W: WindowManager> Runtime<W> {
                     (TARGETS[index], layout, list)
                 };
                 let time = start.elapsed().as_secs_f32();
-                let capture = self.controls.begin_capture(virtual_due);
+                let local = self.controls.begin_capture(virtual_due);
+                let capture = (!virtual_due && self.control.begin_screencopy()) || local;
                 let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
@@ -382,7 +419,10 @@ impl<W: WindowManager> Runtime<W> {
                         }
                         deadline = Some(Instant::now() + FRAME_TIMEOUT);
                     }
-                    Err(e) if capture => self.controls.complete(Err(e))?,
+                    Err(e) if capture => {
+                        self.control.finish_screencopy(None, Duration::ZERO);
+                        self.controls.complete(Err(e))?;
+                    }
                     Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) => {
                         self.desktop.dirty = true;
@@ -395,7 +435,7 @@ impl<W: WindowManager> Runtime<W> {
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
             let wake = if deadline.is_none() && retry.after.is_none() && !self.stop {
-                if self.controls.virtual_pending() || (output.is_some() && self.desktop.dirty) {
+                if self.controls.virtual_pending() || (output.is_some() && wants_primary) {
                     Some(now)
                 } else if wants_primary && output.is_none() {
                     Some(next_frame)

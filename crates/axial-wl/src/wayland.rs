@@ -1,6 +1,7 @@
 mod dmabuf;
 mod ime;
 mod layer;
+mod screencopy;
 mod shm;
 mod surface;
 mod toplevel_list;
@@ -158,14 +159,22 @@ pub enum ToplevelRequest {
 
 #[derive(Default)]
 struct ClientState {
+    portal: std::sync::OnceLock<bool>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
     pending_changes: Arc<()>,
 }
 
-impl ClientData for ClientState {}
+impl ClientData for ClientState {
+    fn disconnected(&self, client: ClientId, reason: DisconnectReason) {
+        if let DisconnectReason::ProtocolError(error) = reason {
+            eprintln!("axial: Wayland client {client:?} disconnected: {error}");
+        }
+    }
+}
 
 struct ProtocolState {
+    copies: screencopy::Copies,
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
@@ -188,7 +197,7 @@ struct ProtocolState {
     region_rects: usize,
     surface_count: usize,
     surface_requests: usize,
-    last_press: HashMap<Seat<Self>, (Serial, WlSurface)>,
+    last_press: HashMap<Seat<Self>, (Serial, Option<Serial>, WlSurface)>,
     foreign_toplevel_list: ForeignToplevelListState,
     foreign_toplevel_handles: HashMap<ObjectId, ForeignToplevelHandle>,
 }
@@ -358,6 +367,7 @@ impl WaylandControl {
             seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
         let state = ProtocolState {
+            copies: Default::default(),
             display: handle.clone(),
             compositor,
             shell,
@@ -421,7 +431,7 @@ impl WaylandControl {
         if let Some(surface) = focus {
             self.state
                 .last_press
-                .insert(seat.clone(), (serial, surface));
+                .insert(seat.clone(), (serial, None, surface));
         } else {
             self.state.last_press.remove(seat);
         }
@@ -441,6 +451,9 @@ impl WaylandControl {
                     .state
                     .display
                     .insert_client(stream, Arc::new(ClientState::default()))?;
+                if self.state.copies.enabled {
+                    screencopy::identify(&client, &self.state.display);
+                }
                 self.clients.push_back(client.id());
             }
         }
@@ -585,6 +598,7 @@ impl WaylandControl {
 
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
+        let recipient = self.pointer.current_focus();
         self.pointer.button(
             &mut self.state,
             &ButtonEvent {
@@ -600,7 +614,13 @@ impl WaylandControl {
         );
         self.pointer.frame(&mut self.state);
         if pressed {
-            self.record_press(serial, self.pointer.current_focus());
+            self.record_press(serial, recipient);
+        } else if let Some((_, release, focus)) =
+            self.state.last_press.get_mut(&self.inputs[self.selected])
+            && recipient.as_ref() == Some(focus)
+        {
+            // Some menus open on button release. Keep the press serial valid too.
+            *release = Some(serial);
         }
     }
 

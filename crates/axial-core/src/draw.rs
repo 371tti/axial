@@ -219,6 +219,7 @@ impl Desktop {
     fn elements(
         &self,
         layout: &Layout,
+        primary_draw: bool,
         mut visit: impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<()> {
         let camera = layout.camera;
@@ -291,6 +292,19 @@ impl Desktop {
                     } else {
                         (end, None)
                     };
+                    if primary_draw {
+                        // Keep popup constraints inside Smithay's i32 arithmetic range.
+                        let limit = f64::from(i32::MAX / 8);
+                        let origin = projection
+                            .local([0.; 2])
+                            .map(|n| n.clamp(-limit, limit).round() as i32);
+                        let size = [0, 1].map(|i| {
+                            (f64::from(self.size[i]) / projection.scale[i])
+                                .clamp(1., limit)
+                                .round() as i32
+                        });
+                        axial_wl::WaylandControl::set_popup_bounds(window, origin, size);
+                    }
                     let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
                         let mut result = Ok(false);
                         self.tree(root, origin, |surface, content, local, state| {
@@ -413,7 +427,7 @@ impl Desktop {
         pointer: [f64; 2],
     ) -> Result<Option<Hit>> {
         let mut hit = None;
-        self.elements(layout, |element| {
+        self.elements(layout, false, |element| {
             if grab.is_none() && !contains(element.current_rect(), pointer) {
                 return Ok(false);
             }
@@ -458,7 +472,7 @@ impl Desktop {
     }
 
     pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
-        self.draw_at(layout, self.pointer, &self.cursor)
+        self.draw_at(layout, self.pointer, &self.cursor, true)
     }
 
     pub fn draw_at(
@@ -466,6 +480,7 @@ impl Desktop {
         layout: &Layout,
         pointer_position: [f64; 2],
         cursor_image: &CursorImageStatus,
+        primary_draw: bool,
     ) -> Result<DrawList> {
         let mut list = DrawList {
             items: Vec::new(),
@@ -527,7 +542,7 @@ impl Desktop {
                 result?;
             }
         }
-        self.elements(layout, |element| {
+        self.elements(layout, primary_draw, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,

@@ -5,7 +5,6 @@ use smithay::{
         Resource,
         protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     },
-    utils::Rectangle,
     wayland::{
         compositor::with_states,
         shell::{
@@ -50,11 +49,8 @@ impl WlrLayerShellHandler for ProtocolState {
             );
             return;
         }
-        popup.with_pending_state(|state| {
-            state.geometry = state
-                .positioner
-                .get_unconstrained_geometry(Rectangle::from_size(self.output_size.into()));
-        });
+        let positioner = popup.with_pending_state(|state| state.positioner);
+        self.position_popup(&popup, positioner);
         self.events.push_back(WlEvent::TreeChanged);
     }
 

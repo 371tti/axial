@@ -25,4 +25,25 @@ if [[ ${AXIAL_VALIDATION:-0} == 1 ]]; then
     export VK_LAYER_VALIDATE_SYNC=1
 fi
 
-exec cargo run --locked --bin axial -- "$@"
+launch=(cargo run --locked --bin axial --)
+# Keep D-Bus activation local to Axial even if another desktop owns the user bus.
+for arg in "$@"; do
+    case $arg in
+        --) break ;;
+        --probe|--check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
+    esac
+done
+case ${AXIAL_PORTAL:-auto} in
+    0) exec "${launch[@]}" "$@" ;;
+    1|auto) ;;
+    *) echo 'AXIAL_PORTAL must be 0, 1 or auto' >&2; exit 1 ;;
+esac
+if [[ ! -x /usr/lib/xdg-desktop-portal-wlr ]]; then
+    echo 'Axial: install xdg-desktop-portal-wlr for screen sharing' >&2
+    if [[ ${AXIAL_PORTAL:-auto} == 1 ]]; then exit 1; fi
+    exec "${launch[@]}" "$@"
+fi
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
+export XDG_CURRENT_DESKTOP=Axial XDG_SESSION_TYPE=wayland
+export XDG_CONFIG_DIRS="$PWD/session:${XDG_CONFIG_DIRS:-/etc/xdg}"
+exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "${launch[@]}" --screencopy "$@"

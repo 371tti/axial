@@ -38,6 +38,7 @@ impl Clients {
             .env("WAYLAND_DISPLAY", &self.display)
             .env("XDG_SESSION_TYPE", "wayland")
             .env("XDG_CURRENT_DESKTOP", "Axial")
+            .env_remove("AXIAL_PRIVATE_BUS")
             .env_remove("XDG_ACTIVATION_TOKEN")
             .env_remove("DESKTOP_STARTUP_ID")
             .env_remove("VSCODE_IPC_HOOK_CLI")
