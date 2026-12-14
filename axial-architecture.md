@@ -136,6 +136,13 @@ ACK と Buffer Commit は区別する。応答まで現在の確定済み Conten
 
 複数 Client の応答を待ち合わせる Transaction・Timeout Engine は設けない。
 
+### Interaction Gesture
+
+- 相対移動と Resize の蓄積値は一つの操作モードと対象 Window に属する。
+- Modifier の組み合わせが変化した時点で操作を終了する。Resize は `resizing=false` を送り、次のモードへ残り量や保留サイズを持ち越さない。
+- Client の XDG move / resize grab は Modifier 操作と別のライフサイクルを持つ。Grab 中は Modifier の変化で Client 操作を途中終了しない。
+- Viewport 移動と Window の移動・Resize を同時に指定するモードは、同じ相対移動サンプルから独立したグリッド蓄積値を進める。
+
 ## 5. Logical Space / Layout
 
 単一の論理空間を複数の Viewport から参照する。ウィンドウ、重なり順、コミット済み Texture は共有し、Viewport ごとにカメラと Seat を一つ持つ。主画面のアニメーションは別のカメラには適用しない。追加 Viewport は同じ出力寸法で要求時にだけ描画する。空間全体を覆う Image は作らない。

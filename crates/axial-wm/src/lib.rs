@@ -515,11 +515,11 @@ impl WindowManager for AxialWm {
                     self.view.zoom_at(desktop.pointer_position, scale);
                     actions.push(Action::Redraw);
                 }
+                // A modifier change ends the current grid gesture. Keeping a
+                // resize accumulator alive while the same keys switch to pan
+                // can otherwise resume it against a later focus/size.
                 if self.drag.is_none() && before != after {
-                    self.gesture.motion = GridMotion::default();
-                    if after.is_none() {
-                        self.finish(desktop, actions);
-                    }
+                    self.finish(desktop, actions);
                 }
                 match command {
                     Some(Command::Custom(action)) => self.custom(action, actions),

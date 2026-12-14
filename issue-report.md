@@ -22,7 +22,8 @@
 
 - [ ] P0 GUI Buffer と同期の再点検（進行中）
   - SHM Attach 境界で寸法、stride、offset、範囲、積算サイズを検査し、整数 overflow を拒否する変更を実装済み。ワークスペースのビルド成功。GUI toolkit ごとの描画互換性と DMA-BUF 同期・寿命は未検証。
-- [ ] P0 Viewport / Window 操作の再設計
+- [ ] P0 Viewport / Window 操作の再設計（進行中）
+  - 操作モード変更時に Modifier 操作を終了し、Resize の蓄積状態と終了通知を次モードへ持ち越さないよう修正。Client XDG Grab は維持。仕様書に操作境界を追記。全操作組合せの見直しは継続。
 - [ ] P1 マルチモニターと Refresh Rate
 - [ ] P1 Seat プールの設定と起動時確保
 - [ ] P1 Shell の Window 一覧・フォーカス要求
