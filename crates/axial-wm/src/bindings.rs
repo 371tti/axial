@@ -69,6 +69,7 @@ pub(super) enum Mode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     Terminal,
+    Screenshot,
     Custom(KeyAction),
     Close,
     Minimize,
@@ -160,6 +161,18 @@ impl Bindings {
             }
             if let Some(action) = action {
                 bind(chord, Command::Custom(action), &key)?;
+            }
+        }
+        // PC Print Screen normally sends KEY_SYSRQ. Some HID keyboards use KEY_PRINT.
+        for name in ["SysRq", "Print"] {
+            let key = keycode(name)?;
+            let chord = Chord {
+                modifiers: 0,
+                prefix: None,
+                key,
+            };
+            if main.modifier(key) == 0 && !overrides.contains(&chord) {
+                bind(chord, Command::Screenshot, name)?;
             }
         }
         let directions = [

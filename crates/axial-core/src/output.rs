@@ -91,20 +91,22 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
                 std::thread::sleep(Duration::from_millis(1));
             };
             if step >= 2 {
-                let image = frame.readback.ok_or("missing scanout readback")??;
+                let image = frame.readback.ok_or("missing scanout readback")?;
                 let color = if step == 2 {
                     [0, 0, 255, 255]
                 } else {
                     [0, 255, 0, 255]
                 };
-                let pixels = image.pixels.as_chunks::<4>().0;
-                if image.pixels.len() != w * h * 4
-                    || pixels.chunks_exact(w).enumerate().any(|(y, row)| {
-                        let (left, right) = row.split_at(if y < h / 2 { w / 3 } else { 0 });
-                        left.iter().any(|p| *p != color)
-                            || right.iter().any(|p| *p != [0, 0, 0, 255])
-                    })
-                {
+                let mismatch = renderer.with_readback(image, |_, bytes| {
+                    let pixels = bytes.as_chunks::<4>().0;
+                    bytes.len() != w * h * 4
+                        || pixels.chunks_exact(w).enumerate().any(|(y, row)| {
+                            let (left, right) = row.split_at(if y < h / 2 { w / 3 } else { 0 });
+                            left.iter().any(|p| *p != color)
+                                || right.iter().any(|p| *p != [0, 0, 0, 255])
+                        })
+                })?;
+                if mismatch {
                     return Err("scanout readback mismatch".into());
                 }
             }

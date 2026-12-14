@@ -55,8 +55,15 @@ impl Allocation {
         let (index, ty) = types
             .iter()
             .enumerate()
-            .find(|(i, ty)| {
+            .filter(|(i, ty)| {
                 req.memory_type_bits & (1 << i) != 0 && ty.property_flags.contains(flags)
+            })
+            // Reading an entire 4K frame from write-combined memory stalls the CPU.
+            .min_by_key(|(_, ty)| {
+                flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
+                    && !ty
+                        .property_flags
+                        .contains(vk::MemoryPropertyFlags::HOST_CACHED)
             })
             .ok_or("no compatible Vulkan memory type")?;
         let mut info = vk::MemoryAllocateInfo::default()
@@ -290,6 +297,10 @@ impl Buffer {
         Ok(buffer)
     }
 
+    pub fn belongs_to(&self, gpu: &Rc<Vulkan>) -> bool {
+        Rc::ptr_eq(&self.memory.gpu, gpu)
+    }
+
     fn map(&self) -> Result<*mut u8> {
         Ok(unsafe {
             self.memory
@@ -334,7 +345,7 @@ impl Buffer {
         result
     }
 
-    pub fn read(&self) -> Result<Vec<u8>> {
+    pub fn read<T>(&self, consume: impl FnOnce(&[u8]) -> T) -> Result<T> {
         let data = self.map()?;
         let device = &self.memory.gpu.device;
         let result = (|| {
@@ -342,10 +353,7 @@ impl Buffer {
                 unsafe { device.invalidate_mapped_memory_ranges(&[self.range()])? };
             }
             // The full buffer has been copied and its submission fence has signalled.
-            let mut pixels = Vec::new();
-            pixels.try_reserve_exact(self.len)?;
-            unsafe { pixels.extend_from_slice(slice::from_raw_parts(data, self.len)) };
-            Ok(pixels)
+            Ok(consume(unsafe { slice::from_raw_parts(data, self.len) }))
         })();
         unsafe { device.unmap_memory(self.memory.handle) };
         result

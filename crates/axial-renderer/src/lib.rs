@@ -198,7 +198,13 @@ pub struct Renderer {
 /// A failed host copy does not invalidate a completed presentation target.
 pub struct CompletedFrame {
     pub target: RenderTargetId,
-    pub readback: Option<Result<FrameReadback>>,
+    pub readback: Option<Readback>,
+}
+
+/// Completed GPU buffer. Keep it separate from the next submission until consumed.
+pub struct Readback {
+    frame_id: u64,
+    buffer: Buffer,
 }
 
 /// Pixels captured from a completed render submission, in tightly packed sRGB BGRA8 order.
@@ -511,7 +517,8 @@ impl Renderer {
         }
         self.render_with_readback(id, items, time)?;
         self.wait_for_submission()?;
-        Ok(self.complete().readback.unwrap()?.pixels)
+        let readback = self.complete().readback.unwrap();
+        self.with_readback(readback, |_, pixels| pixels.to_vec())
     }
 
     pub fn in_flight(&self) -> Option<RenderTargetId> {
@@ -534,18 +541,28 @@ impl Renderer {
         for semaphore in &submission.sync_semaphores {
             unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
         }
-        let readback = submission.readback.map(|buffer| {
-            let result = buffer.read();
-            self.readback_buffer = Some(buffer);
-            result.map(|pixels| FrameReadback {
-                frame_id: submission.frame_id,
-                pixels,
-            })
+        let readback = submission.readback.map(|buffer| Readback {
+            frame_id: submission.frame_id,
+            buffer,
         });
         CompletedFrame {
             target: submission.target,
             readback,
         }
+    }
+
+    /// Borrow the completed composition without allocating a second full-frame image.
+    pub fn with_readback<T>(
+        &mut self,
+        frame: Readback,
+        consume: impl FnOnce(u64, &[u8]) -> T,
+    ) -> Result<T> {
+        if !frame.buffer.belongs_to(&self.vulkan) {
+            return Err("readback belongs to another renderer".into());
+        }
+        let result = frame.buffer.read(|pixels| consume(frame.frame_id, pixels));
+        self.readback_buffer = Some(frame.buffer);
+        result
     }
 
     fn wait_for_submission(&self) -> std::result::Result<(), vk::Result> {

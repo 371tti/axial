@@ -44,7 +44,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
-        output::{OutputHandler, OutputManagerState},
+        output::OutputHandler,
         selection::{
             SelectionHandler,
             data_device::{
@@ -159,7 +159,7 @@ pub enum ToplevelRequest {
 
 #[derive(Default)]
 struct ClientState {
-    portal: std::sync::OnceLock<bool>,
+    capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
     pending_changes: Arc<()>,
@@ -330,7 +330,7 @@ impl WaylandControl {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
                 make: "Axial".into(),
-                model: "Output".into(),
+                model: "Viewport seat0".into(),
             },
         );
         let output_mode = Mode {
@@ -344,7 +344,7 @@ impl WaylandControl {
             Some(Scale::Integer(1)),
             Some((0, 0).into()),
         );
-        OutputManagerState::new_with_xdg_output::<ProtocolState>(&handle);
+        screencopy::desktop_outputs(&handle);
         output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
@@ -415,6 +415,17 @@ impl WaylandControl {
         let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
         seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         seat.add_pointer();
+        if self.state.copies.enabled {
+            self.state
+                .display
+                .create_global::<ProtocolState, wl_output::WlOutput, _>(
+                    4,
+                    screencopy::Viewport {
+                        index: self.inputs.len(),
+                        name: name.into(),
+                    },
+                );
+        }
         self.inputs.push(seat);
         Ok(self.inputs.len() - 1)
     }

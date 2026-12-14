@@ -50,6 +50,16 @@ impl Clients {
         self.spawn(cmd)
     }
 
+    pub fn screenshot(&mut self, control: &mut WaylandControl) -> Result<()> {
+        // Only this child receives the pre-authorized connection.
+        let mut cmd = Command::new("/usr/bin/grim");
+        cmd.args(["-o", "Axial-1"])
+            .env("WAYLAND_SOCKET", "0")
+            .stdin(control.screenshot_socket()?);
+        self.spawn(cmd)?;
+        Ok(())
+    }
+
     pub fn connect_input_method(&mut self, control: &mut WaylandControl) -> Result<()> {
         if self.im_module.as_deref() != Some(OsStr::new("fcitx")) {
             return Ok(());

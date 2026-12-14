@@ -263,14 +263,22 @@ impl<W: WindowManager> Runtime<W> {
 
     fn complete_capture(
         &mut self,
-        result: Result<axial_renderer::FrameReadback>,
-        timestamp: Duration,
+        frame: axial_renderer::Readback,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
-        self.control.finish_screencopy(
-            result.as_ref().ok().map(|frame| frame.pixels.as_slice()),
-            timestamp,
-        );
-        self.controls.complete(result)
+        let result = self.renderer.with_readback(frame, |id, pixels| {
+            self.control
+                .finish_screencopy(timestamp.map(|_| pixels), timestamp.unwrap_or_default());
+            self.controls.local_readback(id, pixels)
+        });
+        match result {
+            Ok(Some(local)) => self.controls.complete(Ok(local)),
+            Ok(None) => Ok(()),
+            Err(e) => {
+                self.control.finish_screencopy(None, Duration::ZERO);
+                self.controls.complete(Err(e))
+            }
+        }
     }
 
     fn drive(
@@ -287,6 +295,7 @@ impl<W: WindowManager> Runtime<W> {
         let mut deadline = None;
         let mut next_frame = start;
         let mut last_virtual = false;
+        let mut last_view = 0;
         let mut readback = None;
         let mut retry = Retry::default();
         let mut timeout = Some(Duration::ZERO);
@@ -315,7 +324,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.control
                     .finish_frame(Some(timestamp.as_millis() as u32));
                 if let Some(result) = readback.take() {
-                    self.complete_capture(result, timestamp)?;
+                    self.complete_capture(result, Some(timestamp))?;
                 }
                 deadline = None;
                 retry = Retry::default();
@@ -337,8 +346,7 @@ impl<W: WindowManager> Runtime<W> {
                         Err(error) => {
                             self.control.finish_frame(None);
                             if let Some(result) = readback.take() {
-                                self.control.finish_screencopy(None, Duration::ZERO);
-                                self.controls.complete(result)?;
+                                self.complete_capture(result, None)?;
                             }
                             self.desktop.dirty = true;
                             deadline = None;
@@ -353,7 +361,7 @@ impl<W: WindowManager> Runtime<W> {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
                     self.control.finish_frame(Some(timestamp.as_millis()));
                     if let Some(result) = readback.take() {
-                        self.complete_capture(result, timestamp.into())?;
+                        self.complete_capture(result, Some(timestamp.into()))?;
                     }
                     deadline = None;
                 }
@@ -372,13 +380,17 @@ impl<W: WindowManager> Runtime<W> {
             let wants_primary = self.desktop.dirty
                 || self.control.has_callbacks()
                 || self.controls.primary_pending()
-                || self.control.screencopy_pending();
+                || self.control.screencopy_pending(0);
             let primary_due = wants_primary && (output.is_some() || now >= next_frame);
-            let virtual_due = self.controls.virtual_pending() && (!primary_due || !last_virtual);
+            let pending_view = self.controls.next_virtual(&self.control, last_view);
+            let viewport = pending_view
+                .filter(|_| !primary_due || !last_virtual)
+                .unwrap_or(0);
+            let virtual_due = viewport != 0;
             if !self.stop && deadline.is_none() && (primary_due || virtual_due) && retry.ready(now)
             {
                 let (target, layout, list) = if virtual_due {
-                    let (layout, list) = self.virtual_frame(now)?;
+                    let (layout, list) = self.virtual_frame(viewport, now)?;
                     // Headless has no active scanout, so its second target is free.
                     let target = if output.is_some() {
                         RenderTargetId::VIRTUAL
@@ -398,8 +410,8 @@ impl<W: WindowManager> Runtime<W> {
                     (TARGETS[index], layout, list)
                 };
                 let time = start.elapsed().as_secs_f32();
-                let local = self.controls.begin_capture(virtual_due);
-                let capture = (!virtual_due && self.control.begin_screencopy()) || local;
+                let local = self.controls.begin_capture(viewport);
+                let capture = self.control.begin_screencopy(viewport) || local;
                 let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
@@ -411,6 +423,7 @@ impl<W: WindowManager> Runtime<W> {
                     Ok(()) => {
                         last_virtual = virtual_due;
                         if virtual_due {
+                            last_view = viewport;
                             self.control.begin_virtual_frame(&list.visible);
                         } else {
                             self.control.begin_frame(list.visible);
@@ -435,7 +448,7 @@ impl<W: WindowManager> Runtime<W> {
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
             let wake = if deadline.is_none() && retry.after.is_none() && !self.stop {
-                if self.controls.virtual_pending() || (output.is_some() && wants_primary) {
+                if pending_view.is_some() || (output.is_some() && wants_primary) {
                     Some(now)
                 } else if wants_primary && output.is_none() {
                     Some(next_frame)
@@ -633,6 +646,11 @@ impl<W: WindowManager> Runtime<W> {
         let response = self.wm.update(&self.desktop.view(&self.control), event);
         for action in response.actions {
             match action {
+                Action::Screenshot => {
+                    if let Err(error) = self.clients.screenshot(&mut self.control) {
+                        eprintln!("axial: screenshot: {error}");
+                    }
+                }
                 Action::Launch(argv) => {
                     if let Err(error) = self.clients.launch(&argv) {
                         eprintln!("axial: {error}");

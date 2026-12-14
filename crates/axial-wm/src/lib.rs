@@ -523,6 +523,7 @@ impl WindowManager for AxialWm {
                 }
                 match command {
                     Some(Command::Custom(action)) => self.custom(action, actions),
+                    Some(Command::Screenshot) => actions.push(Action::Screenshot),
                     Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
                     Some(Command::Close) => {
                         if let Some(id) = desktop.focused_window {

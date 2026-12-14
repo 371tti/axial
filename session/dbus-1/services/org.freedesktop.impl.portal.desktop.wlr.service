@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.wlr
+Exec=/bin/sh -c 'exec /usr/lib/xdg-desktop-portal-wlr -c "$AXIAL_WLR_CONFIG"'

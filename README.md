@@ -115,15 +115,19 @@ animation:
 Arch Linux では次のパッケージを入れ、PipeWire と WirePlumber が動作しているユーザーで起動します。
 
 ```sh
-sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire wireplumber
+sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire wireplumber zenity grim
 AXIAL_PORTAL=1 ./run.sh DP-5 60
 ```
 
-他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。画面共有を開始したら、選択画面で共有するモニターをクリックします。対象はソフトウェアカーソルを含む主画面全体です。ウィンドウ単位の共有とカーソルの非表示には未対応です。
+他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。追加の Viewport は一般アプリやシェルのモニター一覧には出ません。
 
-Axial は `zwlr_screencopy_manager_v1` v3 を上記の wlr バックエンドにのみ公開します。通常描画の結果を GPU から読み戻し、表示完了後に `wl_shm` の XRGB8888 バッファへ転送します。
+配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。ソフトウェアカーソルを含みます。主 Viewport はページフリップ、追加 Viewport は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
 
-`run.sh` は `/usr/lib/xdg-desktop-portal-wlr` があれば自動で `--screencopy` を付けます。Axial 専用の D-Bus セッションで [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) を読み、画面共有を wlr に渡します。別の WM のセッションバスは変更しません。`AXIAL_PORTAL=1` でバックエンド未導入時にエラー終了し、`AXIAL_PORTAL=0` でこの自動設定を無効にできます。`--capture` は独自ソケット用で、Discord には不要です。
+`run.sh` は専用 D-Bus で [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
+
+**PrintScreen**（SysRq / Print）で `grim` が主 Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
+
+動画が止まる場合は `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
 
 共有先が出ない場合は Axial の端末で以下を実行します。`u 1` はモニター共有に対応していることを示します。
 

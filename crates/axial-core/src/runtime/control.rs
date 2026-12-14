@@ -50,17 +50,30 @@ impl Controls {
         self.primary.is_some()
     }
 
-    pub fn virtual_pending(&self) -> bool {
-        !self.pending.is_empty()
+    pub fn next_virtual(&self, wl: &axial_wl::WaylandControl, last: usize) -> Option<usize> {
+        let count = self.seats.len();
+        (last + 1..count).chain(1..=last).find(|&index| {
+            wl.screencopy_pending(index) || self.pending.iter().any(|(i, _)| *i == index)
+        })
     }
 
-    pub fn begin_capture(&mut self, virtual_frame: bool) -> bool {
-        self.submitted = if virtual_frame {
-            self.pending.pop_front().map(|(_, reply)| reply)
+    pub fn begin_capture(&mut self, viewport: usize) -> bool {
+        self.submitted = if viewport != 0 {
+            self.pending
+                .iter()
+                .position(|(i, _)| *i == viewport)
+                .map(|at| self.pending.remove(at).unwrap().1)
         } else {
             self.primary.take()
         };
         self.submitted.is_some()
+    }
+
+    pub fn local_readback(&self, frame_id: u64, pixels: &[u8]) -> Option<FrameReadback> {
+        self.submitted.as_ref().map(|_| FrameReadback {
+            frame_id,
+            pixels: pixels.to_vec(),
+        })
     }
 
     pub fn complete(&mut self, result: Result<FrameReadback>) -> Result<()> {
@@ -221,8 +234,11 @@ impl<W: WindowManager> Runtime<W> {
         self.wm.layout(&desktop, now)
     }
 
-    pub(super) fn virtual_frame(&mut self, now: Instant) -> Result<(Layout, DrawList)> {
-        let index = self.controls.pending[0].0;
+    pub(super) fn virtual_frame(
+        &mut self,
+        index: usize,
+        now: Instant,
+    ) -> Result<(Layout, DrawList)> {
         self.control.select_seat(index);
         let layout = self.layout_for(index, now);
         self.control.select_seat(0);

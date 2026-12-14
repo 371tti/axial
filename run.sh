@@ -33,6 +33,7 @@ for arg in "$@"; do
         --probe|--check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
     esac
 done
+if [[ -x /usr/bin/grim || -x /usr/lib/xdg-desktop-portal-wlr ]]; then set -- --screencopy "$@"; fi
 case ${AXIAL_PORTAL:-auto} in
     0) exec "${launch[@]}" "$@" ;;
     1|auto) ;;
@@ -46,4 +47,6 @@ fi
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 export XDG_CURRENT_DESKTOP=Axial XDG_SESSION_TYPE=wayland
 export XDG_CONFIG_DIRS="$PWD/session:${XDG_CONFIG_DIRS:-/etc/xdg}"
-exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "${launch[@]}" --screencopy "$@"
+export XDG_DATA_DIRS="$PWD/session:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export AXIAL_WLR_CONFIG="$PWD/session/xdg-desktop-portal-wlr.ini"
+exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "${launch[@]}" "$@"

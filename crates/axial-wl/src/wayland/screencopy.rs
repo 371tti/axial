@@ -1,12 +1,4 @@
-//! The portal consumes the primary output's completed BGRA readback via wl_shm.
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
-
+//! The portal consumes the selected viewport's completed BGRA readback via wl_shm.
 use super::{ClientState, ProtocolState, WaylandControl};
 use smithay::{
     reexports::{
@@ -16,28 +8,38 @@ use smithay::{
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            protocol::{wl_buffer::WlBuffer, wl_shm::Format},
+            protocol::{
+                wl_buffer::WlBuffer,
+                wl_output::{self, WlOutput},
+                wl_shm::Format,
+            },
         },
     },
     wayland::shm::with_buffer_contents_mut,
+};
+use std::{
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 #[derive(Default)]
 pub(super) struct Copies {
     pub enabled: bool,
-    generation: u64,
+    trace: bool,
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
 }
 
 struct CopyRequest {
+    viewport: usize,
     frame: Frame,
     buffer: WlBuffer,
     damage: bool,
 }
 
 struct Region {
-    last_copy: Arc<AtomicU64>,
+    viewport: usize,
     x: usize,
     y: usize,
     width: usize,
@@ -51,20 +53,22 @@ pub(super) fn identify(client: &Client, display: &DisplayHandle) {
         .ok()
         .and_then(|cred| std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok())
         .is_some_and(|exe| exe == std::path::Path::new("/usr/lib/xdg-desktop-portal-wlr"));
-    client
-        .get_data::<ClientState>()
-        .unwrap()
-        .portal
-        .set(portal)
-        .unwrap();
+    if portal {
+        client
+            .get_data::<ClientState>()
+            .unwrap()
+            .capture
+            .set(Access::Portal)
+            .unwrap();
+    }
 }
 
 impl GlobalDispatch<Manager, ()> for ProtocolState {
     fn can_view(client: Client, _: &()) -> bool {
         client
             .get_data::<ClientState>()
-            .and_then(|state| state.portal.get())
-            == Some(&true)
+            .and_then(|state| state.capture.get())
+            .is_some()
     }
 
     fn bind(
@@ -75,32 +79,33 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
         _: &(),
         init: &mut DataInit<'_, Self>,
     ) {
-        init.init(id, Arc::new(AtomicU64::new(u64::MAX)));
+        init.init(id, ());
     }
 }
 
-impl Dispatch<Manager, Arc<AtomicU64>> for ProtocolState {
+impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         _: &Manager,
         request: manager::Request,
-        last_copy: &Arc<AtomicU64>,
+        _: &(),
         _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
         let (w, h) = state.output_size;
-        // Axial exposes one scale-1 output. Its software cursor is part of scanout.
-        let (id, x, y, width, height) = match request {
-            manager::Request::CaptureOutput { frame, .. } => (frame, 0, 0, w, h),
+        // Each viewport is scale 1 and includes its composited software cursor.
+        let (id, output, x, y, width, height) = match request {
+            manager::Request::CaptureOutput { frame, output, .. } => (frame, output, 0, 0, w, h),
             manager::Request::CaptureOutputRegion {
                 frame,
+                output,
                 x,
                 y,
                 width,
                 height,
                 ..
-            } => (frame, x, y, width, height),
+            } => (frame, output, x, y, width, height),
             _ => return,
         };
         let right = x.saturating_add(width).min(w);
@@ -111,7 +116,7 @@ impl Dispatch<Manager, Arc<AtomicU64>> for ProtocolState {
         let frame = init.init(
             id,
             Region {
-                last_copy: last_copy.clone(),
+                viewport: output.data::<Viewport>().map_or(0, |v| v.index),
                 x: x as usize,
                 y: y as usize,
                 width: width as usize,
@@ -157,7 +162,14 @@ impl Dispatch<Frame, Region> for ProtocolState {
             frame.failed();
             return;
         }
+        if state.copies.trace {
+            eprintln!(
+                "axial: screencopy request viewport={} damage={damage}",
+                region.viewport
+            );
+        }
         state.copies.pending.push(CopyRequest {
+            viewport: region.viewport,
             frame: frame.clone(),
             buffer,
             damage,
@@ -168,29 +180,48 @@ impl Dispatch<Frame, Region> for ProtocolState {
 impl WaylandControl {
     pub fn enable_screencopy(&mut self) {
         self.state.copies.enabled = true;
+        self.state.copies.trace =
+            std::env::var_os("AXIAL_CAPTURE_TRACE").as_deref() == Some("1".as_ref());
         self.state
             .display
             .create_global::<ProtocolState, Manager, _>(3, ());
     }
 
-    pub fn screencopy_pending(&self) -> bool {
-        let copies = &self.state.copies;
-        copies.pending.iter().any(|req| {
-            !req.damage
-                || req
-                    .frame
-                    .data::<Region>()
-                    .unwrap()
-                    .last_copy
-                    .load(Ordering::Relaxed)
-                    != copies.generation
-        })
+    pub fn screenshot_socket(&mut self) -> std::io::Result<OwnedFd> {
+        if !self.state.copies.enabled {
+            return Err(std::io::Error::other("start Axial with --screencopy"));
+        }
+        if self.clients.len() >= super::MAX_CLIENTS {
+            return Err(std::io::Error::other("Wayland client limit reached"));
+        }
+        let (server, peer) = UnixStream::pair()?;
+        let data = ClientState {
+            capture: Access::Screenshot.into(),
+            ..Default::default()
+        };
+        let client = self
+            .state
+            .display
+            .insert_client(server, std::sync::Arc::new(data))?;
+        self.clients.push_back(client.id());
+        Ok(peer.into())
     }
 
-    pub fn begin_screencopy(&mut self) -> bool {
+    pub fn screencopy_pending(&self, viewport: usize) -> bool {
+        self.state
+            .copies
+            .pending
+            .iter()
+            .any(|r| r.viewport == viewport && r.frame.is_alive())
+    }
+
+    pub fn begin_screencopy(&mut self, viewport: usize) -> bool {
         let copies = &mut self.state.copies;
-        copies.generation = copies.generation.wrapping_add(1);
-        std::mem::swap(&mut copies.submitted, &mut copies.pending);
+        for req in copies.pending.extract_if(.., |r| r.viewport == viewport) {
+            if req.frame.is_alive() {
+                copies.submitted.push(req);
+            }
+        }
         !copies.submitted.is_empty()
     }
 
@@ -201,6 +232,7 @@ impl WaylandControl {
             frame,
             buffer,
             damage,
+            ..
         } in self.state.copies.submitted.drain(..)
         {
             if !frame.is_alive() {
@@ -244,11 +276,16 @@ impl WaylandControl {
                 );
                 continue;
             }
-            r.last_copy
-                .store(self.state.copies.generation, Ordering::Relaxed);
             frame.flags(frame::Flags::empty());
             if damage {
                 frame.damage(0, 0, r.width as u32, r.height as u32);
+            }
+            if self.state.copies.trace {
+                eprintln!(
+                    "axial: screencopy ready viewport={} timestamp_ns={}",
+                    r.viewport,
+                    now.as_nanos()
+                );
             }
             frame.ready(
                 (now.as_secs() >> 32) as u32,
@@ -257,4 +294,105 @@ impl WaylandControl {
             );
         }
     }
+}
+
+// These views are capture sources only. Never add them to an application's
+// monitor layout or let a shell create extra panels on them.
+#[derive(Clone)]
+pub(super) struct Viewport {
+    pub index: usize,
+    pub name: String,
+}
+
+fn portal(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .and_then(|s| s.capture.get())
+        == Some(&Access::Portal)
+}
+
+#[derive(PartialEq, Debug)]
+pub(super) enum Access {
+    Portal,
+    Screenshot,
+}
+
+impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
+    fn can_view(client: Client, _: &Viewport) -> bool {
+        portal(&client)
+    }
+
+    fn bind(
+        state: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<WlOutput>,
+        view: &Viewport,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let output = init.init(id, view.clone());
+        let mode = state.output.current_mode().unwrap();
+        output.geometry(
+            0,
+            0,
+            0,
+            0,
+            wl_output::Subpixel::Unknown,
+            "Axial".into(),
+            view.name.clone(),
+            wl_output::Transform::Normal,
+        );
+        output.mode(
+            wl_output::Mode::Current | wl_output::Mode::Preferred,
+            mode.size.w,
+            mode.size.h,
+            mode.refresh,
+        );
+        if output.version() >= 4 {
+            output.name(format!("Axial-view-{}", view.name));
+            output.description(format!("Viewport {}", view.name));
+        }
+        if output.version() >= 2 {
+            output.scale(1);
+            output.done();
+        }
+    }
+}
+
+impl Dispatch<WlOutput, Viewport> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &WlOutput,
+        _: wl_output::Request,
+        _: &Viewport,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_manager_v1::ZxdgOutputManagerV1 as XdgOutputs;
+
+// Only actual desktop outputs have Smithay xdg-output state. The portal uses
+// the names and dimensions from wl_output v4 directly.
+pub(super) struct DesktopOnly;
+impl GlobalDispatch<XdgOutputs, DesktopOnly> for ProtocolState {
+    fn can_view(client: Client, _: &DesktopOnly) -> bool {
+        !portal(&client)
+    }
+    fn bind(
+        state: &mut Self,
+        handle: &DisplayHandle,
+        client: &Client,
+        id: New<XdgOutputs>,
+        _: &DesktopOnly,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        <Self as GlobalDispatch<XdgOutputs, ()>>::bind(state, handle, client, id, &(), init);
+    }
+}
+
+pub(super) fn desktop_outputs(handle: &DisplayHandle) {
+    handle.create_global::<ProtocolState, XdgOutputs, _>(3, DesktopOnly);
 }
