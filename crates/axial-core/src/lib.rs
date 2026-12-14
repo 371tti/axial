@@ -2,7 +2,9 @@ use std::{error::Error, ffi::OsString};
 
 pub use axial_wl::KeyboardConfig;
 
-pub use axial_renderer::{BezierSample, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource};
+pub use axial_renderer::{
+    BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,
+};
 pub use desktop::DesktopView;
 pub use output::probe;
 pub use runtime::{Options, run};

@@ -8,6 +8,7 @@ struct PushConstants {
     float4 fromRect;
     float2 easingY;
     uint kind;
+    uint rotation;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pushData;
@@ -42,12 +43,11 @@ VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
     }
     float2 pixel = rect.xy + points[vertexID] * rect.zw;
     VertexOutput output;
-    output.position = float4(
-        2.0 * pixel.x / pushData.viewportTime.x - 1.0,
-        2.0 * pixel.y / pushData.viewportTime.y - 1.0,
-        0.0,
-        1.0
-    );
+    float2 pos = 2.0 * pixel / pushData.viewportTime.xy - 1.0;
+    if (pushData.rotation == 1) pos = float2(-pos.y, pos.x);
+    else if (pushData.rotation == 2) pos = -pos;
+    else if (pushData.rotation == 3) pos = float2(pos.y, -pos.x);
+    output.position = float4(pos, 0.0, 1.0);
     output.uv = uvs[vertexID];
     return output;
 }

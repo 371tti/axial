@@ -2,6 +2,9 @@
 # ~/.config/axial/config.yaml に置きます。変更は次回の起動時に反映されます。
 # 構文と割り当ての確認  target/debug/axial --check-config --config ./config.yaml
 
+# 端子ごとの描画の時計回り回転（0、90、180、270 度）。例 {DP-2: 270}
+rotations: {}
+
 # ── キーボード ─────────────────────────────────────
 keyboard:
   layout: jp             # 日本語配列は jp、英語配列は us

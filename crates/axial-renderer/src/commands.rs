@@ -365,14 +365,16 @@ impl Renderer {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.pipelines[item.shader.0],
                 );
+                let logical = target.logical_extent();
                 let push = PushConstants {
+                    rotation: target.rotation as u32,
                     rect: item.rect,
                     uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
                     uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
                     color,
                     viewport_time: [
-                        extent.width as f32,
-                        extent.height as f32,
+                        logical.width as f32,
+                        logical.height as f32,
                         time,
                         item.transition.map_or(1., |t| t.easing.t),
                     ],

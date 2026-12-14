@@ -160,6 +160,7 @@ struct PushConstants {
     from_rect: [f32; 4],
     easing_y: [f32; 2],
     kind: u32,
+    rotation: u32,
 }
 
 struct Submission {
@@ -172,14 +173,58 @@ struct Submission {
     sync_semaphores: Vec<vk::Semaphore>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rotation {
+    #[default]
+    Normal,
+    Clockwise,
+    Half,
+    Counterclockwise,
+}
+
+impl Rotation {
+    fn upright(self, width: usize, pixels: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+        if self == Self::Normal {
+            return pixels.into();
+        }
+        let height = pixels.len() / 4 / width;
+        let mut result = vec![0; pixels.len()];
+        for (y, row) in result.chunks_exact_mut(width * 4).enumerate() {
+            for (x, dst) in row.chunks_exact_mut(4).enumerate() {
+                let i = match self {
+                    Self::Clockwise => x * height + (height - 1 - y),
+                    Self::Half => pixels.len() / 4 - 1 - (y * width + x),
+                    Self::Counterclockwise => (width - 1 - x) * height + y,
+                    Self::Normal => unreachable!(),
+                };
+                dst.copy_from_slice(&pixels[i * 4..][..4]);
+            }
+        }
+        result.into()
+    }
+}
+
+impl RenderTarget {
+    fn logical_extent(&self) -> vk::Extent2D {
+        let vk::Extent3D { width, height, .. } = self.image.extent;
+        match self.rotation {
+            Rotation::Clockwise | Rotation::Counterclockwise => vk::Extent2D {
+                width: height,
+                height: width,
+            },
+            _ => vk::Extent2D { width, height },
+        }
+    }
+}
+
 struct RenderTarget {
+    rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
 }
 
 pub struct Renderer {
     vulkan: Rc<Vulkan>,
-    extent: vk::Extent2D,
     targets: Vec<RenderTarget>,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<vk::Pipeline>,
@@ -203,6 +248,8 @@ pub struct CompletedFrame {
 
 /// Completed GPU buffer. Keep it separate from the next submission until consumed.
 pub struct Readback {
+    rotation: Rotation,
+    width: usize,
     frame_id: u64,
     buffer: Buffer,
 }
@@ -310,11 +357,11 @@ impl Renderer {
         let [first, second] = buffers.map(|buffer| -> Result<RenderTarget> {
             Ok(RenderTarget {
                 image: Rc::new(Image::target(&vulkan, extent, buffer)?),
+                rotation: Rotation::Normal,
                 layout: vk::ImageLayout::UNDEFINED,
             })
         });
         let mut renderer = Self {
-            extent,
             targets: vec![first?, second?],
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
@@ -413,10 +460,12 @@ impl Renderer {
         let extent = vk::Extent2D { width, height };
         let first = RenderTarget {
             image: Rc::new(Image::target(&self.vulkan, extent, Some(first))?),
+            rotation: Rotation::Normal,
             layout: vk::ImageLayout::UNDEFINED,
         };
         let second = RenderTarget {
             image: Rc::new(Image::target(&self.vulkan, extent, Some(second))?),
+            rotation: Rotation::Normal,
             layout: vk::ImageLayout::UNDEFINED,
         };
         self.targets.push(first);
@@ -444,11 +493,24 @@ impl Renderer {
         })
     }
 
-    /// Physical outputs need a separate offscreen target for the virtual seats.
+    /// Configure both scanout buffers before first use and return the logical viewport size.
+    pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
+        for id in ids {
+            self.targets[id.index()].rotation = rotation;
+        }
+        let size = self.targets[ids[0].index()].logical_extent();
+        [size.width, size.height]
+    }
+
     pub fn enable_virtual_target(&mut self) -> Result<()> {
         if self.targets.len() == RenderTargetId::VIRTUAL.index() {
             self.targets.push(RenderTarget {
-                image: Rc::new(Image::target(&self.vulkan, self.extent, None)?),
+                image: Rc::new(Image::target(
+                    &self.vulkan,
+                    self.targets[0].logical_extent(),
+                    None,
+                )?),
+                rotation: Rotation::Normal,
                 layout: vk::ImageLayout::UNDEFINED,
             });
         }
@@ -596,7 +658,10 @@ impl Renderer {
         for semaphore in &submission.sync_semaphores {
             unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
         }
+        let target = &self.targets[submission.target.index()];
         let readback = submission.readback.map(|buffer| Readback {
+            rotation: target.rotation,
+            width: target.logical_extent().width as usize,
             frame_id: submission.frame_id,
             buffer,
         });
@@ -606,7 +671,7 @@ impl Renderer {
         }
     }
 
-    /// Borrow the completed composition without allocating a second full-frame image.
+    /// Borrow the upright composition. Only rotated targets require a copy.
     pub fn with_readback<T>(
         &mut self,
         frame: Readback,
@@ -615,7 +680,9 @@ impl Renderer {
         if !frame.buffer.belongs_to(&self.vulkan) {
             return Err("readback belongs to another renderer".into());
         }
-        let result = frame.buffer.read(|pixels| consume(frame.frame_id, pixels));
+        let result = frame
+            .buffer
+            .read(|pixels| consume(frame.frame_id, &frame.rotation.upright(frame.width, pixels)));
         self.readback_buffers.insert(frame.buffer.len, frame.buffer);
         result
     }

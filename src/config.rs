@@ -9,6 +9,7 @@ pub const EXAMPLE: &str = include_str!("../config.yaml");
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    rotations: std::collections::BTreeMap<String, u16>,
     keyboard: KeyboardConfig,
     ime: Ime,
     terminal: Vec<String>,
@@ -35,6 +36,7 @@ impl Default for Config {
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
+            rotations: Default::default(),
             preallocated_seats: 0,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
@@ -89,6 +91,17 @@ impl Config {
             || self.shell.iter().any(|s| s.contains('\0'))
         {
             return Err("shell needs an executable followed by optional arguments".into());
+        }
+        for (name, degrees) in self.rotations {
+            use axial_core::Rotation;
+            let rotation = match degrees {
+                0 => Rotation::Normal,
+                90 => Rotation::Clockwise,
+                180 => Rotation::Half,
+                270 => Rotation::Counterclockwise,
+                _ => return Err(format!("rotations.{name} must be 0, 90, 180 or 270").into()),
+            };
+            options.rotations.insert(name, rotation);
         }
         options.thumbnail_fps = self.thumbnail_fps;
         options.preallocated_seats = self.preallocated_seats;

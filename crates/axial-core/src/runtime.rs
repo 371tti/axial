@@ -42,6 +42,7 @@ const MAX_ATTEMPTS: u8 = 3;
 
 #[derive(Default)]
 pub struct Options {
+    pub rotations: std::collections::BTreeMap<String, crate::Rotation>,
     pub output: Option<String>,
     pub secondary: Vec<(String, u32, [i64; 2])>,
     pub hz: Option<u32>,
@@ -124,12 +125,25 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         let mut device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
         let (mut renderer, targets) =
             allocate(device.info(), options.capture || options.screencopy)?;
-        let mode = device.info().mode;
+        let orient = |renderer: &mut Renderer, info: &axial_wl::OutputInfo, ids| {
+            let rotation = options
+                .rotations
+                .get(&info.name)
+                .copied()
+                .unwrap_or_default();
+            let [width, height] = renderer.orient_scanout(ids, rotation);
+            OutputMode {
+                width,
+                height,
+                ..info.mode
+            }
+        };
+        let mode = orient(&mut renderer, device.info(), TARGETS);
         screens.push(Screen::new(mode, [0; 2], TARGETS));
         let mut targets = vec![targets];
         let mut allocate_output = |info: &axial_wl::OutputInfo| -> Result<_> {
             let (ids, pair) = crate::output::add_scanout(&mut renderer, info)?;
-            let mode = info.mode;
+            let mode = orient(&mut renderer, info, ids);
             eprintln!(
                 "{}: {}×{} at {:.3} Hz",
                 info.name,
