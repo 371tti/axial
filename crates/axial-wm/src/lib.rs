@@ -13,7 +13,7 @@ use axial_core::{
     InputDisposition, Layout, LayoutItem, ShaderSource, WindowId, WindowManager, WmResponse,
 };
 
-pub const DEFAULT_GRID: [u32; 2] = [128, 128];
+pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
 pub use animation::AnimationConfig;

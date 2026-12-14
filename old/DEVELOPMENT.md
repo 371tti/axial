@@ -14,7 +14,7 @@ Start Axial from a logged-in TTY numbered 3 or higher. Its Wayland socket is `wa
 WAYLAND_DISPLAY=wayland-axial-3 alacritty
 ```
 
-Set `AXIAL_GRID=WIDTHxHEIGHT` to change the workspace cell size. The default is `128x128`. `AXIAL_WAYLAND_DISPLAY` overrides the Wayland socket name.
+Set `AXIAL_GRID=WIDTHxHEIGHT` to change the workspace cell size. The default is `120x135`. `AXIAL_WAYLAND_DISPLAY` overrides the Wayland socket name.
 
 Outputs are arranged left to right by default. Set `AXIAL_OUTPUT_LAYOUT` to configure connector positions and rotation. Each entry is `CONNECTOR=X,Y,ROTATION`, entries are separated by semicolons, and rotation is `0`, `90`, `180`, or `270` degrees. For example:
 

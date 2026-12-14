@@ -253,3 +253,13 @@ Zenity を左上から中央、右端、右下へ移動し、背景に別の画�
 ## 4K で画面が帯状に崩れる場合
 
 RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと、GPU で全画素が一致していても実画面では左上以外が崩れる例がありました。[Gamescope の類似報告](https://github.com/ValveSoftware/gamescope/issues/2309)を参考に、GBM に `SCANOUT | RENDERING` を指定して確保したメモリに Vulkan で直接描画します。起動ログの `GBM scanout` 2行で使用した配置とバイト数を確認できます。実表示の判定には TTY での確認が必要です。
+
+## ログイン画面から起動
+
+ログイン画面のセッション一覧に Axial を追加するには、リポジトリから次を実行します。
+
+```bash
+./install.sh
+```
+
+リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。初期設定は `DP-5`、60Hz です。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。登録を外すときは `./install.sh uninstall` を実行します。

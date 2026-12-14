@@ -52,8 +52,11 @@ impl Controls {
 
     pub fn next_virtual(&self, wl: &axial_wl::WaylandControl, last: usize) -> Option<usize> {
         let count = self.seats.len();
-        (last + 1..count).chain(1..=last).find(|&index| {
-            wl.screencopy_pending(index) || self.pending.iter().any(|(i, _)| *i == index)
+        (last + 1..count).chain(0..=last).find(|&index| {
+            if index == 0 {
+                return wl.screencopy_cursor(0) == Some(false);
+            }
+            wl.screencopy_cursor(index).is_some() || self.pending.iter().any(|(i, _)| *i == index)
         })
     }
 
@@ -169,9 +172,6 @@ impl<W: WindowManager> Runtime<W> {
             });
             if index != 0 {
                 self.control.add_seat(name, keyboard)?;
-                if index == 1 && !headless {
-                    self.renderer.enable_virtual_target()?;
-                }
             } else if !capture && !primary_input {
                 continue;
             }
@@ -237,15 +237,32 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn virtual_frame(
         &mut self,
         index: usize,
+        cursor: bool,
         now: Instant,
     ) -> Result<(Layout, DrawList)> {
         self.control.select_seat(index);
         let layout = self.layout_for(index, now);
         self.control.select_seat(0);
-        let seat = &self.controls.seats[index];
-        let list = self
-            .desktop
-            .draw_at(&layout, seat.pointer, &seat.cursor, false)?;
+        let list = if index == 0 {
+            self.desktop.draw_at(
+                &layout,
+                self.desktop.pointer,
+                &CursorImageStatus::Hidden,
+                true,
+            )?
+        } else {
+            let seat = &self.controls.seats[index];
+            self.desktop.draw_at(
+                &layout,
+                seat.pointer,
+                if cursor {
+                    &seat.cursor
+                } else {
+                    &CursorImageStatus::Hidden
+                },
+                false,
+            )?
+        };
         Ok((layout, list))
     }
 

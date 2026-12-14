@@ -380,19 +380,24 @@ impl<W: WindowManager> Runtime<W> {
             let wants_primary = self.desktop.dirty
                 || self.control.has_callbacks()
                 || self.controls.primary_pending()
-                || self.control.screencopy_pending(0);
+                || self.control.screencopy_cursor(0) == Some(true);
             let primary_due = wants_primary && (output.is_some() || now >= next_frame);
             let pending_view = self.controls.next_virtual(&self.control, last_view);
-            let viewport = pending_view
-                .filter(|_| !primary_due || !last_virtual)
-                .unwrap_or(0);
-            let virtual_due = viewport != 0;
+            // Cursor-free copies must not change the physical scanout.
+            let virtual_due = pending_view.is_some() && (!primary_due || !last_virtual);
+            let viewport = if virtual_due {
+                pending_view.unwrap()
+            } else {
+                0
+            };
+            let cursor = !virtual_due || self.control.screencopy_cursor(viewport).unwrap_or(true);
             if !self.stop && deadline.is_none() && (primary_due || virtual_due) && retry.ready(now)
             {
                 let (target, layout, list) = if virtual_due {
-                    let (layout, list) = self.virtual_frame(viewport, now)?;
+                    let (layout, list) = self.virtual_frame(viewport, cursor, now)?;
                     // Headless has no active scanout, so its second target is free.
                     let target = if output.is_some() {
+                        self.renderer.enable_virtual_target()?;
                         RenderTargetId::VIRTUAL
                     } else {
                         RenderTargetId::SECOND
@@ -410,8 +415,8 @@ impl<W: WindowManager> Runtime<W> {
                     (TARGETS[index], layout, list)
                 };
                 let time = start.elapsed().as_secs_f32();
-                let local = self.controls.begin_capture(viewport);
-                let capture = self.control.begin_screencopy(viewport) || local;
+                let local = cursor && self.controls.begin_capture(viewport);
+                let capture = self.control.begin_screencopy(viewport, cursor) || local;
                 let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)

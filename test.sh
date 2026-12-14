@@ -1,0 +1,1 @@
+bash run.sh DP-5 60 30 2>&1 | tee /tmp/axial-test.log

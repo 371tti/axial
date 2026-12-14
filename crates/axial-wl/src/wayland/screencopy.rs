@@ -2,9 +2,27 @@
 use super::{ClientState, ProtocolState, WaylandControl};
 use smithay::{
     reexports::{
-        wayland_protocols_wlr::screencopy::v1::server::{
-            zwlr_screencopy_frame_v1::{self as frame, ZwlrScreencopyFrameV1 as Frame},
-            zwlr_screencopy_manager_v1::{self as manager, ZwlrScreencopyManagerV1 as Manager},
+        wayland_protocols::ext::{
+            image_capture_source::v1::server::{
+                ext_image_capture_source_v1::{self as source, ExtImageCaptureSourceV1 as Source},
+                ext_output_image_capture_source_manager_v1::{
+                    self as output_manager, ExtOutputImageCaptureSourceManagerV1 as Outputs,
+                },
+            },
+            image_copy_capture::v1::server::{
+                ext_image_copy_capture_cursor_session_v1::{
+                    self as cursor, ExtImageCopyCaptureCursorSessionV1 as Cursor,
+                },
+                ext_image_copy_capture_frame_v1::{
+                    self as frame, ExtImageCopyCaptureFrameV1 as Frame,
+                },
+                ext_image_copy_capture_manager_v1::{
+                    self as manager, ExtImageCopyCaptureManagerV1 as Manager,
+                },
+                ext_image_copy_capture_session_v1::{
+                    self as session, ExtImageCopyCaptureSessionV1 as Session,
+                },
+            },
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
@@ -19,7 +37,7 @@ use smithay::{
 };
 use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -32,19 +50,21 @@ pub(super) struct Copies {
 }
 
 struct CopyRequest {
+    cursor: bool,
     viewport: usize,
     frame: Frame,
     buffer: WlBuffer,
-    damage: bool,
 }
 
-struct Region {
+struct Capture {
+    cursor: bool,
     viewport: usize,
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-    used: AtomicBool,
+    current: Mutex<Option<Frame>>,
+}
+#[derive(Default)]
+struct Attachment {
+    buffer: Option<WlBuffer>,
+    captured: bool,
 }
 
 pub(super) fn identify(client: &Client, display: &DisplayHandle) {
@@ -63,117 +83,203 @@ pub(super) fn identify(client: &Client, display: &DisplayHandle) {
     }
 }
 
-impl GlobalDispatch<Manager, ()> for ProtocolState {
-    fn can_view(client: Client, _: &()) -> bool {
-        client
-            .get_data::<ClientState>()
-            .and_then(|state| state.capture.get())
-            .is_some()
-    }
+macro_rules! capture_global {
+    ($ty:ty) => {
+        impl GlobalDispatch<$ty, ()> for ProtocolState {
+            fn can_view(client: Client, _: &()) -> bool {
+                client
+                    .get_data::<ClientState>()
+                    .and_then(|s| s.capture.get())
+                    .is_some()
+            }
+            fn bind(
+                _: &mut Self,
+                _: &DisplayHandle,
+                _: &Client,
+                id: New<$ty>,
+                _: &(),
+                init: &mut DataInit<'_, Self>,
+            ) {
+                init.init(id, ());
+            }
+        }
+    };
+}
+capture_global!(Outputs);
+capture_global!(Manager);
 
-    fn bind(
+impl Dispatch<Outputs, ()> for ProtocolState {
+    fn request(
         _: &mut Self,
-        _: &DisplayHandle,
         _: &Client,
-        id: New<Manager>,
+        _: &Outputs,
+        req: output_manager::Request,
         _: &(),
+        _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        init.init(id, ());
+        if let output_manager::Request::CreateSource { source, output } = req {
+            init.init(source, output.data::<Viewport>().map_or(0, |v| v.index));
+        }
     }
 }
-
+impl Dispatch<Source, usize> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &Source,
+        _: source::Request,
+        _: &usize,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
-        _: &Manager,
-        request: manager::Request,
+        manager: &Manager,
+        req: manager::Request,
         _: &(),
         _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        let (w, h) = state.output_size;
-        // Each viewport is scale 1 and includes its composited software cursor.
-        let (id, output, x, y, width, height) = match request {
-            manager::Request::CaptureOutput { frame, output, .. } => (frame, output, 0, 0, w, h),
-            manager::Request::CaptureOutputRegion {
-                frame,
-                output,
-                x,
-                y,
-                width,
-                height,
-                ..
-            } => (frame, output, x, y, width, height),
-            _ => return,
-        };
-        let right = x.saturating_add(width).min(w);
-        let bottom = y.saturating_add(height).min(h);
-        let (x, y) = (x.max(0), y.max(0));
-        let width = right.saturating_sub(x).max(0) as u32;
-        let height = bottom.saturating_sub(y).max(0) as u32;
-        let frame = init.init(
-            id,
-            Region {
-                viewport: output.data::<Viewport>().map_or(0, |v| v.index),
-                x: x as usize,
-                y: y as usize,
-                width: width as usize,
-                height: height as usize,
-                used: AtomicBool::new(false),
-            },
-        );
-        if width == 0 || height == 0 {
-            frame.failed();
-            return;
-        }
-        frame.buffer(Format::Xrgb8888, width, height, width * 4);
-        if frame.version() >= 3 {
-            frame.buffer_done();
+        match req {
+            manager::Request::CreateSession {
+                session,
+                source,
+                options,
+            } => {
+                let Ok(options) = options.into_result() else {
+                    manager.post_error(manager::Error::InvalidOption, "invalid capture options");
+                    return;
+                };
+                let session = init.init(
+                    session,
+                    Capture {
+                        cursor: options.contains(manager::Options::PaintCursors),
+                        viewport: *source.data::<usize>().unwrap(),
+                        current: Mutex::default(),
+                    },
+                );
+                let (w, h) = state.output_size;
+                session.buffer_size(w as u32, h as u32);
+                session.shm_format(Format::Xrgb8888);
+                session.done();
+            }
+            manager::Request::CreatePointerCursorSession { session, .. } => {
+                init.init(session, Mutex::new(false));
+            }
+            _ => {}
         }
     }
 }
-
-impl Dispatch<Frame, Region> for ProtocolState {
+impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        cursor: &Cursor,
+        req: cursor::Request,
+        used: &Mutex<bool>,
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let cursor::Request::GetCaptureSession { session } = req {
+            let session = init.init(
+                session,
+                Capture {
+                    viewport: 0,
+                    cursor: false,
+                    current: Mutex::default(),
+                },
+            );
+            if std::mem::replace(&mut *used.lock().unwrap(), true) {
+                cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
+            }
+            session.stopped();
+        }
+    }
+}
+impl Dispatch<Session, Capture> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        session: &Session,
+        req: session::Request,
+        data: &Capture,
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let session::Request::CreateFrame { frame } = req {
+            let mut current = data.current.lock().unwrap();
+            if current.as_ref().is_some_and(Resource::is_alive) {
+                session.post_error(session::Error::DuplicateFrame, "previous frame still alive");
+                return;
+            }
+            *current = Some(init.init(
+                frame,
+                (
+                    data.viewport,
+                    data.cursor,
+                    Mutex::new(Attachment::default()),
+                ),
+            ));
+        }
+    }
+}
+impl Dispatch<Frame, (usize, bool, Mutex<Attachment>)> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         frame: &Frame,
-        request: frame::Request,
-        region: &Region,
+        req: frame::Request,
+        (viewport, cursor, attachment): &(usize, bool, Mutex<Attachment>),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        let (buffer, damage) = match request {
-            frame::Request::Copy { buffer } => (buffer, false),
-            frame::Request::CopyWithDamage { buffer } => (buffer, true),
-            _ => return,
-        };
-        if region.used.swap(true, Ordering::Relaxed) {
-            frame.post_error(frame::Error::AlreadyUsed, "frame already copied");
+        let mut data = attachment.lock().unwrap();
+        if matches!(req, frame::Request::Destroy) {
             return;
         }
-        if region.width == 0 || region.height == 0 {
+        if data.captured {
+            frame.post_error(frame::Error::AlreadyCaptured, "capture already requested");
             return;
         }
-        state.copies.pending.retain(|req| req.frame.is_alive());
-        if state.copies.pending.len() >= 8 {
-            frame.failed();
-            return;
+        match req {
+            frame::Request::AttachBuffer { buffer } => data.buffer = Some(buffer),
+            frame::Request::DamageBuffer {
+                x,
+                y,
+                width,
+                height,
+            } if x < 0 || y < 0 || width <= 0 || height <= 0 => {
+                frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage")
+            }
+            frame::Request::Capture => {
+                data.captured = true;
+                let Some(buffer) = data.buffer.take() else {
+                    frame.post_error(frame::Error::NoBuffer, "missing buffer");
+                    return;
+                };
+                let pending = &mut state.copies.pending;
+                pending.retain(|r| r.frame.is_alive());
+                if pending.len() >= 8 {
+                    frame.failed(frame::FailureReason::Unknown);
+                    return;
+                }
+                if state.copies.trace {
+                    eprintln!("axial: screencopy request viewport={viewport}");
+                }
+                pending.push(CopyRequest {
+                    viewport: *viewport,
+                    cursor: *cursor,
+                    frame: frame.clone(),
+                    buffer,
+                });
+            }
+            _ => {}
         }
-        if state.copies.trace {
-            eprintln!(
-                "axial: screencopy request viewport={} damage={damage}",
-                region.viewport
-            );
-        }
-        state.copies.pending.push(CopyRequest {
-            viewport: region.viewport,
-            frame: frame.clone(),
-            buffer,
-            damage,
-        });
     }
 }
 
@@ -184,7 +290,10 @@ impl WaylandControl {
             std::env::var_os("AXIAL_CAPTURE_TRACE").as_deref() == Some("1".as_ref());
         self.state
             .display
-            .create_global::<ProtocolState, Manager, _>(3, ());
+            .create_global::<ProtocolState, Outputs, _>(1, ());
+        self.state
+            .display
+            .create_global::<ProtocolState, Manager, _>(1, ());
     }
 
     pub fn screenshot_socket(&mut self) -> std::io::Result<OwnedFd> {
@@ -207,17 +316,21 @@ impl WaylandControl {
         Ok(peer.into())
     }
 
-    pub fn screencopy_pending(&self, viewport: usize) -> bool {
+    pub fn screencopy_cursor(&self, viewport: usize) -> Option<bool> {
         self.state
             .copies
             .pending
             .iter()
-            .any(|r| r.viewport == viewport && r.frame.is_alive())
+            .find(|r| r.viewport == viewport && r.frame.is_alive())
+            .map(|r| r.cursor)
     }
 
-    pub fn begin_screencopy(&mut self, viewport: usize) -> bool {
+    pub fn begin_screencopy(&mut self, viewport: usize, cursor: bool) -> bool {
         let copies = &mut self.state.copies;
-        for req in copies.pending.extract_if(.., |r| r.viewport == viewport) {
+        for req in copies
+            .pending
+            .extract_if(.., |r| r.viewport == viewport && r.cursor == cursor)
+        {
             if req.frame.is_alive() {
                 copies.submitted.push(req);
             }
@@ -226,12 +339,13 @@ impl WaylandControl {
     }
 
     pub fn finish_screencopy(&mut self, pixels: Option<&[u8]>, now: Duration) {
-        let stride = self.state.output_size.0 as usize * 4;
+        let (width, height) = self.state.output_size;
+        let row = width as usize * 4;
 
         for CopyRequest {
             frame,
             buffer,
-            damage,
+            viewport,
             ..
         } in self.state.copies.submitted.drain(..)
         {
@@ -239,30 +353,27 @@ impl WaylandControl {
                 continue;
             }
             let Some(src) = pixels.filter(|_| buffer.is_alive()) else {
-                frame.failed();
+                frame.failed(frame::FailureReason::Unknown);
                 continue;
             };
-            let r = frame.data::<Region>().unwrap();
-            let row = r.width * 4;
             let copied = with_buffer_contents_mut(&buffer, |dst, len, data| {
                 let offset = data.offset as usize;
+                let stride = data.stride as usize;
                 if data.format != Format::Xrgb8888
-                    || data.width as usize != r.width
-                    || data.height as usize != r.height
-                    || data.stride as usize != row
+                    || data.width != width
+                    || data.height != height
+                    || stride < row
                     || offset > len
-                    || row * r.height > len - offset
+                    || (height as usize - 1) * stride + row > len - offset
                 {
                     return false;
                 }
-                for y in 0..r.height {
-                    let start = (r.y + y) * stride + r.x * 4;
-                    // SAFETY: checked pool extent and clipped output region. The GPU
-                    // readback is private and cannot alias the client's mapping.
+                for (y, line) in src.chunks_exact(row).take(height as usize).enumerate() {
+                    // SAFETY: validated SHM extent. The GPU readback is private.
                     unsafe {
                         std::ptr::copy_nonoverlapping(
-                            src[start..start + row].as_ptr(),
-                            dst.add(offset + y * row),
+                            line.as_ptr(),
+                            dst.add(offset + y * stride),
                             row,
                         );
                     }
@@ -270,28 +381,24 @@ impl WaylandControl {
                 true
             });
             if !matches!(copied, Ok(true)) {
-                frame.post_error(
-                    frame::Error::InvalidBuffer,
-                    "expected advertised XRGB8888 wl_shm buffer",
-                );
+                frame.failed(frame::FailureReason::BufferConstraints);
                 continue;
             }
-            frame.flags(frame::Flags::empty());
-            if damage {
-                frame.damage(0, 0, r.width as u32, r.height as u32);
-            }
+            frame.transform(wl_output::Transform::Normal);
+            frame.damage(0, 0, width, height);
             if self.state.copies.trace {
                 eprintln!(
                     "axial: screencopy ready viewport={} timestamp_ns={}",
-                    r.viewport,
+                    viewport,
                     now.as_nanos()
                 );
             }
-            frame.ready(
+            frame.presentation_time(
                 (now.as_secs() >> 32) as u32,
                 now.as_secs() as u32,
                 now.subsec_nanos(),
             );
+            frame.ready();
         }
     }
 }
