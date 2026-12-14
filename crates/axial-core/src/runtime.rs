@@ -50,6 +50,7 @@ pub struct Options {
     pub shell: Vec<OsString>,
     pub headless: Option<[u32; 2]>,
     pub preallocated_seats: usize,
+    pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
     pub capture: bool,
     pub screencopy: bool,
@@ -176,6 +177,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         )?;
     }
     rt.desktop.physical_count = screens.len();
+    rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
     rt.register_controls(
         &event_loop,
@@ -369,6 +371,13 @@ impl<W: WindowManager> Runtime<W> {
         let mut gpu_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
+        let preview_interval = self
+            .desktop
+            .thumbnail_fps
+            .filter(|&fps| fps > 0)
+            .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
+        let mut next_preview = start;
+        let mut preview_wake = None;
         let mut last_virtual = false;
         let mut copy_only = None;
         let mut last_view = screens.len() - 1;
@@ -466,6 +475,10 @@ impl<W: WindowManager> Runtime<W> {
                 for screen in screens.iter_mut() {
                     screen.dirty = true;
                 }
+            }
+            if preview_wake.is_some_and(|at| now >= at) {
+                screens[self.desktop.active].dirty = true;
+                preview_wake = None;
             }
             let requested = |i: usize| {
                 self.control.has_callbacks(i)
@@ -576,6 +589,19 @@ impl<W: WindowManager> Runtime<W> {
                         } else {
                             screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);
+                            if screen_id == self.desktop.active {
+                                preview_wake = None;
+                                if let Some(period) = preview_interval
+                                    && !list.previews.is_empty()
+                                {
+                                    if now >= next_preview {
+                                        self.control.begin_previews(screen_id, &list.previews);
+                                        next_preview = now + period;
+                                    } else if self.control.callbacks_requested(&list.previews) {
+                                        preview_wake = Some(next_preview);
+                                    }
+                                }
+                            }
                             screens[screen_id].dirty = layout.next_frame;
                             next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
@@ -625,6 +651,7 @@ impl<W: WindowManager> Runtime<W> {
                 screens.iter().filter_map(|s| s.retry.after).min(),
                 end,
                 self.input.repeat_at(),
+                preview_wake,
                 wake,
             ]
             .into_iter()

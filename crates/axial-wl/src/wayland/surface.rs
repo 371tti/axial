@@ -501,7 +501,11 @@ pub(super) struct Frames {
 
 impl WaylandControl {
     pub fn has_callbacks(&self, output: usize) -> bool {
-        self.frames[output].visible.iter().any(|surface| {
+        self.callbacks_requested(&self.frames[output].visible)
+    }
+
+    pub fn callbacks_requested(&self, surfaces: &HashSet<WlSurface>) -> bool {
+        surfaces.iter().any(|surface| {
             surface.is_alive()
                 && with_states(surface, |states| {
                     !states
@@ -538,6 +542,17 @@ impl WaylandControl {
         }
         frames.visible = visible;
         Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());
+    }
+
+    pub fn begin_previews(&mut self, output: usize, previews: &HashSet<WlSurface>) {
+        let mut batch = Vec::new();
+        Self::collect_callbacks(
+            &mut batch,
+            previews
+                .iter()
+                .filter(|s| !self.frames.iter().any(|frame| frame.visible.contains(*s))),
+        );
+        self.frames[output].submitted.extend(batch);
     }
 
     pub fn begin_virtual_frame(&mut self, visible: &HashSet<WlSurface>) {

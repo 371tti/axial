@@ -14,6 +14,7 @@ pub struct Config {
     terminal: Vec<String>,
     shell: Vec<String>,
     preallocated_seats: usize,
+    thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
     shortcuts: Shortcuts,
     animation: AnimationConfig,
@@ -35,6 +36,7 @@ impl Default for Config {
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
             preallocated_seats: 0,
+            thumbnail_fps: None,
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),
             animation: AnimationConfig::default(),
@@ -88,6 +90,7 @@ impl Config {
         {
             return Err("shell needs an executable followed by optional arguments".into());
         }
+        options.thumbnail_fps = self.thumbnail_fps;
         options.preallocated_seats = self.preallocated_seats;
         options.shell = self.shell.into_iter().map(Into::into).collect();
         options.keyboard = self.keyboard;

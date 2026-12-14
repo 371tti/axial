@@ -22,6 +22,7 @@ use crate::{
 pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
     pub visible: HashSet<WlSurface>,
+    pub previews: HashSet<WlSurface>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -504,6 +505,7 @@ impl Desktop {
         let mut list = DrawList {
             items: Vec::new(),
             visible: HashSet::new(),
+            previews: HashSet::new(),
         };
         let effect = Effect::default();
         for (pointer_position, cursor_image) in cursors {
@@ -562,6 +564,9 @@ impl Desktop {
             }
         }
         if let Some(camera) = layout.overview {
+            if self.thumbnail_fps.is_some() {
+                self.thumbnails(&mut list, layout, camera, extent)?;
+            }
             self.overview(&mut list, camera, extent)?;
         }
         self.elements(layout, id, extent, id == self.active, |element| {
@@ -708,6 +713,96 @@ impl Desktop {
                 [x + w - 2., y, 2., h],
             ] {
                 paint(rect, Content::Solid([0.8, 0.55, 0.18, 0.85]))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Desktop {
+    // Preview the committed surface tree without adding it to output membership or hit testing.
+    fn thumbnails(
+        &self,
+        list: &mut DrawList,
+        layout: &Layout,
+        camera: crate::Camera,
+        extent: [u32; 2],
+    ) -> Result<()> {
+        let [width, height] = extent.map(f64::from);
+        let cell = (width / 5.).min(height / 4.).min(240.);
+        let mut x = 0.;
+        for item in layout.items.iter().rev() {
+            let LayoutItem::Window(window) = item else {
+                continue;
+            };
+            if !window.accepts_input {
+                continue;
+            }
+            let root = self.toplevel(window.window)?.wl_surface();
+            let Some(bounds) = self.geometry(root) else {
+                continue;
+            };
+            let size = bounds.size();
+            let visible = self.views.iter().any(|(&id, view)| {
+                let active = id == self.active;
+                let rect =
+                    window.target_rect(if active { layout.camera } else { view.camera }, size);
+                let [x, y, w, h] = if active {
+                    window
+                        .transition
+                        .map_or_else(|| window.target_rect(camera, size), |t| t.sample(rect))
+                } else {
+                    rect
+                };
+                x + w > 0.
+                    && y + h > 0.
+                    && x < f64::from(view.size[0])
+                    && y < f64::from(view.size[1])
+            });
+            if visible {
+                continue;
+            }
+            let [w, h] = size.map(f64::from);
+            let scale = (cell * 0.9 / w).min(cell * 0.58 / h).min(1.);
+            let projection = Projection {
+                position: [
+                    x + (cell - w * scale) / 2.,
+                    height - cell * 0.34 - h * scale / 2.,
+                ],
+                scale: [scale; 2],
+            };
+            let mut result = Ok(());
+            self.tree(
+                root,
+                [-bounds.x0, -bounds.y0],
+                |surface, content, local, _| {
+                    let rect = projection
+                        .offset(local)
+                        .offset(content.origin.map(i64::from))
+                        .rect(content.size.map(f64::from));
+                    let effect = Effect::default();
+                    match visible_rect(rect, scale, effect, extent) {
+                        Ok(Some(rect)) => {
+                            list.previews.insert(surface.clone());
+                            list.items.push(DrawItem {
+                                rect,
+                                transition: None,
+                                uv: content.uv,
+                                content: Content::Texture(content.texture.clone()),
+                                shader: effect.shader,
+                                parameters: effect.parameters,
+                            });
+                        }
+                        Ok(None) => (),
+                        Err(error) => result = Err(error),
+                    }
+                    result.is_err()
+                },
+            );
+            result?;
+            x += cell;
+            if x + cell > width {
+                break;
             }
         }
         Ok(())

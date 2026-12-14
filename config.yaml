@@ -22,6 +22,7 @@ terminal: [konsole, --separate]
 # セッション開始時に起動するデスクトップシェル。例 [noctalia]
 shell: []
 preallocated_seats: 0   # アプリ起動前に公開する予備の入力 Seat 数。Viewport 数は制限しない
+thumbnail_fps: null     # Home 中の画面外プレビュー。null で非表示、0 で更新要求なし、正数で毎秒の更新要求上限
 grid: [120, 135]         # 横・縦の順。単位は論理ピクセル
 
 # ── アニメーション ────────────────────────────────
