@@ -541,7 +541,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
-        let mode = state.output.current_mode().unwrap();
+        let mode = state.outputs[0].current_mode().unwrap();
         output.geometry(
             0,
             0,

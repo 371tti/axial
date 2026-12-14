@@ -802,11 +802,14 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         if layers_changed {
-            self.desktop.layer_placements = self.control.mapped_layers();
-            let area = self.control.layer_zone();
-            if self.desktop.work_area != area {
-                self.desktop.work_area = area;
-                updates.push(Event::WorkAreaChanged);
+            for id in 0..self.desktop.physical_count {
+                let view = self.desktop.views.get_mut(&id).unwrap();
+                view.layer_placements = self.control.mapped_layers(id);
+                let area = self.control.layer_zone(id);
+                if view.work_area != area && id == self.desktop.active {
+                    updates.push(Event::WorkAreaChanged);
+                }
+                view.work_area = area;
             }
         }
         // The view passed to WM includes every applied member of a synchronized tree.
@@ -820,10 +823,10 @@ impl<W: WindowManager> Runtime<W> {
         }
         if layers_changed {
             let current = self.control.keyboard_focus();
-            if self.desktop.exclusive_layer().is_some()
+            if self.desktop.active_view().exclusive_layer().is_some()
                 || !current
                     .as_ref()
-                    .is_some_and(|surface| self.desktop.focusable_layer(surface))
+                    .is_some_and(|surface| self.desktop.active_view().focusable_layer(surface))
             {
                 self.focus(self.wm_focus)?;
             }
@@ -844,7 +847,7 @@ impl<W: WindowManager> Runtime<W> {
             Event::WindowActivateRequested(_)
                 if self.control.keyboard_is_grabbed()
                     || self.control.pointer_is_grabbed()
-                    || self.desktop.exclusive_layer().is_some() =>
+                    || self.desktop.active_view().exclusive_layer().is_some() =>
             {
                 false
             }
@@ -898,6 +901,11 @@ impl<W: WindowManager> Runtime<W> {
         Ok(response.input)
     }
 
+    pub(super) fn switched_output(&mut self) -> Result<()> {
+        self.update(Event::WorkAreaChanged)?;
+        self.focus(self.wm_focus)
+    }
+
     fn focus(&mut self, id: Option<WindowId>) -> Result<()> {
         if self.control.keyboard_is_grabbed() {
             return Ok(());
@@ -909,6 +917,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         let target = self
             .desktop
+            .active_view()
             .exclusive_layer()
             .or_else(|| next.map(|top| top.wl_surface().clone()));
         self.primary_focus(target);

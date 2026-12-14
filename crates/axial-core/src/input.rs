@@ -227,6 +227,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         let grabbed = self.control.pointer_is_grabbed();
         let desktop = &mut self.desktop;
+        let old_output = desktop.active;
         let mut position = position;
         if !grabbed && delta.is_some() {
             let mut id = desktop.active;
@@ -250,6 +251,9 @@ impl<W: WindowManager> Runtime<W> {
         }
         let size = desktop.views[&desktop.active].size;
         let position = [0, 1].map(|i| position[i].clamp(0., f64::from(size[i]).next_down()));
+        if old_output != desktop.active {
+            self.switched_output()?;
+        }
         let disposition = self.update(Event::PointerMotion {
             position,
             delta,
@@ -285,8 +289,8 @@ impl<W: WindowManager> Runtime<W> {
                 && !grabbed
                 && !self.control.keyboard_is_grabbed()
                 && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
-                && self.desktop.focusable_layer(root)
-                && self.desktop.exclusive_layer().is_none()
+                && self.desktop.active_view().focusable_layer(root)
+                && self.desktop.active_view().exclusive_layer().is_none()
             {
                 self.primary_focus(Some(root.clone()));
             }

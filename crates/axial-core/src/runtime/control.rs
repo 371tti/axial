@@ -230,23 +230,17 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn refresh_agent_focus(&mut self) {
-        let exclusive = self.desktop.exclusive_layer();
         for (index, agent) in self.controls.seats.iter_mut().enumerate().skip(1) {
-            if agent.viewport.is_none() {
-                continue;
-            }
+            let Some(id) = agent.viewport else { continue };
+            let view = &self.desktop.views[&id];
             self.control.select_seat(index);
             if !self.control.keyboard_is_grabbed() {
                 agent.focus = agent.focus.take().filter(|root| {
                     self.desktop.surfaces.contains_key(root)
-                        && (self.desktop.id(root).is_some() || self.desktop.focusable_layer(root))
+                        && (self.desktop.id(root).is_some() || view.focusable_layer(root))
                 });
-                self.control.focus(
-                    exclusive
-                        .clone()
-                        .filter(|_| agent.viewport == Some(0))
-                        .or_else(|| agent.focus.clone()),
-                );
+                self.control
+                    .focus(view.exclusive_layer().or_else(|| agent.focus.clone()));
             }
         }
         self.control.select_seat(0);
@@ -399,7 +393,8 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 seat.viewport = target;
                 seat.focus = None;
-                self.control.focus(None);
+                self.control
+                    .focus(target.and_then(|id| self.desktop.views[&id].exclusive_layer()));
                 self.control.pointer_motion(seat.pointer, None, time);
                 self.desktop.dirty = true;
                 if let Some(id) = target {
@@ -523,14 +518,15 @@ impl<W: WindowManager> Runtime<W> {
                     self.button(code, pressed, time)?;
                 } else {
                     let hit = self.repoint(index, time)?;
+                    let view = &self.desktop.views[&self.controls.seats[index].viewport.unwrap()];
                     if pressed
                         && !self.control.pointer_is_grabbed()
                         && !self.control.keyboard_is_grabbed()
-                        && self.desktop.exclusive_layer().is_none()
+                        && view.exclusive_layer().is_none()
                     {
                         let focus = if let Some(layer) = hit.as_ref().and_then(|h| h.layer.as_ref())
                         {
-                            if self.desktop.focusable_layer(layer) {
+                            if view.focusable_layer(layer) {
                                 self.control.focus(Some(layer.clone()));
                             }
                             self.control.keyboard_focus()

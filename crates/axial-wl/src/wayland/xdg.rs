@@ -59,9 +59,9 @@ impl ProtocolState {
             return;
         };
         let mut bounds = Rectangle::from_size(self.output_size.into());
-        if let Some(layer) = self.layer_surfaces.get(&parent) {
-            if let Some(rect) =
-                smithay::desktop::layer_map_for_output(&self.output).layer_geometry(layer)
+        if let Some((output, layer)) = self.layer_surfaces.get(&parent) {
+            bounds.size = output.current_mode().unwrap().size.to_logical(1);
+            if let Some(rect) = smithay::desktop::layer_map_for_output(output).layer_geometry(layer)
             {
                 bounds.loc = layer.bbox().loc - rect.loc;
             }

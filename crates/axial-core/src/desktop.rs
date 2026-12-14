@@ -96,115 +96,30 @@ pub(super) struct Surface {
 }
 
 pub(super) struct Viewport {
+    pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
+    pub work_area: [i32; 4],
     pub name: String,
     pub label: TextureRef,
     pub size: [u32; 2],
     pub camera: crate::Camera,
 }
 
-pub(super) struct Desktop {
-    pub views: BTreeMap<usize, Viewport>,
-    next_view: usize,
-    pub physical_count: usize,
-    pub thumbnail_fps: Option<u8>,
-    pub active: usize,
-    pub windows: HashMap<WindowId, ToplevelSurface>,
-    pub imports: HashMap<WeakDmabuf, ImportedTexture>,
-    pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
-    pub work_area: [i32; 4],
-    next_id: u64,
-    pub surfaces: HashMap<WlSurface, Surface>,
-    pub size: [u32; 2],
-    pub pointer: [f64; 2],
-    pub cursor: CursorImageStatus,
-    pub arrow: TextureRef,
-    pub dirty: bool,
-}
-
-impl Desktop {
-    pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
-        Ok(Self {
-            next_view: 1,
-            views: BTreeMap::from([(
-                0,
-                Viewport {
-                    name: "Axial-1".into(),
-                    label: label(renderer, "Axial-1")?,
-                    size,
-                    camera: Default::default(),
-                },
-            )]),
-            physical_count: 1,
-            thumbnail_fps: None,
-            active: 0,
-            windows: HashMap::new(),
-            imports: HashMap::new(),
-            layer_placements: Vec::new(),
-            work_area: [0, 0, size[0] as i32, size[1] as i32],
-            next_id: 0,
-            surfaces: HashMap::new(),
-            size,
-            pointer: size.map(|p| f64::from(p) / 2.0),
-            cursor: CursorImageStatus::default_named(),
-            arrow: arrow(renderer)?,
-            dirty: true,
-        })
-    }
-
-    pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
-        self.view_for(control, self.active)
-    }
-
-    pub fn add_viewport(
-        &mut self,
+impl Viewport {
+    fn new(
         renderer: &Renderer,
         name: String,
         size: [u32; 2],
         camera: crate::Camera,
-    ) -> Result<usize> {
-        let label = label(renderer, &name)?;
-        let id = self.next_view;
-        self.next_view += 1;
-        self.views.insert(
-            id,
-            Viewport {
-                name,
-                label,
-                size,
-                camera,
-            },
-        );
-        self.dirty = true;
-        Ok(id)
+    ) -> Result<Self> {
+        Ok(Self {
+            label: label(renderer, &name)?,
+            name,
+            size,
+            camera,
+            layer_placements: Vec::new(),
+            work_area: [0, 0, size[0] as i32, size[1] as i32],
+        })
     }
-
-    pub fn viewport_id(&self, name: &str) -> Option<usize> {
-        self.views
-            .iter()
-            .find_map(|(&id, v)| (v.name == name).then_some(id))
-    }
-
-    pub fn view_for(&self, control: &WaylandControl, id: usize) -> DesktopView<'_> {
-        let view = &self.views[&id];
-        let [w, h] = view.size;
-        let focused_window = control
-            .keyboard_focus()
-            .as_ref()
-            .and_then(|surface| self.id(surface));
-        DesktopView {
-            desktop: self,
-            output_size: view.size,
-            work_area: if id == 0 {
-                self.work_area
-            } else {
-                [0, 0, w as i32, h as i32]
-            },
-            viewport: (id != self.active).then_some(view.camera),
-            pointer_position: self.pointer,
-            focused_window,
-        }
-    }
-
     pub fn exclusive_layer(&self) -> Option<WlSurface> {
         use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
         self.layer_placements
@@ -220,6 +135,92 @@ impl Desktop {
         self.layer_placements
             .iter()
             .any(|(layer, _)| layer.wl_surface() == root && layer.can_receive_keyboard_focus())
+    }
+}
+
+pub(super) struct Desktop {
+    pub views: BTreeMap<usize, Viewport>,
+    next_view: usize,
+    pub physical_count: usize,
+    pub thumbnail_fps: Option<u8>,
+    pub active: usize,
+    pub windows: HashMap<WindowId, ToplevelSurface>,
+    pub imports: HashMap<WeakDmabuf, ImportedTexture>,
+    next_id: u64,
+    pub surfaces: HashMap<WlSurface, Surface>,
+    pub size: [u32; 2],
+    pub pointer: [f64; 2],
+    pub cursor: CursorImageStatus,
+    pub arrow: TextureRef,
+    pub dirty: bool,
+}
+
+impl Desktop {
+    pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
+        Ok(Self {
+            next_view: 1,
+            views: BTreeMap::from([(
+                0,
+                Viewport::new(renderer, "Axial-1".into(), size, Default::default())?,
+            )]),
+            physical_count: 1,
+            thumbnail_fps: None,
+            active: 0,
+            windows: HashMap::new(),
+            imports: HashMap::new(),
+            next_id: 0,
+            surfaces: HashMap::new(),
+            size,
+            pointer: size.map(|p| f64::from(p) / 2.0),
+            cursor: CursorImageStatus::default_named(),
+            arrow: arrow(renderer)?,
+            dirty: true,
+        })
+    }
+
+    pub fn active_view(&self) -> &Viewport {
+        &self.views[&self.active]
+    }
+
+    pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
+        self.view_for(control, self.active)
+    }
+
+    pub fn add_viewport(
+        &mut self,
+        renderer: &Renderer,
+        name: String,
+        size: [u32; 2],
+        camera: crate::Camera,
+    ) -> Result<usize> {
+        let id = self.next_view;
+        self.views
+            .insert(id, Viewport::new(renderer, name, size, camera)?);
+        self.next_view += 1;
+        self.dirty = true;
+        Ok(id)
+    }
+
+    pub fn viewport_id(&self, name: &str) -> Option<usize> {
+        self.views
+            .iter()
+            .find_map(|(&id, v)| (v.name == name).then_some(id))
+    }
+
+    pub fn view_for(&self, control: &WaylandControl, id: usize) -> DesktopView<'_> {
+        let view = &self.views[&id];
+        let focused_window = control
+            .keyboard_focus()
+            .as_ref()
+            .and_then(|surface| self.id(surface));
+        DesktopView {
+            desktop: self,
+            output_size: view.size,
+            work_area: view.work_area,
+            viewport: (id != self.active).then_some(view.camera),
+            pointer_position: self.pointer,
+            focused_window,
+        }
     }
 
     pub fn create(&mut self, top: ToplevelSurface) -> Result<WindowId> {

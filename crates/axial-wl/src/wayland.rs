@@ -195,8 +195,7 @@ struct ProtocolState {
     seats: SeatState<Self>,
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
-    layer_surfaces: HashMap<WlSurface, smithay::desktop::LayerSurface>,
-    output: Output,
+    layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
     output_size: (i32, i32),
     events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
@@ -286,7 +285,6 @@ pub struct WaylandControl {
     selected: usize,
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
-    output: Output,
     frames: Vec<surface::Frames>,
 }
 
@@ -377,7 +375,7 @@ impl WaylandControl {
             seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
         let state = ProtocolState {
-            outputs: vec![output.clone()],
+            outputs: vec![output],
             copies: Default::default(),
             display: handle.clone(),
             compositor,
@@ -392,7 +390,6 @@ impl WaylandControl {
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
-            output: output.clone(),
             output_size: (width, height),
             events: VecDeque::new(),
             shm_leases: Default::default(),
@@ -414,7 +411,6 @@ impl WaylandControl {
             selected: 0,
             keyboard,
             pointer,
-            output: output.clone(),
             frames: vec![Default::default()],
         })
     }

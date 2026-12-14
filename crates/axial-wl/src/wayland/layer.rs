@@ -27,13 +27,23 @@ impl WlrLayerShellHandler for ProtocolState {
     fn new_layer_surface(
         &mut self,
         surface: ProtocolLayerSurface,
-        _output: Option<WlOutput>,
+        output: Option<WlOutput>,
         _layer: Layer,
         namespace: String,
     ) {
+        let output = match output {
+            Some(resource) => {
+                let Some(output) = self.outputs.iter().find(|o| o.owns(&resource)) else {
+                    surface.send_close();
+                    return;
+                };
+                output
+            }
+            None => &self.outputs[0],
+        };
         self.layer_surfaces.insert(
             surface.wl_surface().clone(),
-            LayerSurface::new(surface, namespace),
+            (output.clone(), LayerSurface::new(surface, namespace)),
         );
     }
 
@@ -64,8 +74,8 @@ delegate_layer_shell!(ProtocolState);
 
 impl ProtocolState {
     pub(super) fn remove_layer(&mut self, surface: &WlSurface) {
-        if let Some(layer) = self.layer_surfaces.remove(surface) {
-            layer_map_for_output(&self.output).unmap_layer(&layer);
+        if let Some((output, layer)) = self.layer_surfaces.remove(surface) {
+            layer_map_for_output(&output).unmap_layer(&layer);
             self.events.push_back(WlEvent::LayersChanged);
         }
     }
@@ -76,14 +86,14 @@ impl ProtocolState {
         mapped: bool,
         was_mapped: bool,
     ) -> bool {
-        let Some(layer) = self.layer_surfaces.get(surface) else {
+        let Some((output, layer)) = self.layer_surfaces.get(surface) else {
             return true;
         };
         let protocol = layer.layer_surface();
         if mapped && !protocol.ensure_configured() {
             return false;
         }
-        let mut map = layer_map_for_output(&self.output);
+        let mut map = layer_map_for_output(output);
         if was_mapped && !mapped {
             map.unmap_layer(layer);
             with_states(surface, |states| {
@@ -99,7 +109,8 @@ impl ProtocolState {
             if was_mapped {
                 map.arrange();
             } else {
-                map.map_layer(layer).expect("single output layer map");
+                map.map_layer(layer)
+                    .expect("layer belongs to its requested output");
             }
         } else {
             // Let Smithay supply the initial dimensions after anchors and margins are committed.
@@ -113,7 +124,8 @@ impl ProtocolState {
                     .initial_configure_sent
             });
             if !sent {
-                map.map_layer(layer).expect("single output layer map");
+                map.map_layer(layer)
+                    .expect("layer belongs to its requested output");
                 protocol.send_configure();
                 map.unmap_layer(layer);
             }
@@ -125,8 +137,8 @@ impl ProtocolState {
 }
 
 impl super::WaylandControl {
-    pub fn mapped_layers(&self) -> Vec<(LayerSurface, [i32; 2])> {
-        let map = layer_map_for_output(&self.output);
+    pub fn mapped_layers(&self, id: usize) -> Vec<(LayerSurface, [i32; 2])> {
+        let map = layer_map_for_output(&self.state.outputs[id]);
         let mut result = Vec::new();
         for kind in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {
             for layer in map.layers_on(kind) {
@@ -137,8 +149,8 @@ impl super::WaylandControl {
         result
     }
 
-    pub fn layer_zone(&self) -> [i32; 4] {
-        let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+    pub fn layer_zone(&self, id: usize) -> [i32; 4] {
+        let zone = layer_map_for_output(&self.state.outputs[id]).non_exclusive_zone();
         [zone.loc.x, zone.loc.y, zone.size.w, zone.size.h]
     }
 }

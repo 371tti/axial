@@ -232,7 +232,7 @@ impl Desktop {
         {
             return Err("invalid camera transform".into());
         }
-        if id == 0 && self.layer_elements(true, &mut visit)? {
+        if self.layer_elements(id, true, &mut visit)? {
             return Ok(());
         }
         for item in layout.items.iter().rev() {
@@ -369,19 +369,18 @@ impl Desktop {
                 }
             }
         }
-        if id == 0 {
-            self.layer_elements(false, &mut visit)?;
-        }
+        self.layer_elements(id, false, &mut visit)?;
         Ok(())
     }
 
     fn layer_elements(
         &self,
+        id: usize,
         front: bool,
         visit: &mut impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<bool> {
         use smithay::wayland::shell::wlr_layer::Layer;
-        for (layer, position) in self.layer_placements.iter().rev() {
+        for (layer, position) in self.views[&id].layer_placements.iter().rev() {
             if matches!(layer.layer(), Layer::Top | Layer::Overlay) != front {
                 continue;
             }
