@@ -9,7 +9,7 @@
 | 1 | P0 | GUI ライブラリによる描画失敗と Buffer 参照・同期 | SHM / DMA-BUF の契約と所有権を整理し、対応形式のアプリを描画できる。GPU 同期中の早期解放がない。 |
 | 2 | P0 | Viewport と Window 操作ロジックの整理 | カメラ、Window 配置、入力変換が一貫し、操作の組み合わせで状態が壊れない。 |
 | 3 | P1 | 複数モニター、重複 Viewport、異なる Refresh Rate | 出力ごとの寸法・周期・Viewport 所有権と重複領域の挙動を仕様化し、独立して表示できる。 |
-| 4 | P1 | 設定された Seat の事前確保 | Seat 名を設定で固定し、起動時に全 Seat を作る。実行中の新規 Seat 追加に依存しない。 |
+| 4 | P1 | Seat / Viewport 枠の事前確保 | 設定で枠数だけを指定し、起動時に必要数を作る。名前や枠の利用先は固定せず、実行時に選べる。 |
 | 5 | P1 | Shell と Window の通知、アプリへのフォーカス要求 | Shell が Window 一覧と状態を得られ、対象 Window の要求からその位置へカメラを移動できる。 |
 | 6 | P1 | Shell 向け API の不足 | Layer、出力、Window、入力、起動に必要な API を実装状況とともに確定し、Shell が必要な操作を行える。 |
 | 7 | P2 | Wayland API 実装範囲 | 必須・任意 Protocol と対応状況、未対応時の優先順位を一覧化し、必要な不足を実装する。 |
@@ -26,7 +26,8 @@
   - 操作モード変更時に Modifier 操作を終了し、Resize の蓄積状態と終了通知を次モードへ持ち越さないよう修正。Client XDG Grab は維持。仕様書に操作境界を追記。全操作組合せの見直しは継続。
 - [ ] P1 マルチモニターと Refresh Rate（設計済み、実装待ち）
   - Output ごとの Camera / PageFlip / Refresh Rate、重複表示、Input の割当、Hotplug の規則を設計書へ追加。Runtime が単一 KMS Output 前提のため実装は未着手。
-- [ ] P1 Seat プールの設定と起動時確保
+- [ ] P1 Seat / Viewport プールの設定と起動時確保（進行中）
+  - YAML `viewport_slots` で枠数だけを指定し、起動時に内部 ID の Seat / Viewport / Socket を準備する。クライアントによる空き枠の選択・割当動作は未検証。
 - [ ] P1 Shell の Window 一覧・フォーカス要求
 - [ ] P1 Shell API の範囲決定と実装
 - [ ] P2 Wayland Protocol 対応表と不足実装

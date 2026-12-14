@@ -586,7 +586,7 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 
 ### Computer Use の境界
 
-- 初期状態で制御ソケットを作らない。明示した Seat ごとに、本人所有で非公開の XDG_RUNTIME_DIR に Unix ソケットを作る。同一ユーザー内でデスクトップを共有する信頼モデルである。
+- 初期状態で制御ソケットを作らない。追加 Seat / Viewport は設定で枠数を指定し、Shell と通常 Client の接続前にその数の Wayland Seat、Viewport、制御 Socket を確保する。枠には内部 ID を採番し、利用クライアントや割当先は設定に固定しない。クライアントは起動後に枠の Socket を選択して接続する。稼働中の Seat 作成はサポートしない。`seat0` は主画面用に予約する。同一ユーザー内でデスクトップを共有する信頼モデルである。
 - Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
 - 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
 - [操作とデータ形式](README.md#computer-use) を公開契約とする。

@@ -13,6 +13,7 @@ pub struct Config {
     ime: Ime,
     terminal: Vec<String>,
     shell: Vec<String>,
+    viewport_slots: usize,
     pub grid: [u32; 2],
     shortcuts: Shortcuts,
     animation: AnimationConfig,
@@ -33,6 +34,7 @@ impl Default for Config {
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
+            viewport_slots: 0,
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),
             animation: AnimationConfig::default(),
@@ -86,6 +88,12 @@ impl Config {
         {
             return Err("shell needs an executable followed by optional arguments".into());
         }
+        if self.viewport_slots > 32 {
+            return Err("viewport_slots must be between 0 and 32".into());
+        }
+        options
+            .agents
+            .extend((1..=self.viewport_slots).map(|slot| format!("viewport-{slot}")));
         options.shell = self.shell.into_iter().map(Into::into).collect();
         options.keyboard = self.keyboard;
         options.im_module = match self.ime {
