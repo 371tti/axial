@@ -485,12 +485,18 @@ impl<W: WindowManager> Runtime<W> {
                         && (screen.dirty || requested(i))
                 });
             let screen_id = due.unwrap_or(0);
-            let pending_view = self.controls.next_virtual(
-                &self.control,
-                last_view,
-                screens.len(),
-                self.desktop.views.len(),
-            );
+            let views = &self.desktop.views;
+            let pending_view = views
+                .range(last_view + 1..)
+                .chain(views.range(screens.len()..last_view + 1))
+                .map(|(&id, _)| id)
+                .find(|&id| {
+                    self.controls.pending(id)
+                        || self
+                            .control
+                            .screencopy_cursor(CaptureSource::Virtual(id))
+                            .is_some()
+                });
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
             let virtual_due = screens[0].readback.is_none()
@@ -544,7 +550,7 @@ impl<W: WindowManager> Runtime<W> {
                     && self.controls.begin_capture(
                         viewport,
                         output_id,
-                        self.desktop.views[viewport].size,
+                        self.desktop.views[&viewport].size,
                     );
                 let capture = self.control.begin_screencopy(source, cursor) || local;
                 let submission = if capture {

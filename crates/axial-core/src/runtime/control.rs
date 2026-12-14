@@ -51,22 +51,6 @@ impl Controls {
         self.pending.iter().any(|(i, _)| *i == id)
     }
 
-    pub fn next_virtual(
-        &self,
-        wl: &axial_wl::WaylandControl,
-        last: usize,
-        physical_count: usize,
-        count: usize,
-    ) -> Option<usize> {
-        (last + 1..count)
-            .chain(physical_count..=last)
-            .find(|&index| {
-                wl.screencopy_cursor(axial_wl::CaptureSource::Virtual(index))
-                    .is_some()
-                    || self.pending(index)
-            })
-    }
-
     pub fn begin_capture(&mut self, viewport: usize, output: usize, size: [u32; 2]) -> bool {
         let Some(at) = self.pending.iter().position(|(id, _)| *id == viewport) else {
             return false;
@@ -179,7 +163,7 @@ impl<W: WindowManager> Runtime<W> {
             let viewport = if index == 0 || pooled {
                 (index == 0).then_some(0)
             } else {
-                if self.desktop.views.iter().any(|view| view.name == name) {
+                if self.desktop.viewport_id(&name).is_some() {
                     return Err(format!("agent name conflicts with viewport {name:?}").into());
                 }
                 let id =
@@ -319,7 +303,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         if line == "capture" || line.starts_with("capture ") {
             let id = match line.strip_prefix("capture ") {
-                Some(name) => self.desktop.views.iter().position(|v| v.name == name),
+                Some(name) => self.desktop.viewport_id(name),
                 None => seat.viewport,
             };
             if let Some(id) = id {
@@ -348,13 +332,40 @@ impl<W: WindowManager> Runtime<W> {
         let primary = index == 0;
         let seat = &mut self.controls.seats[index];
         match (op, args.as_slice()) {
+            ("list", []) => {
+                return Ok(self
+                    .desktop
+                    .views
+                    .values()
+                    .map(|v| v.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "));
+            }
+            ("destroy", [name]) if !primary => {
+                let id = self.desktop.viewport_id(name).ok_or("unknown viewport")?;
+                if id < self.desktop.physical_count {
+                    return Err("cannot destroy a display output".into());
+                }
+                if self.controls.seats.iter().any(|s| s.viewport == Some(id)) {
+                    return Err("detach all seats before destroying the viewport".into());
+                }
+                self.control.unpublish_viewport(id);
+                self.desktop.views.remove(&id);
+                // Already submitted GPU work retains its original reply and textures.
+                self.controls.pending.retain(|(target, answer)| {
+                    if *target == id {
+                        let _ = answer.send(Reply::Line("ERR viewport destroyed".into()));
+                    }
+                    *target != id
+                });
+            }
             ("create", [name]) if !primary => {
                 if name.is_empty()
                     || name.len() > 32
                     || !name
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                    || self.desktop.views.iter().any(|v| v.name == *name)
+                    || self.desktop.viewport_id(name).is_some()
                 {
                     return Err("expected a unique viewport NAME".into());
                 }
@@ -374,13 +385,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 let target = args
                     .first()
-                    .map(|name| {
-                        self.desktop
-                            .views
-                            .iter()
-                            .position(|v| v.name == *name)
-                            .ok_or("unknown viewport")
-                    })
+                    .map(|name| self.desktop.viewport_id(name).ok_or("unknown viewport"))
                     .transpose()?;
                 if target == seat.viewport {
                     return Ok(String::new());
@@ -391,7 +396,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.pointer_motion(seat.pointer, None, time);
                 self.desktop.dirty = true;
                 if let Some(id) = target {
-                    seat.pointer = self.desktop.views[id].size.map(|n| f64::from(n) / 2.);
+                    seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(index, time)?;
                 }
             }
@@ -427,7 +432,7 @@ impl<W: WindowManager> Runtime<W> {
             _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
             ("info", []) => {
                 let id = seat.viewport.unwrap();
-                let [width, height] = self.desktop.views[id].size;
+                let [width, height] = self.desktop.views[&id].size;
                 let [x, y] = if primary {
                     self.desktop.pointer
                 } else {
@@ -470,7 +475,7 @@ impl<W: WindowManager> Runtime<W> {
                 if !(0.05..=20.).contains(&scale) {
                     return Err("scale outside 0.05..20".into());
                 }
-                self.desktop.views[viewport].camera = Camera {
+                self.desktop.views.get_mut(&viewport).unwrap().camera = Camera {
                     origin: [x.parse()?, y.parse()?],
                     scale,
                     fractional_offset: [0.; 2],
@@ -485,7 +490,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             ("move", [x, y]) => {
                 let id = seat.viewport.unwrap();
-                let [width, height] = self.desktop.views[id].size;
+                let [width, height] = self.desktop.views[&id].size;
                 let pos = [x.parse::<f64>()?, y.parse::<f64>()?];
                 if !(0. ..f64::from(width)).contains(&pos[0])
                     || !(0. ..f64::from(height)).contains(&pos[1])

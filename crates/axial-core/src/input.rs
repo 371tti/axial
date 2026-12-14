@@ -111,7 +111,7 @@ impl<W: WindowManager> Runtime<W> {
                 )?;
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let [w, h] = self.desktop.views[self.desktop.active].size;
+                let [w, h] = self.desktop.views[&self.desktop.active].size;
                 let pos = event.position_transformed((w as i32, h as i32).into());
                 self.motion([pos.x, pos.y], None, event.time_msec())?;
             }
@@ -233,22 +233,22 @@ impl<W: WindowManager> Runtime<W> {
             let mut x = position[0];
             while id > 0 && x < 0. {
                 id -= 1;
-                x += f64::from(desktop.views[id].size[0]);
+                x += f64::from(desktop.views[&id].size[0]);
             }
-            while id + 1 < desktop.physical_count && x >= f64::from(desktop.views[id].size[0]) {
-                x -= f64::from(desktop.views[id].size[0]);
+            while id + 1 < desktop.physical_count && x >= f64::from(desktop.views[&id].size[0]) {
+                x -= f64::from(desktop.views[&id].size[0]);
                 id += 1;
             }
             if id != desktop.active
-                && let Some(previous) = self.wm.switch_viewport(desktop.views[id].camera)
+                && let Some(previous) = self.wm.switch_viewport(desktop.views[&id].camera)
             {
-                desktop.views[desktop.active].camera = previous;
+                desktop.views.get_mut(&desktop.active).unwrap().camera = previous;
                 desktop.active = id;
                 desktop.dirty = true;
                 position[0] = x;
             }
         }
-        let size = desktop.views[desktop.active].size;
+        let size = desktop.views[&desktop.active].size;
         let position = [0, 1].map(|i| position[i].clamp(0., f64::from(size[i]).next_down()));
         let disposition = self.update(Event::PointerMotion {
             position,

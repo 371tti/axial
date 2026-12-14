@@ -195,7 +195,9 @@ target/debug/axial --headless 1280x720 --duration 120 --capture --agent alice --
 
 | 要求 | 内容 |
 |---|---|
-| `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない。セッション終了まで保持 |
+| `list` | Viewport 名を空白区切りで取得 |
+| `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない |
+| `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
 | `attach NAME` | 追加 Seat の入力先を選択。物理画面は `Axial-1`、`Axial-2` など |
 | `detach` | 入力先を外し、Seat と Viewport は残す |
 | `info` | 幅、高さ、ポインタ X Y、カメラ原点 X Y、倍率、フォーカス中のウィンドウ ID（なしは 0） |

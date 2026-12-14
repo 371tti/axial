@@ -36,7 +36,9 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             Display, DisplayHandle, ListeningSocket, Resource,
-            backend::{ClientData, ClientId, DisconnectReason, ObjectId, protocol::ProtocolError},
+            backend::{
+                ClientData, ClientId, DisconnectReason, GlobalId, ObjectId, protocol::ProtocolError,
+            },
             protocol::{wl_output, wl_surface::WlSurface},
         },
     },
@@ -465,7 +467,8 @@ impl WaylandControl {
 
     pub fn publish_viewport(&mut self, index: usize, name: &str) {
         if self.state.copies.enabled {
-            self.state
+            let global = self
+                .state
                 .display
                 .create_global::<ProtocolState, wl_output::WlOutput, _>(
                     4,
@@ -474,7 +477,15 @@ impl WaylandControl {
                         name: name.into(),
                     },
                 );
+            self.state.copies.viewport_globals.insert(index, global);
         }
+    }
+
+    pub fn unpublish_viewport(&mut self, index: usize) {
+        if let Some(global) = self.state.copies.viewport_globals.remove(&index) {
+            self.state.display.remove_global::<ProtocolState>(global);
+        }
+        self.state.copies.stop_viewport(index);
     }
 
     pub fn select_seat(&mut self, index: usize) {

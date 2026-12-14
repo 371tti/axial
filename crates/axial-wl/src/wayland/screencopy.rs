@@ -36,6 +36,7 @@ use smithay::{
     wayland::shm::with_buffer_contents_mut,
 };
 use std::{
+    collections::HashMap,
     os::{fd::OwnedFd, unix::net::UnixStream},
     sync::Mutex,
     time::Duration,
@@ -47,6 +48,30 @@ pub(super) struct Copies {
     trace: bool,
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
+    pub(super) viewport_globals: HashMap<usize, super::GlobalId>,
+    sessions: HashMap<usize, Vec<Session>>,
+}
+
+impl Copies {
+    pub fn stop_viewport(&mut self, index: usize) {
+        if let Some(sessions) = self.sessions.remove(&index) {
+            for session in sessions.into_iter().filter(|session| session.is_alive()) {
+                session.stopped();
+            }
+        }
+        for requests in [&mut self.pending, &mut self.submitted] {
+            requests.retain(|request| {
+                if request.viewport == CaptureSource::Virtual(index) {
+                    if request.frame.is_alive() {
+                        request.frame.failed(frame::FailureReason::Stopped);
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,10 +215,23 @@ impl Dispatch<Manager, ()> for ProtocolState {
                         current: Mutex::default(),
                     },
                 );
-                let Some(viewport) = viewport else {
+                let Some(viewport) = viewport.filter(|v| match v {
+                    CaptureSource::Physical(_) => true,
+                    CaptureSource::Virtual(index) => {
+                        state.copies.viewport_globals.contains_key(index)
+                    }
+                }) else {
                     session.stopped();
                     return;
                 };
+                if let CaptureSource::Virtual(index) = viewport {
+                    state
+                        .copies
+                        .sessions
+                        .entry(index)
+                        .or_default()
+                        .push(session.clone());
+                }
                 let size = state.outputs[viewport.output()]
                     .current_mode()
                     .unwrap()
@@ -236,6 +274,19 @@ impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
     }
 }
 impl Dispatch<Session, Capture> for ProtocolState {
+    fn destroyed(
+        state: &mut Self,
+        _: smithay::reexports::wayland_server::backend::ClientId,
+        session: &Session,
+        data: &Capture,
+    ) {
+        if let Some(CaptureSource::Virtual(id)) = data.viewport
+            && let Some(sessions) = state.copies.sessions.get_mut(&id)
+        {
+            sessions.retain(|s| s != session);
+        }
+    }
+
     fn request(
         _: &mut Self,
         _: &Client,
@@ -300,6 +351,12 @@ impl Dispatch<Frame, (Option<CaptureSource>, bool, Mutex<Attachment>)> for Proto
                     frame.failed(frame::FailureReason::Stopped);
                     return;
                 };
+                if matches!(viewport, CaptureSource::Virtual(index)
+                    if !state.copies.viewport_globals.contains_key(&index))
+                {
+                    frame.failed(frame::FailureReason::Stopped);
+                    return;
+                }
                 let pending = &mut state.copies.pending;
                 pending.retain(|r| r.frame.is_alive());
                 if pending.len() >= 8 {

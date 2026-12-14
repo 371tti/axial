@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axial_renderer::{
     DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
@@ -102,7 +102,8 @@ pub(super) struct Viewport {
 }
 
 pub(super) struct Desktop {
-    pub views: Vec<Viewport>,
+    pub views: BTreeMap<usize, Viewport>,
+    next_view: usize,
     pub physical_count: usize,
     pub active: usize,
     pub windows: HashMap<WindowId, ToplevelSurface>,
@@ -121,11 +122,15 @@ pub(super) struct Desktop {
 impl Desktop {
     pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
         Ok(Self {
-            views: vec![Viewport {
-                name: "Axial-1".into(),
-                size,
-                camera: Default::default(),
-            }],
+            next_view: 1,
+            views: BTreeMap::from([(
+                0,
+                Viewport {
+                    name: "Axial-1".into(),
+                    size,
+                    camera: Default::default(),
+                },
+            )]),
             physical_count: 1,
             active: 0,
             windows: HashMap::new(),
@@ -147,13 +152,20 @@ impl Desktop {
     }
 
     pub fn add_viewport(&mut self, name: String, size: [u32; 2], camera: crate::Camera) -> usize {
-        let id = self.views.len();
-        self.views.push(Viewport { name, size, camera });
+        let id = self.next_view;
+        self.next_view += 1;
+        self.views.insert(id, Viewport { name, size, camera });
         id
     }
 
+    pub fn viewport_id(&self, name: &str) -> Option<usize> {
+        self.views
+            .iter()
+            .find_map(|(&id, v)| (v.name == name).then_some(id))
+    }
+
     pub fn view_for(&self, control: &WaylandControl, id: usize) -> DesktopView<'_> {
-        let view = &self.views[id];
+        let view = &self.views[&id];
         let [w, h] = view.size;
         let focused_window = control
             .keyboard_focus()

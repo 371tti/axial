@@ -432,7 +432,7 @@ impl Desktop {
         id: usize,
     ) -> Result<Option<Hit>> {
         let mut hit = None;
-        self.elements(layout, id, self.views[id].size, false, |element| {
+        self.elements(layout, id, self.views[&id].size, false, |element| {
             if grab.is_none() && !contains(element.current_rect(), pointer) {
                 return Ok(false);
             }
@@ -500,7 +500,7 @@ impl Desktop {
         id: usize,
         cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
     ) -> Result<DrawList> {
-        let extent = self.views[id].size;
+        let extent = self.views[&id].size;
         let mut list = DrawList {
             items: Vec::new(),
             visible: HashSet::new(),
