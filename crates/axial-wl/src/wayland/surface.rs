@@ -490,10 +490,13 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
     }
 }
 
+type FrameBatch = Vec<(WlSurface, Vec<FrameCallback>)>;
+
 #[derive(Default)]
 pub(super) struct Frames {
     visible: HashSet<WlSurface>,
-    submitted: Vec<(WlSurface, Vec<FrameCallback>)>,
+    submitted: FrameBatch,
+    flipping: FrameBatch,
 }
 
 impl WaylandControl {
@@ -524,18 +527,21 @@ impl WaylandControl {
             self.output.enter(surface);
         }
         frames.visible = visible;
-        Self::collect_callbacks(&mut frames.submitted, &frames.visible);
+        Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());
     }
 
     pub fn begin_virtual_frame(&mut self, visible: &HashSet<WlSurface>) {
         // A capture drives clients outside the physical viewport without
         // changing wl_output membership or stealing an outstanding page flip.
-        Self::collect_callbacks(&mut self.frames.submitted, visible);
+        Self::collect_callbacks(
+            &mut self.frames.submitted,
+            visible.difference(&self.frames.visible),
+        );
     }
 
-    fn collect_callbacks(
-        submitted: &mut Vec<(WlSurface, Vec<FrameCallback>)>,
-        visible: &HashSet<WlSurface>,
+    fn collect_callbacks<'a>(
+        submitted: &mut FrameBatch,
+        visible: impl Iterator<Item = &'a WlSurface>,
     ) {
         for surface in visible {
             let callbacks = with_states(surface, |states| {
@@ -547,8 +553,21 @@ impl WaylandControl {
         }
     }
 
+    pub fn queue_flip(&mut self) {
+        debug_assert!(self.frames.flipping.is_empty());
+        mem::swap(&mut self.frames.flipping, &mut self.frames.submitted);
+    }
+
+    pub fn finish_flip(&mut self, timestamp_ms: u32) {
+        Self::resolve(&mut self.frames.flipping, Some(timestamp_ms));
+    }
+
     pub fn finish_frame(&mut self, timestamp_ms: Option<u32>) {
-        for (surface, mut callbacks) in self.frames.submitted.drain(..) {
+        Self::resolve(&mut self.frames.submitted, timestamp_ms);
+    }
+
+    fn resolve(batch: &mut FrameBatch, timestamp_ms: Option<u32>) {
+        for (surface, mut callbacks) in batch.drain(..) {
             if !surface.is_alive() {
                 continue;
             }

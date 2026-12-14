@@ -294,11 +294,12 @@ impl<W: WindowManager> Runtime<W> {
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
-        let mut deadline = None;
+        let mut gpu_deadline = None;
+        let mut flip_deadline = None;
         let mut next_frame = start;
         let mut last_virtual = false;
         let mut last_view = 0;
-        let mut readback = None;
+        let mut flip_readback = None;
         let mut retry = Retry::default();
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -323,35 +324,37 @@ impl<W: WindowManager> Runtime<W> {
                 && let Some(kms) = output.as_deref_mut()
                 && let Some(timestamp) = kms.receive_page_flip()?
             {
-                self.control
-                    .finish_frame(Some(timestamp.as_millis() as u32));
-                if let Some(result) = readback.take() {
+                self.control.finish_flip(timestamp.as_millis() as u32);
+                if let Some(result) = flip_readback.take() {
                     self.complete_capture(result, Some(timestamp))?;
                 }
-                deadline = None;
+                flip_deadline = None;
                 retry = Retry::default();
             }
-            if self.stop && deadline.is_none() {
+            if self.stop && gpu_deadline.is_none() && flip_deadline.is_none() {
                 return Ok(());
             }
             if self.renderer.in_flight().is_some()
                 && let Some(completed) = self.renderer.poll_completion()?
             {
+                gpu_deadline = None;
                 let id = completed.target;
-                readback = completed.readback;
                 if id != RenderTargetId::VIRTUAL
                     && let Some(kms) = output.as_deref_mut()
                 {
                     let index = usize::from(id == TARGETS[1]);
                     match kms.present(index) {
-                        Ok(()) => deadline = Some(now + FRAME_TIMEOUT),
+                        Ok(()) => {
+                            self.control.queue_flip();
+                            flip_readback = completed.readback;
+                            flip_deadline = Some(now + FRAME_TIMEOUT);
+                        }
                         Err(error) => {
                             self.control.finish_frame(None);
-                            if let Some(result) = readback.take() {
+                            if let Some(result) = completed.readback {
                                 self.complete_capture(result, None)?;
                             }
                             self.desktop.dirty = true;
-                            deadline = None;
                             if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
                             {
                                 return Err(format!("atomic KMS commit failed: {error}").into());
@@ -362,19 +365,16 @@ impl<W: WindowManager> Runtime<W> {
                 } else {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
                     self.control.finish_frame(Some(timestamp.as_millis()));
-                    if let Some(result) = readback.take() {
+                    if let Some(result) = completed.readback {
                         self.complete_capture(result, Some(timestamp.into()))?;
                     }
-                    deadline = None;
                 }
             }
-            if deadline.is_some_and(|at| now >= at) {
-                let stage = if self.renderer.in_flight().is_some() {
-                    "GPU completion"
-                } else {
-                    "KMS page flip"
-                };
-                return Err(format!("{stage} timed out, refusing to reuse the target").into());
+            if gpu_deadline.is_some_and(|at| now >= at) {
+                return Err("GPU completion timed out, refusing to reuse the target".into());
+            }
+            if flip_deadline.is_some_and(|at| now >= at) {
+                return Err("KMS page flip timed out, refusing to reuse the target".into());
             }
 
             // The one submission point. No input/DRM callback may render halfway
@@ -383,17 +383,24 @@ impl<W: WindowManager> Runtime<W> {
                 || self.control.has_callbacks()
                 || self.controls.primary_pending()
                 || self.control.screencopy_cursor(0) == Some(true);
-            let primary_due = wants_primary && (output.is_some() || now >= next_frame);
+            let primary_due =
+                flip_deadline.is_none() && wants_primary && (output.is_some() || now >= next_frame);
             let pending_view = self.controls.next_virtual(&self.control, last_view);
             // Cursor-free copies must not change the physical scanout.
-            let virtual_due = pending_view.is_some() && (!primary_due || !last_virtual);
+            // A primary readback owns the capture recipients until its page flip.
+            let virtual_due = flip_readback.is_none()
+                && pending_view.is_some()
+                && (!primary_due || !last_virtual);
             let viewport = if virtual_due {
                 pending_view.unwrap()
             } else {
                 0
             };
             let cursor = !virtual_due || self.control.screencopy_cursor(viewport).unwrap_or(true);
-            if !self.stop && deadline.is_none() && (primary_due || virtual_due) && retry.ready(now)
+            if !self.stop
+                && gpu_deadline.is_none()
+                && (primary_due || virtual_due)
+                && retry.ready(now)
             {
                 let (target, layout, list) = if virtual_due {
                     let (layout, list) = self.virtual_frame(viewport, cursor, now)?;
@@ -437,7 +444,7 @@ impl<W: WindowManager> Runtime<W> {
                             self.desktop.dirty = layout.next_frame;
                             next_frame = now + interval;
                         }
-                        deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                        gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
                     }
                     Err(e) if capture => {
                         self.control.finish_screencopy(None, Duration::ZERO);
@@ -454,8 +461,8 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
-            let wake = if deadline.is_none() && retry.after.is_none() && !self.stop {
-                if pending_view.is_some() || (output.is_some() && wants_primary) {
+            let wake = if gpu_deadline.is_none() && retry.after.is_none() && !self.stop {
+                if virtual_due || primary_due {
                     Some(now)
                 } else if wants_primary && output.is_none() {
                     Some(next_frame)
@@ -465,11 +472,12 @@ impl<W: WindowManager> Runtime<W> {
             } else {
                 None
             };
-            if self.stop && deadline.is_none() {
+            if self.stop && gpu_deadline.is_none() && flip_deadline.is_none() {
                 return Ok(());
             }
             timeout = [
-                deadline,
+                gpu_deadline,
+                flip_deadline,
                 poll,
                 retry.after,
                 end,

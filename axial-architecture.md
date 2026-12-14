@@ -543,6 +543,9 @@ Frame Callback は次の描画内容の供給を促すための通知であり�
 
 物理出力は PageFlip 成功、ヘッドレスと仮想 Viewport は描画完了を通知の基準とする。
 
+- 同一 Surface が物理画面と仮想画面に重なる場合、物理画面の通知を優先する。仮想画面は直近の物理描画対象に含まれない Surface の Callback を取得する。
+- 物理画面同士の重複では、対象 Commit を描画する最初の Submission が Callback を取得する。他の画面は同じ Callback を再送せず、個別に GPU 利用参照を保持する。
+- GPU 完了待ちと PageFlip 待ちの期限・Callback を分ける。物理画面の読み戻しが表示完了を待つ間は、同じ取得要求の管理領域を使う仮想キャプチャを延期する。
 - Submission の対象となる可視 Surface の確定済み Callback を WL がまとめて取得し、対応する表示結果まで保持する。
 - 表示成功時は該当 Callback を一度だけ通知し、提出後に確定した Callback は次回以降に処理する。
 - 表示失敗時は未通知 Callback を次回の処理対象に戻す。破棄済み Surface 等の Callback は Protocol に従って処理する。
