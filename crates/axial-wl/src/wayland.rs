@@ -182,6 +182,7 @@ impl ClientData for ClientState {
 
 struct ProtocolState {
     outputs: Vec<Output>,
+    output_globals: Vec<Option<GlobalId>>,
     copies: screencopy::Copies,
     display: DisplayHandle,
     compositor: CompositorState,
@@ -322,38 +323,13 @@ impl WaylandControl {
     }
 
     pub fn new(mode: OutputMode, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
-        let width: i32 = mode.width.try_into()?;
-        let height: i32 = mode.height.try_into()?;
-        let refresh: i32 = mode.refresh_millihz.try_into()?;
-        if width <= 0 || height <= 0 || refresh <= 0 {
-            return Err("Wayland output mode must be positive".into());
-        }
-
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
-        let output = Output::new(
-            "Axial-1".into(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Axial".into(),
-                model: "Viewport seat0".into(),
-            },
-        );
-        let output_mode = Mode {
-            size: (width, height).into(),
-            refresh,
-        };
-        output.set_preferred(output_mode);
-        output.change_current_state(
-            Some(output_mode),
-            Some(smithay::utils::Transform::Normal),
-            Some(Scale::Integer(1)),
-            Some((0, 0).into()),
-        );
+        let output = Self::make_output(0, mode, 0)?;
+        let output_size = output.current_mode().unwrap().size.into();
         screencopy::desktop_outputs(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
-        output.create_global::<ProtocolState>(&handle);
+        let global = output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
         smithay::wayland::viewporter::ViewporterState::new::<ProtocolState>(&handle);
@@ -376,6 +352,7 @@ impl WaylandControl {
         let pointer = seat.add_pointer();
         let state = ProtocolState {
             outputs: vec![output],
+            output_globals: vec![Some(global)],
             copies: Default::default(),
             display: handle.clone(),
             compositor,
@@ -390,7 +367,7 @@ impl WaylandControl {
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
-            output_size: (width, height),
+            output_size,
             events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
@@ -415,14 +392,13 @@ impl WaylandControl {
         })
     }
 
-    pub fn add_output(&mut self, mode: OutputMode, x: i32) -> Result<usize, Box<dyn Error>> {
+    fn make_output(index: usize, mode: OutputMode, x: i32) -> Result<Output, Box<dyn Error>> {
         let width: i32 = mode.width.try_into()?;
         let height: i32 = mode.height.try_into()?;
         let refresh: i32 = mode.refresh_millihz.try_into()?;
         if width <= 0 || height <= 0 || refresh <= 0 {
             return Err("Wayland output mode must be positive".into());
         }
-        let index = self.state.outputs.len();
         let output = Output::new(
             format!("Axial-{}", index + 1),
             PhysicalProperties {
@@ -443,10 +419,38 @@ impl WaylandControl {
             Some(Scale::Integer(1)),
             Some((x, 0).into()),
         );
-        output.create_global::<ProtocolState>(&self.state.display);
+        Ok(output)
+    }
+
+    pub fn add_output(&mut self, mode: OutputMode, x: i32) -> Result<usize, Box<dyn Error>> {
+        let index = self.state.outputs.len();
+        let output = Self::make_output(index, mode, x)?;
+        let global = output.create_global::<ProtocolState>(&self.state.display);
+        self.state.output_globals.push(Some(global));
         self.state.outputs.push(output);
         self.frames.push(Default::default());
         Ok(index)
+    }
+
+    pub fn disconnect_output(&mut self, index: usize) {
+        self.update_membership(index, Default::default());
+        let state = &mut self.state;
+        state.copies.stop_source(CaptureSource::Physical(index));
+        let global = state.output_globals[index].take().unwrap();
+        state.display.remove_global::<ProtocolState>(global);
+        state.close_layers(index);
+    }
+
+    pub fn reconnect_output(
+        &mut self,
+        index: usize,
+        mode: OutputMode,
+    ) -> Result<(), Box<dyn Error>> {
+        let state = &mut self.state;
+        let output = Self::make_output(index, mode, state.outputs[index].current_location().x)?;
+        state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
+        state.outputs[index] = output;
+        Ok(())
     }
 
     pub fn add_seat(
@@ -481,7 +485,7 @@ impl WaylandControl {
         if let Some(global) = self.state.copies.viewport_globals.remove(&index) {
             self.state.display.remove_global::<ProtocolState>(global);
         }
-        self.state.copies.stop_viewport(index);
+        self.state.copies.stop_source(CaptureSource::Virtual(index));
     }
 
     pub fn select_seat(&mut self, index: usize) {

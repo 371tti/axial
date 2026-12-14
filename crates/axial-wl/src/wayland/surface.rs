@@ -524,6 +524,14 @@ impl WaylandControl {
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
+        Self::collect_callbacks(&mut frames.submitted, visible.iter());
+        if self.state.output_globals[output].is_some() {
+            self.update_membership(output, visible);
+        }
+    }
+
+    pub(super) fn update_membership(&mut self, output: usize, visible: HashSet<WlSurface>) {
+        let frames = &mut self.frames[output];
         let monitor = &self.state.outputs[output];
         for (surface, entered) in frames
             .visible
@@ -541,7 +549,6 @@ impl WaylandControl {
             }
         }
         frames.visible = visible;
-        Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());
     }
 
     pub fn begin_previews(&mut self, output: usize, previews: &HashSet<WlSurface>) {

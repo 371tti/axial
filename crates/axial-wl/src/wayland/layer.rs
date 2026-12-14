@@ -31,15 +31,16 @@ impl WlrLayerShellHandler for ProtocolState {
         _layer: Layer,
         namespace: String,
     ) {
-        let output = match output {
-            Some(resource) => {
-                let Some(output) = self.outputs.iter().find(|o| o.owns(&resource)) else {
-                    surface.send_close();
-                    return;
-                };
-                output
-            }
-            None => &self.outputs[0],
+        let Some((output, _)) =
+            self.outputs
+                .iter()
+                .zip(&self.output_globals)
+                .find(|(o, global)| {
+                    global.is_some() && output.as_ref().is_none_or(|resource| o.owns(resource))
+                })
+        else {
+            surface.send_close();
+            return;
         };
         self.layer_surfaces.insert(
             surface.wl_surface().clone(),
@@ -73,6 +74,21 @@ impl WlrLayerShellHandler for ProtocolState {
 delegate_layer_shell!(ProtocolState);
 
 impl ProtocolState {
+    pub(super) fn close_layers(&mut self, index: usize) {
+        let surfaces: Vec<_> = self
+            .layer_surfaces
+            .iter()
+            .filter(|(_, (output, _))| output == &self.outputs[index])
+            .map(|(surface, (_, layer))| {
+                layer.layer_surface().send_close();
+                surface.clone()
+            })
+            .collect();
+        for surface in surfaces {
+            self.remove_layer(&surface);
+        }
+    }
+
     pub(super) fn remove_layer(&mut self, surface: &WlSurface) {
         if let Some((output, layer)) = self.layer_surfaces.remove(surface) {
             layer_map_for_output(&output).unmap_layer(&layer);

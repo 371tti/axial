@@ -49,19 +49,19 @@ pub(super) struct Copies {
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
     pub(super) viewport_globals: HashMap<usize, super::GlobalId>,
-    sessions: HashMap<usize, Vec<Session>>,
+    sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
 impl Copies {
-    pub fn stop_viewport(&mut self, index: usize) {
-        if let Some(sessions) = self.sessions.remove(&index) {
+    pub fn stop_source(&mut self, source: CaptureSource) {
+        if let Some(sessions) = self.sessions.remove(&source) {
             for session in sessions.into_iter().filter(|session| session.is_alive()) {
                 session.stopped();
             }
         }
         for requests in [&mut self.pending, &mut self.submitted] {
             requests.retain(|request| {
-                if request.viewport == CaptureSource::Virtual(index) {
+                if request.viewport == source {
                     if request.frame.is_alive() {
                         request.frame.failed(frame::FailureReason::Stopped);
                     }
@@ -74,10 +74,21 @@ impl Copies {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureSource {
     Physical(usize),
     Virtual(usize),
+}
+
+type SourceBinding = Option<(CaptureSource, super::GlobalId)>;
+
+impl ProtocolState {
+    fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
+        match source {
+            CaptureSource::Physical(id) => self.output_globals[id].as_ref(),
+            CaptureSource::Virtual(id) => self.copies.viewport_globals.get(&id),
+        }
+    }
 }
 
 impl CaptureSource {
@@ -98,7 +109,7 @@ struct CopyRequest {
 
 struct Capture {
     cursor: bool,
-    viewport: Option<CaptureSource>,
+    viewport: SourceBinding,
     current: Mutex<Option<Frame>>,
 }
 #[derive(Default)]
@@ -170,17 +181,20 @@ impl Dispatch<Outputs, ()> for ProtocolState {
                         .position(|o| o == &monitor)
                         .map(CaptureSource::Physical)
                 });
-            init.init(source, viewport);
+            init.init(
+                source,
+                viewport.and_then(|v| state.source_global(v).cloned().map(|g| (v, g))),
+            );
         }
     }
 }
-impl Dispatch<Source, Option<CaptureSource>> for ProtocolState {
+impl Dispatch<Source, SourceBinding> for ProtocolState {
     fn request(
         _: &mut Self,
         _: &Client,
         _: &Source,
         _: source::Request,
-        _: &Option<CaptureSource>,
+        _: &SourceBinding,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -206,32 +220,27 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
-                let viewport = *source.data::<Option<CaptureSource>>().unwrap();
+                let viewport = source.data::<SourceBinding>().unwrap().clone();
                 let session = init.init(
                     session,
                     Capture {
                         cursor: options.contains(manager::Options::PaintCursors),
-                        viewport,
+                        viewport: viewport.clone(),
                         current: Mutex::default(),
                     },
                 );
-                let Some(viewport) = viewport.filter(|v| match v {
-                    CaptureSource::Physical(_) => true,
-                    CaptureSource::Virtual(index) => {
-                        state.copies.viewport_globals.contains_key(index)
-                    }
-                }) else {
+                let Some((viewport, _)) =
+                    viewport.filter(|(v, g)| state.source_global(*v) == Some(g))
+                else {
                     session.stopped();
                     return;
                 };
-                if let CaptureSource::Virtual(index) = viewport {
-                    state
-                        .copies
-                        .sessions
-                        .entry(index)
-                        .or_default()
-                        .push(session.clone());
-                }
+                state
+                    .copies
+                    .sessions
+                    .entry(viewport)
+                    .or_default()
+                    .push(session.clone());
                 let size = state.outputs[viewport.output()]
                     .current_mode()
                     .unwrap()
@@ -280,8 +289,8 @@ impl Dispatch<Session, Capture> for ProtocolState {
         session: &Session,
         data: &Capture,
     ) {
-        if let Some(CaptureSource::Virtual(id)) = data.viewport
-            && let Some(sessions) = state.copies.sessions.get_mut(&id)
+        if let Some((id, _)) = &data.viewport
+            && let Some(sessions) = state.copies.sessions.get_mut(id)
         {
             sessions.retain(|s| s != session);
         }
@@ -305,7 +314,7 @@ impl Dispatch<Session, Capture> for ProtocolState {
             *current = Some(init.init(
                 frame,
                 (
-                    data.viewport,
+                    data.viewport.clone(),
                     data.cursor,
                     Mutex::new(Attachment::default()),
                 ),
@@ -313,13 +322,13 @@ impl Dispatch<Session, Capture> for ProtocolState {
         }
     }
 }
-impl Dispatch<Frame, (Option<CaptureSource>, bool, Mutex<Attachment>)> for ProtocolState {
+impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         frame: &Frame,
         req: frame::Request,
-        (viewport, cursor, attachment): &(Option<CaptureSource>, bool, Mutex<Attachment>),
+        (viewport, cursor, attachment): &(SourceBinding, bool, Mutex<Attachment>),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -347,16 +356,13 @@ impl Dispatch<Frame, (Option<CaptureSource>, bool, Mutex<Attachment>)> for Proto
                     frame.post_error(frame::Error::NoBuffer, "missing buffer");
                     return;
                 };
-                let Some(viewport) = viewport else {
+                let Some((viewport, _)) = viewport
+                    .as_ref()
+                    .filter(|(v, g)| state.source_global(*v) == Some(g))
+                else {
                     frame.failed(frame::FailureReason::Stopped);
                     return;
                 };
-                if matches!(viewport, CaptureSource::Virtual(index)
-                    if !state.copies.viewport_globals.contains_key(&index))
-                {
-                    frame.failed(frame::FailureReason::Stopped);
-                    return;
-                }
                 let pending = &mut state.copies.pending;
                 pending.retain(|r| r.frame.is_alive());
                 if pending.len() >= 8 {

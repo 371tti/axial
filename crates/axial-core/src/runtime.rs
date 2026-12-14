@@ -575,6 +575,12 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                     if self.desktop.outputs[i].connected != kms.connected(i) {
+                        if kms.connected(i) {
+                            self.control.reconnect_output(i, screen.mode)?;
+                        } else {
+                            self.control.disconnect_output(i);
+                            self.drain_wayland()?;
+                        }
                         self.desktop.outputs[i].connected = kms.connected(i);
                         screen.dirty = true;
                         screen.retry = Retry::default();
