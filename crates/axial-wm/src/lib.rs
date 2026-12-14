@@ -700,6 +700,7 @@ impl WindowManager for AxialWm {
                 .map(|(placement, _)| LayoutItem::Window(placement))
                 .collect();
             return Layout {
+                overview: None,
                 camera,
                 items,
                 next_frame: false,
@@ -729,6 +730,7 @@ impl WindowManager for AxialWm {
             );
         }
         Layout {
+            overview: (guides > 0.).then_some(camera),
             camera: self.view.camera(),
             items,
             next_frame,

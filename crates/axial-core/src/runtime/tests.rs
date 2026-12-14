@@ -53,6 +53,7 @@ impl WindowManager for FixedLayout {
     fn layout(&self, desktop: &DesktopView, _: Instant) -> Layout {
         const X: i64 = 1 << 60;
         Layout {
+            overview: None,
             camera: Camera {
                 origin: [X, -X],
                 // Window and camera y-offsets must cancel before zoom, even

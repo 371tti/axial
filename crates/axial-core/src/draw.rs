@@ -561,6 +561,9 @@ impl Desktop {
                 }
             }
         }
+        if let Some(camera) = layout.overview {
+            self.overview(&mut list, camera, extent)?;
+        }
         self.elements(layout, id, extent, id == self.active, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
@@ -656,3 +659,57 @@ fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
 }
 
 const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+
+impl Desktop {
+    fn overview(&self, list: &mut DrawList, camera: crate::Camera, extent: [u32; 2]) -> Result<()> {
+        let mut labels: Vec<[f64; 3]> = Vec::new();
+        let effect = Effect::default();
+        let mut paint = |rect, content| -> Result<()> {
+            if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
+                list.items.push(DrawItem {
+                    rect,
+                    content,
+                    uv: FULL_UV,
+                    transition: None,
+                    shader: effect.shader,
+                    parameters: effect.parameters,
+                });
+            }
+            Ok(())
+        };
+        for (&id, view) in &self.views {
+            if id == self.active {
+                continue;
+            }
+            let [x, y] = camera.screen_position(view.camera.origin, view.camera.fractional_offset);
+            let [w, h] = view
+                .size
+                .map(|n| f64::from(n) * camera.scale / view.camera.scale);
+            if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
+                continue;
+            }
+            let width = (view.name.len() * 16 + 12) as f64;
+            let left = x.max(0.);
+            let mut top = y.max(0.);
+            for &[a, b, c] in &labels {
+                if left < a + c && left + width > a && top < b + 24. && top + 24. > b {
+                    top = b + 24.;
+                }
+            }
+            labels.push([left, top, width]);
+            paint(
+                [left, top, width, 24.],
+                Content::Texture(view.label.clone()),
+            )?;
+            for rect in [
+                [x, y, w, 2.],
+                [x, y + h - 2., w, 2.],
+                [x, y, 2., h],
+                [x + w - 2., y, 2., h],
+            ] {
+                paint(rect, Content::Solid([0.8, 0.55, 0.18, 0.85]))?;
+            }
+        }
+        Ok(())
+    }
+}

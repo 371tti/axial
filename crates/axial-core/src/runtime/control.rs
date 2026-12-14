@@ -166,9 +166,12 @@ impl<W: WindowManager> Runtime<W> {
                 if self.desktop.viewport_id(&name).is_some() {
                     return Err(format!("agent name conflicts with viewport {name:?}").into());
                 }
-                let id =
-                    self.desktop
-                        .add_viewport(name.clone(), self.desktop.size, Camera::default());
+                let id = self.desktop.add_viewport(
+                    &self.renderer,
+                    name.clone(),
+                    self.desktop.size,
+                    Camera::default(),
+                )?;
                 self.control.publish_viewport(id, &name);
                 Some(id)
             };
@@ -351,6 +354,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 self.control.unpublish_viewport(id);
                 self.desktop.views.remove(&id);
+                self.desktop.dirty = true;
                 // Already submitted GPU work retains its original reply and textures.
                 self.controls.pending.retain(|(target, answer)| {
                     if *target == id {
@@ -369,9 +373,12 @@ impl<W: WindowManager> Runtime<W> {
                 {
                     return Err("expected a unique viewport NAME".into());
                 }
-                let id =
-                    self.desktop
-                        .add_viewport((*name).into(), self.desktop.size, Camera::default());
+                let id = self.desktop.add_viewport(
+                    &self.renderer,
+                    (*name).into(),
+                    self.desktop.size,
+                    Camera::default(),
+                )?;
                 self.control.publish_viewport(id, name);
                 return Ok(id.to_string());
             }
@@ -475,6 +482,7 @@ impl<W: WindowManager> Runtime<W> {
                 if !(0.05..=20.).contains(&scale) {
                     return Err("scale outside 0.05..20".into());
                 }
+                self.desktop.dirty = true;
                 self.desktop.views.get_mut(&viewport).unwrap().camera = Camera {
                     origin: [x.parse()?, y.parse()?],
                     scale,

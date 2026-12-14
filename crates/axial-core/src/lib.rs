@@ -184,6 +184,8 @@ impl Default for Effect {
 }
 
 pub struct Layout {
+    /// Animated camera used for screen-space overview guides.
+    pub overview: Option<Camera>,
     pub camera: Camera,
     pub items: Vec<LayoutItem>,
     pub next_frame: bool,

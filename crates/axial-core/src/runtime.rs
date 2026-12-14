@@ -166,13 +166,14 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     )?;
     for (id, screen) in screens.iter().enumerate().skip(1) {
         rt.desktop.add_viewport(
+            &rt.renderer,
             format!("Axial-{}", id + 1),
             [screen.mode.width, screen.mode.height],
             crate::Camera {
                 origin: screen.origin,
                 ..Default::default()
             },
-        );
+        )?;
     }
     rt.desktop.physical_count = screens.len();
     rt.register_wayland(&event_loop, clients)?;

@@ -97,6 +97,7 @@ pub(super) struct Surface {
 
 pub(super) struct Viewport {
     pub name: String,
+    pub label: TextureRef,
     pub size: [u32; 2],
     pub camera: crate::Camera,
 }
@@ -127,6 +128,7 @@ impl Desktop {
                 0,
                 Viewport {
                     name: "Axial-1".into(),
+                    label: label(renderer, "Axial-1")?,
                     size,
                     camera: Default::default(),
                 },
@@ -151,11 +153,27 @@ impl Desktop {
         self.view_for(control, self.active)
     }
 
-    pub fn add_viewport(&mut self, name: String, size: [u32; 2], camera: crate::Camera) -> usize {
+    pub fn add_viewport(
+        &mut self,
+        renderer: &Renderer,
+        name: String,
+        size: [u32; 2],
+        camera: crate::Camera,
+    ) -> Result<usize> {
+        let label = label(renderer, &name)?;
         let id = self.next_view;
         self.next_view += 1;
-        self.views.insert(id, Viewport { name, size, camera });
-        id
+        self.views.insert(
+            id,
+            Viewport {
+                name,
+                label,
+                size,
+                camera,
+            },
+        );
+        self.dirty = true;
+        Ok(id)
     }
 
     pub fn viewport_id(&self, name: &str) -> Option<usize> {
@@ -363,4 +381,22 @@ fn arrow(renderer: &Renderer) -> Result<TextureRef> {
         TextureFormat::Argb8888Premultiplied,
         &pixels,
     )
+}
+
+fn label(renderer: &Renderer, name: &str) -> Result<TextureRef> {
+    use font8x8::{BASIC_FONTS, UnicodeFonts};
+    // Viewport names are validated ASCII. Rasterize only once per viewport.
+    let width = 8 * name.len() + 6;
+    let mut pixels = [39, 27, 19, 255].repeat(width * 12);
+    for (i, c) in name.chars().enumerate() {
+        for (y, row) in BASIC_FONTS.get(c).unwrap().into_iter().enumerate() {
+            for x in 0..8 {
+                if row & (1 << x) != 0 {
+                    let at = ((y + 2) * width + 3 + i * 8 + x) * 4;
+                    pixels[at..at + 4].copy_from_slice(&[159, 230, 255, 255]);
+                }
+            }
+        }
+    }
+    renderer.upload_texture(width as u32, 12, TextureFormat::Xrgb8888, &pixels)
 }
