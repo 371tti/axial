@@ -45,6 +45,14 @@ impl Default for Viewport {
 }
 
 impl Viewport {
+    pub fn switch_camera(&mut self, camera: Camera) -> Camera {
+        let previous = self.normal;
+        self.normal = camera;
+        self.scale = 1.;
+        self.anchor = [0.; 2];
+        previous
+    }
+
     pub fn camera(self) -> Camera {
         let mut camera = self.normal;
         zoom(&mut camera, self.anchor, self.scale);

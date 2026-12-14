@@ -245,6 +245,11 @@ pub struct RectanglePlacement {
 }
 
 pub trait WindowManager {
+    /// Return the previous camera, or refuse a switch during a gesture.
+    fn switch_viewport(&mut self, _camera: Camera) -> Option<Camera> {
+        None
+    }
+
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;

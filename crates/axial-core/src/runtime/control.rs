@@ -1,7 +1,7 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{fs::MetadataExt, net::UnixStream},
     sync::{Arc, mpsc},
@@ -18,11 +18,11 @@ use smithay::{
 };
 
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
-use crate::{Camera, Layout, LayoutItem, Result, draw::DrawList};
+use crate::{Camera, Layout, LayoutItem, Result};
 
 enum Reply {
     Line(String),
-    Frame(FrameReadback),
+    Frame([u32; 2], FrameReadback),
 }
 type Answer = mpsc::Sender<Reply>;
 type Request = (usize, String, Answer);
@@ -30,7 +30,7 @@ type Request = (usize, String, Answer);
 struct Agent {
     name: String,
     owner: Option<String>,
-    camera: Camera,
+    viewport: Option<usize>,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
     focus: Option<WlSurface>,
@@ -42,58 +42,62 @@ struct Agent {
 pub(super) struct Controls {
     seats: Vec<Agent>,
     pool_start: Option<usize>,
-    primary: Option<Answer>,
     pending: VecDeque<(usize, Answer)>,
-    submitted: Option<Answer>,
+    submitted: HashMap<usize, ([u32; 2], Answer)>,
 }
 
 impl Controls {
-    pub fn primary_pending(&self) -> bool {
-        self.primary.is_some()
+    pub fn pending(&self, id: usize) -> bool {
+        self.pending.iter().any(|(i, _)| *i == id)
     }
 
-    pub fn next_virtual(&self, wl: &axial_wl::WaylandControl, last: usize) -> Option<usize> {
-        let count = self.seats.len();
-        (last + 1..count).chain(0..=last).find(|&index| {
-            if index == 0 {
-                return wl.screencopy_cursor(axial_wl::CaptureSource::Physical(0)) == Some(false);
-            }
-            wl.screencopy_cursor(axial_wl::CaptureSource::Virtual(index))
-                .is_some()
-                || self.pending.iter().any(|(i, _)| *i == index)
-        })
+    pub fn next_virtual(
+        &self,
+        wl: &axial_wl::WaylandControl,
+        last: usize,
+        physical_count: usize,
+        count: usize,
+    ) -> Option<usize> {
+        (last + 1..count)
+            .chain(physical_count..=last)
+            .find(|&index| {
+                wl.screencopy_cursor(axial_wl::CaptureSource::Virtual(index))
+                    .is_some()
+                    || self.pending(index)
+            })
     }
 
-    pub fn begin_capture(&mut self, viewport: usize) -> bool {
-        self.submitted = if viewport != 0 {
-            self.pending
-                .iter()
-                .position(|(i, _)| *i == viewport)
-                .map(|at| self.pending.remove(at).unwrap().1)
-        } else {
-            self.primary.take()
+    pub fn begin_capture(&mut self, viewport: usize, output: usize, size: [u32; 2]) -> bool {
+        let Some(at) = self.pending.iter().position(|(id, _)| *id == viewport) else {
+            return false;
         };
-        self.submitted.is_some()
+        let (_, sender) = self.pending.remove(at).unwrap();
+        self.submitted.insert(output, (size, sender));
+        true
     }
 
-    pub fn local_readback(&self, frame_id: u64, pixels: &[u8]) -> Option<FrameReadback> {
-        self.submitted.as_ref().map(|_| FrameReadback {
+    pub fn local_readback(
+        &self,
+        output: usize,
+        frame_id: u64,
+        pixels: &[u8],
+    ) -> Option<FrameReadback> {
+        self.submitted.contains_key(&output).then(|| FrameReadback {
             frame_id,
             pixels: pixels.to_vec(),
         })
     }
 
-    pub fn complete(&mut self, result: Result<FrameReadback>) -> Result<()> {
+    pub fn complete(&mut self, output: usize, result: Result<FrameReadback>) -> Result<()> {
+        let Some((size, sender)) = self.submitted.remove(&output) else {
+            return result.map(|_| ());
+        };
         let reply = match result {
-            Ok(frame) => Reply::Frame(frame),
+            Ok(frame) => Reply::Frame(size, frame),
             Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
             Err(e) => Reply::Line(format!("ERR {e}")),
         };
-        if let Some(sender) = self.submitted.take() {
-            let _ = sender.send(reply);
-        } else if let Reply::Line(error) = reply {
-            eprintln!("axial: screencopy: {error}");
-        }
+        let _ = sender.send(reply);
         Ok(())
     }
 
@@ -171,10 +175,23 @@ impl<W: WindowManager> Runtime<W> {
         let fixed = std::iter::once("seat0").chain(secondary).map(String::from);
         let pool = (1..=reserved).map(|n| format!("reserved-{n}"));
         for (index, name) in fixed.chain(pool).enumerate() {
+            let pooled = index >= pool_start && reserved > 0;
+            let viewport = if index == 0 || pooled {
+                (index == 0).then_some(0)
+            } else {
+                if self.desktop.views.iter().any(|view| view.name == name) {
+                    return Err(format!("agent name conflicts with viewport {name:?}").into());
+                }
+                let id =
+                    self.desktop
+                        .add_viewport(name.clone(), self.desktop.size, Camera::default());
+                self.control.publish_viewport(id, &name);
+                Some(id)
+            };
             self.controls.seats.push(Agent {
                 name: name.clone(),
                 owner: None,
-                camera: Camera::default(),
+                viewport,
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
                 focus: None,
@@ -182,7 +199,7 @@ impl<W: WindowManager> Runtime<W> {
                 buttons: HashSet::new(),
             });
             if index != 0 {
-                self.control.add_seat(&name, keyboard, index < pool_start)?;
+                self.control.add_seat(&name, keyboard)?;
                 if index > pool_start {
                     continue;
                 }
@@ -198,7 +215,6 @@ impl<W: WindowManager> Runtime<W> {
             let count = if pooled { reserved } else { 1 };
             let active: Vec<_> = (0..count).map(|_| Arc::new(())).collect();
             let tx = tx.clone();
-            let size = self.desktop.size;
             handle.insert_source(
                 Generic::new(listener, Interest::READ, Mode::Level),
                 move |_, listener, _| {
@@ -212,7 +228,7 @@ impl<W: WindowManager> Runtime<W> {
                             .name(format!("axial-control-{index}"))
                             .spawn(move || {
                                 let _guard = guard;
-                                if let Err(err) = serve(stream, index, size, readonly, &tx) {
+                                if let Err(err) = serve(stream, index, readonly, &tx) {
                                     eprintln!("axial: control connection: {err}");
                                 }
                                 // The channel preserves order across disconnect and reconnect.
@@ -229,8 +245,7 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn refresh_agent_focus(&mut self) {
         let exclusive = self.desktop.exclusive_layer();
         for (index, agent) in self.controls.seats.iter_mut().enumerate().skip(1) {
-            if self.controls.pool_start.is_some_and(|start| index >= start) && agent.owner.is_none()
-            {
+            if agent.viewport.is_none() {
                 continue;
             }
             self.control.select_seat(index);
@@ -239,55 +254,40 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.surfaces.contains_key(root)
                         && (self.desktop.id(root).is_some() || self.desktop.focusable_layer(root))
                 });
-                self.control
-                    .focus(exclusive.clone().or_else(|| agent.focus.clone()));
+                self.control.focus(
+                    exclusive
+                        .clone()
+                        .filter(|_| agent.viewport == Some(0))
+                        .or_else(|| agent.focus.clone()),
+                );
             }
         }
         self.control.select_seat(0);
     }
 
     fn layout_for(&self, index: usize, now: Instant) -> Layout {
-        let mut desktop = self.desktop.view(&self.control);
+        let agent = &self.controls.seats[index];
+        let id = agent
+            .viewport
+            .expect("layout requires an assigned viewport");
+        let mut desktop = self.desktop.view_for(&self.control, id);
         if index != 0 {
-            let agent = &self.controls.seats[index];
             desktop.pointer_position = agent.pointer;
-            desktop.viewport = Some(agent.camera);
         }
         self.wm.layout(&desktop, now)
     }
 
-    pub(super) fn virtual_frame(
-        &mut self,
-        index: usize,
-        cursor: bool,
-        now: Instant,
-    ) -> Result<(Layout, DrawList)> {
-        self.control.select_seat(index);
-        let layout = self.layout_for(index, now);
-        self.control.select_seat(0);
-        let list = if index == 0 {
-            self.desktop.draw_at(
-                &layout,
-                self.desktop.pointer,
-                &CursorImageStatus::Hidden,
-                true,
-                self.desktop.size,
-            )?
-        } else {
-            let seat = &self.controls.seats[index];
-            self.desktop.draw_at(
-                &layout,
-                seat.pointer,
-                if cursor {
-                    &seat.cursor
-                } else {
-                    &CursorImageStatus::Hidden
-                },
-                false,
-                self.desktop.size,
-            )?
-        };
-        Ok((layout, list))
+    pub(super) fn cursors(
+        &self,
+        id: usize,
+    ) -> impl Iterator<Item = ([f64; 2], &CursorImageStatus)> {
+        self.controls
+            .seats
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, seat)| {
+                (index != 0 && seat.viewport == Some(id)).then_some((seat.pointer, &seat.cursor))
+            })
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
@@ -317,11 +317,15 @@ impl<W: WindowManager> Runtime<W> {
             let _ = answer.send(Reply::Line(reply));
             return Ok(());
         }
-        if line == "capture" {
-            if index == 0 {
-                self.controls.primary = Some(answer);
+        if line == "capture" || line.starts_with("capture ") {
+            let id = match line.strip_prefix("capture ") {
+                Some(name) => self.desktop.views.iter().position(|v| v.name == name),
+                None => seat.viewport,
+            };
+            if let Some(id) = id {
+                self.controls.pending.push_back((id, answer));
             } else {
-                self.controls.pending.push_back((index, answer));
+                let _ = answer.send(Reply::Line("ERR unknown or unassigned viewport".into()));
             }
             return Ok(());
         }
@@ -341,10 +345,56 @@ impl<W: WindowManager> Runtime<W> {
         let mut args = line.split_ascii_whitespace();
         let op = args.next().unwrap_or("");
         let args: Vec<_> = args.collect();
-        let [width, height] = self.desktop.size;
         let primary = index == 0;
         let seat = &mut self.controls.seats[index];
         match (op, args.as_slice()) {
+            ("create", [name]) if !primary => {
+                if name.is_empty()
+                    || name.len() > 32
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    || self.desktop.views.iter().any(|v| v.name == *name)
+                {
+                    return Err("expected a unique viewport NAME".into());
+                }
+                let id =
+                    self.desktop
+                        .add_viewport((*name).into(), self.desktop.size, Camera::default());
+                self.control.publish_viewport(id, name);
+                return Ok(id.to_string());
+            }
+            ("attach", [_]) | ("detach", []) if !primary => {
+                if !seat.buttons.is_empty()
+                    || !seat.keys.is_empty()
+                    || self.control.pointer_is_grabbed()
+                    || self.control.keyboard_is_grabbed()
+                {
+                    return Err("cannot reassign while input is held or grabbed".into());
+                }
+                let target = args
+                    .first()
+                    .map(|name| {
+                        self.desktop
+                            .views
+                            .iter()
+                            .position(|v| v.name == *name)
+                            .ok_or("unknown viewport")
+                    })
+                    .transpose()?;
+                if target == seat.viewport {
+                    return Ok(String::new());
+                }
+                seat.viewport = target;
+                seat.focus = None;
+                self.control.focus(None);
+                self.control.pointer_motion(seat.pointer, None, time);
+                self.desktop.dirty = true;
+                if let Some(id) = target {
+                    seat.pointer = self.desktop.views[id].size.map(|n| f64::from(n) / 2.);
+                    self.repoint(index, time)?;
+                }
+            }
             ("", []) => {
                 for button in std::mem::take(&mut seat.buttons) {
                     if primary {
@@ -366,14 +416,18 @@ impl<W: WindowManager> Runtime<W> {
                     self.control.focus(None);
                     let seat = &mut self.controls.seats[index];
                     if seat.owner.take().is_some() {
-                        seat.camera = Camera::default();
+                        self.desktop.dirty |= seat.viewport.is_some();
+                        seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
                         self.control.pointer_motion(seat.pointer, None, time);
                     }
                 }
             }
+            _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
             ("info", []) => {
+                let id = seat.viewport.unwrap();
+                let [width, height] = self.desktop.views[id].size;
                 let [x, y] = if primary {
                     self.desktop.pointer
                 } else {
@@ -383,7 +437,7 @@ impl<W: WindowManager> Runtime<W> {
                 let [left, top] = camera.origin;
                 let focus = self
                     .desktop
-                    .view(&self.control)
+                    .view_for(&self.control, id)
                     .focused_window
                     .map_or(0, |w| w.get());
                 return Ok(format!(
@@ -408,18 +462,30 @@ impl<W: WindowManager> Runtime<W> {
                 return Ok(result.join(" "));
             }
             ("view", [x, y, scale]) if !primary => {
+                let viewport = seat.viewport.ok_or("seat has no viewport")?;
+                if viewport < self.desktop.physical_count {
+                    return Err("view changes require a buffer viewport".into());
+                }
                 let scale = scale.parse()?;
                 if !(0.05..=20.).contains(&scale) {
                     return Err("scale outside 0.05..20".into());
                 }
-                seat.camera = Camera {
+                self.desktop.views[viewport].camera = Camera {
                     origin: [x.parse()?, y.parse()?],
                     scale,
                     fractional_offset: [0.; 2],
                 };
-                self.repoint(index, time)?;
+                // A shared camera moves the scene under every attached pointer.
+                for other in 1..self.controls.seats.len() {
+                    if self.controls.seats[other].viewport == Some(viewport) {
+                        self.control.select_seat(other);
+                        self.repoint(other, time)?;
+                    }
+                }
             }
             ("move", [x, y]) => {
+                let id = seat.viewport.unwrap();
+                let [width, height] = self.desktop.views[id].size;
                 let pos = [x.parse::<f64>()?, y.parse::<f64>()?];
                 if !(0. ..f64::from(width)).contains(&pos[0])
                     || !(0. ..f64::from(height)).contains(&pos[1])
@@ -513,7 +579,13 @@ impl<W: WindowManager> Runtime<W> {
         let layout = self.layout_for(index, Instant::now());
         let pointer = self.controls.seats[index].pointer;
         let grab = self.control.implicit_grab_surface();
-        let hit = self.desktop.hit_at(&layout, grab.as_ref(), pointer)?;
+        let viewport = self.controls.seats[index]
+            .viewport
+            .ok_or("seat has no viewport")?;
+        self.desktop.dirty |= viewport < self.desktop.physical_count;
+        let hit = self
+            .desktop
+            .hit_on(&layout, grab.as_ref(), pointer, viewport)?;
         self.control.pointer_motion(
             pointer,
             hit.as_ref().map(|h| (h.surface.clone(), h.local)),
@@ -534,7 +606,6 @@ fn change(held: &mut HashSet<u32>, code: u32, state: &str) -> Result<bool> {
 fn serve(
     stream: UnixStream,
     index: usize,
-    [width, height]: [u32; 2],
     readonly: bool,
     tx: &channel::Sender<Request>,
 ) -> io::Result<()> {
@@ -559,7 +630,7 @@ fn serve(
         }
         match rx.recv() {
             Ok(Reply::Line(result)) => writeln!(stream.get_mut(), "{result}")?,
-            Ok(Reply::Frame(frame)) => {
+            Ok(Reply::Frame([width, height], frame)) => {
                 writeln!(
                     stream.get_mut(),
                     "BGRA8 {width} {height} {}",

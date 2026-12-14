@@ -455,24 +455,26 @@ impl WaylandControl {
         &mut self,
         name: &str,
         config: &KeyboardConfig,
-        viewport: bool,
     ) -> Result<usize, Box<dyn Error>> {
         let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
         seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         seat.add_pointer();
-        if viewport && self.state.copies.enabled {
+        self.inputs.push(seat);
+        Ok(self.inputs.len() - 1)
+    }
+
+    pub fn publish_viewport(&mut self, index: usize, name: &str) {
+        if self.state.copies.enabled {
             self.state
                 .display
                 .create_global::<ProtocolState, wl_output::WlOutput, _>(
                     4,
                     screencopy::Viewport {
-                        index: self.inputs.len(),
+                        index,
                         name: name.into(),
                     },
                 );
         }
-        self.inputs.push(seat);
-        Ok(self.inputs.len() - 1)
     }
 
     pub fn select_seat(&mut self, index: usize) {

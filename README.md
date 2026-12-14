@@ -121,7 +121,7 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport は一般アプリやシェルのモニター一覧には出ません。
 
-配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。物理画面は各出力のページフリップ、仮想 Viewport は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
+配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
 
 `run.sh` は専用 D-Bus で [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
 
@@ -145,7 +145,7 @@ target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 1
 
 `--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面のワールド座標の左上です。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
 
-現在は追加画面を固定カメラで表示します。入力とパネルは主画面用です。画面共有は出力ごとに選べます。端子の切断時はセッションを終了します。回転と稼働中の画面追加は未対応です。
+主画面から指定順に右へ並びます。すべての物理画面で seat0 を共有し、ポインタを左右の端から移すと移動先のカメラを Home で操作できます。操作中と Grab 中は移動しません。パネルは主画面用です。画面共有は出力ごとに選べます。端子の切断時はセッションを終了します。回転と稼働中の画面追加は未対応です。
 
 ## TTY での表示確認
 
@@ -173,7 +173,7 @@ YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実�
 
 起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は0です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
 
-予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、同じ接続で下記の Computer Use 操作が使えます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
+予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
 
 起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。
 
@@ -188,17 +188,20 @@ target/debug/axial --headless 1280x720 --duration 120 --capture --agent alice --
   zenity --text-info --filename=README.md --width=800 --height=500
 ```
 
-- 既定では制御用ソケットを作りません。`--capture` は主画面の読み取り専用、`--agent NAME` は独立したカメラ、ポインタ、キーボードを持つ追加 Seat です。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含むため `--capture` と併用できません。
+- 既定では制御用ソケットを作りません。`--capture` は主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含むため `--capture` と併用できません。
 - 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。アプリによっては最初の Seat しか認識しません。
 - `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
 - 1 行 1 要求、改行込み 256 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。
 
 | 要求 | 内容 |
 |---|---|
+| `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない。セッション終了まで保持 |
+| `attach NAME` | 追加 Seat の入力先を選択。物理画面は `Axial-1`、`Axial-2` など |
+| `detach` | 入力先を外し、Seat と Viewport は残す |
 | `info` | 幅、高さ、ポインタ X Y、カメラ原点 X Y、倍率、フォーカス中のウィンドウ ID（なしは 0） |
 | `windows` | ウィンドウごとの `ID,X,Y,幅,高さ` を空白区切りで返す。座標は画面基準、画面外も含む |
-| `capture` | カーソルを含む合成画像を取得 |
-| `view X Y SCALE` | 追加 Seat のカメラを整数のワールド座標と倍率 0.05〜20 に設定 |
+| `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
+| `view X Y SCALE` | 割り当て先の外部取得用 Viewport のカメラを整数のワールド座標と倍率 0.05〜20 に設定 |
 | `move X Y` | 画面内の絶対座標に移動 |
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
 | `key 30 down` / `key 30 up` | evdev キー。30 は A |

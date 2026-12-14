@@ -64,6 +64,7 @@ struct Screen {
     flip: Option<Instant>,
     readback: Option<axial_renderer::Readback>,
     dirty: bool,
+    copied_without_cursor: bool,
     retry: Retry,
 }
 
@@ -76,6 +77,7 @@ impl Screen {
             flip: None,
             readback: None,
             dirty: true,
+            copied_without_cursor: false,
             retry: Retry::default(),
         }
     }
@@ -162,6 +164,17 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
+    for (id, screen) in screens.iter().enumerate().skip(1) {
+        rt.desktop.add_viewport(
+            format!("Axial-{}", id + 1),
+            [screen.mode.width, screen.mode.height],
+            crate::Camera {
+                origin: screen.origin,
+                ..Default::default()
+            },
+        );
+    }
+    rt.desktop.physical_count = screens.len();
     rt.register_wayland(&event_loop, clients)?;
     rt.register_controls(
         &event_loop,
@@ -328,22 +341,14 @@ impl<W: WindowManager> Runtime<W> {
                 timestamp.map(|_| pixels),
                 timestamp.unwrap_or_default(),
             );
-            if output == 0 {
-                self.controls.local_readback(id, pixels)
-            } else {
-                None
-            }
+            self.controls.local_readback(output, id, pixels)
         });
         match result {
-            Ok(Some(local)) => self.controls.complete(Ok(local)),
+            Ok(Some(local)) => self.controls.complete(output, Ok(local)),
             Ok(None) => Ok(()),
             Err(e) => {
                 self.control.finish_screencopy(output, None, Duration::ZERO);
-                if output == 0 {
-                    self.controls.complete(Err(e))
-                } else {
-                    Err(e)
-                }
+                self.controls.complete(output, Err(e))
             }
         }
     }
@@ -364,7 +369,8 @@ impl<W: WindowManager> Runtime<W> {
         let mut next_screen = 0;
         let mut next_frame = start;
         let mut last_virtual = false;
-        let mut last_view = 0;
+        let mut copy_only = None;
+        let mut last_view = screens.len() - 1;
 
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -403,7 +409,14 @@ impl<W: WindowManager> Runtime<W> {
             {
                 gpu_deadline = None;
                 let id = completed.target;
-                if id != RenderTargetId::VIRTUAL
+                if let Some(index) = copy_only.take() {
+                    let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
+                    self.complete_capture(
+                        index,
+                        completed.readback.ok_or("missing capture")?,
+                        Some(timestamp.into()),
+                    )?;
+                } else if id != RenderTargetId::VIRTUAL
                     && let Some(kms) = output.as_deref_mut()
                 {
                     let index = screens
@@ -453,61 +466,57 @@ impl<W: WindowManager> Runtime<W> {
                     screen.dirty = true;
                 }
             }
-            let wants_primary = screens[0].dirty
-                || self.control.has_callbacks(0)
-                || self.controls.primary_pending()
-                || self.control.screencopy_cursor(CaptureSource::Physical(0)) == Some(true);
+            let requested = |i: usize| {
+                self.control.has_callbacks(i)
+                    || self.controls.pending(i)
+                    || self
+                        .control
+                        .screencopy_cursor(CaptureSource::Physical(i))
+                        .is_some()
+            };
+            let wants_primary = screens[0].dirty || requested(0);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
                 .find(|&i| {
                     let screen = &mut screens[i];
                     screen.flip.is_none()
                         && screen.retry.ready(now)
-                        && if i == 0 {
-                            wants_primary && (output.is_some() || now >= next_frame)
-                        } else {
-                            screen.dirty
-                                || self.control.has_callbacks(i)
-                                || self
-                                    .control
-                                    .screencopy_cursor(CaptureSource::Physical(i))
-                                    .is_some()
-                        }
+                        && (output.is_some() || now >= next_frame)
+                        && (screen.dirty || requested(i))
                 });
             let screen_id = due.unwrap_or(0);
-            let pending_view = self.controls.next_virtual(&self.control, last_view);
+            let pending_view = self.controls.next_virtual(
+                &self.control,
+                last_view,
+                screens.len(),
+                self.desktop.views.len(),
+            );
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
             let virtual_due = screens[0].readback.is_none()
                 && pending_view.is_some()
                 && (due.is_none() || !last_virtual);
-            let viewport = if virtual_due {
-                pending_view.unwrap()
-            } else {
-                0
-            };
-            let output_id = if virtual_due { 0 } else { screen_id };
-            let source = if viewport == 0 {
-                CaptureSource::Physical(output_id)
-            } else {
-                CaptureSource::Virtual(viewport)
-            };
-            let cursor = if !virtual_due && screen_id == 0 {
-                true
-            } else {
-                self.control.screencopy_cursor(source).unwrap_or(true)
-            };
             if !self.stop && gpu_deadline.is_none() && (due.is_some() || virtual_due) {
-                let (target, layout, list) = if virtual_due {
-                    let (layout, list) = self.virtual_frame(viewport, cursor, now)?;
-                    // Headless has no active scanout, so its second target is free.
-                    let target = if output.is_some() {
+                let viewport = if virtual_due {
+                    pending_view.unwrap()
+                } else {
+                    screen_id
+                };
+                let output_id = if virtual_due { 0 } else { screen_id };
+                let source = if viewport < screens.len() {
+                    CaptureSource::Physical(viewport)
+                } else {
+                    CaptureSource::Virtual(viewport)
+                };
+                let cursor = (!virtual_due && screens[screen_id].copied_without_cursor)
+                    || self.control.screencopy_cursor(source).unwrap_or(true);
+                let target = if virtual_due {
+                    if output.is_some() {
                         self.renderer.enable_virtual_target()?;
                         RenderTargetId::VIRTUAL
                     } else {
                         RenderTargetId::SECOND
-                    };
-                    (target, layout, list)
+                    }
                 } else {
                     let index = match output.as_ref() {
                         Some(kms) => kms
@@ -515,35 +524,28 @@ impl<W: WindowManager> Runtime<W> {
                             .ok_or("no free scanout after flip")?,
                         None => 0,
                     };
-                    let screen = &screens[screen_id];
-                    let mut view = self.desktop.view(&self.control);
-                    let size = [screen.mode.width, screen.mode.height];
-                    if screen_id != 0 {
-                        view.viewport = Some(crate::Camera {
-                            origin: screen.origin,
-                            ..Default::default()
-                        });
-                        view.output_size = size;
-                        view.work_area = [0, 0, size[0] as i32, size[1] as i32];
-                    }
-                    let layout = self.wm.layout(&view, now);
-                    let list = if screen_id == 0 {
-                        self.refresh_pointer(&layout)?;
-                        self.drain_wayland()?;
-                        self.desktop.draw(&layout)?
-                    } else {
-                        self.desktop.draw_at(
-                            &layout,
-                            [0.; 2],
-                            &smithay::input::pointer::CursorImageStatus::Hidden,
-                            false,
-                            size,
-                        )?
-                    };
-                    (screen.targets[index], layout, list)
+                    screens[screen_id].targets[index]
                 };
+                let layout = self
+                    .wm
+                    .layout(&self.desktop.view_for(&self.control, viewport), now);
+                if viewport == self.desktop.active && !virtual_due {
+                    self.refresh_pointer(&layout)?;
+                    self.drain_wayland()?;
+                }
+                let cursors = (viewport == self.desktop.active)
+                    .then_some((self.desktop.pointer, &self.desktop.cursor))
+                    .into_iter()
+                    .chain(self.cursors(viewport))
+                    .filter(|_| cursor);
+                let list = self.desktop.draw_viewport(&layout, viewport, cursors)?;
                 let time = start.elapsed().as_secs_f32();
-                let local = output_id == 0 && cursor && self.controls.begin_capture(viewport);
+                let local = cursor
+                    && self.controls.begin_capture(
+                        viewport,
+                        output_id,
+                        self.desktop.views[viewport].size,
+                    );
                 let capture = self.control.begin_screencopy(source, cursor) || local;
                 let submission = if capture {
                     self.renderer
@@ -555,10 +557,17 @@ impl<W: WindowManager> Runtime<W> {
                 match submission {
                     Ok(()) => {
                         last_virtual = virtual_due;
-                        if virtual_due {
+                        if !virtual_due && !cursor {
+                            // Read the free target without replacing the scanout with a cursorless image.
+                            copy_only = Some(screen_id);
+                            screens[screen_id].copied_without_cursor = true;
+                            screens[screen_id].dirty = true;
+                            next_screen = (screen_id + 1) % screens.len();
+                        } else if virtual_due {
                             last_view = viewport;
                             self.control.begin_virtual_frame(&list.visible);
                         } else {
+                            screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);
                             screens[screen_id].dirty = layout.next_frame;
                             next_screen = (screen_id + 1) % screens.len();
@@ -569,8 +578,8 @@ impl<W: WindowManager> Runtime<W> {
                     Err(e) if capture => {
                         self.control
                             .finish_screencopy(output_id, None, Duration::ZERO);
-                        if output_id == 0 {
-                            self.controls.complete(Err(e))?;
+                        if local {
+                            self.controls.complete(output_id, Err(e))?;
                         } else if is_device_lost(e.as_ref()) {
                             return Err(e);
                         } else {
@@ -669,6 +678,7 @@ impl<W: WindowManager> Runtime<W> {
                 WlEvent::CursorImageChanged(seat, image) => {
                     if seat != "seat0" {
                         self.controls.cursor(&seat, image);
+                        self.desktop.dirty = true;
                         continue;
                     }
                     self.desktop.cursor = image;

@@ -219,8 +219,9 @@ impl Desktop {
     fn elements(
         &self,
         layout: &Layout,
-        primary_draw: bool,
+        id: usize,
         extent: [u32; 2],
+        mutate_popup: bool,
         mut visit: impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<()> {
         let camera = layout.camera;
@@ -230,7 +231,7 @@ impl Desktop {
         {
             return Err("invalid camera transform".into());
         }
-        if self.layer_elements(true, &mut visit)? {
+        if id == 0 && self.layer_elements(true, &mut visit)? {
             return Ok(());
         }
         for item in layout.items.iter().rev() {
@@ -293,7 +294,7 @@ impl Desktop {
                     } else {
                         (end, None)
                     };
-                    if primary_draw {
+                    if mutate_popup {
                         // Keep popup constraints inside Smithay's i32 arithmetic range.
                         let limit = f64::from(i32::MAX / 8);
                         let origin = projection
@@ -367,7 +368,9 @@ impl Desktop {
                 }
             }
         }
-        self.layer_elements(false, &mut visit)?;
+        if id == 0 {
+            self.layer_elements(false, &mut visit)?;
+        }
         Ok(())
     }
 
@@ -418,17 +421,18 @@ impl Desktop {
     }
 
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
-        self.hit_at(layout, grab, self.pointer)
+        self.hit_on(layout, grab, self.pointer, self.active)
     }
 
-    pub fn hit_at(
+    pub fn hit_on(
         &self,
         layout: &Layout,
         grab: Option<&WlSurface>,
         pointer: [f64; 2],
+        id: usize,
     ) -> Result<Option<Hit>> {
         let mut hit = None;
-        self.elements(layout, false, self.size, |element| {
+        self.elements(layout, id, self.views[id].size, false, |element| {
             if grab.is_none() && !contains(element.current_rect(), pointer) {
                 return Ok(false);
             }
@@ -448,7 +452,6 @@ impl Desktop {
             let accepts = if let Some(grab) = grab {
                 grab == surface
             } else {
-                // The traversal already holds this surface's lock.
                 state
                     .cached_state
                     .get::<SurfaceAttributes>()
@@ -472,79 +475,93 @@ impl Desktop {
         Ok(hit)
     }
 
-    pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
-        self.draw_at(layout, self.pointer, &self.cursor, true, self.size)
-    }
-
-    pub fn draw_at(
+    #[cfg(test)]
+    pub fn hit_at(
         &self,
         layout: &Layout,
-        pointer_position: [f64; 2],
-        cursor_image: &CursorImageStatus,
-        primary_draw: bool,
-        extent: [u32; 2],
+        grab: Option<&WlSurface>,
+        pointer: [f64; 2],
+    ) -> Result<Option<Hit>> {
+        self.hit_on(layout, grab, pointer, 0)
+    }
+
+    #[cfg(test)]
+    pub fn draw(&self, layout: &Layout) -> Result<DrawList> {
+        self.draw_viewport(
+            layout,
+            self.active,
+            std::iter::once((self.pointer, &self.cursor)),
+        )
+    }
+
+    pub fn draw_viewport<'a>(
+        &self,
+        layout: &Layout,
+        id: usize,
+        cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
     ) -> Result<DrawList> {
+        let extent = self.views[id].size;
         let mut list = DrawList {
             items: Vec::new(),
             visible: HashSet::new(),
         };
-        let pointer = pointer_position.map(f64::floor);
         let effect = Effect::default();
-        match cursor_image {
-            CursorImageStatus::Hidden => {}
-            CursorImageStatus::Named(_) => {
-                list.items.push(DrawItem {
+        for (pointer_position, cursor_image) in cursors {
+            let pointer = pointer_position.map(f64::floor);
+            match cursor_image {
+                CursorImageStatus::Hidden => {}
+                CursorImageStatus::Named(_) => list.items.push(DrawItem {
                     rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
                     transition: None,
                     uv: FULL_UV,
                     content: Content::Texture(self.arrow.clone()),
                     shader: effect.shader,
                     parameters: effect.parameters,
-                });
-            }
-            CursorImageStatus::Surface(root) => {
-                let hotspot = with_states(root, |states| {
-                    states
-                        .data_map
-                        .get::<CursorImageSurfaceData>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .hotspot
-                });
-                let mut result = Ok(());
-                self.tree(
-                    root,
-                    [-i64::from(hotspot.x), -i64::from(hotspot.y)],
-                    |surface, content, local, _| {
-                        let rect = Projection {
-                            position: pointer,
-                            scale: [1.; 2],
-                        }
-                        .offset(local)
-                        .rect(content.size.map(f64::from));
-                        match visible_rect(rect, 1., effect, extent) {
-                            Ok(Some(rect)) => {
-                                list.visible.insert(surface.clone());
-                                list.items.push(DrawItem {
-                                    rect,
-                                    transition: None,
-                                    uv: content.uv,
-                                    content: Content::Texture(content.texture.clone()),
-                                    shader: effect.shader,
-                                    parameters: effect.parameters,
-                                });
+                }),
+                CursorImageStatus::Surface(root) => {
+                    let hotspot = with_states(root, |states| {
+                        states
+                            .data_map
+                            .get::<CursorImageSurfaceData>()
+                            .unwrap()
+                            .lock()
+                            .unwrap()
+                            .hotspot
+                    });
+                    let mut result = Ok(());
+                    self.tree(
+                        root,
+                        [-i64::from(hotspot.x), -i64::from(hotspot.y)],
+                        |surface, content, local, _| {
+                            let rect = Projection {
+                                position: pointer,
+                                scale: [1.; 2],
                             }
-                            Ok(None) => {}
-                            Err(e) => result = Err(e),
-                        }
-                        result.is_err()
-                    },
-                );
-                result?;
+                            .offset(local)
+                            .rect(content.size.map(f64::from));
+                            match visible_rect(rect, 1., effect, extent) {
+                                Ok(Some(rect)) => {
+                                    list.visible.insert(surface.clone());
+                                    list.items.push(DrawItem {
+                                        rect,
+                                        transition: None,
+                                        uv: content.uv,
+                                        content: Content::Texture(content.texture.clone()),
+                                        shader: effect.shader,
+                                        parameters: effect.parameters,
+                                    });
+                                }
+                                Ok(None) => {}
+                                Err(e) => result = Err(e),
+                            }
+                            result.is_err()
+                        },
+                    );
+                    result?;
+                }
             }
         }
-        self.elements(layout, primary_draw, extent, |element| {
+        self.elements(layout, id, extent, id == self.active, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,
@@ -555,9 +572,6 @@ impl Desktop {
                 return Ok(false);
             };
             let (rect, transition) = if let Some(t) = element.transition {
-                // A long pan can cross the output with both endpoints too far
-                // away for f32. Resolve those positions in f64 before narrowing,
-                // keeping the original curve for the fragment shader's fade.
                 let (from, to) = render_rect(t.from)
                     .zip(render_rect(element.rect))
                     .unwrap_or((current, current));
@@ -589,7 +603,6 @@ impl Desktop {
             });
             Ok(false)
         })?;
-        // Paint back to front, including the software cursor and its children.
         list.items.reverse();
         Ok(list)
     }

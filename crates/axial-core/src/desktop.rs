@@ -24,7 +24,7 @@ pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
     pub work_area: [i32; 4],
-    /// Projection requested by an independent virtual seat.
+    /// Settled projection when the WM is controlling a different viewport.
     pub viewport: Option<crate::Camera>,
     pub pointer_position: [f64; 2],
     pub focused_window: Option<WindowId>,
@@ -95,7 +95,16 @@ pub(super) struct Surface {
     pub origin: [i32; 2],
 }
 
+pub(super) struct Viewport {
+    pub name: String,
+    pub size: [u32; 2],
+    pub camera: crate::Camera,
+}
+
 pub(super) struct Desktop {
+    pub views: Vec<Viewport>,
+    pub physical_count: usize,
+    pub active: usize,
     pub windows: HashMap<WindowId, ToplevelSurface>,
     pub imports: HashMap<WeakDmabuf, ImportedTexture>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
@@ -112,6 +121,13 @@ pub(super) struct Desktop {
 impl Desktop {
     pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
         Ok(Self {
+            views: vec![Viewport {
+                name: "Axial-1".into(),
+                size,
+                camera: Default::default(),
+            }],
+            physical_count: 1,
+            active: 0,
             windows: HashMap::new(),
             imports: HashMap::new(),
             layer_placements: Vec::new(),
@@ -127,15 +143,31 @@ impl Desktop {
     }
 
     pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
+        self.view_for(control, self.active)
+    }
+
+    pub fn add_viewport(&mut self, name: String, size: [u32; 2], camera: crate::Camera) -> usize {
+        let id = self.views.len();
+        self.views.push(Viewport { name, size, camera });
+        id
+    }
+
+    pub fn view_for(&self, control: &WaylandControl, id: usize) -> DesktopView<'_> {
+        let view = &self.views[id];
+        let [w, h] = view.size;
         let focused_window = control
             .keyboard_focus()
             .as_ref()
             .and_then(|surface| self.id(surface));
         DesktopView {
             desktop: self,
-            output_size: self.size,
-            work_area: self.work_area,
-            viewport: None,
+            output_size: view.size,
+            work_area: if id == 0 {
+                self.work_area
+            } else {
+                [0, 0, w as i32, h as i32]
+            },
+            viewport: (id != self.active).then_some(view.camera),
             pointer_position: self.pointer,
             focused_window,
         }

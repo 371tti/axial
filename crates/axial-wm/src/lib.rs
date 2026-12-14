@@ -372,6 +372,17 @@ fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
 }
 
 impl WindowManager for AxialWm {
+    fn switch_viewport(&mut self, camera: Camera) -> Option<Camera> {
+        if self.bindings.mod_held() || self.drag.is_some() {
+            return None;
+        }
+        self.view_motion = None;
+        for window in &mut self.windows {
+            window.motion = None;
+        }
+        Some(self.view.switch_camera(camera))
+    }
+
     fn shaders(&self) -> &[ShaderSource] {
         &[FADE_SHADER, GRID_SHADER]
     }
@@ -677,14 +688,15 @@ impl WindowManager for AxialWm {
     }
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
-        // A virtual seat uses the settled world geometry. Screen-space transitions
-        // and Mod guides belong to the physical viewport.
+        // Screen-space transitions and Mod guides belong to the active viewport.
         if let Some(camera) = desktop.viewport {
+            let mut view = self.view;
+            view.switch_camera(camera);
             let items = self
                 .windows
                 .iter()
                 .filter(|w| !w.minimized)
-                .filter_map(|w| w.target(desktop, self.view))
+                .filter_map(|w| w.target(desktop, view))
                 .map(|(placement, _)| LayoutItem::Window(placement))
                 .collect();
             return Layout {

@@ -145,7 +145,9 @@ ACK と Buffer Commit は区別する。応答まで現在の確定済み Conten
 
 ## 5. Logical Space / Layout
 
-単一の論理空間を複数の Viewport から参照する。ウィンドウ、重なり順、コミット済み Texture は共有し、Viewport ごとにカメラを持ち、入力時に Seat を割り当てる。主画面のアニメーションは別のカメラには適用しない。追加 Viewport は同じ出力寸法で要求時にだけ描画する。空間全体を覆う Image は作らない。
+単一の論理空間を複数の Viewport から参照する。ウィンドウ、重なり順、コミット済み Texture は共有し、Viewport は寸法とカメラを持つ。実画面への表示も外部へのバッファ提供も同じ Layout、当たり判定、合成を使う。消費先は描画要求、提出先と完了通知を決める。画面座標のアニメーションは操作対象の Viewport に限る。
+
+Seat は入力状態を持ち、Viewport とは独立して生成・保持・解放する。どちらも相手がゼロ個でも存在できる。複数 Seat は同じ Viewport を同時に操作でき、物理 Seat は複数画面を横断できる。割り当ての変更でカメラを初期化しない。空間全体を覆う Image は作らない。
 
 ```rust
 struct Rect {
@@ -466,11 +468,11 @@ Phase 0 は実機で確認した単一の出力構成を対象にする。製品
 
 ### Capture と Headless
 
-物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付け、同じ出力の PageFlip 完了時にのみその画像と時刻を返す。異なる出力の完了順序には依存しない。
+物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付ける。実画面と共有する画像は当該出力の PageFlip 完了時に返す。カーソル除外の取得専用画像は画面へ提出せず、GPU 完了時に返す。異なる出力の完了順序には依存しない。
 
 `render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に Frame ID と上から下に詰めた BGRA8 を渡す。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
 
-Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。追加 Seat は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
+Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
 ### Double Buffering
 
@@ -678,7 +680,7 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 
 - セッションの起動環境と外部シェル。パネルの配置、入力、予約領域を確認する。
 - 実際の EGL / Vulkan クライアントで DMA-BUF の取り込み、表示、再利用を確認する。
-- 同じ画面の描画と取得、カメラの異なる複数 Seat での入力・画像・切断を確認する。
+- 同じ画面の描画と取得、同一または異なる Viewport に割り当てた複数 Seat での入力・画像・切断を確認する。
 
 ### Phase 5 — Multiple Physical Outputs
 
