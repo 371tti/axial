@@ -1,16 +1,22 @@
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, UdpSocket},
-    process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 use super::{Session, line};
+use numr::runtime::wgpu::WgpuRuntime;
+use vidr::{
+    Dimensions, Rational,
+    decode::{ChromaLocation, ColorFacts, PixelFormat},
+    encode::{EncodeCodec, EncodeConfig, EncodeFrame, Encoder, RateControl},
+    frame::{ColorMatrix, HostFrame, rgba8_to_nv12_into, upload_planes},
+    vulkan::{VulkanDevice, VulkanEncoder, VulkanOptions},
+};
 
 pub struct Video {
-    child: Child,
     free: mpsc::Receiver<Vec<u8>>,
     submit: mpsc::Sender<Vec<u8>>,
     header: String,
@@ -48,90 +54,85 @@ impl Video {
         })?;
         udp.connect(peer)?;
         udp.set_write_timeout(Some(Duration::from_secs(1)))?;
-        let child = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-nostdin",
-                "-init_hw_device",
-                "vulkan=vk",
-                "-filter_hw_device",
-                "vk",
-                "-f",
-                "rawvideo",
-                "-pixel_format",
-                "bgra",
-                "-video_size",
-                &format!("{w}x{h}"),
-                "-framerate",
-                &fps.to_string(),
-                "-i",
-                "pipe:0",
-                "-vf",
-                "format=nv12,hwupload",
-                "-c:v",
-                "av1_vulkan",
-                "-tune",
-                "ll",
-                "-async_depth",
-                "1",
-                "-bf",
-                "0",
-                "-g",
-                &gop.to_string(),
-                "-rc_mode",
-                "cbr",
-                "-b:v",
-                &format!("{kbps}k"),
-                "-flush_packets",
-                "1",
-                "-f",
-                "ivf",
-                "pipe:1",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        // One circulating buffer bounds latency even if the encoder stalls.
+        let dimensions = Dimensions::new(w as u32, h as u32).map_err(io::Error::other)?;
+        let mut config = EncodeConfig::new(
+            EncodeCodec::Av1,
+            w as u32,
+            h as u32,
+            PixelFormat::Nv12,
+            Rational::new(fps.into(), 1).map_err(io::Error::other)?,
+            Rational::new(1, fps.into()).map_err(io::Error::other)?,
+        );
+        config.rate_control = RateControl::Bitrate {
+            average: kbps * 1000,
+            maximum: Some(kbps * 1000),
+        };
+        config.gop_length = gop;
+        config.b_frames = 0;
+        config.color = ColorFacts {
+            matrix_coefficients: 1,
+            transfer_characteristics: 1,
+            colour_primaries: 1,
+            full_range: false,
+            chroma_location: Some(ChromaLocation::Left),
+        };
+
+        // vidr supplies the AV1 structures missing from ash 0.38 and submits
+        // vkCmdEncodeVideoKHR. Only open the Vulkan backend.
+        let device = VulkanDevice::open_shared(VulkanOptions { validation: false })
+            .map_err(io::Error::other)?;
+        let mut encoder = VulkanEncoder::new(&device, config).map_err(io::Error::other)?;
+        eprintln!(
+            "axial-rd: {} AV1 {w}x{h} {fps} fps {}",
+            device.name(),
+            encoder.rate_control()
+        );
         let (recycle, free) = mpsc::channel();
         let (submit, frames) = mpsc::channel::<Vec<u8>>();
-        let mut video = Self {
-            child,
+        recycle.send(vec![0; w * h * 4]).unwrap();
+        thread::Builder::new()
+            .name("rd-av1".into())
+            .spawn(move || {
+                let mut host = HostFrame::new();
+                let mut sequence = 0u32;
+                let run = || -> Result<(), Box<dyn std::error::Error>> {
+                    for (pts, mut pixels) in frames.into_iter().enumerate() {
+                        for pixel in pixels.chunks_exact_mut(4) {
+                            pixel.swap(0, 2);
+                        }
+                        rgba8_to_nv12_into(&pixels, w, h, ColorMatrix::Bt709, &mut host)?;
+                        let (y, uv) = upload_planes::<WgpuRuntime>(
+                            device.numr_device(),
+                            host.planes(),
+                            PixelFormat::Nv12,
+                        )?;
+                        let frame =
+                            EncodeFrame::from_packed_planes(&y, &uv, PixelFormat::Nv12, dimensions);
+                        encoder.send(&frame, pts as i64, 1)?;
+                        while let Some(packet) = encoder.receive() {
+                            transmit(&udp, generation, sequence, &packet.data)?;
+                            sequence = sequence.wrapping_add(1);
+                        }
+                        if recycle.send(pixels).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(())
+                };
+                if let Err(e) = run() {
+                    eprintln!("axial-rd: AV1 stream failed: {e}");
+                }
+            })?;
+        Ok(Self {
             free,
             submit,
             header: format!("BGRA8 {w} {h} "),
             interval: Duration::from_secs_f64(1. / fps as f64),
             next: Instant::now(),
-        };
-        let mut input = video.child.stdin.take().unwrap();
-        thread::Builder::new()
-            .name("rd-upload".into())
-            .spawn(move || {
-                if recycle.send(vec![0; w * h * 4]).is_err() {
-                    return;
-                }
-                for pixels in frames {
-                    if input.write_all(&pixels).is_err() || recycle.send(pixels).is_err() {
-                        break;
-                    }
-                }
-            })?;
-        let output = video.child.stdout.take().unwrap();
-        thread::Builder::new()
-            .name("rd-av1".into())
-            .spawn(move || {
-                if let Err(e) = transmit(output, udp, generation) {
-                    eprintln!("axial-rd: UDP stream failed: {e}");
-                }
-            })?;
-        Ok(video)
+        })
     }
 
     pub fn capture(&mut self, seat: &mut Session) -> io::Result<()> {
-        if let Some(status) = self.child.try_wait()? {
-            return Err(io::Error::other(format!("av1_vulkan exited: {status}")));
-        }
         self.next = Instant::now() + self.interval;
         let mut pixels = match self.free.try_recv() {
             Ok(pixels) => pixels,
@@ -150,38 +151,16 @@ impl Video {
     }
 }
 
-impl Drop for Video {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-// IVF delimits AV1 access units. Keep UDP payloads below the IPv6 minimum MTU.
-fn transmit(mut output: impl Read, udp: UdpSocket, generation: u32) -> io::Result<()> {
-    let mut header = [0; 32];
-    output.read_exact(&mut header)?;
-    if &header[..4] != b"DKIF" || &header[8..12] != b"AV01" {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
+fn transmit(udp: &UdpSocket, generation: u32, frame: u32, data: &[u8]) -> io::Result<()> {
     let mut packet = [0u8; 1200];
     packet[..4].copy_from_slice(b"ARD1");
     packet[4..8].copy_from_slice(&generation.to_be_bytes());
-    for frame in 0u32.. {
-        let mut prefix = [0; 12];
-        if output.read(&mut prefix[..1])? == 0 {
-            break;
-        }
-        output.read_exact(&mut prefix[1..])?;
-        let len = u32::from_le_bytes(prefix[..4].try_into().unwrap());
-        packet[8..12].copy_from_slice(&frame.to_be_bytes());
-        packet[12..16].copy_from_slice(&len.to_be_bytes());
-        for offset in (0..len).step_by(1180) {
-            packet[16..20].copy_from_slice(&offset.to_be_bytes());
-            let end = 20 + (len - offset).min(1180) as usize;
-            output.read_exact(&mut packet[20..end])?;
-            udp.send(&packet[..end])?;
-        }
+    packet[8..12].copy_from_slice(&frame.to_be_bytes());
+    packet[12..16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    for (index, chunk) in data.chunks(1180).enumerate() {
+        packet[16..20].copy_from_slice(&((index * 1180) as u32).to_be_bytes());
+        packet[20..20 + chunk.len()].copy_from_slice(chunk);
+        udp.send(&packet[..20 + chunk.len()])?;
     }
     Ok(())
 }
