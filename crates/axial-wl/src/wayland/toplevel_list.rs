@@ -28,7 +28,22 @@ impl ProtocolState {
         let handle = self
             .foreign_toplevel_list
             .new_toplevel::<ProtocolState>(title, app_id);
-        self.foreign_toplevel_handles.insert(key, handle);
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+        let states = surface.current_state().states;
+        let mut mapped = Mapped {
+            surface: surface.clone(),
+            list: handle,
+            flags: [
+                states.contains(State::Maximized),
+                false,
+                states.contains(State::Activated),
+            ],
+            handles: Vec::new(),
+        };
+        for manager in &self.managers {
+            mapped.announce(manager, &self.display, &self.output);
+        }
+        self.foreign_toplevel_handles.insert(key, mapped);
     }
 
     pub(super) fn unmap_toplevel(&mut self, surface: &ToplevelSurface) {
@@ -36,7 +51,10 @@ impl ProtocolState {
             .foreign_toplevel_handles
             .remove(&surface.wl_surface().id())
         {
-            self.foreign_toplevel_list.remove_toplevel(&handle);
+            self.foreign_toplevel_list.remove_toplevel(&handle.list);
+            for resource in handle.handles {
+                resource.closed();
+            }
         }
     }
 
@@ -48,9 +66,14 @@ impl ProtocolState {
             return;
         };
         let (title, app_id) = metadata(surface);
-        handle.send_title(&title);
-        handle.send_app_id(&app_id);
-        handle.send_done();
+        handle.list.send_title(&title);
+        handle.list.send_app_id(&app_id);
+        handle.list.send_done();
+        for resource in &handle.handles {
+            resource.title(title.clone());
+            resource.app_id(app_id.clone());
+            resource.done();
+        }
     }
 }
 
@@ -67,4 +90,174 @@ fn metadata(surface: &ToplevelSurface) -> (String, String) {
             attributes.app_id.clone().unwrap_or_default(),
         )
     })
+}
+
+use super::{ClientState, ForeignToplevelHandle, ToplevelRequest, WaylandControl, WlEvent};
+use smithay::{
+    input::Seat,
+    output::Output,
+    reexports::{
+        wayland_protocols_wlr::foreign_toplevel::v1::server::{
+            zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle},
+            zwlr_foreign_toplevel_manager_v1::Request as ManagerRequest,
+        },
+        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::{ClientId,ObjectId}},
+    },
+};
+pub(super) use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1 as Manager;
+
+pub(super) struct Mapped {
+    surface: ToplevelSurface,
+    list: ForeignToplevelHandle,
+    flags: [bool; 3],
+    handles: Vec<Handle>,
+}
+
+impl Mapped {
+    fn announce(&mut self, manager: &Manager, display: &DisplayHandle, output: &Output) {
+        let Some(client) = manager.client() else {
+            return;
+        };
+        let Ok(resource) = client.create_resource::<Handle, _, ProtocolState>(
+            display,
+            1,
+            self.surface.wl_surface().id(),
+        ) else {
+            return;
+        };
+        manager.toplevel(&resource);
+        resource.title(self.list.title());
+        resource.app_id(self.list.app_id());
+        for monitor in output.client_outputs(&client) {
+            resource.output_enter(&monitor);
+        }
+        self.send_state(&resource);
+        self.handles.push(resource);
+    }
+
+    fn send_state(&self, resource: &Handle) {
+        let flags = self
+            .flags
+            .iter()
+            .enumerate()
+            .filter(|(_, set)| **set)
+            .flat_map(|(i, _)| (i as u32).to_ne_bytes())
+            .collect();
+        resource.state(flags);
+        resource.done();
+    }
+}
+
+impl WaylandControl {
+    fn set_flag(&mut self, surface: &ToplevelSurface, flag: handle::State, value: bool) {
+        if let Some(mapped) = self
+            .state
+            .foreign_toplevel_handles
+            .get_mut(&surface.wl_surface().id())
+            && mapped.flags[flag as usize] != value
+        {
+            mapped.flags[flag as usize] = value;
+            for resource in &mapped.handles {
+                mapped.send_state(resource);
+            }
+        }
+    }
+
+    pub fn set_minimized(&mut self, surface: &ToplevelSurface, value: bool) {
+        self.set_flag(surface, handle::State::Minimized, value);
+    }
+    pub(super) fn set_maximized(&mut self, surface: &ToplevelSurface, value: bool) {
+        self.set_flag(surface, handle::State::Maximized, value);
+    }
+    pub(super) fn set_activated(&mut self, surface: &ToplevelSurface, value: bool) {
+        self.set_flag(surface, handle::State::Activated, value);
+    }
+}
+
+impl GlobalDispatch<Manager, ()> for ProtocolState {
+    fn can_view(client: Client, _: &()) -> bool {
+        client
+            .get_data::<ClientState>()
+            .is_some_and(|s| s.shell.get().is_some())
+    }
+    fn bind(
+        state: &mut Self,
+        display: &DisplayHandle,
+        _: &Client,
+        id: New<Manager>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let manager = init.init(id, ());
+        for mapped in state.foreign_toplevel_handles.values_mut() {
+            mapped.announce(&manager, display, &state.output);
+        }
+        state.managers.push(manager);
+    }
+}
+
+impl Dispatch<Manager, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        manager: &Manager,
+        request: ManagerRequest,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        if let ManagerRequest::Stop = request {
+            state.managers.retain(|m| m != manager);
+            manager.finished();
+        }
+    }
+    fn destroyed(state: &mut Self, _: ClientId, manager: &Manager, _: &()) {
+        state.managers.retain(|m| m != manager);
+    }
+}
+
+impl Dispatch<Handle, ObjectId> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        resource: &Handle,
+        request: handle::Request,
+        key: &ObjectId,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        use handle::Request::*;
+        let Some(mapped) = state.foreign_toplevel_handles.get(key) else {
+            return;
+        };
+        // An unmapped surface can be mapped again with a new handle.
+        if !mapped.handles.contains(resource) {
+            return;
+        }
+        let op = match request {
+            Activate { seat }
+                if Seat::<Self>::from_resource(&seat).is_some_and(|s| s.name() == "seat0") =>
+            {
+                ToplevelRequest::Activate
+            }
+            SetMaximized => ToplevelRequest::Maximize,
+            UnsetMaximized => ToplevelRequest::Unmaximize,
+            SetMinimized => ToplevelRequest::Minimize,
+            UnsetMinimized => ToplevelRequest::Restore,
+            Close => ToplevelRequest::Close,
+            SetRectangle { width, height, .. } if width < 0 || height < 0 => {
+                resource.post_error(handle::Error::InvalidRectangle, "negative rectangle size");
+                return;
+            }
+            _ => return,
+        };
+        state
+            .events
+            .push_back(WlEvent::ToplevelRequest(mapped.surface.clone(), op));
+    }
+    fn destroyed(state: &mut Self, _: ClientId, resource: &Handle, key: &ObjectId) {
+        if let Some(mapped) = state.foreign_toplevel_handles.get_mut(key) {
+            mapped.handles.retain(|h| h != resource);
+        }
+    }
 }

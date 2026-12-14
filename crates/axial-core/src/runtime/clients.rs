@@ -17,6 +17,7 @@ pub(super) struct Clients {
     mask: SigSet,
     im_module: Option<OsString>,
     running: Vec<Child>,
+    pub shell: Option<u32>,
     pub startup: Option<u32>,
 }
 
@@ -27,6 +28,7 @@ impl Clients {
             mask,
             im_module,
             running: Vec::new(),
+            shell: None,
             startup: None,
         }
     }
@@ -104,6 +106,9 @@ impl Clients {
         for i in (0..self.running.len()).rev() {
             if let Some(status) = self.running[i].try_wait()? {
                 let pid = self.running.swap_remove(i).id();
+                if Some(pid) == self.shell {
+                    self.shell = None;
+                }
                 if Some(pid) == self.startup {
                     if !status.success() {
                         return Err(format!("startup client exited with {status}").into());

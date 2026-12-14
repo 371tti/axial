@@ -530,6 +530,12 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
 
+### Shell からの Window 操作
+
+設定から起動した Shell と同じ PID の接続に `zwlr_foreign_toplevel_manager_v1` v1 を公開する。一般 Client の一覧取得は `ext_foreign_toplevel_list_v1` を使う。Handle はマップ期間に限り有効とする。
+
+主 Seat の Activate は Grab 中と排他的 Layer の表示中は受理しない。通常は対象を復元して前面へ出し、作業領域の中心に近いグリッド位置へカメラをアニメーション移動する。最大化・全画面では現在の表示位置を維持する。最小化解除だけではフォーカスを変更しない。
+
 ### Frame Callback
 
 Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。

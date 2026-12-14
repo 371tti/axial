@@ -157,6 +157,8 @@ GDK_BACKEND=wayland target/debug/axial \
 
 YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
 
+ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
+
 起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は0です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
 
 予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、同じ接続で下記の Computer Use 操作が使えます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。

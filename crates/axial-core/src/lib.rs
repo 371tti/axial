@@ -40,6 +40,9 @@ pub enum Event {
     WindowDestroyed(WindowId),
     ConfigureAck(WindowId),
     WindowMinimizeRequested(WindowId),
+    WindowActivateRequested(WindowId),
+    WindowRestoreRequested(WindowId),
+    WindowCloseRequested(WindowId),
     WindowStateRequested {
         window: WindowId,
         maximized: Option<bool>,
@@ -93,6 +96,7 @@ pub enum Action {
     Launch(Vec<OsString>),
     Screenshot,
     Focus(Option<WindowId>),
+    Minimized(WindowId, bool),
     Configure(WindowId, ConfigureRequest),
     Close(WindowId),
     Redraw,

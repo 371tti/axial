@@ -232,7 +232,7 @@ fn connect(
     Client,
 )> {
     let stream = UnixStream::connect(path)?;
-    server.accept(socket)?;
+    server.accept(socket, None)?;
     registry_for(server, stream)
 }
 

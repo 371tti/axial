@@ -150,6 +150,9 @@ pub enum WlEvent {
 }
 
 pub enum ToplevelRequest {
+    Activate,
+    Restore,
+    Close,
     Maximize,
     Unmaximize,
     Fullscreen(Option<wl_output::WlOutput>),
@@ -159,6 +162,7 @@ pub enum ToplevelRequest {
 
 #[derive(Default)]
 struct ClientState {
+    shell: std::sync::OnceLock<()>,
     capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
@@ -199,7 +203,8 @@ struct ProtocolState {
     surface_requests: usize,
     last_press: HashMap<Seat<Self>, (Serial, Option<Serial>, WlSurface)>,
     foreign_toplevel_list: ForeignToplevelListState,
-    foreign_toplevel_handles: HashMap<ObjectId, ForeignToplevelHandle>,
+    foreign_toplevel_handles: HashMap<ObjectId, toplevel_list::Mapped>,
+    managers: Vec<toplevel_list::Manager>,
 }
 
 delegate_output!(ProtocolState);
@@ -345,6 +350,7 @@ impl WaylandControl {
             Some((0, 0).into()),
         );
         screencopy::desktop_outputs(&handle);
+        handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
@@ -389,6 +395,7 @@ impl WaylandControl {
             last_press: HashMap::new(),
             foreign_toplevel_list: ForeignToplevelListState::new::<ProtocolState>(&handle),
             foreign_toplevel_handles: HashMap::new(),
+            managers: Vec::new(),
             child_updates: Vec::new(),
             region_lengths: HashMap::new(),
             region_rects: 0,
@@ -453,7 +460,7 @@ impl WaylandControl {
         self.display.as_fd().try_clone_to_owned()
     }
 
-    pub fn accept(&mut self, socket: &ListeningSocket) -> io::Result<()> {
+    pub fn accept(&mut self, socket: &ListeningSocket, shell_pid: Option<u32>) -> io::Result<()> {
         for _ in 0..MAX_CLIENTS_PER_DISPATCH {
             let Some(stream) = socket.accept()? else {
                 break;
@@ -463,6 +470,18 @@ impl WaylandControl {
                     .state
                     .display
                     .insert_client(stream, Arc::new(ClientState::default()))?;
+                if let Some(pid) = shell_pid
+                    && client
+                        .get_credentials(&self.state.display)
+                        .is_ok_and(|c| c.pid as u32 == pid)
+                {
+                    client
+                        .get_data::<ClientState>()
+                        .unwrap()
+                        .shell
+                        .set(())
+                        .unwrap();
+                }
                 if self.state.copies.enabled {
                     screencopy::identify(&client, &self.state.display);
                 }

@@ -430,6 +430,9 @@ impl WaylandControl {
                 }
             }
         });
+        if let Some(value) = maximized {
+            self.set_maximized(surface, value);
+        }
         if surface.is_initial_configure_sent() {
             surface.send_configure();
         }
@@ -437,6 +440,7 @@ impl WaylandControl {
     }
 
     pub fn activate(&mut self, surface: &ToplevelSurface, active: bool) {
+        self.set_activated(surface, active);
         surface.with_pending_state(|state| {
             if active {
                 state.states.set(xdg_toplevel::State::Activated);

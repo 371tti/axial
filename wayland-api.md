@@ -19,10 +19,11 @@
 | `zwp_text_input_manager_v3` | IME Socket 初期化時に作成。 |
 | `zwp_input_method_manager_v2` / `zwp_virtual_keyboard_manager_v1` | IME 用の信頼済み peer に限定して作成。 |
 | `zxdg_output_manager_v1` | [DesktopOnly で v3 を登録](crates/axial-wl/src/wayland/screencopy.rs#L504)。 |
+| `zwlr_foreign_toplevel_manager_v1` | 設定から起動した Shell 専用。v1 の一覧・状態通知と操作要求。 |
 
 ## 未対応と優先度
 
-- P1 で対象 Shell が利用する管理 API を調べる。`ext_foreign_toplevel_list_v1` は一覧専用。`zwlr_foreign_toplevel_manager_v1` は状態通知と操作要求の候補。
+- P1 で Noctalia が要求する管理 API のバージョンを確認する。v2 の全画面要求と v3 の親子関係通知は未対応。
 - P2 で `xdg_activation_v1` の起動元トークンとフォーカス許可を検討する。
 - Fractional Scale、Explicit Sync、Presentation Feedback は現行仕様の対象外。
 

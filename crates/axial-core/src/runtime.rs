@@ -157,7 +157,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         eprintln!("axial: cannot connect Fcitx5: {error}");
     }
     if !options.shell.is_empty() {
-        rt.clients.launch(&options.shell)?;
+        rt.clients.shell = Some(rt.clients.launch(&options.shell)?);
     }
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
@@ -250,7 +250,7 @@ impl<W: WindowManager> Runtime<W> {
         handle.insert_source(
             Generic::new(clients, Interest::READ, Mode::Level),
             |_, socket, rt| {
-                rt.process(|rt| Ok(rt.control.accept(socket)?));
+                rt.process(|rt| Ok(rt.control.accept(socket, rt.clients.shell)?));
                 Ok(PostAction::Continue)
             },
         )?;
@@ -572,6 +572,9 @@ impl<W: WindowManager> Runtime<W> {
                         continue;
                     };
                     Some(match request {
+                        ToplevelRequest::Activate => Event::WindowActivateRequested(window),
+                        ToplevelRequest::Restore => Event::WindowRestoreRequested(window),
+                        ToplevelRequest::Close => Event::WindowCloseRequested(window),
                         ToplevelRequest::Minimize => Event::WindowMinimizeRequested(window),
                         ToplevelRequest::Maximize | ToplevelRequest::Unmaximize => {
                             Event::WindowStateRequested {
@@ -631,11 +634,21 @@ impl<W: WindowManager> Runtime<W> {
         match event {
             Event::WindowCreated(w)
             | Event::ConfigureAck(w)
-            | Event::WindowMinimizeRequested(w)
             | Event::WindowStateRequested { window: w, .. }
             | Event::WindowMoveRequest { window: w, .. }
             | Event::WindowResizeRequest { window: w, .. } => self.desktop.windows.contains_key(&w),
-            Event::WindowMapped(w) => self
+            Event::WindowActivateRequested(_)
+                if self.control.keyboard_is_grabbed()
+                    || self.control.pointer_is_grabbed()
+                    || self.desktop.exclusive_layer().is_some() =>
+            {
+                false
+            }
+            Event::WindowActivateRequested(w)
+            | Event::WindowCloseRequested(w)
+            | Event::WindowRestoreRequested(w)
+            | Event::WindowMinimizeRequested(w)
+            | Event::WindowMapped(w) => self
                 .desktop
                 .view(&self.control)
                 .window(w)
@@ -663,6 +676,9 @@ impl<W: WindowManager> Runtime<W> {
                         eprintln!("axial: {error}");
                     }
                 }
+                Action::Minimized(id, minimized) => self
+                    .control
+                    .set_minimized(self.desktop.toplevel(id)?, minimized),
                 Action::Focus(target) => self.focus(target)?,
                 Action::Configure(id, req) => self.control.configure(
                     self.desktop.toplevel(id)?,

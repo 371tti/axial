@@ -157,12 +157,16 @@ impl AxialWm {
         }
         self.start_window(id, desktop, actions);
         self.window(id).minimized = true;
-        actions.push(Action::Focus(self.top(desktop, false)));
+        actions.push(Action::Minimized(id, true));
+        if desktop.focused_window.is_none_or(|focused| focused == id) {
+            actions.push(Action::Focus(self.top(desktop, false)));
+        }
     }
 
     fn show(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
         self.start_window(id, desktop, actions);
         self.window(id).minimized = false;
+        actions.push(Action::Minimized(id, false));
         self.raise(id, actions);
     }
 
@@ -428,7 +432,45 @@ impl WindowManager for AxialWm {
                 }
                 actions.push(Action::Focus(self.top(desktop, false)));
             }
-            Event::WindowMinimizeRequested(id) => self.hide(id, desktop, actions),
+            Event::WindowCloseRequested(id) => actions.push(Action::Close(id)),
+            Event::WindowMinimizeRequested(id) => {
+                if !self.window(id).minimized {
+                    self.hide(id, desktop, actions);
+                }
+            }
+            Event::WindowRestoreRequested(id) => {
+                if self.window(id).minimized {
+                    self.start_window(id, desktop, actions);
+                    self.window(id).minimized = false;
+                    actions.push(Action::Minimized(id, false));
+                }
+            }
+            Event::WindowActivateRequested(id) => {
+                self.finish(desktop, actions);
+                self.show(id, desktop, actions);
+                if !self.window(id).fills() {
+                    let placement = self.window(id).placement;
+                    let size = requested_size(desktop, id).unwrap();
+                    let (origin, fraction) = placement.origin(size);
+                    let (offset, area) = work_area(desktop, false);
+                    self.start_view(desktop);
+                    let camera = &mut self.view.normal;
+                    camera.origin = origin;
+                    camera.fractional_offset = fraction;
+                    geometry::pan(
+                        camera,
+                        [0, 1].map(|i| {
+                            (f64::from(size[i]) * placement.scale - f64::from(area[i])) / 2.
+                                - f64::from(offset[i])
+                        }),
+                    );
+                    for i in 0..2 {
+                        camera.origin[i] =
+                            snap(camera.origin[i], camera.fractional_offset[i], self.grid[i]);
+                    }
+                    camera.fractional_offset = [0.; 2];
+                }
+            }
             Event::WindowStateRequested {
                 window: id,
                 maximized,
