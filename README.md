@@ -179,6 +179,21 @@ YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実�
 
 GPU 共有に必要な機能がある環境では linux-dmabuf を公開します。対応形式は単一プレーンの ARGB8888 と XRGB8888 です。アプリが選ぶ描画方式はアプリやドライバにも依存します。動作比較には `es2gears_wayland -info` と `GSK_RENDERER=cairo zenity --info` を使えます。
 
+## Viewport 操作 GUI
+
+GTK 4.8 以降と Python の PyGObject が必要です。`preallocated_seats: 2` で Axial を起動し、Axial 内の端末から実行します。
+
+```bash
+python3 tools/viewport.py --claim alice
+python3 tools/viewport.py --claim bob
+```
+
+1. 名前欄に `work` を入力して **Create** で生成します。**List** で既存名を確認し、**Select** で入力先を変えずにプレビューできます。
+2. **Attach** で入力先にします。画像をクリックしてキーボードを使います。外部取得用の画面では **Set camera** で左上のワールド座標と倍率を変更できます。
+3. もう一つの端末から別名で起動し、同じ `work` に **Attach** すると複数 Seat を試せます。終了時は各 Seat を **Detach** し、不要な画面を **Destroy** します。
+
+固定 Seat を使う場合は `--agent alice` で起動した環境で `python3 tools/viewport.py --socket axial-alice.sock` を実行します。プレビューは確認用で、約 150 ms ごとに最新画像を要求します。
+
 ## Computer Use
 
 TTY を切り替えずに試す例です。Vulkan と本人所有・非公開の `XDG_RUNTIME_DIR` が必要です。
