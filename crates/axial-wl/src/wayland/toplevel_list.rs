@@ -39,9 +39,10 @@ impl ProtocolState {
                 states.contains(State::Activated),
             ],
             handles: Vec::new(),
+            outputs: Vec::new(),
         };
         for manager in &self.managers {
-            mapped.announce(manager, &self.display, &self.output);
+            mapped.announce(manager, &self.display);
         }
         self.foreign_toplevel_handles.insert(key, mapped);
     }
@@ -111,10 +112,11 @@ pub(super) struct Mapped {
     list: ForeignToplevelHandle,
     flags: [bool; 3],
     handles: Vec<Handle>,
+    outputs: Vec<Output>,
 }
 
 impl Mapped {
-    fn announce(&mut self, manager: &Manager, display: &DisplayHandle, output: &Output) {
+    fn announce(&mut self, manager: &Manager, display: &DisplayHandle) {
         let Some(client) = manager.client() else {
             return;
         };
@@ -128,11 +130,34 @@ impl Mapped {
         manager.toplevel(&resource);
         resource.title(self.list.title());
         resource.app_id(self.list.app_id());
-        for monitor in output.client_outputs(&client) {
-            resource.output_enter(&monitor);
+        for output in &self.outputs {
+            for monitor in output.client_outputs(&client) {
+                resource.output_enter(&monitor);
+            }
         }
         self.send_state(&resource);
         self.handles.push(resource);
+    }
+
+    pub(super) fn output_changed(&mut self, output: &Output, entered: bool) {
+        if entered {
+            self.outputs.push(output.clone());
+        } else {
+            self.outputs.retain(|o| o != output);
+        }
+        for handle in &self.handles {
+            let Some(client) = handle.client() else {
+                continue;
+            };
+            for monitor in output.client_outputs(&client) {
+                if entered {
+                    handle.output_enter(&monitor);
+                } else {
+                    handle.output_leave(&monitor);
+                }
+            }
+            handle.done();
+        }
     }
 
     fn send_state(&self, resource: &Handle) {
@@ -190,7 +215,7 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     ) {
         let manager = init.init(id, ());
         for mapped in state.foreign_toplevel_handles.values_mut() {
-            mapped.announce(&manager, display, &state.output);
+            mapped.announce(&manager, display);
         }
         state.managers.push(manager);
     }

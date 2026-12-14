@@ -15,11 +15,11 @@
 | `wl_data_device_manager` | Selection / DnD を扱う。 |
 | `ext_foreign_toplevel_list_v1` | Toplevel の追加・削除・title/app_id 更新を通知。 |
 | `zwp_linux_dmabuf_v1` | `enable_dmabuf` 呼び出し時に作成。常時公開ではない。 |
-| `zwlr_screencopy_manager_v1` | 画面共有を有効にした場合に公開。 |
+| `ext_output_image_capture_source_manager_v1` / `ext_image_copy_capture_manager_v1` | 画面共有を有効にした場合に公開。Viewport 破棄時は取得を停止。 |
 | `zwp_text_input_manager_v3` | IME Socket 初期化時に作成。 |
 | `zwp_input_method_manager_v2` / `zwp_virtual_keyboard_manager_v1` | IME 用の信頼済み peer に限定して作成。 |
-| `zxdg_output_manager_v1` | [DesktopOnly で v3 を登録](crates/axial-wl/src/wayland/screencopy.rs#L504)。 |
-| `zwlr_foreign_toplevel_manager_v1` | 設定から起動した Shell 専用。v1 の一覧・状態通知と操作要求。 |
+| `zxdg_output_manager_v1` | [DesktopOnly で v3 を登録](crates/axial-wl/src/wayland/screencopy.rs)。 |
+| `zwlr_foreign_toplevel_manager_v1` | 設定から起動した Shell 専用。v1 の一覧・状態通知と操作要求。表示先ごとに出入りを通知。 |
 
 ## 未対応と優先度
 

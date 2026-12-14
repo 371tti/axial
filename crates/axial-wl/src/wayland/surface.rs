@@ -520,11 +520,21 @@ impl WaylandControl {
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
-        for surface in frames.visible.difference(&visible) {
-            self.state.outputs[output].leave(surface);
-        }
-        for surface in visible.difference(&frames.visible) {
-            self.state.outputs[output].enter(surface);
+        let monitor = &self.state.outputs[output];
+        for (surface, entered) in frames
+            .visible
+            .difference(&visible)
+            .map(|s| (s, false))
+            .chain(visible.difference(&frames.visible).map(|s| (s, true)))
+        {
+            if entered {
+                monitor.enter(surface);
+            } else {
+                monitor.leave(surface);
+            }
+            if let Some(top) = self.state.foreign_toplevel_handles.get_mut(&surface.id()) {
+                top.output_changed(monitor, entered);
+            }
         }
         frames.visible = visible;
         Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());
