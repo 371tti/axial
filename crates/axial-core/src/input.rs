@@ -233,12 +233,19 @@ impl<W: WindowManager> Runtime<W> {
             let mut id = desktop.active;
             let mut x = position[0];
             while id > 0 && x < 0. {
-                id -= 1;
+                let Some(left) = (0..id).rev().find(|&i| desktop.connected[i]) else {
+                    break;
+                };
+                id = left;
                 x += f64::from(desktop.views[&id].size[0]);
             }
-            while id + 1 < desktop.physical_count && x >= f64::from(desktop.views[&id].size[0]) {
+            while id + 1 < desktop.connected.len() && x >= f64::from(desktop.views[&id].size[0]) {
+                let Some(right) = (id + 1..desktop.connected.len()).find(|&i| desktop.connected[i])
+                else {
+                    break;
+                };
                 x -= f64::from(desktop.views[&id].size[0]);
-                id += 1;
+                id = right;
             }
             if id != desktop.active
                 && let Some(previous) = self.wm.switch_viewport(desktop.views[&id].camera)

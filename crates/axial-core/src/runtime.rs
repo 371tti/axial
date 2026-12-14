@@ -215,7 +215,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             },
         )?;
     }
-    rt.desktop.physical_count = screens.len();
+    rt.desktop.connected.resize(screens.len(), true);
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
     rt.register_controls(
@@ -371,6 +371,20 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
+    fn finish_offscreen(
+        &mut self,
+        index: usize,
+        frame: Option<axial_renderer::Readback>,
+    ) -> Result<()> {
+        let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
+        self.control
+            .finish_frame(index, Some(timestamp.as_millis()));
+        if let Some(result) = frame {
+            self.complete_capture(index, result, Some(timestamp.into()))?;
+        }
+        Ok(())
+    }
+
     fn complete_capture(
         &mut self,
         output: usize,
@@ -473,40 +487,83 @@ impl<W: WindowManager> Runtime<W> {
                         .position(|s| s.targets.contains(&id))
                         .ok_or("unknown scanout target")?;
                     let screen = &mut screens[index];
-                    match kms.present(index, usize::from(id == screen.targets[1])) {
-                        Ok(()) => {
-                            self.control.queue_flip(index);
-                            screen.readback = completed.readback;
-                            screen.flip = Some(now + FRAME_TIMEOUT);
-                        }
-                        Err(error) => {
-                            self.control.finish_frame(index, None);
-                            if let Some(result) = completed.readback {
-                                self.complete_capture(index, result, None)?;
+                    if !kms.connected(index) {
+                        self.finish_offscreen(index, completed.readback)?;
+                    } else {
+                        match kms.present(index, usize::from(id == screen.targets[1])) {
+                            Ok(()) => {
+                                self.control.queue_flip(index);
+                                screen.readback = completed.readback;
+                                screen.flip = Some(now + FRAME_TIMEOUT);
                             }
-                            screen.dirty = true;
-                            if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
-                            {
-                                return Err(format!("atomic KMS commit failed: {error}").into());
+                            Err(error) => {
+                                self.control.finish_frame(index, None);
+                                if let Some(result) = completed.readback {
+                                    self.complete_capture(index, result, None)?;
+                                }
+                                screen.dirty = true;
+                                if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
+                                {
+                                    kms.refresh_connector(index)?;
+                                    if kms.connected(index) {
+                                        return Err(
+                                            format!("atomic KMS commit failed: {error}").into()
+                                        );
+                                    }
+                                }
+                                screen.retry.failed(error.into())?;
                             }
-                            screen.retry.failed(error.into())?;
                         }
                     }
                 } else {
-                    let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
-                    self.control.finish_frame(0, Some(timestamp.as_millis()));
-                    if let Some(result) = completed.readback {
-                        self.complete_capture(0, result, Some(timestamp.into()))?;
-                    }
+                    self.finish_offscreen(0, completed.readback)?;
                 }
             }
             if gpu_deadline.is_some_and(|at| now >= at) {
                 return Err("GPU completion timed out, refusing to reuse the target".into());
             }
-            let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
-            if flip_deadline.is_some_and(|at| now >= at) {
-                return Err("KMS page flip timed out, refusing to reuse the target".into());
+            if let Some(kms) = output.as_deref_mut() {
+                for (i, screen) in screens.iter_mut().enumerate() {
+                    if screen.flip.is_some_and(|at| now >= at) {
+                        kms.refresh_connector(i)?;
+                        if kms.connected(i) {
+                            return Err(
+                                "KMS page flip timed out, refusing to reuse the target".into()
+                            );
+                        }
+                        // Keep the scanout queued until a real flip arrives.
+                        screen.flip = None;
+                        eprintln!("axial: output {i} disconnected with an outstanding flip");
+                        if let Some(result) = screen.readback.take() {
+                            self.complete_capture(i, result, None)?;
+                        }
+                    }
+                    if self.desktop.connected[i] != kms.connected(i) {
+                        self.desktop.connected[i] = kms.connected(i);
+                        screen.dirty = true;
+                        screen.retry = Retry::default();
+                    }
+                }
+                if !self.desktop.connected[self.desktop.active]
+                    && !self.control.pointer_is_grabbed()
+                    && let Some(id) = self.desktop.connected.iter().position(|&online| online)
+                    && let Some(previous) = self.wm.switch_viewport(self.desktop.views[&id].camera)
+                {
+                    self.desktop
+                        .views
+                        .get_mut(&self.desktop.active)
+                        .unwrap()
+                        .camera = previous;
+                    self.desktop.active = id;
+                    self.switched_output()?;
+                    self.motion(
+                        self.desktop.pointer,
+                        None,
+                        start.elapsed().as_millis() as u32,
+                    )?;
+                }
             }
+            let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
 
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
@@ -519,15 +576,15 @@ impl<W: WindowManager> Runtime<W> {
                 screens[self.desktop.active].dirty = true;
                 preview_wake = None;
             }
-            let requested = |i: usize| {
-                self.control.has_callbacks(i)
-                    || self.controls.pending(i)
+            let capture_requested = |i: usize| {
+                self.controls.pending(i)
                     || self
                         .control
                         .screencopy_cursor(CaptureSource::Physical(i))
                         .is_some()
             };
-            let wants_primary = screens[0].dirty || requested(0);
+            let wants_primary =
+                screens[0].dirty || self.control.has_callbacks(0) || capture_requested(0);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
                 .find(|&i| {
@@ -535,7 +592,12 @@ impl<W: WindowManager> Runtime<W> {
                     screen.flip.is_none()
                         && screen.retry.ready(now)
                         && (output.is_some() || now >= next_frame)
-                        && (screen.dirty || requested(i))
+                        && output
+                            .as_ref()
+                            .is_none_or(|kms| kms.available_target(i).is_some())
+                        && (capture_requested(i)
+                            || (self.desktop.connected[i]
+                                && (screen.dirty || self.control.has_callbacks(i))))
                 });
             let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;
@@ -816,7 +878,7 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         if layers_changed {
-            for id in 0..self.desktop.physical_count {
+            for id in 0..self.desktop.connected.len() {
                 let view = self.desktop.views.get_mut(&id).unwrap();
                 view.layer_placements = self.control.mapped_layers(id);
                 let area = self.control.layer_zone(id);

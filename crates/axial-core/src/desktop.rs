@@ -141,7 +141,7 @@ impl Viewport {
 pub(super) struct Desktop {
     pub views: BTreeMap<usize, Viewport>,
     next_view: usize,
-    pub physical_count: usize,
+    pub connected: Vec<bool>,
     pub thumbnail_fps: Option<u8>,
     pub active: usize,
     pub windows: HashMap<WindowId, ToplevelSurface>,
@@ -163,7 +163,7 @@ impl Desktop {
                 0,
                 Viewport::new(renderer, "Axial-1".into(), size, Default::default())?,
             )]),
-            physical_count: 1,
+            connected: vec![true],
             thumbnail_fps: None,
             active: 0,
             windows: HashMap::new(),

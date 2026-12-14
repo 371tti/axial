@@ -215,6 +215,8 @@ impl KmsDevice {
                 .map_err(|e| format!("atomic test commit for {} failed: {e}", config.info.name))?;
             }
             outputs.push(BoundOutput {
+                connected: true,
+                retire_after_flip: false,
                 requests,
                 scanout: Scanout::default(),
             });
@@ -280,6 +282,8 @@ pub struct KmsOutput {
 }
 
 struct BoundOutput {
+    connected: bool,
+    retire_after_flip: bool,
     requests: Requests,
     scanout: Scanout,
 }
@@ -293,28 +297,59 @@ impl KmsOutput {
         self.kms.device.card().as_fd().try_clone_to_owned()
     }
 
-    pub fn check_device(&self, event: UdevEvent) -> Result<()> {
+    pub fn check_device(&mut self, event: UdevEvent) -> Result<()> {
         match event {
             UdevEvent::Removed { device_id } if device_id == self.kms.id => {
-                return Err("DRM device removed".into());
+                Err("DRM device removed".into())
             }
             UdevEvent::Changed { device_id } if device_id == self.kms.id => {
-                for config in &self.kms.configs {
-                    let info = self
-                        .kms
-                        .device
-                        .card()
-                        .get_connector(config.connector, true)?;
-                    if info.state() != connector::State::Connected
-                        || !info.modes().contains(&config.mode)
-                    {
-                        return Err(
-                            format!("{} disconnected or mode lost", config.info.name).into()
-                        );
-                    }
+                for i in 0..self.outputs.len() {
+                    self.refresh_connector(i)?;
                 }
+                Ok(())
             }
-            _ => {}
+            _ => Ok(()),
+        }
+    }
+
+    pub fn connected(&self, index: usize) -> bool {
+        self.outputs[index].connected
+    }
+
+    pub fn refresh_connector(&mut self, index: usize) -> Result<()> {
+        let config = &self.kms.configs[index];
+        let info = self
+            .kms
+            .device
+            .card()
+            .get_connector(config.connector, true)?;
+        let connected =
+            info.state() == connector::State::Connected && info.modes().contains(&config.mode);
+        let output = &mut self.outputs[index];
+        if output.connected != connected {
+            output.connected = connected;
+            eprintln!(
+                "axial: {} connected with configured mode: {connected}",
+                config.info.name
+            );
+            if output.scanout.queued.is_some() {
+                output.retire_after_flip = true;
+            } else {
+                self.disable_idle(index)?;
+            }
+        }
+        Ok(())
+    }
+
+    // A pending flip still owns both buffers. Retire it through its event first.
+    fn disable_idle(&mut self, index: usize) -> Result<()> {
+        let output = &mut self.outputs[index];
+        if output.scanout.front.is_some() {
+            self.kms
+                .device
+                .card()
+                .atomic_commit(Flags::ALLOW_MODESET, output.requests.disable.clone())?;
+            output.scanout.front = None;
         }
         Ok(())
     }
@@ -368,6 +403,9 @@ impl KmsOutput {
                     return Err("page flip on an unexpected CRTC".into());
                 };
                 output.1.scanout.complete()?;
+                if std::mem::take(&mut output.1.retire_after_flip) {
+                    self.disable_idle(index)?;
+                }
                 flips.push((index, event.duration));
             }
         }
