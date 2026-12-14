@@ -61,7 +61,6 @@ pub struct Options {
 
 struct Screen {
     mode: OutputMode,
-    origin: [i64; 2],
     targets: [RenderTargetId; 2],
     flip: Option<Instant>,
     readback: Option<axial_renderer::Readback>,
@@ -71,10 +70,9 @@ struct Screen {
 }
 
 impl Screen {
-    fn new(mode: OutputMode, origin: [i64; 2], targets: [RenderTargetId; 2]) -> Self {
+    fn new(mode: OutputMode, targets: [RenderTargetId; 2]) -> Self {
         Self {
             mode,
-            origin,
             targets,
             flip: None,
             readback: None,
@@ -112,7 +110,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             height,
             refresh_millihz: hz * 1000,
         };
-        screens.push(Screen::new(mode, [0; 2], TARGETS));
+        screens.push(Screen::new(mode, TARGETS));
         (mode, Renderer::new(width, height)?, None)
     } else {
         let (session, notifier) = LibSeatSession::new()?;
@@ -122,56 +120,21 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             }
         })?;
         let udev = UdevBackend::new(session.seat())?;
-        let mut device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
+        let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
         let (mut renderer, targets) =
             allocate(device.info(), options.capture || options.screencopy)?;
-        let orient = |renderer: &mut Renderer, info: &axial_wl::OutputInfo, ids| {
-            let rotation = options
-                .rotations
-                .get(&info.name)
-                .copied()
-                .unwrap_or_default();
-            let [width, height] = renderer.orient_scanout(ids, rotation);
-            OutputMode {
-                width,
-                height,
-                ..info.mode
-            }
+        let rotation = options
+            .rotations
+            .get(&device.info().name)
+            .copied()
+            .unwrap_or_default();
+        let [width, height] = renderer.orient_scanout(TARGETS, rotation);
+        let mode = OutputMode {
+            width,
+            height,
+            ..device.info().mode
         };
-        let mode = orient(&mut renderer, device.info(), TARGETS);
-        screens.push(Screen::new(mode, [0; 2], TARGETS));
-        let mut targets = vec![targets];
-        let mut allocate_output = |info: &axial_wl::OutputInfo| -> Result<_> {
-            let (ids, pair) = crate::output::add_scanout(&mut renderer, info)?;
-            let mode = orient(&mut renderer, info, ids);
-            eprintln!(
-                "{}: {}×{} at {:.3} Hz",
-                info.name,
-                mode.width,
-                mode.height,
-                f64::from(mode.refresh_millihz) / 1000.
-            );
-            Ok((mode, ids, pair))
-        };
-        if options.output.is_none() && options.secondary.is_empty() && options.hz.is_none() {
-            let mut x = i64::from(mode.width);
-            for name in device.other_connectors()? {
-                match device.add_output(&name, None, &mut allocate_output) {
-                    Ok((mode, ids, pair)) => {
-                        screens.push(Screen::new(mode, [x, 0], ids));
-                        targets.push(pair);
-                        x += i64::from(mode.width);
-                    }
-                    Err(e) if is_device_lost(e.as_ref()) => return Err(e),
-                    Err(e) => eprintln!("axial: skipping unavailable {name}: {e}"),
-                }
-            }
-        }
-        for (name, hz, origin) in &options.secondary {
-            let (mode, ids, pair) = device.add_output(name, Some(*hz), &mut allocate_output)?;
-            screens.push(Screen::new(mode, *origin, ids));
-            targets.push(pair);
-        }
+        screens.push(Screen::new(mode, TARGETS));
         handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
             rt.process(|rt| rt.input_event(event));
         })?;
@@ -180,13 +143,6 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     };
     let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(mode, &options.keyboard)?;
-    let mut x = mode.width;
-    for screen in &screens[1..] {
-        control.add_output(screen.mode, i32::try_from(x)?)?;
-        x = x
-            .checked_add(screen.mode.width)
-            .ok_or("output layout too wide")?;
-    }
     if options.screencopy {
         control.enable_screencopy();
     }
@@ -204,18 +160,17 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
-    for (id, screen) in screens.iter().enumerate().skip(1) {
-        rt.desktop.add_viewport(
-            &rt.renderer,
-            format!("Axial-{}", id + 1),
-            [screen.mode.width, screen.mode.height],
-            crate::Camera {
-                origin: screen.origin,
-                ..Default::default()
-            },
-        )?;
+    rt.rotations = options.rotations;
+    rt.auto_outputs =
+        options.output.is_none() && options.secondary.is_empty() && options.hz.is_none();
+    if let Some(kms) = output.as_mut() {
+        if rt.auto_outputs {
+            rt.discover_outputs(kms, &mut screens)?;
+        }
+        for (name, hz, origin) in &options.secondary {
+            rt.add_screen(kms, &mut screens, name, Some(*hz), Some(*origin))?;
+        }
     }
-    rt.desktop.connected.resize(screens.len(), true);
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
     rt.register_controls(
@@ -307,6 +262,8 @@ pub(super) struct Runtime<W> {
     error: Option<Box<dyn std::error::Error>>,
     drm_ready: bool,
     devices: Vec<UdevEvent>,
+    rotations: std::collections::BTreeMap<String, crate::Rotation>,
+    auto_outputs: bool,
     controls: control::Controls,
     wm_focus: Option<WindowId>,
 }
@@ -335,6 +292,8 @@ impl<W: WindowManager> Runtime<W> {
             error: None,
             drm_ready: false,
             devices: Vec::new(),
+            rotations: Default::default(),
+            auto_outputs: false,
             controls: Default::default(),
             wm_focus: None,
         })
@@ -409,13 +368,85 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
+    fn discover_outputs(&mut self, kms: &mut KmsOutput, screens: &mut Vec<Screen>) -> Result<()> {
+        for name in kms.other_connectors()? {
+            if let Err(e) = self.add_screen(kms, screens, &name, None, None) {
+                if is_device_lost(e.as_ref()) {
+                    return Err(e);
+                }
+                eprintln!("axial: skipping unavailable {name}: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    fn add_screen(
+        &mut self,
+        kms: &mut KmsOutput,
+        screens: &mut Vec<Screen>,
+        name: &str,
+        hz: Option<u32>,
+        origin: Option<[i64; 2]>,
+    ) -> Result<()> {
+        let x = i32::try_from(screens.iter().map(|s| i64::from(s.mode.width)).sum::<i64>())?;
+        let label = format!("Axial-{}", screens.len() + 1);
+        if self.desktop.viewport_id(&label).is_some() {
+            return Err(format!("viewport {label} already exists").into());
+        }
+        let rotation = self.rotations.get(name).copied().unwrap_or_default();
+        let origin = origin.unwrap_or([i64::from(x), 0]);
+        let modifiers = self.renderer.scanout_modifiers().to_vec();
+        let (mode, ids, view) = kms.add_output(name, hz, &modifiers, |info, targets| {
+            use crate::output::export;
+            let ids = self
+                .renderer
+                .add_scanout([export(&targets[0])?, export(&targets[1])?])?;
+            let [width, height] = self.renderer.orient_scanout(ids, rotation);
+            let mode = OutputMode {
+                width,
+                height,
+                ..info.mode
+            };
+            let result = (|| {
+                let view = crate::desktop::Viewport::new(
+                    &self.renderer,
+                    label,
+                    [width, height],
+                    crate::Camera {
+                        origin,
+                        ..Default::default()
+                    },
+                )?;
+                self.control.add_output(mode, x)?;
+                Ok((mode, ids, view))
+            })();
+            if result.is_err() {
+                self.renderer.discard_new_scanout(ids);
+            }
+            result
+        })?;
+        eprintln!(
+            "{name}: {}×{} at {:.3} Hz",
+            mode.width,
+            mode.height,
+            f64::from(mode.refresh_millihz) / 1000.
+        );
+        let viewport = self.desktop.insert_viewport(view);
+        self.desktop.outputs.push(crate::desktop::DisplayBinding {
+            viewport,
+            connected: true,
+        });
+        screens.push(Screen::new(mode, ids));
+        Ok(())
+    }
+
     fn drive(
         &mut self,
         event_loop: &mut EventLoop<'_, Self>,
         mut output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
         interval: Duration,
-        screens: &mut [Screen],
+        screens: &mut Vec<Screen>,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
@@ -433,7 +464,7 @@ impl<W: WindowManager> Runtime<W> {
         let mut preview_wake = None;
         let mut last_virtual = false;
         let mut copy_only = None;
-        let mut last_view = screens.len() - 1;
+        let mut last_view = 0;
 
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -446,8 +477,13 @@ impl<W: WindowManager> Runtime<W> {
                 if !kms.is_active() {
                     return Ok(());
                 }
-                for event in self.devices.drain(..) {
-                    kms.check_device(event)?;
+                if !self.devices.is_empty() {
+                    for event in self.devices.drain(..) {
+                        kms.check_device(event)?;
+                    }
+                    if self.auto_outputs {
+                        self.discover_outputs(kms, screens)?;
+                    }
                 }
             }
             self.drain_wayland()?;
@@ -538,15 +574,20 @@ impl<W: WindowManager> Runtime<W> {
                             self.complete_capture(i, result, None)?;
                         }
                     }
-                    if self.desktop.connected[i] != kms.connected(i) {
-                        self.desktop.connected[i] = kms.connected(i);
+                    if self.desktop.outputs[i].connected != kms.connected(i) {
+                        self.desktop.outputs[i].connected = kms.connected(i);
                         screen.dirty = true;
                         screen.retry = Retry::default();
                     }
                 }
-                if !self.desktop.connected[self.desktop.active]
+                if !self.desktop.outputs[self.desktop.active_output()].connected
                     && !self.control.pointer_is_grabbed()
-                    && let Some(id) = self.desktop.connected.iter().position(|&online| online)
+                    && let Some(id) = self
+                        .desktop
+                        .outputs
+                        .iter()
+                        .find(|o| o.connected)
+                        .map(|o| o.viewport)
                     && let Some(previous) = self.wm.switch_viewport(self.desktop.views[&id].camera)
                 {
                     self.desktop
@@ -573,11 +614,11 @@ impl<W: WindowManager> Runtime<W> {
                 }
             }
             if preview_wake.is_some_and(|at| now >= at) {
-                screens[self.desktop.active].dirty = true;
+                screens[self.desktop.active_output()].dirty = true;
                 preview_wake = None;
             }
             let capture_requested = |i: usize| {
-                self.controls.pending(i)
+                self.controls.pending(self.desktop.outputs[i].viewport)
                     || self
                         .control
                         .screencopy_cursor(CaptureSource::Physical(i))
@@ -596,21 +637,22 @@ impl<W: WindowManager> Runtime<W> {
                             .as_ref()
                             .is_none_or(|kms| kms.available_target(i).is_some())
                         && (capture_requested(i)
-                            || (self.desktop.connected[i]
+                            || (self.desktop.outputs[i].connected
                                 && (screen.dirty || self.control.has_callbacks(i))))
                 });
             let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;
             let pending_view = views
                 .range(last_view + 1..)
-                .chain(views.range(screens.len()..last_view + 1))
+                .chain(views.range(..=last_view))
                 .map(|(&id, _)| id)
                 .find(|&id| {
-                    self.controls.pending(id)
-                        || self
-                            .control
-                            .screencopy_cursor(CaptureSource::Virtual(id))
-                            .is_some()
+                    self.desktop.output_for(id).is_none()
+                        && (self.controls.pending(id)
+                            || self
+                                .control
+                                .screencopy_cursor(CaptureSource::Virtual(id))
+                                .is_some())
                 });
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
@@ -621,11 +663,11 @@ impl<W: WindowManager> Runtime<W> {
                 let viewport = if virtual_due {
                     pending_view.unwrap()
                 } else {
-                    screen_id
+                    self.desktop.outputs[screen_id].viewport
                 };
                 let output_id = if virtual_due { 0 } else { screen_id };
-                let source = if viewport < screens.len() {
-                    CaptureSource::Physical(viewport)
+                let source = if !virtual_due {
+                    CaptureSource::Physical(screen_id)
                 } else {
                     CaptureSource::Virtual(viewport)
                 };
@@ -690,7 +732,7 @@ impl<W: WindowManager> Runtime<W> {
                         } else {
                             screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);
-                            if screen_id == self.desktop.active {
+                            if viewport == self.desktop.active {
                                 preview_wake = None;
                                 if let Some(period) = preview_interval
                                     && !list.previews.is_empty()
@@ -878,11 +920,11 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         if layers_changed {
-            for id in 0..self.desktop.connected.len() {
-                let view = self.desktop.views.get_mut(&id).unwrap();
+            for (id, output) in self.desktop.outputs.iter().enumerate() {
+                let view = self.desktop.views.get_mut(&output.viewport).unwrap();
                 view.layer_placements = self.control.mapped_layers(id);
                 let area = self.control.layer_zone(id);
-                if view.work_area != area && id == self.desktop.active {
+                if view.work_area != area && output.viewport == self.desktop.active {
                     updates.push(Event::WorkAreaChanged);
                 }
                 view.work_area = area;

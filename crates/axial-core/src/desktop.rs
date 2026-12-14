@@ -105,7 +105,7 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
-    fn new(
+    pub(super) fn new(
         renderer: &Renderer,
         name: String,
         size: [u32; 2],
@@ -138,10 +138,15 @@ impl Viewport {
     }
 }
 
+pub(super) struct DisplayBinding {
+    pub viewport: usize,
+    pub connected: bool,
+}
+
 pub(super) struct Desktop {
     pub views: BTreeMap<usize, Viewport>,
     next_view: usize,
-    pub connected: Vec<bool>,
+    pub outputs: Vec<DisplayBinding>,
     pub thumbnail_fps: Option<u8>,
     pub active: usize,
     pub windows: HashMap<WindowId, ToplevelSurface>,
@@ -163,7 +168,10 @@ impl Desktop {
                 0,
                 Viewport::new(renderer, "Axial-1".into(), size, Default::default())?,
             )]),
-            connected: vec![true],
+            outputs: vec![DisplayBinding {
+                viewport: 0,
+                connected: true,
+            }],
             thumbnail_fps: None,
             active: 0,
             windows: HashMap::new(),
@@ -176,6 +184,14 @@ impl Desktop {
             arrow: arrow(renderer)?,
             dirty: true,
         })
+    }
+
+    pub fn output_for(&self, viewport: usize) -> Option<usize> {
+        self.outputs.iter().position(|o| o.viewport == viewport)
+    }
+
+    pub fn active_output(&self) -> usize {
+        self.output_for(self.active).unwrap()
     }
 
     pub fn active_view(&self) -> &Viewport {
@@ -193,12 +209,15 @@ impl Desktop {
         size: [u32; 2],
         camera: crate::Camera,
     ) -> Result<usize> {
+        Ok(self.insert_viewport(Viewport::new(renderer, name, size, camera)?))
+    }
+
+    pub fn insert_viewport(&mut self, view: Viewport) -> usize {
         let id = self.next_view;
-        self.views
-            .insert(id, Viewport::new(renderer, name, size, camera)?);
+        self.views.insert(id, view);
         self.next_view += 1;
         self.dirty = true;
-        Ok(id)
+        id
     }
 
     pub fn viewport_id(&self, name: &str) -> Option<usize> {

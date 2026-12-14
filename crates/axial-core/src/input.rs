@@ -230,23 +230,27 @@ impl<W: WindowManager> Runtime<W> {
         let old_output = desktop.active;
         let mut position = position;
         if !grabbed && delta.is_some() {
-            let mut id = desktop.active;
+            let mut id = desktop.active_output();
             let mut x = position[0];
             while id > 0 && x < 0. {
-                let Some(left) = (0..id).rev().find(|&i| desktop.connected[i]) else {
+                let Some(left) = (0..id).rev().find(|&i| desktop.outputs[i].connected) else {
                     break;
                 };
                 id = left;
-                x += f64::from(desktop.views[&id].size[0]);
+                x += f64::from(desktop.views[&desktop.outputs[id].viewport].size[0]);
             }
-            while id + 1 < desktop.connected.len() && x >= f64::from(desktop.views[&id].size[0]) {
-                let Some(right) = (id + 1..desktop.connected.len()).find(|&i| desktop.connected[i])
+            while id + 1 < desktop.outputs.len()
+                && x >= f64::from(desktop.views[&desktop.outputs[id].viewport].size[0])
+            {
+                let Some(right) =
+                    (id + 1..desktop.outputs.len()).find(|&i| desktop.outputs[i].connected)
                 else {
                     break;
                 };
-                x -= f64::from(desktop.views[&id].size[0]);
+                x -= f64::from(desktop.views[&desktop.outputs[id].viewport].size[0]);
                 id = right;
             }
+            let id = desktop.outputs[id].viewport;
             if id != desktop.active
                 && let Some(previous) = self.wm.switch_viewport(desktop.views[&id].camera)
             {

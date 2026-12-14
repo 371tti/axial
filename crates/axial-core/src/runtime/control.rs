@@ -340,7 +340,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             ("destroy", [name]) if !primary => {
                 let id = self.desktop.viewport_id(name).ok_or("unknown viewport")?;
-                if id < self.desktop.connected.len() {
+                if self.desktop.output_for(id).is_some() {
                     return Err("cannot destroy a display output".into());
                 }
                 if self.controls.seats.iter().any(|s| s.viewport == Some(id)) {
@@ -470,7 +470,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             ("view", [x, y, scale]) if !primary => {
                 let viewport = seat.viewport.ok_or("seat has no viewport")?;
-                if viewport < self.desktop.connected.len() {
+                if self.desktop.output_for(viewport).is_some() {
                     return Err("view changes require a buffer viewport".into());
                 }
                 let scale = scale.parse()?;
@@ -591,7 +591,7 @@ impl<W: WindowManager> Runtime<W> {
         let viewport = self.controls.seats[index]
             .viewport
             .ok_or("seat has no viewport")?;
-        self.desktop.dirty |= viewport < self.desktop.connected.len();
+        self.desktop.dirty |= self.desktop.output_for(viewport).is_some();
         let hit = self
             .desktop
             .hit_on(&layout, grab.as_ref(), pointer, viewport)?;

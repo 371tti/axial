@@ -493,6 +493,15 @@ impl Renderer {
         })
     }
 
+    /// Roll back a new pair before publishing it to the frame scheduler.
+    pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
+        assert_eq!(
+            ids.map(RenderTargetId::index),
+            [self.targets.len() - 2, self.targets.len() - 1]
+        );
+        self.targets.truncate(ids[0].index());
+    }
+
     /// Configure both scanout buffers before first use and return the logical viewport size.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {

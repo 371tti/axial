@@ -160,7 +160,7 @@ impl KmsDevice {
         &self.configs[0].info
     }
 
-    pub fn other_connectors(&self) -> Result<Vec<String>> {
+    fn other_connectors(&self) -> Result<Vec<String>> {
         let card = self.device.card();
         let mut names = Vec::new();
         for &id in card.resource_handles()?.connectors() {
@@ -175,17 +175,12 @@ impl KmsDevice {
         Ok(names)
     }
 
-    pub fn add_output<T>(
-        &mut self,
-        name: &str,
-        hz: Option<u32>,
-        allocate: impl FnOnce(&OutputInfo) -> Result<T>,
-    ) -> Result<T> {
+    fn additional_config(&self, name: &str, hz: Option<u32>) -> Result<Config> {
         let card = self.device.card();
         let used_connectors = self.configs.iter().map(|c| c.connector).collect::<Vec<_>>();
         let used_crtcs = self.configs.iter().map(|c| c.crtc).collect::<Vec<_>>();
         let used_planes = self.configs.iter().map(|c| c.primary).collect::<Vec<_>>();
-        let config = Config::find_available(
+        Config::find_available(
             &card,
             self.id,
             Some(name),
@@ -193,35 +188,15 @@ impl KmsDevice {
             &used_connectors,
             &used_crtcs,
             &used_planes,
-        )?;
-        let result = allocate(&config.info)?;
-        self.configs.push(config);
-        Ok(result)
+        )
     }
 
-    pub fn bind(self, targets: Vec<[ScanoutTarget; 2]>) -> Result<KmsOutput> {
-        if targets.len() != self.configs.len() {
-            return Err("scanout target count must match output count".into());
-        }
-        let card = self.device.card();
-        let mut outputs = Vec::with_capacity(targets.len());
-        for (config, targets) in self.configs.iter().zip(targets) {
-            let requests = config.prepare(&card, targets)?;
-            for fb in requests.framebuffers {
-                card.atomic_commit(
-                    Flags::TEST_ONLY | Flags::ALLOW_MODESET,
-                    requests.flip(fb, true),
-                )
-                .map_err(|e| format!("atomic test commit for {} failed: {e}", config.info.name))?;
-            }
-            outputs.push(BoundOutput {
-                connected: true,
-                retire_after_flip: false,
-                requests,
-                scanout: Scanout::default(),
-            });
-        }
-        Ok(KmsOutput { kms: self, outputs })
+    pub fn bind(self, targets: [ScanoutTarget; 2]) -> Result<KmsOutput> {
+        let primary = BoundOutput::new(&self.device.card(), &self.configs[0], targets)?;
+        Ok(KmsOutput {
+            kms: self,
+            outputs: vec![primary],
+        })
     }
 }
 
@@ -288,7 +263,62 @@ struct BoundOutput {
     scanout: Scanout,
 }
 
+impl BoundOutput {
+    fn new(card: &Card<'_>, config: &Config, targets: [ScanoutTarget; 2]) -> Result<Self> {
+        let requests = config.prepare(card, targets)?;
+        for fb in requests.framebuffers {
+            if let Err(e) = card.atomic_commit(
+                Flags::TEST_ONLY | Flags::ALLOW_MODESET,
+                requests.flip(fb, true),
+            ) {
+                requests.release(card)?;
+                return Err(
+                    format!("atomic test commit for {} failed: {e}", config.info.name).into(),
+                );
+            }
+        }
+        Ok(Self {
+            connected: true,
+            retire_after_flip: false,
+            requests,
+            scanout: Scanout::default(),
+        })
+    }
+}
+
 impl KmsOutput {
+    pub fn other_connectors(&self) -> Result<Vec<String>> {
+        self.kms.other_connectors()
+    }
+
+    pub fn add_output<T>(
+        &mut self,
+        name: &str,
+        hz: Option<u32>,
+        modifiers: &[u64],
+        import: impl FnOnce(&OutputInfo, &[ScanoutTarget; 2]) -> Result<T>,
+    ) -> Result<T> {
+        let config = self.kms.additional_config(name, hz)?;
+        let card = self.kms.device.card();
+        let supported: Vec<_> = modifiers
+            .iter()
+            .copied()
+            .filter(|m| config.info.modifiers.contains(m))
+            .collect();
+        let targets = config.info.allocate(&supported)?;
+        let output = BoundOutput::new(&card, &config, targets)?;
+        let result = match import(&config.info, &output.requests.targets) {
+            Ok(value) => value,
+            Err(e) => {
+                output.requests.release(&card)?;
+                return Err(e);
+            }
+        };
+        self.kms.configs.push(config);
+        self.outputs.push(output);
+        Ok(result)
+    }
+
     pub fn is_active(&self) -> bool {
         self.kms.device.session.is_active()
     }
@@ -423,19 +453,16 @@ impl KmsOutput {
         let card = self.kms.device.card();
         for output in self.outputs {
             if output.scanout.front.is_some() {
-                card.atomic_commit(Flags::ALLOW_MODESET, output.requests.disable)?;
+                card.atomic_commit(Flags::ALLOW_MODESET, output.requests.disable.clone())?;
             }
-            for fb in output.requests.framebuffers {
-                card.destroy_framebuffer(fb)?;
-            }
-            card.destroy_property_blob(output.requests.mode_blob)?;
+            output.requests.release(&card)?;
         }
         Ok(())
     }
 }
 
 struct Requests {
-    _targets: [ScanoutTarget; 2],
+    targets: [ScanoutTarget; 2],
     enable: AtomicModeReq,
     disable: AtomicModeReq,
     primary: plane::Handle,
@@ -445,6 +472,14 @@ struct Requests {
 }
 
 impl Requests {
+    fn release(&self, card: &Card<'_>) -> Result<()> {
+        for fb in self.framebuffers {
+            card.destroy_framebuffer(fb)?;
+        }
+        card.destroy_property_blob(self.mode_blob)?;
+        Ok(())
+    }
+
     fn flip(&self, framebuffer: framebuffer::Handle, first: bool) -> AtomicModeReq {
         let mut request = if first {
             self.enable.clone()
@@ -657,7 +692,7 @@ impl Config {
             }
         }
         Ok(Requests {
-            _targets: targets,
+            targets,
             enable,
             disable,
             framebuffers,
