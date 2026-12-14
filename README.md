@@ -307,3 +307,17 @@ RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと�
 ```
 
 リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。起動時に画面とモードを自動選択します。既存の登録にも反映するには再度 `./install.sh` を実行してください。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。登録を外すときは `./install.sh uninstall` を実行します。
+
+### リモート入力（開発中）
+
+`preallocated_seats: 2` で Axial を起動し、同じユーザーの端末で次を実行します。
+
+```bash
+cargo run -p axial-rd-server
+```
+
+既定は `127.0.0.1:7410` です。認証・暗号化はありません。接続者は共有デスクトップ内のアプリに入力できるため、信頼できない相手が接続可能な場所で公開しないでください。映像転送は未実装です。
+
+TCP で `AXIAL-RD/1` を LF 終端で送ると `OK 幅 高さ` が返ります。満席時は `ERR session unavailable` です。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
+
+サーバーは予備 Seat のソケットに `session NAME` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。

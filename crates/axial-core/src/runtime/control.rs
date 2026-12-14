@@ -42,6 +42,7 @@ struct Agent {
 pub(super) struct Controls {
     seats: Vec<Agent>,
     pool_start: Option<usize>,
+    temporary: HashSet<usize>,
     pending: VecDeque<(usize, Answer)>,
     submitted: HashMap<usize, ([u32; 2], Answer)>,
 }
@@ -277,8 +278,12 @@ impl<W: WindowManager> Runtime<W> {
             && seat.owner.is_none()
             && !line.is_empty()
         {
-            let name = line.strip_prefix("claim ").unwrap_or("");
-            let reply = if name.is_empty()
+            let session = line.strip_prefix("session ");
+            let name = session
+                .or_else(|| line.strip_prefix("claim "))
+                .unwrap_or("");
+            let reply = if (session.is_some() && self.desktop.viewport_id(name).is_some())
+                || name.is_empty()
                 || name.len() > 32
                 || !name
                     .bytes()
@@ -289,8 +294,31 @@ impl<W: WindowManager> Runtime<W> {
                     .iter()
                     .any(|s| s.name == name || s.owner.as_deref() == Some(name))
             {
-                "ERR expected claim NAME with a unique name".into()
+                "ERR expected claim NAME or session NAME with a unique name".into()
             } else {
+                if session.is_some() {
+                    let id = match self.desktop.add_viewport(
+                        &self.renderer,
+                        name.into(),
+                        self.desktop.size,
+                        Camera::default(),
+                    ) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            let _ = answer.send(Reply::Line(format!("ERR {e}")));
+                            return Ok(());
+                        }
+                    };
+                    self.control.publish_viewport(id, name);
+                    self.controls.temporary.insert(id);
+                    self.controls.seats[index].viewport = Some(id);
+                    self.controls.seats[index].pointer =
+                        self.desktop.size.map(|n| f64::from(n) / 2.);
+                    self.control.select_seat(index);
+                    let result = self.repoint(index, Clock::<Monotonic>::new().now().as_millis());
+                    self.control.select_seat(0);
+                    result?;
+                }
                 let seat = &mut self.controls.seats[index];
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
@@ -310,15 +338,37 @@ impl<W: WindowManager> Runtime<W> {
             }
             return Ok(());
         }
+        let old = seat.viewport;
         self.control.select_seat(index);
         let result = self.command(index, line);
         self.control.select_seat(0);
+        if let Some(id) = old
+            && self.controls.seats[index].viewport != old
+            && self.controls.temporary.contains(&id)
+            && !self.controls.seats.iter().any(|s| s.viewport == old)
+        {
+            self.destroy_viewport(id);
+        }
         let reply = match result {
             Ok(response) => format!("OK {response}"),
             Err(e) => format!("ERR {e}"),
         };
         let _ = answer.send(Reply::Line(reply));
         self.drain_wayland()
+    }
+
+    fn destroy_viewport(&mut self, id: usize) {
+        self.controls.temporary.remove(&id);
+        self.control.unpublish_viewport(id);
+        self.desktop.views.remove(&id);
+        self.desktop.dirty = true;
+        // Already submitted GPU work retains its original reply and textures.
+        self.controls.pending.retain(|(target, answer)| {
+            if *target == id {
+                let _ = answer.send(Reply::Line("ERR viewport destroyed".into()));
+            }
+            *target != id
+        });
     }
 
     fn command(&mut self, index: usize, line: &str) -> Result<String> {
@@ -346,16 +396,7 @@ impl<W: WindowManager> Runtime<W> {
                 if self.controls.seats.iter().any(|s| s.viewport == Some(id)) {
                     return Err("detach all seats before destroying the viewport".into());
                 }
-                self.control.unpublish_viewport(id);
-                self.desktop.views.remove(&id);
-                self.desktop.dirty = true;
-                // Already submitted GPU work retains its original reply and textures.
-                self.controls.pending.retain(|(target, answer)| {
-                    if *target == id {
-                        let _ = answer.send(Reply::Line("ERR viewport destroyed".into()));
-                    }
-                    *target != id
-                });
+                self.destroy_viewport(id);
             }
             ("create", [name]) if !primary => {
                 if name.is_empty()
