@@ -83,6 +83,13 @@ pub enum CaptureSource {
 type SourceBinding = Option<(CaptureSource, super::GlobalId)>;
 
 impl ProtocolState {
+    fn capture_mode(&self, source: CaptureSource) -> super::Mode {
+        match source {
+            CaptureSource::Physical(index) => self.outputs[index].current_mode().unwrap(),
+            CaptureSource::Virtual(_) => self.virtual_mode,
+        }
+    }
+
     fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
         match source {
             CaptureSource::Physical(id) => self.output_globals[id].as_ref(),
@@ -241,10 +248,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     .entry(viewport)
                     .or_default()
                     .push(session.clone());
-                let size = state.outputs[viewport.output()]
-                    .current_mode()
-                    .unwrap()
-                    .size;
+                let size = state.capture_mode(viewport).size;
                 session.buffer_size(size.w as u32, size.h as u32);
                 session.shm_format(Format::Xrgb8888);
                 session.done();
@@ -441,9 +445,8 @@ impl WaylandControl {
     }
 
     pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
-        let size = self.state.outputs[output].current_mode().unwrap().size;
-        let (width, height) = (size.w, size.h);
-        let row = width as usize * 4;
+        let physical = self.state.outputs[output].current_mode().unwrap().size;
+        let virtual_size = self.state.virtual_mode.size;
 
         for CopyRequest {
             frame,
@@ -459,6 +462,12 @@ impl WaylandControl {
             if !frame.is_alive() {
                 continue;
             }
+            let size = match viewport {
+                CaptureSource::Physical(_) => physical,
+                CaptureSource::Virtual(_) => virtual_size,
+            };
+            let (width, height) = (size.w, size.h);
+            let row = width as usize * 4;
             let Some(src) =
                 pixels.filter(|src| buffer.is_alive() && src.len() == row * height as usize)
             else {
@@ -547,7 +556,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
-        let mode = state.outputs[0].current_mode().unwrap();
+        let mode = state.virtual_mode;
         output.geometry(
             0,
             0,

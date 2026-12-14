@@ -197,7 +197,7 @@ struct ProtocolState {
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
     layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
-    output_size: (i32, i32),
+    virtual_mode: Mode,
     events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
     child_updates: Vec<surface::ChildUpdate>,
@@ -326,7 +326,7 @@ impl WaylandControl {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
         let output = Self::make_output(0, mode, 0)?;
-        let output_size = output.current_mode().unwrap().size.into();
+        let virtual_mode = output.current_mode().unwrap();
         screencopy::desktop_outputs(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
@@ -367,7 +367,7 @@ impl WaylandControl {
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
-            output_size,
+            virtual_mode,
             events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
@@ -450,6 +450,15 @@ impl WaylandControl {
         let output = Self::make_output(index, mode, state.outputs[index].current_location().x)?;
         state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
         state.outputs[index] = output;
+        let mut x = state.outputs[index].current_location().x + i32::try_from(mode.width)?;
+        for next in &state.outputs[index + 1..] {
+            if next.current_location().x != x {
+                next.change_current_state(None, None, None, Some((x, 0).into()));
+            }
+            x = x
+                .checked_add(next.current_mode().unwrap().size.w)
+                .ok_or("output layout too wide")?;
+        }
         Ok(())
     }
 

@@ -257,6 +257,7 @@ pub struct KmsOutput {
 }
 
 struct BoundOutput {
+    pending_mode: Option<Mode>,
     connected: bool,
     retire_after_flip: bool,
     requests: Requests,
@@ -264,6 +265,29 @@ struct BoundOutput {
 }
 
 impl BoundOutput {
+    fn import<T>(
+        card: &Card<'_>,
+        config: &Config,
+        modifiers: &[u64],
+        import: impl FnOnce(&OutputInfo, &[ScanoutTarget; 2]) -> Result<T>,
+    ) -> Result<(Self, T)> {
+        let supported: Vec<_> = modifiers
+            .iter()
+            .copied()
+            .filter(|m| config.info.modifiers.contains(m))
+            .collect();
+        let targets = config.info.allocate(&supported)?;
+        let output = Self::new(card, config, targets)?;
+        let result = match import(&config.info, &output.requests.targets) {
+            Ok(value) => value,
+            Err(e) => {
+                output.requests.release(card)?;
+                return Err(e);
+            }
+        };
+        Ok((output, result))
+    }
+
     fn new(card: &Card<'_>, config: &Config, targets: [ScanoutTarget; 2]) -> Result<Self> {
         let requests = config.prepare(card, targets)?;
         for fb in requests.framebuffers {
@@ -278,6 +302,7 @@ impl BoundOutput {
             }
         }
         Ok(Self {
+            pending_mode: None,
             connected: true,
             retire_after_flip: false,
             requests,
@@ -300,20 +325,7 @@ impl KmsOutput {
     ) -> Result<T> {
         let config = self.kms.additional_config(name, hz)?;
         let card = self.kms.device.card();
-        let supported: Vec<_> = modifiers
-            .iter()
-            .copied()
-            .filter(|m| config.info.modifiers.contains(m))
-            .collect();
-        let targets = config.info.allocate(&supported)?;
-        let output = BoundOutput::new(&card, &config, targets)?;
-        let result = match import(&config.info, &output.requests.targets) {
-            Ok(value) => value,
-            Err(e) => {
-                output.requests.release(&card)?;
-                return Err(e);
-            }
-        };
+        let (output, result) = BoundOutput::import(&card, &config, modifiers, import)?;
         self.kms.configs.push(config);
         self.outputs.push(output);
         Ok(result)
@@ -342,6 +354,46 @@ impl KmsOutput {
         }
     }
 
+    // Called only after the renderer has retired its submission. A pending
+    // display flip must also retire before either old buffer can be replaced.
+    pub fn reconfigure<T>(
+        &mut self,
+        index: usize,
+        modifiers: &[u64],
+        import: impl FnOnce(&OutputInfo, &[ScanoutTarget; 2]) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let output = &mut self.outputs[index];
+        if output.scanout.queued.is_some() {
+            return Ok(None);
+        }
+        let Some(mode) = output.pending_mode.take() else {
+            return Ok(None);
+        };
+        let config = &mut self.kms.configs[index];
+        let card = self.kms.device.card();
+        let (width, height) = mode.size();
+        let previous = (config.mode, config.info.mode);
+        config.mode = mode;
+        config.info.mode = OutputMode {
+            width: width.into(),
+            height: height.into(),
+            refresh_millihz: refresh_mhz(&mode),
+        };
+        match BoundOutput::import(&card, config, modifiers, import) {
+            Ok((next, value)) => {
+                let old = std::mem::replace(output, next);
+                if let Err(e) = old.requests.release(&card) {
+                    eprintln!("axial: releasing retired scanout: {e}");
+                }
+                Ok(Some(value))
+            }
+            Err(e) => {
+                (config.mode, config.info.mode) = previous;
+                Err(e)
+            }
+        }
+    }
+
     pub fn connected(&self, index: usize) -> bool {
         self.outputs[index].connected
     }
@@ -353,9 +405,16 @@ impl KmsOutput {
             .device
             .card()
             .get_connector(config.connector, true)?;
-        let connected =
-            info.state() == connector::State::Connected && info.modes().contains(&config.mode);
+        let selected = if info.state() == connector::State::Connected {
+            Config::select_mode(&info, config.hz)
+                .map_err(|e| eprintln!("axial: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        let connected = selected == Some(config.mode);
         let output = &mut self.outputs[index];
+        output.pending_mode = selected.filter(|m| *m != config.mode);
         if output.connected != connected {
             output.connected = connected;
             eprintln!(
@@ -496,6 +555,7 @@ impl Requests {
 }
 
 struct Config {
+    hz: Option<u32>,
     info: OutputInfo,
     connector: connector::Handle,
     crtc: crtc::Handle,
@@ -554,15 +614,7 @@ impl Config {
         Err(errors.join(", ").into())
     }
 
-    fn for_port(
-        card: &Card<'_>,
-        id: libc::dev_t,
-        hz: Option<u32>,
-        resources: &ResourceHandles,
-        port: &connector::Info,
-        used_crtcs: &[crtc::Handle],
-        used_planes: &[plane::Handle],
-    ) -> Result<Self> {
+    fn select_mode(port: &connector::Info, hz: Option<u32>) -> Result<Mode> {
         let preferred = port
             .modes()
             .iter()
@@ -594,6 +646,19 @@ impl Config {
                     format!("{port} does not support {:?} at {hz} Hz", preferred.size())
                 })?,
         };
+        Ok(mode)
+    }
+
+    fn for_port(
+        card: &Card<'_>,
+        id: libc::dev_t,
+        hz: Option<u32>,
+        resources: &ResourceHandles,
+        port: &connector::Info,
+        used_crtcs: &[crtc::Handle],
+        used_planes: &[plane::Handle],
+    ) -> Result<Self> {
+        let mode = Self::select_mode(port, hz)?;
         let crtc = find_crtc(card, resources, port, used_crtcs)?;
         let (primary, format, modifiers) = find_primary(card, resources, crtc, used_planes)?;
         let (width, height) = mode.size();
@@ -611,6 +676,7 @@ impl Config {
         };
         Ok(Self {
             info,
+            hz,
             connector: port.handle(),
             crtc,
             primary,

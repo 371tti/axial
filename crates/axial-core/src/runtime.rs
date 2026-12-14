@@ -452,6 +452,7 @@ impl<W: WindowManager> Runtime<W> {
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
+        let modifiers = self.renderer.scanout_modifiers().to_vec();
         let mut gpu_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
@@ -574,14 +575,55 @@ impl<W: WindowManager> Runtime<W> {
                             self.complete_capture(i, result, None)?;
                         }
                     }
-                    if self.desktop.outputs[i].connected != kms.connected(i) {
-                        if kms.connected(i) {
-                            self.control.reconnect_output(i, screen.mode)?;
-                        } else {
-                            self.control.disconnect_output(i);
-                            self.drain_wayland()?;
+                    if !kms.connected(i) && self.desktop.outputs[i].connected {
+                        self.control.disconnect_output(i);
+                        self.desktop.outputs[i].connected = false;
+                        self.drain_wayland()?;
+                        screen.retry = Retry::default();
+                    }
+                    if gpu_deadline.is_none() && !kms.connected(i) {
+                        let change = kms.reconfigure(i, &modifiers, |info, targets| {
+                            use crate::output::export;
+                            let [width, height] = self.renderer.replace_scanout(
+                                screen.targets,
+                                [export(&targets[0])?, export(&targets[1])?],
+                            )?;
+                            Ok(OutputMode {
+                                width,
+                                height,
+                                ..info.mode
+                            })
+                        });
+                        match change {
+                            Ok(Some(mode)) => {
+                                screen.mode = mode;
+                                let id = self.desktop.outputs[i].viewport;
+                                let view = self.desktop.views.get_mut(&id).unwrap();
+                                view.size = [mode.width, mode.height];
+                                view.work_area = [0, 0, mode.width as i32, mode.height as i32];
+                                self.repoint_agents(id, start.elapsed().as_millis() as u32)?;
+                                if self.desktop.active == id {
+                                    self.update(Event::WorkAreaChanged)?;
+                                    self.motion(
+                                        self.desktop.pointer,
+                                        None,
+                                        start.elapsed().as_millis() as u32,
+                                    )?;
+                                }
+                                self.desktop.dirty = true;
+                                eprintln!(
+                                    "axial: output {i} reconfigured to {}×{} at {} mHz",
+                                    mode.width, mode.height, mode.refresh_millihz
+                                );
+                            }
+                            Ok(None) => (),
+                            Err(e) if is_device_lost(e.as_ref()) => return Err(e),
+                            Err(e) => eprintln!("axial: output {i} mode change failed: {e}"),
                         }
-                        self.desktop.outputs[i].connected = kms.connected(i);
+                    }
+                    if kms.connected(i) && !self.desktop.outputs[i].connected {
+                        self.control.reconnect_output(i, screen.mode)?;
+                        self.desktop.outputs[i].connected = true;
                         screen.dirty = true;
                         screen.retry = Retry::default();
                     }

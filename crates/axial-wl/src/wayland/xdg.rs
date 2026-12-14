@@ -58,7 +58,8 @@ impl ProtocolState {
         let Some(parent) = popup.get_parent_surface() else {
             return;
         };
-        let mut bounds = Rectangle::from_size(self.output_size.into());
+        let mut bounds =
+            Rectangle::from_size(self.outputs[0].current_mode().unwrap().size.to_logical(1));
         if let Some((output, layer)) = self.layer_surfaces.get(&parent) {
             bounds.size = output.current_mode().unwrap().size.to_logical(1);
             if let Some(rect) = smithay::desktop::layer_map_for_output(output).layer_geometry(layer)

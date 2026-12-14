@@ -484,12 +484,7 @@ impl<W: WindowManager> Runtime<W> {
                     fractional_offset: [0.; 2],
                 };
                 // A shared camera moves the scene under every attached pointer.
-                for other in 1..self.controls.seats.len() {
-                    if self.controls.seats[other].viewport == Some(viewport) {
-                        self.control.select_seat(other);
-                        self.repoint(other, time)?;
-                    }
-                }
+                self.repoint_agents(viewport, time)?;
             }
             ("move", [x, y]) => {
                 let id = seat.viewport.unwrap();
@@ -582,6 +577,21 @@ impl<W: WindowManager> Runtime<W> {
             _ => return Err("invalid command or arguments".into()),
         }
         Ok(String::new())
+    }
+
+    pub(super) fn repoint_agents(&mut self, viewport: usize, time: u32) -> Result<()> {
+        let size = self.desktop.views[&viewport].size;
+        for index in 1..self.controls.seats.len() {
+            let seat = &mut self.controls.seats[index];
+            if seat.viewport == Some(viewport) {
+                seat.pointer = [0, 1].map(|i| seat.pointer[i].min(f64::from(size[i]).next_down()));
+                self.control.select_seat(index);
+                let result = self.repoint(index, time);
+                self.control.select_seat(0);
+                result?;
+            }
+        }
+        Ok(())
     }
 
     fn repoint(&mut self, index: usize, time: u32) -> Result<Option<crate::draw::Hit>> {

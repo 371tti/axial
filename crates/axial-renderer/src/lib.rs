@@ -493,6 +493,22 @@ impl Renderer {
         })
     }
 
+    /// Replace an idle scanout pair while retaining its scheduler IDs and orientation.
+    pub fn replace_scanout(
+        &mut self,
+        ids: [RenderTargetId; 2],
+        buffers: [DmabufInfo; 2],
+    ) -> Result<[u32; 2]> {
+        assert!(self.in_flight.is_none());
+        let rotation = self.targets[ids[0].index()].rotation;
+        let new = self.add_scanout(buffers)?;
+        for (old, replacement) in ids.into_iter().zip(new) {
+            self.targets.swap(old.index(), replacement.index());
+        }
+        self.discard_new_scanout(new);
+        Ok(self.orient_scanout(ids, rotation))
+    }
+
     /// Roll back a new pair before publishing it to the frame scheduler.
     pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
         assert_eq!(
