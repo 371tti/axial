@@ -521,10 +521,10 @@ impl WaylandControl {
             "only one submission is supported"
         );
         for surface in frames.visible.difference(&visible) {
-            self.outputs[output].leave(surface);
+            self.state.outputs[output].leave(surface);
         }
         for surface in visible.difference(&frames.visible) {
-            self.outputs[output].enter(surface);
+            self.state.outputs[output].enter(surface);
         }
         frames.visible = visible;
         Self::collect_callbacks(&mut frames.submitted, frames.visible.iter());

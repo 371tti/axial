@@ -466,6 +466,8 @@ Phase 0 は実機で確認した単一の出力構成を対象にする。製品
 
 ### Capture と Headless
 
+物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付け、同じ出力の PageFlip 完了時にのみその画像と時刻を返す。異なる出力の完了順序には依存しない。
+
 `render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に Frame ID と上から下に詰めた BGRA8 を渡す。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
 
 Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。追加 Seat は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。

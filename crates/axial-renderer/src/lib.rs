@@ -192,7 +192,7 @@ pub struct Renderer {
     fence: vk::Fence,
     in_flight: Option<Submission>,
     next_frame_id: u64,
-    readback_buffer: Option<Buffer>,
+    readback_buffers: std::collections::HashMap<usize, Buffer>,
 }
 
 /// A failed host copy does not invalidate a completed presentation target.
@@ -329,7 +329,7 @@ impl Renderer {
             fence: vk::Fence::null(),
             in_flight: None,
             next_frame_id: 0,
-            readback_buffer: None,
+            readback_buffers: Default::default(),
             vulkan,
         };
         renderer.initialize()?;
@@ -541,23 +541,20 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
     ) -> Result<u64> {
-        if id.index() > RenderTargetId::VIRTUAL.index() {
-            return Err("readback is only supported for the primary output".into());
-        }
-        if self.targets.get(id.index()).is_none() {
-            return Err("render target is not enabled".into());
-        }
+        let extent = self
+            .targets
+            .get(id.index())
+            .ok_or("render target is not enabled")?
+            .image
+            .extent;
+        let len = byte_len(extent.width, extent.height)?;
         if id != RenderTargetId::VIRTUAL && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture)
         {
             return Err("scanout capture was not enabled".into());
         }
-        let buffer = match self.readback_buffer.take() {
+        let buffer = match self.readback_buffers.remove(&len) {
             Some(buffer) => buffer,
-            None => Buffer::new(
-                &self.vulkan,
-                byte_len(self.extent.width, self.extent.height)?,
-                vk::BufferUsageFlags::TRANSFER_DST,
-            )?,
+            None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
         self.submit(id, items, time, Some(buffer))
     }
@@ -619,7 +616,7 @@ impl Renderer {
             return Err("readback belongs to another renderer".into());
         }
         let result = frame.buffer.read(|pixels| consume(frame.frame_id, pixels));
-        self.readback_buffer = Some(frame.buffer);
+        self.readback_buffers.insert(frame.buffer.len, frame.buffer);
         result
     }
 

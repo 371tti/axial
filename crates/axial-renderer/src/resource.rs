@@ -272,7 +272,7 @@ impl Drop for Image {
 pub(super) struct Buffer {
     pub handle: vk::Buffer,
     memory: Allocation,
-    len: usize,
+    pub(super) len: usize,
 }
 
 impl Buffer {

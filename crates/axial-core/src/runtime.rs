@@ -4,7 +4,9 @@ use std::{
 };
 
 use axial_renderer::{RenderTargetId, Renderer, is_device_lost};
-use axial_wl::{KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent};
+use axial_wl::{
+    CaptureSource, KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent,
+};
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -60,6 +62,7 @@ struct Screen {
     origin: [i64; 2],
     targets: [RenderTargetId; 2],
     flip: Option<Instant>,
+    readback: Option<axial_renderer::Readback>,
     dirty: bool,
     retry: Retry,
 }
@@ -71,6 +74,7 @@ impl Screen {
             origin,
             targets,
             flip: None,
+            readback: None,
             dirty: true,
             retry: Retry::default(),
         }
@@ -314,20 +318,32 @@ impl<W: WindowManager> Runtime<W> {
 
     fn complete_capture(
         &mut self,
+        output: usize,
         frame: axial_renderer::Readback,
         timestamp: Option<Duration>,
     ) -> Result<()> {
         let result = self.renderer.with_readback(frame, |id, pixels| {
-            self.control
-                .finish_screencopy(timestamp.map(|_| pixels), timestamp.unwrap_or_default());
-            self.controls.local_readback(id, pixels)
+            self.control.finish_screencopy(
+                output,
+                timestamp.map(|_| pixels),
+                timestamp.unwrap_or_default(),
+            );
+            if output == 0 {
+                self.controls.local_readback(id, pixels)
+            } else {
+                None
+            }
         });
         match result {
             Ok(Some(local)) => self.controls.complete(Ok(local)),
             Ok(None) => Ok(()),
             Err(e) => {
-                self.control.finish_screencopy(None, Duration::ZERO);
-                self.controls.complete(Err(e))
+                self.control.finish_screencopy(output, None, Duration::ZERO);
+                if output == 0 {
+                    self.controls.complete(Err(e))
+                } else {
+                    Err(e)
+                }
             }
         }
     }
@@ -349,7 +365,6 @@ impl<W: WindowManager> Runtime<W> {
         let mut next_frame = start;
         let mut last_virtual = false;
         let mut last_view = 0;
-        let mut flip_readback = None;
 
         let mut timeout = Some(Duration::ZERO);
         loop {
@@ -376,10 +391,8 @@ impl<W: WindowManager> Runtime<W> {
                 for (index, timestamp) in kms.receive_page_flips()? {
                     self.control
                         .finish_flip(index, timestamp.as_millis() as u32);
-                    if index == 0
-                        && let Some(result) = flip_readback.take()
-                    {
-                        self.complete_capture(result, Some(timestamp))?;
+                    if let Some(result) = screens[index].readback.take() {
+                        self.complete_capture(index, result, Some(timestamp))?;
                     }
                     screens[index].flip = None;
                     screens[index].retry = Retry::default();
@@ -401,15 +414,13 @@ impl<W: WindowManager> Runtime<W> {
                     match kms.present(index, usize::from(id == screen.targets[1])) {
                         Ok(()) => {
                             self.control.queue_flip(index);
-                            if index == 0 {
-                                flip_readback = completed.readback;
-                            }
+                            screen.readback = completed.readback;
                             screen.flip = Some(now + FRAME_TIMEOUT);
                         }
                         Err(error) => {
                             self.control.finish_frame(index, None);
                             if let Some(result) = completed.readback {
-                                self.complete_capture(result, None)?;
+                                self.complete_capture(index, result, None)?;
                             }
                             screen.dirty = true;
                             if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
@@ -423,7 +434,7 @@ impl<W: WindowManager> Runtime<W> {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
                     self.control.finish_frame(0, Some(timestamp.as_millis()));
                     if let Some(result) = completed.readback {
-                        self.complete_capture(result, Some(timestamp.into()))?;
+                        self.complete_capture(0, result, Some(timestamp.into()))?;
                     }
                 }
             }
@@ -445,7 +456,7 @@ impl<W: WindowManager> Runtime<W> {
             let wants_primary = screens[0].dirty
                 || self.control.has_callbacks(0)
                 || self.controls.primary_pending()
-                || self.control.screencopy_cursor(0) == Some(true);
+                || self.control.screencopy_cursor(CaptureSource::Physical(0)) == Some(true);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
                 .find(|&i| {
@@ -455,14 +466,19 @@ impl<W: WindowManager> Runtime<W> {
                         && if i == 0 {
                             wants_primary && (output.is_some() || now >= next_frame)
                         } else {
-                            screen.dirty || self.control.has_callbacks(i)
+                            screen.dirty
+                                || self.control.has_callbacks(i)
+                                || self
+                                    .control
+                                    .screencopy_cursor(CaptureSource::Physical(i))
+                                    .is_some()
                         }
                 });
             let screen_id = due.unwrap_or(0);
             let pending_view = self.controls.next_virtual(&self.control, last_view);
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
-            let virtual_due = flip_readback.is_none()
+            let virtual_due = screens[0].readback.is_none()
                 && pending_view.is_some()
                 && (due.is_none() || !last_virtual);
             let viewport = if virtual_due {
@@ -470,7 +486,17 @@ impl<W: WindowManager> Runtime<W> {
             } else {
                 0
             };
-            let cursor = !virtual_due || self.control.screencopy_cursor(viewport).unwrap_or(true);
+            let output_id = if virtual_due { 0 } else { screen_id };
+            let source = if viewport == 0 {
+                CaptureSource::Physical(output_id)
+            } else {
+                CaptureSource::Virtual(viewport)
+            };
+            let cursor = if !virtual_due && screen_id == 0 {
+                true
+            } else {
+                self.control.screencopy_cursor(source).unwrap_or(true)
+            };
             if !self.stop && gpu_deadline.is_none() && (due.is_some() || virtual_due) {
                 let (target, layout, list) = if virtual_due {
                     let (layout, list) = self.virtual_frame(viewport, cursor, now)?;
@@ -517,12 +543,8 @@ impl<W: WindowManager> Runtime<W> {
                     (screen.targets[index], layout, list)
                 };
                 let time = start.elapsed().as_secs_f32();
-                let capture = if virtual_due || screen_id == 0 {
-                    let local = cursor && self.controls.begin_capture(viewport);
-                    self.control.begin_screencopy(viewport, cursor) || local
-                } else {
-                    false
-                };
+                let local = output_id == 0 && cursor && self.controls.begin_capture(viewport);
+                let capture = self.control.begin_screencopy(source, cursor) || local;
                 let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
@@ -545,8 +567,15 @@ impl<W: WindowManager> Runtime<W> {
                         gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
                     }
                     Err(e) if capture => {
-                        self.control.finish_screencopy(None, Duration::ZERO);
-                        self.controls.complete(Err(e))?;
+                        self.control
+                            .finish_screencopy(output_id, None, Duration::ZERO);
+                        if output_id == 0 {
+                            self.controls.complete(Err(e))?;
+                        } else if is_device_lost(e.as_ref()) {
+                            return Err(e);
+                        } else {
+                            screens[output_id].retry.failed(e)?;
+                        }
                     }
                     Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) => {

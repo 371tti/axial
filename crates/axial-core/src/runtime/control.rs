@@ -56,9 +56,11 @@ impl Controls {
         let count = self.seats.len();
         (last + 1..count).chain(0..=last).find(|&index| {
             if index == 0 {
-                return wl.screencopy_cursor(0) == Some(false);
+                return wl.screencopy_cursor(axial_wl::CaptureSource::Physical(0)) == Some(false);
             }
-            wl.screencopy_cursor(index).is_some() || self.pending.iter().any(|(i, _)| *i == index)
+            wl.screencopy_cursor(axial_wl::CaptureSource::Virtual(index))
+                .is_some()
+                || self.pending.iter().any(|(i, _)| *i == index)
         })
     }
 

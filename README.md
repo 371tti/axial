@@ -119,9 +119,9 @@ sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire w
 AXIAL_PORTAL=1 ./run.sh DP-5 60
 ```
 
-他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。追加の Viewport は一般アプリやシェルのモニター一覧には出ません。
+他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport は一般アプリやシェルのモニター一覧には出ません。
 
-配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。ソフトウェアカーソルを含みます。主 Viewport はページフリップ、追加 Viewport は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
+配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。物理画面は各出力のページフリップ、仮想 Viewport は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
 
 `run.sh` は専用 D-Bus で [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
 
@@ -145,7 +145,7 @@ target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 1
 
 `--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面のワールド座標の左上です。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
 
-現在は追加画面を固定カメラで表示します。入力、パネル、物理画面のキャプチャは主画面用です。端子の切断時はセッションを終了します。回転と稼働中の画面追加は未対応です。
+現在は追加画面を固定カメラで表示します。入力とパネルは主画面用です。画面共有は出力ごとに選べます。端子の切断時はセッションを終了します。回転と稼働中の画面追加は未対応です。
 
 ## TTY での表示確認
 

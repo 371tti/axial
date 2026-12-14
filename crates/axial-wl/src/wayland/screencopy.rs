@@ -49,16 +49,31 @@ pub(super) struct Copies {
     submitted: Vec<CopyRequest>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureSource {
+    Physical(usize),
+    Virtual(usize),
+}
+
+impl CaptureSource {
+    fn output(self) -> usize {
+        match self {
+            Self::Physical(i) => i,
+            Self::Virtual(_) => 0,
+        }
+    }
+}
+
 struct CopyRequest {
     cursor: bool,
-    viewport: usize,
+    viewport: CaptureSource,
     frame: Frame,
     buffer: WlBuffer,
 }
 
 struct Capture {
     cursor: bool,
-    viewport: Option<usize>,
+    viewport: Option<CaptureSource>,
     current: Mutex<Option<Frame>>,
 }
 #[derive(Default)]
@@ -119,21 +134,28 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
-            let viewport = output.data::<Viewport>().map(|v| v.index).or_else(|| {
-                (smithay::output::Output::from_resource(&output).as_ref() == Some(&state.output))
-                    .then_some(0)
-            });
+            let viewport = output
+                .data::<Viewport>()
+                .map(|v| CaptureSource::Virtual(v.index))
+                .or_else(|| {
+                    let monitor = smithay::output::Output::from_resource(&output)?;
+                    state
+                        .outputs
+                        .iter()
+                        .position(|o| o == &monitor)
+                        .map(CaptureSource::Physical)
+                });
             init.init(source, viewport);
         }
     }
 }
-impl Dispatch<Source, Option<usize>> for ProtocolState {
+impl Dispatch<Source, Option<CaptureSource>> for ProtocolState {
     fn request(
         _: &mut Self,
         _: &Client,
         _: &Source,
         _: source::Request,
-        _: &Option<usize>,
+        _: &Option<CaptureSource>,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -159,7 +181,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
-                let viewport = *source.data::<Option<usize>>().unwrap();
+                let viewport = *source.data::<Option<CaptureSource>>().unwrap();
                 let session = init.init(
                     session,
                     Capture {
@@ -168,12 +190,15 @@ impl Dispatch<Manager, ()> for ProtocolState {
                         current: Mutex::default(),
                     },
                 );
-                if viewport.is_none() {
+                let Some(viewport) = viewport else {
                     session.stopped();
                     return;
-                }
-                let (w, h) = state.output_size;
-                session.buffer_size(w as u32, h as u32);
+                };
+                let size = state.outputs[viewport.output()]
+                    .current_mode()
+                    .unwrap()
+                    .size;
+                session.buffer_size(size.w as u32, size.h as u32);
                 session.shm_format(Format::Xrgb8888);
                 session.done();
             }
@@ -237,13 +262,13 @@ impl Dispatch<Session, Capture> for ProtocolState {
         }
     }
 }
-impl Dispatch<Frame, (Option<usize>, bool, Mutex<Attachment>)> for ProtocolState {
+impl Dispatch<Frame, (Option<CaptureSource>, bool, Mutex<Attachment>)> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         frame: &Frame,
         req: frame::Request,
-        (viewport, cursor, attachment): &(Option<usize>, bool, Mutex<Attachment>),
+        (viewport, cursor, attachment): &(Option<CaptureSource>, bool, Mutex<Attachment>),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -282,7 +307,7 @@ impl Dispatch<Frame, (Option<usize>, bool, Mutex<Attachment>)> for ProtocolState
                     return;
                 }
                 if state.copies.trace {
-                    eprintln!("axial: screencopy request viewport={viewport}");
+                    eprintln!("axial: screencopy request viewport={viewport:?}");
                 }
                 pending.push(CopyRequest {
                     viewport: *viewport,
@@ -329,7 +354,7 @@ impl WaylandControl {
         Ok(peer.into())
     }
 
-    pub fn screencopy_cursor(&self, viewport: usize) -> Option<bool> {
+    pub fn screencopy_cursor(&self, viewport: CaptureSource) -> Option<bool> {
         self.state
             .copies
             .pending
@@ -338,8 +363,9 @@ impl WaylandControl {
             .map(|r| r.cursor)
     }
 
-    pub fn begin_screencopy(&mut self, viewport: usize, cursor: bool) -> bool {
+    pub fn begin_screencopy(&mut self, viewport: CaptureSource, cursor: bool) -> bool {
         let copies = &mut self.state.copies;
+        let before = copies.submitted.len();
         for req in copies
             .pending
             .extract_if(.., |r| r.viewport == viewport && r.cursor == cursor)
@@ -348,11 +374,12 @@ impl WaylandControl {
                 copies.submitted.push(req);
             }
         }
-        !copies.submitted.is_empty()
+        copies.submitted.len() > before
     }
 
-    pub fn finish_screencopy(&mut self, pixels: Option<&[u8]>, now: Duration) {
-        let (width, height) = self.state.output_size;
+    pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
+        let size = self.state.outputs[output].current_mode().unwrap().size;
+        let (width, height) = (size.w, size.h);
         let row = width as usize * 4;
 
         for CopyRequest {
@@ -360,12 +387,18 @@ impl WaylandControl {
             buffer,
             viewport,
             ..
-        } in self.state.copies.submitted.drain(..)
+        } in self
+            .state
+            .copies
+            .submitted
+            .extract_if(.., |r| r.viewport.output() == output)
         {
             if !frame.is_alive() {
                 continue;
             }
-            let Some(src) = pixels.filter(|_| buffer.is_alive()) else {
+            let Some(src) =
+                pixels.filter(|src| buffer.is_alive() && src.len() == row * height as usize)
+            else {
                 frame.failed(frame::FailureReason::Unknown);
                 continue;
             };
@@ -401,7 +434,7 @@ impl WaylandControl {
             frame.damage(0, 0, width, height);
             if self.state.copies.trace {
                 eprintln!(
-                    "axial: screencopy ready viewport={} timestamp_ns={}",
+                    "axial: screencopy ready viewport={:?} timestamp_ns={}",
                     viewport,
                     now.as_nanos()
                 );
