@@ -36,6 +36,17 @@ animation:
 shortcuts:
   mod: Super             # 左右の Super。片側だけなら LeftSuper / RightSuper
 
+  # 音量・ミュート・再生・曲送りは標準で有効。変更したいキーだけ指定します。
+  # キー名は Linux KEY_* 名（KEY_ は省略可）。null で標準動作を解除します。
+  commands: {}
+  # commands:
+  #   Calc: [kcalc]
+  #   Mod+E: [dolphin]
+  #   BrightnessUp: [brightnessctl, set, "+5%"]
+  #   BTN_SIDE: previous
+  #   F13: play_pause
+  #   MicMute: null
+
   # アプリとウィンドウ
   terminal: Home+Enter   # 端末を開く
   close: Mod+Q           # フォーカス中のウィンドウを閉じる

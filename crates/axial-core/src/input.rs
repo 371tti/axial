@@ -158,6 +158,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         let grabbed = self.control.keyboard_is_grabbed();
         let disposition = self.update(Event::KeyboardKey {
+            repeat: false,
             key: code,
             pressed,
             grabbed,
@@ -191,7 +192,7 @@ impl<W: WindowManager> Runtime<W> {
             &mut self.input.keys,
             code,
             pressed,
-            grabbed || disposition == InputDisposition::Forward,
+            disposition == InputDisposition::Forward,
         );
         self.control.keyboard_input(key, state, time, send);
         Ok(())
@@ -202,6 +203,7 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         };
         let disposition = self.update(Event::KeyboardKey {
+            repeat: true,
             key: key.raw(),
             pressed: true,
             grabbed: self.control.keyboard_is_grabbed(),

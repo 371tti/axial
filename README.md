@@ -4,7 +4,7 @@
 
 ## ビルドと画面を切り替えない検証
 
-Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、xkbcommon、pkg-config が必要です。以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
+Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、pkg-config が必要です。以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
 ```bash
 cargo build --workspace --locked
@@ -49,6 +49,24 @@ shortcuts:
 ```
 
 `terminal` は実行ファイルと引数の配列です。シェルは介しません。`shortcuts` では物理キー名を使い、英字の大文字・小文字は区別しません。大文字の入力には `Shift` を明示します。同じ操作条件に対する二重割り当てはエラーになります。たとえば方向キーに `H` を使うなら、最小化の `Mod+H` も変更してください。
+
+音量キーと音量キーを送るローラーは、WirePlumber の `wpctl` で既定の出力を 5% 刻みで調整します（上限 100%）。ミュートは出力とマイクに対応します。再生操作は Axial と同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中、次に一時停止中のプレーヤーを優先します。専用バスで起動した場合は、再生アプリも Axial 内で起動してください。
+
+`shortcuts.commands` には追加・変更する割り当てだけを書きます。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
+
+```yaml
+shortcuts:
+  commands:
+    F13: play_pause
+    BTN_SIDE: previous
+    Mod+BTN_EXTRA: next
+    Mod+E: [dolphin]
+    BrightnessUp: [brightnessctl, set, "+5%"]
+    MicMute: null
+```
+
+組み込み操作は `volume_up`、`volume_down`、`mute`、`mic_mute`、`play_pause`、`play`、`pause`、`stop`、`previous`、`next` です。独自 HID レポートや `REL_DIAL` のみを送るデバイスは対象外です。
+
 
 ### アニメーション
 

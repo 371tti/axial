@@ -2,8 +2,9 @@ mod animation;
 mod bindings;
 mod geometry;
 mod keys;
+mod media;
 
-use bindings::{Bindings, Command, Mode};
+use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Placement, Resize, Viewport, snap};
 use std::{ffi::OsString, time::Instant};
 
@@ -74,6 +75,7 @@ pub struct AxialWm {
     view_motion: Option<animation::ViewMotion>,
     bindings: Bindings,
     terminal: Vec<OsString>,
+    media: media::MediaControls,
     grid: [u32; 2],
     gesture: Gesture,
     drag: Option<ClientDrag>,
@@ -101,11 +103,21 @@ impl AxialWm {
             animation,
             view_motion: None,
             bindings: Bindings::new(shortcuts)?,
+            media: Default::default(),
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
             gesture: Gesture::default(),
             drag: None,
         })
+    }
+
+    fn custom(&mut self, action: KeyAction, actions: &mut Vec<Action>) {
+        match action {
+            KeyAction::Media(key) => self.media.send(key),
+            KeyAction::Launch(argv) => {
+                actions.push(Action::Launch(argv.into_iter().map(Into::into).collect()))
+            }
+        }
     }
 
     fn window(&mut self, id: WindowId) -> &mut Window {
@@ -478,6 +490,7 @@ impl WindowManager for AxialWm {
                 );
             }
             Event::KeyboardKey {
+                repeat,
                 key,
                 pressed,
                 grabbed,
@@ -485,8 +498,12 @@ impl WindowManager for AxialWm {
                 let before = self.bindings.mode();
                 let mod_before = self.bindings.mod_held();
                 let (input, command) = self.bindings.key(key, pressed, grabbed);
-                response.input = if pressed && matches!(command, Some(Command::Step(..))) {
+                response.input = if input == InputDisposition::Consume
+                    && command.as_ref().is_some_and(Command::repeatable)
+                {
                     InputDisposition::Repeat
+                } else if repeat {
+                    return response;
                 } else {
                     input
                 };
@@ -505,6 +522,7 @@ impl WindowManager for AxialWm {
                     }
                 }
                 match command {
+                    Some(Command::Custom(action)) => self.custom(action, actions),
                     Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
                     Some(Command::Close) => {
                         if let Some(id) = desktop.focused_window {
@@ -574,6 +592,12 @@ impl WindowManager for AxialWm {
             } => {
                 if !pressed && self.drag.is_some_and(|d| d.button == button) {
                     self.finish(desktop, actions);
+                    response.input = InputDisposition::Consume;
+                } else if !grabbed
+                    && pressed
+                    && let Some(action) = self.bindings.button(button)
+                {
+                    self.custom(action, actions);
                     response.input = InputDisposition::Consume;
                 } else if !grabbed && self.bindings.mode().is_some() {
                     response.input = InputDisposition::Consume;

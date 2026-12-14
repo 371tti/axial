@@ -77,11 +77,15 @@ pub(super) fn keycode(value: &str) -> Result<u32, String> {
         "ESCAPE" => "ESC",
         name => name,
     };
-    let name = CString::new(format!("KEY_{name}")).map_err(|_| "a key name cannot contain NUL")?;
+    evdev(event_code(&format!("KEY_{name}"))?)
+}
+
+pub(super) fn event_code(value: &str) -> Result<u32, String> {
+    let name = CString::new(value).map_err(|_| "a key name cannot contain NUL")?;
     // SAFETY: the NUL-terminated name is valid throughout the lookup.
     let code = unsafe { libevdev_event_code_from_name(EV_KEY, name.as_ptr()) };
     if code <= 0 {
         return Err(format!("unknown key name {value:?}"));
     }
-    evdev(code as u32)
+    Ok(code as u32)
 }

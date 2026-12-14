@@ -1,9 +1,17 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axial_core::InputDisposition;
 use serde::Deserialize;
 
 use crate::keys::{ALT, CTRL, MOD, ModKey, keycode};
+use crate::media::Media;
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum KeyAction {
+    Media(Media),
+    Launch(Vec<String>),
+}
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -11,6 +19,7 @@ pub struct Shortcuts {
     #[serde(rename = "mod")]
     pub modifier: String,
     pub terminal: String,
+    pub commands: BTreeMap<String, Option<KeyAction>>,
     pub close: String,
     pub minimize: String,
     pub restore: String,
@@ -31,6 +40,7 @@ impl Default for Shortcuts {
         Self {
             modifier: "Super".into(),
             terminal: "Home+Enter".into(),
+            commands: BTreeMap::new(),
             close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
@@ -56,14 +66,24 @@ pub(super) enum Mode {
     CarryResize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     Terminal,
+    Custom(KeyAction),
     Close,
     Minimize,
     Restore,
     ResetView,
     Step(Mode, usize, i8),
+}
+
+impl Command {
+    pub fn repeatable(&self) -> bool {
+        matches!(
+            self,
+            Self::Step(..) | Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown))
+        )
+    }
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -76,6 +96,8 @@ struct Chord {
 pub(super) struct Bindings {
     main: ModKey,
     commands: HashMap<Chord, Command>,
+    hardware: HashMap<u32, Media>,
+    buttons: HashMap<(u8, u32), KeyAction>,
     modes: HashMap<u8, Mode>,
     zoom: u8,
     held: HashSet<u32>,
@@ -104,6 +126,41 @@ impl Bindings {
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;
+        }
+        let mut overrides = HashSet::new();
+        let mut buttons = HashMap::new();
+        for (key, action) in s.commands {
+            if let Some(KeyAction::Launch(argv)) = &action
+                && (argv.first().is_none_or(|s| s.trim().is_empty())
+                    || argv.iter().any(|s| s.contains('\0')))
+            {
+                return Err(format!(
+                    "shortcuts.commands.{key} needs an executable and optional arguments"
+                ));
+            }
+            let (mods, name) = key.rsplit_once('+').unwrap_or(("", &key));
+            let name = name.trim().to_ascii_uppercase();
+            if name.starts_with("BTN_") {
+                let modifiers = if mods.is_empty() {
+                    0
+                } else {
+                    parse_mode(mods, main)?
+                };
+                let button = crate::keys::event_code(&name)?;
+                if let Some(action) = action
+                    && buttons.insert((modifiers, button), action).is_some()
+                {
+                    return Err(format!("duplicate button shortcut {key:?}"));
+                }
+                continue;
+            }
+            let chord = parse_chord(&key, main)?;
+            if !overrides.insert(chord) {
+                return Err(format!("duplicate shortcut {key:?}"));
+            }
+            if let Some(action) = action {
+                bind(chord, Command::Custom(action), &key)?;
+            }
         }
         let directions = [
             (&s.left, 0, -1),
@@ -140,6 +197,34 @@ impl Bindings {
                 )?;
             }
         }
+        // Dedicated hardware keys remain available during grabs and with modifiers.
+        let mut hardware = HashMap::new();
+        for (name, action) in [
+            ("VolumeUp", Media::VolumeUp),
+            ("VolumeDown", Media::VolumeDown),
+            ("Mute", Media::Mute),
+            ("MicMute", Media::MicMute),
+            ("PlayPause", Media::PlayPause),
+            ("NextSong", Media::Next),
+            ("PreviousSong", Media::Previous),
+            ("StopCD", Media::Stop),
+            ("Play", Media::Play),
+            ("PlayCD", Media::Play),
+            ("PauseCD", Media::Pause),
+        ] {
+            let key = keycode(name)?;
+            let chord = Chord {
+                modifiers: 0,
+                prefix: None,
+                key,
+            };
+            if main.modifier(key) == 0
+                && !overrides.contains(&chord)
+                && !commands.contains_key(&chord)
+            {
+                hardware.insert(key, action);
+            }
+        }
         for chord in commands.keys() {
             if let Some(key) = chord.prefix
                 && commands.contains_key(&Chord {
@@ -154,6 +239,8 @@ impl Bindings {
         Ok(Self {
             main,
             commands,
+            hardware,
+            buttons,
             modes,
             zoom: parse_mode(&s.zoom, main)?,
             held: HashSet::new(),
@@ -165,6 +252,10 @@ impl Bindings {
         self.held
             .iter()
             .fold(0, |flags, &key| flags | self.main.modifier(key))
+    }
+
+    pub fn button(&self, button: u32) -> Option<KeyAction> {
+        self.buttons.get(&(self.modifiers(), button)).cloned()
     }
 
     pub fn mode(&self) -> Option<Mode> {
@@ -199,8 +290,14 @@ impl Bindings {
             self.prefix = None;
         }
         // Core pairs releases with the original press, even across focus or grab changes.
-        if !pressed || grabbed {
+        if !pressed {
             return (Forward, None);
+        }
+        let hardware = self.hardware.get(&key).map_or((Forward, None), |&action| {
+            (Consume, Some(Command::Custom(KeyAction::Media(action))))
+        });
+        if grabbed {
+            return hardware;
         }
         if modifier != 0 {
             return (if modifier == MOD { Consume } else { Forward }, None);
@@ -211,7 +308,7 @@ impl Bindings {
             prefix: self.prefix,
             key,
         };
-        if let Some(&command) = self.commands.get(&chord) {
+        if let Some(command) = self.commands.get(&chord).cloned() {
             return (
                 if chord.prefix.is_some() {
                     ConsumeChord
@@ -223,10 +320,13 @@ impl Bindings {
         }
         self.prefix = None;
         if chord.prefix.is_some()
-            && let Some(&command) = self.commands.get(&Chord {
-                prefix: None,
-                ..chord
-            })
+            && let Some(command) = self
+                .commands
+                .get(&Chord {
+                    prefix: None,
+                    ..chord
+                })
+                .cloned()
         {
             return (Consume, Some(command));
         }
@@ -238,7 +338,7 @@ impl Bindings {
             self.prefix = Some(key);
             return (DeferKey, None);
         }
-        (Forward, None)
+        hardware
     }
 }
 

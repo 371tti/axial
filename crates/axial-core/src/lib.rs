@@ -75,6 +75,7 @@ pub enum Event {
         grabbed: bool,
     },
     KeyboardKey {
+        repeat: bool,
         key: u32,
         pressed: bool,
         grabbed: bool,
@@ -113,7 +114,7 @@ pub enum InputDisposition {
     DeferKey,
     /// Consume this press together with its deferred prefix.
     ConsumeChord,
-    /// Consume a WM step key and repeat it while held.
+    /// Consume a WM shortcut and repeat it while held.
     Repeat,
 }
 
