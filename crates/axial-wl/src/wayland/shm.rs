@@ -65,9 +65,25 @@ pub(super) struct ShmLeases {
 impl ShmLeases {
     pub(super) fn attach(&mut self, buffer: WlBuffer) -> Result<ShmContent, Box<dyn Error>> {
         // Smithay validates creation against this pool and never allows it to shrink.
-        let (width, height, format) = with_buffer_contents(&buffer, |_, _, data| {
-            (data.width as u32, data.height as u32, data.format)
-        })?;
+        let (width, height, format, size) = with_buffer_contents(&buffer, |_, len, data| {
+            let width = usize::try_from(data.width).ok()?;
+            let height = usize::try_from(data.height).ok()?;
+            let stride = usize::try_from(data.stride).ok()?;
+            let offset = usize::try_from(data.offset).ok()?;
+            let row = width.checked_mul(4)?;
+            let size = row.checked_mul(height)?;
+            let end = stride
+                .checked_mul(height.checked_sub(1)?)?
+                .checked_add(row)?
+                .checked_add(offset)?;
+            (width > 0
+                && height > 0
+                && stride >= row
+                && end <= len
+                && size <= MAX_SHM_BYTES)
+                .then_some((width as u32, height as u32, data.format, size))
+        })?
+        .ok_or("invalid SHM buffer dimensions or row layout")?;
         let format = match format {
             wl_shm::Format::Argb8888 => ShmFormat::Argb8888,
             wl_shm::Format::Xrgb8888 => ShmFormat::Xrgb8888,
@@ -77,7 +93,6 @@ impl ShmLeases {
         let lease = match slot.upgrade() {
             Some(lease) => lease,
             None => {
-                let size = width as usize * height as usize * 4;
                 self.pending_bytes
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                         used.checked_add(size)
@@ -117,8 +132,15 @@ impl ShmContent {
         with_buffer_contents(&self.lease.buffer, |source, len, data| {
             let offset = data.offset as usize;
             let stride = data.stride as usize;
-            let row = data.width as usize * 4;
-            if stride < row || offset + stride * (data.height as usize - 1) + row > len {
+            let row = (data.width as usize)
+                .checked_mul(4)
+                .ok_or("SHM row size overflow")?;
+            let end = stride
+                .checked_mul((data.height as usize).checked_sub(1).ok_or("empty SHM image")?)
+                .and_then(|last| last.checked_add(row))
+                .and_then(|end| end.checked_add(offset))
+                .ok_or("SHM buffer extent overflow")?;
+            if stride < row || end > len {
                 return Err("invalid SHM row layout");
             }
             for (y, target) in dest.chunks_exact_mut(row).enumerate() {
