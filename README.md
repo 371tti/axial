@@ -157,7 +157,9 @@ GDK_BACKEND=wayland target/debug/axial \
 
 YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
 
-追加 Seat / Viewport は `viewport_slots: 2` のように枠数だけを起動設定へ指定します。Axial は起動時に枠数分の Seat、Viewport、制御 Socket を内部 ID で確保します。クライアントは起動後に利用する枠の Socket を選びます。枠数は 0〜32 です。設定に Seat 名や割当先を固定する必要はありません。`seat0` は主画面用に予約されています。
+起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は0です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
+
+予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、同じ接続で下記の Computer Use 操作が使えます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
 
 起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。
 

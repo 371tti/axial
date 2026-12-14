@@ -46,6 +46,7 @@ pub struct Options {
     pub command: Vec<OsString>,
     pub shell: Vec<OsString>,
     pub headless: Option<[u32; 2]>,
+    pub preallocated_seats: usize,
     pub agents: Vec<String>,
     pub capture: bool,
     pub screencopy: bool,
@@ -119,6 +120,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         &event_loop,
         &options.keyboard,
         &options.agents,
+        options.preallocated_seats,
         options.capture,
         output.is_none(),
     )?;

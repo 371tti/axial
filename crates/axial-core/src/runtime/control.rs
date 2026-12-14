@@ -29,6 +29,7 @@ type Request = (usize, String, Answer);
 
 struct Agent {
     name: String,
+    owner: Option<String>,
     camera: Camera,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
@@ -40,6 +41,7 @@ struct Agent {
 #[derive(Default)]
 pub(super) struct Controls {
     seats: Vec<Agent>,
+    pool_start: Option<usize>,
     primary: Option<Answer>,
     pending: VecDeque<(usize, Answer)>,
     submitted: Option<Answer>,
@@ -117,10 +119,11 @@ impl<W: WindowManager> Runtime<W> {
         event_loop: &EventLoop<'_, Self>,
         keyboard: &KeyboardConfig,
         names: &[String],
+        reserved: usize,
         capture: bool,
         headless: bool,
     ) -> Result<()> {
-        if !capture && names.is_empty() {
+        if !capture && names.is_empty() && reserved == 0 {
             return Ok(());
         }
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG_RUNTIME_DIR")?;
@@ -139,7 +142,8 @@ impl<W: WindowManager> Runtime<W> {
         }
         let mut unique = HashSet::new();
         for name in names {
-            if name.is_empty()
+            if (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
+                || name.is_empty()
                 || name.len() > 32
                 || !unique.insert(name)
                 || !name
@@ -160,9 +164,14 @@ impl<W: WindowManager> Runtime<W> {
             .iter()
             .map(String::as_str)
             .filter(|&name| name != "seat0");
-        for (index, name) in std::iter::once("seat0").chain(secondary).enumerate() {
+        let pool_start = 1 + secondary.clone().count();
+        self.controls.pool_start = (reserved > 0).then_some(pool_start);
+        let fixed = std::iter::once("seat0").chain(secondary).map(String::from);
+        let pool = (1..=reserved).map(|n| format!("reserved-{n}"));
+        for (index, name) in fixed.chain(pool).enumerate() {
             self.controls.seats.push(Agent {
-                name: name.into(),
+                name: name.clone(),
+                owner: None,
                 camera: Camera::default(),
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
@@ -171,24 +180,31 @@ impl<W: WindowManager> Runtime<W> {
                 buttons: HashSet::new(),
             });
             if index != 0 {
-                self.control.add_seat(name, keyboard)?;
+                self.control.add_seat(&name, keyboard, index < pool_start)?;
+                if index > pool_start {
+                    continue;
+                }
             } else if !capture && !primary_input {
                 continue;
             }
             let readonly = index == 0 && !primary_input;
+            let pooled = index == pool_start;
+            let name = if pooled { "pool" } else { &name };
             let socket = format!("axial-{name}.sock");
             let listener = ListeningSocket::bind(&socket)?;
             eprintln!("Axial {name} socket {socket}");
-            let active = Arc::new(());
+            let count = if pooled { reserved } else { 1 };
+            let active: Vec<_> = (0..count).map(|_| Arc::new(())).collect();
             let tx = tx.clone();
             let size = self.desktop.size;
             handle.insert_source(
                 Generic::new(listener, Interest::READ, Mode::Level),
                 move |_, listener, _| {
                     if let Some(stream) = listener.accept()?
-                        && Arc::strong_count(&active) == 1
+                        && let Some(slot) = active.iter().position(|a| Arc::strong_count(a) == 1)
                     {
-                        let guard = active.clone();
+                        let guard = active[slot].clone();
+                        let index = index + slot;
                         let tx = tx.clone();
                         std::thread::Builder::new()
                             .name(format!("axial-control-{index}"))
@@ -211,6 +227,10 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn refresh_agent_focus(&mut self) {
         let exclusive = self.desktop.exclusive_layer();
         for (index, agent) in self.controls.seats.iter_mut().enumerate().skip(1) {
+            if self.controls.pool_start.is_some_and(|start| index >= start) && agent.owner.is_none()
+            {
+                continue;
+            }
             self.control.select_seat(index);
             if !self.control.keyboard_is_grabbed() {
                 agent.focus = agent.focus.take().filter(|root| {
@@ -267,6 +287,32 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
+        let seat = &self.controls.seats[index];
+        if self.controls.pool_start.is_some_and(|start| index >= start)
+            && seat.owner.is_none()
+            && !line.is_empty()
+        {
+            let name = line.strip_prefix("claim ").unwrap_or("");
+            let reply = if name.is_empty()
+                || name.len() > 32
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                || self
+                    .controls
+                    .seats
+                    .iter()
+                    .any(|s| s.name == name || s.owner.as_deref() == Some(name))
+            {
+                "ERR expected claim NAME with a unique name".into()
+            } else {
+                let seat = &mut self.controls.seats[index];
+                seat.owner = Some(name.into());
+                format!("OK {}", seat.name)
+            };
+            let _ = answer.send(Reply::Line(reply));
+            return Ok(());
+        }
         if line == "capture" {
             if index == 0 {
                 self.controls.primary = Some(answer);
@@ -314,6 +360,13 @@ impl<W: WindowManager> Runtime<W> {
                 if !primary {
                     self.controls.seats[index].focus = None;
                     self.control.focus(None);
+                    let seat = &mut self.controls.seats[index];
+                    if seat.owner.take().is_some() {
+                        seat.camera = Camera::default();
+                        seat.pointer = self.desktop.pointer;
+                        seat.cursor = CursorImageStatus::default_named();
+                        self.control.pointer_motion(seat.pointer, None, time);
+                    }
                 }
             }
             ("info", []) => {

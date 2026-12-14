@@ -21,7 +21,7 @@ ime: fcitx5
 terminal: [konsole, --separate]
 # セッション開始時に起動するデスクトップシェル。例 [noctalia]
 shell: []
-viewport_slots: 0        # 起動時に確保する追加 Seat / Viewport 枠数（0〜32）。利用先は実行時に選択
+preallocated_seats: 0   # アプリ起動前に公開する予備の入力 Seat 数。Viewport 数は制限しない
 grid: [120, 135]         # 横・縦の順。単位は論理ピクセル
 
 # ── アニメーション ────────────────────────────────

@@ -411,11 +411,12 @@ impl WaylandControl {
         &mut self,
         name: &str,
         config: &KeyboardConfig,
+        viewport: bool,
     ) -> Result<usize, Box<dyn Error>> {
         let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
         seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         seat.add_pointer();
-        if self.state.copies.enabled {
+        if viewport && self.state.copies.enabled {
             self.state
                 .display
                 .create_global::<ProtocolState, wl_output::WlOutput, _>(

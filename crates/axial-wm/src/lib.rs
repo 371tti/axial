@@ -329,7 +329,11 @@ impl AxialWm {
             let grid = self.grid[axis];
             let movement = i64::from(direction) * i64::from(grid);
             r.step(&mut self.window(id).placement, axis, movement, grid);
-            let was_resizing = self.gesture.resize.take().is_some_and(|r| r.active);
+            // Keyboard steps use the top-left anchor without changing mouse direction or remainder.
+            let was_resizing = self.gesture.resize.as_mut().is_some_and(|mouse| {
+                mouse.size = r.size;
+                std::mem::take(&mut mouse.active)
+            });
             if r.active || was_resizing {
                 self.start_window(id, desktop, actions);
                 actions.push(resize(id, r.size, false));
