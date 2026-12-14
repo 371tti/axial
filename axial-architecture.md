@@ -456,6 +456,8 @@ Phase 0 は実機で確認した単一の出力構成を対象にする。製品
 
 ### Multiple Outputs
 
+出力とリフレッシュレートの指定がなければ、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
+
 - 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
 - 各物理 Output は独立した Camera を持ち、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
 - Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。

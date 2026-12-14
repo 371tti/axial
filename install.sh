@@ -26,9 +26,9 @@ export XDG_CURRENT_DESKTOP=Axial XDG_SESSION_TYPE=wayland
 export XDG_CONFIG_DIRS="\$PWD/session:\${XDG_CONFIG_DIRS:-/etc/xdg}"
 export XDG_DATA_DIRS="\$PWD/session:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export AXIAL_WLR_CONFIG="\$PWD/session/xdg-desktop-portal-wlr.ini"
-args=(--output DP-5 --hz 60)
+args=()
 if [[ -x /usr/lib/xdg-desktop-portal-wlr ]]; then args+=(--screencopy); fi
-exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 /usr/local/bin/axial \"\${args[@]}\"
+exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "$root/target/axial-session-bin" "\${args[@]}"
 EOF
         sudo install -m 644 /dev/stdin "$session_file" <<'EOF'
 [Desktop Entry]

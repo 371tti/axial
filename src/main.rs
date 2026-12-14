@@ -20,7 +20,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --capture   Expose a read-only local capture socket for the primary viewport
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
 --secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
---output    Select one connector, e.g. DP-5
+--output    Select one connector, e.g. DP-5. With no output or rate options, use all available connectors on one card at their highest resolution and refresh
 --hz        Select the nearest advertised rate at the preferred resolution (within 0.5 Hz)
 --duration  Exit automatically after this many seconds
 --mod       Physical key used as Mod: super, leftsuper, rightsuper, home, capslock, or Linux evdev keycode

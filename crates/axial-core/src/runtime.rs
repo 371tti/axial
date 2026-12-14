@@ -127,10 +127,35 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         let mode = device.info().mode;
         screens.push(Screen::new(mode, [0; 2], TARGETS));
         let mut targets = vec![targets];
-        for (name, hz, origin) in &options.secondary {
-            let info = device.add_output(name, Some(*hz))?;
+        let mut allocate_output = |info: &axial_wl::OutputInfo| -> Result<_> {
             let (ids, pair) = crate::output::add_scanout(&mut renderer, info)?;
-            screens.push(Screen::new(info.mode, *origin, ids));
+            let mode = info.mode;
+            eprintln!(
+                "{}: {}×{} at {:.3} Hz",
+                info.name,
+                mode.width,
+                mode.height,
+                f64::from(mode.refresh_millihz) / 1000.
+            );
+            Ok((mode, ids, pair))
+        };
+        if options.output.is_none() && options.secondary.is_empty() && options.hz.is_none() {
+            let mut x = i64::from(mode.width);
+            for name in device.other_connectors()? {
+                match device.add_output(&name, None, &mut allocate_output) {
+                    Ok((mode, ids, pair)) => {
+                        screens.push(Screen::new(mode, [x, 0], ids));
+                        targets.push(pair);
+                        x += i64::from(mode.width);
+                    }
+                    Err(e) if is_device_lost(e.as_ref()) => return Err(e),
+                    Err(e) => eprintln!("axial: skipping unavailable {name}: {e}"),
+                }
+            }
+        }
+        for (name, hz, origin) in &options.secondary {
+            let (mode, ids, pair) = device.add_output(name, Some(*hz), &mut allocate_output)?;
+            screens.push(Screen::new(mode, *origin, ids));
             targets.push(pair);
         }
         handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {

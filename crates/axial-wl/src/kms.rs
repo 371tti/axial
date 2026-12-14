@@ -160,7 +160,27 @@ impl KmsDevice {
         &self.configs[0].info
     }
 
-    pub fn add_output(&mut self, name: &str, hz: Option<u32>) -> Result<&OutputInfo> {
+    pub fn other_connectors(&self) -> Result<Vec<String>> {
+        let card = self.device.card();
+        let mut names = Vec::new();
+        for &id in card.resource_handles()?.connectors() {
+            if self.configs.iter().any(|c| c.connector == id) {
+                continue;
+            }
+            let port = card.get_connector(id, false)?;
+            if port.state() == connector::State::Connected {
+                names.push(port.to_string());
+            }
+        }
+        Ok(names)
+    }
+
+    pub fn add_output<T>(
+        &mut self,
+        name: &str,
+        hz: Option<u32>,
+        allocate: impl FnOnce(&OutputInfo) -> Result<T>,
+    ) -> Result<T> {
         let card = self.device.card();
         let used_connectors = self.configs.iter().map(|c| c.connector).collect::<Vec<_>>();
         let used_crtcs = self.configs.iter().map(|c| c.crtc).collect::<Vec<_>>();
@@ -174,8 +194,9 @@ impl KmsDevice {
             &used_crtcs,
             &used_planes,
         )?;
+        let result = allocate(&config.info)?;
         self.configs.push(config);
-        Ok(&self.configs.last().unwrap().info)
+        Ok(result)
     }
 
     pub fn bind(self, targets: Vec<[ScanoutTarget; 2]>) -> Result<KmsOutput> {
@@ -476,7 +497,18 @@ impl Config {
             .or_else(|| port.modes().first())
             .ok_or_else(|| format!("{port} has no modes"))?;
         let mode = match hz {
-            None => *preferred,
+            None => *port
+                .modes()
+                .iter()
+                .max_by_key(|m| {
+                    let (w, h) = m.size();
+                    (
+                        u32::from(w) * u32::from(h),
+                        refresh_mhz(m),
+                        m.mode_type().contains(ModeTypeFlags::PREFERRED),
+                    )
+                })
+                .unwrap(),
             Some(hz) => *port
                 .modes()
                 .iter()

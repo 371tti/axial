@@ -100,7 +100,7 @@ animation:
 
 ## run.sh で起動
 
-`./run.sh` はビルド後、DP-5 の 165 Hz で Alacritty を開きます。端末を閉じるか **Ctrl + Alt + Esc** で終了します。出力名、Hz、実行秒数の順に指定できます。秒数を省くと時間制限はありません。
+`./run.sh` はビルド後、利用可能な最初の DRM カード上の接続画面を自動選択して Alacritty を開きます。画面ごとに画素数が最大のモードの中から最高 Hz を選び、検出順に左から右に並べます。端末を閉じるか **Ctrl + Alt + Esc** で終了します。出力名、Hz、実行秒数の順に指定できます。秒数を省くと時間制限はありません。
 
 ```bash
 ./run.sh DP-5 60 30
@@ -137,7 +137,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## 複数の物理出力
 
-主画面と追加画面を指定する例です。端子名は実機に合わせます。
+出力指定を省略すると自動選択します。`--output` だけなら対象の1台を最高解像度・最高 Hz で起動します。`--hz` は希望の Hz を推奨解像度で探します。主画面と追加画面を指定する例です。端子名は実機に合わせます。
 
 ```bash
 target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
@@ -304,4 +304,4 @@ RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと�
 ./install.sh
 ```
 
-リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。初期設定は `DP-5`、60Hz です。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。登録を外すときは `./install.sh uninstall` を実行します。
+リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。起動時に画面とモードを自動選択します。既存の登録にも反映するには再度 `./install.sh` を実行してください。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。登録を外すときは `./install.sh uninstall` を実行します。
