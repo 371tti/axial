@@ -35,8 +35,8 @@ pub struct Options {
     #[arg(short, long, value_name = "KBPS", value_parser = clap::value_parser!(u32).range(100..=100000))]
     pub bitrate: Option<u32>,
 
-    /// Keyframe interval (1–600 frames)
-    #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=600))]
+    /// Keyframe interval (1–600 frames, 1 disables inter-frame prediction)
+    #[arg(short, long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=600))]
     pub gop: u32,
 
     /// Requested viewport resolution (64–8192 per side, at most 16,777,216 pixels)
