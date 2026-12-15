@@ -1,3 +1,4 @@
+mod decoration;
 mod dmabuf;
 mod ime;
 mod layer;
@@ -34,6 +35,7 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
         wayland_server::{
             Display, DisplayHandle, ListeningSocket, Resource,
             backend::{
@@ -61,8 +63,9 @@ use smithay::{
             },
         },
         shell::{
+            kde::decoration::KdeDecorationState,
             wlr_layer::WlrLayerShellState,
-            xdg::{ToplevelSurface, XdgShellState},
+            xdg::{ToplevelSurface, XdgShellState, decoration::XdgDecorationState},
         },
         shm::ShmState,
     },
@@ -192,6 +195,7 @@ struct ProtocolState {
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
+    kde_decoration: KdeDecorationState,
     layer_shell: WlrLayerShellState,
     shm: ShmState,
     dmabuf: DmabufState,
@@ -359,6 +363,8 @@ impl WaylandControl {
                 xdg_toplevel::WmCapabilities::Minimize,
             ],
         );
+        XdgDecorationState::new::<ProtocolState>(&handle);
+        let kde_decoration = KdeDecorationState::new::<ProtocolState>(&handle, KdeMode::Client);
         let layer_shell = WlrLayerShellState::new::<ProtocolState>(&handle);
         let shm = ShmState::new::<ProtocolState>(&handle, vec![]);
         smithay::wayland::single_pixel_buffer::SinglePixelBufferState::new::<ProtocolState>(
@@ -378,6 +384,7 @@ impl WaylandControl {
             display: handle.clone(),
             compositor,
             shell,
+            kde_decoration,
             layer_shell,
             shm,
             dmabuf,

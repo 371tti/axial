@@ -541,7 +541,7 @@ GPU Completion と PageFlip は別の Event とする。PageFlip を継続描画
 
 ## 15. Wayland / Input
 
-Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。
+Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。xdg-decoration v1 と KDE server-decoration ではクライアント側の装飾を既定とし、Axial はタイトルバーや外枠を描画しない。
 
 `wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
 

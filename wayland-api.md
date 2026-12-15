@@ -9,18 +9,18 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**61 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**65 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 10 / 21 |
 | [Staging](#staging) | 31 | 14 / 76 |
-| [Unstable](#unstable) | 22 | 11 / 69 |
+| [Unstable](#unstable) | 22 | 13 / 69 |
 | [wlroots](#wlroots) | 10 | 4 / 25 |
-| [Misc](#misc) | 4 | 6 / 12 |
+| [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 0 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 2 / 56 |
 | [DRM と EGLStream](#drm-と-eglstream) | 3 | 0 / 4 |
 
 ## 対象と判定根拠
@@ -29,7 +29,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。次の検討対象は P2 の `xdg_activation_v1`。小数倍率、明示的同期、表示時刻通知は現行仕様の対象外。
+実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。次の検討対象は P2 の `xdg_activation_v1`。小数倍率、明示的同期、表示時刻通知は現行仕様の対象外。
 
 ## Core
 
@@ -969,8 +969,8 @@ IME ソケット初期化時にアプリへ公開。
 
 ### xdg-decoration-unstable-v1
 
-- [ ] `zxdg_decoration_manager_v1` ウィンドウ装飾の方式を管理するオブジェクトを作成する。
-- [ ] `zxdg_toplevel_decoration_v1` トップレベルウィンドウの装飾方式を設定する。
+- [x] `zxdg_decoration_manager_v1` ウィンドウ装飾の方式を管理するオブジェクトを作成する。
+- [x] `zxdg_toplevel_decoration_v1` v1 を公開し、サーバー側の装飾を要求されても ClientSide を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1302,8 +1302,8 @@ IME ソケット初期化時にアプリへ公開。
 
 ### server-decoration
 
-- [ ] `org_kde_kwin_server_decoration_manager` サーバー側ウィンドウ装飾の対応を通知し設定機能を提供する。
-- [ ] `org_kde_kwin_server_decoration` サーバー側で描画するウィンドウ装飾方式を指定する。
+- [x] `org_kde_kwin_server_decoration_manager` サーバー側ウィンドウ装飾の対応を通知し設定機能を提供する。
+- [x] `org_kde_kwin_server_decoration` クライアント側の装飾または装飾なしを選択する。サーバー側の枠は描画しない。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1698,8 +1698,8 @@ IME ソケット初期化時にアプリへ公開。
 
 ### server-decoration (KDE)
 
-- [ ] `org_kde_kwin_server_decoration_manager` サーバー側ウィンドウ装飾の対応を通知し設定機能を提供する。
-- [ ] `org_kde_kwin_server_decoration` サーバー側で描画するウィンドウ装飾方式を指定する。
+- [x] `org_kde_kwin_server_decoration_manager` サーバー側ウィンドウ装飾の対応を通知し設定機能を提供する。
+- [x] `org_kde_kwin_server_decoration` クライアント側の装飾または装飾なしを選択する。サーバー側の枠は描画しない。
 
 <details>
 <summary>要求とイベント</summary>

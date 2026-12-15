@@ -23,6 +23,10 @@ use wayland_client::{
 use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+    zxdg_toplevel_decoration_v1::{self as deco, ZxdgToplevelDecorationV1},
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -98,6 +102,7 @@ impl WindowManager for FixedLayout {
 struct Client {
     globals: HashMap<String, u32>,
     configured: bool,
+    decoration: Option<deco::Mode>,
     releases: usize,
     frames: Vec<(u32, u32)>,
     synced: bool,
@@ -107,6 +112,22 @@ struct Client {
     pointer_enter: Option<u32>,
 }
 
+delegate_noop!(Client: ignore ZxdgDecorationManagerV1);
+impl Dispatch<ZxdgToplevelDecorationV1, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &ZxdgToplevelDecorationV1,
+        e: deco::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let deco::Event::Configure { mode } = e {
+            assert!(!s.configured);
+            s.decoration = Some(mode.into_result().unwrap());
+        }
+    }
+}
 delegate_noop!(Client: ignore WpAlphaModifierV1);
 delegate_noop!(Client: ignore WpAlphaModifierSurfaceV1);
 delegate_noop!(Client: ignore ExtBackgroundEffectManagerV1);
@@ -1081,5 +1102,39 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     server
         .renderer
         .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+    Ok(())
+}
+
+#[test]
+fn client_decorations_are_configured_before_surface_even_after_recreation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
+    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 3, &qh, ());
+    let manager: ZxdgDecorationManagerV1 =
+        registry.bind(client.globals["zxdg_decoration_manager_v1"], 1, &qh, ());
+    let root = comp.create_surface(&qh, ());
+    let shell = xdg.get_xdg_surface(&root, &qh, ());
+    let top = shell.get_toplevel(&qh, ());
+    for _ in 0..2 {
+        let decoration = manager.get_toplevel_decoration(&top, &qh, ());
+        decoration.set_mode(deco::Mode::ServerSide);
+        root.commit();
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        conn.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(&mut client)?;
+        assert!(client.configured);
+        assert_eq!(client.decoration.take(), Some(deco::Mode::ClientSide));
+        client.configured = false;
+        decoration.destroy();
+    }
     Ok(())
 }
