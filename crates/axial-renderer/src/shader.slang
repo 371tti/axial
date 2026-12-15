@@ -68,6 +68,19 @@ float3 decodeSrgb(float3 encoded) {
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
     float4 result;
+    if (pushData.kind == 3) {
+        // Sample the already composited backdrop in physical pixels, including on rotated outputs.
+        uint w, h;
+        sourceTexture.GetDimensions(w, h);
+        int2 end = int2(w, h) - 1;
+        float4 sum = 0.0;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) {
+                int2 p = clamp(int2(input.position.xy) + int2(x, y), int2(0), end);
+                sum += sourceTexture.Load(int3(p, 0)) * ((3 - abs(x)) * (3 - abs(y)));
+            }
+        return sum / 81.0;
+    }
     if (pushData.kind == 2) {
         result = pushData.color;
 #if defined(AXIAL_GRID)
@@ -88,6 +101,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         } else {
             result = float4(decodeSrgb(encoded.rgb), 1.0);
         }
+        result *= pushData.color.a;
     }
 #if defined(AXIAL_FADE)
     result *= saturate(lerp(pushData.parameters.x, pushData.parameters.y, easing()));

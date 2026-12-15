@@ -799,10 +799,9 @@ fn find_crtc(
     // Keep the existing binding when present. Never steal another connector's CRTC.
     if let Some(encoder) = port.current_encoder()
         && let Some(crtc) = card.get_encoder(encoder)?.crtc()
+        && !used.contains(&crtc)
     {
-        if !used.contains(&crtc) {
-            return Ok(crtc);
-        }
+        return Ok(crtc);
     }
     for &encoder in port.encoders() {
         let encoder = card.get_encoder(encoder)?;

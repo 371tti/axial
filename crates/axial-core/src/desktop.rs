@@ -90,6 +90,8 @@ impl DesktopView<'_> {
 /// references it recorded, even if the client replaces or destroys a surface.
 pub(super) struct Surface {
     pub texture: TextureRef,
+    pub opacity: f32,
+    pub blur: Vec<[f32; 4]>,
     pub size: [u32; 2],
     pub uv: [[f32; 2]; 4],
     pub origin: [i32; 2],
@@ -319,6 +321,8 @@ impl Desktop {
         let SurfaceCommit {
             surface,
             buffer,
+            opacity,
+            blur,
             size,
             uv,
             delta,
@@ -350,9 +354,12 @@ impl Desktop {
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };
+        let blur = blur.map_or_else(Vec::new, |region| super::draw::blur_rects(&region, size));
         self.surfaces.insert(
             surface,
             Surface {
+                opacity,
+                blur,
                 texture,
                 size,
                 uv,

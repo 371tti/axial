@@ -515,7 +515,7 @@ impl Desktop {
                     rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
                     transition: None,
                     uv: FULL_UV,
-                    content: Content::Texture(self.arrow.clone()),
+                    content: Content::Texture(self.arrow.clone(), 1.),
                     shader: effect.shader,
                     parameters: effect.parameters,
                 }),
@@ -547,7 +547,10 @@ impl Desktop {
                                         rect,
                                         transition: None,
                                         uv: content.uv,
-                                        content: Content::Texture(content.texture.clone()),
+                                        content: Content::Texture(
+                                            content.texture.clone(),
+                                            content.opacity,
+                                        ),
                                         shader: effect.shader,
                                         parameters: effect.parameters,
                                     });
@@ -592,12 +595,17 @@ impl Desktop {
             } else {
                 (current, None)
             };
+            let mut blur = &[][..];
             let (content, uv) = match element.source {
                 Source::Solid(color) | Source::Guide(color) => (Content::Solid(color), FULL_UV),
                 Source::Surface(_, surface, content, _, _)
                 | Source::Layer(_, surface, content, _, _) => {
                     list.visible.insert(surface.clone());
-                    (Content::Texture(content.texture.clone()), content.uv)
+                    blur = &content.blur;
+                    (
+                        Content::Texture(content.texture.clone(), content.opacity),
+                        content.uv,
+                    )
                 }
             };
             list.items.push(DrawItem {
@@ -608,11 +616,61 @@ impl Desktop {
                 shader: element.effect.shader,
                 parameters: element.effect.parameters,
             });
+            // The list is built front to back. Snapshot just before drawing the surface.
+            if !blur.is_empty() {
+                let [x, y, w, h] = current;
+                let regions = blur
+                    .iter()
+                    .map(|[l, t, r, b]| [x + l * w, y + t * h, r * w, b * h])
+                    .collect();
+                list.items.push(DrawItem {
+                    rect: current,
+                    transition: None,
+                    uv: FULL_UV,
+                    content: Content::Blur(regions),
+                    shader: axial_renderer::ShaderId::DEFAULT,
+                    parameters: [0.; 4],
+                });
+            }
             Ok(false)
         })?;
         list.items.reverse();
         Ok(list)
     }
+}
+
+// Normalize once per commit. Bound the work for adversarial, highly fragmented regions.
+pub(super) fn blur_rects(
+    region: &smithay::wayland::compositor::RegionAttributes,
+    size: [u32; 2],
+) -> Vec<[f32; 4]> {
+    use smithay::{utils::Rectangle, wayland::compositor::RectangleKind};
+    let bounds = Rectangle::from_size((size[0] as i32, size[1] as i32).into());
+    let mut rects = Vec::new();
+    for &(kind, rect) in &region.rects {
+        let Some(part) = bounds.intersection(rect) else {
+            continue;
+        };
+        rects = Rectangle::subtract_rects_many_in_place(rects, [part]);
+        if matches!(kind, RectangleKind::Add) {
+            rects.push(part);
+        }
+        if rects.len() > 256 {
+            return Vec::new();
+        }
+    }
+    let [w, h] = size.map(|n| n as f32);
+    rects
+        .into_iter()
+        .map(|r| {
+            [
+                r.loc.x as f32 / w,
+                r.loc.y as f32 / h,
+                r.size.w as f32 / w,
+                r.size.h as f32 / h,
+            ]
+        })
+        .collect()
 }
 
 fn surface_origin(data: &SurfaceData, parent: [i64; 2]) -> Option<[i64; 2]> {
@@ -703,7 +761,7 @@ impl Desktop {
             labels.push([left, top, width]);
             paint(
                 [left, top, width, 24.],
-                Content::Texture(view.label.clone()),
+                Content::Texture(view.label.clone(), 1.),
             )?;
             for rect in [
                 [x, y, w, 2.],
@@ -787,7 +845,7 @@ impl Desktop {
                                 rect,
                                 transition: None,
                                 uv: content.uv,
-                                content: Content::Texture(content.texture.clone()),
+                                content: Content::Texture(content.texture.clone(), content.opacity),
                                 shader: effect.shader,
                                 parameters: effect.parameters,
                             });

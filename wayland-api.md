@@ -9,14 +9,14 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**50 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**61 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 10 / 21 |
-| [Staging](#staging) | 31 | 7 / 76 |
-| [Unstable](#unstable) | 22 | 7 / 69 |
+| [Staging](#staging) | 31 | 14 / 76 |
+| [Unstable](#unstable) | 22 | 11 / 69 |
 | [wlroots](#wlroots) | 10 | 4 / 25 |
 | [Misc](#misc) | 4 | 6 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
@@ -195,8 +195,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### alpha-modifier-v1
 
-- [ ] `wp_alpha_modifier_v1` 描画面ごとに不透明度を指定するためのオブジェクトを作る。
-- [ ] `wp_alpha_modifier_surface_v1` 個々のサーフェスに適用する不透明度を設定する。
+倍率は Surface ごとに commit で確定。通常描画、縮小プレビュー、クライアントのカーソルに反映する。
+
+- [x] `wp_alpha_modifier_v1` 描画面ごとに不透明度を指定するためのオブジェクトを作る。
+- [x] `wp_alpha_modifier_surface_v1` 個々のサーフェスに適用する不透明度を設定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -269,8 +271,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### content-type-v1
 
-- [ ] `wp_content_type_manager_v1` サーフェスのコンテンツ種別設定を提供する。
-- [ ] `wp_content_type_v1` サーフェスのコンテンツ種別を指定する。
+種別の指定と保持に対応。種別による出力モードの切り替えは行わない。
+
+- [x] `wp_content_type_manager_v1` サーフェスのコンテンツ種別設定を提供する。
+- [x] `wp_content_type_v1` サーフェスのコンテンツ種別を指定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -318,8 +322,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-background-effect-v1
 
-- [ ] `ext_background_effect_manager_v1` 背景効果の作成機能を提供する。
-- [ ] `ext_background_effect_surface_v1` サーフェスに背景ぼかしなどの効果を設定する。
+ヘッドレスと、描画先を GPU 内でコピーできる物理構成で公開。通常のウィンドウ、子 Surface、パネルの指定領域をぼかす。領域の合成途中で 256 矩形を超えると効果を省略する。KDE 独自の blur は別仕様。
+
+- [x] `ext_background_effect_manager_v1` 背景効果の作成機能を提供する。
+- [x] `ext_background_effect_surface_v1` サーフェスに背景ぼかしなどの効果を設定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -546,7 +552,9 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### single-pixel-buffer-v1
 
-- [ ] `wp_single_pixel_buffer_manager_v1` 単色の1ピクセルバッファを作成する。
+1×1 の事前乗算済み RGBA を BGRA8 に変換する。拡大には `wp_viewport` を使う。
+
+- [x] `wp_single_pixel_buffer_manager_v1` 単色の1ピクセルバッファを作成する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -845,10 +853,12 @@ Stable と同じ識別子を使用。独立した実装ではない。
 
 ### primary-selection-unstable-v1
 
-- [ ] `zwp_primary_selection_device_manager_v1` 主選択クリップボードの送受信機能を作成する。
-- [ ] `zwp_primary_selection_device_v1` Seatごとの主選択データの提供や受け取りを管理する。
-- [ ] `zwp_primary_selection_offer_v1` 主選択から受け取れるデータ形式と転送方法を表す。
-- [ ] `zwp_primary_selection_source_v1` 主選択として提供するデータ形式と転送処理を定義する。
+Seat ごとにキーボードフォーカスへ主選択を通知する。通常のクリップボードとは独立。
+
+- [x] `zwp_primary_selection_device_manager_v1` 主選択クリップボードの送受信機能を作成する。
+- [x] `zwp_primary_selection_device_v1` Seatごとの主選択データの提供や受け取りを管理する。
+- [x] `zwp_primary_selection_offer_v1` 主選択から受け取れるデータ形式と転送方法を表す。
+- [x] `zwp_primary_selection_source_v1` 主選択として提供するデータ形式と転送処理を定義する。
 
 <details>
 <summary>要求とイベント</summary>

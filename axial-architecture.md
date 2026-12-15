@@ -204,7 +204,7 @@ Core は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、V
 struct DrawItem {
     rect: RenderRect,
     uv: [[f32; 2]; 4],
-    texture: Option<TextureRef>,
+    content: Content,
     shader: ShaderId,
     parameters: Parameters,
 }
@@ -221,6 +221,12 @@ struct DrawItem {
 - DrawList は実行直前に生成し、未実行の DrawList を蓄積しない。
 
 論理形状と視覚的な変形は区別する。Shader が変形する場合も、描画契約と Bounds を WM が定義する。
+
+### Surface の効果
+
+`wp_alpha_modifier_v1` は Surface ごとに commit で確定し、線形・事前乗算済みの RGB と Alpha に同じ倍率を掛ける。入力領域は変えない。同期 Subsurface は親の commit まで待つ。
+
+`ext_background_effect_v1` は合成先の GPU 内コピーが可能な場合に公開する。指定した領域を Surface 内に切り詰め、カメラとアニメーションを反映する。対象 Surface の描画直前に背景を保存し、物理画素上で 5×5 の加重平均を取る。中間画像は要求時に確保し、同じ寸法なら再利用する。CPU への読み戻しや画面共有の権限は不要。
 
 ## 7. State Update
 
@@ -634,7 +640,7 @@ Device Lost は致命的エラーとし、正常な GPU Completion として扱�
 | GPU InFlight / EventLoop | 各 1 |
 | Output / Seat | 同一カード上の物理出力群または Headless 1、予備 Seat は指定数 |
 | Logical Space / Viewport | 空間 1、Viewport 数は Seat 予約数から独立 |
-| Client Buffer | SHM / Linux DMA-BUF |
+| Client Buffer | SHM / Linux DMA-BUF / Single Pixel |
 | Scanout | GBM / DMA-BUF Import / Atomic KMS |
 | Scanout Buffer | 物理出力ごとに 2 枚 |
 | State Management | Single Writer |

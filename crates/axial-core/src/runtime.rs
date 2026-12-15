@@ -143,6 +143,9 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     };
     let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(mode, &options.keyboard)?;
+    if renderer.supports_backdrop() {
+        control.enable_background_effect();
+    }
     if options.screencopy {
         control.enable_screencopy();
     }

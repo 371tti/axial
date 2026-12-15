@@ -1,3 +1,4 @@
+mod background_effect;
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -25,6 +26,7 @@ use smithay::{
     },
     utils::{Buffer, Logical, Point, Size, Transform},
     wayland::{
+        alpha_modifier::AlphaModifierSurfaceCachedState,
         compositor::{
             Cacheable, CompositorClientState, CompositorHandler, CompositorState, RegionAttributes,
             RegionUserData, SUBSURFACE_ROLE, SurfaceAttributes, SurfaceUserData,
@@ -75,6 +77,8 @@ pub enum BufferUpdate {
 pub struct SurfaceCommit {
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
+    pub opacity: f32,
+    pub blur: Option<Arc<RegionAttributes>>,
     pub size: Option<[u32; 2]>,
     pub uv: [[f32; 2]; 4],
     pub delta: Option<Point<i32, Logical>>,
@@ -101,6 +105,7 @@ impl Drop for FrameCallback {
 struct Changes {
     explicit: Option<Arc<()>>,
     changed: bool,
+    blur: Option<Arc<RegionAttributes>>,
     buffer: BufferUpdate,
     delta: Option<Point<i32, Logical>>,
     callbacks: Vec<FrameCallback>,
@@ -128,6 +133,9 @@ impl Cacheable for Changes {
         if !matches!(self.buffer, BufferUpdate::Unchanged) {
             current.buffer = self.buffer;
         }
+        if self.blur.is_some() {
+            current.blur = self.blur;
+        }
         current.changed |= self.changed;
         current.callbacks.append(&mut self.callbacks);
         current.children.append(&mut self.children);
@@ -142,6 +150,8 @@ struct SurfaceInfo {
     // Retained across viewport-only commits, after the attachment is consumed.
     buffer: Cell<Option<([u32; 2], bool)>>,
     position: Cell<Option<[i32; 2]>>,
+    alpha_multiplier: Cell<f32>,
+    has_effect: Cell<bool>,
 }
 
 impl CompositorHandler for ProtocolState {
@@ -169,6 +179,8 @@ impl CompositorHandler for ProtocolState {
                 client_surfaces: count.clone(),
                 buffer: Cell::new(None),
                 position: Cell::new(Some([0; 2])),
+                alpha_multiplier: Cell::new(1.0),
+                has_effect: Cell::new(false),
             });
         });
     }
@@ -249,15 +261,27 @@ impl CompositorHandler for ProtocolState {
             } else {
                 None
             };
+            let mut changed = mem::take(&mut changes.changed);
+            let alpha = states
+                .cached_state
+                .get::<AlphaModifierSurfaceCachedState>()
+                .current()
+                .multiplier_f32()
+                .unwrap_or(1.0);
+            if info.alpha_multiplier.replace(alpha) != alpha {
+                changed = true;
+            }
             Some((
                 SurfaceCommit {
                     surface: surface.clone(),
+                    opacity: alpha,
+                    blur: changes.blur.clone(),
                     buffer: mem::take(&mut changes.buffer),
                     size,
                     uv,
                     delta: changes.delta.take(),
                 },
-                mem::take(&mut changes.changed),
+                changed,
                 previous.is_some(),
             ))
         });

@@ -35,6 +35,7 @@ pub struct ShmContent {
     pub width: u32,
     pub height: u32,
     pub format: ShmFormat,
+    pixel: Option<[u8; 4]>,
     lease: Arc<Lease>,
 }
 
@@ -64,26 +65,37 @@ pub(super) struct ShmLeases {
 
 impl ShmLeases {
     pub(super) fn attach(&mut self, buffer: WlBuffer) -> Result<ShmContent, Box<dyn Error>> {
-        // Smithay validates creation against this pool and never allows it to shrink.
-        let (width, height, format, size) = with_buffer_contents(&buffer, |_, len, data| {
-            let width = usize::try_from(data.width).ok()?;
-            let height = usize::try_from(data.height).ok()?;
-            let stride = usize::try_from(data.stride).ok()?;
-            let offset = usize::try_from(data.offset).ok()?;
-            let row = width.checked_mul(4)?;
-            let size = row.checked_mul(height)?;
-            let end = stride
-                .checked_mul(height.checked_sub(1)?)?
-                .checked_add(row)?
-                .checked_add(offset)?;
-            (width > 0 && height > 0 && stride >= row && end <= len && size <= MAX_IMAGE_BYTES)
-                .then_some((width as u32, height as u32, data.format, size))
-        })?
-        .ok_or("invalid SHM buffer dimensions or row layout")?;
-        let format = match format {
-            wl_shm::Format::Argb8888 => ShmFormat::Argb8888,
-            wl_shm::Format::Xrgb8888 => ShmFormat::Xrgb8888,
-            _ => return Err("unsupported SHM format".into()),
+        let pixel = smithay::wayland::single_pixel_buffer::get_single_pixel_buffer(&buffer)
+            .ok()
+            .map(|pixel| {
+                let [r, g, b, a] = pixel.rgba8888();
+                [b, g, r, a]
+            });
+        let (width, height, format, size) = if pixel.is_some() {
+            (1, 1, ShmFormat::Argb8888, 4)
+        } else {
+            // Smithay validates creation against this pool and never allows it to shrink.
+            let (width, height, format, size) = with_buffer_contents(&buffer, |_, len, data| {
+                let width = usize::try_from(data.width).ok()?;
+                let height = usize::try_from(data.height).ok()?;
+                let stride = usize::try_from(data.stride).ok()?;
+                let offset = usize::try_from(data.offset).ok()?;
+                let row = width.checked_mul(4)?;
+                let size = row.checked_mul(height)?;
+                let end = stride
+                    .checked_mul(height.checked_sub(1)?)?
+                    .checked_add(row)?
+                    .checked_add(offset)?;
+                (width > 0 && height > 0 && stride >= row && end <= len && size <= MAX_IMAGE_BYTES)
+                    .then_some((width as u32, height as u32, data.format, size))
+            })?
+            .ok_or("invalid SHM buffer dimensions or row layout")?;
+            let format = match format {
+                wl_shm::Format::Argb8888 => ShmFormat::Argb8888,
+                wl_shm::Format::Xrgb8888 => ShmFormat::Xrgb8888,
+                _ => return Err("unsupported SHM format".into()),
+            };
+            (width, height, format, size)
         };
         let slot = self.buffers.entry(buffer.id()).or_default();
         let lease = match slot.upgrade() {
@@ -109,6 +121,7 @@ impl ShmLeases {
             width,
             height,
             format,
+            pixel,
             lease,
         })
     }
@@ -124,6 +137,9 @@ impl ShmContent {
     pub fn copy_to(self, dest: &mut [MaybeUninit<u8>]) -> Result<&mut [u8], Box<dyn Error>> {
         if dest.len() != self.lease.size {
             return Err("SHM staging size mismatch".into());
+        }
+        if let Some(pixel) = self.pixel {
+            return Ok(dest.write_copy_of_slice(&pixel));
         }
         // Attach checked the last byte. Buffer metadata is immutable and pools only grow.
         with_buffer_contents(&self.lease.buffer, |source, _, data| {

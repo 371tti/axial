@@ -59,7 +59,9 @@ pub type TextureRef = Rc<Texture>;
 
 pub enum Content {
     Solid([f32; 4]),
-    Texture(TextureRef),
+    Texture(TextureRef, f32),
+    /// Disjoint rectangles in logical output pixels, sampled from one snapshot.
+    Blur(Vec<[f32; 4]>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -190,7 +192,7 @@ impl Rotation {
         let height = pixels.len() / 4 / width;
         let mut result = vec![0; pixels.len()];
         for (y, row) in result.chunks_exact_mut(width * 4).enumerate() {
-            for (x, dst) in row.chunks_exact_mut(4).enumerate() {
+            for (x, dst) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let i = match self {
                     Self::Clockwise => x * height + (height - 1 - y),
                     Self::Half => pixels.len() / 4 - 1 - (y * width + x),
@@ -232,6 +234,7 @@ pub struct Renderer {
     descriptor_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
     white_texture: TextureRef,
+    backdrop: Option<TextureRef>,
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
     fence: vk::Fence,
@@ -368,6 +371,7 @@ impl Renderer {
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
             descriptor_pool: vk::DescriptorPool::null(),
             sampler: vk::Sampler::null(),
+            backdrop: None,
             white_texture: Texture::new(&vulkan, 1, 1, TextureFormat::Xrgb8888, |dest| {
                 Ok(dest.write_copy_of_slice(&[255; 4]))
             })?,
@@ -417,6 +421,10 @@ impl Renderer {
 
     pub fn dmabuf_device(&self) -> Option<(u32, u32)> {
         self.vulkan.render_device
+    }
+
+    pub fn supports_backdrop(&self) -> bool {
+        self.vulkan.scanout.as_ref().is_none_or(|s| s.capture)
     }
 
     /// Modifiers negotiated for physical scanout targets on this device.

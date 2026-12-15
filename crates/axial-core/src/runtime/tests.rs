@@ -26,6 +26,19 @@ use wayland_protocols::wp::viewporter::client::{
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
+use wayland_protocols::{
+    ext::background_effect::v1::client::{
+        ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
+        ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
+    },
+    wp::{
+        alpha_modifier::v1::client::{
+            wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+            wp_alpha_modifier_v1::WpAlphaModifierV1,
+        },
+        single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+    },
+};
 
 use super::*;
 use crate::{
@@ -94,6 +107,11 @@ struct Client {
     pointer_enter: Option<u32>,
 }
 
+delegate_noop!(Client: ignore WpAlphaModifierV1);
+delegate_noop!(Client: ignore WpAlphaModifierSurfaceV1);
+delegate_noop!(Client: ignore ExtBackgroundEffectManagerV1);
+delegate_noop!(Client: ignore ExtBackgroundEffectSurfaceV1);
+delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
 delegate_noop!(Client: ignore WpViewporter);
 delegate_noop!(Client: ignore WpViewport);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
@@ -431,7 +449,8 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let size = [MODE.width, MODE.height];
-    let control = WaylandControl::new(MODE, &Default::default())?;
+    let mut control = WaylandControl::new(MODE, &Default::default())?;
+    control.enable_background_effect();
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("wayland");
     let clients = ListeningSocket::bind_absolute(socket.clone())?;
@@ -571,6 +590,55 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    // Surface effects on a synchronized child wait for its parent, including
+    // commits without a new attachment. Destroying the region must not erase it.
+    let alpha: WpAlphaModifierV1 =
+        registry.bind(client.globals["wp_alpha_modifier_v1"], 1, &qh, ());
+    let opacity = alpha.get_surface(&child, &qh, ());
+    let effects: ExtBackgroundEffectManagerV1 = registry.bind(
+        client.globals["ext_background_effect_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let effect = effects.get_background_effect(&child, &qh, ());
+    let region = comp.create_region(&qh, ());
+    region.add(-1, -1, 2, 3);
+    region.subtract(0, 1, 1, 1);
+    effect.set_blur_region(Some(&region));
+    region.destroy();
+    opacity.set_multiplier(0);
+    child.commit();
+    sync(&mut client, &mut server)?;
+    assert!(
+        !server
+            .desktop
+            .draw(&layout)?
+            .items
+            .iter()
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+    );
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let modified = server.desktop.draw(&layout)?;
+    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects == &[[11.,10.,4.,4.]])));
+    let image = server
+        .renderer
+        .render_offscreen(RenderTargetId::SECOND, &modified.items, 0.)?;
+    assert_eq!(image.as_chunks::<4>().0[11 * 96 + 12], [0, 0, 255, 255]);
+    effect.destroy();
+    opacity.destroy();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(
+        !server
+            .desktop
+            .draw(&layout)?
+            .items
+            .iter()
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+    );
     // A viewport-only commit crops the rotated child in logical coordinates.
     // Scale the green half to cover both rows without another buffer attach.
     let viewporter: WpViewporter = registry.bind(client.globals["wp_viewporter"], 1, &qh, ());
@@ -596,6 +664,31 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             == child.id().protocol_id()
     );
     viewport.destroy();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+
+    let single: WpSinglePixelBufferManagerV1 = registry.bind(
+        client.globals["wp_single_pixel_buffer_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let blue = single.create_u32_rgba_buffer(0, 0, u32::MAX, u32::MAX, &qh, ());
+    child.attach(Some(&blue), 0, 0);
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.releases, 3);
+    let image = server.renderer.render_offscreen(
+        RenderTargetId::SECOND,
+        &server.desktop.draw(&layout)?.items,
+        0.,
+    )?;
+    assert_eq!(image.as_chunks::<4>().0[11 * 96 + 12], [255, 0, 0, 255]);
+    blue.destroy();
+    file.write_all_at(&data[220..228], 220)?;
+    child.attach(Some(&pair), 0, 0);
     child.commit();
     root.commit();
     sync(&mut client, &mut server)?;

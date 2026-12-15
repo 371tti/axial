@@ -197,7 +197,17 @@ fn select(
             continue;
         };
         let scanout = if let Some(drm) = drm {
+            // Only advertise blur if scanout permits a GPU-side snapshot. Preserve
+            // every otherwise usable modifier when screen capture wasn't requested.
             let modifiers = importable_modifiers(instance, gpu, Some((drm, extent)))?;
+            let capture = drm.capture || {
+                let transfer = DrmDevice {
+                    capture: true,
+                    ..*drm
+                };
+                let readable = importable_modifiers(instance, gpu, Some((&transfer, extent)))?;
+                modifiers.iter().all(|m| readable.contains(m))
+            };
             if modifiers.is_empty() {
                 return Err(format!(
                     "no common single-plane sRGB render/import modifier for DRM {:#x} {}x{}",
@@ -207,7 +217,7 @@ fn select(
             }
             Some(Scanout {
                 format: drm.format,
-                capture: drm.capture,
+                capture,
                 modifiers,
             })
         } else {

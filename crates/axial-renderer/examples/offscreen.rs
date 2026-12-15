@@ -14,7 +14,7 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
     DrawItem {
         rect: [x, 0., 1920., 2160.],
         uv: UV,
-        content: Content::Texture(texture),
+        content: Content::Texture(texture, 1.),
         shader: ShaderId::DEFAULT,
         parameters: [0.; 4],
         transition: None,
@@ -86,6 +86,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         // Reuse the same uploaded textures and target, reaching the final animation state.
         items[3].transition = None;
         colors[0][3] = [255; 3];
+    }
+
+    // A half-opacity white surface over black should produce sRGB 188. Blur only
+    // the top part of the edge, then snapshot again for a second region.
+    let white = renderer.upload_texture(1, 1, TextureFormat::Xrgb8888, &[255; 4])?;
+    let effects = [
+        DrawItem {
+            content: Content::Texture(white.clone(), 0.5),
+            ..quad(white.clone(), 0.)
+        },
+        DrawItem {
+            content: Content::Blur(vec![[1916., 0., 8., 8.]]),
+            ..quad(white.clone(), 0.)
+        },
+        DrawItem {
+            content: Content::Blur(vec![[1916., 8., 8., 8.]]),
+            ..quad(white, 0.)
+        },
+    ];
+    let pixels = renderer.render_offscreen(target, &effects, 0.)?;
+    let red = |x: usize, y: usize| pixels[(y * 3840 + x) * 4 + 2];
+    assert!(red(1919, 16).abs_diff(188) <= 1);
+    assert_eq!(red(1920, 16), 0);
+    for y in [0, 12] {
+        assert!(red(1919, y).abs_diff(156) <= 1);
+        assert!(red(1920, y).abs_diff(113) <= 1);
     }
 
     // A transition interpolates the source rectangle to rect using eased progress.

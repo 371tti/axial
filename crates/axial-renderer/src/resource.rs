@@ -149,7 +149,7 @@ impl Image {
         )
     }
 
-    fn new(
+    pub(super) fn new(
         gpu: &Rc<Vulkan>,
         extent: vk::Extent2D,
         format: vk::Format,

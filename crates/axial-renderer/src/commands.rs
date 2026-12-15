@@ -45,6 +45,38 @@ impl Renderer {
         if items.len() > MAX_DRAW_ITEMS || !time.is_finite() {
             return Err("invalid draw count or rendering time".into());
         }
+        let target = self
+            .targets
+            .get(id.index())
+            .ok_or("render target is not enabled")?;
+        if items.iter().any(|i| matches!(i.content, Content::Blur(_))) {
+            if id != RenderTargetId::VIRTUAL && !self.supports_backdrop() {
+                return Err("blur requires a transfer source render target".into());
+            }
+            let extent = target.image.extent;
+            if self
+                .backdrop
+                .as_ref()
+                .is_none_or(|b| b.image.extent != extent)
+            {
+                let image = super::resource::Image::new(
+                    &self.vulkan,
+                    vk::Extent2D {
+                        width: extent.width,
+                        height: extent.height,
+                    },
+                    super::COLOR_FORMAT,
+                    vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+                    None,
+                )?;
+                self.backdrop = Some(Rc::new(Texture {
+                    image: Rc::new(image),
+                    format: super::TextureFormat::Xrgb8888,
+                    staging: Default::default(),
+                    dmabuf: None,
+                }));
+            }
+        }
         let mut textures = Vec::new();
         let mut indices = Vec::with_capacity(items.len());
         let mut slots = HashMap::new();
@@ -57,10 +89,6 @@ impl Renderer {
             indices.push(*index);
         }
 
-        let target = self
-            .targets
-            .get(id.index())
-            .ok_or("render target is not enabled")?;
         let foreign = self.vulkan.scanout.is_some() && id != RenderTargetId::VIRTUAL;
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
@@ -153,8 +181,19 @@ impl Renderer {
                 }
                 Ok(&self.white_texture)
             }
-            Content::Texture(texture) if texture.image.belongs_to(&self.vulkan) => Ok(texture),
-            Content::Texture(_) => Err("texture belongs to another Vulkan device".into()),
+            Content::Blur(regions) => {
+                if regions.is_empty() || regions.iter().any(|r| !valid_rect(*r)) {
+                    return Err("invalid blur region".into());
+                }
+                Ok(self.backdrop.as_ref().unwrap())
+            }
+            Content::Texture(texture, opacity) if texture.image.belongs_to(&self.vulkan) => {
+                if !(0.0..=1.0).contains(opacity) {
+                    return Err("invalid surface opacity".into());
+                }
+                Ok(texture)
+            }
+            Content::Texture(..) => Err("texture belongs to another Vulkan device".into()),
         }
     }
 
@@ -267,7 +306,7 @@ impl Renderer {
         );
     }
 
-    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer) {
+    fn prepare_copy(&self, target: &RenderTarget) {
         self.barrier(
             image_barrier(target.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -277,6 +316,60 @@ impl Renderer {
                 .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         );
+    }
+
+    fn snapshot(&self, target: &RenderTarget) {
+        let image = self.backdrop.as_ref().unwrap().image.handle;
+        self.prepare_copy(target);
+        let copy = vk::PipelineStageFlags2::COPY;
+        let shader = vk::PipelineStageFlags2::FRAGMENT_SHADER;
+        self.barrier(
+            image_barrier(image)
+                .src_stage_mask(shader)
+                .dst_stage_mask(copy)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
+        );
+        let layers = copy_region(target.image.extent).image_subresource;
+        unsafe {
+            self.vulkan.device.cmd_copy_image(
+                self.command_buffer,
+                target.image.handle,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[vk::ImageCopy::default()
+                    .src_subresource(layers)
+                    .dst_subresource(layers)
+                    .extent(target.image.extent)],
+            );
+        }
+        self.barrier(
+            image_barrier(image)
+                .src_stage_mask(copy)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .dst_stage_mask(shader)
+                .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+        );
+        self.barrier(
+            image_barrier(target.image.handle)
+                .src_stage_mask(copy)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(
+                    vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                )
+                .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
+        );
+    }
+
+    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer) {
+        self.prepare_copy(target);
         let host = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -358,7 +451,15 @@ impl Renderer {
                 let set = &sets[index];
                 let (kind, color) = match &item.content {
                     Content::Solid(color) => (2, *color),
-                    Content::Texture(texture) => (texture.format as u32, [1.0; 4]),
+                    Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),
+                    Content::Blur(_) => {
+                        device.cmd_end_rendering(self.command_buffer);
+                        self.snapshot(target);
+                        let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
+                        let resume = rendering.color_attachments(slice::from_ref(&load));
+                        device.cmd_begin_rendering(self.command_buffer, &resume);
+                        (3, [1.; 4])
+                    }
                 };
                 device.cmd_bind_pipeline(
                     self.command_buffer,
@@ -383,17 +484,6 @@ impl Renderer {
                     easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
                     kind,
                 };
-                let bytes = slice::from_raw_parts(
-                    (&push as *const PushConstants).cast::<u8>(),
-                    size_of::<PushConstants>(),
-                );
-                device.cmd_push_constants(
-                    self.command_buffer,
-                    self.pipeline_layout,
-                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                    0,
-                    bytes,
-                );
                 device.cmd_bind_descriptor_sets(
                     self.command_buffer,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -402,7 +492,25 @@ impl Renderer {
                     std::slice::from_ref(set),
                     &[],
                 );
-                device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+                let rects = match &item.content {
+                    Content::Blur(regions) => regions.as_slice(),
+                    _ => slice::from_ref(&item.rect),
+                };
+                for &rect in rects {
+                    let push = PushConstants { rect, ..push };
+                    let bytes = slice::from_raw_parts(
+                        (&push as *const PushConstants).cast::<u8>(),
+                        size_of::<PushConstants>(),
+                    );
+                    device.cmd_push_constants(
+                        self.command_buffer,
+                        self.pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        bytes,
+                    );
+                    device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+                }
             }
             device.cmd_end_rendering(self.command_buffer);
         }

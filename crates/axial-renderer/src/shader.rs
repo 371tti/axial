@@ -176,7 +176,7 @@ impl Interface<'_> {
                 if name == "fragmentMain"
                     && matches!(modes.as_slice(), [m] if m.operands == fragment_mode) =>
             {
-                vec![Parameters, Texture, Sampler, Uv, Color]
+                vec![Parameters, Texture, Sampler, Uv, Color, Position]
             }
             _ => return Err("shader entry name or execution mode does not match its stage".into()),
         };
@@ -214,6 +214,9 @@ impl Interface<'_> {
                 .ok_or_else(|| format!("unexpected or duplicate {stage:?} binding {slot:?}"))?;
             missing.swap_remove(index);
         }
+        if stage == ExecutionModel::Fragment && missing == [Position] {
+            return Ok(());
+        }
         if !missing.is_empty() {
             return Err(format!("missing {stage:?} bindings {missing:?}").into());
         }
@@ -245,6 +248,7 @@ impl Interface<'_> {
                     Some(Slot::VertexIndex)
                 }
                 (Vertex, Output, Some([Builtin(BuiltIn::Position)]), None)
+                | (Fragment, Input, Some([Builtin(BuiltIn::FragCoord)]), None)
                     if self.vector(ty, 4) =>
                 {
                     Some(Slot::Position)

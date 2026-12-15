@@ -44,7 +44,9 @@ use smithay::{
     },
     utils::{Logical, Point, SERIAL_COUNTER, Serial},
     wayland::{
+        alpha_modifier::AlphaModifierState,
         compositor::{CompositorClientState, CompositorState},
+        content_type::ContentTypeState,
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
         output::OutputHandler,
@@ -53,6 +55,9 @@ use smithay::{
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
+            },
+            primary_selection::{
+                PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
         },
         shell::{
@@ -193,6 +198,7 @@ struct ProtocolState {
     dmabuf_global: Option<DmabufGlobal>,
     dmabuf_leases: dmabuf::DmabufLeases,
     data_device: DataDeviceState,
+    primary_selection: PrimarySelectionState,
     seats: SeatState<Self>,
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
@@ -213,6 +219,8 @@ struct ProtocolState {
 
 delegate_output!(ProtocolState);
 smithay::delegate_viewporter!(ProtocolState);
+smithay::delegate_alpha_modifier!(ProtocolState);
+smithay::delegate_content_type!(ProtocolState);
 delegate_seat!(ProtocolState);
 impl SeatHandler for ProtocolState {
     type KeyboardFocus = WlSurface;
@@ -225,7 +233,9 @@ impl SeatHandler for ProtocolState {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         self.last_press.remove(seat);
-        set_data_device_focus(&self.display, seat, focused.and_then(Resource::client));
+        let client = focused.and_then(Resource::client);
+        set_data_device_focus(&self.display, seat, client.clone());
+        set_primary_focus(&self.display, seat, client);
     }
 
     fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
@@ -240,6 +250,13 @@ impl SelectionHandler for ProtocolState {
     type SelectionUserData = ();
 }
 
+impl PrimarySelectionHandler for ProtocolState {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection
+    }
+}
+smithay::delegate_primary_selection!(ProtocolState);
+
 impl DataDeviceHandler for ProtocolState {
     fn data_device_state(&self) -> &DataDeviceState {
         &self.data_device
@@ -251,6 +268,7 @@ impl ServerDndGrabHandler for ProtocolState {}
 
 delegate_data_device!(ProtocolState);
 smithay::delegate_dmabuf!(ProtocolState);
+smithay::delegate_single_pixel_buffer!(ProtocolState);
 
 impl DmabufHandler for ProtocolState {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
@@ -332,6 +350,8 @@ impl WaylandControl {
         let global = output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
+        AlphaModifierState::new::<ProtocolState>(&handle);
+        ContentTypeState::new::<ProtocolState>(&handle);
         smithay::wayland::viewporter::ViewporterState::new::<ProtocolState>(&handle);
         let shell = XdgShellState::new_with_capabilities::<ProtocolState>(
             &handle,
@@ -343,6 +363,9 @@ impl WaylandControl {
         );
         let layer_shell = WlrLayerShellState::new::<ProtocolState>(&handle);
         let shm = ShmState::new::<ProtocolState>(&handle, vec![]);
+        smithay::wayland::single_pixel_buffer::SinglePixelBufferState::new::<ProtocolState>(
+            &handle,
+        );
         let dmabuf = DmabufState::new();
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
@@ -363,6 +386,7 @@ impl WaylandControl {
             dmabuf_global: None,
             dmabuf_leases: Default::default(),
             data_device,
+            primary_selection: PrimarySelectionState::new::<ProtocolState>(&handle),
             seats,
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
