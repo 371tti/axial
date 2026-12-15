@@ -163,6 +163,7 @@ dependencies = [
 name = "axial-core"
 version = "0.1.0"
 dependencies = [
+ "axial-rd-protocol",
  "axial-renderer",
  "axial-wl",
  "calloop",
@@ -178,6 +179,7 @@ dependencies = [
 name = "axial-rd-client"
 version = "0.1.0"
 dependencies = [
+ "axial-rd-protocol",
  "clap",
  "dav1d",
  "rpassword",
@@ -188,10 +190,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "axial-rd-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "axial-rd-server"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "axial-rd-protocol",
  "getrandom",
  "if-addrs",
  "nix 0.31.4",

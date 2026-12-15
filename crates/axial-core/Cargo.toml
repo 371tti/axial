@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axial-rd-protocol = { path = "../axial-rd-protocol" }
 axial-renderer = { path = "../axial-renderer" }
 axial-wl = { path = "../axial-wl" }
 calloop = { version = "0.14.5", features = ["signals"] }

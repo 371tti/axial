@@ -45,9 +45,6 @@ impl Video {
             return Err(io::Error::other("expected video FPS KBPS GOP"));
         };
         let [w, h] = size;
-        if w % 2 != 0 || h % 2 != 0 {
-            return Err(io::Error::other("NV12 requires even viewport dimensions"));
-        }
         let dimensions = Dimensions::new(w as u32, h as u32).map_err(io::Error::other)?;
         let mut config = EncodeConfig::new(
             EncodeCodec::Av1,

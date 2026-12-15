@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axial-rd-protocol = { path = "../axial-rd-protocol" }
 clap = { version = "4", features = ["derive"] }
 rpassword = "7"
 rustyline = { version = "17", default-features = false }

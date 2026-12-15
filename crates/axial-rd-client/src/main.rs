@@ -1,3 +1,4 @@
+use axial_rd_protocol::HELLO;
 mod benchmark;
 mod cli;
 mod input;
@@ -87,8 +88,8 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     socket2::SockRef::from(&udp).set_recv_buffer_size(8 * 1024 * 1024)?;
     let mut reader = BufReader::new(tcp.try_clone()?);
     match options.resolution {
-        Some((width, height)) => writeln!(tcp, "AXIAL-RD/3 {width}x{height}")?,
-        None => writeln!(tcp, "AXIAL-RD/3")?,
+        Some((width, height)) => writeln!(tcp, "{HELLO} {width}x{height}")?,
+        None => writeln!(tcp, "{HELLO}")?,
     }
     let mut challenge = reply(&mut reader)?;
     if challenge.trim_end() == "OK AUTH" {
@@ -114,28 +115,14 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     }
     let hello = reply(&mut reader)?;
     let mut fields = hello.split_ascii_whitespace().skip(1);
-    let mut dimension = || {
-        fields
-            .next()?
-            .parse::<u32>()
-            .ok()
-            .filter(|n| (64..=8192).contains(n) && n % 2 == 0)
+    let (Some(width), Some(height), None) = (fields.next(), fields.next(), fields.next()) else {
+        return Err("invalid server dimensions".into());
     };
-    let [w, h] = [
-        dimension().ok_or("invalid width")?,
-        dimension().ok_or("invalid height")?,
-    ];
-    if u64::from(w) * u64::from(h) > 16_777_216 {
-        return Err("server returned a resolution above 16777216 pixels".into());
-    }
-    if let Some(requested) = options.resolution {
-        if requested != (w, h) {
-            return Err(format!(
-                "server returned {w}x{h}, requested {}x{}",
-                requested.0, requested.1
-            )
-            .into());
-        }
+    let (w, h) = axial_rd_protocol::dimensions(width, height)?;
+    if let Some((rw, rh)) = options.resolution
+        && (rw, rh) != (w, h)
+    {
+        return Err(format!("server returned {w}x{h}, requested {rw}x{rh}").into());
     }
     // Scale the default with the pixel rate, up to 12 Mbps.
     let mut kbps = bitrate.unwrap_or_else(|| {

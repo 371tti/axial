@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axial-rd-protocol = { path = "../axial-rd-protocol" }
 vidr = { path = "../../vendor/vidr", features = ["vulkan-video"] }
 numr = { version = "1.0", features = ["wgpu", "wgpu-raw-interop"] }
 wgpu = "30.0"

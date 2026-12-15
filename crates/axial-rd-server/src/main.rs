@@ -1,4 +1,5 @@
 //! One pool connection per TCP session. Closing it releases keys, seat and viewport.
+use axial_rd_protocol::HELLO;
 mod convert;
 mod lan;
 mod shared;
@@ -54,16 +55,6 @@ impl Session {
     }
 }
 
-fn valid_size(value: &str) -> bool {
-    let Some((w, h)) = value.split_once('x') else {
-        return false;
-    };
-    let (Ok(w @ 64..=8192), Ok(h @ 64..=8192)) = (w.parse::<u32>(), h.parse::<u32>()) else {
-        return false;
-    };
-    (w | h) & 1 == 0 && w * h <= 16_777_216
-}
-
 fn serve(
     socket: TcpStream,
     lan: std::sync::Arc<lan::Lan>,
@@ -74,11 +65,15 @@ fn serve(
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut peer = BufReader::new(socket);
     let hello = line(&mut peer)?;
-    let Some(resolution) = hello.strip_prefix("AXIAL-RD/3") else {
-        writeln!(peer.get_mut(), "ERR expected AXIAL-RD/3")?;
+    let Some(resolution) = hello.strip_prefix(HELLO) else {
+        writeln!(peer.get_mut(), "ERR expected {HELLO}")?;
         return Err(io::ErrorKind::InvalidData.into());
     };
-    if !resolution.is_empty() && !resolution.strip_prefix(' ').is_some_and(valid_size) {
+    if !resolution.is_empty()
+        && !resolution
+            .strip_prefix(' ')
+            .is_some_and(|s| axial_rd_protocol::resolution(s).is_ok())
+    {
         writeln!(peer.get_mut(), "ERR invalid resolution")?;
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -99,8 +94,12 @@ fn serve(
     let (Some(w), Some(h)) = (fields.next(), fields.next()) else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    let (Ok(width), Ok(height)) = (w.parse(), h.parse()) else {
-        return Err(io::ErrorKind::InvalidData.into());
+    let (width, height) = match axial_rd_protocol::dimensions(w, h) {
+        Ok(size) => size,
+        Err(e) => {
+            writeln!(peer.get_mut(), "ERR {e}")?;
+            return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+        }
     };
     let mut control = peer.get_ref().try_clone()?;
     eprintln!("axial-rd: connected {destination} · {w}x{h}");
@@ -119,7 +118,7 @@ fn serve(
         rx,
         &lan.socket,
         destination,
-        [width, height],
+        [width as usize, height as usize],
     );
     let _ = control.shutdown(std::net::Shutdown::Both);
     result

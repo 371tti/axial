@@ -18,12 +18,6 @@ pub struct Converter {
 
 impl Converter {
     pub fn new(device: &VulkanDevice, width: usize, height: usize) -> io::Result<Self> {
-        if width % 2 != 0 || height % 2 != 0 || width == 0 || height == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "NV12 dimensions must be positive and even",
-            ));
-        }
         let pitch = width.div_ceil(4);
         let y = Tensor::empty(&[height, pitch], DType::U32, device.numr_device())
             .map_err(io::Error::other)?;
@@ -56,18 +50,11 @@ impl Converter {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-        let mut bytes = [0u8; 16];
-        for (chunk, value) in
-            bytes
-                .chunks_exact_mut(4)
-                .zip([width as u32, height as u32, pitch as u32, 0])
-        {
-            chunk.copy_from_slice(&value.to_ne_bytes());
-        }
+        let bytes = [width as u32, height as u32, pitch as u32, 0].map(u32::to_ne_bytes);
         device
             .client()
             .wgpu_queue()
-            .write_buffer(&params, 0, &bytes);
+            .write_buffer(&params, 0, bytes.as_flattened());
         Ok(Self {
             y,
             uv,

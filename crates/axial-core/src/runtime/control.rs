@@ -22,25 +22,6 @@ use std::{os::fd::AsRawFd, rc::Rc};
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
 use crate::{Camera, Layout, LayoutItem, Result};
 
-fn parse_session_size(value: &str) -> Result<[u32; 2]> {
-    let (width, height) = value.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
-    let width: u32 = width.parse().map_err(|_| "invalid session width")?;
-    let height: u32 = height.parse().map_err(|_| "invalid session height")?;
-    if width < 64
-        || height < 64
-        || width > 8192
-        || height > 8192
-        || width % 2 != 0
-        || height % 2 != 0
-        || u64::from(width) * u64::from(height) > 16_777_216
-    {
-        return Err(
-            "session dimensions must be even, 64..=8192, and at most 16777216 pixels".into(),
-        );
-    }
-    Ok([width, height])
-}
-
 enum Reply {
     Buffer(StreamDescriptor),
     Line(String),
@@ -326,10 +307,10 @@ impl<W: WindowManager> Runtime<W> {
             let (name, size) = if let Some(args) = session {
                 let mut words = args.split_ascii_whitespace();
                 let name = words.next().unwrap_or("");
-                let size = words.next().map(parse_session_size).transpose();
+                let size = words.next().map(axial_rd_protocol::resolution).transpose();
                 let exact = words.next().is_none();
                 match (size, exact) {
-                    (Ok(size), true) => (name, size),
+                    (Ok(size), true) => (name, size.map(|(w, h)| [w, h])),
                     _ => ("", None),
                 }
             } else {

@@ -52,24 +52,7 @@ pub struct Options {
     pub stats: bool,
 }
 
-pub(super) fn resolution(value: &str) -> Result<(u32, u32), &'static str> {
-    let (width, height) = value
-        .split_once(['x', 'X'])
-        .ok_or("expected WIDTHxHEIGHT, e.g. 1920x1080")?;
-    let (width, height) = (width.parse::<u32>().ok(), height.parse::<u32>().ok());
-    let (Some(width), Some(height)) = (width, height) else {
-        return Err("expected WIDTHxHEIGHT, e.g. 1920x1080");
-    };
-    if !(64..=8192).contains(&width)
-        || !(64..=8192).contains(&height)
-        || width % 2 != 0
-        || height % 2 != 0
-        || u64::from(width) * u64::from(height) > 16_777_216
-    {
-        return Err("resolution dimensions must be even and 64–8192, with at most 16777216 pixels");
-    }
-    Ok((width, height))
-}
+pub(super) use axial_rd_protocol::resolution;
 
 pub(super) fn endpoint(value: &str) -> Result<String, &'static str> {
     if let Ok(ip) = value.parse::<IpAddr>() {
