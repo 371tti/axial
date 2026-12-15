@@ -65,6 +65,8 @@ Core Surface Texture ───┘
 
 ## 4. WM Runtime
 
+操作説明の **Mod** は `shortcuts.mod` で指定する修飾キーを指す。既定の `Super` は左右どちらでも使える。`--mod`、`AXIAL_MOD`、YAML の順に優先する。端末起動の `shortcuts.terminal` は独立した設定で、既定は **Home + Enter**。
+
 ```rust
 fn main() {
     axial_core::run(AxialWm::new());
@@ -452,21 +454,25 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - Modifier の内部構造を独自に解釈しない。
 - FD の寿命と所有権移譲を RAII で管理する。
 
-Phase 0 は実機で確認した単一の出力構成を対象にする。製品構成では DRM Device 上の複数 Connector を列挙し、各有効出力を独立した物理 Viewport として扱う。必要な機能がない環境では原因を明示して終了する。
+同一 DRM カード上の複数物理出力に対応する。単画面と複数画面の実機検証状況は [Issue #7](issue-report.md) で管理する。
 
 ### Multiple Outputs
 
-出力とリフレッシュレートの指定がなければ、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
+`--output`、`--secondary`、`--hz` をすべて省略すると、、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
 
 - 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
 - 各物理 Output は独立した Camera を持ち、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
 - Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
 - Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
-- 物理 Input の Seat は出力全体で共有する。Pointer の hit test は Output ごとの配置矩形を使い、重なり領域の入力先は Input Device に割り当てられた Output を優先する。割り当てがない相対デバイスでは最後に Pointer が入った Output を使う。
-- Output Hotplug は対象 Output の資源を作成・破棄する。GPU Submission または PageFlip 中の資源は完了確認まで保持する。
+- 物理画面は `seat0` を共有する。ポインタが左右の境界を越えると、接続中の隣の画面へ入力先を移す。Grab 中と Mod 操作中は画面を移らない。
 - 複数 Output の GPU 描画と KMS 提出は Output ごとに独立した所有状態を持つ。共有 Queue は Submit を直列化するが、他 Output の PageFlip 完了を待って対象 Output の期限処理を止めない。
 
-この機能は単一 Output の Phase 0 を通過した後に実装する。重複領域、独立した Refresh Rate、Hotplug、Rotation を別々に検証する。
+### Output Hotplug
+
+- 自動選択時は同じカードの新規端子を検出し、利用可能な画面を右端に追加する。明示指定時は起動時に選んだ端子の抜き差しのみを扱う。
+- 切断時は対象の物理表示を止め、`wl_output` の公開を解除し、そのパネルと物理画面の共有を閉じる。Viewport と ID は保持する。
+- 再接続時は起動時の条件で Mode を再選択し、`wl_output` を新規公開する。指定 Hz を満たせない出力は停止したままにする。画面共有は再選択を要する。
+- 使用中のバッファは GPU と PageFlip の完了を確認するまで保持する。通知が欠落した場合も時間経過だけで再利用しない。
 
 ### Capture と Headless
 
@@ -592,7 +598,7 @@ Initialize → Active → Shutdown
 一時的な KMS エラーは有限の再試行を許容する。継続不能な場合は安全に停止する。
 
 Device Lost は致命的エラーとし、正常な GPU Completion として扱わない。
-Output 消失・Session Revocation・継続不能な構成変更では新規描画と権限を失った KMS 操作を停止する。
+端子の切断は [Output Hotplug](#output-hotplug) に従う。DRM カード自体の取り外し・Session Revocation・継続不能な構成変更では新規描画と権限を失った KMS 操作を停止する。
 
 終了時は Session の規則に従い、可能な範囲で Scanout を停止し、GPU・KMS・DRM Framebuffer の利用状態に応じてリソースを破棄する。
 
@@ -603,16 +609,28 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 ### Computer Use の境界
 
 - 起動時にしか Seat を検出しない GUI のため、Shell 起動前に `preallocated_seats` 個の予備 wl_seat を公開する。Wayland 上の ID は固定し、利用名と入力先は実行時に割り当てる。切断で返却する。予約数は同時に貸し出せる入力 Seat 数だけを決める。
-- 既定では制御 Socket を作らない。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
+- 予備 Seat が 1 個以上（既定 1）のとき `$XDG_RUNTIME_DIR/axial-pool.sock` を開く。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
 - Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
 - 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
 - [操作とデータ形式](GUIDE.md#computer-use) を公開契約とする。
+
+### リモートデスクトップ
+
+`axial-rd-server` は Axial と同じユーザーで別途起動する。コンポジタはネットワークを待ち受けない。既定は `127.0.0.1:7410`。ループバック以外では接続コードを要求する。コード・入力・映像は平文のため、信頼できる LAN または VPN 内で使う。
+
+1. `axial-rd-client` は TCP で `AXIAL-RD/2` の接続手続きを行う。同じポートへ UDP で ID を送り、サーバーは TCP の相手と送信元 IP が一致することを確認して映像の宛先を決める。
+2. サーバーは予備 Seat を 1 個借り、`session NAME` で一時 Viewport を作って割り当てる。空きがなければ接続を拒否する。各接続は同じ論理空間を独立したカメラで参照する。
+3. キー、ポインタ、ボタン、スクロールは TCP でその Seat に送る。映像には通常の合成済み Viewport を使う。BGRA を CPU に読み戻して BT.709 NV12 に変換し、Vulkan Video で AV1 に符号化する。UDP で分割送信し、クライアントは dav1d で復号して SDL2 で表示する。
+4. `stop` は映像のみを停止する。`quit`、切断、15 秒の無通信で押下を解放し、Seat を返却する。最後の Seat が離れた一時 Viewport を削除する。
+
+[起動・接続方法](GUIDE.md#リモートデスクトップ) と [通信仕様](GUIDE.md#通信仕様) を参照。
 
 ## 17. Scope
 
 | 項目 | 仕様 |
 |---|---|
-| PhysicalDevice / LogicalDevice / Graphics Queue | 各 1 |
+| コンポジタの PhysicalDevice / LogicalDevice / Graphics Queue | 各 1 |
+| リモートデスクトップ | 別プロセス、TCP 入力 / UDP AV1 映像 |
 | GPU InFlight / EventLoop | 各 1 |
 | Output / Seat | 同一カード上の物理出力群または Headless 1、予備 Seat は指定数 |
 | Logical Space / Viewport | 空間 1、Viewport 数は Seat 予約数から独立 |
@@ -631,14 +649,14 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 ### 非対応・非導入事項
 
 - Explicit Sync Protocol
-- 複数 GPU / 複数物理 Output
+- 複数 GPU にまたがる物理出力
 - Fractional Scaling Protocol / Presentation Feedback
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - 矩形単位の Damage Tracking / Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
-- WM IPC / Hot Reload / Device Recovery / Hotplug Recovery
+- WM IPC / Hot Reload / GPU Device Recovery
 - 永続 Scene / ECS / 汎用 SceneGraph / RenderGraph
 - 汎用 Transaction / Frame Queue / Resource Hazard Engine
 
@@ -684,7 +702,7 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 - 実際の EGL / Vulkan クライアントで DMA-BUF の取り込み、表示、再利用を確認する。
 - 同じ画面の描画と取得、同一または異なる Viewport に割り当てた複数 Seat での入力・画像・切断を確認する。
 
-### Phase 5 — Multiple Physical Outputs
+### Phase 5 — Multiple Physical Outputs の実機検証
 
 - DRM Connector ごとの Output / Camera / Seat Input 対応。
 - Output ごとの RenderTarget、Scanout、PageFlip、Refresh Rate。
@@ -714,6 +732,8 @@ Output 消失・Session Revocation・継続不能な構成変更では新規描�
 - [ ] 主画面の取得権限と追加 Seat の入力を分離し、切断時に押下を解放する。
 - [ ] 複数 Viewport の同時要求で画像が混在せず、物理表示の進行も止まらない。
 - [ ] 複数物理 Output が独立した Mode、Refresh Rate、PageFlip で動き、同じ論理領域の重複表示でも同期状態が混ざらない。
+- [ ] 端子の追加・切断・再接続で他画面の表示と入力を維持し、切断前のバッファを早期再利用しない。
+- [ ] リモート接続で連続映像と入力を確認し、切断後に予備 Seat を再利用できる。
 
 Validation Layer の成功だけで外部同期や Protocol の正当性が保証されるわけではない。実機試験と失敗経路の試験も行う。
 
