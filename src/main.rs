@@ -39,6 +39,12 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<(), Box<dyn std::error::Error>> {
+    if matches!(
+        env::args_os().nth(1).as_deref().and_then(|s| s.to_str()),
+        Some("move" | "call")
+    ) {
+        return axial_wmc_ui::run();
+    }
     let mut options = Options::default();
     let mut mod_key = env::var_os("AXIAL_MOD");
     let mut grid = env::var_os("AXIAL_GRID");

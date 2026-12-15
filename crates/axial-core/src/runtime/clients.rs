@@ -34,6 +34,10 @@ impl Clients {
     }
 
     pub fn launch(&mut self, argv: &[OsString]) -> Result<u32> {
+        self.spawn(self.command(argv)?)
+    }
+
+    fn command(&self, argv: &[OsString]) -> Result<Command> {
         let (program, args) = argv.split_first().ok_or("missing client command")?;
         let mut cmd = Command::new(program);
         cmd.args(args)
@@ -49,7 +53,27 @@ impl Clients {
         if let Some(module) = &self.im_module {
             cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
         }
-        self.spawn(cmd)
+        Ok(cmd)
+    }
+
+    pub fn management(
+        &mut self,
+        mode: &str,
+        output: usize,
+    ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
+        let mut cmd = self.command(&[
+            std::env::current_exe()?.into(),
+            mode.into(),
+            format!("Axial-{}", output + 1).into(),
+        ])?;
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let pid = self.spawn(cmd)?;
+        let child = self.running.last_mut().unwrap();
+        Ok((
+            pid,
+            child.stdin.take().unwrap(),
+            child.stdout.take().unwrap(),
+        ))
     }
 
     pub fn screenshot(&mut self, control: &mut WaylandControl) -> Result<()> {

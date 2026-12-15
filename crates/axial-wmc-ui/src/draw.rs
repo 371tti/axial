@@ -1,0 +1,213 @@
+use super::{App, HEIGHT, Plan, State, WIDTH};
+use cairo::{Context, Format, ImageSurface};
+use smithay_client_toolkit::shell::WaylandSurface;
+use wayland_client::protocol::wl_shm;
+
+impl App {
+    pub(super) fn draw(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let mut image = ImageSurface::create(Format::ARgb32, w, h)?;
+        {
+            let ctx = Context::new(&image)?;
+            ctx.set_source_rgb(0.047, 0.063, 0.094);
+            ctx.paint()?;
+            let scale = (w as f64 / WIDTH as f64).min(h as f64 / HEIGHT as f64);
+            ctx.translate(
+                (w as f64 - WIDTH as f64 * scale) / 2.,
+                (h as f64 - HEIGHT as f64 * scale) / 2.,
+            );
+            ctx.scale(scale, scale);
+            self.panel(&ctx)?;
+        }
+        let (buffer, pixels) = self
+            .pool
+            .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
+        pixels.copy_from_slice(&image.data()?);
+        let layer = self.layer.as_ref().unwrap();
+        layer.wl_surface().damage_buffer(0, 0, w, h);
+        buffer.attach_to(layer.wl_surface())?;
+        layer.commit();
+        Ok(())
+    }
+
+    fn panel(&self, c: &Context) -> Result<(), cairo::Error> {
+        let moving = self.mode == "move";
+        c.set_source_rgb(0.43, 0.84, 0.98);
+        text(
+            c,
+            32.,
+            44.,
+            20.,
+            if moving {
+                "MOVE    /    Go to window"
+            } else {
+                "CALL    /    Arrange in this viewport"
+            },
+        )?;
+        c.set_source_rgb(0.10, 0.14, 0.20);
+        c.rectangle(30., 66., 1060., 60.);
+        c.fill()?;
+        c.save()?;
+        c.rectangle(46., 66., 1028., 60.);
+        c.clip();
+        c.set_font_size(22.);
+        let advance = c.text_extents(&self.input[..self.cursor])?.x_advance();
+        let x = 47. - (advance - 1020.).max(0.);
+        c.set_source_rgb(0.95, 0.97, 1.);
+        text(c, x, 104., 22., &self.input)?;
+        c.rectangle(x + advance, 83., 2., 27.);
+        c.fill()?;
+        c.restore()?;
+        c.set_source_rgb(0.56, 0.65, 0.76);
+        text(c, 32., 172., 15., "WINDOWS")?;
+        text(c, 538., 172., 15., "PREVIEW")?;
+        if let Some(state) = &self.state {
+            let skip = self.selected.saturating_sub(5);
+            for (row, item) in self.candidates.iter().skip(skip).take(6).enumerate() {
+                let y = 189. + row as f64 * 59.;
+                c.save()?;
+                c.rectangle(30., y, 475., 56.);
+                c.clip();
+                if row + skip == self.selected {
+                    c.set_source_rgb(0.11, 0.25, 0.36);
+                    c.paint()?;
+                }
+                c.set_source_rgb(0.93, 0.96, 1.);
+                text(c, 44., y + 23., 17., &item.reference)?;
+                if let Some(w) = state.windows.iter().find(|w| w.id == item.id) {
+                    c.set_source_rgb(0.66, 0.76, 0.87);
+                    text(c, 44., y + 44., 14., &w.title)?;
+                }
+                c.restore()?;
+            }
+            if let Some(plan) = &self.plan {
+                minimap(c, state, plan)?;
+            } else {
+                c.set_source_rgb(0.65, 0.74, 0.85);
+                text(
+                    c,
+                    538.,
+                    238.,
+                    17.,
+                    "Search by name, app:, proc:, type:, tag:, pid: or #ID",
+                )?;
+                if !moving {
+                    text(
+                        c,
+                        538.,
+                        276.,
+                        16.,
+                        "|   columns       /   rows       +   overlay       _   space",
+                    )?;
+                    text(
+                        c,
+                        538.,
+                        307.,
+                        16.,
+                        "Use ( ) to group and :n for a fixed number of cells.",
+                    )?;
+                }
+            }
+        }
+        if let Some(error) = &self.diagnostic {
+            c.set_source_rgb(1., 0.61, 0.48);
+            text(c, 32., 590., 16., error)?;
+        }
+        c.set_source_rgb(0.66, 0.76, 0.87);
+        text(
+            c,
+            32.,
+            644.,
+            16.,
+            "↑ ↓    Select          Tab    Complete          Enter    Apply          Esc    Cancel",
+        )
+    }
+}
+
+fn text(c: &Context, x: f64, y: f64, size: f64, s: &str) -> Result<(), cairo::Error> {
+    c.set_font_size(size);
+    c.move_to(x, y);
+    c.show_text(s)
+}
+
+fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> {
+    let mut view = plan.view;
+    if let Some(destination) = plan.destination {
+        view.origin = destination;
+    }
+    // Subtract in world integers first so distant windows retain cell precision.
+    let mut lo = view.origin.map(i128::from);
+    let mut hi = [0, 1].map(|i| lo[i] + i128::from(view.size[i]));
+    for t in &plan.tiles {
+        for i in 0..2 {
+            let p = i128::from(t.rect.origin[i]);
+            lo[i] = lo[i].min(p);
+            hi[i] = hi[i].max(p + i128::from(t.rect.size[i]));
+        }
+    }
+    let span = [0, 1].map(|i| (hi[i] - lo[i]) as f64);
+    let scale = (536. / span[0]).min(316. / span[1]);
+    let project = |r: axial_wmc::Rect| {
+        let [x, y] = [0, 1].map(|i| {
+            [811., 362.][i] + ((i128::from(r.origin[i]) - lo[i]) as f64 - span[i] / 2.) * scale
+        });
+        let [w, h] = r.size.map(|v| f64::from(v) * scale);
+        (x, y, w, h)
+    };
+    for t in &plan.tiles {
+        let (x, y, w, h) = project(t.rect);
+        c.save()?;
+        c.rectangle(x, y, w, h);
+        if t.id.is_some() {
+            c.set_source_rgba(0.13, 0.40, 0.64, 0.76)
+        } else {
+            c.set_source_rgb(0.16, 0.19, 0.24)
+        }
+        c.fill_preserve()?;
+        c.set_source_rgb(0.72, 0.84, 0.97);
+        c.set_line_width(1.5);
+        c.stroke()?;
+        c.restore()?;
+    }
+    // Stack labels separately so later fills never cover earlier window names.
+    let mut z = 0;
+    let mut rows = std::collections::HashMap::new();
+    for t in &plan.tiles {
+        let (x, y, w, h) = project(t.rect);
+        let row = rows.entry((t.rect.origin, t.rect.size)).or_insert(0);
+        c.save()?;
+        c.rectangle(x, y, w, h);
+        c.clip();
+        let y = y + f64::from(*row) * 48.;
+        *row += 1;
+        let [a, b] = [0, 1].map(|i| t.rect.size[i] / state.grid[i]);
+        if let Some(id) = t.id {
+            z += 1;
+            let win = state.windows.iter().find(|w| w.id == id).unwrap();
+            c.set_source_rgb(1., 1., 1.);
+            text(c, x + 9., y + 24., 15., &format!("{z}  {}#{id}", win.name))?;
+            if plan.destination.is_none() {
+                text(c, x + 9., y + 47., 14., &format!("{a} × {b}"))?;
+            }
+        } else {
+            text(c, x + 8., y + 22., 14., "_")?;
+        }
+        c.restore()?;
+    }
+    let (x, y, w, h) = project(view);
+    c.set_source_rgb(0.38, 0.97, 0.81);
+    c.set_line_width(3.);
+    c.rectangle(x, y, w, h);
+    c.stroke()?;
+    text(
+        c,
+        538.,
+        551.,
+        15.,
+        if plan.destination.is_some() {
+            "Destination viewport"
+        } else {
+            "Viewport     /     Higher numbers are in front"
+        },
+    )
+}

@@ -2,6 +2,7 @@ mod animation;
 mod bindings;
 mod geometry;
 mod keys;
+mod management;
 mod media;
 
 use bindings::{Bindings, Command, KeyAction, Mode};
@@ -408,6 +409,14 @@ fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
 }
 
 impl WindowManager for AxialWm {
+    fn management_state(&self, desktop: &DesktopView) -> axial_management::State {
+        self.snapshot(desktop)
+    }
+
+    fn apply_plan(&mut self, desktop: &DesktopView, plan: &axial_management::Plan) -> Vec<Action> {
+        self.apply(desktop, plan)
+    }
+
     fn switch_viewport(&mut self, camera: Camera) -> Option<Camera> {
         if self.bindings.mod_held() || self.drag.is_some() {
             return None;
@@ -620,6 +629,10 @@ impl WindowManager for AxialWm {
                 }
                 match command {
                     Some(Command::Custom(action)) => self.custom(action, actions),
+                    Some(Command::Management(mode)) => {
+                        self.finish(desktop, actions);
+                        actions.push(Action::Management(mode));
+                    }
                     Some(Command::Screenshot) => actions.push(Action::Screenshot),
                     Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
                     Some(Command::Close) => {

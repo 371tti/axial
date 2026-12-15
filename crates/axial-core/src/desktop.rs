@@ -11,7 +11,7 @@ use smithay::{
     },
     desktop::LayerSurface,
     input::pointer::CursorImageStatus,
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
@@ -30,9 +30,87 @@ pub struct DesktopView<'a> {
     pub viewport: Option<crate::Camera>,
     pub pointer_position: [f64; 2],
     pub focused_window: Option<WindowId>,
+    display: DisplayHandle,
 }
 
 impl DesktopView<'_> {
+    /// Metadata exposed to window management clients.
+    pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
+        let top = self.desktop.windows.get(&id)?;
+        let (title, app) = with_states(top.wl_surface(), |states| {
+            let attrs = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            (
+                attrs.title.clone().unwrap_or_default(),
+                attrs.app_id.clone().unwrap_or_default(),
+            )
+        });
+        let tag = with_states(top.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData>()
+                .and_then(|data| data.tag())
+                .map_or_else(String::new, |tag| tag.to_string())
+        });
+        // Credentials belong to the connection. Resolve its executable once per surface.
+        struct Process(Option<u32>, String);
+        let (pid, process) = with_states(top.wl_surface(), |states| {
+            let meta = states.data_map.get_or_insert(|| {
+                let pid = top
+                    .wl_surface()
+                    .client()
+                    .and_then(|client| client.get_credentials(&self.display).ok())
+                    .map(|credentials| credentials.pid as u32);
+                let process = pid
+                    .and_then(|pid| {
+                        std::fs::read_link(format!("/proc/{pid}/exe"))
+                            .ok()
+                            .and_then(|path| {
+                                path.file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                            })
+                    })
+                    .unwrap_or_default();
+                Process(pid, process)
+            });
+            (meta.0, meta.1.clone())
+        });
+        let limits = self.size_limits(id)?;
+        let app_name = app.rsplit('/').next().filter(|part| !part.is_empty());
+        let name = if let Some(app_name) = app_name {
+            app_name.to_owned()
+        } else if !title.is_empty() {
+            title.clone()
+        } else if !process.is_empty() {
+            process.clone()
+        } else {
+            "Window".into()
+        };
+        Some(axial_management::Window {
+            id: id.get(),
+            name,
+            title,
+            app,
+            process,
+            pid,
+            kind: if self.parent(id).is_some_and(|(_, modal)| modal) {
+                "dialog"
+            } else {
+                "normal"
+            }
+            .into(),
+            tag,
+            rect: Default::default(),
+            min: [limits[0][0], limits[1][0]],
+            max: [limits[0][1], limits[1][1]],
+            minimized: false,
+        })
+    }
+
     pub fn windows(&self) -> impl Iterator<Item = WindowView> {
         self.desktop
             .windows
@@ -258,6 +336,7 @@ impl Desktop {
             viewport: (id != self.active).then_some(view.camera),
             pointer_position: self.pointer,
             focused_window,
+            display: control.display_handle(),
         }
     }
 

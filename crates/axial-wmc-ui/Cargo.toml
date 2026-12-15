@@ -1,0 +1,12 @@
+[package]
+name = "axial-wmc-ui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axial-wmc = { path = "../axial-wmc" }
+axial-management = { path = "../axial-management" }
+cairo-rs = { version = "0.20", default-features = false }
+smithay-client-toolkit = "0.20"
+wayland-client = "0.31"
+serde_json = "1"

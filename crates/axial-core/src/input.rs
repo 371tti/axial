@@ -142,7 +142,7 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerAxis {
             horizontal: amount[0],
             vertical: amount[1],
-            grabbed,
+            grabbed: grabbed || self.management.active(),
         })?;
         if grabbed || disposition == InputDisposition::Forward {
             let target = self.hit()?;
@@ -163,7 +163,7 @@ impl<W: WindowManager> Runtime<W> {
             self.stop = true;
             return Ok(());
         }
-        let grabbed = self.control.keyboard_is_grabbed();
+        let grabbed = self.control.keyboard_is_grabbed() || self.management.active();
         let disposition = self.update(Event::KeyboardKey {
             repeat: false,
             key: code,
@@ -237,7 +237,7 @@ impl<W: WindowManager> Runtime<W> {
         let old_output = desktop.active;
         let mut position = position;
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if !grabbed && delta.is_some() {
+        if !grabbed && delta.is_some() && !self.management.active() {
             let mut id = desktop.active_output();
             let mut x = position[0];
             while id > 0 && x < 0. {
@@ -276,7 +276,7 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerMotion {
             position,
             delta,
-            grabbed,
+            grabbed: grabbed || self.management.active(),
         })?;
         if !grabbed && disposition == InputDisposition::Consume {
             return Ok(());

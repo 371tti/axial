@@ -30,6 +30,9 @@ axial-renderer  axial-wl
 | `axial-wl` | Wayland Protocol、Surface、Input、Session、DRM/KMS |
 | `axial-core` | EventLoop、WM API、描画入力生成、描画・表示の調停 |
 | `axial-wm` | Layout、Interaction、Camera、Animation、Policy |
+| `axial-management` | World のスナップショット、配置要求、IPC の形式と検証 |
+| `axial-wmc` | UI 非依存の検索・補完、構文解析、配置計算、実行要求 |
+| `axial-wmc-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
 
 Renderer と WL は互いに依存しない。Renderer は単独利用可能とし、Core は両者を統合する WM 開発用 Runtime Library とする。
 
@@ -144,6 +147,19 @@ ACK と Buffer Commit は区別する。応答まで現在の確定済み Conten
 - Modifier の組み合わせが変化した時点で操作を終了する。Resize は `resizing=false` を送り、次のモードへ残り量や保留サイズを持ち越さない。
 - Client の XDG move / resize grab は Modifier 操作と別のライフサイクルを持つ。Grab 中は Modifier の変化で Client 操作を途中終了しない。
 - Viewport 移動と Window の移動・Resize を同時に指定するモードは、同じ相対移動サンプルから独立したグリッド蓄積値を進める。
+
+### Window Management Command（WMC）
+
+起動時点の物理出力と Viewport を操作対象に固定する。標準構成では Axial が自身を別プロセスとして起動し、`axial-wmc-ui` のエントリポイントを実行する。UI は対象出力の Overlay Layer に KeyboardInteractivity::Exclusive で表示する。プレビューを World に登録しない。終了時は Wayland 接続の切断でレイヤーを取り除く。
+
+- **Mod + M / move** は対象の中心にカメラ中心を寄せ、最寄りのグリッドに丸める。対象の矩形を保持し、最小化を解除して前面化する。
+- **Mod + C / call** はカメラを保持し、対象だけを現在の Viewport に配置する。単独ならグリッド領域全体を使う。最大化・全画面・最小化を解除し、記述順に前面へ積んで最後の対象をフォーカスする。対象外とは Swap しない。
+- Mod 押下中の一時ズームを除いた等倍の Viewport を使う。左端と下端を最寄りのグリッド境界に丸め、幅・高さは整数マスに切り捨てる。空白の最小寸法は 1×1 マス。全要素の長さが指定された軸では右・上に余白を残す。最小寸法による超過は右・上に広げ、最大寸法違反は拒否する。
+- 参照はセッション内で再利用しない WindowID で解決する。表示名は app ID の末尾、タイトル、実行名の順に採用する。PID は Wayland の接続資格情報から、実行名は取得可能な場合に /proc から得る。タグは xdg-toplevel-tag、種別 dialog はモーダルな子を指す。
+
+プロセス間通信は継承した標準入出力の非公開パイプで、1 行 1 JSON とする。Core は入力中に状態が変わると revision を進め、背面から順に並ぶ Window、Viewport、Grid を送る。UI は `complete`、`parse`、`plan` で得た同一の Plan を描画し、Enter で `execute` に渡す。矩形は左上原点・下向き正の World ピクセルで、空白は ID なし、カメラ移動は destination ありで表す。
+
+Core は適用直前に状態を再取得し、revision、対象、重複、座標範囲、グリッド、サイズ制約を検証する。失効時には最新状態と拒否理由を返し、再確定を待つ。成功時は同一イベント処理内で WM が一括更新し、Configure の応答は非同期に受ける。レイアウト木は残さない。[入力例](GUIDE.md#wmc)
 
 ## 5. Logical Space / Layout
 

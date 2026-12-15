@@ -30,6 +30,7 @@ use crate::{
 
 mod clients;
 mod control;
+mod management;
 #[cfg(test)]
 mod tests;
 
@@ -260,6 +261,7 @@ pub(super) struct Runtime<W> {
     pub control: WaylandControl,
     pub input: Input,
     clients: Clients,
+    pub(super) management: management::Management,
     renderer: Renderer,
     pub stop: bool,
     error: Option<Box<dyn std::error::Error>>,
@@ -290,6 +292,7 @@ impl<W: WindowManager> Runtime<W> {
             control,
             input,
             clients,
+            management: Default::default(),
             renderer,
             stop: false,
             error: None,
@@ -303,15 +306,17 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn register_wayland(
-        &self,
+        &mut self,
         event_loop: &EventLoop<'_, Self>,
         clients: ListeningSocket,
     ) -> Result<()> {
         let handle = event_loop.handle();
+        self.register_management(event_loop)?;
         let display = Generic::new(self.control.event_fd()?, Interest::READ, Mode::Level);
         handle.insert_source(display, |_, _, rt| {
             rt.process(|rt| {
                 rt.control.dispatch();
+                rt.management.changed = true;
                 rt.desktop.imports.retain(|buffer, _| !buffer.is_gone());
                 rt.drain_wayland()
             });
@@ -491,6 +496,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
             }
             self.drain_wayland()?;
+            self.publish_management();
             let now = Instant::now();
             self.stop |= end.is_some_and(|until| now >= until);
 
@@ -1071,8 +1077,19 @@ impl<W: WindowManager> Runtime<W> {
 
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
         let response = self.wm.update(&self.desktop.view(&self.control), event);
-        for action in response.actions {
+        self.actions(response.actions)?;
+        Ok(response.input)
+    }
+
+    fn actions(&mut self, actions: Vec<Action>) -> Result<()> {
+        self.management.changed |= !actions.is_empty();
+        for action in actions {
             match action {
+                Action::Management(mode) => {
+                    if let Err(e) = self.open_management(mode) {
+                        eprintln!("axial: window management: {e}");
+                    }
+                }
                 Action::Screenshot => {
                     if let Err(error) = self.clients.screenshot(&mut self.control) {
                         eprintln!("axial: screenshot: {error}");
@@ -1098,7 +1115,7 @@ impl<W: WindowManager> Runtime<W> {
                 Action::Redraw => self.desktop.dirty = true,
             }
         }
-        Ok(response.input)
+        Ok(())
     }
 
     pub(super) fn switched_output(&mut self) -> Result<()> {

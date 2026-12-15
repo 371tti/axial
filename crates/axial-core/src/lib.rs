@@ -96,6 +96,7 @@ pub struct WmResponse {
 pub enum Action {
     /// Executable and arguments, without an intermediate shell.
     Launch(Vec<OsString>),
+    Management(&'static str),
     Screenshot,
     Focus(Option<WindowId>),
     Minimized(WindowId, bool),
@@ -249,6 +250,17 @@ pub struct RectanglePlacement {
 }
 
 pub trait WindowManager {
+    fn management_state(&self, _desktop: &DesktopView) -> axial_management::State {
+        unreachable!("only managers issuing Action::Management provide snapshots")
+    }
+    fn apply_plan(
+        &mut self,
+        _desktop: &DesktopView,
+        _plan: &axial_management::Plan,
+    ) -> Vec<Action> {
+        unreachable!("only managers issuing Action::Management apply plans")
+    }
+
     /// Return the previous camera, or refuse a switch during a gesture.
     fn switch_viewport(&mut self, _camera: Camera) -> Option<Camera> {
         None

@@ -5,7 +5,7 @@
 | やりたいこと | 参照先 |
 |---|---|
 | 初めて起動する | [ビルドと起動](#ビルドと起動) · [ログイン画面に登録](#ログイン画面から起動) |
-| ウィンドウを動かす | [基本操作](#操作) · [複数のモニター](#複数の物理出力) |
+| ウィンドウを動かす | [基本操作](#操作) · [検索と配置](#wmc) · [複数のモニター](#複数の物理出力) |
 | 環境を整える | [設定とショートカット](#設定) · [日本語入力](#キーボードと日本語入力) · [シェル](#シェルとアプリの起動) |
 | 画面を共有する | [Discord](#discord-で画面を共有する) · [リモートデスクトップ](#リモートデスクトップ) · [Windows から接続](#windows-x64-クライアント) |
 | Viewport を追加・操作する | [操作 GUI](#viewport-操作-gui) · [Computer Use](#computer-use) |
@@ -15,7 +15,7 @@
 
 以下のコマンドはリポジトリのルートで実行します。別の端末から接続するだけなら、[クライアントの手順](#リモートデスクトップ)に進んでください。
 
-Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、pkg-config が必要です。
+Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、Cairo、pkg-config が必要です。
 
 ```bash
 cargo build --locked -p axial
@@ -73,6 +73,28 @@ target/debug/axial --headless 1280x720 --duration 30
 Mod を押すとカーソルを中心に一時的に縮小し、ウィンドウの背面に薄いグリッドを表示します。ホイールで倍率を調整した後も、Mod を離すと移動先のカーソル直下の地点を保って 100% に戻ります。
 
 Mod を押している間は、離したときに戻る Viewport の範囲を青い枠で表示します。他の Viewport はオレンジの枠と左上の名前で表示します。枠はウィンドウの上にも見え、入力を妨げません。
+
+### WMC
+
+| キー | 操作 |
+|---|---|
+| **Mod + M** | `move`。対象までカメラを移動します。ウィンドウの位置とサイズはそのままです。 |
+| **Mod + C** | `call`。現在の Viewport にウィンドウを呼び出します。カメラは動きません。 |
+
+キーを離して検索文字列を入力します。**↑ ↓** で候補を選び、**Tab** で `名前#ID` に確定します。**Enter** でプレビューを適用、**Esc** で取り消します。コマンド名は入力不要です。候補が1件でも検索文字列だけでは実行しません。
+
+例えばブラウザと端末を左右に並べるには、**Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter** と入力します。名前が同じ場合はタイトルと ID で区別できます。検索には `name:`、`proc:`、`app:`、`type:dialog`、`pid:`、`tag:`、`#12` も使えます。空白区切りで条件を絞り込み、空白を含む値は `name:"Visual Studio Code"` のように囲みます。
+
+| Call の入力例（ID は例） | 配置 |
+|---|---|
+| `Firefox#12` | Viewport のグリッド領域に広げる |
+| `Code#37 \| (Firefox#12 / Alacritty#24)` | 左にエディタ、右上にブラウザ、右下に端末 |
+| `Code#37:4 \| _:2 \| Firefox#12` | 左を4マス幅、間を2マス空け、残りを右に配分 |
+| `Firefox#12 + Alacritty#24` | 同じ矩形に重ね、端末を前面にする |
+
+異なる演算子は括弧で分けます。緑の枠は Viewport です。最小サイズにより右や上にはみ出す部分もプレビューに表示します。対象や制約が変わって適用が拒否されたら、更新された配置を確認して再度 **Enter** を押します。
+
+キーは YAML の `shortcuts.wmc_move` と `shortcuts.wmc_call` で変更できます。
 
 ## 複数の物理出力
 

@@ -23,6 +23,8 @@ pub struct Shortcuts {
     pub close: String,
     pub minimize: String,
     pub restore: String,
+    pub wmc_move: String,
+    pub wmc_call: String,
     pub reset_view: String,
     pub pan: String,
     pub carry: String,
@@ -44,6 +46,8 @@ impl Default for Shortcuts {
             close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
+            wmc_move: "Mod+M".into(),
+            wmc_call: "Mod+C".into(),
             reset_view: "Mod+0".into(),
             pan: "Mod".into(),
             carry: "Mod+Ctrl".into(),
@@ -74,6 +78,7 @@ pub(super) enum Command {
     Close,
     Minimize,
     Restore,
+    Management(&'static str),
     ResetView,
     Step(Mode, usize, i8),
 }
@@ -124,6 +129,8 @@ impl Bindings {
             (&s.close, Command::Close),
             (&s.minimize, Command::Minimize),
             (&s.restore, Command::Restore),
+            (&s.wmc_move, Command::Management("move")),
+            (&s.wmc_call, Command::Management("call")),
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;

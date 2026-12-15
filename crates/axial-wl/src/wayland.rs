@@ -343,6 +343,10 @@ pub struct WaylandControl {
 }
 
 impl WaylandControl {
+    pub fn display_handle(&self) -> DisplayHandle {
+        self.display.handle()
+    }
+
     pub fn dmabuf_imported(notifier: ImportNotifier) {
         if let Err(error) = notifier.successful::<ProtocolState>() {
             eprintln!("axial: DMA-BUF client disconnected during import: {error}");

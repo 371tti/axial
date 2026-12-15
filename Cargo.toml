@@ -6,6 +6,9 @@ edition = "2024"
 [workspace]
 exclude = ["vendor/vidr"]
 members = [
+    "crates/axial-management",
+    "crates/axial-wmc",
+    "crates/axial-wmc-ui",
     "crates/axial-core",
     "crates/axial-renderer",
     "crates/axial-rd-server",
@@ -17,6 +20,7 @@ members = [
 resolver = "3"
 
 [dependencies]
+axial-wmc-ui = { path = "crates/axial-wmc-ui" }
 axial-core = { path = "crates/axial-core" }
 axial-wm = { path = "crates/axial-wm" }
 serde = { version = "1", features = ["derive"] }
