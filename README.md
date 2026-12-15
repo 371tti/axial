@@ -325,7 +325,20 @@ cargo run --release -p axial-rd-client -- 192.168.0.26
 
 映像送信には Vulkan Video AV1 エンコード対応 GPU が必要です。`vidr` の Vulkan バックエンドが `ash` で `vkCmdEncodeVideoKHR` を実行します。FFmpeg は不要です。
 
-クライアント側には SDL2 と dav1d の開発ライブラリが必要です。別の端末から以下で接続します。
+#### Windows x64 クライアント
+
+Rust stable（MSVC、1.93 以上）、Visual Studio Build Tools の「C++ によるデスクトップ開発」（Windows SDK を含む）、CMake を用意します。CMake が PATH にない場合は Developer PowerShell で実行してください。SDL2 は同梱ソースから静的ビルドし、dav1d は初回ビルド時に GitHub Releases から取得して SHA-256 を検証します。Windows 標準の curl、tar、certutil を使います。pkg-config や dav1d の手動導入は不要です。
+
+```powershell
+git pull --ff-only
+cargo run --locked --release --target x86_64-pc-windows-msvc -p axial-rd-client -- 192.168.0.26
+```
+
+Windows ではクライアントだけをビルドします。IP は接続先に置き換えてください。
+
+#### Linux・macOS クライアント
+
+SDL2 と dav1d の開発ライブラリが必要です。別の端末から以下で接続します。
 
 ```bash
 cargo run --release -p axial-rd-client

@@ -5,6 +5,7 @@ mod prompt;
 mod video;
 
 use clap::Parser;
+#[cfg(not(windows))]
 use dav1d::PlanarImageComponent::{U, V, Y};
 use sdl2::{
     event::{Event, WindowEvent},
@@ -290,6 +291,17 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
         }
         let picture = latest.lock().unwrap().take();
         if let Some(pic) = picture {
+            #[cfg(windows)]
+            texture.update_yuv(
+                None,
+                pic.y_plane(),
+                pic.y_stride(),
+                pic.u_plane(),
+                pic.u_stride(),
+                pic.v_plane(),
+                pic.v_stride(),
+            )?;
+            #[cfg(not(windows))]
             texture.update_yuv(
                 None,
                 &pic.plane(Y),

@@ -5,8 +5,14 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-dav1d = "0.12"
 rpassword = "7"
 rustyline = { version = "17", default-features = false }
-sdl2 = "0.38"
 socket2 = "0.6"
+
+[target.'cfg(not(windows))'.dependencies]
+dav1d = "0.12"
+sdl2 = "0.38"
+
+[target.'cfg(windows)'.dependencies]
+dav1d = { package = "shiguredo_dav1d", version = "=2026.3.0" }
+sdl2 = { version = "0.38", features = ["bundled", "static-link"] }

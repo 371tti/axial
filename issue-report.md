@@ -54,6 +54,7 @@
   - [x] /settings で設定比較、/server で接続先変更、/benchmark で初回表示後の FPS・表示間隔を計測。
   - [x] CLI で接続先と --fps、--bitrate、--gop を指定。--stats で表示 FPS を確認。接続中は Ctrl + Shift + PageUp / PageDown で kbps を変更。
   - [x] 合成後の各 Viewport を `vidr` 経由で `ash` の Vulkan Video AV1 でエンコードし UDP で転送。
+  - [x] Windows x64 MSVC での `dav1d-sys` ビルド失敗に対応。Windows はビルド済み dav1d と同梱 SDL2 を使用。
   - [x] SDL2 と dav1d で全画面表示。Mod、主要キー、メディアキー、マウスを転送。
   - [x] 640×360 の高 CBR で AV1 解析に失敗。500 kbps で初回表示でき、12000 kbps では先頭から失敗していた。対応範囲内で最小 QIndex を 1 以上に指定。
 
@@ -103,6 +104,7 @@
 - [ ] **#14** ヘッドレス 640×360、SDL ダミー、60 FPS 指定の2秒試行は約30 FPS。実画面でも比較し、出力更新・送信・表示のどこで差が生じるか確認。
 - [x] **#14** 0.0.0.0:7410 で起動し同一ホストの LAN IP から自動コード入力・誤コード拒否、キー・移動の応答、AV1 受信を確認。
 - [ ] **#14** LAN 内の別端末から接続し、TCP・UDP 7410 の疎通、全画面映像、実入力、再接続を確認。
+- [ ] **#14** Windows x64 MSVC で README の手順による SDL2 ビルド、リンク、VPN 経由の AV1 表示を確認。
 - [ ] **#14** Linux・Windows・macOS の実画面で全画面表示、キー配列、Home、フォーカス喪失時の解放、終了キーを確認。
 
 ## 新規報告

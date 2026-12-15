@@ -1,4 +1,8 @@
-use dav1d::{Decoder, Picture, PixelLayout, Settings};
+#[cfg(windows)]
+use dav1d::{DecodedFrame as Picture, DecoderConfig};
+use dav1d::{Decoder, PixelLayout};
+#[cfg(not(windows))]
+use dav1d::{Picture, Settings};
 use std::{
     io,
     net::UdpSocket,
@@ -47,10 +51,22 @@ pub fn receive(
     thread::Builder::new()
         .name("rd-decode".into())
         .spawn(move || {
-            let mut settings = Settings::default();
-            settings.set_max_frame_delay(1);
-            settings.set_frame_size_limit(size[0] * size[1]);
-            let mut decoder = Decoder::with_settings(&settings).map_err(io::Error::other)?;
+            let limit = size[0] * size[1];
+            #[cfg(not(windows))]
+            let mut decoder = {
+                let mut settings = Settings::default();
+                settings.set_max_frame_delay(1);
+                settings.set_frame_size_limit(limit);
+                Decoder::with_settings(&settings).map_err(io::Error::other)?
+            };
+            #[cfg(windows)]
+            let mut decoder = Decoder::new(DecoderConfig {
+                max_frame_delay: 1,
+                frame_size_limit: Some(limit),
+                n_threads: 0,
+                ..DecoderConfig::new()
+            })
+            .map_err(io::Error::other)?;
             let mut packet = [0u8; 1201];
             let mut generation = 0;
             let mut current: Option<Frame> = None;
@@ -106,15 +122,26 @@ pub fn receive(
                 }
                 next = id.wrapping_add(1);
                 let bytes = current.take().unwrap().bytes;
-                if let Err(e) = decoder.send_data(bytes, None, None, None) {
+                #[cfg(not(windows))]
+                let result = decoder.send_data(bytes, None, None, None);
+                #[cfg(windows)]
+                let result = decoder.decode(&bytes);
+                if let Err(e) = result {
                     eprintln!("AV1 frame {id}: {e}");
                     decoder.flush();
                     continue;
                 }
                 loop {
-                    match decoder.get_picture() {
-                        Ok(pic) => {
-                            if [pic.width(), pic.height()] != size
+                    #[cfg(not(windows))]
+                    let picture = match decoder.get_picture() {
+                        Err(dav1d::Error::Again) => Ok(None),
+                        result => result.map(Some),
+                    };
+                    #[cfg(windows)]
+                    let picture = decoder.next_frame();
+                    match picture {
+                        Ok(Some(pic)) => {
+                            if [pic.width(), pic.height()] != size.map(|v| v as _)
                                 || pic.bit_depth() != 8
                                 || pic.pixel_layout() != PixelLayout::I420
                             {
@@ -125,7 +152,7 @@ pub fn receive(
                             };
                             *latest.lock().unwrap() = Some(pic);
                         }
-                        Err(dav1d::Error::Again) => break,
+                        Ok(None) => break,
                         Err(e) => {
                             eprintln!("AV1: {e}");
                             decoder.flush();

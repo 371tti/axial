@@ -1,0 +1,3 @@
+[env]
+# SDL2 0.38 bundles a CMake project declaring compatibility with CMake 3.0.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
