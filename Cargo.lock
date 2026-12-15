@@ -2144,8 +2144,6 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vidr"
 version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b02ec07ac9ee27a8215d6e86e9963e48fce6d47b966e9d6b4b0260d7f0cb24bd"
 dependencies = [
  "ash",
  "h264-reader",
