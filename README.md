@@ -1,7 +1,10 @@
 # Axial
+無限(?)の2次元空間にwindowをならべて、カメラを自由に移動させるかんじの Vulkan べーズの Wayland コンポジタです。
 
-Axial は、広い作業空間にウィンドウを並べ、見たい場所に移動したりズームしたりできる、Vulkan ベースの Wayland コンポジタです。
+複数の viewport, seat に対応します。またNVIDIA GPU環境で開発してるのでNVIDIA民への希望があります。
 
-**どこを映すか（Viewport）と、誰が操作するか（Seat）を独立させる。** この考え方を軸に、手元のモニターやリモート端末から、人とエージェントが同じ作業空間をそれぞれの視点で使えます。
+実ディスプレイへの表示は viewport を display へバインドするようなものです。ほかにもencoderにバインドしてRemote Desktopしたりして遊べます。
 
-[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md)
+これは AI Agent による computer use や自動検証で便利だとおもいます。そうでしょう？
+
+[利用ガイド](GUIDE.md) | [設計仕様](axial-architecture.md)
