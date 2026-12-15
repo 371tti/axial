@@ -165,7 +165,23 @@ struct PushConstants {
     rotation: u32,
 }
 
+fn stream_usage() -> vk::BufferUsageFlags {
+    vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::STORAGE_BUFFER
+}
+pub struct StreamDescriptor {
+    pub fd: OwnedFd,
+    pub bytes: u64,
+    pub memory_type: u32,
+    pub uuid: u128,
+}
+
+pub struct StreamBuffer {
+    buffer: Rc<Buffer>,
+    used: std::cell::Cell<bool>,
+}
+
 struct Submission {
+    _stream: Option<Rc<Buffer>>,
     target: RenderTargetId,
     frame_id: u64,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
@@ -228,6 +244,7 @@ struct RenderTarget {
 pub struct Renderer {
     vulkan: Rc<Vulkan>,
     targets: Vec<RenderTarget>,
+    virtual_targets: Vec<RenderTarget>,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<vk::Pipeline>,
     descriptor_set_layout: vk::DescriptorSetLayout,
@@ -366,6 +383,7 @@ impl Renderer {
         });
         let mut renderer = Self {
             targets: vec![first?, second?],
+            virtual_targets: Vec::new(),
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
@@ -457,7 +475,10 @@ impl Renderer {
             return Err("scanout extent exceeds Vulkan device limits".into());
         }
 
-        self.enable_virtual_target()?;
+        if self.targets.len() == RenderTargetId::VIRTUAL.index() {
+            let extent = self.targets[0].logical_extent();
+            self.ensure_virtual_target([extent.width, extent.height])?;
+        }
         let index = self.targets.len();
         let first_id = u8::try_from(index)
             .map(RenderTargetId)
@@ -535,19 +556,40 @@ impl Renderer {
         [size.width, size.height]
     }
 
-    pub fn enable_virtual_target(&mut self) -> Result<()> {
-        if self.targets.len() == RenderTargetId::VIRTUAL.index() {
-            self.targets.push(RenderTarget {
-                image: Rc::new(Image::target(
-                    &self.vulkan,
-                    self.targets[0].logical_extent(),
-                    None,
-                )?),
+    /// Reserve one stable index before secondary scanouts and cache up to three idle sizes.
+    pub fn ensure_virtual_target(&mut self, [width, height]: [u32; 2]) -> Result<RenderTargetId> {
+        let id = RenderTargetId::VIRTUAL;
+        let extent = vk::Extent2D { width, height };
+        if self
+            .targets
+            .get(id.index())
+            .is_some_and(|t| t.image.extent == extent.into())
+        {
+            return Ok(id);
+        }
+        let target = if let Some(i) = self
+            .virtual_targets
+            .iter()
+            .position(|t| t.image.extent == extent.into())
+        {
+            self.virtual_targets.remove(i)
+        } else {
+            byte_len(width, height)?;
+            if self.virtual_targets.len() == 3 {
+                self.virtual_targets.remove(0);
+            }
+            RenderTarget {
+                image: Rc::new(Image::target(&self.vulkan, extent, None)?),
                 rotation: Rotation::Normal,
                 layout: vk::ImageLayout::UNDEFINED,
-            });
+            }
+        };
+        if let Some(active) = self.targets.get_mut(id.index()) {
+            self.virtual_targets.push(std::mem::replace(active, target));
+        } else {
+            self.targets.push(target);
         }
-        Ok(())
+        Ok(id)
     }
 
     pub fn register_shader(&mut self, shader: ShaderSource) -> Result<ShaderId> {
@@ -625,7 +667,31 @@ impl Renderer {
     }
 
     pub fn render(&mut self, id: RenderTargetId, items: &[DrawItem], time: f32) -> Result<()> {
-        self.submit(id, items, time, None).map(|_| ())
+        self.submit(id, items, time, None, None).map(|_| ())
+    }
+
+    /// Caller must wait for the external reader to release the slot before resubmitting.
+    pub fn render_stream(
+        &mut self,
+        id: RenderTargetId,
+        items: &[DrawItem],
+        time: f32,
+        slot: &StreamBuffer,
+    ) -> Result<()> {
+        let target = self
+            .targets
+            .get(id.index())
+            .ok_or("missing stream target")?;
+        let e = target.image.extent;
+        if id != RenderTargetId::VIRTUAL
+            || !slot.buffer.belongs_to(&self.vulkan)
+            || slot.buffer.len != byte_len(e.width, e.height)?
+        {
+            return Err("invalid stream target or buffer".into());
+        }
+        self.submit(id, items, time, None, Some(slot))?;
+        slot.used.set(true);
+        Ok(())
     }
 
     /// Render and request a single GPU-to-host readback for this frame.
@@ -651,7 +717,7 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(id, items, time, Some(buffer))
+        self.submit(id, items, time, Some(buffer), None)
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
@@ -716,7 +782,12 @@ impl Renderer {
         let result = frame
             .buffer
             .read(|pixels| consume(frame.frame_id, &frame.rotation.upright(frame.width, pixels)));
-        self.readback_buffers.insert(frame.buffer.len, frame.buffer);
+        const MAX_CACHED_READBACK_BUFFERS: usize = 4;
+        if self.readback_buffers.len() < MAX_CACHED_READBACK_BUFFERS
+            || self.readback_buffers.contains_key(&frame.buffer.len)
+        {
+            self.readback_buffers.insert(frame.buffer.len, frame.buffer);
+        }
         result
     }
 

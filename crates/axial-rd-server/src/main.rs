@@ -1,5 +1,7 @@
 //! One pool connection per TCP session. Closing it releases keys, seat and viewport.
+mod convert;
 mod lan;
+mod shared;
 mod video;
 use std::{
     env,
@@ -26,7 +28,7 @@ fn line(reader: &mut impl BufRead) -> io::Result<String> {
 struct Session(BufReader<UnixStream>);
 
 impl Session {
-    fn open() -> io::Result<Self> {
+    fn open(resolution: &str) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let dir = env::var_os("XDG_RUNTIME_DIR")
             .ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?;
@@ -35,7 +37,10 @@ impl Session {
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut seat = Self(BufReader::new(socket));
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        seat.command(&format!("session rd-{}-{id}", std::process::id()))?;
+        seat.command(&format!(
+            "session rd-{}-{id}{resolution}",
+            std::process::id()
+        ))?;
         Ok(seat)
     }
 
@@ -49,6 +54,16 @@ impl Session {
     }
 }
 
+fn valid_size(value: &str) -> bool {
+    let Some((w, h)) = value.split_once('x') else {
+        return false;
+    };
+    let (Ok(w @ 64..=8192), Ok(h @ 64..=8192)) = (w.parse::<u32>(), h.parse::<u32>()) else {
+        return false;
+    };
+    (w | h) & 1 == 0 && w * h <= 16_777_216
+}
+
 fn serve(
     socket: TcpStream,
     lan: std::sync::Arc<lan::Lan>,
@@ -58,11 +73,17 @@ fn serve(
     socket.set_read_timeout(Some(Duration::from_secs(15)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut peer = BufReader::new(socket);
-    if line(&mut peer)? != "AXIAL-RD/2" {
+    let hello = line(&mut peer)?;
+    let Some(resolution) = hello.strip_prefix("AXIAL-RD/3") else {
+        writeln!(peer.get_mut(), "ERR expected AXIAL-RD/3")?;
         return Err(io::ErrorKind::InvalidData.into());
+    };
+    if !resolution.is_empty() && !resolution.strip_prefix(' ').is_some_and(valid_size) {
+        writeln!(peer.get_mut(), "ERR invalid resolution")?;
+        return Err(io::ErrorKind::InvalidInput.into());
     }
     let destination = lan.negotiate(&mut peer)?;
-    let mut seat = match Session::open() {
+    let mut seat = match Session::open(resolution) {
         Ok(s) => s,
         Err(e) => {
             writeln!(
@@ -130,7 +151,15 @@ fn run(
         };
         if let Some(settings) = request.strip_prefix("video ") {
             generation += 1;
-            match Video::start(udp.try_clone()?, destination, size, generation, settings) {
+            stream = None;
+            match Video::start(
+                seat,
+                udp.try_clone()?,
+                destination,
+                size,
+                generation,
+                settings,
+            ) {
                 Ok(video) => {
                     stream = Some(video);
                     writeln!(control, "OK {generation}")?;

@@ -254,7 +254,7 @@ SDL2 と dav1d の開発ライブラリが必要です。別の端末から以�
 ```bash
 cargo run --release -p axial-rd-client
 # 別ホストへの接続例
-cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 --stats
+cargo run --release -p axial-rd-client -- workstation --resolution 1920x1080 --fps 60 --bitrate 12000 --stats
 ```
 
 ### 対話モードとベンチマーク
@@ -279,6 +279,7 @@ cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 -
 
 | オプション | 内容 | 既定 |
 |---|---|---|
+| `--resolution WIDTHxHEIGHT` | 接続ごとの Viewport 寸法。各辺は 64〜8192 の偶数、合計 16,777,216 画素以下 | 主画面の寸法 |
 | `-f, --fps` | 目標 FPS（1〜120） | 30 |
 | `-b, --bitrate` | 目標 kbps（100〜100000） | 解像度と FPS から自動計算、上限 12000 |
 | `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 60 |
@@ -293,13 +294,15 @@ cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 -
 
 ### 通信仕様
 
-両端を同じ版に更新してください。TCP で `AXIAL-RD/2` を LF 終端で送ります。`OK AUTH` が返った場合は接続コードを1行で送ります。`OK UDP ID` を受けたら同じサーバーの同じポートに ID だけを UDP で送ります。サーバーは TCP と同じ IP からの ID を確認し、受信元を映像の送信先として登録後、TCP に `OK 幅 高さ` を返します。満席時は `ERR session unavailable` で始まる行を返します。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
+対話モードでは `/resolution 1920x1080` で次回接続の解像度を設定し、`/resolution auto` で既定に戻せます。物理出力のモードは変わりません。
 
-サーバーは予備 Seat のソケットに `session NAME` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。
+Axial 本体、サーバー、クライアントを同じ版に更新してください。TCP で `AXIAL-RD/3 [WIDTHxHEIGHT]` を LF 終端で送ります。`OK AUTH` が返った場合は接続コードを1行で送ります。`OK UDP ID` を受けたら同じサーバーの同じポートに ID だけを UDP で送ります。サーバーは TCP と同じ IP からの ID を確認し、受信元を映像の送信先として登録後、TCP に `OK 幅 高さ` を返します。満席時は `ERR session unavailable` で始まる行を返します。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
+
+サーバーは予備 Seat のソケットに `session NAME [WIDTHxHEIGHT]` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。
 
 映像は ID を送信した UDP ソケットで受信します。TCP で `video 30 12000 60` を送ります。順に FPS（1〜120）、CBR の kbps（100〜100000）、GOP 長（1〜600）です。再送するとエンコーダを再起動し、`stop` で映像だけを停止します。`OK 世代番号` はVulkan エンコーダの初期化成功を示します。GPU 初期化失敗時はサーバーのログを確認してください。無操作時も 15 秒以内に `ping` を送ります。
 
-UDP は 1 パケット最大 1200 バイト。先頭に ASCII の `ARD1`、続いて世代番号、フレーム番号、フレーム全体のバイト数、分割位置を各 32 ビットのビッグエンディアンで格納し、残りは AV1 データです。世代ごとにフレーム番号は 0 から始まります。現状は合成済み BGRA を CPU に読み戻し、サーバーが BT.709 の NV12 に変換して GPU に再転送します。寸法は偶数が必要です。
+UDP は 1 パケット最大 1200 バイト。先頭に ASCII の `ARD1`、続いて世代番号、フレーム番号、フレーム全体のバイト数、分割位置を各 32 ビットのビッグエンディアンで格納し、残りは AV1 データです。世代ごとにフレーム番号は 0 から始まります。合成済み BGRA は Vulkan の外部メモリで共有し、GPU 上で BT.709 の NV12 に変換します。Axial とサーバーには同一 GPU と OPAQUE_FD 共有、指定サイズの AV1 エンコード対応が必要です。
 
 ## Viewport と Seat
 

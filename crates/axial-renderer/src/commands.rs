@@ -38,6 +38,7 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
         readback: Option<Buffer>,
+        stream: Option<&super::StreamBuffer>,
     ) -> Result<u64> {
         if self.in_flight.is_some() {
             return Err("renderer has an unfinished submission".into());
@@ -111,7 +112,9 @@ impl Renderer {
             self.acquire(target, foreign);
             self.draw(target, items, &sets, indices, time);
             if let Some(buffer) = &readback {
-                self.copy_readback(target, buffer);
+                self.copy_readback(target, buffer, None);
+            } else if let Some(slot) = stream {
+                self.copy_readback(target, &slot.buffer, Some(slot.used.get()));
             }
             if foreign {
                 self.release(target, readback.is_some());
@@ -135,7 +138,7 @@ impl Renderer {
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
             self.targets[id.index()].layout = if foreign {
                 vk::ImageLayout::GENERAL
-            } else if readback.is_some() {
+            } else if readback.is_some() || stream.is_some() {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
             } else {
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
@@ -145,6 +148,7 @@ impl Renderer {
                 target: id,
                 frame_id,
                 _image: target_image,
+                _stream: stream.map(|s| s.buffer.clone()),
                 textures,
                 readback,
                 sync_semaphores,
@@ -368,9 +372,9 @@ impl Renderer {
         );
     }
 
-    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer) {
+    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, external: Option<bool>) {
         self.prepare_copy(target);
-        let host = vk::BufferMemoryBarrier2::default()
+        let mut release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
             .dst_stage_mask(vk::PipelineStageFlags2::HOST)
@@ -381,6 +385,26 @@ impl Renderer {
             .size(vk::WHOLE_SIZE);
         let device = &self.vulkan.device;
         unsafe {
+            if let Some(reused) = external {
+                if reused {
+                    let acquire = release
+                        .src_stage_mask(vk::PipelineStageFlags2::NONE)
+                        .src_access_mask(vk::AccessFlags2::NONE)
+                        .dst_stage_mask(vk::PipelineStageFlags2::COPY)
+                        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                        .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                        .dst_queue_family_index(self.vulkan.queue_family);
+                    device.cmd_pipeline_barrier2(
+                        self.command_buffer,
+                        &vk::DependencyInfo::default().buffer_memory_barriers(&[acquire]),
+                    );
+                }
+                release = release
+                    .dst_stage_mask(vk::PipelineStageFlags2::NONE)
+                    .dst_access_mask(vk::AccessFlags2::NONE)
+                    .src_queue_family_index(self.vulkan.queue_family)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL);
+            }
             device.cmd_copy_image_to_buffer(
                 self.command_buffer,
                 target.image.handle,
@@ -390,7 +414,7 @@ impl Renderer {
             );
             device.cmd_pipeline_barrier2(
                 self.command_buffer,
-                &vk::DependencyInfo::default().buffer_memory_barriers(&[host]),
+                &vk::DependencyInfo::default().buffer_memory_barriers(&[release]),
             );
         }
     }

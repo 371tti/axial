@@ -8,19 +8,41 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::FrameReadback;
+use axial_renderer::{FrameReadback, StreamBuffer, StreamDescriptor};
 use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
+use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 use smithay::{
     backend::input::{Axis, AxisSource, KeyState},
     input::pointer::{AxisFrame, CursorImageStatus},
     reexports::wayland_server::ListeningSocket,
     utils::{Clock, Monotonic},
 };
+use std::{os::fd::AsRawFd, rc::Rc};
 
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
 use crate::{Camera, Layout, LayoutItem, Result};
 
+fn parse_session_size(value: &str) -> Result<[u32; 2]> {
+    let (width, height) = value.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+    let width: u32 = width.parse().map_err(|_| "invalid session width")?;
+    let height: u32 = height.parse().map_err(|_| "invalid session height")?;
+    if width < 64
+        || height < 64
+        || width > 8192
+        || height > 8192
+        || width % 2 != 0
+        || height % 2 != 0
+        || u64::from(width) * u64::from(height) > 16_777_216
+    {
+        return Err(
+            "session dimensions must be even, 64..=8192, and at most 16777216 pixels".into(),
+        );
+    }
+    Ok([width, height])
+}
+
 enum Reply {
+    Buffer(StreamDescriptor),
     Line(String),
     Frame([u32; 2], FrameReadback),
 }
@@ -43,20 +65,40 @@ pub(super) struct Controls {
     seats: Vec<Agent>,
     pool_start: Option<usize>,
     temporary: HashSet<usize>,
-    pending: VecDeque<(usize, Answer)>,
+    pending: VecDeque<(usize, Answer, Option<Rc<StreamBuffer>>)>,
+    stream_slots: HashMap<(usize, usize), Rc<StreamBuffer>>,
+    stream_reply: Option<Answer>,
     submitted: HashMap<usize, ([u32; 2], Answer)>,
 }
 
 impl Controls {
     pub fn pending(&self, id: usize) -> bool {
-        self.pending.iter().any(|(i, _)| *i == id)
+        self.pending.iter().any(|(i, ..)| *i == id)
+    }
+
+    pub fn begin_stream(&mut self, viewport: usize) -> Option<Rc<StreamBuffer>> {
+        let at = self.pending.iter().position(|(id, ..)| *id == viewport)?;
+        self.pending[at].2.as_ref()?;
+        let (_, sender, slot) = self.pending.remove(at)?;
+        self.stream_reply = Some(sender);
+        slot
+    }
+
+    pub fn finish_stream(&mut self, result: std::result::Result<(), String>) {
+        if let Some(answer) = self.stream_reply.take() {
+            let _ = answer.send(Reply::Line(match result {
+                Ok(()) => "OK ready".into(),
+                Err(e) => format!("ERR {e}"),
+            }));
+        }
     }
 
     pub fn begin_capture(&mut self, viewport: usize, output: usize, size: [u32; 2]) -> bool {
-        let Some(at) = self.pending.iter().position(|(id, _)| *id == viewport) else {
+        let Some(at) = self.pending.iter().position(|(id, ..)| *id == viewport) else {
             return false;
         };
-        let (_, sender) = self.pending.remove(at).unwrap();
+        let (_, sender, slot) = self.pending.remove(at).unwrap();
+        debug_assert!(slot.is_none());
         self.submitted.insert(output, (size, sender));
         true
     }
@@ -173,7 +215,8 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.size,
                     Camera::default(),
                 )?;
-                self.control.publish_viewport(id, &name);
+                self.control
+                    .publish_viewport(id, &name, self.desktop.views[&id].size);
                 Some(id)
             };
             self.controls.seats.push(Agent {
@@ -279,9 +322,19 @@ impl<W: WindowManager> Runtime<W> {
             && !line.is_empty()
         {
             let session = line.strip_prefix("session ");
-            let name = session
-                .or_else(|| line.strip_prefix("claim "))
-                .unwrap_or("");
+            let claim = line.strip_prefix("claim ");
+            let (name, size) = if let Some(args) = session {
+                let mut words = args.split_ascii_whitespace();
+                let name = words.next().unwrap_or("");
+                let size = words.next().map(parse_session_size).transpose();
+                let exact = words.next().is_none();
+                match (size, exact) {
+                    (Ok(size), true) => (name, size),
+                    _ => ("", None),
+                }
+            } else {
+                (claim.unwrap_or(""), None)
+            };
             let reply = if (session.is_some() && self.desktop.viewport_id(name).is_some())
                 || name.is_empty()
                 || name.len() > 32
@@ -294,13 +347,13 @@ impl<W: WindowManager> Runtime<W> {
                     .iter()
                     .any(|s| s.name == name || s.owner.as_deref() == Some(name))
             {
-                "ERR expected claim NAME or session NAME with a unique name".into()
+                "ERR expected claim NAME or session NAME [WIDTHxHEIGHT] with a unique name".into()
             } else {
                 if session.is_some() {
                     let id = match self.desktop.add_viewport(
                         &self.renderer,
                         name.into(),
-                        self.desktop.size,
+                        size.unwrap_or(self.desktop.size),
                         Camera::default(),
                     ) {
                         Ok(id) => id,
@@ -309,11 +362,12 @@ impl<W: WindowManager> Runtime<W> {
                             return Ok(());
                         }
                     };
-                    self.control.publish_viewport(id, name);
+                    self.control
+                        .publish_viewport(id, name, self.desktop.views[&id].size);
                     self.controls.temporary.insert(id);
                     self.controls.seats[index].viewport = Some(id);
                     self.controls.seats[index].pointer =
-                        self.desktop.size.map(|n| f64::from(n) / 2.);
+                        size.unwrap_or(self.desktop.size).map(|n| f64::from(n) / 2.);
                     self.control.select_seat(index);
                     let result = self.repoint(index, Clock::<Monotonic>::new().now().as_millis());
                     self.control.select_seat(0);
@@ -326,13 +380,44 @@ impl<W: WindowManager> Runtime<W> {
             let _ = answer.send(Reply::Line(reply));
             return Ok(());
         }
+        if let Some((op @ ("gpu-buffer" | "gpu-capture"), value)) = line.split_once(' ') {
+            // Only the session owner can export its own offscreen viewport.
+            let reply = match (seat.viewport, value.parse::<usize>()) {
+                (Some(id), Ok(slot @ 0..=1))
+                    if self.controls.temporary.contains(&id)
+                        && seat.owner.as_deref() == Some(&self.desktop.views[&id].name) =>
+                {
+                    let key = (id, slot);
+                    if op == "gpu-buffer" {
+                        match self.renderer.stream_buffer(self.desktop.views[&id].size) {
+                            Ok((buffer, descriptor)) => {
+                                self.controls.stream_slots.insert(key, Rc::new(buffer));
+                                Reply::Buffer(descriptor)
+                            }
+                            Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
+                            Err(e) => Reply::Line(format!("ERR {e}")),
+                        }
+                    } else if let Some(buffer) = self.controls.stream_slots.get(&key) {
+                        self.controls
+                            .pending
+                            .push_back((id, answer, Some(buffer.clone())));
+                        return Ok(());
+                    } else {
+                        Reply::Line("ERR unallocated GPU slot".into())
+                    }
+                }
+                _ => Reply::Line("ERR invalid GPU session or slot".into()),
+            };
+            let _ = answer.send(reply);
+            return Ok(());
+        }
         if line == "capture" || line.starts_with("capture ") {
             let id = match line.strip_prefix("capture ") {
                 Some(name) => self.desktop.viewport_id(name),
                 None => seat.viewport,
             };
             if let Some(id) = id {
-                self.controls.pending.push_back((id, answer));
+                self.controls.pending.push_back((id, answer, None));
             } else {
                 let _ = answer.send(Reply::Line("ERR unknown or unassigned viewport".into()));
             }
@@ -363,7 +448,10 @@ impl<W: WindowManager> Runtime<W> {
         self.desktop.views.remove(&id);
         self.desktop.dirty = true;
         // Already submitted GPU work retains its original reply and textures.
-        self.controls.pending.retain(|(target, answer)| {
+        self.controls
+            .stream_slots
+            .retain(|(view, _), _| *view != id);
+        self.controls.pending.retain(|(target, answer, _)| {
             if *target == id {
                 let _ = answer.send(Reply::Line("ERR viewport destroyed".into()));
             }
@@ -414,7 +502,8 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.size,
                     Camera::default(),
                 )?;
-                self.control.publish_viewport(id, name);
+                self.control
+                    .publish_viewport(id, name, self.desktop.views[&id].size);
                 return Ok(id.to_string());
             }
             ("attach", [_]) | ("detach", []) if !primary => {
@@ -690,6 +779,22 @@ fn serve(
         }
         match rx.recv() {
             Ok(Reply::Line(result)) => writeln!(stream.get_mut(), "{result}")?,
+            Ok(Reply::Buffer(desc)) => {
+                sendmsg::<()>(
+                    stream.get_ref().as_raw_fd(),
+                    &[io::IoSlice::new(b"F")],
+                    &[ControlMessage::ScmRights(&[desc.fd.as_raw_fd()])],
+                    MsgFlags::MSG_NOSIGNAL,
+                    None,
+                )?;
+                writeln!(
+                    stream.get_mut(),
+                    "{} {} {}",
+                    desc.bytes,
+                    desc.memory_type,
+                    desc.uuid
+                )?;
+            }
             Ok(Reply::Frame([width, height], frame)) => {
                 writeln!(
                     stream.get_mut(),

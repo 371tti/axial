@@ -1,6 +1,6 @@
 use std::{
     mem::MaybeUninit,
-    os::fd::{AsRawFd, IntoRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
     slice,
 };
@@ -35,7 +35,8 @@ impl Allocation {
         flags: vk::MemoryPropertyFlags,
         mut dedicated: vk::MemoryDedicatedAllocateInfo<'_>,
         import: Option<OwnedFd>,
-    ) -> Result<()> {
+        export: bool,
+    ) -> Result<u32> {
         let gpu = &self.gpu;
         if req.size > gpu.max_allocation_size
             || req.size > MAX_ALLOCATED_BYTES - gpu.allocated_bytes.get()
@@ -70,6 +71,11 @@ impl Allocation {
             .allocation_size(req.size)
             .memory_type_index(index as u32)
             .push_next(&mut dedicated);
+        let mut export_info = vk::ExportMemoryAllocateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
+        if export {
+            info = info.push_next(&mut export_info);
+        }
         if import.is_some() {
             info = info.push_next(&mut import_info);
         }
@@ -85,7 +91,7 @@ impl Allocation {
         gpu.allocations.set(gpu.allocations.get() + 1);
         gpu.allocated_bytes
             .set(gpu.allocated_bytes.get() + self.bytes);
-        Ok(())
+        Ok(index as u32)
     }
 }
 
@@ -225,6 +231,7 @@ impl Image {
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
             vk::MemoryDedicatedAllocateInfo::default().image(image.handle),
             import,
+            false,
         )?;
         unsafe { device.bind_image_memory(image.handle, image.memory.handle, 0)? };
         let view_info = vk::ImageViewCreateInfo::default()
@@ -277,24 +284,43 @@ pub(super) struct Buffer {
 
 impl Buffer {
     pub fn new(gpu: &Rc<Vulkan>, len: usize, usage: vk::BufferUsageFlags) -> Result<Self> {
+        Ok(Self::allocate(gpu, len, usage, false)?.0)
+    }
+
+    fn allocate(
+        gpu: &Rc<Vulkan>,
+        len: usize,
+        usage: vk::BufferUsageFlags,
+        export: bool,
+    ) -> Result<(Self, u32)> {
         let device = &gpu.device;
-        let info = vk::BufferCreateInfo::default()
+        let mut external = vk::ExternalMemoryBufferCreateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
+        let mut info = vk::BufferCreateInfo::default()
             .size(len as u64)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        if export {
+            info = info.push_next(&mut external);
+        }
         let mut buffer = Self {
             handle: unsafe { device.create_buffer(&info, None)? },
             memory: Allocation::new(gpu),
             len,
         };
-        buffer.memory.allocate(
+        let index = buffer.memory.allocate(
             unsafe { device.get_buffer_memory_requirements(buffer.handle) },
-            vk::MemoryPropertyFlags::HOST_VISIBLE,
+            if export {
+                vk::MemoryPropertyFlags::DEVICE_LOCAL
+            } else {
+                vk::MemoryPropertyFlags::HOST_VISIBLE
+            },
             vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle),
             None,
+            export,
         )?;
         unsafe { device.bind_buffer_memory(buffer.handle, buffer.memory.handle, 0)? };
-        Ok(buffer)
+        Ok((buffer, index))
     }
 
     pub fn belongs_to(&self, gpu: &Rc<Vulkan>) -> bool {
@@ -363,5 +389,38 @@ impl Buffer {
 impl Drop for Buffer {
     fn drop(&mut self) {
         unsafe { self.memory.gpu.device.destroy_buffer(self.handle, None) };
+    }
+}
+
+impl super::Renderer {
+    pub fn stream_buffer(
+        &self,
+        size: [u32; 2],
+    ) -> Result<(super::StreamBuffer, super::StreamDescriptor)> {
+        let gpu = &self.vulkan;
+        let uuid = gpu
+            .export_uuid
+            .ok_or("Vulkan OPAQUE_FD buffer export unavailable")?;
+        let len = super::byte_len(size[0], size[1])?;
+        let (buffer, memory_type) = Buffer::allocate(gpu, len, super::stream_usage(), true)?;
+        let api = ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
+        let info = vk::MemoryGetFdInfoKHR::default()
+            .memory(buffer.memory.handle)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
+        // A successful export gives the caller ownership of a new descriptor.
+        let fd = unsafe { OwnedFd::from_raw_fd(api.get_memory_fd(&info)?) };
+        let descriptor = super::StreamDescriptor {
+            fd,
+            bytes: buffer.memory.bytes,
+            memory_type,
+            uuid,
+        };
+        Ok((
+            super::StreamBuffer {
+                buffer: Rc::new(buffer),
+                used: Default::default(),
+            },
+            descriptor,
+        ))
     }
 }

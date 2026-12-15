@@ -48,7 +48,7 @@ pub(super) struct Copies {
     trace: bool,
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
-    pub(super) viewport_globals: HashMap<usize, super::GlobalId>,
+    pub(super) viewport_globals: HashMap<usize, (super::GlobalId, super::Mode)>,
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
@@ -86,14 +86,18 @@ impl ProtocolState {
     fn capture_mode(&self, source: CaptureSource) -> super::Mode {
         match source {
             CaptureSource::Physical(index) => self.outputs[index].current_mode().unwrap(),
-            CaptureSource::Virtual(_) => self.virtual_mode,
+            CaptureSource::Virtual(id) => self.copies.viewport_globals[&id].1,
         }
     }
 
     fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
         match source {
             CaptureSource::Physical(id) => self.output_globals[id].as_ref(),
-            CaptureSource::Virtual(id) => self.copies.viewport_globals.get(&id),
+            CaptureSource::Virtual(id) => self
+                .copies
+                .viewport_globals
+                .get(&id)
+                .map(|(global, _)| global),
         }
     }
 }
@@ -446,7 +450,7 @@ impl WaylandControl {
 
     pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
         let physical = self.state.outputs[output].current_mode().unwrap().size;
-        let virtual_size = self.state.virtual_mode.size;
+        let modes = &self.state.copies.viewport_globals;
 
         for CopyRequest {
             frame,
@@ -464,7 +468,7 @@ impl WaylandControl {
             }
             let size = match viewport {
                 CaptureSource::Physical(_) => physical,
-                CaptureSource::Virtual(_) => virtual_size,
+                CaptureSource::Virtual(id) => modes[&id].1.size,
             };
             let (width, height) = (size.w, size.h);
             let row = width as usize * 4;
@@ -556,7 +560,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
-        let mode = state.virtual_mode;
+        let mode = state.capture_mode(CaptureSource::Virtual(view.index));
         output.geometry(
             0,
             0,

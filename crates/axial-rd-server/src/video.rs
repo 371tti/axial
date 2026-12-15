@@ -1,31 +1,31 @@
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     net::{SocketAddr, UdpSocket},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-use super::{Session, line};
-use numr::runtime::wgpu::WgpuRuntime;
+use super::{Session, convert::Converter, line, shared};
+use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use vidr::{
     Dimensions, Rational,
     decode::{ChromaLocation, ColorFacts, PixelFormat},
     encode::{EncodeCodec, EncodeConfig, EncodeFrame, Encoder, RateControl},
-    frame::{ColorMatrix, HostFrame, rgba8_to_nv12_into, upload_planes},
     vulkan::{VulkanDevice, VulkanEncoder, VulkanOptions},
 };
 
 pub struct Video {
-    free: mpsc::Receiver<Vec<u8>>,
-    submit: mpsc::Sender<Vec<u8>>,
-    header: String,
+    free: mpsc::Receiver<usize>,
+    submit: mpsc::Sender<usize>,
     interval: Duration,
     pub next: Instant,
 }
 
 impl Video {
     pub fn start(
+        seat: &mut Session,
         udp: UdpSocket,
         peer: SocketAddr,
         size: [usize; 2],
@@ -81,36 +81,43 @@ impl Video {
             device.name(),
             encoder.rate_control()
         );
+        let converter = Converter::new(&device, w, h)?;
+        let buffers = [
+            gpu_buffer(seat, &device, 0, w * h * 4)?,
+            gpu_buffer(seat, &device, 1, w * h * 4)?,
+        ];
+        let bindings = [
+            converter.bind(&device, &buffers[0])?,
+            converter.bind(&device, &buffers[1])?,
+        ];
         let (recycle, free) = mpsc::channel();
-        let (submit, frames) = mpsc::channel::<Vec<u8>>();
-        // One buffer for the encoder and one for capture. Never queue a third frame.
-        for _ in 0..2 {
-            recycle.send(vec![0; w * h * 4]).unwrap();
+        let (submit, frames) = mpsc::channel::<usize>();
+        for slot in 0..2 {
+            recycle.send(slot).unwrap();
         }
         thread::Builder::new()
             .name("rd-av1".into())
             .spawn(move || {
-                let mut host = HostFrame::new();
                 let mut sequence = 0u32;
                 let run = || -> Result<(), Box<dyn std::error::Error>> {
-                    for (pts, mut pixels) in frames.into_iter().enumerate() {
-                        for pixel in pixels.as_chunks_mut::<4>().0 {
-                            pixel.swap(0, 2);
-                        }
-                        rgba8_to_nv12_into(&pixels, w, h, ColorMatrix::Bt709, &mut host)?;
-                        let (y, uv) = upload_planes::<WgpuRuntime>(
-                            device.numr_device(),
-                            host.planes(),
+                    for (pts, slot) in frames.into_iter().enumerate() {
+                        let buffer = &buffers[slot];
+                        shared::ownership(&device, buffer, true)?;
+                        converter.convert(&device, &bindings[slot]);
+                        shared::ownership(&device, buffer, false)?;
+                        let frame = EncodeFrame::from_packed_planes(
+                            &converter.y,
+                            &converter.uv,
                             PixelFormat::Nv12,
-                        )?;
-                        let frame =
-                            EncodeFrame::from_packed_planes(&y, &uv, PixelFormat::Nv12, dimensions);
+                            dimensions,
+                        );
+                        // vidr waits for the general queue's input copy before returning.
                         encoder.send(&frame, pts as i64, 1)?;
                         while let Some(packet) = encoder.receive() {
                             transmit(&udp, peer, generation, sequence, &packet.data)?;
                             sequence = sequence.wrapping_add(1);
                         }
-                        if recycle.send(pixels).is_err() {
+                        if recycle.send(slot).is_err() {
                             break;
                         }
                     }
@@ -123,7 +130,6 @@ impl Video {
         Ok(Self {
             free,
             submit,
-            header: format!("BGRA8 {w} {h} "),
             interval: Duration::from_secs_f64(1. / fps as f64),
             next: Instant::now(),
         })
@@ -131,21 +137,65 @@ impl Video {
 
     pub fn capture(&mut self, seat: &mut Session) -> io::Result<()> {
         self.next = Instant::now() + self.interval;
-        let mut pixels = match self.free.try_recv() {
-            Ok(pixels) => pixels,
+        let slot = match self.free.try_recv() {
+            Ok(slot) => slot,
             Err(mpsc::TryRecvError::Empty) => return Ok(()),
             Err(_) => return Err(io::Error::other("AV1 upload stopped")),
         };
-        writeln!(seat.0.get_mut(), "capture")?;
-        let reply = line(&mut seat.0)?;
-        if !reply.starts_with(&self.header) {
-            return Err(io::Error::other(reply));
-        }
-        seat.0.read_exact(&mut pixels)?;
+        seat.command(&format!("gpu-capture {slot}"))?;
         self.submit
-            .send(pixels)
+            .send(slot)
             .map_err(|_| io::Error::other("AV1 upload stopped"))
     }
+}
+
+// The FD arrives once per slot. Subsequent requests only exchange the slot number.
+fn gpu_buffer(
+    seat: &mut Session,
+    device: &VulkanDevice,
+    slot: usize,
+    len: usize,
+) -> io::Result<wgpu::Buffer> {
+    writeln!(seat.0.get_mut(), "gpu-buffer {slot}")?;
+    let mut tag = [0];
+    let mut space = nix::cmsg_space!([i32; 1]);
+    let mut bytes = [io::IoSliceMut::new(&mut tag)];
+    let msg = recvmsg::<()>(
+        seat.0.get_ref().as_raw_fd(),
+        &mut bytes,
+        Some(&mut space),
+        MsgFlags::MSG_CMSG_CLOEXEC,
+    )?;
+    if msg.bytes == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    let mut fds = Vec::new();
+    for c in msg.cmsgs()? {
+        if let ControlMessageOwned::ScmRights(raw) = c {
+            // SCM_RIGHTS installs new descriptors owned by this process.
+            fds.extend(
+                raw.into_iter()
+                    .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) }),
+            );
+        }
+    }
+    let reply = line(&mut seat.0)?;
+    if tag[0] != b'F' || fds.len() != 1 {
+        return Err(io::Error::other(format!(
+            "GPU buffer unavailable: {}{reply}",
+            tag[0] as char
+        )));
+    }
+    let mut fields = reply.split_ascii_whitespace();
+    let (Some(bytes), Some(ty), Some(uuid), None) = (
+        fields.next().and_then(|v| v.parse().ok()),
+        fields.next().and_then(|v| v.parse().ok()),
+        fields.next().and_then(|v| v.parse().ok()),
+        fields.next(),
+    ) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    shared::import(device, fds.pop().unwrap(), len, bytes, ty, uuid)
 }
 
 fn transmit(

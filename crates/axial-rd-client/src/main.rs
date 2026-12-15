@@ -86,7 +86,10 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     udp.connect(tcp.peer_addr()?)?;
     socket2::SockRef::from(&udp).set_recv_buffer_size(8 * 1024 * 1024)?;
     let mut reader = BufReader::new(tcp.try_clone()?);
-    writeln!(tcp, "AXIAL-RD/2")?;
+    match options.resolution {
+        Some((width, height)) => writeln!(tcp, "AXIAL-RD/3 {width}x{height}")?,
+        None => writeln!(tcp, "AXIAL-RD/3")?,
+    }
     let mut challenge = reply(&mut reader)?;
     if challenge.trim_end() == "OK AUTH" {
         let token = match std::env::var("AXIAL_RD_TOKEN") {
@@ -116,12 +119,24 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
             .next()?
             .parse::<u32>()
             .ok()
-            .filter(|n| (2..=8192).contains(n) && n % 2 == 0)
+            .filter(|n| (64..=8192).contains(n) && n % 2 == 0)
     };
     let [w, h] = [
         dimension().ok_or("invalid width")?,
         dimension().ok_or("invalid height")?,
     ];
+    if u64::from(w) * u64::from(h) > 16_777_216 {
+        return Err("server returned a resolution above 16777216 pixels".into());
+    }
+    if let Some(requested) = options.resolution {
+        if requested != (w, h) {
+            return Err(format!(
+                "server returned {w}x{h}, requested {}x{}",
+                requested.0, requested.1
+            )
+            .into());
+        }
+    }
     // Scale the default with the pixel rate, up to 12 Mbps.
     let mut kbps = bitrate.unwrap_or_else(|| {
         (u64::from(w) * u64::from(h) * u64::from(fps) / 14000).clamp(100, 12000) as u32

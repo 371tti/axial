@@ -388,6 +388,8 @@ fn device_callback<'this>(
             }
         }
         if let Some(encode) = placement.encode {
+            #[cfg(target_os = "linux")]
+            add_extension(args.extensions, ash::khr::external_memory_fd::NAME);
             add_extension(args.extensions, ash::khr::video_encode_queue::NAME);
             for (name, op) in probe::ENCODE_EXTENSIONS {
                 if encode.ops.contains(op) {

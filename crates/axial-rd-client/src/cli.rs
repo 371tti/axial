@@ -9,6 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 Examples:
   axial-rd-client
   axial-rd-client workstation --fps 60 --bitrate 12000
+  axial-rd-client workstation --resolution 1920x1080
   axial-rd-client [::1]:7410 --stats
 
 Shortcuts:
@@ -38,6 +39,10 @@ pub struct Options {
     #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=600))]
     pub gop: u32,
 
+    /// Requested viewport resolution (64–8192 per side, at most 16,777,216 pixels)
+    #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = resolution)]
+    pub resolution: Option<(u32, u32)>,
+
     /// Measure client display cadence and disconnect after 1–300 seconds
     #[arg(long, value_name = "SECONDS", conflicts_with = "interactive", value_parser = clap::value_parser!(u32).range(1..=300))]
     pub benchmark: Option<u32>,
@@ -45,6 +50,25 @@ pub struct Options {
     /// Print displayed FPS and frame count every second
     #[arg(short, long)]
     pub stats: bool,
+}
+
+pub(super) fn resolution(value: &str) -> Result<(u32, u32), &'static str> {
+    let (width, height) = value
+        .split_once(['x', 'X'])
+        .ok_or("expected WIDTHxHEIGHT, e.g. 1920x1080")?;
+    let (width, height) = (width.parse::<u32>().ok(), height.parse::<u32>().ok());
+    let (Some(width), Some(height)) = (width, height) else {
+        return Err("expected WIDTHxHEIGHT, e.g. 1920x1080");
+    };
+    if !(64..=8192).contains(&width)
+        || !(64..=8192).contains(&height)
+        || width % 2 != 0
+        || height % 2 != 0
+        || u64::from(width) * u64::from(height) > 16_777_216
+    {
+        return Err("resolution dimensions must be even and 64–8192, with at most 16777216 pixels");
+    }
+    Ok((width, height))
 }
 
 pub(super) fn endpoint(value: &str) -> Result<String, &'static str> {

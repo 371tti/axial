@@ -203,7 +203,6 @@ struct ProtocolState {
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
     layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
-    virtual_mode: Mode,
     events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
     child_updates: Vec<surface::ChildUpdate>,
@@ -344,7 +343,6 @@ impl WaylandControl {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
         let output = Self::make_output(0, mode, 0)?;
-        let virtual_mode = output.current_mode().unwrap();
         screencopy::desktop_outputs(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
@@ -391,7 +389,6 @@ impl WaylandControl {
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
-            virtual_mode,
             events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
@@ -498,7 +495,7 @@ impl WaylandControl {
         Ok(self.inputs.len() - 1)
     }
 
-    pub fn publish_viewport(&mut self, index: usize, name: &str) {
+    pub fn publish_viewport(&mut self, index: usize, name: &str, [w, h]: [u32; 2]) {
         if self.state.copies.enabled {
             let global = self
                 .state
@@ -510,12 +507,19 @@ impl WaylandControl {
                         name: name.into(),
                     },
                 );
-            self.state.copies.viewport_globals.insert(index, global);
+            let mode = Mode {
+                size: (w as i32, h as i32).into(),
+                refresh: self.state.outputs[0].current_mode().unwrap().refresh,
+            };
+            self.state
+                .copies
+                .viewport_globals
+                .insert(index, (global, mode));
         }
     }
 
     pub fn unpublish_viewport(&mut self, index: usize) {
-        if let Some(global) = self.state.copies.viewport_globals.remove(&index) {
+        if let Some((global, _)) = self.state.copies.viewport_globals.remove(&index) {
             self.state.display.remove_global::<ProtocolState>(global);
         }
         self.state.copies.stop_source(CaptureSource::Virtual(index));

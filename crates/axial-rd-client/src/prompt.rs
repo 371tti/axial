@@ -16,6 +16,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/fps", "1–120          目標 FPS"),
     ("/bitrate", "100–100000     kbps または auto"),
     ("/gop", "1–600          キーフレーム間隔"),
+    ("/resolution", "WIDTHxHEIGHT|auto  接続時の解像度を指定"),
     ("/stats", "               統計表示の切り替え"),
     ("/reset", "               初期設定に戻す"),
     ("/help", "               操作一覧"),
@@ -112,6 +113,13 @@ fn settings(o: &Options) {
             "/gop 1–600",
         ),
         (
+            "解像度    ",
+            o.resolution
+                .map_or_else(|| "auto".into(), |(w, h)| format!("{w}x{h}")),
+            "auto".into(),
+            "/resolution WIDTHxHEIGHT|auto",
+        ),
+        (
             "統計表示  ",
             if o.stats { "ON" } else { "OFF" }.into(),
             "OFF".into(),
@@ -132,8 +140,13 @@ fn status(o: &Options) {
         .map_or_else(|| "auto".into(), |v| format!("{v} kbps"));
     let stats = if o.stats { "ON" } else { "OFF" };
     println!(
-        "  {}  ·  {} fps  ·  {}  ·  GOP {}  ·  統計 {stats}",
-        o.addr, o.fps, rate, o.gop
+        "  {}  ·  {} fps  ·  {}  ·  GOP {}  ·  解像度 {}  ·  統計 {stats}",
+        o.addr,
+        o.fps,
+        rate,
+        o.gop,
+        o.resolution
+            .map_or_else(|| "auto".into(), |(w, h)| format!("{w}x{h}"))
     );
 }
 
@@ -193,6 +206,11 @@ pub fn start(mut options: Options) -> Result<(), Box<dyn std::error::Error>> {
             "/reset" => options = Options::parse_from(["axial-rd-client"]),
             "/stats" if value.is_empty() => options.stats = !options.stats,
             "/bitrate" if value == "auto" => options.bitrate = None,
+            "/resolution" if value == "auto" => options.resolution = None,
+            "/resolution" => match crate::cli::resolution(value) {
+                Ok(resolution) => options.resolution = Some(resolution),
+                Err(error) => eprintln!("  {error}"),
+            },
             "/fps" | "/bitrate" | "/gop" => {
                 match Options::try_parse_from([
                     "axial-rd-client",

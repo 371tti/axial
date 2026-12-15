@@ -556,6 +556,7 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                 } else {
+                    self.controls.finish_stream(Ok(()));
                     self.finish_offscreen(0, completed.readback)?;
                 }
             }
@@ -724,12 +725,20 @@ impl<W: WindowManager> Runtime<W> {
                 };
                 let cursor = (!virtual_due && screens[screen_id].copied_without_cursor)
                     || self.control.screencopy_cursor(source).unwrap_or(true);
+                let stream = if virtual_due && cursor {
+                    self.controls.begin_stream(viewport)
+                } else {
+                    None
+                };
                 let target = if virtual_due {
-                    if output.is_some() {
-                        self.renderer.enable_virtual_target()?;
-                        RenderTargetId::VIRTUAL
-                    } else {
-                        RenderTargetId::SECOND
+                    let size = self.desktop.views[&viewport].size;
+                    match self.renderer.ensure_virtual_target(size) {
+                        Ok(target) => target,
+                        Err(e) if stream.is_some() && !is_device_lost(e.as_ref()) => {
+                            self.controls.finish_stream(Err(e.to_string()));
+                            continue;
+                        }
+                        Err(e) => return Err(e),
                     }
                 } else {
                     let index = match output.as_ref() {
@@ -754,14 +763,18 @@ impl<W: WindowManager> Runtime<W> {
                     .filter(|_| cursor);
                 let list = self.desktop.draw_viewport(&layout, viewport, cursors)?;
                 let time = start.elapsed().as_secs_f32();
-                let local = cursor
+                let local = stream.is_none()
+                    && cursor
                     && self.controls.begin_capture(
                         viewport,
                         output_id,
                         self.desktop.views[&viewport].size,
                     );
-                let capture = self.control.begin_screencopy(source, cursor) || local;
-                let submission = if capture {
+                let capture =
+                    stream.is_none() && (self.control.begin_screencopy(source, cursor) || local);
+                let submission = if let Some(slot) = &stream {
+                    self.renderer.render_stream(target, &list.items, time, slot)
+                } else if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
                         .map(|_| ())
@@ -801,6 +814,12 @@ impl<W: WindowManager> Runtime<W> {
                             next_frame = now + interval;
                         }
                         gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                    }
+                    Err(e) if stream.is_some() => {
+                        self.controls.finish_stream(Err(e.to_string()));
+                        if is_device_lost(e.as_ref()) {
+                            return Err(e);
+                        }
                     }
                     Err(e) if capture => {
                         self.control
