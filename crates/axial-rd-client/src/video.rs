@@ -2,7 +2,7 @@ use dav1d::{Decoder, Picture, PixelLayout, Settings};
 use std::{
     io,
     net::{IpAddr, UdpSocket},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     thread,
 };
 
@@ -42,8 +42,9 @@ pub fn receive(
     socket: UdpSocket,
     server: IpAddr,
     size: [u32; 2],
-    latest: Latest,
+    latest: Weak<Mutex<Option<Picture>>>,
 ) -> io::Result<thread::JoinHandle<io::Result<()>>> {
+    socket.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
     thread::Builder::new()
         .name("rd-decode".into())
         .spawn(move || {
@@ -56,7 +57,20 @@ pub fn receive(
             let mut current: Option<Frame> = None;
             let mut next = 0;
             loop {
-                let (n, from) = socket.recv_from(&mut packet)?;
+                if latest.strong_count() == 0 {
+                    return Ok(());
+                }
+                let (n, from) = match socket.recv_from(&mut packet) {
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        continue;
+                    }
+                    result => result?,
+                };
                 if from.ip() != server || !(21..=1200).contains(&n) || &packet[..4] != b"ARD1" {
                     continue;
                 }
@@ -107,6 +121,9 @@ pub fn receive(
                             {
                                 return Err(io::Error::other("unexpected AV1 picture format"));
                             }
+                            let Some(latest) = latest.upgrade() else {
+                                return Ok(());
+                            };
                             *latest.lock().unwrap() = Some(pic);
                         }
                         Err(dav1d::Error::Again) => break,

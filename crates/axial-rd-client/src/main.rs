@@ -1,5 +1,6 @@
 mod cli;
 mod input;
+mod prompt;
 mod video;
 
 use clap::Parser;
@@ -12,7 +13,7 @@ use sdl2::{
 };
 use std::{
     collections::HashSet,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, IsTerminal, Read, Write},
     net::{TcpStream, ToSocketAddrs, UdpSocket},
     process::ExitCode,
     thread,
@@ -33,10 +34,19 @@ fn reply(reader: &mut BufReader<TcpStream>) -> io::Result<String> {
 
 fn main() -> ExitCode {
     let options = cli::Options::parse();
-    match run(&options) {
+    let interactive = options.interactive
+        || (std::env::args_os().len() == 1
+            && io::stdin().is_terminal()
+            && io::stdout().is_terminal());
+    let result = if interactive {
+        prompt::start(options)
+    } else {
+        run(&options)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("axial-rd-client: {}: {error}", options.addr);
+            eprintln!("axial-rd-client: {error}");
             ExitCode::FAILURE
         }
     }
@@ -60,6 +70,7 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
         bitrate,
         gop,
         stats,
+        ..
     } = *options;
     eprintln!("Connecting to {addr} (unencrypted) …");
     let mut tcp = connect(addr)
@@ -104,8 +115,21 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut texture = creator.create_texture_streaming(PixelFormatEnum::IYUV, w, h)?;
     let mut events = sdl.event_pump()?;
     let latest = video::Latest::default();
-    let decoder = video::receive(udp, tcp.peer_addr()?.ip(), [w, h], latest.clone())?;
+    let decoder = video::receive(
+        udp,
+        tcp.peer_addr()?.ip(),
+        [w, h],
+        std::sync::Arc::downgrade(&latest),
+    )?;
     writeln!(tcp, "video {fps} {kbps} {gop}")?;
+    // Wake the reader on every exit path, including SDL and decoder errors.
+    struct Session(TcpStream);
+    impl Drop for Session {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
+        }
+    }
+    let _session = Session(tcp.try_clone()?);
     let acknowledgements = thread::spawn(move || -> io::Result<()> {
         loop {
             let answer = reply(&mut reader)?;

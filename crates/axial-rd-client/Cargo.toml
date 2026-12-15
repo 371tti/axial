@@ -6,5 +6,6 @@ edition = "2024"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 dav1d = "0.12"
+rustyline = { version = "17", default-features = false }
 sdl2 = "0.38"
 socket2 = "0.6"

@@ -18,6 +18,10 @@ Shortcuts:
 Use only on trusted networks."
 )]
 pub struct Options {
+    /// Open the interactive prompt (automatic with no arguments in a terminal)
+    #[arg(short, long)]
+    pub interactive: bool,
+
     /// Server address (default port 7410)
     #[arg(value_name = "HOST[:PORT]", default_value = "127.0.0.1", value_parser = endpoint)]
     pub addr: String,
@@ -39,13 +43,13 @@ pub struct Options {
     pub stats: bool,
 }
 
-fn endpoint(value: &str) -> Result<String, &'static str> {
+pub(super) fn endpoint(value: &str) -> Result<String, &'static str> {
     if let Ok(ip) = value.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, 7410).to_string());
     }
     let (host, port) = value.rsplit_once(':').unwrap_or((value, "7410"));
     if host.is_empty()
-        || host.contains(char::is_whitespace)
+        || host.contains(|c: char| c.is_whitespace() || c.is_control())
         || (host.contains(':') && value.parse::<SocketAddr>().is_err())
         || !matches!(port.parse::<u16>(), Ok(1..))
     {

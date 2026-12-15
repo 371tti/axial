@@ -49,6 +49,7 @@
   - [x] 接続ごとに新規 Viewport を生成して独立した Seat を割り当てる。複数同時接続と切断時の解放に対応。
   - [x] TCP でキー、ボタン、ポインタ移動、スクロールを受信。初期版は暗号化なし。
   - [x] TCP の video コマンドで FPS・CBR・GOP 長を変更。
+  - [x] 端末での対話モード、コマンド補完、履歴、設定を維持した再接続。ヘッドレスでサーバー終了後に再接続し、2回とも映像受信を確認。
   - [x] CLI で接続先と --fps、--bitrate、--gop を指定。--stats で表示 FPS を確認。接続中は Ctrl + Shift + PageUp / PageDown で kbps を変更。
   - [x] 合成後の各 Viewport を `vidr` 経由で `ash` の Vulkan Video AV1 でエンコードし UDP で転送。
   - [x] SDL2 と dav1d で全画面表示。Mod、主要キー、メディアキー、マウスを転送。
