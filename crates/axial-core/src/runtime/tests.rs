@@ -497,6 +497,34 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert!(client.configured);
+
+    // The size limit applies per image, including the last image in a grown pool.
+    const IMAGE: i32 = 3840 * 2160 * 4;
+    for initial in [IMAGE, 3 * IMAGE] {
+        let file = tempfile::tempfile()?;
+        file.set_len(initial as u64)?;
+        let pool = shm.create_pool(file.as_fd(), initial, &qh, ());
+        for offset in [0, IMAGE, 2 * IMAGE] {
+            if offset == IMAGE && initial == IMAGE {
+                sync(&mut client, &mut server)?;
+                file.set_len((3 * IMAGE) as u64)?;
+                pool.resize(3 * IMAGE);
+            }
+            let buffer = pool.create_buffer(
+                offset,
+                3840,
+                2160,
+                3840 * 4,
+                wl_shm::Format::Xrgb8888,
+                &qh,
+                (),
+            );
+            buffer.destroy();
+        }
+        pool.destroy();
+        sync(&mut client, &mut server)?;
+    }
+
     let child = comp.create_surface(&qh, ());
     let role = subs.get_subsurface(&child, &root, &qh, ());
     role.set_position(2, 1);
