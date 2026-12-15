@@ -134,13 +134,49 @@ impl AxialWm {
         actions.push(Action::Redraw);
     }
 
-    fn raise(&mut self, id: WindowId, actions: &mut Vec<Action>) {
-        let index = self.windows.iter().position(|w| w.id == id).unwrap();
-        if index + 1 != self.windows.len() {
-            self.windows[index..].rotate_left(1);
-            actions.push(Action::Redraw);
+    fn raise(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
+        // Keep transient children above their parent, including cross-client dialogs.
+        let mut children = std::collections::HashMap::<_, Vec<_>>::new();
+        for w in &self.windows {
+            if !w.minimized
+                && let Some((parent, modal)) = desktop.parent(w.id)
+                && desktop.window(w.id).is_some_and(|v| v.mapped)
+            {
+                children.entry(parent).or_default().push((w.id, modal));
+            }
         }
-        actions.push(Action::Focus(Some(id)));
+        if !children.contains_key(&id) {
+            let index = self.windows.iter().position(|w| w.id == id).unwrap();
+            if index + 1 != self.windows.len() {
+                self.windows[index..].rotate_left(1);
+                actions.push(Action::Redraw);
+            }
+            actions.push(Action::Focus(Some(id)));
+            return;
+        }
+        let mut focus = id;
+        let mut group = vec![id];
+        let mut i = 0;
+        while i < group.len() {
+            let parent = group[i];
+            if let Some(kids) = children.remove(&parent) {
+                if focus == parent
+                    && let Some(&(modal, _)) = kids.iter().rev().find(|(_, modal)| *modal)
+                {
+                    focus = modal;
+                }
+                group.extend(kids.into_iter().map(|(child, _)| child));
+            }
+            i += 1;
+        }
+        let rank: std::collections::HashMap<_, _> = group
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| (id, index))
+            .collect();
+        self.windows.sort_by_key(|w| rank.get(&w.id).copied());
+        actions.push(Action::Redraw);
+        actions.push(Action::Focus(Some(focus)));
     }
 
     fn top(&self, desktop: &DesktopView<'_>, minimized: bool) -> Option<WindowId> {
@@ -167,7 +203,7 @@ impl AxialWm {
         self.start_window(id, desktop, actions);
         self.window(id).minimized = false;
         actions.push(Action::Minimized(id, false));
-        self.raise(id, actions);
+        self.raise(id, desktop, actions);
     }
 
     fn focused(&self, desktop: &DesktopView<'_>) -> Option<WindowId> {
@@ -204,7 +240,7 @@ impl AxialWm {
         }
         self.gesture.target = Some(id);
         self.drag = Some(drag);
-        self.raise(id, actions);
+        self.raise(id, desktop, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
@@ -421,7 +457,11 @@ impl WindowManager for AxialWm {
                 let mut camera = view.camera();
                 geometry::pan(&mut camera, [x, y].map(|n| f64::from(n) / view.scale));
                 let scale = fit(output, size).min(1.);
-                let cascade = (self.windows.len() - 1) % 6;
+                let cascade = if desktop.parent(id).is_some() {
+                    0
+                } else {
+                    (self.windows.len() - 1) % 6
+                };
                 let anchor = centered(camera, output, size, scale, cascade, self.grid);
                 let window = self.window(id);
                 window.placement = Placement {
@@ -664,7 +704,7 @@ impl WindowManager for AxialWm {
                     && button == LEFT
                     && let Some(id) = window
                 {
-                    self.raise(id, actions);
+                    self.raise(id, desktop, actions);
                 }
             }
             Event::PointerAxis {

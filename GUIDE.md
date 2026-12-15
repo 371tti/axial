@@ -180,6 +180,10 @@ shortcuts:
     Mod+Space: [noctalia, msg, panel-open, launcher]
 ```
 
+名前付きカーソルは Axial 起動時の環境変数 `XCURSOR_THEME`（既定は `default`）と `XCURSOR_SIZE`（既定は 24）で設定できます。アニメーションは先頭フレームのみ表示します。
+
+クリップボード管理用の ext-data-control と wlr-data-control は、設定から起動したシェル自身にだけ公開します。
+
 ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
 
 起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。

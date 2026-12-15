@@ -20,6 +20,8 @@ use smithay::{
 
 use crate::{Event, Result, WindowId, WindowView};
 
+mod cursor;
+
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
@@ -45,6 +47,19 @@ impl DesktopView<'_> {
             id,
             mapped: geometry.is_some(),
             size: geometry.map(crate::Rect::size),
+        })
+    }
+
+    /// XDG parent relationships can span clients through xdg-foreign.
+    pub fn parent(&self, id: WindowId) -> Option<(WindowId, bool)> {
+        let root = self.desktop.windows.get(&id)?.wl_surface();
+        with_states(root, |states| {
+            let role = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()?
+                .lock()
+                .unwrap();
+            Some((self.desktop.id(role.parent.as_ref()?)?, role.modal))
         })
     }
 
@@ -159,6 +174,7 @@ pub(super) struct Desktop {
     pub pointer: [f64; 2],
     pub cursor: CursorImageStatus,
     pub arrow: TextureRef,
+    pub cursors: HashMap<smithay::input::pointer::CursorIcon, Option<cursor::Cursor>>,
     pub dirty: bool,
 }
 
@@ -183,6 +199,7 @@ impl Desktop {
             size,
             pointer: size.map(|p| f64::from(p) / 2.0),
             cursor: CursorImageStatus::default_named(),
+            cursors: HashMap::new(),
             arrow: arrow(renderer)?,
             dirty: true,
         })

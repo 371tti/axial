@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+getrandom = "0.3"
 drm = "0.14.1"
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 libc = "0.2"

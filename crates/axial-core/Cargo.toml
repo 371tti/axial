@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+xcursor = "0.3.12"
 axial-rd-protocol = { path = "../axial-rd-protocol" }
 axial-renderer = { path = "../axial-renderer" }
 axial-wl = { path = "../axial-wl" }

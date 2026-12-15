@@ -511,14 +511,27 @@ impl Desktop {
             let pointer = pointer_position.map(f64::floor);
             match cursor_image {
                 CursorImageStatus::Hidden => {}
-                CursorImageStatus::Named(_) => list.items.push(DrawItem {
-                    rect: [pointer[0] as f32, pointer[1] as f32, 14., 22.],
-                    transition: None,
-                    uv: FULL_UV,
-                    content: Content::Texture(self.arrow.clone(), 1.),
-                    shader: effect.shader,
-                    parameters: effect.parameters,
-                }),
+                CursorImageStatus::Named(icon) => {
+                    let (texture, [w, h], [x, y]) = self
+                        .cursors
+                        .get(icon)
+                        .and_then(Option::as_ref)
+                        .map(|c| (&c.texture, c.size, c.hotspot))
+                        .unwrap_or((&self.arrow, [14, 22], [0, 0]));
+                    list.items.push(DrawItem {
+                        rect: [
+                            pointer[0] as f32 - x as f32,
+                            pointer[1] as f32 - y as f32,
+                            w as f32,
+                            h as f32,
+                        ],
+                        transition: None,
+                        uv: FULL_UV,
+                        content: Content::Texture(texture.clone(), 1.),
+                        shader: effect.shader,
+                        parameters: effect.parameters,
+                    })
+                }
                 CursorImageStatus::Surface(root) => {
                     let hotspot = with_states(root, |states| {
                         states

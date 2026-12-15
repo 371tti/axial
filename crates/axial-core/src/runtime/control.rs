@@ -13,7 +13,7 @@ use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 use smithay::{
     backend::input::{Axis, AxisSource, KeyState},
-    input::pointer::{AxisFrame, CursorImageStatus},
+    input::pointer::{AxisFrame, CursorImageStatus, RelativeMotionEvent},
     reexports::wayland_server::ListeningSocket,
     utils::{Clock, Monotonic},
 };
@@ -254,6 +254,19 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    pub(super) fn activate_agent(&mut self, name: &str, surface: WlSurface) {
+        if let Some(agent) = self
+            .controls
+            .seats
+            .iter_mut()
+            .find(|a| a.name == name && a.viewport.is_some())
+            && self.desktop.surfaces.contains_key(&surface)
+        {
+            agent.focus = Some(surface);
+            self.refresh_agent_focus();
+        }
+    }
+
     pub(super) fn refresh_agent_focus(&mut self) {
         for (index, agent) in self.controls.seats.iter_mut().enumerate().skip(1) {
             let Some(id) = agent.viewport else { continue };
@@ -407,6 +420,9 @@ impl<W: WindowManager> Runtime<W> {
         let old = seat.viewport;
         self.control.select_seat(index);
         let result = self.command(index, line);
+        if line.is_empty() || self.controls.seats[index].viewport != old {
+            self.control.reset_activation();
+        }
         self.control.select_seat(0);
         if let Some(id) = old
             && self.controls.seats[index].viewport != old
@@ -441,7 +457,8 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn command(&mut self, index: usize, line: &str) -> Result<String> {
-        let time = Clock::<Monotonic>::new().now().as_millis();
+        let now = Clock::<Monotonic>::new().now();
+        let time = now.as_millis();
         let mut args = line.split_ascii_whitespace();
         let op = args.next().unwrap_or("");
         let args: Vec<_> = args.collect();
@@ -606,12 +623,23 @@ impl<W: WindowManager> Runtime<W> {
                 {
                     return Err("pointer outside viewport".into());
                 }
+                let previous = if primary {
+                    self.desktop.pointer
+                } else {
+                    seat.pointer
+                };
+                let delta = (pos[0] - previous[0], pos[1] - previous[1]).into();
+                let event = RelativeMotionEvent {
+                    delta,
+                    delta_unaccel: delta,
+                    utime: Duration::from(now).as_micros() as u64,
+                };
                 if primary {
-                    let delta = [0, 1].map(|i| pos[i] - self.desktop.pointer[i]);
-                    self.motion(pos, Some(delta), time)?;
+                    self.motion(pos, Some(event), time)?;
                 } else {
                     seat.pointer = pos;
                     self.repoint(index, time)?;
+                    self.control.pointer_relative_motion(&event);
                 }
             }
             ("button", [code, state]) => {

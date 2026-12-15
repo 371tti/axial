@@ -11,7 +11,10 @@ use smithay::{
         },
         libinput::LibinputInputBackend,
     },
-    input::{keyboard::Keycode, pointer::AxisFrame},
+    input::{
+        keyboard::Keycode,
+        pointer::{AxisFrame, RelativeMotionEvent},
+    },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
 };
 
@@ -106,7 +109,11 @@ impl<W: WindowManager> Runtime<W> {
                 let [x, y] = self.desktop.pointer;
                 self.motion(
                     [x + delta.x, y + delta.y],
-                    Some([delta.x, delta.y]),
+                    Some(RelativeMotionEvent {
+                        delta,
+                        delta_unaccel: event.delta_unaccel(),
+                        utime: event.time(),
+                    }),
                     event.time_msec(),
                 )?;
             }
@@ -219,7 +226,7 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn motion(
         &mut self,
         position: [f64; 2],
-        delta: Option<[f64; 2]>,
+        relative: Option<RelativeMotionEvent>,
         time: u32,
     ) -> Result<()> {
         if !position.iter().all(|v| v.is_finite()) {
@@ -229,6 +236,7 @@ impl<W: WindowManager> Runtime<W> {
         let desktop = &mut self.desktop;
         let old_output = desktop.active;
         let mut position = position;
+        let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
         if !grabbed && delta.is_some() {
             let mut id = desktop.active_output();
             let mut x = position[0];
@@ -276,6 +284,9 @@ impl<W: WindowManager> Runtime<W> {
         self.desktop.dirty |= position != self.desktop.pointer;
         self.desktop.pointer = position;
         self.point(self.hit()?, time);
+        if let Some(event) = relative {
+            self.control.pointer_relative_motion(&event);
+        }
         Ok(())
     }
 

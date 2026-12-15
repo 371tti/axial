@@ -922,7 +922,19 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
+                WlEvent::ActivationRequested(seat, surface) => {
+                    let Some(window) = id(&surface) else { continue };
+                    if seat == "seat0" {
+                        Some(Event::WindowActivateRequested(window))
+                    } else {
+                        self.activate_agent(&seat, surface);
+                        None
+                    }
+                }
                 WlEvent::CursorImageChanged(seat, image) => {
+                    if let smithay::input::pointer::CursorImageStatus::Named(icon) = &image {
+                        self.desktop.load_cursor(&self.renderer, *icon)?;
+                    }
                     if seat != "seat0" {
                         self.controls.cursor(&seat, image);
                         self.desktop.dirty = true;

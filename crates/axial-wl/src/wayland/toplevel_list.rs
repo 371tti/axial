@@ -93,7 +93,7 @@ fn metadata(surface: &ToplevelSurface) -> (String, String) {
     })
 }
 
-use super::{ClientState, ForeignToplevelHandle, ToplevelRequest, WaylandControl, WlEvent};
+use super::{ForeignToplevelHandle, ToplevelRequest, WaylandControl, WlEvent};
 use smithay::{
     input::Seat,
     output::Output,
@@ -201,9 +201,7 @@ impl WaylandControl {
 
 impl GlobalDispatch<Manager, ()> for ProtocolState {
     fn can_view(client: Client, _: &()) -> bool {
-        client
-            .get_data::<ClientState>()
-            .is_some_and(|s| s.shell.get().is_some())
+        super::is_shell(&client)
     }
     fn bind(
         state: &mut Self,

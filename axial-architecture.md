@@ -547,6 +547,10 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
 
+前面化には Seat のフォーカスと入力シリアルを検証した有効期間 5 秒の単発トークンを使う。Seat の再割り当て時に失効させる。クリップボード管理 API は起動したシェル自身に限定する。
+
+プロセスをまたぐ親子関係も同じ重なり順で扱う。親を持つ子は Viewport 中央に初期配置し、親の前面化時にはモーダルな子へのフォーカスを優先する。WM が消費した相対移動はアプリに送らない。
+
 基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
 
 ### Shell からの Window 操作

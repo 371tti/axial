@@ -297,6 +297,7 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.foreign.remove_surface(surface);
         with_states(surface, |states| {
             if let Some(info) = states.data_map.get::<SurfaceInfo>() {
                 self.surface_count -= 1;

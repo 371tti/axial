@@ -30,6 +30,11 @@ use smithay::{
 
 use super::{BufferUpdate, ProtocolState, ToplevelRequest, WaylandControl, WlEvent};
 
+impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {}
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}
+smithay::delegate_xdg_toplevel_tag!(ProtocolState);
+smithay::delegate_xdg_dialog!(ProtocolState);
+
 fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
         surface = parent;
@@ -276,15 +281,19 @@ impl XdgShellHandler for ProtocolState {
         };
         // A serial is not a capability on its own. It must have originated from
         // input forwarded to this client, or be the serial of its existing grab.
-        let authorized = self
-            .last_press
-            .get(&seat)
-            .is_some_and(|(pressed, release, focus)| {
+        let authorized = self.last_press.get(&seat).is_some_and(
+            |super::activation::Press {
+                 serial: pressed,
+                 release,
+                 focus,
+                 ..
+             }| {
                 if (serial != *pressed && *release != Some(serial)) || !focus.is_alive() {
                     return false;
                 }
                 self.belongs_to(focus, &root)
-            });
+            },
+        );
         let active_grab_authorized = pointer.has_grab(serial)
             && keyboard.has_grab(serial)
             && keyboard
@@ -375,7 +384,12 @@ impl XdgShellHandler for ProtocolState {
         self.events.push_back(WlEvent::ConfigureAck(surface));
     }
 
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        self.foreign.children.remove(surface.wl_surface());
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.foreign.remove_surface(surface.wl_surface());
         self.unmap_toplevel(&surface);
         self.events.push_back(WlEvent::ToplevelDestroyed(surface));
     }

@@ -9,15 +9,15 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**65 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**86 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 10 / 21 |
-| [Staging](#staging) | 31 | 14 / 76 |
-| [Unstable](#unstable) | 22 | 13 / 69 |
-| [wlroots](#wlroots) | 10 | 4 / 25 |
+| [Staging](#staging) | 31 | 25 / 76 |
+| [Unstable](#unstable) | 22 | 19 / 69 |
+| [wlroots](#wlroots) | 10 | 8 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
 | [KDE Plasma](#kde-plasma) | 30 | 2 / 56 |
@@ -29,7 +29,22 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。次の検討対象は P2 の `xdg_activation_v1`。小数倍率、明示的同期、表示時刻通知は現行仕様の対象外。
+実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率、明示的同期、表示時刻通知は現行仕様の対象外。
+
+## 実装優先順
+
+日常的な操作への影響、既存の Seat・Surface 処理を利用できる範囲、権限管理の順に検討する。番号は個々のインターフェースに対応する。同じプロトコルのオブジェクトはまとめて実装する。
+
+| 順位 | プロトコル | 目的 |
+|---|---|---|
+| 1–2 | xdg-activation-v1 | ランチャーやアプリからの前面化。入力に基づく要求に限定する |
+| 3–4 | cursor-shape-v1 | 文字入力、リンク、リサイズをカーソル形状で識別する |
+| 5–6 | relative-pointer-unstable-v1 | ゲームや 3D ビューでポインタの移動量を取得する |
+| 7–10 | ext-data-control-v1 | シェルで Seat ごとのクリップボードと主選択を管理する |
+| 11–14 | wlr-data-control-unstable-v1 | 既存のシェルとの互換性を確保する |
+| 15–18 | xdg-foreign-unstable-v2 | 別プロセスのウィンドウを親として指定する |
+| 19–20 | xdg-dialog-v1 | 親ウィンドウに属するダイアログの表示を調整する |
+| 21 | xdg-toplevel-tag-v1 | ウィンドウ単位の識別タグと説明を保持する |
 
 ## Core
 
@@ -288,8 +303,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### cursor-shape-v1
 
-- [ ] `wp_cursor_shape_manager_v1` ポインター機器のカーソル形状設定を提供する。
-- [ ] `wp_cursor_shape_device_v1` ポインター機器に表示するカーソル形状を指定する。
+ポインタ用。XCursor テーマの先頭フレームを表示し、形状が見つからない場合は内蔵矢印を使う。タブレットは未公開。
+
+- [x] `wp_cursor_shape_manager_v1` ポインター機器のカーソル形状設定を提供する。
+- [x] `wp_cursor_shape_device_v1` ポインター機器に表示するカーソル形状を指定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -339,10 +356,12 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-data-control-v1
 
-- [ ] `ext_data_control_manager_v1` データデバイスを制御する機能を提供する。
-- [ ] `ext_data_control_device_v1` Seatのデータデバイスを管理する。
-- [ ] `ext_data_control_source_v1` 転送するデータの提供元を表す。
-- [ ] `ext_data_control_offer_v1` 受信可能な転送データを提示する。
+設定から起動したシェルの PID にのみ公開。Seat ごとの通常選択と主選択を扱う。
+
+- [x] `ext_data_control_manager_v1` データデバイスを制御する機能を提供する。
+- [x] `ext_data_control_device_v1` Seatのデータデバイスを管理する。
+- [x] `ext_data_control_source_v1` 転送するデータの提供元を表す。
+- [x] `ext_data_control_offer_v1` 受信可能な転送データを提示する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -582,8 +601,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-activation-v1
 
-- [ ] `xdg_activation_v1` サーフェスのアクティブ化要求を管理する。
-- [ ] `xdg_activation_token_v1` サーフェスのアクティブ化に使うトークンを表す。
+フォーカス中の入力に対応するシリアルを要求する。トークンは 5 秒以内に一度だけ使用できる。
+
+- [x] `xdg_activation_v1` サーフェスのアクティブ化要求を管理する。
+- [x] `xdg_activation_token_v1` サーフェスのアクティブ化に使うトークンを表す。
 
 <details>
 <summary>要求とイベント</summary>
@@ -597,8 +618,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-dialog-v1
 
-- [ ] `xdg_wm_dialog_v1` トップレベルウィンドウに関連するダイアログ作成機能を提供する。
-- [ ] `xdg_dialog_v1` 親ウィンドウに関連付けるダイアログの役割を設定する。
+親を前面化するとモーダルな子を優先してフォーカスする。親への操作制限はアプリ側で行う。
+
+- [x] `xdg_wm_dialog_v1` トップレベルウィンドウに関連するダイアログ作成機能を提供する。
+- [x] `xdg_dialog_v1` 親ウィンドウに関連付けるダイアログの役割を設定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -672,7 +695,9 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-toplevel-tag-v1
 
-- [ ] `xdg_toplevel_tag_manager_v1` トップレベルウィンドウのタグ設定機能を提供する。
+タグと説明を保持する。タグによる配置規則は未実装。
+
+- [x] `xdg_toplevel_tag_manager_v1` トップレベルウィンドウのタグ設定機能を提供する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -874,8 +899,10 @@ Seat ごとにキーボードフォーカスへ主選択を通知する。通常
 
 ### relative-pointer-unstable-v1
 
-- [ ] `zwp_relative_pointer_manager_v1` 相対ポインター入力オブジェクトを作成する。
-- [ ] `zwp_relative_pointer_v1` ポインターの相対移動量を通知する。
+実マウスは加速前後の移動量を送る。リモート入力は座標差を両方に使う。ポインタのロックは未対応。
+
+- [x] `zwp_relative_pointer_manager_v1` 相対ポインター入力オブジェクトを作成する。
+- [x] `zwp_relative_pointer_v1` ポインターの相対移動量を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1003,10 +1030,12 @@ IME ソケット初期化時にアプリへ公開。
 
 ### xdg-foreign-unstable-v2
 
-- [ ] `zxdg_exporter_v2` サーフェスを他クライアントへ公開するハンドルを作成する。
-- [ ] `zxdg_importer_v2` 公開されたサーフェスを取り込むハンドルを作成する。
-- [ ] `zxdg_exported_v2` 公開対象サーフェスを参照するハンドルを表す。
-- [ ] `zxdg_imported_v2` 取り込んだサーフェスとの親子関係を設定する。
+公開した親に複数の子を関連付けられる。公開解除で関連付けを解除する。
+
+- [x] `zxdg_exporter_v2` サーフェスを他クライアントへ公開するハンドルを作成する。
+- [x] `zxdg_importer_v2` 公開されたサーフェスを取り込むハンドルを作成する。
+- [x] `zxdg_exported_v2` 公開対象サーフェスを参照するハンドルを表す。
+- [x] `zxdg_imported_v2` 取り込んだサーフェスとの親子関係を設定する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1096,10 +1125,12 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-data-control-unstable-v1
 
-- [ ] `zwlr_data_control_manager_v1` データ転送用デバイスの生成を管理する。
-- [ ] `zwlr_data_control_device_v1` Seatのクリップボードや選択データを扱う。
-- [ ] `zwlr_data_control_source_v1` 他クライアントへ転送するデータを提供する。
-- [ ] `zwlr_data_control_offer_v1` 受信可能な転送データを提示する。
+設定から起動したシェルの PID にのみ公開。Seat ごとの通常選択と主選択を扱う。
+
+- [x] `zwlr_data_control_manager_v1` データ転送用デバイスの生成を管理する。
+- [x] `zwlr_data_control_device_v1` Seatのクリップボードや選択データを扱う。
+- [x] `zwlr_data_control_source_v1` 他クライアントへ転送するデータを提供する。
+- [x] `zwlr_data_control_offer_v1` 受信可能な転送データを提示する。
 
 <details>
 <summary>要求とイベント</summary>

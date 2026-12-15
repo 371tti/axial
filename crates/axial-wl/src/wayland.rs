@@ -1,5 +1,7 @@
+mod activation;
 mod decoration;
 mod dmabuf;
+mod foreign;
 mod ime;
 mod layer;
 mod screencopy;
@@ -30,6 +32,7 @@ use smithay::{
         keyboard::{FilterResult, KeyboardHandle, XkbConfig, xkb},
         pointer::{
             AxisFrame, ButtonEvent, ClickGrab, CursorImageStatus, MotionEvent, PointerHandle,
+            RelativeMotionEvent,
         },
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -58,9 +61,11 @@ use smithay::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
             },
+            ext_data_control,
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
+            wlr_data_control,
         },
         shell::{
             kde::decoration::KdeDecorationState,
@@ -154,6 +159,7 @@ pub enum WlEvent {
     ToplevelDestroyed(ToplevelSurface),
     LayersChanged,
     ConfigureAck(WlSurface),
+    ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
     MoveRequest(ToplevelSurface, u32, [f64; 2]),
     ResizeRequest(ToplevelSurface, u32, [f64; 2], xdg_toplevel::ResizeEdge),
@@ -195,6 +201,7 @@ struct ProtocolState {
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
+    activation: smithay::wayland::xdg_activation::XdgActivationState,
     kde_decoration: KdeDecorationState,
     layer_shell: WlrLayerShellState,
     shm: ShmState,
@@ -203,6 +210,9 @@ struct ProtocolState {
     dmabuf_leases: dmabuf::DmabufLeases,
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
+    ext_control: ext_data_control::DataControlState,
+    wlr_control: wlr_data_control::DataControlState,
+    foreign: foreign::Foreign,
     seats: SeatState<Self>,
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
@@ -214,12 +224,34 @@ struct ProtocolState {
     region_rects: usize,
     surface_count: usize,
     surface_requests: usize,
-    last_press: HashMap<Seat<Self>, (Serial, Option<Serial>, WlSurface)>,
+    last_press: HashMap<Seat<Self>, activation::Press>,
     foreign_toplevel_list: ForeignToplevelListState,
     foreign_toplevel_handles: HashMap<ObjectId, toplevel_list::Mapped>,
     managers: Vec<toplevel_list::Manager>,
 }
 
+fn is_shell(client: &smithay::reexports::wayland_server::Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|s| s.shell.get().is_some())
+}
+
+impl ext_data_control::DataControlHandler for ProtocolState {
+    fn data_control_state(&self) -> &ext_data_control::DataControlState {
+        &self.ext_control
+    }
+}
+impl wlr_data_control::DataControlHandler for ProtocolState {
+    fn data_control_state(&self) -> &wlr_data_control::DataControlState {
+        &self.wlr_control
+    }
+}
+smithay::delegate_ext_data_control!(ProtocolState);
+smithay::delegate_data_control!(ProtocolState);
+
+impl smithay::wayland::tablet_manager::TabletSeatHandler for ProtocolState {}
+smithay::delegate_cursor_shape!(ProtocolState);
+smithay::delegate_relative_pointer!(ProtocolState);
 delegate_output!(ProtocolState);
 smithay::delegate_viewporter!(ProtocolState);
 smithay::delegate_alpha_modifier!(ProtocolState);
@@ -348,10 +380,15 @@ impl WaylandControl {
         let handle = display.handle();
         let output = Self::make_output(0, mode, 0)?;
         screencopy::desktop_outputs(&handle);
+        foreign::register(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
+        smithay::wayland::cursor_shape::CursorShapeManagerState::new::<ProtocolState>(&handle);
+        smithay::wayland::relative_pointer::RelativePointerManagerState::new::<ProtocolState>(
+            &handle,
+        );
         AlphaModifierState::new::<ProtocolState>(&handle);
         ContentTypeState::new::<ProtocolState>(&handle);
         smithay::wayland::viewporter::ViewporterState::new::<ProtocolState>(&handle);
@@ -377,6 +414,19 @@ impl WaylandControl {
         let keyboard =
             seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
+        let primary_selection = PrimarySelectionState::new::<ProtocolState>(&handle);
+        let ext_control = ext_data_control::DataControlState::new::<ProtocolState, _>(
+            &handle,
+            Some(&primary_selection),
+            is_shell,
+        );
+        let wlr_control = wlr_data_control::DataControlState::new::<ProtocolState, _>(
+            &handle,
+            Some(&primary_selection),
+            is_shell,
+        );
+        smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<ProtocolState>(&handle);
+        smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<ProtocolState>(&handle);
         let state = ProtocolState {
             outputs: vec![output],
             output_globals: vec![Some(global)],
@@ -384,6 +434,9 @@ impl WaylandControl {
             display: handle.clone(),
             compositor,
             shell,
+            activation: smithay::wayland::xdg_activation::XdgActivationState::new::<ProtocolState>(
+                &handle,
+            ),
             kde_decoration,
             layer_shell,
             shm,
@@ -391,7 +444,10 @@ impl WaylandControl {
             dmabuf_global: None,
             dmabuf_leases: Default::default(),
             data_device,
-            primary_selection: PrimarySelectionState::new::<ProtocolState>(&handle),
+            primary_selection,
+            ext_control,
+            wlr_control,
+            foreign: Default::default(),
             seats,
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
@@ -542,9 +598,16 @@ impl WaylandControl {
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
         let seat = &self.inputs[self.selected];
         if let Some(surface) = focus {
-            self.state
-                .last_press
-                .insert(seat.clone(), (serial, None, surface));
+            self.state.last_press.insert(
+                seat.clone(),
+                activation::Press {
+                    serial,
+                    release: None,
+                    focus: surface,
+                    at: std::time::Instant::now(),
+                    issued: false,
+                },
+            );
         } else {
             self.state.last_press.remove(seat);
         }
@@ -721,6 +784,14 @@ impl WaylandControl {
         self.pointer.frame(&mut self.state);
     }
 
+    pub fn pointer_relative_motion(&mut self, event: &RelativeMotionEvent) {
+        let focus = self
+            .pointer
+            .current_focus()
+            .map(|surface| (surface, self.pointer.current_location()));
+        self.pointer.relative_motion(&mut self.state, focus, event);
+    }
+
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
         let recipient = self.pointer.current_focus();
@@ -740,7 +811,7 @@ impl WaylandControl {
         self.pointer.frame(&mut self.state);
         if pressed {
             self.record_press(serial, recipient);
-        } else if let Some((_, release, focus)) =
+        } else if let Some(activation::Press { release, focus, .. }) =
             self.state.last_press.get_mut(&self.inputs[self.selected])
             && recipient.as_ref() == Some(focus)
         {

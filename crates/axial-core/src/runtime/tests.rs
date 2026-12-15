@@ -43,6 +43,22 @@ use wayland_protocols::{
         single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
     },
 };
+use wayland_protocols::{
+    wp::{
+        cursor_shape::v1::client::{
+            wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+            wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+        },
+        relative_pointer::zv1::client::{
+            zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+            zwp_relative_pointer_v1::{self as relative, ZwpRelativePointerV1},
+        },
+    },
+    xdg::activation::v1::client::{
+        xdg_activation_token_v1::{self as token, XdgActivationTokenV1},
+        xdg_activation_v1::XdgActivationV1,
+    },
+};
 
 use super::*;
 use crate::{
@@ -51,12 +67,16 @@ use crate::{
 
 #[derive(Default)]
 struct FixedLayout {
+    activations: usize,
     relative_motion: Option<[f64; 2]>,
 }
 
 impl WindowManager for FixedLayout {
     fn update(&mut self, _: &DesktopView, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
+        if matches!(event, Event::WindowActivateRequested(_)) {
+            self.activations += 1;
+        }
         if let Event::PointerMotion {
             delta: Some(delta), ..
         } = event
@@ -110,6 +130,10 @@ struct Client {
     repeat: Option<(i32, i32)>,
     keys: Vec<(u32, wl_keyboard::KeyState)>,
     pointer_enter: Option<u32>,
+    token: Option<String>,
+    foreign_handle: Option<String>,
+    revoked: usize,
+    relative: Vec<[f64; 4]>,
 }
 
 delegate_noop!(Client: ignore ZxdgDecorationManagerV1);
@@ -128,6 +152,46 @@ impl Dispatch<ZxdgToplevelDecorationV1, ()> for Client {
         }
     }
 }
+delegate_noop!(Client: ignore XdgActivationV1);
+delegate_noop!(Client: ignore WpCursorShapeManagerV1);
+delegate_noop!(Client: ignore WpCursorShapeDeviceV1);
+delegate_noop!(Client: ignore ZwpRelativePointerManagerV1);
+impl Dispatch<XdgActivationTokenV1, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &XdgActivationTokenV1,
+        e: token::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let token::Event::Done { token } = e {
+            s.token = Some(token);
+        }
+    }
+}
+impl Dispatch<ZwpRelativePointerV1, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &ZwpRelativePointerV1,
+        e: relative::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let relative::Event::RelativeMotion {
+            dx,
+            dy,
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = e
+        {
+            s.relative.push([dx, dy, dx_unaccel, dy_unaccel]);
+        }
+    }
+}
+
 delegate_noop!(Client: ignore WpAlphaModifierV1);
 delegate_noop!(Client: ignore WpAlphaModifierSurfaceV1);
 delegate_noop!(Client: ignore ExtBackgroundEffectManagerV1);
@@ -529,6 +593,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 5, &qh, ());
     let _keyboard = seat.get_keyboard(&qh, ());
     let pointer = seat.get_pointer(&qh, ());
+    let manager: ZwpRelativePointerManagerV1 = registry.bind(
+        client.globals["zwp_relative_pointer_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let _relative = manager.get_relative_pointer(&pointer, &qh, ());
     let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 1, &qh, ());
     let root = comp.create_surface(&qh, ());
     let shell = xdg.get_xdg_surface(&root, &qh, ());
@@ -718,7 +789,27 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // edge. Only forwarded motion updates the cursor and the client.
     server.motion([12., 15.], None, 1)?;
     let delta = [190.25, -44.75];
-    server.motion([202.25, -29.75], Some(delta), 2)?;
+    let raw = (delta[0], delta[1]).into();
+    server.motion(
+        [202.25, -29.75],
+        Some(smithay::input::pointer::RelativeMotionEvent {
+            delta: raw,
+            delta_unaccel: raw,
+            utime: 2000,
+        }),
+        2,
+    )?;
+    sync(&mut client, &mut server)?;
+    assert!(client.relative.is_empty());
+    server
+        .control
+        .pointer_relative_motion(&smithay::input::pointer::RelativeMotionEvent {
+            delta: (1., 2.).into(),
+            delta_unaccel: (3., 4.).into(),
+            utime: 3000,
+        });
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.relative, [[1., 2., 3., 4.]]);
     assert_eq!(server.wm.relative_motion, Some(delta));
     assert_eq!(server.desktop.pointer, [12., 15.]);
     let hit = server.desktop.hit(&layout, None)?.unwrap();
@@ -876,6 +967,17 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // Cursor offsets change the hotspot for the whole tree, independently
     // of the zoomed window beneath it and of the current cursor buffer.
     let serial = client.pointer_enter.unwrap();
+    let shapes: WpCursorShapeManagerV1 =
+        registry.bind(client.globals["wp_cursor_shape_manager_v1"], 1, &qh, ());
+    let device = shapes.get_pointer(&pointer, &qh, ());
+    device.set_shape(serial, Shape::Text);
+    sync(&mut client, &mut server)?;
+    assert!(matches!(
+        server.desktop.cursor,
+        smithay::input::pointer::CursorImageStatus::Named(
+            smithay::input::pointer::CursorIcon::Text
+        )
+    ));
     let cursor = comp.create_surface(&qh, ());
     let badge = comp.create_surface(&qh, ());
     let badge_role = subs.get_subsurface(&badge, &cursor, &qh, ());
@@ -934,6 +1036,20 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         true,
     );
     sync(&mut client, &mut server)?;
+    let activation: XdgActivationV1 =
+        registry.bind(client.globals["xdg_activation_v1"], 1, &qh, ());
+    for (serial, count) in [(0, 0), (client.key_serial.unwrap(), 1)] {
+        let token = activation.get_activation_token(&qh, ());
+        token.set_serial(serial, &seat);
+        token.set_surface(&root);
+        token.commit();
+        sync(&mut client, &mut server)?;
+        let value = client.token.take().unwrap();
+        activation.activate(value.clone(), &root);
+        activation.activate(value, &root);
+        sync(&mut client, &mut server)?;
+        assert_eq!(server.wm.activations, count);
+    }
     let positioner = xdg.create_positioner(&qh, ());
     positioner.set_size(1, 1);
     positioner.set_anchor_rect(0, 0, 1, 1);
@@ -1137,4 +1253,121 @@ fn client_decorations_are_configured_before_surface_even_after_recreation() -> R
         decoration.destroy();
     }
     Ok(())
+}
+
+#[test]
+fn clipboard_management_is_only_advertised_to_the_shell() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
+    let (_, _, _, app) = connect(&mut server, &socket, &path)?;
+    let stream = UnixStream::connect(&path)?;
+    server.accept(&socket, Some(std::process::id()))?;
+    let (_, _, _, shell) = registry_for(&mut server, stream)?;
+    for name in [
+        "ext_data_control_manager_v1",
+        "zwlr_data_control_manager_v1",
+    ] {
+        assert!(!app.globals.contains_key(name));
+        assert!(shell.globals.contains_key(name));
+    }
+    Ok(())
+}
+
+mod foreign {
+    use super::*;
+    use wayland_protocols::xdg::foreign::zv2::client::{
+        zxdg_exported_v2::{self as exported, ZxdgExportedV2},
+        zxdg_exporter_v2::ZxdgExporterV2,
+        zxdg_imported_v2::{self as imported, ZxdgImportedV2},
+        zxdg_importer_v2::ZxdgImporterV2,
+    };
+    delegate_noop!(Client: ignore ZxdgExporterV2);
+    delegate_noop!(Client: ignore ZxdgImporterV2);
+    impl Dispatch<ZxdgExportedV2, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &ZxdgExportedV2,
+            e: exported::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let exported::Event::Handle { handle } = e {
+                s.foreign_handle = Some(handle);
+            }
+        }
+    }
+    impl Dispatch<ZxdgImportedV2, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &ZxdgImportedV2,
+            e: imported::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let imported::Event::Destroyed = e {
+                s.revoked += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn revoking_export_detaches_all_children_in_other_client() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new(MODE, &Default::default())?;
+        let (owner, _, reg, mut a) = connect(&mut server, &socket, &path)?;
+        let mut queue = owner.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let comp: wl_compositor::WlCompositor = reg.bind(a.globals["wl_compositor"], 5, &qh, ());
+        let xdg: xdg_wm_base::XdgWmBase = reg.bind(a.globals["xdg_wm_base"], 1, &qh, ());
+        let root = comp.create_surface(&qh, ());
+        let _parent = xdg.get_xdg_surface(&root, &qh, ()).get_toplevel(&qh, ());
+        let exporter: ZxdgExporterV2 = reg.bind(a.globals["zxdg_exporter_v2"], 1, &qh, ());
+        let export = exporter.export_toplevel(&root, &qh, ());
+        owner.flush()?;
+        server.dispatch();
+        server.flush()?;
+        owner.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(&mut a)?;
+        let (other, _, reg, mut b) = connect(&mut server, &socket, &path)?;
+        let mut queue = other.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let comp: wl_compositor::WlCompositor = reg.bind(b.globals["wl_compositor"], 5, &qh, ());
+        let xdg: xdg_wm_base::XdgWmBase = reg.bind(b.globals["xdg_wm_base"], 1, &qh, ());
+        let importer: ZxdgImporterV2 = reg.bind(b.globals["zxdg_importer_v2"], 1, &qh, ());
+        let import = importer.import_toplevel(a.foreign_handle.take().unwrap(), &qh, ());
+        for _ in 0..2 {
+            let child = comp.create_surface(&qh, ());
+            xdg.get_xdg_surface(&child, &qh, ()).get_toplevel(&qh, ());
+            import.set_parent_of(&child);
+        }
+        other.flush()?;
+        server.dispatch();
+        let mut tops = std::iter::from_fn(|| server.next_event())
+            .filter_map(|e| match e {
+                WlEvent::ToplevelCreated(top) => Some(top),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(tops.len(), 3);
+        let parent = tops.remove(0);
+        assert!(
+            tops.iter()
+                .all(|t| t.parent().as_ref() == Some(parent.wl_surface()))
+        );
+        export.destroy();
+        owner.flush()?;
+        server.dispatch();
+        server.flush()?;
+        other.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(&mut b)?;
+        assert_eq!(b.revoked, 1);
+        assert!(tops.iter().all(|t| t.parent().is_none()));
+        Ok(())
+    }
 }
