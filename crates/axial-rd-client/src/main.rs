@@ -1,3 +1,4 @@
+mod benchmark;
 mod cli;
 mod input;
 mod prompt;
@@ -100,7 +101,9 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
         (u64::from(w) * u64::from(h) * u64::from(fps) / 14000).clamp(100, 12000) as u32
     });
     eprintln!("Connected · {w}×{h} · AV1 · {fps} fps · {kbps} kbps · GOP {gop}");
-    eprintln!("Ctrl+Shift+Esc to disconnect · Ctrl+Shift+PgUp/PgDown to adjust bitrate");
+    if options.benchmark.is_none() {
+        eprintln!("Ctrl+Shift+Esc to disconnect · Ctrl+Shift+PgUp/PgDown to adjust bitrate");
+    }
     let sdl = sdl2::init()?;
     let display = sdl.video()?;
     let mut window = display
@@ -143,11 +146,13 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     });
     let mut held = HashSet::new();
     let mut last_ping = Instant::now();
+    let mut measurement = options.benchmark.map(benchmark::Measurement::new);
     let mut presented = 0u64;
     let mut last_stats = last_ping;
     let mut last_count = 0;
     let started = last_ping;
     let mut focused = true;
+    let mut completed = None;
     'run: loop {
         if decoder.is_finished() {
             return Err(decoder.join().unwrap().unwrap_err().into());
@@ -198,6 +203,9 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
                 {
                     if scan == Scancode::Escape {
                         break 'run;
+                    }
+                    if measurement.is_some() {
+                        continue;
                     }
                     kbps = if scan == Scancode::PageUp {
                         (kbps + 1000).min(100000)
@@ -273,6 +281,9 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             canvas.copy(&texture, None, None)?;
             canvas.present();
+            if let Some(m) = &mut measurement {
+                m.present();
+            }
             presented += 1;
             if presented == 1 {
                 eprintln!("Receiving video");
@@ -287,6 +298,12 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
             }
             thread::sleep(Duration::from_millis(2));
         }
+        if let Some(m) = &measurement
+            && let Some(elapsed) = m.elapsed_if_finished()
+        {
+            completed = Some(elapsed);
+            break;
+        }
         if stats && last_stats.elapsed() >= Duration::from_secs(1) {
             let rate = (presented - last_count) as f64 / last_stats.elapsed().as_secs_f64();
             eprintln!("{rate:.1} fps displayed · {presented} frames · target {kbps} kbps");
@@ -295,6 +312,10 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     writeln!(tcp, "quit")?;
-    eprintln!("Disconnected · {presented} frames displayed");
+    if let Some(m) = measurement {
+        m.report(completed.ok_or("計測を中止しました")?, options, w, h, kbps)?;
+    } else {
+        eprintln!("Disconnected · {presented} frames displayed");
+    }
     Ok(())
 }

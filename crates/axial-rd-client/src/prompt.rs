@@ -7,6 +7,12 @@ use rustyline::{
 
 const COMMANDS: &[(&str, &str)] = &[
     ("/connect", "[HOST[:PORT]]  接続（Enter でも可）"),
+    ("/server", "HOST[:PORT]    接続先だけ変更"),
+    ("/settings", "               現在値と既定値を比較"),
+    (
+        "/benchmark",
+        "[秒]           表示性能を測定（既定 10 秒、1–300 秒）",
+    ),
     ("/fps", "1–120          目標 FPS"),
     ("/bitrate", "100–100000     kbps または auto"),
     ("/gop", "1–600          キーフレーム間隔"),
@@ -42,7 +48,10 @@ impl Hinter for Commands {
         }
         if line == "/" {
             return Some(Suggestion(
-                "  connect  fps  bitrate  gop  stats  reset  help  quit".into(),
+                COMMANDS
+                    .iter()
+                    .map(|(name, _)| format!("  {}", &name[1..]))
+                    .collect(),
                 0,
             ));
         }
@@ -71,6 +80,52 @@ impl Completer for Commands {
     }
 }
 
+fn settings(o: &Options) {
+    let defaults = Options::parse_from(["axial-rd-client"]);
+    println!(
+        "\n  設定          {:<24}既定値              変更方法",
+        "現在値"
+    );
+    for (name, current, default, command) in [
+        (
+            "接続先    ",
+            o.addr.clone(),
+            defaults.addr,
+            "/server HOST[:PORT]",
+        ),
+        (
+            "目標 FPS  ",
+            o.fps.to_string(),
+            defaults.fps.to_string(),
+            "/fps 1–120",
+        ),
+        (
+            "映像 kbps ",
+            o.bitrate.map_or("auto".into(), |v| v.to_string()),
+            "auto".into(),
+            "/bitrate auto | 100–100000",
+        ),
+        (
+            "GOP 長    ",
+            o.gop.to_string(),
+            defaults.gop.to_string(),
+            "/gop 1–600",
+        ),
+        (
+            "統計表示  ",
+            if o.stats { "ON" } else { "OFF" }.into(),
+            "OFF".into(),
+            "/stats",
+        ),
+    ] {
+        let mark = if current == default { " " } else { "*" };
+        println!("  {name} {mark}  {current:<21}{default:<20}{command}");
+    }
+    println!(
+        "  * 変更済み  ·  auto は解像度と FPS から決定（上限 12000 kbps）  ·  /reset で初期化\n"
+    );
+}
+
 fn status(o: &Options) {
     let rate = o
         .bitrate
@@ -92,7 +147,7 @@ pub fn start(mut options: Options) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "  接続先を入力 または Enter で接続  ·  / で一覧  ·  Tab 補完  ·  ↑ 履歴  ·  Ctrl+D 終了"
     );
-    println!("  接続中は Ctrl+Shift+Esc でここに戻ります。\n");
+    println!("  /settings 設定一覧  ·  /benchmark 表示性能  ·  Ctrl+Shift+Esc で切断\n");
     status(&options);
     loop {
         let line = match editor.readline("› ") {
@@ -113,6 +168,27 @@ pub fn start(mut options: Options) -> Result<(), Box<dyn std::error::Error>> {
                     println!("  {name:<11} {usage}");
                 }
                 println!("  例  /fps 60  →  /bitrate 12000  →  workstation:7410");
+            }
+            "/settings" if value.is_empty() => {
+                settings(&options);
+                continue;
+            }
+            "/server" => match endpoint(value) {
+                Ok(addr) => options.addr = addr,
+                Err(e) => eprintln!("  {e}"),
+            },
+            "/benchmark" => {
+                let seconds = if value.is_empty() { "10" } else { value };
+                let Ok(args) = Options::try_parse_from(["axial-rd-client", "--benchmark", seconds])
+                else {
+                    eprintln!("  /benchmark には 1〜300 の秒数を指定してください。");
+                    continue;
+                };
+                options.benchmark = args.benchmark;
+                if let Err(e) = crate::run(&options) {
+                    eprintln!("  計測終了 · {e}");
+                }
+                options.benchmark = None;
             }
             "/reset" => options = Options::parse_from(["axial-rd-client"]),
             "/stats" if value.is_empty() => options.stats = !options.stats,

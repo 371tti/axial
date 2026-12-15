@@ -332,8 +332,13 @@ cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 -
 › /fps 60
 › /bitrate auto
 › /stats
+› /settings
+› /server workstation:7410
+› /benchmark 10
 › workstation:7410
 ```
+
+`/settings` は現在値と既定値を表示します。`/server HOST[:PORT]` は接続せずに接続先を変更します。`/benchmark [seconds]` は選択中のサーバーへ接続し、指定秒数（1〜300、既定10秒）計測して自動切断します。計測は初回フレーム表示後のクライアント SDL present 間隔で、FPS、間隔の p95 と最大値を出力します。ネットワーク遅延は計測しません。
 
 切断後は設定を保持したままプロンプトに戻ります。Enter で再接続、`/reset` で初期化、`/quit` または Ctrl+D で終了します。履歴と設定はプロセス内だけで保持します。
 
@@ -345,6 +350,7 @@ cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 -
 | `-b, --bitrate` | 目標 kbps（100〜100000） | 解像度と FPS から自動計算、上限 12000 |
 | `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 60 |
 | `-s, --stats` | 毎秒、表示 FPS と累積フレーム数を端末に出力 | 無効 |
+| `--benchmark 10` | 初回表示後にクライアントの SDL present 間隔を計測し、FPS・間隔の p95・最大値を出力して自動切断（1〜300秒） | 無効 |
 
 `--help` で使用例、`--version` でバージョンを表示します。終了コードは正常終了が 0、接続・実行エラーが 1、引数エラーが 2 です。
 

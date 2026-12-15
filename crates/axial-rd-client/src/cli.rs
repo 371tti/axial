@@ -38,6 +38,10 @@ pub struct Options {
     #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=600))]
     pub gop: u32,
 
+    /// Measure client display cadence and disconnect after 1–300 seconds
+    #[arg(long, value_name = "SECONDS", conflicts_with = "interactive", value_parser = clap::value_parser!(u32).range(1..=300))]
+    pub benchmark: Option<u32>,
+
     /// Print displayed FPS and frame count every second
     #[arg(short, long)]
     pub stats: bool,
