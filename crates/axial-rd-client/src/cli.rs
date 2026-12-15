@@ -1,0 +1,55 @@
+use clap::Parser;
+use std::net::{IpAddr, SocketAddr};
+
+/// View and control an Axial viewport in full screen over unencrypted TCP and UDP.
+#[derive(Parser)]
+#[command(
+    version,
+    after_help = "\
+Examples:
+  axial-rd-client
+  axial-rd-client workstation --fps 60 --bitrate 12000
+  axial-rd-client [::1]:7410 --stats
+
+Shortcuts:
+  Ctrl+Shift+Esc          Disconnect
+  Ctrl+Shift+PgUp/PgDown  Adjust bitrate by 1000 kbps
+
+Use only on trusted networks."
+)]
+pub struct Options {
+    /// Server address (default port 7410)
+    #[arg(value_name = "HOST[:PORT]", default_value = "127.0.0.1", value_parser = endpoint)]
+    pub addr: String,
+
+    /// Target frame rate (1–120)
+    #[arg(short, long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=120))]
+    pub fps: u32,
+
+    /// AV1 bitrate (100–100000 kbps, default auto up to 12000)
+    #[arg(short, long, value_name = "KBPS", value_parser = clap::value_parser!(u32).range(100..=100000))]
+    pub bitrate: Option<u32>,
+
+    /// Keyframe interval (1–600 frames)
+    #[arg(short, long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=600))]
+    pub gop: u32,
+
+    /// Print displayed FPS and frame count every second
+    #[arg(short, long)]
+    pub stats: bool,
+}
+
+fn endpoint(value: &str) -> Result<String, &'static str> {
+    if let Ok(ip) = value.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, 7410).to_string());
+    }
+    let (host, port) = value.rsplit_once(':').unwrap_or((value, "7410"));
+    if host.is_empty()
+        || host.contains(char::is_whitespace)
+        || (host.contains(':') && value.parse::<SocketAddr>().is_err())
+        || !matches!(port.parse::<u16>(), Ok(1..))
+    {
+        return Err("expected HOST or HOST:PORT (1–65535), e.g. workstation:7410 or [::1]:7410");
+    }
+    Ok(format!("{host}:{port}"))
+}

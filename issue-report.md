@@ -49,7 +49,7 @@
   - [x] 接続ごとに新規 Viewport を生成して独立した Seat を割り当てる。複数同時接続と切断時の解放に対応。
   - [x] TCP でキー、ボタン、ポインタ移動、スクロールを受信。初期版は暗号化なし。
   - [x] TCP の video コマンドで FPS・CBR・GOP 長を変更。
-  - [x] クライアント引数で FPS、kbps、GOP を指定。接続中は Ctrl + Shift + PageUp / PageDown で kbps を変更。
+  - [x] CLI で接続先と --fps、--bitrate、--gop を指定。--stats で表示 FPS を確認。接続中は Ctrl + Shift + PageUp / PageDown で kbps を変更。
   - [x] 合成後の各 Viewport を `vidr` 経由で `ash` の Vulkan Video AV1 でエンコードし UDP で転送。
   - [x] SDL2 と dav1d で全画面表示。Mod、主要キー、メディアキー、マウスを転送。
   - [x] 640×360 の高 CBR で AV1 解析に失敗。500 kbps で初回表示でき、12000 kbps では先頭から失敗していた。対応範囲内で最小 QIndex を 1 以上に指定。

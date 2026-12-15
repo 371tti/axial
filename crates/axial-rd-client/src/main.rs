@@ -1,6 +1,8 @@
+mod cli;
 mod input;
 mod video;
 
+use clap::Parser;
 use dav1d::PlanarImageComponent::{U, V, Y};
 use sdl2::{
     event::{Event, WindowEvent},
@@ -10,9 +12,9 @@ use sdl2::{
 };
 use std::{
     collections::HashSet,
-    env,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{TcpStream, UdpSocket},
+    net::{TcpStream, ToSocketAddrs, UdpSocket},
+    process::ExitCode,
     thread,
     time::{Duration, Instant},
 };
@@ -29,20 +31,39 @@ fn reply(reader: &mut BufReader<TcpStream>) -> io::Result<String> {
     Ok(line)
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args().skip(1);
-    let addr = args.next().unwrap_or_else(|| "127.0.0.1:7410".into());
-    let fps: u32 = args.next().as_deref().unwrap_or("30").parse()?;
-    let bitrate = args.next().map(|s| s.parse::<u32>()).transpose()?;
-    let gop: u32 = args.next().as_deref().unwrap_or("60").parse()?;
-    if args.next().is_some()
-        || !(1..=120).contains(&fps)
-        || bitrate.is_some_and(|v| !(100..=100000).contains(&v))
-        || !(1..=600).contains(&gop)
-    {
-        return Err("usage: axial-rd-client HOST:PORT [FPS [KBPS [GOP]]]".into());
+fn main() -> ExitCode {
+    let options = cli::Options::parse();
+    match run(&options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("axial-rd-client: {}: {error}", options.addr);
+            ExitCode::FAILURE
+        }
     }
-    let mut tcp = TcpStream::connect(addr)?;
+}
+
+fn connect(addr: &str) -> io::Result<TcpStream> {
+    let mut error = io::Error::other("no address found");
+    for remote in addr.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&remote, Duration::from_secs(5)) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => error = e,
+        }
+    }
+    Err(error)
+}
+
+fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
+    let cli::Options {
+        ref addr,
+        fps,
+        bitrate,
+        gop,
+        stats,
+    } = *options;
+    eprintln!("Connecting to {addr} (unencrypted) …");
+    let mut tcp = connect(addr)
+        .map_err(|e| format!("connection failed ({e}). Check the server address and TCP port."))?;
     tcp.set_nodelay(true)?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
     tcp.set_read_timeout(Some(Duration::from_secs(15)))?;
@@ -67,6 +88,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut kbps = bitrate.unwrap_or_else(|| {
         (u64::from(w) * u64::from(h) * u64::from(fps) / 14000).clamp(100, 12000) as u32
     });
+    eprintln!("Connected · {w}×{h} · AV1 · {fps} fps · {kbps} kbps · GOP {gop}");
+    eprintln!("Ctrl+Shift+Esc to disconnect · Ctrl+Shift+PgUp/PgDown to adjust bitrate");
     let sdl = sdl2::init()?;
     let display = sdl.video()?;
     let mut window = display
@@ -86,14 +109,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let acknowledgements = thread::spawn(move || -> io::Result<()> {
         loop {
             let answer = reply(&mut reader)?;
-            if answer.trim() != "OK" {
-                eprintln!("video {answer}");
+            if stats && answer.trim() != "OK" {
+                eprintln!(
+                    "Video stream generation {}",
+                    answer.trim_start_matches("OK ").trim()
+                );
             }
         }
     });
     let mut held = HashSet::new();
     let mut last_ping = Instant::now();
     let mut presented = 0u64;
+    let mut last_stats = last_ping;
+    let mut last_count = 0;
+    let started = last_ping;
     let mut focused = true;
     'run: loop {
         if decoder.is_finished() {
@@ -221,13 +250,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             canvas.copy(&texture, None, None)?;
             canvas.present();
             presented += 1;
-            if presented == 1 || presented == 30 {
-                eprintln!("presented {w}x{h} AV1 frame {presented}");
+            if presented == 1 {
+                eprintln!("Receiving video");
             }
         } else {
+            if presented == 0 && started.elapsed() >= Duration::from_secs(15) {
+                return Err(format!(
+                    "no decoded frame after 15 s. Check UDP port {} and the server encoder log.",
+                    tcp.local_addr()?.port()
+                )
+                .into());
+            }
             thread::sleep(Duration::from_millis(2));
+        }
+        if stats && last_stats.elapsed() >= Duration::from_secs(1) {
+            let rate = (presented - last_count) as f64 / last_stats.elapsed().as_secs_f64();
+            eprintln!("{rate:.1} fps displayed · {presented} frames · target {kbps} kbps");
+            last_count = presented;
+            last_stats = Instant::now();
         }
     }
     writeln!(tcp, "quit")?;
+    eprintln!("Disconnected · {presented} frames displayed");
     Ok(())
 }

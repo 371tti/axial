@@ -321,10 +321,21 @@ cargo run -p axial-rd-server
 クライアント側には SDL2 と dav1d の開発ライブラリが必要です。別の端末から以下で接続します。
 
 ```bash
-cargo run --release -p axial-rd-client -- 127.0.0.1:7410
+cargo run --release -p axial-rd-client
+# 別ホストへの接続例
+cargo run --release -p axial-rd-client -- workstation --fps 60 --bitrate 12000 --stats
 ```
 
-引数の順序は `HOST:PORT [FPS [KBPS [GOP]]]` です。既定は 30 FPS、解像度と FPS に応じたビットレート（上限 12000 kbps）、GOP 長 60 です。低解像度で映像が途切れる場合はビットレートを下げてください。別マシンから使う場合はサーバーにも待受 IP とポートを渡し、TCP と同じクライアント側ポートへ UDP が届くようにします。
+接続先は `HOST[:PORT]`、既定は `127.0.0.1:7410` です。別マシンから使う場合はサーバーにも待受 IP とポートを渡し、クライアントの TCP 送信元と同じポートへ UDP が届くようにします。暗号化されないため信頼できるネットワーク内で使ってください。
+
+| オプション | 内容 | 既定 |
+|---|---|---|
+| `-f, --fps` | 目標 FPS（1〜120） | 30 |
+| `-b, --bitrate` | 目標 kbps（100〜100000） | 解像度と FPS から自動計算、上限 12000 |
+| `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 60 |
+| `-s, --stats` | 毎秒、表示 FPS と累積フレーム数を端末に出力 | 無効 |
+
+`--help` で使用例、`--version` でバージョンを表示します。終了コードは正常終了が 0、接続・実行エラーが 1、引数エラーが 2 です。
 
 - Ctrl + Shift + Esc で終了
 - Ctrl + Shift + PageUp / PageDown でビットレートを 1000 kbps ずつ増減
