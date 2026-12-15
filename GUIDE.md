@@ -169,6 +169,15 @@ animation:
 
 YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
 
+Noctalia のランチャーを使う場合は、次の設定を既存の YAML に統合します。再起動後に Mod + Space でランチャーを開き、アプリ名を入力して Enter で起動できます。端末から開くコマンドは `noctalia msg panel-open launcher` です。
+
+```yaml
+shell: [noctalia]
+shortcuts:
+  commands:
+    Mod+Space: [noctalia, msg, panel-open, launcher]
+```
+
 ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
 
 起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。
