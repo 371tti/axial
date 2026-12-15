@@ -1,5 +1,6 @@
 //! One pool connection per TCP session. Closing it releases keys, seat and viewport.
 use axial_rd_protocol::HELLO;
+mod account;
 mod convert;
 mod lan;
 mod shared;
@@ -148,50 +149,66 @@ fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         };
-        if let Some(settings) = request.strip_prefix("video ") {
-            generation += 1;
-            stream = None;
-            match Video::start(
-                seat,
-                udp.try_clone()?,
-                destination,
-                size,
-                generation,
-                settings,
-            ) {
-                Ok(video) => {
-                    stream = Some(video);
-                    writeln!(control, "OK {generation}")?;
-                }
-                Err(e) => writeln!(control, "ERR {e}")?,
-            }
-            continue;
-        }
-        match request.as_str() {
-            "quit" => return Ok(()),
-            "ping" => (),
-            "stop" => stream = None,
-            _ => {
-                // Never expose the local management or capture commands to the network.
-                let mut args = request.split_ascii_whitespace();
-                match (args.next(), args.next(), args.next(), args.next()) {
-                    (Some(op @ ("move" | "key" | "button" | "scroll")), Some(a), Some(b), None) => {
-                        seat.command(&format!("{op} {a} {b}"))?;
+        // A capture can take a full refresh interval. Drain a bounded batch of
+        // queued input before starting another one, preserving key/button order.
+        for request in std::iter::once(request).chain(rx.try_iter()).take(32) {
+            if let Some(settings) = request.strip_prefix("video ") {
+                generation += 1;
+                stream = None;
+                match Video::start(
+                    seat,
+                    udp.try_clone()?,
+                    destination,
+                    size,
+                    generation,
+                    settings,
+                ) {
+                    Ok(video) => {
+                        stream = Some(video);
+                        writeln!(control, "OK {generation}")?;
                     }
-                    _ => return Err(io::ErrorKind::InvalidData.into()),
+                    Err(e) => writeln!(control, "ERR {e}")?,
+                }
+                continue;
+            }
+            match request.as_str() {
+                "quit" => return Ok(()),
+                "ping" => (),
+                "stop" => stream = None,
+                _ => {
+                    // Never expose the local management or capture commands to the network.
+                    let mut args = request.split_ascii_whitespace();
+                    match (args.next(), args.next(), args.next(), args.next()) {
+                        (
+                            Some(op @ ("move" | "key" | "button" | "scroll")),
+                            Some(a),
+                            Some(b),
+                            None,
+                        ) => {
+                            seat.command(&format!("{op} {a} {b}"))?;
+                        }
+                        _ => return Err(io::ErrorKind::InvalidData.into()),
+                    }
                 }
             }
+            writeln!(control, "OK")?;
         }
-        writeln!(control, "OK")?;
     }
 }
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let addr = args.next().unwrap_or_else(|| "127.0.0.1".into());
+    if addr == "passwd" {
+        let user = args
+            .next()
+            .filter(|_| args.next().is_none())
+            .ok_or_else(|| io::Error::other("usage: axial-rd-server passwd USER"))?;
+        return account::save(&user);
+    }
     if matches!(addr.as_str(), "--help" | "-h") {
         println!(
-            "Usage: axial-rd-server [IP[:PORT]]\nLocal: 127.0.0.1:7410 (default)\nLAN:   axial-rd-server 0.0.0.0  (TCP + UDP, unencrypted)"
+            "Usage: axial-rd-server [IP[:PORT]]\n       axial-rd-server passwd USER\nLocal: 127.0.0.1:7410 (default)\nLAN:   axial-rd-server 0.0.0.0  (TCP + UDP, unencrypted)"
         );
         return Ok(());
     }

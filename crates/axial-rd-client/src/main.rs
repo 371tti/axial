@@ -1,6 +1,8 @@
 use axial_rd_protocol::HELLO;
 mod benchmark;
 mod cli;
+#[cfg(windows)]
+mod gpu_decoder;
 mod input;
 mod prompt;
 mod video;
@@ -25,7 +27,7 @@ use std::{
 
 fn reply(reader: &mut BufReader<TcpStream>) -> io::Result<String> {
     let mut line = String::new();
-    reader.take(256).read_line(&mut line)?;
+    reader.take(1024).read_line(&mut line)?;
     if !line.ends_with('\n') {
         return Err(io::Error::other("server disconnected"));
     }
@@ -66,6 +68,34 @@ fn connect(addr: &str) -> io::Result<TcpStream> {
     Err(error)
 }
 
+fn flush_move(
+    tcp: &mut TcpStream,
+    canvas: &sdl2::render::Canvas<sdl2::video::Window>,
+    target: [u32; 2],
+    pending: &mut Option<(i32, i32)>,
+    last_sent: &mut Instant,
+    force: bool,
+) -> io::Result<()> {
+    if !force && last_sent.elapsed() < Duration::from_millis(8) {
+        return Ok(());
+    }
+    let Some((x, y)) = pending.take() else {
+        return Ok(());
+    };
+    let (width, height) = canvas.window().size();
+    let scale = |v: i32, from: u32, to: u32| {
+        (v.max(0) as u64 * to as u64 / from.max(1) as u64).min((to - 1) as u64)
+    };
+    writeln!(
+        tcp,
+        "move {} {}",
+        scale(x, width, target[0]),
+        scale(y, height, target[1])
+    )?;
+    *last_sent = Instant::now();
+    Ok(())
+}
+
 fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     let cli::Options {
         ref addr,
@@ -92,16 +122,34 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
         None => writeln!(tcp, "{HELLO}")?,
     }
     let mut challenge = reply(&mut reader)?;
-    if challenge.trim_end() == "OK AUTH" {
-        let token = match std::env::var("AXIAL_RD_TOKEN") {
-            Ok(value) => value,
-            Err(_) if io::stdin().is_terminal() => rpassword::prompt_password("接続コード: ")?,
-            Err(_) => return Err("set AXIAL_RD_TOKEN for non-interactive LAN access".into()),
-        };
-        if !(12..=128).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("invalid connection code".into());
+    if challenge.trim_end() == "OK LOGIN" {
+        let mut name = options
+            .user
+            .clone()
+            .or_else(|| std::env::var("AXIAL_RD_USER").ok())
+            .unwrap_or_default();
+        if name.is_empty() && io::stdin().is_terminal() {
+            eprint!("RD ユーザー名: ");
+            io::stdin().read_line(&mut name)?;
         }
-        writeln!(tcp, "{token}")?;
+        let user = axial_rd_protocol::login::username(name.trim())?;
+        let password = match std::env::var("AXIAL_RD_PASSWORD") {
+            Ok(s) => s,
+            Err(_) if io::stdin().is_terminal() => {
+                rpassword::prompt_password(format!("{user}@{addr} パスワード: "))?
+            }
+            Err(_) => return Err("set AXIAL_RD_PASSWORD for non-interactive login".into()),
+        };
+        let proof = axial_rd_protocol::login::authenticate(user, password.as_bytes(), |request| {
+            writeln!(tcp, "{request}")?;
+            let response = reply(&mut reader)?;
+            Ok(response
+                .trim_end()
+                .strip_prefix("OK ")
+                .ok_or_else(|| io::Error::other("invalid login response"))?
+                .to_owned())
+        })?;
+        writeln!(tcp, "{proof}")?;
         challenge = reply(&mut reader)?;
     }
     let probe = challenge
@@ -169,6 +217,8 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     });
     let mut held = HashSet::new();
     let mut last_ping = Instant::now();
+    let mut last_move_sent = Instant::now();
+    let mut pending_move = None;
     let mut measurement = options.benchmark.map(benchmark::Measurement::new);
     let mut presented = 0u64;
     let mut last_stats = last_ping;
@@ -199,6 +249,7 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
                     ..
                 } => {
                     focused = false;
+                    pending_move = None;
                     for (op, key) in held.drain() {
                         writeln!(tcp, "{op} {key} up")?;
                     }
@@ -255,16 +306,20 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
                     input::button(mouse_btn).map(|b| ("button", b, false))
                 }
                 Event::MouseMotion { x, y, .. } => {
-                    let (width, height) = canvas.window().size();
-                    let scale = |v: i32, from: u32, to: u32| {
-                        (v.max(0) as u64 * to as u64 / from.max(1) as u64).min((to - 1) as u64)
-                    };
-                    writeln!(tcp, "move {} {}", scale(x, width, w), scale(y, height, h))?;
+                    pending_move = Some((x, y));
                     continue;
                 }
                 Event::MouseWheel {
                     x, y, direction, ..
                 } => {
+                    flush_move(
+                        &mut tcp,
+                        &canvas,
+                        [w, h],
+                        &mut pending_move,
+                        &mut last_move_sent,
+                        true,
+                    )?;
                     let sign = if direction == MouseWheelDirection::Flipped {
                         -1
                     } else {
@@ -280,6 +335,16 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => continue,
             };
+            // Preserve the pointer position before a click or key event, while
+            // allowing high-rate motion events to collapse to the latest point.
+            flush_move(
+                &mut tcp,
+                &canvas,
+                [w, h],
+                &mut pending_move,
+                &mut last_move_sent,
+                true,
+            )?;
             if let Some((op, key, down)) = input {
                 let changed = if down {
                     held.insert((op, key))
@@ -291,6 +356,14 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        flush_move(
+            &mut tcp,
+            &canvas,
+            [w, h],
+            &mut pending_move,
+            &mut last_move_sent,
+            false,
+        )?;
         let picture = latest.lock().unwrap().take();
         if let Some(pic) = picture {
             #[cfg(windows)]

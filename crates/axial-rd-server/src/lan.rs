@@ -18,33 +18,17 @@ type Pending = HashMap<(IpAddr, String), mpsc::SyncSender<SocketAddr>>;
 pub struct Lan {
     pub socket: UdpSocket,
     pending: Arc<Mutex<Pending>>,
-    token: Option<String>,
+    account: Option<axial_rd_protocol::login::Account>,
 }
 
 impl Lan {
     pub fn bind(addr: SocketAddr) -> io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_write_timeout(Some(Duration::from_secs(1)))?;
-        let token = if addr.ip().is_loopback() {
+        let account = if addr.ip().is_loopback() {
             None
         } else {
-            match std::env::var("AXIAL_RD_TOKEN") {
-                Ok(s)
-                    if (12..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic()) =>
-                {
-                    Some(s)
-                }
-                Err(std::env::VarError::NotPresent) => {
-                    let key = code()?;
-                    eprintln!("接続コード（起動ごとに変更）: {key}");
-                    Some(key)
-                }
-                _ => {
-                    return Err(io::Error::other(
-                        "AXIAL_RD_TOKEN must contain 12–128 printable ASCII characters without spaces",
-                    ));
-                }
-            }
+            Some(super::account::load()?)
         };
         let pending = Arc::new(Mutex::new(Pending::new()));
         let probes = pending.clone();
@@ -71,18 +55,22 @@ impl Lan {
         Ok(Self {
             socket,
             pending,
-            token,
+            account,
         })
     }
 
     pub fn negotiate(&self, peer: &mut std::io::BufReader<TcpStream>) -> io::Result<SocketAddr> {
-        if let Some(token) = &self.token {
+        if let Some(account) = &self.account {
             peer.get_ref()
                 .set_read_timeout(Some(Duration::from_secs(90)))?;
-            writeln!(peer.get_mut(), "OK AUTH")?;
-            if super::line(peer)? != *token {
-                writeln!(peer.get_mut(), "ERR incorrect connection code")?;
-                return Err(io::ErrorKind::PermissionDenied.into());
+            writeln!(peer.get_mut(), "OK LOGIN")?;
+            let request = super::line(peer)?;
+            if let Err(e) = account.verify(&request, |response| {
+                writeln!(peer.get_mut(), "OK {response}")?;
+                super::line(peer)
+            }) {
+                writeln!(peer.get_mut(), "ERR login failed")?;
+                return Err(e);
             }
             peer.get_ref()
                 .set_read_timeout(Some(Duration::from_secs(15)))?;

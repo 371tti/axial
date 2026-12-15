@@ -299,13 +299,30 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn cursors(
         &self,
         id: usize,
+        camera: Camera,
     ) -> impl Iterator<Item = ([f64; 2], &CursorImageStatus)> {
-        self.controls
+        let desktop = &self.desktop;
+        let size = desktop.views[&id].size;
+        let primary = (desktop.active, desktop.pointer, &desktop.cursor);
+        let others = self
+            .controls
             .seats
             .iter()
-            .enumerate()
-            .filter_map(move |(index, seat)| {
-                (index != 0 && seat.viewport == Some(id)).then_some((seat.pointer, &seat.cursor))
+            .skip(1)
+            .filter_map(|seat| Some((seat.viewport?, seat.pointer, &seat.cursor)));
+        std::iter::once(primary)
+            .chain(others)
+            .filter_map(move |(source_id, pointer, cursor)| {
+                // Keep the owning pointer fixed even while its camera is animating.
+                if source_id == id {
+                    return Some((pointer, cursor));
+                }
+                let source = desktop.views[&source_id].camera;
+                let origin = camera.screen_position(source.origin, source.fractional_offset);
+                let position = [0, 1].map(|i| origin[i] + pointer[i] * camera.scale / source.scale);
+                (0..2)
+                    .all(|i| (0.0..f64::from(size[i])).contains(&position[i]))
+                    .then_some((position, cursor))
             })
     }
 
@@ -740,7 +757,8 @@ impl<W: WindowManager> Runtime<W> {
         let viewport = self.controls.seats[index]
             .viewport
             .ok_or("seat has no viewport")?;
-        self.desktop.dirty |= self.desktop.output_for(viewport).is_some();
+        // A seat cursor can be visible on any overlapping physical viewport.
+        self.desktop.dirty = true;
         let hit = self
             .desktop
             .hit_on(&layout, grab.as_ref(), pointer, viewport)?;

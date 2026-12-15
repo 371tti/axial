@@ -1,8 +1,7 @@
 #[cfg(windows)]
-use dav1d::{DecodedFrame as Picture, DecoderConfig};
-use dav1d::{Decoder, PixelLayout};
+use crate::gpu_decoder::{DecoderState, Picture};
 #[cfg(not(windows))]
-use dav1d::{Picture, Settings};
+use dav1d::{Decoder, Picture, PixelLayout, Settings};
 use std::{
     io,
     net::UdpSocket,
@@ -53,22 +52,16 @@ pub fn receive(
     thread::Builder::new()
         .name("rd-decode".into())
         .spawn(move || {
-            let limit = size[0] * size[1];
             #[cfg(not(windows))]
             let mut decoder = {
+                let limit = size[0] * size[1];
                 let mut settings = Settings::default();
                 settings.set_max_frame_delay(1);
                 settings.set_frame_size_limit(limit);
                 Decoder::with_settings(&settings).map_err(io::Error::other)?
             };
             #[cfg(windows)]
-            let mut decoder = Decoder::new(DecoderConfig {
-                max_frame_delay: 1,
-                frame_size_limit: Some(limit),
-                n_threads: 0,
-                ..DecoderConfig::new()
-            })
-            .map_err(io::Error::other)?;
+            let mut decoder = DecoderState::new(size)?;
             let mut packet = [0u8; 1201];
             let mut generation = 0;
             let mut current: Option<Frame> = None;
@@ -110,6 +103,9 @@ pub fn receive(
                     generation = epoch;
                     next = 0;
                     current = None;
+                    #[cfg(windows)]
+                    decoder.reset()?;
+                    #[cfg(not(windows))]
                     decoder.flush();
                     waiting_for_keyframe = true;
                 }
@@ -127,6 +123,9 @@ pub fn receive(
                     continue;
                 }
                 if id != next {
+                    #[cfg(windows)]
+                    decoder.reset()?;
+                    #[cfg(not(windows))]
                     decoder.flush();
                     waiting_for_keyframe = true;
                 }
@@ -137,15 +136,37 @@ pub fn receive(
                 }
                 let bytes = current.take().unwrap().bytes;
                 waiting_for_keyframe = false;
+                #[cfg(windows)]
+                let decoded = match decoder.decode(&bytes) {
+                    Ok(frame) => frame,
+                    Err(e) => {
+                        eprintln!("AV1 frame {id}: {e}");
+                        #[cfg(windows)]
+                        decoder.reset()?;
+                        #[cfg(not(windows))]
+                        decoder.flush();
+                        waiting_for_keyframe = true;
+                        continue;
+                    }
+                };
                 #[cfg(not(windows))]
                 let result = decoder.send_data(bytes, None, None, None);
-                #[cfg(windows)]
-                let result = decoder.decode(&bytes);
+                #[cfg(not(windows))]
                 if let Err(e) = result {
                     eprintln!("AV1 frame {id}: {e}");
+                    #[cfg(windows)]
+                    decoder.reset()?;
+                    #[cfg(not(windows))]
                     decoder.flush();
                     waiting_for_keyframe = true;
                     continue;
+                }
+                #[cfg(windows)]
+                if let Some(pic) = decoded {
+                    let Some(latest) = latest.upgrade() else {
+                        return Ok(());
+                    };
+                    *latest.lock().unwrap() = Some(pic);
                 }
                 loop {
                     #[cfg(not(windows))]
@@ -154,9 +175,10 @@ pub fn receive(
                         result => result.map(Some),
                     };
                     #[cfg(windows)]
-                    let picture = decoder.next_frame();
+                    let picture: io::Result<Option<Picture>> = Ok(None);
                     match picture {
                         Ok(Some(pic)) => {
+                            #[cfg(not(windows))]
                             if [pic.width(), pic.height()] != size.map(|v| v as _)
                                 || pic.bit_depth() != 8
                                 || pic.pixel_layout() != PixelLayout::I420
@@ -171,6 +193,9 @@ pub fn receive(
                         Ok(None) => break,
                         Err(e) => {
                             eprintln!("AV1: {e}");
+                            #[cfg(windows)]
+                            decoder.reset()?;
+                            #[cfg(not(windows))]
                             decoder.flush();
                             waiting_for_keyframe = true;
                             break;

@@ -1,5 +1,5 @@
 //! Wire constraints shared by the standalone client, server and local viewport control.
-pub const HELLO: &str = "AXIAL-RD/3";
+pub const HELLO: &str = "AXIAL-RD/4";
 
 pub fn resolution(value: &str) -> Result<(u32, u32), &'static str> {
     let (w, h) = value
@@ -32,3 +32,6 @@ fn viewport_limits() {
         assert!(resolution(invalid).is_err());
     }
 }
+
+#[cfg(feature = "login")]
+pub mod login;

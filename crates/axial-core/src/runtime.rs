@@ -762,11 +762,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.refresh_pointer(&layout)?;
                     self.drain_wayland()?;
                 }
-                let cursors = (viewport == self.desktop.active)
-                    .then_some((self.desktop.pointer, &self.desktop.cursor))
-                    .into_iter()
-                    .chain(self.cursors(viewport))
-                    .filter(|_| cursor);
+                let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
                 let list = self.desktop.draw_viewport(&layout, viewport, cursors)?;
                 let time = start.elapsed().as_secs_f32();
                 let local = stream.is_none()

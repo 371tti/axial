@@ -27,6 +27,10 @@ pub struct Options {
     #[arg(value_name = "HOST[:PORT]", default_value = "127.0.0.1", value_parser = endpoint)]
     pub addr: String,
 
+    /// RD account name (prompt if omitted)
+    #[arg(short, long)]
+    pub user: Option<String>,
+
     /// Target frame rate (1–120)
     #[arg(short, long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=120))]
     pub fps: u32,
