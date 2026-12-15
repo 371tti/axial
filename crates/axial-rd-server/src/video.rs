@@ -83,7 +83,10 @@ impl Video {
         );
         let (recycle, free) = mpsc::channel();
         let (submit, frames) = mpsc::channel::<Vec<u8>>();
-        recycle.send(vec![0; w * h * 4]).unwrap();
+        // One buffer for the encoder and one for capture. Never queue a third frame.
+        for _ in 0..2 {
+            recycle.send(vec![0; w * h * 4]).unwrap();
+        }
         thread::Builder::new()
             .name("rd-av1".into())
             .spawn(move || {
