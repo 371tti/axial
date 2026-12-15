@@ -111,7 +111,14 @@ impl Video {
                         // vidr waits for the general queue's input copy before returning.
                         encoder.send(&frame, pts as i64, 1)?;
                         while let Some(packet) = encoder.receive() {
-                            transmit(&udp, peer, generation, sequence, &packet.data)?;
+                            transmit(
+                                &udp,
+                                peer,
+                                generation,
+                                sequence,
+                                packet.keyframe,
+                                &packet.data,
+                            )?;
                             sequence = sequence.wrapping_add(1);
                         }
                         if recycle.send(slot).is_err() {
@@ -200,6 +207,7 @@ fn transmit(
     peer: SocketAddr,
     generation: u32,
     frame: u32,
+    keyframe: bool,
     data: &[u8],
 ) -> io::Result<()> {
     let mut packet = [0u8; 1200];
@@ -208,7 +216,9 @@ fn transmit(
     packet[8..12].copy_from_slice(&frame.to_be_bytes());
     packet[12..16].copy_from_slice(&(data.len() as u32).to_be_bytes());
     for (index, chunk) in data.chunks(1180).enumerate() {
-        packet[16..20].copy_from_slice(&((index * 1180) as u32).to_be_bytes());
+        let offset = (index * 1180) as u32;
+        packet[16..20]
+            .copy_from_slice(&(offset | if keyframe { 1 << 31 } else { 0 }).to_be_bytes());
         packet[20..20 + chunk.len()].copy_from_slice(chunk);
         udp.send_to(&packet[..20 + chunk.len()], peer)?;
     }

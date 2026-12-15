@@ -48,7 +48,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shell = LayerShell::bind(&globals, &qh).map_err(|_| "zwlr_layer_shell_v1 unavailable")?;
     let shm = Shm::bind(&globals, &qh)?;
     let pool = SlotPool::new((WIDTH * HEIGHT * 4) as usize, &shm)?;
+    let mut events: EventLoop<'static, App> = EventLoop::try_new()?;
     let mut app = App {
+        loop_handle: events.handle(),
+        anchor: 0,
+        modifiers: Modifiers::default(),
         registry: RegistryState::new(&globals),
         seat: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -106,7 +110,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     layer.set_size(w, h);
     layer.commit();
     app.layer = Some(layer);
-    let mut events = EventLoop::<App>::try_new()?;
+
     WaylandSource::new(conn, queue).insert(events.handle())?;
     let (tx, rx) = channel::channel();
     events.handle().insert_source(rx, |event, _, app| {
@@ -148,6 +152,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct App {
+    loop_handle: smithay_client_toolkit::reexports::calloop::LoopHandle<'static, App>,
+    anchor: usize,
+    modifiers: Modifiers,
     registry: RegistryState,
     seat: SeatState,
     outputs: OutputState,
@@ -196,15 +203,64 @@ impl App {
         if self.pending {
             return;
         }
-        let prev = self.input[..self.cursor]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let next = self.cursor
-            + self.input[self.cursor..]
-                .chars()
-                .next()
-                .map_or(0, char::len_utf8);
+        let ctrl = self.modifiers.ctrl;
+        let shift = self.modifiers.shift;
+        let selection = self.anchor.min(self.cursor)..self.anchor.max(self.cursor);
+        let left = &self.input[..self.cursor];
+        let right = &self.input[self.cursor..];
+        let prev = if ctrl {
+            left.trim_end()
+                .trim_end_matches(|c: char| !c.is_whitespace())
+                .len()
+        } else {
+            left.char_indices().next_back().map_or(0, |(i, _)| i)
+        };
+        let next = if ctrl {
+            self.input.len()
+                - right
+                    .trim_start_matches(|c: char| !c.is_whitespace())
+                    .trim_start()
+                    .len()
+        } else {
+            self.cursor + right.chars().next().map_or(0, char::len_utf8)
+        };
+        let target = match event.keysym {
+            Keysym::a | Keysym::A if ctrl => {
+                self.anchor = 0;
+                self.cursor = self.input.len();
+                self.dirty = true;
+                return;
+            }
+            Keysym::Left => {
+                if !shift && !selection.is_empty() {
+                    selection.start
+                } else {
+                    prev
+                }
+            }
+            Keysym::Right => {
+                if !shift && !selection.is_empty() {
+                    selection.end
+                } else {
+                    next
+                }
+            }
+            Keysym::Home => 0,
+            Keysym::End => self.input.len(),
+            _ => self.cursor,
+        };
+        if matches!(
+            event.keysym,
+            Keysym::Left | Keysym::Right | Keysym::Home | Keysym::End
+        ) {
+            self.cursor = target;
+            if !shift {
+                self.anchor = target;
+            }
+            self.dirty = true;
+            return;
+        }
+        let pasted;
         let edit = match event.keysym {
             Keysym::Escape => {
                 self.closed = true;
@@ -241,24 +297,59 @@ impl App {
                 self.selected = (self.selected + 1).min(self.candidates.len().saturating_sub(1));
                 None
             }
-            Keysym::Left => {
-                self.cursor = prev;
-                None
-            }
-            Keysym::Right => {
-                self.cursor = next;
-                None
-            }
-            Keysym::Home => {
-                self.cursor = 0;
-                None
-            }
-            Keysym::End => {
-                self.cursor = self.input.len();
-                None
-            }
+            Keysym::BackSpace | Keysym::Delete if !selection.is_empty() => Some((selection, "")),
             Keysym::BackSpace => Some((prev..self.cursor, "")),
             Keysym::Delete => Some((self.cursor..next, "")),
+            Keysym::c | Keysym::C | Keysym::x | Keysym::X if ctrl => {
+                if selection.is_empty() {
+                    return;
+                }
+                use std::io::Write;
+                use std::process::{Command, Stdio};
+                let copy = (|| -> io::Result<()> {
+                    let mut child = Command::new("wl-copy")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::null())
+                        .spawn()?;
+                    let written = child
+                        .stdin
+                        .take()
+                        .unwrap()
+                        .write_all(self.input[selection.clone()].as_bytes());
+                    let status = child.wait()?;
+                    written?;
+                    if !status.success() {
+                        return Err(io::Error::other("wl-copy failed"));
+                    }
+                    Ok(())
+                })();
+                if let Err(err) = copy {
+                    self.ipc_error = Some(format!("wl-copy: {err}"));
+                    self.dirty = true;
+                    return;
+                }
+                if matches!(event.keysym, Keysym::c | Keysym::C) {
+                    return;
+                }
+                Some((selection, ""))
+            }
+            Keysym::v | Keysym::V if ctrl => {
+                match std::process::Command::new("wl-paste")
+                    .args(["--no-newline", "--type", "text"])
+                    .output()
+                {
+                    Ok(out) if out.status.success() => {
+                        pasted = String::from_utf8_lossy(&out.stdout).replace(char::is_control, " ")
+                    }
+                    _ => {
+                        self.ipc_error = Some("wl-paste failed".into());
+                        self.dirty = true;
+                        return;
+                    }
+                }
+                Some((selection, pasted.as_str()))
+            }
+            _ if ctrl => return,
             _ => {
                 let Some(s) = event
                     .utf8
@@ -267,11 +358,12 @@ impl App {
                 else {
                     return;
                 };
-                Some((self.cursor..self.cursor, s))
+                Some((selection, s))
             }
         };
         if let Some((range, s)) = edit {
             self.cursor = range.start + s.len();
+            self.anchor = self.cursor;
             self.input.replace_range(range, s);
             self.ipc_error = None;
             self.selected = 0;
@@ -358,7 +450,16 @@ impl SeatHandler for App {
             && self.keyboard.is_none()
             && self.seat.info(&seat).and_then(|info| info.name).as_deref() == Some("seat0")
         {
-            self.keyboard = self.seat.get_keyboard(qh, &seat, None).ok();
+            self.keyboard = self
+                .seat
+                .get_keyboard_with_repeat(
+                    qh,
+                    &seat,
+                    None,
+                    self.loop_handle.clone(),
+                    Box::new(|app, _, key| app.key(key)),
+                )
+                .ok();
             if self.keyboard.is_some() {
                 self.keyboard_seat = Some(seat);
             }
@@ -441,10 +542,11 @@ impl KeyboardHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.modifiers = modifiers;
     }
 }
 impl ShmHandler for App {

@@ -111,6 +111,17 @@ impl DesktopView<'_> {
         })
     }
 
+    pub fn other_outputs(&self) -> impl Iterator<Item = (crate::Camera, [u32; 2])> + '_ {
+        self.desktop
+            .outputs
+            .iter()
+            .filter(|o| o.connected && o.viewport != self.desktop.active)
+            .map(|o| {
+                let view = &self.desktop.views[&o.viewport];
+                (view.camera, view.size)
+            })
+    }
+
     pub fn windows(&self) -> impl Iterator<Item = WindowView> {
         self.desktop
             .windows

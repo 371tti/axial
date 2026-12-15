@@ -53,6 +53,12 @@ impl App {
         c.set_font_size(22.);
         let advance = c.text_extents(&self.input[..self.cursor])?.x_advance();
         let x = 47. - (advance - 1020.).max(0.);
+        if self.anchor != self.cursor {
+            let anchor = c.text_extents(&self.input[..self.anchor])?.x_advance();
+            c.set_source_rgb(0.18, 0.35, 0.62);
+            c.rectangle(x + anchor.min(advance), 80., (advance - anchor).abs(), 34.);
+            c.fill()?;
+        }
         c.set_source_rgb(0.95, 0.97, 1.);
         text(c, x, 104., 22., &self.input)?;
         c.rectangle(x + advance, 83., 2., 27.);

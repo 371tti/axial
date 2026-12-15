@@ -525,8 +525,8 @@ impl WaylandControl {
     }
 }
 
-// These views are capture sources only. Never add them to an application's
-// monitor layout or let a shell create extra panels on them.
+// Portal-only output globals name virtual capture sources independently of
+// the regular wl_output globals used by layer-shell surfaces.
 #[derive(Clone)]
 pub(super) struct Viewport {
     pub index: usize,

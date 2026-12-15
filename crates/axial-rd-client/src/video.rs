@@ -14,16 +14,18 @@ const CHUNK: usize = 1180;
 
 struct Frame {
     id: u32,
+    keyframe: bool,
     bytes: Vec<u8>,
     seen: Vec<bool>,
     missing: usize,
 }
 
 impl Frame {
-    fn new(id: u32, len: usize) -> Self {
+    fn new(id: u32, len: usize, keyframe: bool) -> Self {
         let missing = len.div_ceil(CHUNK);
         Self {
             id,
+            keyframe,
             bytes: vec![0; len],
             seen: vec![false; missing],
             missing,
@@ -71,6 +73,7 @@ pub fn receive(
             let mut generation = 0;
             let mut current: Option<Frame> = None;
             let mut next = 0;
+            let mut waiting_for_keyframe = true;
             loop {
                 if latest.strong_count() == 0 {
                     return Ok(());
@@ -91,7 +94,9 @@ pub fn receive(
                 }
                 let [epoch, id, len, offset] = [4, 8, 12, 16]
                     .map(|i| u32::from_be_bytes(packet[i..i + 4].try_into().unwrap()));
-                let (len, offset) = (len as usize, offset as usize);
+                let keyframe = offset & (1 << 31) != 0;
+                let offset = (offset & !(1 << 31)) as usize;
+                let len = len as usize;
                 if epoch < generation
                     || epoch == 0
                     || len > 32 * 1024 * 1024
@@ -106,22 +111,32 @@ pub fn receive(
                     next = 0;
                     current = None;
                     decoder.flush();
+                    waiting_for_keyframe = true;
                 }
                 if id < next || current.as_ref().is_some_and(|f| f.id > id) {
                     continue;
                 }
                 if current.as_ref().is_none_or(|f| f.id != id) {
-                    current = Some(Frame::new(id, len));
+                    current = Some(Frame::new(id, len, keyframe));
                 }
                 let frame = current.as_mut().unwrap();
-                if frame.bytes.len() != len || !frame.insert(offset, &packet[20..n]) {
+                if frame.bytes.len() != len
+                    || frame.keyframe != keyframe
+                    || !frame.insert(offset, &packet[20..n])
+                {
                     continue;
                 }
                 if id != next {
                     decoder.flush();
+                    waiting_for_keyframe = true;
                 }
                 next = id.wrapping_add(1);
+                if waiting_for_keyframe && !frame.keyframe {
+                    current = None;
+                    continue;
+                }
                 let bytes = current.take().unwrap().bytes;
+                waiting_for_keyframe = false;
                 #[cfg(not(windows))]
                 let result = decoder.send_data(bytes, None, None, None);
                 #[cfg(windows)]
@@ -129,6 +144,7 @@ pub fn receive(
                 if let Err(e) = result {
                     eprintln!("AV1 frame {id}: {e}");
                     decoder.flush();
+                    waiting_for_keyframe = true;
                     continue;
                 }
                 loop {
@@ -156,6 +172,7 @@ pub fn receive(
                         Err(e) => {
                             eprintln!("AV1: {e}");
                             decoder.flush();
+                            waiting_for_keyframe = true;
                             break;
                         }
                     }

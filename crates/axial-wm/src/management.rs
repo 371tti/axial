@@ -8,21 +8,9 @@ impl AxialWm {
             .windows
             .iter()
             .filter_map(|w| {
-                let size = requested_size(desktop, w.id)?;
+                let rect = w.world_rect(desktop, camera)?;
                 let mut info = desktop.management_window(w.id)?;
-                let (origin, scale) = if w.fills() {
-                    let (offset, area) = work_area(desktop, w.fullscreen);
-                    (
-                        [0, 1].map(|i| camera.origin[i].saturating_add(offset[i].into())),
-                        fit(area, size),
-                    )
-                } else {
-                    (w.placement.origin(size).0, w.placement.scale)
-                };
-                info.rect = Rect {
-                    origin,
-                    size: size.map(|v| (f64::from(v) * scale).round().max(1.) as u32),
-                };
+                info.rect = rect;
                 info.minimized = w.minimized;
                 Some(info)
             })
@@ -84,5 +72,24 @@ impl AxialWm {
         self.windows.sort_by_key(|w| order.get(&w.id).copied());
         actions.push(Action::Focus(last));
         actions
+    }
+}
+
+impl Window {
+    pub(super) fn world_rect(&self, desktop: &DesktopView, camera: Camera) -> Option<Rect> {
+        let size = requested_size(desktop, self.id)?;
+        let (origin, scale) = if self.fills() {
+            let (offset, area) = work_area(desktop, self.fullscreen);
+            (
+                [0, 1].map(|i| camera.origin[i].saturating_add(offset[i].into())),
+                fit(area, size),
+            )
+        } else {
+            (self.placement.origin(size).0, self.placement.scale)
+        };
+        Some(Rect {
+            origin,
+            size: size.map(|v| (f64::from(v) * scale).round().max(1.) as u32),
+        })
     }
 }

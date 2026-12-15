@@ -4,6 +4,7 @@ mod geometry;
 mod keys;
 mod management;
 mod media;
+mod navigation;
 
 use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Placement, Resize, Viewport, snap};
@@ -23,6 +24,7 @@ pub use bindings::Shortcuts;
 struct Window {
     id: WindowId,
     placement: Placement,
+    key_edges: [i8; 2],
     minimized: bool,
     maximized: bool,
     fullscreen: bool,
@@ -41,6 +43,7 @@ impl Window {
                 scale: 1.,
             },
             // The first map and restoring from minimize share the same transition.
+            key_edges: [0; 2],
             minimized: true,
             maximized: false,
             fullscreen: false,
@@ -335,52 +338,6 @@ impl AxialWm {
             self.resize_motion(desktop, id, delta, actions);
         }
     }
-
-    fn step(
-        &mut self,
-        mode: Mode,
-        desktop: &DesktopView<'_>,
-        axis: usize,
-        direction: i8,
-        actions: &mut Vec<Action>,
-    ) {
-        let focused = self.focused(desktop);
-        if matches!(mode, Mode::Pan | Mode::Carry) {
-            let mut delta = [0; 2];
-            delta[axis] = i64::from(direction) * i64::from(self.grid[axis]);
-            self.move_view(
-                desktop,
-                delta,
-                focused.filter(|_| mode == Mode::Carry),
-                actions,
-            );
-        } else if mode == Mode::Resize
-            && let Some(id) = focused
-        {
-            let Some(size) = self
-                .gesture
-                .resize
-                .as_ref()
-                .map(|r| r.size)
-                .or_else(|| requested_size(desktop, id))
-            else {
-                return;
-            };
-            let mut r = resize_state(desktop, id, size, [1, 1]);
-            let grid = self.grid[axis];
-            let movement = i64::from(direction) * i64::from(grid);
-            r.step(&mut self.window(id).placement, axis, movement, grid);
-            // Keyboard steps use the top-left anchor without changing mouse direction or remainder.
-            let was_resizing = self.gesture.resize.as_mut().is_some_and(|mouse| {
-                mouse.size = r.size;
-                std::mem::take(&mut mouse.active)
-            });
-            if r.active || was_resizing {
-                self.start_window(id, desktop, actions);
-                actions.push(resize(id, r.size, false));
-            }
-        }
-    }
 }
 
 fn requested_size(desktop: &DesktopView<'_>, id: WindowId) -> Option<[u32; 2]> {
@@ -615,6 +572,11 @@ impl WindowManager for AxialWm {
                 };
                 let after = self.bindings.mode();
                 let held = self.bindings.mod_held();
+                if mod_before && !held {
+                    for w in &mut self.windows {
+                        w.key_edges = [0; 2];
+                    }
+                }
                 if held != mod_before {
                     self.start_view(desktop);
                     let scale = if held { self.animation.mod_zoom } else { 1. };
@@ -656,8 +618,8 @@ impl WindowManager for AxialWm {
                         self.view = Viewport::default();
                         actions.push(Action::Redraw);
                     }
-                    Some(Command::Step(mode, axis, direction)) => {
-                        self.step(mode, desktop, axis, direction, actions);
+                    Some(Command::Step(mode, axis, direction, shifted)) => {
+                        self.step(mode, desktop, axis, direction, shifted, actions);
                     }
                     None => {}
                 }

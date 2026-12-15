@@ -233,9 +233,6 @@ impl<'a> Parser<'a> {
             if b == self.i {
                 return self.fail("expected window reference");
             }
-            if &self.s[b..self.i] == "_" {
-                return self.fail("reserved window name");
-            }
         };
         if !self.eat('#') {
             return self.fail("expected #window-id");

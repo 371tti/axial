@@ -31,13 +31,19 @@ impl WlrLayerShellHandler for ProtocolState {
         _layer: Layer,
         namespace: String,
     ) {
-        let Some((output, _)) =
-            self.outputs
-                .iter()
-                .zip(&self.output_globals)
-                .find(|(o, global)| {
-                    global.is_some() && output.as_ref().is_none_or(|resource| o.owns(resource))
+        let Some(output) = self
+            .outputs
+            .iter()
+            .zip(&self.output_globals)
+            .find(|(o, global)| global.is_some() && output.as_ref().is_none_or(|r| o.owns(r)))
+            .map(|(o, _)| o)
+            .or_else(|| {
+                output.as_ref().and_then(|resource| {
+                    self.viewport_outputs
+                        .values()
+                        .find_map(|(o, _)| o.owns(resource).then_some(o))
                 })
+            })
         else {
             surface.send_close();
             return;
@@ -74,11 +80,11 @@ impl WlrLayerShellHandler for ProtocolState {
 delegate_layer_shell!(ProtocolState);
 
 impl ProtocolState {
-    pub(super) fn close_layers(&mut self, index: usize) {
+    pub(super) fn close_layers(&mut self, target: &smithay::output::Output) {
         let surfaces: Vec<_> = self
             .layer_surfaces
             .iter()
-            .filter(|(_, (output, _))| output == &self.outputs[index])
+            .filter(|(_, (output, _))| output == target)
             .map(|(surface, (_, layer))| {
                 layer.layer_surface().send_close();
                 surface.clone()
@@ -153,8 +159,16 @@ impl ProtocolState {
 }
 
 impl super::WaylandControl {
-    pub fn mapped_layers(&self, id: usize) -> Vec<(LayerSurface, [i32; 2])> {
-        let map = layer_map_for_output(&self.state.outputs[id]);
+    pub fn mapped_layers(
+        &self,
+        viewport: usize,
+        physical: Option<usize>,
+    ) -> (Vec<(LayerSurface, [i32; 2])>, [i32; 4]) {
+        let output = match physical {
+            Some(id) => &self.state.outputs[id],
+            None => &self.state.viewport_outputs[&viewport].0,
+        };
+        let map = layer_map_for_output(output);
         let mut result = Vec::new();
         for kind in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {
             for layer in map.layers_on(kind) {
@@ -162,11 +176,7 @@ impl super::WaylandControl {
                 result.push((layer.clone(), [origin.x, origin.y]));
             }
         }
-        result
-    }
-
-    pub fn layer_zone(&self, id: usize) -> [i32; 4] {
-        let zone = layer_map_for_output(&self.state.outputs[id]).non_exclusive_zone();
-        [zone.loc.x, zone.loc.y, zone.size.w, zone.size.h]
+        let zone = map.non_exclusive_zone();
+        (result, [zone.loc.x, zone.loc.y, zone.size.w, zone.size.h])
     }
 }

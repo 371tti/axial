@@ -1008,11 +1008,15 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         if layers_changed {
-            for (id, output) in self.desktop.outputs.iter().enumerate() {
-                let view = self.desktop.views.get_mut(&output.viewport).unwrap();
-                view.layer_placements = self.control.mapped_layers(id);
-                let area = self.control.layer_zone(id);
-                if view.work_area != area && output.viewport == self.desktop.active {
+            for (&viewport, view) in &mut self.desktop.views {
+                let output = self
+                    .desktop
+                    .outputs
+                    .iter()
+                    .position(|o| o.viewport == viewport);
+                let (layers, area) = self.control.mapped_layers(viewport, output);
+                view.layer_placements = layers;
+                if view.work_area != area && viewport == self.desktop.active {
                     updates.push(Event::WorkAreaChanged);
                 }
                 view.work_area = area;

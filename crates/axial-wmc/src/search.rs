@@ -197,8 +197,9 @@ fn parse_term(token: &str) -> Option<Term> {
 
 fn format_ref(name: &str, id: u64) -> String {
     let reserved = name.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '#' | ':' | '|' | '/' | '+' | '(' | ')' | '"' | '\\')
-    }) || name == "_";
+        c.is_whitespace()
+            || matches!(c, '_' | '#' | ':' | '|' | '/' | '+' | '(' | ')' | '"' | '\\')
+    });
     if reserved {
         format!(
             "\"{}\"#{id}",

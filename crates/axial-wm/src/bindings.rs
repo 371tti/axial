@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use axial_core::InputDisposition;
 use serde::Deserialize;
 
-use crate::keys::{ALT, CTRL, MOD, ModKey, keycode};
+use crate::keys::{ALT, CTRL, MOD, ModKey, SHIFT, keycode};
 use crate::media::Media;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -80,7 +80,7 @@ pub(super) enum Command {
     Restore,
     Management(&'static str),
     ResetView,
-    Step(Mode, usize, i8),
+    Step(Mode, usize, i8, bool),
 }
 
 impl Command {
@@ -200,21 +200,26 @@ impl Bindings {
                     "shortcut {value:?} assigns both {previous:?} and {mode:?}"
                 ));
             }
-            if mode == Mode::CarryResize {
-                continue; // Only relative mouse motion can combine the two operations.
-            }
+        }
+        for (&modifiers, &mode) in &modes {
             for (name, axis, direction) in directions {
                 let key = trigger(name, main)?;
-                let chord = Chord {
-                    modifiers,
-                    prefix: None,
-                    key,
-                };
-                bind(
-                    chord,
-                    Command::Step(mode, axis, direction),
-                    &format!("{value}+{name}"),
-                )?;
+                for shifted in [false, true] {
+                    // An explicitly assigned Shift chord owns its arrows.
+                    if shifted && modes.contains_key(&(modifiers | SHIFT)) {
+                        continue;
+                    }
+                    let chord = Chord {
+                        modifiers: modifiers | if shifted { SHIFT } else { 0 },
+                        prefix: None,
+                        key,
+                    };
+                    bind(
+                        chord,
+                        Command::Step(mode, axis, direction, shifted),
+                        &format!("{mode:?}+{}{name}", if shifted { "Shift+" } else { "" }),
+                    )?;
+                }
             }
         }
         // Dedicated hardware keys remain available during grabs and with modifiers.
@@ -470,13 +475,13 @@ mod tests {
         assert_eq!(b.key(114, true, false), (Forward, None));
         assert_eq!(
             b.key(46, true, false).1,
-            Some(Command::Step(Mode::Pan, 0, 1))
+            Some(Command::Step(Mode::Pan, 0, 1, false))
         );
         b.key(62, true, false);
         assert_eq!(b.key(24, true, false).1, Some(Command::Terminal));
         assert_eq!(
             b.key(46, true, false).1,
-            Some(Command::Step(Mode::Resize, 0, 1))
+            Some(Command::Step(Mode::Resize, 0, 1, false))
         );
         b.key(62, false, false);
         b.key(105, true, false);
@@ -485,9 +490,34 @@ mod tests {
         b.key(64, true, false);
         assert!(b.zoom());
         assert_eq!(b.mode(), Some(Mode::CarryResize));
-        assert_eq!(b.key(46, true, false).1, None);
+        assert_eq!(
+            b.key(46, true, false).1,
+            Some(Command::Step(Mode::CarryResize, 0, 1, false))
+        );
         b.key(134, false, false);
         assert_eq!(b.mode(), None);
+    }
+
+    #[test]
+    fn carry_resize_arrows_focus_direction_and_shift_centers() {
+        let mut b = Bindings::new(Shortcuts::default()).unwrap();
+        for key in [133, 37, 64] {
+            b.key(key, true, false);
+        }
+        for (key, axis, direction) in [(113, 0, -1), (114, 0, 1), (111, 1, -1), (116, 1, 1)] {
+            assert_eq!(
+                b.key(key, true, false).1,
+                Some(Command::Step(Mode::CarryResize, axis, direction, false))
+            );
+            b.key(key, false, false);
+            b.key(62, true, false);
+            assert_eq!(
+                b.key(key, true, false).1,
+                Some(Command::Step(Mode::CarryResize, axis, direction, true))
+            );
+            b.key(key, false, false);
+            b.key(62, false, false);
+        }
     }
 
     #[test]

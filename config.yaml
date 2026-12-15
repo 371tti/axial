@@ -62,10 +62,10 @@ shortcuts:
   reset_view: Mod+0      # 表示位置とズームをリセット
 
   # 以下のキーを押しながら操作します。マウスボタンは不要です。
-  pan: Mod               # 矢印またはマウスで表示範囲を移動
-  carry: Mod+Ctrl        # 選択中のウィンドウを画面上に固定して移動
-  resize: Mod+Alt        # 矢印またはマウスでリサイズ
-  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズを同時に行う
+  pan: Mod               # 矢印またはマウスで表示範囲を移動。Shift+矢印は境界へ移動
+  carry: Mod+Ctrl        # 選択中のウィンドウを画面上に固定して移動。Shift+矢印は境界へ移動
+  resize: Mod+Alt        # 矢印またはマウスでリサイズ。Shift+矢印は境界へリサイズ
+  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズ。矢印で方向フォーカス、Shift+矢印で中央
   zoom: Mod              # ホイールで拡大・縮小
 
   # 移動とリサイズの方向キー。例として J / L / I / K にも変更できます。

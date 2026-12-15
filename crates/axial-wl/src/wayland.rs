@@ -197,6 +197,7 @@ impl ClientData for ClientState {
 struct ProtocolState {
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
+    viewport_outputs: HashMap<usize, (Output, GlobalId)>,
     copies: screencopy::Copies,
     display: DisplayHandle,
     compositor: CompositorState,
@@ -434,6 +435,7 @@ impl WaylandControl {
         let state = ProtocolState {
             outputs: vec![output],
             output_globals: vec![Some(global)],
+            viewport_outputs: HashMap::new(),
             copies: Default::default(),
             display: handle.clone(),
             compositor,
@@ -526,7 +528,7 @@ impl WaylandControl {
         state.copies.stop_source(CaptureSource::Physical(index));
         let global = state.output_globals[index].take().unwrap();
         state.display.remove_global::<ProtocolState>(global);
-        state.close_layers(index);
+        state.close_layers(&state.outputs[index].clone());
     }
 
     pub fn reconnect_output(
@@ -563,6 +565,30 @@ impl WaylandControl {
     }
 
     pub fn publish_viewport(&mut self, index: usize, name: &str, [w, h]: [u32; 2]) {
+        let refresh = self.state.outputs[0].current_mode().unwrap().refresh;
+        let size = (i32::try_from(w).unwrap(), i32::try_from(h).unwrap());
+        let output = Output::new(
+            format!("Axial-view-{name}"),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Axial".into(),
+                model: format!("Viewport {name}"),
+            },
+        );
+        let mode = Mode {
+            size: size.into(),
+            refresh,
+        };
+        output.set_preferred(mode);
+        output.change_current_state(
+            Some(mode),
+            Some(smithay::utils::Transform::Normal),
+            Some(Scale::Integer(1)),
+            Some((0, 0).into()),
+        );
+        let global = output.create_global::<ProtocolState>(&self.state.display);
+        self.state.viewport_outputs.insert(index, (output, global));
         if self.state.copies.enabled {
             let global = self
                 .state
@@ -574,10 +600,6 @@ impl WaylandControl {
                         name: name.into(),
                     },
                 );
-            let mode = Mode {
-                size: (w as i32, h as i32).into(),
-                refresh: self.state.outputs[0].current_mode().unwrap().refresh,
-            };
             self.state
                 .copies
                 .viewport_globals
@@ -586,6 +608,10 @@ impl WaylandControl {
     }
 
     pub fn unpublish_viewport(&mut self, index: usize) {
+        if let Some((output, global)) = self.state.viewport_outputs.remove(&index) {
+            self.state.close_layers(&output);
+            self.state.display.remove_global::<ProtocolState>(global);
+        }
         if let Some((global, _)) = self.state.copies.viewport_globals.remove(&index) {
             self.state.display.remove_global::<ProtocolState>(global);
         }
