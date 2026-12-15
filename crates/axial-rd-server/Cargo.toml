@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 vidr = { path = "../../vendor/vidr", features = ["vulkan-video"] }
 numr = { version = "1.0", features = ["wgpu"] }
+getrandom = "0.3"
+if-addrs = "0.14"

@@ -37,7 +37,7 @@ impl Default for Config {
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
             rotations: Default::default(),
-            preallocated_seats: 0,
+            preallocated_seats: 1,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),

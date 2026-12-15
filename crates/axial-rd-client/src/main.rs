@@ -79,10 +79,35 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     tcp.set_nodelay(true)?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
     tcp.set_read_timeout(Some(Duration::from_secs(15)))?;
-    let udp = UdpSocket::bind(tcp.local_addr()?)?;
+    let mut local = tcp.local_addr()?;
+    local.set_port(0);
+    let udp = UdpSocket::bind(local)?;
+    udp.connect(tcp.peer_addr()?)?;
     socket2::SockRef::from(&udp).set_recv_buffer_size(8 * 1024 * 1024)?;
     let mut reader = BufReader::new(tcp.try_clone()?);
-    writeln!(tcp, "AXIAL-RD/1")?;
+    writeln!(tcp, "AXIAL-RD/2")?;
+    let mut challenge = reply(&mut reader)?;
+    if challenge.trim_end() == "OK AUTH" {
+        let token = match std::env::var("AXIAL_RD_TOKEN") {
+            Ok(value) => value,
+            Err(_) if io::stdin().is_terminal() => rpassword::prompt_password("接続コード: ")?,
+            Err(_) => return Err("set AXIAL_RD_TOKEN for non-interactive LAN access".into()),
+        };
+        if !(12..=128).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("invalid connection code".into());
+        }
+        writeln!(tcp, "{token}")?;
+        challenge = reply(&mut reader)?;
+    }
+    let probe = challenge
+        .trim_end()
+        .strip_prefix("OK UDP ")
+        .filter(|s| s.len() == 16)
+        .ok_or("invalid UDP challenge")?;
+    // Repeated probes tolerate loss while opening the return path for video.
+    for _ in 0..3 {
+        udp.send(probe.as_bytes())?;
+    }
     let hello = reply(&mut reader)?;
     let mut fields = hello.split_ascii_whitespace().skip(1);
     let mut dimension = || {
@@ -118,12 +143,7 @@ fn run(options: &cli::Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut texture = creator.create_texture_streaming(PixelFormatEnum::IYUV, w, h)?;
     let mut events = sdl.event_pump()?;
     let latest = video::Latest::default();
-    let decoder = video::receive(
-        udp,
-        tcp.peer_addr()?.ip(),
-        [w, h],
-        std::sync::Arc::downgrade(&latest),
-    )?;
+    let decoder = video::receive(udp, [w, h], std::sync::Arc::downgrade(&latest))?;
     writeln!(tcp, "video {fps} {kbps} {gop}")?;
     // Wake the reader on every exit path, including SDL and decoder errors.
     struct Session(TcpStream);

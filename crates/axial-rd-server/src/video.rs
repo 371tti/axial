@@ -26,6 +26,7 @@ pub struct Video {
 
 impl Video {
     pub fn start(
+        udp: UdpSocket,
         peer: SocketAddr,
         size: [usize; 2],
         generation: u32,
@@ -47,13 +48,6 @@ impl Video {
         if w % 2 != 0 || h % 2 != 0 {
             return Err(io::Error::other("NV12 requires even viewport dimensions"));
         }
-        let udp = UdpSocket::bind(if peer.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        })?;
-        udp.connect(peer)?;
-        udp.set_write_timeout(Some(Duration::from_secs(1)))?;
         let dimensions = Dimensions::new(w as u32, h as u32).map_err(io::Error::other)?;
         let mut config = EncodeConfig::new(
             EncodeCodec::Av1,
@@ -97,7 +91,7 @@ impl Video {
                 let mut sequence = 0u32;
                 let run = || -> Result<(), Box<dyn std::error::Error>> {
                     for (pts, mut pixels) in frames.into_iter().enumerate() {
-                        for pixel in pixels.chunks_exact_mut(4) {
+                        for pixel in pixels.as_chunks_mut::<4>().0 {
                             pixel.swap(0, 2);
                         }
                         rgba8_to_nv12_into(&pixels, w, h, ColorMatrix::Bt709, &mut host)?;
@@ -110,7 +104,7 @@ impl Video {
                             EncodeFrame::from_packed_planes(&y, &uv, PixelFormat::Nv12, dimensions);
                         encoder.send(&frame, pts as i64, 1)?;
                         while let Some(packet) = encoder.receive() {
-                            transmit(&udp, generation, sequence, &packet.data)?;
+                            transmit(&udp, peer, generation, sequence, &packet.data)?;
                             sequence = sequence.wrapping_add(1);
                         }
                         if recycle.send(pixels).is_err() {
@@ -151,7 +145,13 @@ impl Video {
     }
 }
 
-fn transmit(udp: &UdpSocket, generation: u32, frame: u32, data: &[u8]) -> io::Result<()> {
+fn transmit(
+    udp: &UdpSocket,
+    peer: SocketAddr,
+    generation: u32,
+    frame: u32,
+    data: &[u8],
+) -> io::Result<()> {
     let mut packet = [0u8; 1200];
     packet[..4].copy_from_slice(b"ARD1");
     packet[4..8].copy_from_slice(&generation.to_be_bytes());
@@ -160,7 +160,7 @@ fn transmit(udp: &UdpSocket, generation: u32, frame: u32, data: &[u8]) -> io::Re
     for (index, chunk) in data.chunks(1180).enumerate() {
         packet[16..20].copy_from_slice(&((index * 1180) as u32).to_be_bytes());
         packet[20..20 + chunk.len()].copy_from_slice(chunk);
-        udp.send(&packet[..20 + chunk.len()])?;
+        udp.send_to(&packet[..20 + chunk.len()], peer)?;
     }
     Ok(())
 }

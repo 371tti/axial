@@ -1,4 +1,5 @@
 //! One pool connection per TCP session. Closing it releases keys, seat and viewport.
+mod lan;
 mod video;
 use std::{
     env,
@@ -48,18 +49,26 @@ impl Session {
     }
 }
 
-fn serve(socket: TcpStream, handshake: std::sync::Arc<()>) -> io::Result<()> {
+fn serve(
+    socket: TcpStream,
+    lan: std::sync::Arc<lan::Lan>,
+    handshake: std::sync::Arc<()>,
+) -> io::Result<()> {
     socket.set_nodelay(true)?;
     socket.set_read_timeout(Some(Duration::from_secs(15)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut peer = BufReader::new(socket);
-    if line(&mut peer)? != "AXIAL-RD/1" {
+    if line(&mut peer)? != "AXIAL-RD/2" {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    let destination = lan.negotiate(&mut peer)?;
     let mut seat = match Session::open() {
         Ok(s) => s,
         Err(e) => {
-            writeln!(peer.get_mut(), "ERR session unavailable")?;
+            writeln!(
+                peer.get_mut(),
+                "ERR session unavailable; check Axial and free preallocated_seats"
+            )?;
             return Err(e);
         }
     };
@@ -73,7 +82,7 @@ fn serve(socket: TcpStream, handshake: std::sync::Arc<()>) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidData.into());
     };
     let mut control = peer.get_ref().try_clone()?;
-    let destination = control.peer_addr()?;
+    eprintln!("axial-rd: connected {destination} · {w}x{h}");
     writeln!(control, "OK {w} {h}")?;
     let (tx, rx) = mpsc::sync_channel(32);
     std::thread::Builder::new().spawn(move || {
@@ -83,7 +92,14 @@ fn serve(socket: TcpStream, handshake: std::sync::Arc<()>) -> io::Result<()> {
             }
         }
     })?;
-    let result = run(&mut control, &mut seat, rx, destination, [width, height]);
+    let result = run(
+        &mut control,
+        &mut seat,
+        rx,
+        &lan.socket,
+        destination,
+        [width, height],
+    );
     let _ = control.shutdown(std::net::Shutdown::Both);
     result
 }
@@ -92,6 +108,7 @@ fn run(
     control: &mut TcpStream,
     seat: &mut Session,
     rx: mpsc::Receiver<String>,
+    udp: &std::net::UdpSocket,
     destination: std::net::SocketAddr,
     size: [usize; 2],
 ) -> io::Result<()> {
@@ -113,7 +130,7 @@ fn run(
         };
         if let Some(settings) = request.strip_prefix("video ") {
             generation += 1;
-            match Video::start(destination, size, generation, settings) {
+            match Video::start(udp.try_clone()?, destination, size, generation, settings) {
                 Ok(video) => {
                     stream = Some(video);
                     writeln!(control, "OK {generation}")?;
@@ -142,14 +159,42 @@ fn run(
 }
 
 fn main() -> io::Result<()> {
-    let addr = env::args()
-        .nth(1)
-        .unwrap_or_else(|| "127.0.0.1:7410".into());
+    let mut args = env::args().skip(1);
+    let addr = args.next().unwrap_or_else(|| "127.0.0.1".into());
+    if matches!(addr.as_str(), "--help" | "-h") {
+        println!(
+            "Usage: axial-rd-server [IP[:PORT]]\nLocal: 127.0.0.1:7410 (default)\nLAN:   axial-rd-server 0.0.0.0  (TCP + UDP, unencrypted)"
+        );
+        return Ok(());
+    }
+    if args.next().is_some() {
+        return Err(io::Error::other("usage: axial-rd-server [IP[:PORT]]"));
+    }
+    let addr = addr
+        .parse::<std::net::IpAddr>()
+        .map(|ip| std::net::SocketAddr::new(ip, 7410).to_string())
+        .unwrap_or(addr);
     let listener = TcpListener::bind(addr)?;
-    eprintln!(
-        "axial-rd-server listening on {} (unencrypted, trusted networks only)",
-        listener.local_addr()?
-    );
+    let bound = listener.local_addr()?;
+    let lan = std::sync::Arc::new(lan::Lan::bind(bound)?);
+    eprintln!("axial-rd-server TCP + UDP {bound} (unencrypted, trusted networks only)");
+    if bound.ip().is_unspecified() {
+        for interface in if_addrs::get_if_addrs()? {
+            let ip = interface.ip();
+            if ip.is_ipv4() == bound.is_ipv4() && !ip.is_loopback() {
+                eprintln!(
+                    "  {}  →  axial-rd-client {}",
+                    interface.name,
+                    std::net::SocketAddr::new(ip, bound.port())
+                );
+            }
+        }
+    }
+    if env::var_os("XDG_RUNTIME_DIR")
+        .is_none_or(|dir| !PathBuf::from(dir).join("axial-pool.sock").exists())
+    {
+        eprintln!("Axial pool unavailable. Start Axial as this user with preallocated_seats >= 1.");
+    }
     // Established sessions are bounded by the compositor's seat pool.
     let handshakes = std::sync::Arc::new(());
     for socket in listener.incoming() {
@@ -158,8 +203,9 @@ fn main() -> io::Result<()> {
             continue;
         }
         let handshake = handshakes.clone();
+        let lan = lan.clone();
         std::thread::Builder::new().spawn(move || {
-            if let Err(e) = serve(socket, handshake) {
+            if let Err(e) = serve(socket, lan, handshake) {
                 eprintln!("axial-rd: {e}");
             }
         })?;

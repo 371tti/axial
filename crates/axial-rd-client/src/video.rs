@@ -1,7 +1,7 @@
 use dav1d::{Decoder, Picture, PixelLayout, Settings};
 use std::{
     io,
-    net::{IpAddr, UdpSocket},
+    net::UdpSocket,
     sync::{Arc, Mutex, Weak},
     thread,
 };
@@ -40,7 +40,6 @@ pub type Latest = Arc<Mutex<Option<Picture>>>;
 
 pub fn receive(
     socket: UdpSocket,
-    server: IpAddr,
     size: [u32; 2],
     latest: Weak<Mutex<Option<Picture>>>,
 ) -> io::Result<thread::JoinHandle<io::Result<()>>> {
@@ -60,7 +59,7 @@ pub fn receive(
                 if latest.strong_count() == 0 {
                     return Ok(());
                 }
-                let (n, from) = match socket.recv_from(&mut packet) {
+                let n = match socket.recv(&mut packet) {
                     Err(e)
                         if matches!(
                             e.kind(),
@@ -71,7 +70,7 @@ pub fn receive(
                     }
                     result => result?,
                 };
-                if from.ip() != server || !(21..=1200).contains(&n) || &packet[..4] != b"ARD1" {
+                if !(21..=1200).contains(&n) || &packet[..4] != b"ARD1" {
                     continue;
                 }
                 let [epoch, id, len, offset] = [4, 8, 12, 16]
