@@ -23,7 +23,7 @@
 
 ## 未対応と優先度
 
-- P1 で Noctalia が要求する管理 API のバージョンを確認する。v2 の全画面要求と v3 の親子関係通知は未対応。
+- 設定から起動した Noctalia が管理 API v1 を bind することをヘッドレスで確認済み。v2 の全画面要求と v3 の親子関係通知は未対応。
 - P2 で `xdg_activation_v1` の起動元トークンとフォーカス許可を検討する。
 - Fractional Scale、Explicit Sync、Presentation Feedback は現行仕様の対象外。
 
