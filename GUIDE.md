@@ -318,7 +318,7 @@ cargo run --release -p axial-rd-client -- workstation --resolution 1920x1080 --f
 | `--resolution WIDTHxHEIGHT` | 接続ごとの Viewport 寸法。各辺は 64〜8192 の偶数、合計 16,777,216 画素以下 | 主画面の寸法 |
 | `-f, --fps` | 目標 FPS（1〜120） | 30 |
 | `-b, --bitrate` | 目標 kbps（100〜100000） | 解像度と FPS から自動計算、上限 12000 |
-| `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 1 |
+| `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 60 |
 | `-s, --stats` | 毎秒、表示 FPS と累積フレーム数を端末に出力 | 無効 |
 | `--benchmark 10` | 初回表示後にクライアントの SDL present 間隔を計測し、FPS・間隔の p95・最大値を出力して自動切断（1〜300秒） | 無効 |
 
@@ -335,8 +335,6 @@ cargo run --release -p axial-rd-client -- workstation --resolution 1920x1080 --f
 Axial 本体、サーバー、クライアントを同じ版に更新してください。TCP で `AXIAL-RD/3 [WIDTHxHEIGHT]` を LF 終端で送ります。`OK AUTH` が返った場合は接続コードを1行で送ります。`OK UDP ID` を受けたら同じサーバーの同じポートに ID だけを UDP で送ります。サーバーは TCP と同じ IP からの ID を確認し、受信元を映像の送信先として登録後、TCP に `OK 幅 高さ` を返します。満席時は `ERR session unavailable` で始まる行を返します。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
 
 サーバーは予備 Seat のソケットに `session NAME [WIDTHxHEIGHT]` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。
-
-残像の切り分けのため、暫定で毎フレームを独立して符号化します。同一ビットレートでは細部の画質が落ちる場合があります。従来の設定は `--gop 60` です。
 
 映像は ID を送信した UDP ソケットで受信します。TCP で `video 30 12000 60` を送ります。順に FPS（1〜120）、CBR の kbps（100〜100000）、GOP 長（1〜600）です。再送するとエンコーダを再起動し、`stop` で映像だけを停止します。`OK 世代番号` はVulkan エンコーダの初期化成功を示します。GPU 初期化失敗時はサーバーのログを確認してください。無操作時も 15 秒以内に `ping` を送ります。
 

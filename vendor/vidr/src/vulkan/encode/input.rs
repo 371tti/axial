@@ -4,7 +4,7 @@
 //! `vkCmdCopyBufferToImage` from that buffer, recorded on a wgpu command encoder and submitted on
 //! wgpu's queue, after each kernel that wrote the frame. When the encode family differs, the copy
 //! releases the image to it, and the encode's command buffer acquires it. In one family the encode
-//! still runs on its own queue, so its command buffer holds a global barrier in place of an acquire.
+//! waits on the copy timeline but needs no ownership transfer.
 
 use ash::vk;
 use numr::runtime::Device as _;
@@ -24,10 +24,7 @@ use super::planes::PlaneRegions;
 /// The barrier that ends the copy. It makes the copy's write available and moves the image to the
 /// encode layout. When the families differ, it releases the image.
 ///
-/// Its second scope stays empty in both cases. The encode runs on another queue, so no later
-/// command of this queue reads the image. The host wait orders the encode after this barrier. The
-/// encode's command buffer then makes the write visible, through [`acquire_barrier`] or
-/// [`input_visibility`].
+/// The copy timeline orders this release before the video queue reads the image.
 pub(super) fn release_barrier(
     picture: PictureImage,
     families: Option<(u32, u32)>,
@@ -46,17 +43,6 @@ pub(super) fn release_barrier(
         ),
         families.unwrap_or((vk::QUEUE_FAMILY_IGNORED, vk::QUEUE_FAMILY_IGNORED)),
     )
-}
-
-/// What the encode's command buffer records when both queues share a family, in place of an
-/// acquire. A barrier's visibility operation reaches every available write, so this global barrier
-/// makes the copy's write visible to the encode's read. A host wait makes nothing visible.
-pub(super) fn input_visibility() -> vk::MemoryBarrier2<'static> {
-    vk::MemoryBarrier2::default()
-        .src_stage_mask(vk::PipelineStageFlags2::NONE)
-        .src_access_mask(vk::AccessFlags2::NONE)
-        .dst_stage_mask(vk::PipelineStageFlags2::VIDEO_ENCODE_KHR)
-        .dst_access_mask(vk::AccessFlags2::VIDEO_ENCODE_READ_KHR)
 }
 
 /// The encode's acquire of the image. It states the release's two layouts, and the pair runs one
@@ -168,6 +154,7 @@ pub(super) fn copy_frame(
     regions: &PlaneRegions,
     picture: PictureImage,
     encode_family: u32,
+    ready: &mut crate::vulkan::objects::Timeline,
 ) -> Result<(), EncodeError> {
     let device_id = device.numr_device().id();
     for (plane, tensor) in [("luma", frame.y()), ("chroma", frame.uv())] {
@@ -218,7 +205,19 @@ pub(super) fn copy_frame(
             reason: "wgpu's command encoder is not recording on Vulkan".to_owned(),
         });
     }
-    let submission = device.wgpu_queue.submit([encoder.finish()]);
+    let commands = encoder.finish();
+    let value = ready.last + 1;
+    {
+        // SAFETY: EngineObjects keeps the semaphore alive through both queue submissions.
+        let queue = unsafe { device.wgpu_queue.as_hal::<Vulkan>() }.ok_or_else(|| {
+            EncodeError::VulkanUnavailable {
+                reason: "encode input queue is not Vulkan".to_owned(),
+            }
+        })?;
+        queue.add_signal_semaphore(ready.raw, Some(value));
+    }
+    let submission = device.wgpu_queue.submit([commands]);
+    ready.last = value;
     let waited = device.wait_general_queue(Some(submission), "a copy into the encode input image");
     keep_on_stall(waited, [frame.y(), frame.uv()])?;
     Ok(())
@@ -255,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn one_family_takes_no_transfer_and_the_encode_queue_makes_the_write_visible() {
+    fn one_family_only_transitions_the_layout() {
         let release = release_barrier(PICTURE, None);
         assert_eq!(release.src_queue_family_index, vk::QUEUE_FAMILY_IGNORED);
         assert_eq!(release.dst_queue_family_index, vk::QUEUE_FAMILY_IGNORED);
@@ -263,17 +262,6 @@ mod tests {
         assert_eq!(release.dst_stage_mask, vk::PipelineStageFlags2::NONE);
         assert_eq!(release.dst_access_mask, vk::AccessFlags2::NONE);
         assert_eq!(release.new_layout, vk::ImageLayout::VIDEO_ENCODE_SRC_KHR);
-        let visible = input_visibility();
-        assert_eq!(visible.src_stage_mask, vk::PipelineStageFlags2::NONE);
-        assert_eq!(visible.src_access_mask, vk::AccessFlags2::NONE);
-        assert_eq!(
-            visible.dst_stage_mask,
-            vk::PipelineStageFlags2::VIDEO_ENCODE_KHR
-        );
-        assert_eq!(
-            visible.dst_access_mask,
-            vk::AccessFlags2::VIDEO_ENCODE_READ_KHR
-        );
     }
 
     #[test]

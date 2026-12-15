@@ -8,7 +8,7 @@
 //! 2. The encode queue acquires it and encodes from it.
 //!
 //! When the families match, step 1 only moves the image to the encode layout. The encode's own queue
-//! still needs the write visible, so step 2 records a global barrier in place of the acquire.
+//! waits on the copy timeline in either case, before any ownership acquire or encode read.
 //!
 //! A DPB slot stays on the encode queue. A picture that reads a slot takes a barrier against the
 //! encode that wrote it, and a picture that writes a slot discards what it held.
@@ -42,7 +42,7 @@ use crate::vulkan::session::{
 use super::caps::{EncodeCaps, bitstream_bytes, image_extent};
 use super::feedback::{FeedbackQuery, picture_range};
 use super::gop::{ACTIVE_REFERENCES, SLOTS};
-use super::input::{acquire_barrier, copy_frame, input_visibility};
+use super::input::{acquire_barrier, copy_frame};
 use super::pictures::EncodePictures;
 use super::planes::{FrameLayout, PlaneRegions};
 use super::profile::EncodeProfile;
@@ -121,6 +121,7 @@ struct EngineObjects {
     bitstream: HostBuffer,
     feedback: FeedbackQuery,
     pool: CommandPool,
+    input_ready: Timeline,
     timeline: Timeline,
 }
 
@@ -208,6 +209,7 @@ impl EncodeEngine {
         let bitstream = HostBuffer::for_reading(device, &info, "the encode bitstream buffer")?;
         let feedback = FeedbackQuery::new(device, &profile.info())?;
         let pool = CommandPool::new(device, family)?;
+        let input_ready = Timeline::new(device)?;
         let timeline = Timeline::new(device)?;
         Ok(Self {
             objects: ManuallyDrop::new(EngineObjects {
@@ -217,6 +219,7 @@ impl EncodeEngine {
                 bitstream,
                 feedback,
                 pool,
+                input_ready,
                 timeline,
             }),
             coded,
@@ -321,6 +324,7 @@ impl EncodeEngine {
             &self.regions,
             self.objects.pictures.input_picture(),
             self.family,
+            &mut self.objects.input_ready,
         )
     }
 
@@ -359,7 +363,13 @@ impl EncodeEngine {
                     reason: format!("{} opened with no encode queue", self.device.name()),
                 });
             };
-            recorder.end_and_submit(*queue, &mut self.objects.timeline, &what)?
+            // Ownership acquire must also be downstream of the wait.
+            let ready = &self.objects.input_ready;
+            let waits = [vk::SemaphoreSubmitInfo::default()
+                .semaphore(ready.raw)
+                .value(ready.last)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
+            recorder.end_and_submit(*queue, &mut self.objects.timeline, &waits, &what)?
         };
         self.objects.timeline.wait(value, WAIT_NS)?;
         self.needs_reset = false;
@@ -384,10 +394,7 @@ impl EncodeEngine {
         what: &str,
     ) -> Result<(), EncodeError> {
         let mut barriers = Vec::with_capacity(3);
-        let mut global = None;
-        if self.family == self.device.general_family {
-            global = Some(input_visibility());
-        } else {
+        if self.family != self.device.general_family {
             barriers.push(acquire_barrier(
                 self.objects.pictures.input_picture(),
                 (self.device.general_family, self.family),
@@ -397,9 +404,7 @@ impl EncodeEngine {
             barriers.push(read_barrier(self.slot_image(reference.slot, what)?));
         }
         barriers.push(setup_barrier(self.slot_image(request.setup.slot, what)?));
-        let info = vk::DependencyInfo::default()
-            .memory_barriers(global.as_slice())
-            .image_memory_barriers(&barriers);
+        let info = vk::DependencyInfo::default().image_memory_barriers(&barriers);
         // SAFETY: the buffer is recording outside a coding scope, on the encode family. Each image
         // barrier names a live image.
         unsafe {

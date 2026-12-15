@@ -135,6 +135,7 @@ impl Recorder<'_> {
         self,
         queue: vk::Queue,
         timeline: &mut Timeline,
+        waits: &[vk::SemaphoreSubmitInfo<'_>],
         what: &str,
     ) -> Result<u64, DecodeError> {
         // SAFETY: the buffer is recording, and each scope in it is closed.
@@ -147,6 +148,7 @@ impl Recorder<'_> {
             .value(value)
             .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
         let submit = vk::SubmitInfo2::default()
+            .wait_semaphore_infos(waits)
             .command_buffer_infos(&commands)
             .signal_semaphore_infos(&signals);
         // SAFETY: the caller's guard holds the queue's external synchronisation. The buffer was

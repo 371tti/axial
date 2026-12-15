@@ -268,7 +268,7 @@ impl DecodeEngine {
         };
         let value = {
             let queue = self.device.video_queue();
-            recorder.end_and_submit(*queue, &mut self.objects.timeline, what)?
+            recorder.end_and_submit(*queue, &mut self.objects.timeline, &[], what)?
         };
         self.objects.timeline.wait(value, WAIT_NS)?;
         Ok(value)
