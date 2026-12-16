@@ -12,7 +12,9 @@ Axial は、2 次元論理空間上の矩形を合成する Vulkan ベースの 
 - Protocol・GPU API・外部リソースの利用契約を守る。
 
 本書は対話セッションとエージェント利用に共通する実装仕様を示す。
-汎用的な機構で複雑性を管理するのではなく、対象範囲を制限して複雑性そのものを減らす。
+対象範囲を制限して複雑性そのものを減らす。
+
+> **#21 再設計の状態**　§5 の座標・配置、§10 の補間、§15 の入力判定は合意した目標仕様。現行実装には画面座標での補間と主 Seat 専用の操作経路が残っている。[実装・実機確認の進捗](issue-report.md#合意後の反映)は別に記録する。
 
 ## 2. Crate Structure
 
@@ -46,7 +48,7 @@ Core は境界で必要な値・FD・ID を受け渡す。これらの受け渡�
 | Protocol Pending State | WL / Smithay |
 | Seat / Focus / Grab / Output | WL |
 | DRM Framebuffer / KMS 利用状態 | WL |
-| Window Placement / Order / Camera / Animation | WM |
+| Window Rect / Order / Viewport Rect / Animation | WM |
 | Surface と現在の Texture の対応 | Core |
 | 描画需要 / 提出と表示の対応 | Core |
 | Texture / Pipeline / RenderTarget / GPU Submission | Renderer |
@@ -134,10 +136,10 @@ WM は同一プロセスから直接呼び出す。外部シェルは Wayland �
 Configure は非同期要求とし、応答待ちで EventLoop を停止しない。
 
 ```text
-WM Request → Configure → Client ACK / Commit → Event → Updated Layout
+WM が目標 Rect を確定 → Configure → Client ACK → Buffer Commit → 表示内容の更新
 ```
 
-ACK と Buffer Commit は区別する。応答まで現在の確定済み Content を使用し、配置・拡大縮小は WM が決定する。
+ACK と Buffer Commit は区別する。応答まで直近の確定済み Content を使用する。新しい Buffer が届いても、進行中の補間を最初からやり直さない。サイズの扱いは §5 に従う。
 
 複数 Client の応答を待ち合わせる Transaction・Timeout Engine は設けない。
 
@@ -169,60 +171,48 @@ Shift 付きで運ぶ操作は、位置変更後に正の面積で重なる最�
 - Mod 押下中の一時ズームを除いた等倍の Viewport を使う。左端と下端を最寄りのグリッド境界に丸め、幅・高さは整数マスに切り捨てる。空白の最小寸法は 1×1 マス。全要素の長さが指定された軸では右・上に余白を残す。最小寸法による超過は右・上に広げ、最大寸法違反は拒否する。
 - 参照はセッション内で再利用しない WindowID で解決する。表示名は app ID の末尾、タイトル、実行名の順に採用する。PID は Wayland の接続資格情報から、実行名は取得可能な場合に /proc から得る。タグは xdg-toplevel-tag、種別 dialog はモーダルな子を指す。
 
-プロセス間通信は継承した標準入出力の非公開パイプで、1 行 1 JSON とする。Core は入力中に状態が変わると revision を進め、背面から順に並ぶ Window、Viewport、Grid を送る。UI は `complete`、`parse`、`plan` で得た同一の Plan を描画し、Enter で `execute` に渡す。矩形は左上原点・下向き正の World ピクセルで、空白は ID なし、カメラ移動は destination ありで表す。
+プロセス間通信は継承した標準入出力の非公開パイプで、1 行 1 JSON とする。Core は入力中に状態が変わると revision を進め、背面から順に並ぶ Window、Viewport、Grid を送る。UI は `complete`、`parse`、`plan` で得た同一の Plan を描画し、Enter で `execute` に渡す。配置には §5 の World 座標と Rect を用い、空白は ID なし、カメラ移動は destination ありで表す。
 
 Core は適用直前に状態を再取得し、revision、対象、重複、座標範囲、グリッド、サイズ制約を検証する。失効時には最新状態と拒否理由を返し、再確定を待つ。成功時は同一イベント処理内で WM が一括更新し、Configure の応答は非同期に受ける。レイアウト木は残さない。[入力例](GUIDE.md#wmc)
 
 ## 5. Logical Space / Layout
 
-単一の論理空間を複数の Viewport から参照する。ウィンドウ、重なり順、コミット済み Texture は共有し、Viewport は寸法とカメラを持つ。実画面への表示も外部へのバッファ提供も同じ Layout、当たり判定、合成を使う。消費先は描画要求、提出先と完了通知を決める。画面座標のアニメーションは操作対象の Viewport に限る。
+### World と Rect
 
-Seat は入力状態を持ち、Viewport とは独立して生成・保持・解放する。どちらも相手がゼロ個でも存在できる。複数 Seat は同じ Viewport を同時に操作でき、物理 Seat は複数画面を横断できる。割り当ての変更でカメラを初期化しない。空間全体を覆う Image は作らない。
+World は全 Window が共有する二次元空間。単位はピクセル、右を +X、上を +Y とし、両軸で負の座標を許す。原点に特別な意味はない。空間全体を覆う Image は作らない。
 
 ```rust
 struct Rect {
-    x0: i64,
-    y0: i64,
-    x1: i64,
-    y1: i64,
-}
-
-struct Camera {
-    origin: [i64; 2],
-    fractional_offset: [f64; 2],
-    scale: f64,
-}
-
-struct Layout {
-    camera: Camera,
-    items: Vec<LayoutItem>,
-    next_frame: bool,
-}
-
-enum LayoutItem {
-    Window(WindowPlacement),
-    Rectangle(RectanglePlacement),
-}
-
-struct WindowPlacement {
-    window: WindowId,
-    origin: [i64; 2],
-    scale: f64,
-    effect: Effect,
+    x0: i64, y0: i64, // 左下
+    x1: i64, y1: i64, // 右上
 }
 ```
 
-- World 座標は i64 の論理ピクセル座標で保持する。
-- Camera 原点との差分を整数演算で求めてから浮動小数点へ変換する。
-- 座標演算は Overflow を検査する。非有限値・非正の Scale・不正な Rect を拒否する。
-- 遠方の矩形は f32 への変換前に除外する。巨大な可視矩形の変換精度は検証済みの座標範囲に制限する。
-- Window の Scale と Camera の Scale は描画座標への変換に反映する。
-- 描画順序は配列順とする。Depth Buffer・数値 Layer は使用しない。
-- Window の移動は原点の変更によって行い、SurfaceTree の各座標を更新しない。
+Window と Viewport の確定配置は同じ Rect で表す。範囲は `[x0, x1) × [y0, y1)`、幅と高さは両端の差から求める。幅・高さが正であることを確かめ、差分や移動量の演算でオーバーフローさせない。隣り合う矩形の共有辺は重なりに含めない。
 
-Group・Element Registry・SceneGraph は導入しない。Window のグループ操作は WM の配置方針として実装する。
+### Window
 
-`RectanglePlacement` は装飾等の矩形、`Effect` は Shader と固定形式の Parameters、および必要な Visual Bounds を表す。
+Window は World に置く。特定の Viewport に所属せず、配置、重なり順、確定済みの内容をすべての Viewport で共有する。移動では Rect の両端に同量を加え、リサイズでは対象の辺を動かす。SurfaceTree 内の座標は変更しない。
+
+- `Window.rect` は WM が決めた目標表示領域。クライアントの Buffer 寸法や応答のタイミングから Window や Viewport の位置を決め直さない。
+- リサイズ可能ならサイズ制約の範囲でグリッドに揃え、対応するサイズを Configure で要求する。固定サイズの Window は実寸を保ち、位置を揃える。
+- 要求を満たせない場合は、Surface のスケールや Window Geometry を反映した内容を通常の倍率で Rect 内に配置する。小さい内容は余白を許し、余白を埋めるための引き伸ばしは行わない。遷移中の一時的な拡縮は許す。
+- 最大化はパネル予約分を除いた作業領域、全画面は操作対象 Viewport 全体のグリッドを埋める。操作時に一度だけ World 上の Rect を変更する。その後のカメラ移動、他の Viewport からの観測、Seat の切り替えによって再配置しない。復元時は元の Rect に戻す。Wayland に通知する最大化・全画面状態は別途扱う。
+
+### Viewport と倍率
+
+`Viewport.rect` は通常時に World から切り出す範囲。幅・高さは出力の設置方向を反映したピクセル寸法と一致させる。例えば 3840×2160 の出力を 90° 回転した場合、Viewport は 2160×3840 となる。Scanout Image のメモリ配置や回転処理とは区別する。
+
+- 通常時は World の 1 px が出力の 1 px に対応する。System Scale は World 全体で共通とし、アプリの論理寸法を World のピクセルに換算するときに反映する。出力時に倍率を重ねて適用しない。
+- Viewport ごとの恒久的なズーム倍率は設定しない。Mod 操作中は一時的に観測範囲を広げ、ホイールで拡縮する。グリッドと枠は操作中の Viewport に表示し、枠は Mod 解放後に見える範囲を示す。パンは通常時の Rect を移動する。Mod 解放で移動後の Rect に等倍で戻る。ズームで出力バッファの寸法を変えない。
+- World から左上原点・下向き正の表示座標へは、通常時の辺を `(x - viewport.x0, viewport.y1 - y)`、整数の画素番号を `(x - viewport.x0, viewport.y1 - 1 - y)` と変換する。Wayland の Surface ローカル座標はその規約を保つ。
+- 遠方でも精度を保つため、World の整数座標の差を取ってから浮動小数点に変換する。非有限値・非正の倍率は拒否する。遠方の不可視矩形は f32 に変換する前に除外し、可視部分は描画に必要な精度を保つ。
+
+### Seat と Layout
+
+Seat は Viewport への割り当てと Window へのフォーカスを別々に持つ。操作対象の Viewport は Seat ごとに最大一つ。複数の Seat が同じ Viewport を操作でき、未割り当ての Seat と Seat のない Viewport も存在できる。割り当て変更でカメラを初期化しない。ポインタ、修飾キー、操作途中の状態は Seat ごとに独立させる。
+
+実画面と外部バッファは同じ Layout、当たり判定、合成を使う。消費先が決めるのは描画要求、提出先、完了通知。WM は対象 Viewport と評価時刻から一時的な Layout を生成する。描画順は配列順とし、Depth Buffer や数値 Layer は使わない。Group・Element Registry・SceneGraph は導入しない。
 
 ## 6. Composition
 
@@ -383,21 +373,16 @@ Vertex Shader は頂点生成・座標変換・視覚的変形、Fragment Shader
 
 ### Animation
 
-WM が開始時刻・継続時間・終了状態を所有する。Parameters と相対時刻を渡し、単純な補間は Shader 内で実行可能とする。
+Window と Viewport の幾何変化には同じ矩形補間を使う。操作を受け付けた時点で目標 Rect を確定する。描画のために毎フレーム論理座標を書き換えない。アニメーションを無効にしても WM の操作結果は変わらない。
 
-`layout` の `next_frame` は表示中の Animation に継続描画が必要な場合に true とする。
+1. 初回は変更前の矩形を開始値にする。遷移中の再操作では、その時刻の補間結果を端数ごと次の開始値にする。新しい移動量は直前の**目標**に加える。例えば X が 0 から 100 へ移動中に 40 で再度 +100 を入力すると、表示は 40 から 200 へ進む。
+2. 対象ごとに開始矩形と開始時刻を保持する。終了値には対象の Rect を使い、操作中のズームでは通常の Rect から表示用の目標範囲を算出する。補間用の端数は確定した整数 Rect に書き戻さない。
+3. 同一フレームでは共通の時刻を使い、Shader で四辺を `mix(from, target, easing(t))` により補間する。進捗は終了時に 1 とし、継続時間がゼロなら直ちに目標を使う。補間中も矩形の幅・高さを正に保つ。
+4. Window の補間結果を各 Viewport の補間済みの観測範囲へ投影する。カメラだけが動くとき、個々の Window に遷移を作らない。Window の遷移はそれを見る全 Viewport で共有し、操作 Seat の切り替えで打ち切らない。
 
-```text
-Layout(now) → Parameters / Time → Render
-```
+開始時に描画需要を発行する。`layout` の `next_frame` は各 Viewport で視覚的な変化が続く間だけ有効にする。経路の途中で画面に入る対象も考慮する。終了状態の表示に失敗した場合は再描画する。取得要求のない外部バッファへ連続描画は行わない。
 
 Animation Engine・TransitionTable・Keyframe Registry は導入しない。
-
-- Animation の開始時に描画需要を発行する。
-- 非表示 Animation のためだけに描画を継続しない。
-- 終了状態を評価して描画するまで需要を失わない。
-- 終了状態を含む表示に失敗した場合は再描画する。
-- 入力判定に反映する論理的な変形は WM が定義する。
 
 ## 11. Color / Alpha
 
@@ -495,7 +480,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 `--output`、`--secondary`、`--hz` をすべて省略すると、、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
 
 - 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
-- 各物理 Output は独立した Camera を持ち、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
+- 各物理 Output は独立した Viewport を通して、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
 - Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
 - Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
 - 物理画面は `seat0` を共有する。ポインタが左右の境界を越えると、接続中の隣の画面へ入力先を移す。Grab 中と Mod 操作中は画面を移らない。
@@ -541,7 +526,7 @@ Available → Rendering → Ready → Queued → ScanningOut
 
 ## 14. Scheduling / EventLoop
 
-主画面の描画需要は Surface、WM、Cursor、Animation の変更を示す Dirty Flag、可視 Surface の Frame Callback、主画面の取得要求のいずれかで発生する。追加 Viewport は取得要求があるときだけ描画する。双方に需要がある場合は交互に選び、追加 Viewport の要求は到着順に処理する。GPU と PageFlip の完了まで次の提出を行わない。
+物理出力ごとに Surface・WM・Cursor の変更、可視アニメーションの継続、可視 Surface の Frame Callback、画面取得要求から描画需要を判断する。外部バッファへの描画は取得要求があるときだけ行う。双方に需要がある場合は交互に選び、外部の取得要求は到着順に処理する。GPU と PageFlip の完了待ちは対象の物理出力に限る。
 
 描画可能になった時点で最新状態から Layout と DrawList を生成する。
 
@@ -612,16 +597,15 @@ Core は WM の論理 Layout と WL の確定済み SurfaceTree から Hit Test 
 
 ```text
 Output Position
-    → Inverse Camera Transform
-    → Inverse Window Transform
+    → World Position (target viewport)
+    → Window Position (target rect)
     → Surface-local Position
     → Input Region Test
 ```
 
 - 描画順序の逆順で探索する。
-- 描画と Hit Test は同じ論理配置規則を使用する。
-- 初期実装では Hit Test は現在の論理状態・時刻に基づく。実表示時刻の Animation との厳密な一致は保証しない。
-- Shader による視覚的変形への自動追従は行わない。必要な論理的変形は WM が指定する。
+- クリック、フォーカス移動、境界判定、グリッド操作には Window と Viewport の目標配置を使う。補間途中の矩形は入力判定に使用しない。例えば移動中の Window は到着位置でクリックでき、出発位置に残って見える部分では新たにヒットしない。
+- Surface の入力領域、確定済み Content の配置、既存の Grab は引き続き尊重する。Shader の視覚効果だけで入力領域を広げない。
 - 装飾・Popup・Subsurface・Input Region・Cursor の扱いを区別する。
 - WM の操作判断は Protocol 上の Grab や Serial の規則を無効化しない。
 
@@ -760,7 +744,8 @@ Device Lost は致命的エラーとし、正常な GPU Completion として扱�
 - [ ] Camera の遠方移動、拡大縮小、座標 Overflow を検証する。
 - [ ] Alpha 0、半透明合成、描画順序、sRGB 出力が参照値と整合する。
 - [ ] 静止画面で不要な GPU Submission を継続しない。
-- [ ] Animation の終了状態が表示される。
+- [ ] 同じ Window を二つの Viewport から見て、Window の移動は両方に、カメラの移動は対象だけに反映される。最大化・全画面後も同じ規則を守る。
+- [ ] 補間中の連続操作で表示が飛ばず、アニメーション有無で最終 Rect と入力判定が一致する。終了状態が表示される。
 - [ ] 過剰な Client 供給や割り当て失敗時にも使用量が無制限に増加しない。
 - [ ] KMS Commit 失敗時に ScanningOut / Queued Target を再利用しない。
 - [ ] Vulkan Validation Layer で未解決のエラーがない。
