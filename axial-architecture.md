@@ -684,7 +684,15 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。
 
-大きくズームアウトしたときは、映っている Window の Surface に対する `wl_surface.frame` の完了通知（`wl_callback.done`）の頻度を下げる。通常の倍率で表示している Viewport が一つでもあれば、その Surface は通常の通知頻度を保つ。待機中の要求は保持し、次に通知可能な時点で再び描画需要に含める。要求がなければ定期的に起床しない。
+Window への更新通知は、各 Viewport でその Window が映る領域に応じて決める。複数の領域に映る場合は最も高い通知頻度を採用する。
+
+| Window が映る領域 | 通知頻度 |
+|---|---|
+| 等倍時の表示範囲（`Viewport.rect`）に一部でも映る | 通常 |
+| ズームアウトで広がった範囲にだけ映る | 大幅なズームアウト時のみ低頻度 |
+| どこにも映らない | 通知を保留 |
+
+パンに伴って等倍の枠も移動する。枠内に入った Window はすぐに通常の通知頻度に戻す。間引くのは可視 Surface の `wl_surface.frame` の完了通知（`wl_callback.done`）で、未通知の要求は次に通知可能になるまで保持する。要求がなければ定期的に起床しない。
 
 Viewport の合成 FPS にズームによる上限を設けない。カメラ操作やカーソルは通常どおり更新し、クライアントが独自に Commit した内容も通常どおり合成する。画面下のサムネイル用の `thumbnail_fps` とは独立に扱う。
 
