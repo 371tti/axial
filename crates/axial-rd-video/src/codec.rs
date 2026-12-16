@@ -16,6 +16,7 @@ pub struct Codec {
     pub size: vk::Extent2D,
     pub picture: vk::VideoPictureResourceInfoKHR<'static>,
     pub image: vk::Image,
+    pub sample_copy: Option<vk::Image>,
     pub separate_dpb: Option<(vk::Image, vk::VideoPictureResourceInfoKHR<'static>)>,
     pub stream: vk::Buffer,
     pub memory: vk::DeviceMemory,
@@ -176,22 +177,14 @@ impl Codec {
             && dc
                 .flags
                 .contains(vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE);
-        let (mut picture_use, work_use) = if encode {
-            (
-                vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR,
-                vk::ImageUsageFlags::TRANSFER_DST,
-            )
+        let mut picture_use = if encode {
+            vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR
         } else {
-            (
-                vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR,
-                vk::ImageUsageFlags::SAMPLED,
-            )
+            vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR
         };
         if shared {
             picture_use |= dpb;
         }
-        // The decoder samples the NV12 planes as R8 and RG8, without an
-        // image-to-buffer transfer or a second full-sized NV12 allocation.
         let families = [g.work.family, g.codec.family];
         let base = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
@@ -203,31 +196,59 @@ impl Codec {
             })
             .mip_levels(1)
             .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .push(&mut list);
-        let mut info = base.usage(picture_use | work_use);
-        if !encode {
+            .samples(vk::SampleCountFlags::TYPE_1);
+        let sampled = vk::ImageUsageFlags::SAMPLED;
+        let mutable = vk::ImageCreateFlags::MUTABLE_FORMAT;
+        let mut info = base.push(&mut list).usage(picture_use);
+        let mut sample_copy = None;
+        if encode {
+            info.usage |= vk::ImageUsageFlags::TRANSFER_DST;
+        } else {
+            // Query the video usage alone. Sampling and creating plane views
+            // are independent capabilities, and both are needed for zero-copy.
             let mut profiles =
                 vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(&profile));
             let query = vk::PhysicalDeviceVideoFormatInfoKHR::default()
-                .image_usage(info.usage)
+                .image_usage(picture_use)
                 .push(&mut profiles);
             let count =
                 unsafe { api.get_physical_device_video_format_properties_len(g.physical, &query) }
-                    .context("query AV1 decode with sampled NV12 output")?;
+                    .context("query AV1 decode output formats")?;
             let mut formats = vec![vk::VideoFormatPropertiesKHR::default(); count];
-            unsafe {
-                api.get_physical_device_video_format_properties(g.physical, &query, &mut formats)?
-            };
-            info = info.flags(vk::ImageCreateFlags::MUTABLE_FORMAT);
-            ensure!(
-                formats.iter().any(|f| f.format == NV12
-                    && f.image_tiling == info.tiling
-                    && f.image_type == info.image_type
-                    && f.image_create_flags.contains(info.flags)),
-                "AV1 decoder does not support sampling NV12 planes (usage {:?})",
-                info.usage
-            );
+            if count > 0 {
+                unsafe {
+                    api.get_physical_device_video_format_properties(
+                        g.physical,
+                        &query,
+                        &mut formats,
+                    )?
+                };
+            }
+            let mut nv12 = formats.iter().filter(|f| {
+                f.format == NV12 && f.image_type == base.image_type && f.image_tiling == base.tiling
+            });
+            let direct = nv12.clone().any(|f| {
+                f.image_usage_flags.contains(sampled) && f.image_create_flags.contains(mutable)
+            });
+            if direct {
+                info.usage |= sampled;
+                info.flags |= mutable;
+            } else {
+                ensure!(
+                    nv12.any(|f| f
+                        .image_usage_flags
+                        .contains(vk::ImageUsageFlags::TRANSFER_SRC)),
+                    "AV1 decode needs sampleable or transferable NV12 for {picture_use:?}, reported {formats:?}"
+                );
+                info.usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+                sample_copy = Some(
+                    g.local_image(
+                        &base
+                            .flags(mutable)
+                            .usage(sampled | vk::ImageUsageFlags::TRANSFER_DST),
+                    )?,
+                );
+            }
         }
         if families[0] != families[1] {
             info = info
@@ -235,13 +256,7 @@ impl Codec {
                 .queue_family_indices(&families);
         }
         let mut allocate_picture = |info, usage| -> Result<_> {
-            let image = g.image(&info)?;
-            let mem = g.alloc(
-                unsafe { g.get_image_memory_requirements(image) },
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
-                Default::default(),
-            )?;
-            unsafe { g.bind_image_memory(image, mem, 0)? };
+            let image = g.local_image(&info)?;
             let view = g.view(image, NV12, usage, vk::ImageAspectFlags::COLOR)?;
             let picture = vk::VideoPictureResourceInfoKHR::default()
                 .coded_extent(size)
@@ -252,7 +267,10 @@ impl Codec {
         let separate_dpb = if encode || shared {
             None
         } else {
-            Some(allocate_picture(base.usage(dpb), dpb)?)
+            Some(allocate_picture(
+                info.usage(dpb).flags(vk::ImageCreateFlags::empty()),
+                dpb,
+            )?)
         };
         let bytes = if encode {
             width.next_multiple_of(4) * height * 3 / 2
@@ -266,16 +284,17 @@ impl Codec {
         );
         let (packed, _) = g.buffer(buffer, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
         if !encode {
+            let image = sample_copy.unwrap_or(image);
             let y = g.view(
                 image,
                 vk::Format::R8_UNORM,
-                work_use,
+                sampled,
                 vk::ImageAspectFlags::PLANE_0,
             )?;
             let uv = g.view(
                 image,
                 vk::Format::R8G8_UNORM,
-                work_use,
+                sampled,
                 vk::ImageAspectFlags::PLANE_1,
             )?;
             g.conversion(
@@ -288,6 +307,7 @@ impl Codec {
             size,
             picture,
             image,
+            sample_copy,
             separate_dpb,
             stream,
             memory,

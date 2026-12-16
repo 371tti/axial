@@ -317,6 +317,17 @@ impl Gpu {
         self.images.push(image);
         Ok(image)
     }
+    pub fn local_image(&mut self, info: &vk::ImageCreateInfo<'_>) -> Result<vk::Image> {
+        let image = self.image(info)?;
+        let mem = self.alloc(
+            unsafe { self.get_image_memory_requirements(image) },
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Default::default(),
+        )?;
+        unsafe { self.bind_image_memory(image, mem, 0)? };
+        Ok(image)
+    }
+
     pub fn view(
         &mut self,
         image: vk::Image,

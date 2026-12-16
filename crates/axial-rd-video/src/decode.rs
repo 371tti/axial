@@ -221,16 +221,26 @@ impl Decoder {
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
         let cmd = g.begin(g.work)?;
-        trace("sampling decoded NV12 planes on graphics queue");
-        transition(
-            g,
-            cmd,
-            v.image,
-            dst,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            family,
-            family,
-        );
+        let barrier = |image, old, new| transition(g, cmd, image, old, new, family, family);
+        let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        if let Some(copy) = v.sample_copy {
+            trace("copying NV12 into a sampleable GPU image");
+            let src = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+            barrier(v.image, dst, src);
+            barrier(copy, vk::ImageLayout::UNDEFINED, target);
+            let regions = v.planes().map(|plane| {
+                vk::ImageCopy::default()
+                    .src_subresource(plane.image_subresource)
+                    .dst_subresource(plane.image_subresource)
+                    .extent(plane.image_extent)
+            });
+            unsafe { g.cmd_copy_image(cmd, v.image, src, copy, target, &regions) };
+            barrier(copy, target, sampled);
+        } else {
+            trace("sampling decoded NV12 planes directly");
+            barrier(v.image, dst, sampled);
+        }
         v.first = false;
         Ok(cmd)
     }

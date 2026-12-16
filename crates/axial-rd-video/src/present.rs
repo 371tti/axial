@@ -64,7 +64,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 .any(|f| f.format == BGRA && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR),
             "window needs BGRA8 UNORM sRGB"
         );
-        let image = g.image(
+        let image = g.local_image(
             &vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
                 .extent(vk::Extent3D {
@@ -78,14 +78,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .usage(vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST),
         )?;
-        let mem = g.alloc(
-            unsafe { g.get_image_memory_requirements(image) },
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            Default::default(),
-        )?;
-        unsafe {
-            g.bind_image_memory(image, mem, 0)?;
-        }
         let api = khr::swapchain::Device::load(&g.instance.api, &g);
         let acquire = unsafe { g.create_semaphore(&Default::default(), None)? };
         Ok(Self {
