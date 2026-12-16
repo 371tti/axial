@@ -103,21 +103,7 @@ impl Decoder {
         }
         let cmd = g.begin(g.codec)?;
         let family = vk::QUEUE_FAMILY_IGNORED;
-        let dpb = vk::ImageLayout::VIDEO_DECODE_DPB_KHR;
-        let (dst, reconstructed) = if let Some((image, picture)) = &v.separate_dpb {
-            transition(
-                g,
-                cmd,
-                *image,
-                vk::ImageLayout::UNDEFINED,
-                dpb,
-                family,
-                family,
-            );
-            (vk::ImageLayout::VIDEO_DECODE_DST_KHR, picture)
-        } else {
-            (dpb, &v.picture)
-        };
+        let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
         transition(
             g,
             cmd,
@@ -164,20 +150,10 @@ impl Decoder {
             .reference_name_slot_indices([-1; 7])
             .tile_offsets(&offsets)
             .tile_sizes(&sizes);
-        // Bind the resource without a prior association. Decode writes slot 0
-        // but does not consume it as a reference for any subsequent frame.
-        let resource = vk::VideoReferenceSlotInfoKHR::default()
-            .slot_index(-1)
-            .picture_resource(reconstructed);
-        let mut key: StdVideoDecodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
-        key.frame_type = pic.frame_type as u8;
-        let mut dpb_info = vk::VideoDecodeAV1DpbSlotInfoKHR::default().std_reference_info(&key);
-        let setup = resource.slot_index(0).push(&mut dpb_info);
         let info = vk::VideoDecodeInfoKHR::default()
             .src_buffer(v.stream)
             .src_buffer_range(range)
             .dst_picture_resource(v.picture)
-            .setup_reference_slot(&setup)
             .push(&mut av1);
         let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
         unsafe {
@@ -185,7 +161,6 @@ impl Decoder {
                 cmd,
                 &vk::VideoBeginCodingInfoKHR::default()
                     .video_session(g.session)
-                    .reference_slots(&[resource])
                     .video_session_parameters(g.params),
             );
             if v.first {

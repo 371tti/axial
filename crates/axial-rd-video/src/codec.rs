@@ -16,7 +16,6 @@ pub struct Codec {
     pub picture: vk::VideoPictureResourceInfoKHR<'static>,
     pub image: vk::Image,
     pub sample_copy: Option<vk::Image>,
-    pub separate_dpb: Option<(vk::Image, vk::VideoPictureResourceInfoKHR<'static>)>,
     pub stream: vk::Buffer,
     pub memory: vk::DeviceMemory,
     pub packed: vk::Buffer,
@@ -91,18 +90,11 @@ impl Codec {
                 && width.div_ceil(64) * height.div_ceil(64) <= 2304,
             "unsupported single-tile AV1 extent {width}x{height}"
         );
-        // Each keyframe replaces slot 0. No earlier picture is read.
-        let slots = u32::from(!encode);
-        ensure!(
-            caps.max_dpb_slots >= slots && caps.max_active_reference_pictures >= slots,
-            "AV1 decoder needs one reconstruction slot"
-        );
         let align = caps.min_bitstream_buffer_size_alignment;
+        // Independent keyframes need no DPB slots or active references.
         let create = vk::VideoSessionCreateInfoKHR::default()
             .queue_family_index(g.codec.family)
             .video_profile(&profile)
-            .max_dpb_slots(slots)
-            .max_active_reference_pictures(slots)
             .max_coded_extent(size)
             .picture_format(NV12)
             .reference_picture_format(NV12)
@@ -154,19 +146,11 @@ impl Codec {
                 .push(&mut list),
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
-        let dpb = vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR;
-        let shared = !encode
-            && dc
-                .flags
-                .contains(vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE);
-        let mut picture_use = if encode {
+        let picture_use = if encode {
             vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR
         } else {
             vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR
         };
-        if shared {
-            picture_use |= dpb;
-        }
         let families = [g.work.family, g.codec.family];
         let base = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
@@ -237,23 +221,11 @@ impl Codec {
                 .sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(&families);
         }
-        let mut allocate_picture = |info, usage| -> Result<_> {
-            let image = g.local_image(&info)?;
-            let view = g.view(image, NV12, usage, vk::ImageAspectFlags::COLOR)?;
-            let picture = vk::VideoPictureResourceInfoKHR::default()
-                .coded_extent(size)
-                .image_view_binding(view);
-            Ok((image, picture))
-        };
-        let (image, picture) = allocate_picture(info, picture_use)?;
-        let separate_dpb = if encode || shared {
-            None
-        } else {
-            Some(allocate_picture(
-                info.usage(dpb).flags(vk::ImageCreateFlags::empty()),
-                dpb,
-            )?)
-        };
+        let image = g.local_image(&info)?;
+        let view = g.view(image, NV12, picture_use, vk::ImageAspectFlags::COLOR)?;
+        let picture = vk::VideoPictureResourceInfoKHR::default()
+            .coded_extent(size)
+            .image_view_binding(view);
         let bytes = if encode {
             width.next_multiple_of(4) * height * 3 / 2
         } else {
@@ -290,7 +262,6 @@ impl Codec {
             picture,
             image,
             sample_copy,
-            separate_dpb,
             stream,
             memory,
             packed,

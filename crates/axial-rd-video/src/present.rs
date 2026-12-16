@@ -38,20 +38,25 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             )),
             None,
         )?;
+        let video = Codec::new(&mut g, Mode::Decode, size)?;
         if stats {
             let api = &g.instance.api;
             let props = unsafe { api.get_physical_device_properties(g.physical) };
             let queues = unsafe { api.get_physical_device_queue_family_properties(g.physical) };
             let flags = queues[g.codec.family as usize].queue_flags;
             eprintln!(
-                "video GPU={} driver={:#x} decode={} ({flags:?}) graphics={}",
+                "video GPU={} driver={:#x} decode={} ({flags:?}) graphics={} NV12={}",
                 props.device_name_as_c_str()?.to_string_lossy(),
                 props.driver_version,
                 g.codec.family,
-                g.work.family
+                g.work.family,
+                if video.sample_copy.is_some() {
+                    "copy"
+                } else {
+                    "direct"
+                },
             );
         }
-        let video = Codec::new(&mut g, Mode::Decode, size)?;
         let formats = unsafe {
             g.instance
                 .wsi
