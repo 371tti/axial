@@ -116,6 +116,65 @@ fn forward(pressed: &mut HashMap<u32, bool>, code: u32, down: bool, decision: bo
 }
 
 impl<W: WindowManager> Runtime<W> {
+    pub(super) fn reset_input(&mut self) -> Result<()> {
+        let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .as_millis();
+        for seat in 0..self.inputs.len() {
+            self.control.select_seat(seat);
+            self.control.release_grabs(time);
+            self.control.reset_activation();
+            let input = &mut self.inputs[seat];
+            input.prefix = None;
+            input.last_hit = None;
+            input.repeats = Default::default();
+            let keys = std::mem::take(&mut input.keys);
+            let buttons = std::mem::take(&mut input.buttons);
+            for (code, sent) in keys {
+                self.control
+                    .keyboard_input(code.into(), KeyState::Released, time, sent);
+                if self.control.locked() {
+                    self.update(Event::KeyboardKey {
+                        key: code,
+                        pressed: false,
+                        repeat: false,
+                        grabbed: true,
+                    })?;
+                }
+            }
+            for (button, sent) in buttons {
+                if sent {
+                    self.control.pointer_button(button, false, time);
+                }
+                if self.control.locked() {
+                    self.update(Event::PointerButton {
+                        button,
+                        pressed: false,
+                        window: None,
+                        grabbed: true,
+                    })?;
+                }
+            }
+        }
+        self.control.select_seat(0);
+        Ok(())
+    }
+
+    pub(super) fn lock_focus(&mut self) {
+        let target = self
+            .control
+            .lock_surface(self.desktop.active_output())
+            .filter(|s| self.desktop.surfaces.contains_key(s));
+        if self.control.keyboard_focus() != target {
+            self.control.focus(target.clone());
+        }
+        if self.control.pointer_focus() != target {
+            let pos = self.desktop.pointer;
+            self.control
+                .pointer_motion(pos, target.map(|s| (s, pos)), self.inputs[0].time);
+        }
+    }
+
     pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
         match event {
             InputEvent::Keyboard { event } => {
@@ -159,6 +218,10 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn axis(&mut self, amount: [f64; 2], frame: AxisFrame, time: u32) -> Result<()> {
+        if self.control.locked() {
+            self.control.pointer_axis(frame);
+            return Ok(());
+        }
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerAxis {
             horizontal: amount[0],
@@ -179,6 +242,17 @@ impl<W: WindowManager> Runtime<W> {
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
+        if self.control.locked() {
+            if self.control.any_keyboard_grab() {
+                self.control.release_grabs(time);
+                self.control.reset_activation();
+                self.lock_focus();
+            }
+            if forward(&mut self.inputs[index].keys, code, pressed, true) {
+                self.control.keyboard_input(key, state, time, true);
+            }
+            return Ok(());
+        }
         let held = |key| self.inputs[index].keys.contains_key(&key);
         // XKB keycodes are evdev + 8. Keep the exit chord available during grabs.
         if index == 0 && pressed && code == 9 && (held(37) || held(105)) && (held(64) || held(108))
@@ -290,6 +364,13 @@ impl<W: WindowManager> Runtime<W> {
         if old_output != desktop.active {
             self.switched_output()?;
         }
+        if self.control.locked() {
+            self.set_pointer(position);
+            self.lock_focus();
+            let target = self.control.keyboard_focus().map(|s| (s, position));
+            self.control.pointer_motion(position, target, time);
+            return Ok(());
+        }
         let disposition = self.update(Event::PointerMotion {
             position,
             delta,
@@ -308,6 +389,12 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
         let index = self.control.selected_seat();
+        if self.control.locked() {
+            if forward(&mut self.inputs[index].buttons, button, pressed, true) {
+                self.control.pointer_button(button, pressed, time);
+            }
+            return Ok(());
+        }
         let target = self.hit()?;
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerButton {
@@ -358,7 +445,9 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(crate) fn repoint(&mut self, time: u32) -> Result<()> {
-        self.point(self.hit()?, time);
+        if !self.control.locked() {
+            self.point(self.hit()?, time);
+        }
         Ok(())
     }
 

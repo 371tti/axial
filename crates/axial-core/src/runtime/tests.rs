@@ -1466,3 +1466,51 @@ mod foreign {
         Ok(())
     }
 }
+
+use wayland_protocols::ext::session_lock::v1::client::{
+    ext_session_lock_manager_v1::ExtSessionLockManagerV1 as Manager,
+    ext_session_lock_v1::ExtSessionLockV1 as Lock,
+};
+delegate_noop!(Client: ignore Manager);
+delegate_noop!(Client: ignore Lock);
+
+#[test]
+fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
+    server.add_output(MODE, 64)?;
+    server.enable_screencopy(false, &[], None);
+    let acquire = |server: &mut WaylandControl| -> Result<_> {
+        let (conn, qh, registry, client) = connect(server, &socket, &path)?;
+        let manager: Manager =
+            registry.bind(client.globals["ext_session_lock_manager_v1"], 1, &qh, ());
+        let lock = manager.lock(&qh, ());
+        conn.flush()?;
+        server.dispatch();
+        Ok((conn, lock))
+    };
+    let (conn, owner) = acquire(&mut server)?;
+    assert!(server.viewport_socket(CaptureSource::Physical(0)).is_err());
+    let token = server.lock_id();
+    server.covered(0, token.clone());
+    server.covered(1, None);
+    server.confirm_lock();
+    let (other, rejected) = acquire(&mut server)?;
+    rejected.unlock_and_destroy();
+    other.flush()?;
+    server.dispatch();
+    assert!(server.locked());
+    server.covered(1, token);
+    server.confirm_lock();
+    owner.unlock_and_destroy();
+    conn.flush()?;
+    server.dispatch();
+    assert!(!server.locked());
+    assert!(server.viewport_socket(CaptureSource::Physical(0)).is_ok());
+    drop(acquire(&mut server)?);
+    server.dispatch();
+    assert!(server.locked());
+    Ok(())
+}

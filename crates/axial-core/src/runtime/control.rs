@@ -53,6 +53,21 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    pub fn stop_captures(&mut self) {
+        for sender in self
+            .pending
+            .drain(..)
+            .map(|(_, s)| s)
+            .chain(self.submitted.drain().map(|(_, (_, s))| s))
+        {
+            let _ = sender.send(Reply::Line("ERR session locked".into()));
+        }
+        for seat in &mut self.seats {
+            seat.keys.clear();
+            seat.buttons.clear();
+        }
+    }
+
     pub fn pending(&self, id: usize) -> bool {
         self.pending.iter().any(|(i, ..)| *i == id)
     }
@@ -159,6 +174,10 @@ impl<W: WindowManager> Runtime<W> {
         let (tx, rx) = channel::channel::<Request>();
         handle.insert_source(rx, |msg, _, rt| {
             if let channel::Event::Msg((index, line, answer)) = msg {
+                if rt.control.locked() && !line.is_empty() {
+                    let _ = answer.send(Reply::Line("ERR session locked".into()));
+                    return;
+                }
                 rt.process(|rt| match index {
                     Some(index) => rt.request(index, &line, answer),
                     None => {

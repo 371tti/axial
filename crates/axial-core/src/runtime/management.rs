@@ -41,6 +41,9 @@ struct Session {
 }
 
 impl Management {
+    pub(super) fn close_all(&mut self) {
+        self.sessions.clear();
+    }
     pub(crate) fn active(&self, seat: usize) -> bool {
         self.sessions.contains_key(&seat)
     }

@@ -1,4 +1,5 @@
 mod background_effect;
+pub(super) mod lock;
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -300,6 +301,13 @@ impl CompositorHandler for ProtocolState {
         let Some((commit, changed, was_mapped)) = result else {
             return;
         };
+        if self
+            .lock
+            .as_ref()
+            .is_some_and(|l| !l.validate(surface, commit.size))
+        {
+            return;
+        }
         if self.xdg_commit(surface, &commit.buffer, was_mapped)
             && self.layer_commit(surface, commit.size.is_some(), was_mapped)
             && changed

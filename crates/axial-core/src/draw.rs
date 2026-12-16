@@ -97,6 +97,7 @@ impl Scene {
     }
 }
 
+#[derive(Default)]
 pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
     pub visible: HashSet<WlSurface>,
@@ -575,6 +576,38 @@ impl Desktop {
             std::iter::once((self.pointer, &self.cursor)),
             |_| layout.camera,
         )
+    }
+
+    // A separate allow-list over the renderer's opaque clear. No normal
+    // surfaces, effects, client-supplied cursors, previews or overlays.
+    pub fn draw_lock(&self, output: usize, root: Option<WlSurface>) -> DrawList {
+        let mut list = DrawList::default();
+        let Some(root) = root else { return list };
+        let Some(content) = self.surfaces.get(&root) else {
+            return list;
+        };
+        let [w, h] = content.size;
+        list.visible.insert(root);
+        let mut draw = |rect, uv, texture| {
+            list.items.push(DrawItem {
+                rect,
+                uv,
+                content: Content::Texture(texture, 1.),
+                transition: None,
+                shader: axial_renderer::ShaderId::DEFAULT,
+                parameters: [0.; 4],
+            });
+        };
+        draw(
+            [0., 0., w as f32, h as f32],
+            content.uv,
+            content.texture.clone(),
+        );
+        if self.active_output() == output {
+            let [x, y] = self.pointer;
+            draw([x as f32, y as f32, 14., 22.], FULL_UV, self.arrow.clone());
+        }
+        list
     }
 
     pub fn draw_viewport<'a>(

@@ -47,6 +47,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Copies {
     enabled: bool,
+    suspended: bool,
     pub portal: bool,
     trace: bool,
     pending: Vec<CopyRequest>,
@@ -71,7 +72,7 @@ impl Copies {
         source: CaptureSource,
         output: &smithay::output::Output,
     ) {
-        if self.enabled {
+        if self.enabled && !self.suspended {
             let view = Viewport {
                 source,
                 output: output.clone(),
@@ -121,7 +122,31 @@ pub enum CaptureSource {
 type SourceBinding = Option<(CaptureSource, super::GlobalId)>;
 
 impl ProtocolState {
+    pub(super) fn suspend_captures(&mut self) {
+        self.copies.suspended = true;
+        for source in self.copies.outputs.keys().copied().collect::<Vec<_>>() {
+            self.copies.stop_source(&self.display, source);
+        }
+    }
+
+    pub(super) fn resume_captures(&mut self) {
+        self.copies.suspended = false;
+        for (i, o) in self.outputs.iter().enumerate() {
+            if self.output_globals[i].is_some() {
+                self.copies
+                    .publish(&self.display, CaptureSource::Physical(i), o);
+            }
+        }
+        for (&id, (o, _)) in &self.viewport_outputs {
+            self.copies
+                .publish(&self.display, CaptureSource::Virtual(id), o);
+        }
+    }
+
     fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
+        if self.lock.is_some() {
+            return None;
+        }
         self.copies.outputs.get(&source).map(|o| &o.global)
     }
 }

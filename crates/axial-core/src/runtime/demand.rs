@@ -27,6 +27,18 @@ impl<W: WindowManager> Runtime<W> {
             {
                 continue;
             }
+            if self.control.locked() {
+                if let Some(i) = output {
+                    let list = self.desktop.draw_lock(i, self.control.lock_surface(i));
+                    if damage.contains(Damage::OUTPUT)
+                        || view.scene.affected(&self.desktop.changed)
+                        || !view.scene.matches(&list)
+                    {
+                        screens[i].dirty = true;
+                    }
+                }
+                continue;
+            }
             if !damage.contains(Damage::OUTPUT)
                 && !view.scene.affected(&self.desktop.changed)
                 && !output.is_some_and(|i| screens[i].dirty)

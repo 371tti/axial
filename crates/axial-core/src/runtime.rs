@@ -68,6 +68,7 @@ struct Screen {
     targets: [RenderTargetId; 2],
     flip: Option<Instant>,
     pending_time: Option<axial_renderer::SubmissionTime>,
+    flip_lock: Option<smithay::reexports::wayland_server::backend::ObjectId>,
     readback: Option<axial_renderer::Readback>,
     dirty: bool,
     copied_without_cursor: bool,
@@ -81,6 +82,7 @@ impl Screen {
             targets,
             flip: None,
             pending_time: None,
+            flip_lock: None,
             readback: None,
             dirty: true,
             copied_without_cursor: false,
@@ -474,6 +476,7 @@ impl<W: WindowManager> Runtime<W> {
         let modifiers = self.renderer.scanout_modifiers().to_vec();
         let mut gpu_deadline = None;
         let mut measuring = None;
+        let mut submitted_lock = None;
         let mut next_screen = 0;
         let mut next_frame = start;
         let preview_interval = self
@@ -526,6 +529,7 @@ impl<W: WindowManager> Runtime<W> {
                             .unwrap()
                             .flip(submission, timestamp);
                     }
+                    self.control.covered(index, screens[index].flip_lock.take());
                     self.control.finish_flip(index, timestamp, sequence);
                     if let Some(result) = screens[index].readback.take() {
                         self.complete_capture(index, result, Some(timestamp))?;
@@ -587,6 +591,7 @@ impl<W: WindowManager> Runtime<W> {
                         match kms.present(index, usize::from(id == screen.targets[1])) {
                             Ok(()) => {
                                 screen.pending_time = self.renderer.timing();
+                                screen.flip_lock = submitted_lock.take();
                                 self.control.queue_flip(index);
                                 screen.readback = completed.readback;
                                 screen.flip = Some(now + FRAME_TIMEOUT);
@@ -615,6 +620,9 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 } else {
                     self.finish_offscreen(0, completed.readback)?;
+                    if output.is_none() && id != RenderTargetId::VIRTUAL {
+                        self.control.covered(0, submitted_lock.take());
+                    }
                 }
             }
             if gpu_deadline.is_some_and(|at| now >= at) {
@@ -715,6 +723,9 @@ impl<W: WindowManager> Runtime<W> {
             }
             let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
 
+            if gpu_deadline.is_none() {
+                self.control.confirm_lock();
+            }
             self.collect_temporary_views();
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
@@ -802,19 +813,25 @@ impl<W: WindowManager> Runtime<W> {
                     .wm
                     .layout(&self.desktop.view_for(&self.control, viewport), now);
                 let layout_time = layout_start.map(|start| start.elapsed());
-                if viewport == self.desktop.active && !virtual_due {
+                let locked = self.control.locked();
+                if !locked && viewport == self.desktop.active && !virtual_due {
                     self.refresh_pointer(&layout)?;
                     self.drain_wayland()?;
                 }
                 let draw_start = self.renderer.timing().map(|_| Instant::now());
-                let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
-                let mut list = self
-                    .desktop
-                    .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
+                let mut list = if locked {
+                    self.desktop
+                        .draw_lock(screen_id, self.control.lock_surface(screen_id))
+                } else {
+                    let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
+                    self.desktop
+                        .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?
+                };
+                let animate = !locked && layout.next_frame;
                 let draw_time = draw_start.map(|start| start.elapsed());
                 let scene_len = list.items.len();
                 let view = &self.desktop.views[&viewport];
-                if let Some(stats) = &view.stats {
+                if !locked && let Some(stats) = &view.stats {
                     let hz = self
                         .desktop
                         .output_for(viewport)
@@ -850,6 +867,7 @@ impl<W: WindowManager> Runtime<W> {
                 });
                 match submission {
                     Ok(()) => {
+                        submitted_lock = self.control.lock_id();
                         let view = self.desktop.views.get_mut(&viewport).unwrap();
                         let copy = matches!(source, CaptureSource::Physical(_))
                             && (virtual_due || !cursor);
@@ -861,7 +879,7 @@ impl<W: WindowManager> Runtime<W> {
                             list.items.truncate(scene_len);
                             view.scene.remember(&list);
                             view.scene.cursorless = !cursor;
-                            view.reasons = if layout.next_frame {
+                            view.reasons = if animate {
                                 Damage::ANIMATION
                             } else {
                                 Damage::empty()
@@ -878,7 +896,7 @@ impl<W: WindowManager> Runtime<W> {
                                 Some((viewport, layout_time.unwrap(), draw_time.unwrap(), reasons));
                         }
                         last_virtual = virtual_due;
-                        if layout.next_frame {
+                        if animate {
                             self.control.damage_captures(Some(source));
                         }
                         if !virtual_due && !cursor {
@@ -903,7 +921,7 @@ impl<W: WindowManager> Runtime<W> {
                             self.control.begin_frame(screen_id, list.visible);
                             self.control
                                 .begin_previews(screen_id, &list.previews, &callbacks.due);
-                            screens[screen_id].dirty = layout.next_frame;
+                            screens[screen_id].dirty = animate;
                             next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
@@ -985,6 +1003,17 @@ impl<W: WindowManager> Runtime<W> {
                 _ => 0,
             };
             let update = match event {
+                WlEvent::LockChanged => {
+                    self.reset_input()?;
+                    self.desktop.dirty |= Damage::OUTPUT;
+                    if self.control.locked() {
+                        self.controls.stop_captures();
+                        self.management.close_all();
+                    } else {
+                        layers_changed = true;
+                    }
+                    None
+                }
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
                     Some(Event::WindowCreated(self.desktop.create(top)?))
                 }
@@ -1146,6 +1175,9 @@ impl<W: WindowManager> Runtime<W> {
         if refresh_agents {
             self.refresh_agent_focus();
         }
+        if self.control.locked() {
+            self.lock_focus();
+        }
         Ok(())
     }
 
@@ -1265,6 +1297,9 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn set_focus(&mut self, target: Option<WlSurface>) {
+        if self.control.locked() {
+            return;
+        }
         let old = self.control.keyboard_focus();
         if old == target {
             return;

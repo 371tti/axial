@@ -151,6 +151,7 @@ const MAX_PROTOCOL_OBJECTS_PER_CLIENT: usize = 4096;
 const WL_DISPLAY_NO_MEMORY: u32 = 2;
 
 pub enum WlEvent {
+    LockChanged,
     ImportDmabuf(smithay::backend::allocator::dmabuf::Dmabuf, ImportNotifier),
     SurfaceCommitted(SurfaceCommit),
     SurfaceDestroyed(WlSurface),
@@ -201,6 +202,7 @@ impl ClientData for ClientState {
 }
 
 struct ProtocolState {
+    lock: Option<surface::lock::Session>,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
     viewport_outputs: HashMap<usize, (Output, GlobalId)>,
@@ -443,7 +445,9 @@ impl WaylandControl {
         );
         smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<ProtocolState>(&handle);
         smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<ProtocolState>(&handle);
+        surface::lock::register(&handle);
         let state = ProtocolState {
+            lock: None,
             outputs: vec![output],
             output_globals: vec![Some(global)],
             viewport_outputs: HashMap::new(),
@@ -537,6 +541,9 @@ impl WaylandControl {
     }
 
     pub fn disconnect_output(&mut self, index: usize) {
+        if let Some(lock) = &mut self.state.lock {
+            lock.disconnect(index);
+        }
         self.update_membership(index, Default::default());
         let state = &mut self.state;
         state

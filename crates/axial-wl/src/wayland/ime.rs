@@ -1,7 +1,7 @@
 use std::{io, os::fd::OwnedFd, os::unix::net::UnixStream, sync::Arc};
 
 use smithay::{
-    delegate_input_method_manager, delegate_text_input_manager, delegate_virtual_keyboard_manager,
+    delegate_input_method_manager, delegate_text_input_manager,
     desktop::{PopupKind, PopupManager, find_popup_root_surface},
     reexports::wayland_server::{Client, protocol::wl_surface::WlSurface},
     utils::{Logical, Rectangle},
@@ -20,7 +20,37 @@ use super::{ClientState, ProtocolState, WaylandControl, WlEvent};
 
 delegate_text_input_manager!(ProtocolState);
 delegate_input_method_manager!(ProtocolState);
-delegate_virtual_keyboard_manager!(ProtocolState);
+use smithay::{
+    reexports::{
+        wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
+            zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as Manager,
+            zwp_virtual_keyboard_v1::{self as vk, ZwpVirtualKeyboardV1 as VirtualKeyboard},
+        },
+        wayland_server::{
+            DataInit, Dispatch, DisplayHandle, delegate_dispatch, delegate_global_dispatch,
+        },
+    },
+    wayland::virtual_keyboard::{VirtualKeyboardManagerGlobalData, VirtualKeyboardUserData},
+};
+delegate_global_dispatch!(ProtocolState:[Manager:VirtualKeyboardManagerGlobalData]=>VirtualKeyboardManagerState);
+delegate_dispatch!(ProtocolState:[Manager:()]=>VirtualKeyboardManagerState);
+impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        keyboard: &VirtualKeyboard,
+        req: vk::Request,
+        data: &VirtualKeyboardUserData<Self>,
+        display: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if state.lock.is_none() {
+            <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
+                state, client, keyboard, req, data, display, init,
+            );
+        }
+    }
+}
 
 impl WaylandControl {
     /// Only the peer of this socket may intercept physical input or send virtual keys.
@@ -41,6 +71,9 @@ impl WaylandControl {
 
     // The input method follows the application focus. It must not trap the
     // compositor's shortcuts or prevent clicks from moving focus.
+    pub fn any_keyboard_grab(&self) -> bool {
+        self.keyboard.is_grabbed()
+    }
     pub fn keyboard_is_grabbed(&self) -> bool {
         self.keyboard
             .with_grab(|_, grab| !grab.is::<InputMethodKeyboardGrab>())
