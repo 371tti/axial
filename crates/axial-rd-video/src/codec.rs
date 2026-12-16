@@ -26,6 +26,7 @@ pub struct Codec {
 
 impl Codec {
     pub fn new(g: &mut Gpu, mode: Mode, [width, height]: [u32; 2]) -> Result<Self> {
+        crate::av1::validate_extent([width, height])?;
         let encode = matches!(mode, Mode::Encode);
         let api = khr::video_queue::Instance::load(&g.instance._entry, &g.instance.api);
         let profile = vk::VideoProfileInfoKHR::default()
@@ -100,13 +101,8 @@ impl Codec {
         let min = caps.min_coded_extent;
         let max = caps.max_coded_extent;
         ensure!(
-            (min.width..=max.width).contains(&width)
-                && (min.height..=max.height).contains(&height)
-                && width % 2 == 0
-                && height % 2 == 0
-                && width <= 4096
-                && width.div_ceil(64) * height.div_ceil(64) <= 2304,
-            "unsupported single-tile AV1 extent {width}x{height}"
+            (min.width..=max.width).contains(&width) && (min.height..=max.height).contains(&height),
+            "AV1 extent {width}x{height} outside device limits"
         );
         let align = caps.min_bitstream_buffer_size_alignment;
         // Independent keyframes need no DPB slots or active references.

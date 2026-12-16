@@ -1,6 +1,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        return;
+    }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     for (name, entry, file) in [
         ("encode", "main", "encode.spv"),

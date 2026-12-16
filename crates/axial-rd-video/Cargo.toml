@@ -5,7 +5,18 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+raw-window-handle = { version = "0.6", features = ["std"] }
+
+[target.'cfg(not(windows))'.dependencies]
 # AV1 encode and decode bindings from the same Vulkan header revision.
 ash = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 ash-window = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
-raw-window-handle = { version = "0.6", features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+] }

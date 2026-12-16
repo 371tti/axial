@@ -1,10 +1,20 @@
-//! A video worker owns its queues and a single in-flight frame.
-//! No raw pixels ever cross the GPU/host boundary.
+//! Each video worker owns its decoder and GPU context.
+mod av1;
+
+#[cfg(windows)]
+mod d3d11;
+#[cfg(windows)]
+pub use d3d11::{Decoder, Presenter};
+
+#[cfg(not(windows))]
 mod codec;
-mod encode;
-mod gpu;
-pub use encode::Encoder;
+#[cfg(not(windows))]
 mod decode;
-pub use decode::Decoder;
+#[cfg(not(windows))]
+mod encode;
+#[cfg(not(windows))]
+mod gpu;
+#[cfg(not(windows))]
 mod present;
-pub use present::Presenter;
+#[cfg(not(windows))]
+pub use {decode::Decoder, encode::Encoder, present::Presenter};

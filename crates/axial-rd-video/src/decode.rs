@@ -1,80 +1,13 @@
 use crate::{
+    av1::header,
     codec::{CAPACITY, Codec, Mode, transition},
     gpu::Gpu,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use ash::{
     khr,
     vk::{self, TaggedStructure, native::*},
 };
-
-// Our AV1 subset is one frame OBU per access unit, no inter references,
-// superres, segmentation or CDEF. The driver can override quantization and
-// deblocking levels, so read them from the actual encoded header.
-struct Header {
-    q: u8,
-    levels: [u8; 4],
-    sharpness: u8,
-    tx: u32,
-    reduced: u32,
-    offset: u32,
-}
-fn header(data: &[u8]) -> Result<Header> {
-    ensure!(
-        data.first() == Some(&0x32),
-        "expected AV1 frame OBU with size"
-    );
-    let mut size = 0;
-    let mut start = 1;
-    loop {
-        ensure!(start <= 4, "invalid OBU size");
-        let b = *data.get(start).context("truncated OBU size")?;
-        size |= usize::from(b & 127) << (7 * (start - 1));
-        start += 1;
-        if b & 128 == 0 {
-            break;
-        }
-    }
-    ensure!(
-        size + start == data.len() && size >= 8,
-        "invalid AV1 frame length"
-    );
-    let mut bits = u64::from_be_bytes(data[start..start + 8].try_into()?);
-    let mut n = 0usize;
-    let mut read = |len: usize| {
-        let x = (bits >> (64 - len)) as u8;
-        bits <<= len;
-        n += len;
-        x
-    };
-    ensure!(
-        read(8) == 0x10 && read(3) == 4,
-        "expected single-tile AV1 keyframe"
-    );
-    let q = read(8);
-    ensure!(
-        q != 0 && read(6) == 0,
-        "unexpected AV1 quantization or segmentation"
-    );
-    let mut levels = [read(6), read(6), 0, 0];
-    if levels[0] != 0 || levels[1] != 0 {
-        levels[2] = read(6);
-        levels[3] = read(6);
-    }
-    let sharpness = read(3);
-    ensure!(read(1) == 0, "unexpected loop filter deltas");
-    let tx = 1 + read(1) as u32;
-    let reduced = read(1) as u32;
-    let offset = (start + n.div_ceil(8)) as u32;
-    Ok(Header {
-        q,
-        levels,
-        sharpness,
-        tx,
-        reduced,
-        offset,
-    })
-}
 
 pub struct Decoder {
     pub(crate) gpu: Gpu,
