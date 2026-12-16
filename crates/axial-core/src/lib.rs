@@ -123,6 +123,10 @@ pub enum InputDisposition {
     ConsumeChord,
     /// Consume a WM shortcut and repeat it while held.
     Repeat,
+    /// Repeat only the last pressed direction on this axis.
+    RepeatDirection(usize),
+    /// The final Mod was released. Keep press/release routing intact.
+    EndDirections,
 }
 
 #[derive(Clone, Copy, Debug)]

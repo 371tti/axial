@@ -70,38 +70,101 @@ fn focus_rank(from: Rect, to: Rect, axis: usize, dir: i8) -> Option<(bool, i128,
     ))
 }
 
-fn reveal(
-    view: Rect,
-    target: Rect,
-    axis: usize,
-    dir: i8,
-    centered: bool,
-    grid: [u32; 2],
-) -> [i64; 2] {
+// Between consecutive vertical edges the covering rectangles never change.
+// Each such strip must be covered continuously from bottom to top.
+fn covered(target: Rect, front: impl Iterator<Item = Rect>) -> bool {
+    let mut covers: Vec<_> = front
+        .filter(|&r| overlaps(target, r, 0) && overlaps(target, r, 1))
+        .collect();
+    covers.sort_unstable_by_key(|r| r.origin()[1]);
+    let [left, bottom] = target.origin();
+    let [right, top] = target.end();
+    let mut x = left;
+    while x < right {
+        let mut y = bottom;
+        let mut next = right;
+        for r in &covers {
+            if r.origin()[0] <= x && x < r.end()[0] && r.origin()[1] <= y {
+                next = next.min(r.end()[0]);
+                y = y.max(r.end()[1]);
+                if y >= top {
+                    break;
+                }
+            }
+        }
+        if y < top {
+            return false;
+        }
+        x = next;
+    }
+    true
+}
+
+fn reveal(view: Rect, target: Rect, axis: usize, dir: i8, grid: [u32; 2]) -> [i64; 2] {
     [0, 1].map(|i| {
-        let g = i128::from(grid[i]);
-        let delta = if centered {
-            (center(target, i) - center(view, i) + g).div_euclid(2 * g) * g
+        let low = edge(view, i, -1);
+        let high = edge(view, i, 1);
+        let distance = if axis == i {
+            let point = edge(target, i, dir);
+            point - point.clamp(low, high)
+        } else if edge(target, i, 1) <= low {
+            edge(target, i, 1) - low - 1
+        } else if edge(target, i, -1) >= high {
+            edge(target, i, -1) - high + 1
         } else {
-            let point = if axis == i {
-                edge(target, i, dir)
-            } else if edge(target, i, 1) <= edge(view, i, -1) {
-                edge(target, i, -1)
-            } else if edge(target, i, -1) >= edge(view, i, 1) {
-                edge(target, i, 1)
-            } else {
-                return 0;
-            };
-            outward(
-                point - point.clamp(edge(view, i, -1), edge(view, i, 1)),
-                grid[i],
-            )
+            0
         };
-        delta.clamp(i64::MIN.into(), i64::MAX.into()) as i64
+        let g = i128::from(grid[i]);
+        let min = (i128::from(i64::MIN) - low + g - 1).div_euclid(g) * g;
+        let max = (i128::from(i64::MAX) - high).div_euclid(g) * g;
+        (low + outward(distance, grid[i]).clamp(min, max)) as i64
     })
 }
 
 impl AxialWm {
+    pub(super) fn focus_direction(
+        &mut self,
+        desktop: &DesktopView,
+        axis: usize,
+        dir: i8,
+        visible_only: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        let view = self.viewport(desktop.viewport);
+        let from = desktop
+            .focused_window
+            .map_or(view, |id| self.window(id).rect);
+        let mut candidates: Vec<_> = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.minimized && !w.fills())
+            .filter_map(|(z, w)| Some((focus_rank(from, w.rect, axis, dir)?, Reverse(z), w.id)))
+            .collect();
+        candidates.sort_unstable_by_key(|&(rank, z, id)| (rank, z, id.get()));
+        for (_, Reverse(z), id) in candidates {
+            let target = self.windows[z].rect;
+            if visible_only
+                && covered(
+                    target,
+                    self.windows[z + 1..]
+                        .iter()
+                        .filter(|w| !w.minimized)
+                        .map(|w| w.rect),
+                )
+            {
+                continue;
+            }
+            let origin = reveal(view, target, axis, dir, self.grid);
+            if view.origin() != origin {
+                self.start_view(desktop).rect = Rect::new(origin, view.size()).unwrap();
+                actions.push(Action::Redraw);
+            }
+            self.raise(id, desktop, actions);
+            break;
+        }
+    }
+
     pub(super) fn step(
         &mut self,
         mode: Mode,
@@ -133,22 +196,6 @@ impl AxialWm {
                 .map(|w| (w.id, w.rect))
         };
         let source = focus.map(|id| self.windows.iter().find(|w| w.id == id).unwrap().rect);
-        if mode == Mode::CarryResize {
-            let from = source.unwrap_or(view);
-            if let Some((_, id, target)) = windows()
-                .enumerate()
-                .filter_map(|(z, (id, r))| {
-                    let rank = focus_rank(from, r, axis, dir)?;
-                    Some(((rank, Reverse(z), id.get()), id, r))
-                })
-                .min_by_key(|entry| entry.0)
-            {
-                let delta = reveal(view, target, axis, dir, shift, self.grid);
-                self.move_view(desktop, delta, None, actions);
-                self.raise(id, desktop, actions);
-            }
-            return;
-        }
         let carry = mode == Mode::Carry;
         if mode == Mode::Resize && focus.is_none() {
             return;
@@ -267,11 +314,29 @@ mod tests {
         let aligned = rect(650, 200, 230, 200);
         assert!(focus_rank(a, aligned, 0, 1) < focus_rank(a, rect(401, 0, 100, 100), 0, 1));
         assert_eq!(focus_rank(a, aligned, 0, -1), None);
-        assert_eq!(reveal(view, aligned, 0, 1, false, [100; 2]), [100, 0]);
-        assert_eq!(reveal(view, aligned, 0, 1, true, [100; 2]), [400, 0]);
+        assert_eq!(reveal(view, aligned, 0, 1, [100; 2]), [100, 0]);
         assert_eq!(
-            reveal(view, rect(100, -170, 200, 100), 1, -1, false, [100; 2]),
+            reveal(view, rect(900, 600, 250, 300), 0, 1, [100; 2]),
+            [400, 100]
+        );
+        assert_eq!(
+            reveal(view, rect(100, -170, 200, 100), 1, -1, [100; 2]),
             [0, -200]
         );
+    }
+
+    #[test]
+    fn adjacent_occluders_hide_a_window_but_a_pixel_gap_keeps_it_visible() {
+        let target = rect(-50, -50, 100, 100);
+        let front = [
+            rect(-50, -50, 40, 100),
+            rect(-10, -50, 60, 50),
+            rect(-10, 0, 60, 50),
+        ];
+        assert!(covered(target, front.into_iter()));
+        assert!(!covered(
+            target,
+            [front[0], front[1], rect(-10, 1, 60, 50)].into_iter()
+        ));
     }
 }

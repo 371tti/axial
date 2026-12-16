@@ -65,7 +65,9 @@ shortcuts:
   pan: Mod               # 矢印またはマウスで表示範囲を移動。Shift+矢印は境界へ移動
   carry: Mod+Ctrl        # 選択中のウィンドウを画面上に固定して移動。Shift+矢印は境界へ移動
   resize: Mod+Alt        # 矢印またはマウスでリサイズ。Shift+矢印は境界へリサイズ
-  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズ。矢印で方向フォーカス、Shift+矢印で中央
+  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズ
+  focus: Mod+Ctrl+Alt        # 矢印で方向フォーカス
+  focus_visible: Mod+Ctrl+Alt+Shift # 完全に隠れた候補を除いて方向フォーカス
   zoom: Mod              # ホイールで拡大・縮小
 
   # 移動とリサイズの方向キー。例として J / L / I / K にも変更できます。

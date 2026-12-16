@@ -26,7 +26,8 @@ pub(super) struct Input {
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
     time: u32,
-    repeat: Option<KeyRepeat>,
+    // One stack per axis, plus a separate repeat group for media keys.
+    repeats: [Vec<KeyRepeat>; 3],
     repeat_delay: Duration,
     repeat_interval: Option<Duration>,
 }
@@ -47,40 +48,59 @@ impl Input {
             buttons: HashMap::new(),
             last_hit: None,
             time: 0,
-            repeat: None,
+            repeats: Default::default(),
             repeat_delay: Duration::from_millis(repeat_delay_ms as u64),
             repeat_interval,
         }
     }
 
     pub(super) fn repeat_at(&self) -> Option<Instant> {
-        self.repeat.map(|repeat| repeat.next)
+        self.repeats
+            .iter()
+            .filter_map(|keys| keys.last().map(|r| r.next))
+            .min()
     }
 
-    pub(super) fn repeat_due(&self, now: Instant) -> Option<Keycode> {
-        self.repeat
-            .filter(|repeat| repeat.next <= now)
-            .map(|repeat| repeat.key)
-    }
-
-    fn start_repeat(&mut self, key: Keycode) {
-        self.repeat = self.repeat_interval.map(|_| KeyRepeat {
-            key,
-            next: Instant::now() + self.repeat_delay,
-        });
-    }
-
-    fn advance_repeat(&mut self, key: Keycode, now: Instant) {
-        self.repeat = self.repeat_interval.map(|interval| KeyRepeat {
-            key,
-            next: now + interval,
-        });
-    }
-
-    fn cancel_repeat(&mut self, key: Keycode) {
-        if self.repeat.is_some_and(|repeat| repeat.key == key) {
-            self.repeat = None;
+    fn track_repeat(
+        &mut self,
+        key: Keycode,
+        pressed: bool,
+        decision: InputDisposition,
+        now: Instant,
+    ) {
+        if self.repeat_interval.is_none() {
+            return;
         }
+        if decision == InputDisposition::EndDirections {
+            self.repeats[0].clear();
+            self.repeats[1].clear();
+        }
+        if !pressed {
+            for keys in &mut self.repeats {
+                keys.retain(|r| r.key != key);
+            }
+            return;
+        }
+        let group = match decision {
+            InputDisposition::Repeat => 2,
+            InputDisposition::RepeatDirection(axis) => axis,
+            _ => return,
+        };
+        self.repeats[group].push(KeyRepeat {
+            key,
+            next: now + self.repeat_delay,
+        });
+    }
+
+    fn due(&mut self, now: Instant) -> [Option<Keycode>; 3] {
+        self.repeats.each_mut().map(|keys| {
+            let active = keys.last_mut()?;
+            if active.next > now {
+                return None;
+            }
+            active.next = now + self.repeat_interval.unwrap();
+            Some(active.key)
+        })
     }
 }
 
@@ -173,11 +193,7 @@ impl<W: WindowManager> Runtime<W> {
             pressed,
             grabbed,
         })?;
-        if pressed && disposition == InputDisposition::Repeat {
-            self.inputs[index].start_repeat(key);
-        } else if !pressed {
-            self.inputs[index].cancel_repeat(key);
-        }
+        self.inputs[index].track_repeat(key, pressed, disposition, Instant::now());
         // Ordinary keys such as Home can start a shortcut, but a tap should
         // still reach the original client. Don't replay it into a new focus.
         if self.inputs[index]
@@ -209,21 +225,17 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
         for index in 0..self.inputs.len() {
-            let Some(key) = self.inputs[index].repeat_due(now) else {
-                continue;
-            };
-            self.control.select_seat(index);
-            let result = self.update(Event::KeyboardKey {
-                repeat: true,
-                key: key.raw(),
-                pressed: true,
-                grabbed: self.control.keyboard_is_grabbed(),
-            });
-            self.control.select_seat(0);
-            if result? == InputDisposition::Repeat {
-                self.inputs[index].advance_repeat(key, now);
-            } else {
-                self.inputs[index].cancel_repeat(key);
+            for key in self.inputs[index].due(now).into_iter().flatten() {
+                self.control.select_seat(index);
+                let result = self.update(Event::KeyboardKey {
+                    repeat: true,
+                    key: key.raw(),
+                    pressed: true,
+                    grabbed: self.control.keyboard_is_grabbed()
+                        || (index == 0 && self.management.active()),
+                });
+                self.control.select_seat(0);
+                result?;
             }
         }
         Ok(())
@@ -406,4 +418,29 @@ fn axis_frame(
         }
     }
     Ok((amount, frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directions_repeat_independently_and_restore_the_previous_key() {
+        let mut input = Input::new(250, 20);
+        let start = Instant::now();
+        let [left, up, right] = [113u32, 111, 114].map(Keycode::from);
+        for (axis, key) in [(0, left), (1, up), (0, right)] {
+            input.track_repeat(key, true, InputDisposition::RepeatDirection(axis), start);
+        }
+        assert_eq!(input.due(start), [None; 3]);
+        let now = start + Duration::from_millis(250);
+        assert_eq!(input.due(now), [Some(right), Some(up), None]);
+        input.track_repeat(right, false, InputDisposition::Forward, now);
+        assert_eq!(
+            input.due(now + Duration::from_millis(50)),
+            [Some(left), Some(up), None]
+        );
+        input.track_repeat(133u32.into(), false, InputDisposition::EndDirections, now);
+        assert_eq!(input.repeat_at(), None);
+    }
 }

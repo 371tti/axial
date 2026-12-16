@@ -30,6 +30,8 @@ pub struct Shortcuts {
     pub carry: String,
     pub resize: String,
     pub carry_resize: String,
+    pub focus: String,
+    pub focus_visible: String,
     pub zoom: String,
     pub left: String,
     pub right: String,
@@ -53,6 +55,8 @@ impl Default for Shortcuts {
             carry: "Mod+Ctrl".into(),
             resize: "Mod+Alt".into(),
             carry_resize: "Mod+Ctrl+Alt".into(),
+            focus: "Mod+Ctrl+Alt".into(),
+            focus_visible: "Mod+Ctrl+Alt+Shift".into(),
             zoom: "Mod".into(),
             left: "Left".into(),
             right: "Right".into(),
@@ -81,14 +85,20 @@ pub(super) enum Command {
     Management(&'static str),
     ResetView,
     Step(Mode, usize, i8, bool),
+    Focus(usize, i8, bool),
 }
 
 impl Command {
-    pub fn repeatable(&self) -> bool {
-        matches!(
-            self,
-            Self::Step(..) | Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown))
-        )
+    pub fn repeat(&self) -> Option<InputDisposition> {
+        match self {
+            Self::Step(_, axis, ..) | Self::Focus(axis, ..) => {
+                Some(InputDisposition::RepeatDirection(*axis))
+            }
+            Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown)) => {
+                Some(InputDisposition::Repeat)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -206,12 +216,38 @@ impl Bindings {
                 ));
             }
         }
+        let focus = [
+            parse_mode(&s.focus, main)?,
+            parse_mode(&s.focus_visible, main)?,
+        ];
+        for (name, axis, direction) in directions {
+            let key = trigger(name, main)?;
+            for (index, modifiers) in focus.into_iter().enumerate() {
+                bind(
+                    Chord {
+                        modifiers,
+                        prefix: None,
+                        key,
+                    },
+                    Command::Focus(axis, direction, index == 1),
+                    name,
+                )?;
+            }
+        }
         for (&modifiers, &mode) in &modes {
+            if mode == Mode::CarryResize {
+                continue;
+            }
             for (name, axis, direction) in directions {
                 let key = trigger(name, main)?;
                 for shifted in [false, true] {
                     // An explicitly assigned Shift chord owns its arrows.
-                    if shifted && modes.contains_key(&(modifiers | SHIFT)) {
+                    if shifted
+                        && (focus.contains(&(modifiers | SHIFT))
+                            || modes
+                                .get(&(modifiers | SHIFT))
+                                .is_some_and(|m| *m != Mode::CarryResize))
+                    {
                         continue;
                     }
                     let chord = Chord {
@@ -503,30 +539,31 @@ mod tests {
         b.key(64, true, false);
         assert!(b.zoom());
         assert_eq!(b.mode(), Some(Mode::CarryResize));
-        assert_eq!(
-            b.key(46, true, false).1,
-            Some(Command::Step(Mode::CarryResize, 0, 1, false))
-        );
+        assert_eq!(b.key(46, true, false).1, Some(Command::Focus(0, 1, false)));
         b.key(134, false, false);
         assert_eq!(b.mode(), None);
     }
 
     #[test]
-    fn carry_resize_arrows_focus_direction_and_shift_centers() {
-        let mut b = Bindings::new(Shortcuts::default()).unwrap();
+    fn direction_focus_is_independent_of_mouse_carry_resize() {
+        let mut b = Bindings::new(Shortcuts {
+            carry_resize: "Mod+Alt+Shift".into(),
+            ..Default::default()
+        })
+        .unwrap();
         for key in [133, 37, 64] {
             b.key(key, true, false);
         }
         for (key, axis, direction) in [(113, 0, -1), (114, 0, 1), (111, 1, 1), (116, 1, -1)] {
             assert_eq!(
                 b.key(key, true, false).1,
-                Some(Command::Step(Mode::CarryResize, axis, direction, false))
+                Some(Command::Focus(axis, direction, false))
             );
             b.key(key, false, false);
             b.key(62, true, false);
             assert_eq!(
                 b.key(key, true, false).1,
-                Some(Command::Step(Mode::CarryResize, axis, direction, true))
+                Some(Command::Focus(axis, direction, true))
             );
             b.key(key, false, false);
             b.key(62, false, false);

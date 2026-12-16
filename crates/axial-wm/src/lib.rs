@@ -595,18 +595,19 @@ impl WindowManager for AxialWm {
                 let before = self.seats[desktop.seat].bindings.mode();
                 let mod_before = self.seats[desktop.seat].bindings.mod_held();
                 let (input, command) = self.seats[desktop.seat].bindings.key(key, pressed, grabbed);
-                response.input = if input == InputDisposition::Consume
-                    && command.as_ref().is_some_and(Command::repeatable)
-                {
-                    InputDisposition::Repeat
-                } else if repeat {
+                let repeat_action = command.as_ref().and_then(Command::repeat);
+                if repeat && repeat_action.is_none() {
                     return response;
+                }
+                response.input = if input == InputDisposition::Consume {
+                    repeat_action.unwrap_or(input)
                 } else {
                     input
                 };
                 let after = self.seats[desktop.seat].bindings.mode();
                 let held = self.seats[desktop.seat].bindings.mod_held();
                 if mod_before && !held {
+                    response.input = InputDisposition::EndDirections;
                     self.seats[desktop.seat].key_edges.clear();
                 }
                 if held != mod_before {
@@ -660,6 +661,9 @@ impl WindowManager for AxialWm {
                         );
                         self.start_view(desktop).rect = reset.rect;
                         actions.push(Action::Redraw);
+                    }
+                    Some(Command::Focus(axis, direction, visible)) => {
+                        self.focus_direction(desktop, axis, direction, visible, actions);
                     }
                     Some(Command::Step(mode, axis, direction, shifted)) => {
                         self.step(mode, desktop, axis, direction, shifted, actions);
