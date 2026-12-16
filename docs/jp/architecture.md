@@ -1,22 +1,24 @@
 # Axial 設計仕様
 
+[English](../en/architecture.md)
+
 Axial は一つの World に Window を置き、各 Viewport から必要な範囲を合成する Vulkan ベースの Wayland コンポジタ。実画面と外部バッファで同じ配置・入力判定・合成処理を使う。Seat は操作先の Viewport とフォーカス先の Window を別々に持つ。
 
-ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](GUIDE.md)、公開済みの機能は [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](todo.md#対応順) を参照する。
+ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](guide.md)、公開済みの機能は [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](../../todo.md#対応順) を参照する。
 
 ## 分野別の仕様
 
 | 調べたいこと | 参照先 |
 |---|---|
-| Window の配置、グリッド、同時操作 | [World と Rect](docs/wm.md) · [Seat](docs/wm.md#seat-と-layout) · [方向キー](docs/wm.md#方向キーの操作) |
-| コマンドで探す、移動する、呼び出す | [WMC](docs/wmc.md) · [補完](docs/wmc.md#wmc-の検索と補完) · [実行](docs/wmc.md#wmc-の配置と実行) |
-| アプリ・Shell と入力をやり取りする | [Wayland と入力](docs/wayland.md) · [入力位置の判定](docs/wayland.md#入力位置の判定) · [画面ロック](docs/wayland.md#画面ロック) |
-| クライアントの画像を取り込み、安全に再利用する | [DMA-BUF](docs/buffers.md#linux-dma-buf) · [SHM](docs/buffers.md#shm) · [GPU 同期](docs/buffers.md#gpu-synchronization--lifetime) |
-| 矩形を合成し、移動や変形を描く | [描画](docs/rendering.md) · [アニメーション](docs/rendering.md#animation) · [色と透過](docs/rendering.md#color--alpha) |
-| 実画面に表示する、外部から画像を取得する | [出力と KMS](docs/outputs.md) · [実画面の配置](docs/outputs.md#実画面の配置) · [画面取得](docs/outputs.md#capture-と-headless) |
-| いつ描画し、いつアプリに通知するか | [描画需要](docs/frames.md) · [Frame Callback](docs/frames.md#frame-callback) · [表示時刻](docs/frames.md#presentation-feedback) · [計測](docs/frames.md#viewport-ごとの描画計測) |
-| リモートからログインして操作する | [RD](docs/remote-desktop.md) · [接続と切断](docs/remote-desktop.md#rd-の-viewport-選択と切断) · [AV1 映像](docs/remote-desktop.md#rd-の映像経路) |
-| 変更後に何を確認するか | [検証の段階と受け入れ条件](docs/validation.md) · [実機確認の手順](GUIDE.md#tty-での表示確認) |
+| Window の配置、グリッド、同時操作 | [World と Rect](wm.md) · [Seat](wm.md#seat-と-layout) · [方向キー](wm.md#方向キーの操作) |
+| コマンドで探す、移動する、呼び出す | [WMC](wmc.md) · [補完](wmc.md#wmc-の検索と補完) · [実行](wmc.md#wmc-の配置と実行) |
+| アプリ・Shell と入力をやり取りする | [Wayland と入力](wayland.md) · [入力位置の判定](wayland.md#入力位置の判定) · [画面ロック](wayland.md#画面ロック) |
+| クライアントの画像を取り込み、安全に再利用する | [DMA-BUF](buffers.md#linux-dma-buf) · [SHM](buffers.md#shm) · [GPU 同期](buffers.md#gpu-synchronization--lifetime) |
+| 矩形を合成し、移動や変形を描く | [描画](rendering.md) · [アニメーション](rendering.md#animation) · [色と透過](rendering.md#color--alpha) |
+| 実画面に表示する、外部から画像を取得する | [出力と KMS](outputs.md) · [実画面の配置](outputs.md#実画面の配置) · [画面取得](outputs.md#capture-と-headless) |
+| いつ描画し、いつアプリに通知するか | [描画需要](frames.md) · [Frame Callback](frames.md#frame-callback) · [表示時刻](frames.md#presentation-feedback) · [計測](frames.md#viewport-ごとの描画計測) |
+| リモートからログインして操作する | [RD](remote-desktop.md) · [接続と切断](remote-desktop.md#rd-の-viewport-選択と切断) · [AV1 映像](remote-desktop.md#rd-の映像経路) |
+| 変更後に何を確認するか | [検証の段階と受け入れ条件](validation.md) · [実機確認の手順](guide/testing.md#tty-での表示確認) |
 
 ## 責務とデータの流れ
 
@@ -60,7 +62,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 ## 設計上の不変条件
 
-既存の構造が正しさの確認を難しくする場合は、責務と状態の所有関係から積極的に作り直す。[RD](docs/remote-desktop.md) はサーバー・クライアント・通信プロトコルを全面刷新した。旧 RD との互換性は維持せず、Viewport 取得・Seat 入力・Shell は本体の共通機構を使う。
+既存の構造が正しさの確認を難しくする場合は、責務と状態の所有関係から積極的に作り直す。[RD](remote-desktop.md) はサーバー・クライアント・通信プロトコルを全面刷新した。旧 RD との互換性は維持せず、Viewport 取得・Seat 入力・Shell は本体の共通機構を使う。
 
 1. 各状態の所有者は一つに決める。論理状態は一つのイベントループで更新し、共有可変状態や全体の世代管理、通知の連鎖を持ち込まない。
 2. 関連する変更をすべて確定してから、必要なときだけ DrawList を生成する。Scene 全体の永続スナップショットや描画待ちのフレームを蓄積しない。
@@ -79,7 +81,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 コンポジタ本体は単一 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
 
-以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](docs/remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
+以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
 
 ### 非対応・非導入事項
 
@@ -88,7 +90,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
-- 矩形単位の部分再描画（[計測](docs/frames.md#viewport-ごとの描画計測)後に再評価） / 描画の Occlusion Culling
+- 矩形単位の部分再描画（[計測](frames.md#viewport-ごとの描画計測)後に再評価） / 描画の Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
 - 汎用 WM 操作 IPC / GPU Device Recovery

@@ -1,0 +1,164 @@
+# World and Window Management
+
+[日本語](../jp/wm.md)
+
+[Architecture index](architecture.md) · [Input hit testing](wayland.md#input-hit-testing) · [Animation](rendering.md#animation) · [WMC](wmc.md)
+
+## World and Rect
+
+World is the two-dimensional space shared by all Windows. Its unit is the pixel. +X points right and +Y points up, and coordinates may be negative on either axis. The origin has no special meaning. No Image covering the entire space is created.
+
+```rust
+struct Rect {
+    x0: i64, y0: i64, // lower left
+    x1: i64, y1: i64, // upper right
+}
+```
+
+The committed placement of a Window or Viewport is represented by the same Rect. Its range is `[x0, x1) × [y0, y1)`. Width and height are the differences between the endpoints. Verify that both are positive, and prevent overflow when computing differences or movement deltas. Adjacent rectangles sharing an edge do not overlap.
+
+## Window
+
+When a Toplevel is created, Axial itself issues a `WindowId(u64)` independent of Wayland object IDs. IDs increase monotonically from 1 for the lifetime of the session and are never reused after destruction. Issuing an ID fails if the limit is reached. Remapping the same Toplevel retains its ID.
+
+A Window is placed in World. It does not belong to a particular Viewport: its placement, stacking order, and committed content are shared by all Viewports. Moving adds the same amount to both Rect endpoints. Resizing moves the selected edge. Coordinates inside the SurfaceTree do not change.
+
+- `Window.rect` is the target display area chosen by the WM. Do not recompute Window or Viewport positions based on client Buffer dimensions or response timing.
+- If resizable, align to the grid within size constraints and request the corresponding size with Configure. A fixed-size Window keeps its actual size and aligns its position.
+- If the request cannot be met, place the content, accounting for Surface scale and Window Geometry, inside the Rect at its normal scale. Smaller content may leave margins. Do not stretch it to fill them. Temporary scaling during a transition is allowed.
+- Maximize fills the grid within the work area after panel reservations. Fullscreen fills the central grid area of the operated Viewport. Change the World Rect once when the operation is requested. Do not reposition it later due to camera movement, observation from another Viewport, or Seat reassignment. Restore returns it to its original Rect. Handle the maximized and fullscreen states reported to Wayland separately.
+
+## Viewport and Scale
+
+`Viewport.rect` is the range cut from World in normal mode. Its width and height match the output pixel dimensions after applying the output orientation. For example, a 3840×2160 output rotated by 90° has a 2160×3840 Viewport. This is distinct from Scanout Image memory layout and rotation processing.
+
+- Normally, one World pixel corresponds to one output pixel. System Scale is shared by all of World and is applied when converting application logical dimensions to World pixels. Do not apply another scale factor at output time.
+- Do not configure a permanent zoom factor per Viewport. While Mod is held, temporarily widen the observed area and zoom with the wheel. Show the grid and frame on the operated Viewport. The frame indicates the area visible after Mod is released. Panning moves the normal-mode Rect. Releasing Mod returns to 1:1 scale at the moved Rect. Zoom does not change output Buffer dimensions.
+- Convert World coordinates to top-left-origin, downward-positive display coordinates as `(x - viewport.x0, viewport.y1 - y)` for edges and `(x - viewport.x0, viewport.y1 - 1 - y)` for integer pixel indices. Wayland Surface-local coordinates retain that convention.
+- To preserve precision at distant coordinates, subtract integer World coordinates before converting to floating point. Reject non-finite values and non-positive scales. Cull distant invisible rectangles before converting to f32, and preserve enough precision for visible parts.
+
+## Viewport Central Grid Area
+
+All Viewports share the World grid. Center the largest integer-cell rectangle that fits in a 1:1 Viewport, with its lower-left corner aligned to a World grid intersection. The Viewport's own lower-left corner need not align to a grid line. Camera movement on each axis is an integer multiple of the grid width or height. When centering, choose the placement nearest the target.
+
+On each axis, the remainder is the output dimension modulo the corresponding grid dimension. Split it evenly between left/right or bottom/top. When odd, make the right or top margin one pixel wider. For example, a 120×135 px grid on a 2160×3840 px portrait display leaves 30 px above and below the 18×28-cell area. Margins remain within the Viewport's display range.
+
+## Seat and Layout
+
+Add a Seat name to a cursor projected from another Viewport. When multiple Seats operate the same Viewport, show a name on each cursor. Use the assigned user name for a reserve Seat. Do not draw names on hidden cursors or captures that exclude cursors.
+
+A Seat tracks its Viewport assignment separately from its focused Window. Each Seat operates at most one Viewport. Multiple Seats may operate the same Viewport, and unassigned Seats and Viewports without a Seat are allowed. Changing an assignment does not initialize the camera. Keep pointer, modifier keys, and in-progress state independent per Seat.
+
+Physical displays and external Buffers use the same Layout, hit testing, and composition. The consumer determines the draw request, destination, and completion notification. The WM creates a temporary Layout from the target Viewport and evaluation time. Draw order is array order. Do not use a Depth Buffer or numeric Layer. Do not introduce Group, Element Registry, or SceneGraph.
+
+## Concurrent Operations Across Seats
+
+Allow simultaneous WM operations on the same Window or Viewport. Do not reserve a target for the Seat operating it. The WM updates Rects in event-loop processing order. Keep target ID, operation mode, edges moved on each axis, and sub-grid movement remainder per Seat.
+
+- Move, pan, and resize apply each delta to the latest committed Rect. For resize, keep the opposite edge fixed at its current position and apply size constraints each time. Do not overwrite changes made by another Seat using the Rect from the start of the operation.
+- Maximize, fullscreen, and WMC `call` commit placement when accepted. An in-progress operation uses that Rect as its basis for subsequent input. Preserve Wayland Grab and Serial rules, modal constraints, and WMC revision validation.
+
+## WM and Core Boundary
+
+```rust
+fn main() {
+    axial_core::run(AxialWm::new());
+}
+
+trait WindowManager {
+    fn update(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        event: Event,
+    ) -> WmResponse;
+
+    fn layout(
+        &self,
+        desktop: &DesktopView<'_>,
+        now: Instant,
+    ) -> Layout;
+}
+```
+
+`update` changes WM-internal state and returns requests for Runtime and Protocol. `layout` generates the current placement without side effects.
+
+```rust
+struct WmResponse {
+    actions: Vec<Action>,
+    input: InputDisposition,
+}
+
+enum Action {
+    Focus(Option<WindowId>),
+    Configure(WindowId, ConfigureRequest),
+    Close(WindowId),
+    Redraw,
+}
+
+enum InputDisposition {
+    Forward,
+    Consume,
+}
+```
+
+These types illustrate design concepts. Exact public API signatures are determined during implementation.
+
+- The WM uses IDs, value types, and read-only Views.
+- Do not expose mutable references to Wayland Objects, Vulkan Handles, or Runtime internals.
+- WM-internal placement changes do not need to be represented as Commands.
+- Construct `DesktopView` for each call. Do not retain it long term.
+- Input consumption and forwarding follow WL Grab, Serial, and Seat rules. Keep forwarded press/release events consistent.
+- Validate the target ID and state before applying Protocol requests.
+
+The WM is called directly within the same process. An external shell connects as a Wayland client. An Agent requests input and images through the local socket specified at startup. Both route state changes through the EventLoop.
+
+## Configure
+
+Configure is an asynchronous request. Never block the EventLoop while waiting for a response.
+
+```text
+WM commits target Rect → Configure → Client ACK → Buffer Commit → displayed content update
+```
+
+Keep ACK distinct from Buffer Commit. Continue using the most recently committed Content until a response arrives. When a new Buffer arrives, do not restart an in-progress interpolation. See [Window](#window) for size handling.
+
+Do not create a Transaction or Timeout Engine to wait for responses from multiple Clients.
+
+## Modifier Keys and Mouse Operations
+
+In operation descriptions, **Mod** means the modifier configured by `shortcuts.mod`. The default `Super` works on either side. Precedence is `--mod`, `AXIAL_MOD`, then YAML. The terminal-launch shortcut `shortcuts.terminal` is configured separately and defaults to **Home + Enter**.
+
+- While Mod is held, keep the pointer position fixed and pan with relative motion without pressing a button. Ctrl moves the focused Window along with the Viewport. Alt resizes. Ctrl + Alt applies both. The wheel can zoom in any of these modes.
+- Relative-motion and resize accumulators belong to one operation mode and target Window.
+- A mouse Modifier operation ends when its modifier combination changes. Resize sends `resizing=false` and carries neither remainder nor pending size into the next mode.
+- A Client's XDG move/resize grab has a separate lifecycle from Modifier operations. Do not interrupt a Client operation when modifiers change during a Grab.
+- Modes that move the Viewport and move/resize a Window together advance independent grid accumulators from the same relative-motion sample.
+
+## Arrow-Key Operations
+
+The following are the default bindings. YAML `shortcuts` can change the physical Mod key, arrow keys, and key combinations for each operation. The two directional-focus operations are bound separately and do not depend on mouse `carry_resize`. Changing bindings does not change press, repeat, or release semantics.
+
+| Operation | Default binding |
+|---|---|
+| Move Viewport / move to boundary | Mod + Arrow / Mod + Shift + Arrow |
+| Move Window with Viewport / move together to boundary | Mod + Ctrl + Arrow / Mod + Ctrl + Shift + Arrow |
+| Resize / resize to boundary | Mod + Alt + Arrow / Mod + Alt + Shift + Arrow |
+| Directional focus | Mod + Ctrl + Alt + Arrow |
+| Directional focus excluding fully hidden Windows | Mod + Ctrl + Alt + Shift + Arrow |
+
+- On each Seat, an arrow key acts once immediately on press. Holding it repeats using the configured delay and rate. Modifier changes to Ctrl, Alt, or Shift alone do not trigger an operation. The next press or repeat uses the new combination.
+- Horizontal and vertical axes are independent, and diagonal movement is allowed. If both directions on one axis are held, the most recently pressed direction takes priority. Releasing it resumes the still-held opposite direction.
+- Releasing Mod stops operations and repeats on both axes. An arrow key consumed by the WM is not forwarded to the Client after Mod is released until that key is released. The WM also consumes its release event.
+
+Boundary-based panning and combined movement compare the edges on the side of travel. Resize searches for candidate edges on both sides starting from the edge being moved. Candidates are non-minimized normal Windows and visible Viewport boundaries with positive overlap on the perpendicular axis. Exclude the target itself. Combined movement and resize also consider the current Viewport. Choose the nearest candidate in the direction of travel, then round outward to a grid unit. If no candidate exists, leave state unchanged. Grid-unit panning and combined movement use one grid unit. Resize uses the next grid line.
+
+Boundary-based combined movement selects only the frontmost normal Window with positive-area overlap after the move and swaps positions only. Do not change stacking order, size, or maximized state, and do not chain swaps. The Viewport camera follows only the Window's actual position delta.
+
+Keyboard resize treats horizontal and vertical axes independently and fixes the opposite edge on each axis. Pressing down while holding up shrinks with the lower edge fixed. Pressing up after down shrinks with the upper edge fixed. Left and right work the same way. On each axis, the first successful expansion chooses the moving edge, which remains selected until Mod is released. Switching Alt or Shift does not clear it. The reverse direction shrinks that same edge. Size-constraint clamping does not change the held edge. An expansion rejected by size constraints neither selects an edge nor changes geometry. There is no Esc cancellation for resize.
+
+### Directional Focus
+
+1. Candidates are non-minimized normal Windows whose centers lie in the requested half-plane from the focused Window's center, or the Viewport center when nothing is focused. Include Windows outside the Viewport.
+2. For the operation that excludes fully hidden Windows, exclude a candidate only when the union of Rects of all frontmost, non-minimized Windows covers its entire Rect. Use committed World Rects and stacking order. Do not inspect opacity or rendered pixels.
+3. Prefer candidates with positive overlap on the perpendicular axis, then sort by distance to the edge in the direction of travel, center distance on the perpendicular axis, front-to-back order, and ascending Window ID.
+4. For either operation, make the minimum grid movement that brings the target edge in the requested direction into the visible range. If the perpendicular axis is off-screen, also move only as much as needed on that axis. Use WMC `move` for centering.

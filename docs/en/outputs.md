@@ -1,0 +1,125 @@
+# Physical Outputs, Screen Capture, and Headless
+
+[日本語](../jp/outputs.md)
+
+[Architecture](architecture.md) · [Viewport and scale](wm.md#viewport-and-scale) · [Frame notifications](frames.md) · [RD](remote-desktop.md)
+
+## Physical Outputs
+
+When registering a physical display, append `-Viewport` to its DRM connector name and use that as the shared name for the Viewport and `wl_output`. For example, `DP-5-Viewport`. Do not use numbering based on detection order.
+
+Use GBM, Vulkan, and Atomic KMS on the same GPU for physical outputs. Validate Scanout formats and memory layout separately from [client image import requirements](buffers.md#linux-dma-buf).
+
+```text
+GBM Scanout Buffer
+    → DMA-BUF Import into Vulkan RenderTarget
+    → DRM Framebuffer
+    → Atomic KMS
+    → Display
+```
+
+Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Framebuffers and KMS-use state. Core coordinates Target ID mappings and usage ordering.
+
+### Capabilities
+
+- Match Vulkan devices to DRM Devices using `VK_EXT_physical_device_drm`.
+- Validate common Format / Modifier support across rendering, External Memory Import, and KMS Scanout.
+- Retrieve Vulkan External Image Format Capabilities and Plane Layout.
+- Set Fourcc, Modifier, Plane, Pitch, and Offset correctly for DRM Framebuffers.
+- Do not interpret the internal structure of Modifiers independently.
+- Manage FD lifetimes and ownership transfer with RAII.
+
+Support multiple physical outputs on the same DRM card. See [multiple physical outputs](guide/settings.md#multiple-physical-outputs) for startup options.
+
+## Multiple Outputs
+
+If `--output`, `--secondary`, and `--hz` are all omitted, detect connected displays on the DRM card selected at startup and arrange them to the right in detection order. For each display, select a mode by highest pixel count and then highest refresh rate. Explicit connector and frequency selections take precedence.
+
+- Each DRM Connector has its own Output ID, Mode, physical dimensions, Transform, Refresh Rate, Scanout Buffer, and PageFlip state.
+- Each physical Output observes the same logical Window space through an independent Viewport. Different Outputs may show the same logical area. Treat overlap as mirrored display. Do not duplicate Window or Texture state.
+- Publish one `wl_output` per Output. Enabling, disabling, or changing the Mode of an Output updates only resources owned by that Output and does not stop Scanout on another.
+- Apply an Output's Refresh Rate only to its rendering deadline. Do not synchronize Outputs with different periods to one common FrameClock, and do not force rendering on an Output that is waiting.
+- Physical displays share `seat0`. When the pointer crosses a shared edge in any direction, move the input target to the display touching that point. At an edge with no adjacent display, keep the pointer there. Do not switch displays during a Grab or Mod operation.
+- GPU rendering and KMS submission for multiple Outputs have independent per-Output ownership state. A shared Queue serializes Submits, but completion of another Output's PageFlip must not block deadline processing for the target Output.
+
+## Physical Display Arrangement
+
+Use [wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) to read and change the arrangement of physical displays managed by Axial. Do not include RD-only virtual displays or Headless. Sharing an existing physical display through RD does not change its treatment.
+
+- Represent arrangement by each physical display's top-left position and logical dimensions after rotation and scale. Use Wayland's rightward, downward-positive coordinates and allow negative positions. `wl_output`, `xdg-output`, and pointer transitions between displays all use the same arrangement.
+- `set_position` changes only the relative positions of physical displays. Preserve World `Viewport.rect`s, Windows, and Seat assignments. Camera panning and zoom do not affect physical display arrangement.
+- Initially support position changes only. `test` validates without changing arrangement. `apply` applies all displays together. Return `cancelled` if the configuration is stale, or `failed` if it contains unsupported changes, and preserve the existing arrangement.
+
+## Output Hotplug
+
+- In automatic-selection mode, detect new connectors on the same card and add available displays at the right edge. With explicit selection, handle only connect/disconnect events for the connectors selected at startup.
+- On disconnect, stop physical display output for the target, unpublish its `wl_output`, and close sharing between its panel and physical display. Keep the Viewport and ID.
+- On reconnect, select a Mode using startup conditions and publish a new `wl_output`. Retain the configured position for that connector during the same session. Do not rearrange other displays by detection order. Keep an output disabled if it cannot meet the requested Hz. Screen sharing requires selection again.
+- Retain in-use Buffers until GPU and PageFlip completion are confirmed. Do not reuse them based only on elapsed time if a notification is missing.
+
+## Double Buffering
+
+Each physical Output has two RenderTargets and at most one incomplete PageFlip.
+
+```text
+Available → Rendering → Ready → Queued → ScanningOut
+    ↑                                          │
+    └────── Replaced by a completed flip ──────┘
+```
+
+This diagram describes the lifecycle. Do not create a unified State Registry that duplicates GPU and KMS state.
+
+- Use a valid rendered Target for the initial Modeset. There may be no old Front on first use.
+- Select for rendering only a Target unused by both GPU and KMS.
+- Perform Atomic KMS Commit only after GPU completion and external ownership release are confirmed.
+- On successful Commit, mark the new Target Queued and keep the old Front ScanningOut.
+- On PageFlip completion, make the new Target the Front and the replaced old Front reusable.
+- On KMS Commit failure, preserve the old Front. Reuse the new Target only after confirming it was not Queued.
+- If KMS usage is unknown, do not reuse the Target. Transition to a safe stop.
+- Use Atomic Test Commit for initial configuration and Mode setup.
+
+Do not introduce KMS submission before GPU completion, extra Scanout Buffers, Direct Scanout, Hardware Overlay, or Hardware Cursor in the initial implementation.
+
+## Capture and Headless
+
+### Internal Viewport Capture Interface
+
+Core provides common capture processing for physical and virtual displays. The public-facing layer checks permission, resolves the target to a Viewport ID, and resolves the destination to a validated Buffer. Video capture does not require Seat assignment. Input authorization, Viewport creation/destruction, and video encoding are outside this interface.
+
+- Each request supplies a target Viewport, whether to include the cursor, and a destination. Core uses the normal composition path and does not handle Wayland objects, RD connections, or slot numbers.
+- Notify completion asynchronously with frame information once the destination can be read. Return failures and target disappearance to the requester. Do not block normal rendering or input while capture is pending. On disconnect, retain Buffers in use by the GPU until completion.
+
+Prefer the existing [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) and [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) for external access. Select a capture source from permitted `wl_output`s and copy to a client-provided `wl_buffer`. For DMA-BUF, advertise only writable Format/Modifier pairs. Do not add a custom protocol for the same capability.
+
+Use `ext_foreign_toplevel_image_capture_source_manager_v1` for per-Window capture. Use the authorized Toplevel itself as the source and do not mix in overlapping Windows. Expose it only to authorized Portals. Composite the body and Subsurfaces within Window Geometry, and notify the capture destination of dimension changes. End capture on unmap. Share the transfer path with Viewport capture. Since an individual Window is not tied to a physical output, it remains capturable during [screen lock](wayland.md#screen-lock).
+
+### Current Readback and Headless
+
+Distinguish physical Output IDs from virtual Viewport IDs. Accept physical output capture requests in the target's Mode. Return an image shared with a physical display when that Output's PageFlip completes. A cursor-excluded capture-only image is not submitted to the display and is returned on GPU completion. Do not depend on completion ordering between different Outputs.
+
+`render` and `render_with_readback` use the same DrawList and drawing commands. Only when requested, synchronize color attachment writes to transfer reads and transfer the final image before returning ownership to KMS. After Fence completion, readable data consists of a Frame ID and top-to-bottom packed BGRA8. Capture results are composited images and do not indicate physical panel presentation. Return host-copy failures to the capture request. Device Lost remains a fatal session error.
+
+Headless does not open DRM, VT, or libinput. It uses the same Wayland server and Vulkan. Use GPU completion as presentation completion and limit continuous updates to the main display's specified Hz. Reuse one offscreen Target in sequence for external capture Viewports. Additional images do not change physical output Enter/Leave events or KMS ownership.
+
+Wayland capture destinations support XRGB8888 `wl_shm` and single-plane DMA-BUF. For DMA-BUF, advertise Modifiers supported by both [import](buffers.md#linux-dma-buf) and GPU transfer destinations. For physical and virtual displays alike, copy on the GPU from an upright capture Target. Wait for prior destination reads and writes, and send `ready` only after external ownership is returned and GPU work completes. The next request may remain pending until the display changes.
+
+## Initialization and Error Handling
+
+```text
+Initialize → Active ⇄ Paused
+Active / Paused → Shutdown
+```
+
+Determine Session, GPU, Output, Mode, and Format / Modifier at startup. If the configuration cannot be initialized, exit with a clear cause.
+
+Reserve physical-keyboard Ctrl + Alt + F1–F12 for VT switching. Stop new submissions to physical displays, wait for rendering and submitted PageFlips to complete, release Scanout on every managed CRTC with one blocking Atomic Commit, then request the switch from libseat. During Session Pause, stop local input and new rendering/Commits to physical displays. Release pressed state for the physical Seat while preserving other Seats and Windows. Resume input on return. If there is no incomplete Flip, release currently connected connectors and Planes on managed CRTCs together. Re-query connector state and Plane assignments, then reconfigure and redraw each display. Do not time out PageFlips based on elapsed time during Pause, and do not reuse incomplete Scanout Buffers before actual completion notification.
+
+Allow a finite number of retries for transient KMS errors. If operation cannot continue, stop safely.
+
+Device Lost is fatal and must not be treated as successful GPU Completion. Connector disconnection follows [Output Hotplug](#output-hotplug). On DRM card removal, Session Revocation, or an unrecoverable configuration change, stop new rendering and KMS operations for which permission has been lost.
+
+On shutdown, stop Scanout where possible according to Session rules, and destroy resources according to GPU, KMS, and DRM Framebuffer usage state.
+
+Do not use `vkDeviceWaitIdle` in the normal path. Waiting for GPU completion during normal shutdown is allowed. Do not assume completion unconditionally after Device Lost or permission loss.
+
+Do not introduce automatic Device Recovery, DeviceEpoch, or recovery image backups.

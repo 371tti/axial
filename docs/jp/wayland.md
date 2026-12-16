@@ -1,6 +1,8 @@
 # Wayland・入力・Shell
 
-[設計の目次](../axial-architecture.md) · [API 対応表](../wayland-api.md) · [座標系](wm.md#world-と-rect) · [フレーム通知](frames.md#frame-callback)
+[English](../en/wayland.md)
+
+[設計の目次](architecture.md) · [API 対応表](wayland-api.md) · [座標系](wm.md#world-と-rect) · [フレーム通知](frames.md#frame-callback)
 
 ## 公開する機能
 
@@ -108,4 +110,4 @@ Shell の自動ロックや消灯には [ext-idle-notify-v1](https://wayland.app
 - 予備 Seat が 1 個以上（既定 1）のとき `$XDG_RUNTIME_DIR/axial-pool.sock` を開く。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
 - Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
 - 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
-- [操作とデータ形式](../GUIDE.md#computer-use) を公開契約とする。
+- [操作とデータ形式](guide/viewport.md#computer-use) を公開契約とする。

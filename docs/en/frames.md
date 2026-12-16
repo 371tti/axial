@@ -1,0 +1,90 @@
+# Rendering Schedule and Presentation Timing
+
+[日本語](../jp/frames.md)
+
+[Architecture](architecture.md) · [GPU Synchronization](buffers.md) · [Outputs and Capture](outputs.md) · [Wayland](wayland.md)
+
+## Rendering Demand and Event Loop
+
+For each physical output, rendering demand is determined by Surface, WM, and Cursor changes, ongoing visible animations, Frame Callbacks for visible Surfaces, and capture requests. Render to an external buffer only when a capture is requested. When both kinds of demand exist, serve them alternately. Process external capture requests in arrival order. Allow at most one GPU submission across the compositor at a time. Wait for PageFlip completion only on the physical output concerned.
+
+Only redraw Viewports whose displayed content is affected by a change. For moves, shrinkage, and removal, account for both the previous and updated drawing bounds. Once rendering is possible, build Layout and DrawList from the latest state and composite the entire target Viewport. Consider rectangle-level partial redraw only after measurements show it is needed.
+
+- A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true.
+- State changes after Submit set Dirty again.
+- A failed Submit or KMS Commit must not lose redraw demand. Bound retry intervals and attempts.
+- In the initial implementation, draw once to advance even when the only demand is a notifiable Frame Callback on a visible Surface. Do not count callbacks while their notification interval is pending or after they have been submitted as rendering demand.
+- Do not keep rendering for callbacks belonging only to hidden Surfaces.
+
+```text
+EventLoop
+    → Dispatch Wayland / Input / DRM / Timer
+    → Reflect Committed State
+    → Update WM / Apply Actions
+    → Process GPU Completion / Presentation
+    → Render If Possible
+    → Wait For Events
+```
+
+GPU Completion and PageFlip are separate events. For physical outputs, PageFlip advances continuous rendering. Do not introduce an independent FrameClock, Deadline Prediction, or Slack Scheduling.
+
+Separate state-change processing from the interval in which rendering starts. Bound the amount of Dispatch work so a continuous event stream cannot postpone rendering forever.
+
+When there is neither rendering demand nor unfinished work, let the EventLoop sleep and do not run the GPU.
+
+## Frame Callback
+
+A Frame Callback prompts the client to supply the next frame. It is distinct from Buffer Release and Presentation Feedback.
+
+Call a Window visible only outside the 1:1 frame (`Viewport.rect`) when zoomed out, or when shown as a reduced item in the bottom list, a **thumbnail**. Apply this table in order across physical outputs and virtual outputs currently being captured. Do not include virtual outputs without an active capture request.
+
+| Window visibility | Notification frequency |
+|---|---|
+| Visible at least partially in any 1:1 frame | Normal |
+| Visible only as a thumbnail | Limited by `thumbnail_fps` |
+| Not visible anywhere | Defer notification |
+
+If `thumbnail_fps` is positive, limit notifications to each Surface to that many per second. If it is `0`, defer them. If it is `null`, hide the bottom list and update Windows visible through zooming out at normal frequency.
+
+Panning also moves the 1:1 frame. A Window entering the frame immediately returns to normal notification frequency. Throttle completion notifications (`wl_callback.done`) for visible Surfaces' `wl_surface.frame`. Keep pending requests until they can be notified. Do not wake periodically when there are no requests.
+
+Do not cap the Viewport's compositing FPS based on zoom. Continue to update camera operations and the cursor normally, and composite content committed independently by clients normally.
+
+### Selecting the Frame to Notify
+
+After determining the notification frequency, choose one source so the same Callback is not sent more than once. Use successful PageFlip as the notification point for physical outputs, and render completion for headless and virtual Viewports.
+
+- If the same Surface overlaps a physical and virtual output, prefer the physical output displaying that update. A virtual capture alone must not consume a callback intended for a physical output.
+- If physical outputs overlap, the first Submission that draws the target Commit takes the Callback. Other outputs must not resend it, but retain their own GPU-use references.
+- Keep GPU-completion and PageFlip waits and callbacks separate. While physical-output readback awaits presentation, defer virtual captures that use the same capture-request management resource.
+- WL collects committed, notifiable callbacks from visible Surfaces targeted by a Submission and holds them until the corresponding presentation result.
+- On successful presentation, notify each relevant Callback once. Process callbacks committed after submission on a later frame.
+- On presentation failure, return unnotified callbacks to the next processing attempt. Handle callbacks for destroyed Surfaces and similar cases according to the Protocol.
+- Suppress callbacks for hidden Surfaces and resume processing when they become visible again.
+- Determine Frame Callback eligibility by intersection with the displayed region. Do not account for complete occlusion by another Window.
+
+Handle Buffer Release independently according to when client memory is no longer in use.
+
+## Presentation Feedback
+
+Associate each [presentation-time](https://wayland.app/protocols/presentation-time) Feedback request with the next Commit of its target Surface. Complete it exactly once with `presented` when that update is confirmed displayed, or `discarded` if it is replaced without display or the Surface is destroyed before display.
+
+For physical outputs, retain the PageFlip time for the update at precision consistent with `clock_id`. Even when the same update appears on multiple outputs, use a single output as the notification reference. Do not report GPU completion or completion of capture readback as physical presentation. Continue delivering feedback when statistics are disabled.
+
+For updates presented only to a headless or virtual output, use the time the composited frame is handed to that output's consumer. Distinguish this from physical presentation and display time on an RD client. Do not set hardware-derived flags that cannot be obtained. A readback alone must not generate another notification for the same update.
+
+## Per-Viewport Rendering Metrics
+
+Correlate rendering demand, GPU submission, completion, and presentation by Viewport ID and Frame ID. Do not mix results from different outputs. Report unavailable values as `N/A`.
+
+| Metric | Measurement |
+|---|---|
+| Rendering FPS and count | Composited frames completed per unit time. Separate submissions, GPU completions, presentations, and discarded frames |
+| CPU | Time spent building Layout and DrawList and recording draw commands |
+| GPU | Compositing time measured with Vulkan Timestamp Query. Collect after GPU completion without waiting for measurement |
+| Presentation | Difference between PageFlip times on the same output, and time from GPU submission to PageFlip measured on the same clock |
+| Redraw reason | Surface update, WM operation, cursor, animation, Frame Callback, capture, etc.. Retain reasons for merged demand |
+
+Use the same PageFlip event as [Presentation Feedback](#presentation-feedback) for physical presentation time. Exclude capture-only frames from physical presentation totals. Measure virtual-output compositing completion separately from presentation on the remote client.
+
+The on-screen display includes the target Viewport's resolution, refresh rate, and these statistics. Show the latest confirmed values during normal rendering. Updating numbers alone must not request a redraw or timer wakeup. While idle, the last values remain visible, so compare submission counts to verify that no rendering is occurring.

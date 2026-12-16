@@ -1,6 +1,8 @@
 # 物理出力・画面取得・Headless
 
-[設計の目次](../axial-architecture.md) · [Viewport と倍率](wm.md#viewport-と倍率) · [フレーム通知](frames.md) · [RD](remote-desktop.md)
+[English](../en/outputs.md)
+
+[設計の目次](architecture.md) · [Viewport と倍率](wm.md#viewport-と倍率) · [フレーム通知](frames.md) · [RD](remote-desktop.md)
 
 ## 物理出力
 
@@ -27,7 +29,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - Modifier の内部構造を独自に解釈しない。
 - FD の寿命と所有権移譲を RAII で管理する。
 
-同一 DRM カード上の複数物理出力に対応する。起動時の指定方法は[複数の物理出力](../GUIDE.md#複数の物理出力)を参照する。
+同一 DRM カード上の複数物理出力に対応する。起動時の指定方法は[複数の物理出力](guide/settings.md#複数の物理出力)を参照する。
 
 ## Multiple Outputs
 

@@ -1,0 +1,113 @@
+# Wayland, Input, and Shell
+
+[日本語](../jp/wayland.md)
+
+[Architecture](architecture.md) · [Wayland API map](wayland-api.md) · [Coordinate system](wm.md#world-and-rect) · [Frame notifications](frames.md#frame-callback)
+
+## Exposed Features
+
+Use Smithay. Provide `wl_compositor`, `wl_shm`, `wl_subcompositor`, `wl_output`, `wl_seat`, and `xdg_wm_base`, as well as `zwlr_layer_shell_v1`, `zxdg_output_manager_v1`, and `ext_foreign_toplevel_list_v1` to the Shell. Expose `zwp_linux_dmabuf_v1` when GPU sharing requirements are met. For xdg-decoration v1 and KDE server-decoration, default to client-side decorations. Axial draws no title bar or frame.
+
+Handle `wp_viewporter` cropping and scaling in Surface coordinates after applying Buffer Transform and Scale. Determine rendering and input against destination dimensions, and map the crop back to Buffer coordinates when sampling. Apply DMA-BUF Y inversion last.
+
+Follow each Wayland protocol specification for request, event, error, and object lifetimes. Meet mandatory requirements for implemented Versions, including required related Interfaces. Do not expose unimplemented Extensions.
+
+Use a single-use token valid for 5 seconds for raising a Window, after validating the Seat focus and input Serial. Invalidate it when the Seat is reassigned. Limit clipboard management APIs to the Shell that was launched.
+
+Treat parent-child relationships across processes with the same stacking order. Initially place a child with a parent at the Viewport center, and prefer focus on modal children when raising their parent. Do not send relative motion consumed by the WM to the application.
+
+Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors through the normal rendering path.
+
+## Committing Surface State
+
+Do not introduce an independent Transaction System. Use Smithay's state-commit mechanism for Wayland Pending State and synchronized Subsurface atomicity.
+
+```text
+Protocol Commit
+    → Smithay State Applied
+    → Reflect All Related Surface Changes
+    → Notify WM / Apply Actions
+    → Invalidate
+```
+
+- Distinguish a Commit notification from the actual state commit.
+- Do not render uncommitted state from synchronized Subsurfaces independently.
+- Make committed parent and child Content, Geometry, and Order all visible before rendering.
+- When processing a committed Buffer, validate reads and required allocations. On failure, do not render inconsistent state. Handle failure in a protocol-compliant way.
+- WM may change multiple Windows in one `update` call.
+- If multiple Commits are applied before rendering, reflect them in order and render the latest committed state.
+
+The EventLoop processing boundary provides atomicity. Do not provide atomicity or rollback across asynchronous work or external Protocol requests.
+
+## Input
+
+WL manages Input Devices, Seats, Serials, Focus, and Grabs. WM decides whether to consume input, focus policy, and Window operations.
+
+Apply `keyboard-shortcuts-inhibit` to the pair of Seat and keyboard-focused Surface, and forward shortcuts including media keys. Keep physical-keyboard VT switching and Axial exit via `Ctrl + Alt + Shift + Esc` on the primary Seat. While inhibition is active, pass `Ctrl + Alt + Esc` to the application.
+
+For `pointer-constraints`, determine activation during movement when keyboard and pointer focus belong to the same Seat. Constrain coordinates to the intersection of the Surface, input-region, and specified-region rectangles. Continue sending relative motion while locked. Do not activate constraints specified using multiple rectangles or exclusion regions.
+
+### Seat-Scoped Input Interface
+
+Physical devices, virtual Wayland input, and RD input determine the target Seat and event at the input-source boundary, then pass them to common processing. Preserve per-Seat ordering of key/button presses and releases, pointer motion, and scrolling, and apply the same rules to WM operations and forwarding to Clients.
+
+Axial manages preallocation of Seats, lending them to connections, and assigning them to Viewports. Send external input only to Seats authorized for that connection. If unassigned, do not forward to another Seat or Viewport. Keep input state separate even when multiple Seats operate the same Viewport. On disconnect, release that Seat's pressed inputs before returning it to the pool.
+
+For external exposure, prefer an existing Wayland protocol that guarantees delivery to the authorized Seat. Do not bring source-specific protocols or connection methods into common processing.
+
+### Input Hit Testing
+
+Resolve movement between physical displays using [physical display arrangement](outputs.md#physical-display-arrangement). Within an output, Core hit-tests using the WM's logical Layout and WL's committed SurfaceTree.
+
+```text
+Output Position
+    → World Position (target viewport)
+    → Window Position (target rect)
+    → Surface-local Position
+    → Input Region Test
+```
+
+- Search in reverse draw order.
+- Use target placements of Windows and Viewports for clicks, focus changes, boundary detection, and grid operations. Do not use intermediate interpolated rectangles for hit testing. For example, a moving Window can be clicked at its destination. Its visible remainder at the departure position is not newly hit-testable.
+- Continue respecting Surface input regions, placement of committed Content, and existing Grabs. Shader visual effects alone do not enlarge an input region.
+- Distinguish handling of decorations, Popups, Subsurfaces, Input Regions, and Cursors.
+- WM operation decisions do not override Protocol Grab or Serial rules.
+
+## Session and Shell
+
+- Give applications and Shell the same Wayland destination and IME settings. Do not inherit the parent's X11 connection, fixed Wayland FD, launch token, or CLI connection to another Window. Use the user's home directory, application settings, and authentication state. Do not move or delete an existing separate profile.
+- YAML `shell` is the argv executed at session startup. Manage its child process using the same path as normal Window startup. Keep the session running after the Shell exits.
+- Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.
+- Expose Viewports added when RD connects as `wl_output`s to the Shell and composite Layers created by the Shell on those outputs. As with physical displays, notify per output when drawn Surfaces and Windows enter or leave. If the Shell binds an output after its first draw, notify it of Windows currently visible then.
+- Account for reserved panel areas in normal and maximized placement. Maximized and fullscreen Rects follow [Window placement rules](wm.md#window). Respect keyboard-interactive requests and existing Grabs.
+
+## Window Operations from the Shell
+
+Expose `zwlr_foreign_toplevel_manager_v1` v1 to the connection whose PID matches the Shell launched from configuration. General Clients use `ext_foreign_toplevel_list_v1` to list Windows. Handles are valid only while mapped.
+
+Apply Activate to the requested Seat's operation target. Reject it if that Seat is unassigned, the target is locked, a Grab is active, or an exclusive Layer is displayed. If the target is minimized, restore it, raise it, and focus it. Preserve the Window's World position, including when maximized or fullscreen, and animate the camera to the nearest grid position that centers the target in the work area (or Viewport when fullscreen). Unminimizing alone does not change focus.
+
+Some Shells bind every Seat and may request Activate for a Seat that has received no input. If the specified Seat has neither pointer nor keyboard on that connection, use a click only when a click received by a Layer on the same connection within the last 5 seconds uniquely identifies a Seat. Do not forward input events to another Seat.
+
+In Noctalia 5.7.0, set `show_all_outputs = true` in taskbar widget settings to list Windows that are off-screen or minimized. This version obtains only the first Seat's pointer, so clicking the bar with additional Seats requires multi-Seat support in the Shell.
+
+## Screen Lock
+
+Use [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1), leaving authentication and lock-screen UI to an external Client. Axial's lock scope is limited to Viewports associated with physical displays and their Seats. World is not separated.
+
+- Stop normal input and external capture for physical displays, and terminate existing streams. Cover every physical output, including additional outputs, with an opaque solid color if it has no lock Surface. Notify `locked` only after all physical displays confirm the transition.
+- While locked, exclude physical displays from external listings and reject named capture, Seat assignment, and external input for them.
+- Continue creating, capturing, and providing Shell and Seat input for independent Viewports. Continue individual Window capture for authorized Portals. Do not include the lock screen or local cursors while locked.
+- Keep the screen locked if the lock Client exits unexpectedly.
+
+## Idle Notifications and Inhibition
+
+Use [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) for Shell auto-lock and display power-off. Determine input activity per target Seat. Use [idle-inhibit-unstable-v1](https://wayland.app/protocols/idle-inhibit-unstable-v1) to inhibit automatic actions such as display power-off during video playback, only while the target Surface is visible. Remove inhibition when fully occluded. Keep this visibility check independent of rendering-skipping optimizations. Do not apply inhibition to `get_input_idle_notification`, which observes input only, or to manual lock requests.
+
+## Computer Use Boundary
+
+- Because some GUIs detect Seats only at startup, expose `preallocated_seats` reserve wl_seats before launching the Shell. Keep their Wayland IDs fixed. Assign user names and input destinations at runtime. Return them on disconnect. The reserved count controls only the number of input Seats that can be lent concurrently.
+- When at least one reserve Seat exists (default 1), open `$XDG_RUNTIME_DIR/axial-pool.sock`. Use a private, user-owned XDG_RUNTIME_DIR shared only within the same user.
+- Separate Wayland Keyboard, Pointer, Focus, Grab, Serial, pressed keys/buttons, and cursor for each Seat. Release pressed inputs on disconnect. Do not accept input from the physical Seat's capture connection.
+- Allow one connection and one outstanding request per Seat. Wait for I/O on the connection side and pass only commands and response destinations to the EventLoop. Give both continuous capture requests and normal rendering an opportunity to run.
+- The public contract is [operations and data format](guide/viewport.md#computer-use).

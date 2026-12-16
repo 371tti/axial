@@ -1,10 +1,12 @@
 # リモートデスクトップ
 
-[設計の目次](../axial-architecture.md) · [Viewport の取得](outputs.md#viewport-取得の内部インターフェイス) · [Seat の入力](wayland.md#input) · [画面ロック](wayland.md#画面ロック)
+[English](../en/remote-desktop.md)
+
+[設計の目次](architecture.md) · [Viewport の取得](outputs.md#viewport-取得の内部インターフェイス) · [Seat の入力](wayland.md#input) · [画面ロック](wayland.md#画面ロック)
 
 RD は本書を起点に、サーバー・クライアント・通信プロトコルをすべてゼロから作り直した。旧 RD の構造、接続手順、通信形式との互換性は維持しない。全面刷新の範囲は RD 固有の処理とし、Axial 本体の Viewport 取得・Seat 入力・Shell は共通の仕組みを使う。
 
-起動と接続の手順は [GUIDE](../GUIDE.md#リモートデスクトップ) を参照する。
+起動と接続の手順は [GUIDE](guide/remote-desktop.md#リモートデスクトップ) を参照する。
 
 ## 責務と接続
 

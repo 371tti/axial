@@ -1,10 +1,12 @@
 # 検証項目と受け入れ条件
 
-[設計の目次](../axial-architecture.md) · [検証手順](../GUIDE.md#画面を切り替えない検証) · [タスク一覧](../todo.md)
+[English](../en/validation.md)
+
+[設計の目次](architecture.md) · [検証手順](guide/testing.md#画面を切り替えない検証) · [タスク一覧](../../todo.md)
 
 ## 検証の段階
 
-Phase は機能の依存関係に沿った検証区分。現在の作業順は [タスク一覧](../todo.md#対応順) で管理する。
+Phase は機能の依存関係に沿った検証区分。実機での合格状況を示すものではない。現在の作業順は [タスク一覧](../../todo.md#対応順) で管理する。
 
 ### Phase 0 — Hardware Verification
 
@@ -46,7 +48,7 @@ Phase は機能の依存関係に沿った検証区分。現在の作業順は [
 
 - DRM Connector ごとの Output / Camera / Seat Input 対応。
 - Output ごとの RenderTarget、Scanout、PageFlip、Refresh Rate。
-- Output Hotplug、Mode 変更、Rotation。
+- Output Hotplug、起動時の Mode 選択、Rotation。実行中の Mode 変更は未対応。
 - 同一論理領域を表示する Output の重複と独立更新。
 
 ## 受け入れ条件

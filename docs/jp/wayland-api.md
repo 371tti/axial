@@ -1,6 +1,8 @@
 # Wayland API 対応チェックリスト
 
-Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md) · [タスク一覧](todo.md#対応順)
+[English](../en/wayland-api.md)
+
+Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](guide.md) · [設計仕様](architecture.md) · [タスク一覧](../../todo.md#対応順)
 
 - `[x]` Axial または委譲先が機能を提供する。公開条件や制限は各節に記載。全バージョン・全要求の適合試験を意味しない。
 - `[ ]` 未実装、非公開、または実用可能な処理を確認できない。旧仕様や対象外の機能も含む。
@@ -29,11 +31,11 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と明示的同期のプロトコルは[対象外](axial-architecture.md#非対応非導入事項)。[表示時刻通知](docs/frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
+実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と明示的同期のプロトコルは[対象外](architecture.md#非対応非導入事項)。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
 
 ## 対応順
 
-今後の優先度は [タスク一覧](todo.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
+今後の優先度は [タスク一覧](../../todo.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
 
 ### 初回の選定
 
@@ -797,7 +799,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### keyboard-shortcuts-inhibit-unstable-v1
 
-Seat ごとにフォーカス中の Surface に適用する。[手元に残す操作](docs/wayland.md#input)を除く。
+Seat ごとにフォーカス中の Surface に適用する。[手元に残す操作](wayland.md#input)を除く。
 
 - [x] `zwp_keyboard_shortcuts_inhibit_manager_v1` コンポジターのキーボードショートカット抑止機能を提供する。
 - [x] `zwp_keyboard_shortcuts_inhibitor_v1` サーフェスがフォーカス中のショートカット抑止状態を制御する。
@@ -1171,7 +1173,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-foreign-toplevel-management-unstable-v1
 
-設定から起動した Shell だけに v1 を公開。activate は seat0 に限定。v2 の全画面要求と v3 の親子通知は未対応。
+設定から起動した Shell だけに v1 を公開。activate は[操作元の Seat](wayland.md#shell-からの-window-操作) に適用する。v2 の全画面要求と v3 の親子通知は未対応。
 
 - [x] `zwlr_foreign_toplevel_manager_v1` 開いているトップレベルウィンドウを列挙・管理する。
 - [x] `zwlr_foreign_toplevel_handle_v1` 個別のトップレベルウィンドウの状態や操作を扱う。
@@ -1218,7 +1220,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-layer-shell-unstable-v1
 
-検証環境では v4 を公開。Noctalia のパネルとランチャーで確認。
+検証環境では v4 を公開。Noctalia のパネルとランチャーで確認。Dux Modular Shell 2.1.2 ではヘッドレスでバーの生成、レイヤー破棄後の接続維持とランチャーへの操作要求を確認。
 
 - [x] `zwlr_layer_shell_v1` デスクトップのレイヤーとして表示するサーフェスを作成する。
 - [x] `zwlr_layer_surface_v1` レイヤーサーフェスの配置やサイズなどを設定する。
@@ -1235,7 +1237,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-output-management-unstable-v1
 
-[実画面の配置](docs/outputs.md#実画面の配置)に v1 で対応。位置変更だけを受け付け、仮想画面は公開しない。
+[実画面の配置](outputs.md#実画面の配置)に v1 で対応。位置変更だけを受け付け、仮想画面は公開しない。
 
 - [x] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
 - [x] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。

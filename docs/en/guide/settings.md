@@ -1,0 +1,141 @@
+# Settings and Desktop Environment
+
+[日本語](../../jp/guide/settings.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
+
+The [sample configuration](../../../config.yaml) includes comments in English. The default location is `~/.config/axial/config.yaml`. If `XDG_CONFIG_HOME` is set, Axial reads `axial/config.yaml` under that directory. To start with the sample, copy it to your configuration directory.
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
+mkdir -p "$dir"
+cp -n config.yaml "$dir/config.yaml"
+target/debug/axial --check-config
+```
+
+The settings **applied automatically when saved** are `shortcuts`, `terminal`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
+
+Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
+
+Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays. Command-line options take precedence over environment variables, which take precedence over YAML, for Grid and Mod.
+
+## Shortcuts
+
+You only need to include settings you want to change. This example binds the terminal to **Mod + Enter** and uses **J / L / I / K** for movement.
+
+```yaml
+terminal: [konsole, --separate]
+shortcuts:
+  terminal: Mod+Enter
+  left: J
+  right: L
+  up: I
+  down: K
+```
+
+`terminal` is an array containing an executable and its arguments. No shell is used. `shortcuts` uses physical key names. Letter case does not matter. Specify `Shift` explicitly to type uppercase letters. Duplicate bindings for the same operation condition are errors. For example, if you use `H` for a direction key, also change the minimize binding `Mod+H`.
+
+Volume keys and rollers that send volume keys adjust the default output in 5% increments (up to 100%) using WirePlumber's `wpctl`. Mute works for output and microphone. Playback controls go to MPRIS players on the same D-Bus session as Axial. Prefer a playing player, then a paused one. If using a dedicated bus, launch the playback application inside Axial as well.
+
+In `shortcuts.commands`, include only bindings to add or change. Use Linux `KEY_*` names (prefix optional), mouse `BTN_*` names, and combinations with modifier keys. An array is a command and its arguments. A string is a built-in operation. Set a key to `null` to disable its default media-key action.
+
+```yaml
+shortcuts:
+  commands:
+    F13: play_pause
+    BTN_SIDE: previous
+    Mod+BTN_EXTRA: next
+    Mod+E: [dolphin]
+    BrightnessUp: [brightnessctl, set, "+5%"]
+    MicMute: null
+```
+
+Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pause`, `play`, `pause`, `stop`, `previous`, and `next`. Devices that send only custom HID reports or `REL_DIAL` are not supported.
+
+## Animation
+
+Use a shared curve for movement, zoom, resize, and showing or minimizing Windows. When animation settings change, finish in-progress animations at their target positions and use the new settings for the next operation.
+
+```yaml
+animation:
+  duration_ms: 150
+  easing: [0.25, 1.0, 0.5, 1.0]
+  mod_zoom: 0.90
+  grid_opacity: 0.06
+```
+
+Specify `easing` in `cubic-bezier(x1, y1, x2, y2)` order. X represents time from 0 to 1. Y is progress and may be below 0 or above 1. Limit control points during scaling so an extreme curve does not invert the size.
+
+| Motion | `easing` |
+| --- | --- |
+| Starts quickly and stops slowly (default) | `[0.25, 1.0, 0.5, 1.0]` |
+| Constant speed | `[0, 0, 1, 1]` |
+| Accelerates and decelerates gently | `[0.42, 0, 0.58, 1]` |
+| Overshoots slightly, then returns | `[0.34, 1.56, 0.64, 1]` |
+
+`duration_ms` ranges from 0 to 2000 milliseconds. 0 switches immediately. `mod_zoom` is the scale factor while Mod is held (0.05–1). `grid_opacity` is the background grid opacity (0–1. 0 hides it).
+
+### Off-Screen Previews
+
+Set `thumbnail_fps: 5` to show reduced Windows along the bottom of the screen while Mod is held, when they are not visible in another Viewport. Display as many as fit in one row from the front. Composite the last committed Surface and limit Frame Callbacks to at most 5 per second for Windows visible only in the bottom list or beyond the 1:1 frame while zoomed out. This does not change composition rate or limit updates from applications that render on their own. `0` requests no additional updates. The default `null` hides the list and updates outside the frame at the normal rate.
+
+## Keyboard and Japanese Input
+
+- For a Japanese keyboard, use `keyboard.layout: jp` and `model: jp106`. An English layout example is `us` and `pc105`. The default repeat starts after a 600 ms hold and repeats 25 times per second. Set `repeat_rate: 0` to disable it.
+- With the default `ime: fcitx5`, `gdbus` passes a dedicated Wayland connection to Fcitx5 on the session bus. D-Bus starts Fcitx5 if needed. If the TTY has no session bus, prefix the launch command with `dbus-run-session --`.
+- GTK and Qt applications launched by Axial receive `GTK_IM_MODULE=fcitx` and `QT_IM_MODULE=fcitx`. Install Fcitx5, Mozc, and the input modules for each application, then add Mozc as an Fcitx5 input method. `ime: ibus` sets `ibus` for both. `ime: inherit` inherits the launcher's environment.
+- In a terminal, briefly press `a` and verify that one character is entered. Then press the Fcitx5 toggle key (for example, Halfwidth/Fullwidth or Ctrl + Space), type `nihon`, press Space, then Enter to commit “日本”.
+
+## Launching the Shell and Applications
+
+To use [Dux Modular Shell (DMS)](https://duxlabs.dev/docs/dms/installation/), install it on Arch Linux / CachyOS with `sudo pacman -S dux-shell`. Merge the following into the existing YAML and restart Axial. Do not combine this with DMS systemd autostart, to avoid launching it twice.
+
+```yaml
+shell: [dms, run]
+shortcuts:
+  commands:
+    Mod+Space: [dms, ipc, call, launcher, toggle]
+```
+
+Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher).
+
+`shell` is an array of an executable and its arguments. The default `[]` does not launch a Shell. Axial continues running if the Shell exits.
+
+Configure named cursors using `XCURSOR_THEME` (default `default`) and `XCURSOR_SIZE` (default 24) in the environment when Axial starts. Animated cursors show only their first frame.
+
+Expose ext-data-control and wlr-data-control for clipboard management only to the Shell launched from configuration.
+
+Use wlr-foreign-toplevel-management v1 for selecting, minimizing, maximizing, and closing Windows from the window list. Only the Shell launched from configuration can use it. When a shell such as DMS runs its UI in a separate process, the child process does not inherit these permissions. If using a startup script, replace it with the Shell using `exec`.
+
+Pass Axial's Wayland connection to launched applications and inherit the user's profile settings. Do not automatically modify or delete legacy dedicated directories.
+
+On systems with GPU sharing support, expose linux-dmabuf. Supported formats are single-plane ARGB8888 and XRGB8888. The rendering method selected by an application also depends on the application and driver. Compare behavior with `es2gears_wayland -info` and `GSK_RENDERER=cairo zenity --info`.
+
+### When VS Code or Edge Opens on Another Desktop
+
+VS Code and Edge Dev may forward a new-window request to a running process using the same profile. The new Window appears on the Wayland server to which that process is connected. For example, if servers are started in order A then B, and the application is first opened on B, launching with `--new-window` from A still opens it on B.
+
+To use the application in both sessions at once, specify a separate profile from a terminal inside Axial. Each command creates a temporary profile for that launch.
+
+```sh
+code --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/code.XXXXXXXX")" .
+microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX")" about:blank
+```
+
+After confirming it opens correctly this way, to use your usual settings, close the same application in the other session and then launch it normally in Axial. Temporary profiles do not inherit your usual settings or sign-in state.
+
+## Multiple Physical Outputs
+
+If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. Replace both connector names in this example with your own.
+
+```bash
+target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+```
+
+`--secondary connector Hz X Y` may be specified repeatedly. X and Y are the additional display's lower-left World coordinates. Right and up are positive. Negative coordinates are allowed. The central grid area aligns to the nearest intersection. Specify `0 0` to show the same area as the primary display. Each display has its own refresh cycle and Buffers.
+
+Initial placement arranges additional physical displays to the right of the primary, in argument order. Change physical display positions with a command such as `wlr-randr --output DP-6-Viewport --pos 0,-2160`. Negative Y is above. Positions persist on reconnect within the same session. Camera positions do not change. Display mode changes are not supported.
+
+All physical displays share seat0. Move the pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
+
+If `--output`, `--secondary`, and `--hz` are all omitted, add displays connected to free connectors on the same card at the right after startup. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
+
+Specify portrait displays in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.

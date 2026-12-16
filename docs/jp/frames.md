@@ -1,6 +1,8 @@
 # 描画スケジュールと表示時刻
 
-[設計の目次](../axial-architecture.md) · [GPU 同期](buffers.md) · [出力と画面取得](outputs.md) · [Wayland](wayland.md)
+[English](../en/frames.md)
+
+[設計の目次](architecture.md) · [GPU 同期](buffers.md) · [出力と画面取得](outputs.md) · [Wayland](wayland.md)
 
 ## 描画需要とイベントループ
 

@@ -1,0 +1,89 @@
+# Client Buffers and GPU Synchronization
+
+[日本語](../jp/buffers.md)
+
+[Architecture](architecture.md) · [Committing Surface state](wayland.md#committing-surface-state) · [Rendering](rendering.md) · [Scanout](outputs.md#double-buffering)
+
+## Buffer Import
+
+### Linux DMA-BUF
+
+Advertise only Fourcc and DRM Modifier pairs that can be imported as Vulkan Sampled Images. Validate dimensions, Planes, Offsets, and Strides received from clients, and duplicate the FDs for import. Do not transfer DMA-BUF contents through the CPU. Distinguish synchronization for waiting on rendering completion from transfer of external ownership.
+
+Support single-plane AR24 and XR24. Notify successful `wl_buffer` creation only after Vulkan import succeeds, and reuse the Image when the same Buffer is attached again. During rendering, obtain the sync file indicating DMA-BUF write completion and wait for it on the GPU using a temporary Vulkan Semaphore. Acquire Queue Family ownership from FOREIGN and return it to FOREIGN after sampling.
+
+Committed Surfaces and in-progress Submissions share Textures. Retain the corresponding Buffer's usage right until its last reference is gone. Do not release early or twice for uncommitted Attach, re-Attach, multiple Surfaces, or client disconnect. Track usage rights per `wl_buffer`. Clients must not overwrite the same memory through another alias before Release.
+
+### SHM
+
+Core retains the current Texture for each Surface. Renderer manages Texture Images, Staging, and Upload state.
+
+Do not introduce Frame, FrameStream, FramePolicy, or Content Registry.
+
+```text
+Client SHM
+    → CPU Copy into Renderer-owned Staging
+    → GPU Upload
+    → Sampled Image
+```
+
+When a new SHM Buffer is committed, copy client memory into Renderer-owned Staging. Core connects WL's read operation to Renderer Staging allocation.
+
+- Use Smithay's SHM reading mechanism and validate Format, Extent, Stride, Offset, and memory range.
+- Initially support ARGB8888 / XRGB8888 formats.
+- An SHM pool may store multiple images. Limit the valid pixels copied to 64 MiB per image and total queued copies to 128 MiB. These limits are distinct from the total pool size.
+- Initially copy the entire newly committed Buffer. Do not optimize copying using partial Damage.
+- Re-attaching the same `wl_buffer` is also new Content. Do not skip copying based on matching IDs alone.
+- A Commit without a new Buffer Attach preserves existing copied Content and applies the committed Surface State.
+- When a NULL Buffer Attach is committed, remove the Content.
+- WL processes Buffer Release once it is certain that client memory will not be referenced again. Account for uncommitted state and use across multiple Surfaces. Do not ignore remaining uses of the same Buffer.
+- The lifetime of a copied Texture is independent of the `wl_buffer` lifetime.
+
+Treat Textures as logically immutable and replace references when updating them. GPU allocations may be reused after actual use completes.
+
+Include GPU Upload in the first Submission that renders the Texture. Do not maintain a separate Upload Job Queue. An unused Texture replaced before rendering may be discarded.
+
+Release Staging after Upload completes. The Submission retains Textures and Staging still in use by the GPU.
+
+## Resource Limits
+
+Set finite limits for Buffer Extents, per-client Surface / Buffer / Protocol Resource counts, pending Frame Callbacks, Staging Memory, and GPU Memory.
+
+- Limit actual aggregate usage, including Current, Pending, and InFlight, not only individual sizes.
+- Handle integer overflow during calculations and allocation failure.
+- On limit exceeded, do not retain pending requests without bound. Use the relevant Protocol error handling or disconnect the Client.
+- Do not introduce a generic Backpressure / Admission Engine.
+
+## GPU Synchronization and Lifetime
+
+Renderer maintains a single InFlight Submission.
+
+```rust
+struct Submission {
+    // Fence, CommandBuffer, Descriptor and execution resources
+    resources: Vec<ResourceRef>,
+}
+```
+
+- Retain Texture, Staging, Pipeline, Descriptor, Target, and other resources used by the GPU until completion.
+- Ensure logical state changes do not alter rendering inputs that have already been submitted.
+- Confirm GPU Completion from Fence state.
+- Initially, while InFlight, poll the Fence without blocking using an EventLoop Timer. Do not busy-loop.
+- Do not block the EventLoop while waiting for GPU Completion.
+- Reuse Command Buffers, Descriptors, and temporary memory after GPU completion.
+
+Specify Barriers explicitly for each fixed path.
+
+```text
+Host Write → Upload / Transfer Write → Shader Read
+External Target Acquire → Color Attachment
+Color Attachment → External Target Release
+```
+
+Flush non-coherent Host Memory as required. Handle Image Layout, required access synchronization, and external Queue Family Ownership according to Vulkan and the target Driver's contract.
+
+Do not omit Memory Dependencies because there is only one InFlight Submission or because a Fence completed.
+
+GPU Completion and the end of KMS use are independent conditions.
+
+Do not introduce a generic AccessState Engine, multiple Queues, Timeline Scheduler, or resource release based on a fixed frame count.

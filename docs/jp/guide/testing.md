@@ -1,0 +1,71 @@
+# 描画と入力の動作確認
+
+[English](../../en/guide/testing.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+
+**描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
+
+## 画面を切り替えない検証
+
+以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
+
+```bash
+cargo build --workspace --locked
+cargo test --workspace --locked
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+export VK_LAYER_VALIDATE_SYNC=1
+cargo run --locked -p axial-renderer --example offscreen
+cargo test --workspace --locked -- --ignored --nocapture
+grep -H '^connected$' /sys/class/drm/card*-*/status
+target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
+```
+
+`offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。`control` はヘッドレスで主画面の読み取り制限、Seat ごとの画像・操作の独立性、再接続時のキーとボタンの解放を確認します。
+
+`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
+
+## TTY での表示確認
+
+別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。
+
+```bash
+target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
+```
+
+**Home + Enter** で端末を開けます。既定の端末は Konsole です。**Mod + Q** で端末を閉じても Axial は動作を続けます。**Ctrl + Alt + Esc** で Axial を終了します。`--config` を省くとユーザーの設定、`--duration` を省くと時間制限なしで起動します。
+
+ログ付きで 30 秒試す場合は `./test.sh DP-5 60 30` を実行します。端子名と Hz は実機に合わせてください。起動時にログの保存先を表示します。
+
+サイズ変更を試す場合は、次のように Zenity のテキスト表示を起動できます。`--` の後に指定したクライアントを閉じると Axial も終了します。
+
+```bash
+GDK_BACKEND=wayland target/debug/axial \
+  --output DP-5 --hz 60 --duration 120 -- \
+  zenity --text-info --filename=docs/jp/guide.md --width=800 --height=600
+```
+
+### アニメーションの手動確認
+
+1. ウィンドウの角にカーソルを置き、Mod を押して縮小と背景のグリッドを確認します。
+2. ホイールを回し、カーソル下の角が動かずに倍率だけが変わることを確認します。
+3. Mod + 矢印で移動してから Mod を離し、移動先で 100% に戻ることを確認します。
+4. Mod + Alt を押したままマウスをゆっくり左右に動かし、片側の辺だけがグリッド線ごとに移動することを確認します。離した瞬間にもう一度ずれないことも確認します。
+
+Mod キーとグリッドの既定値は `--print-config` で確認できます。`--` の前に `--mod home --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。
+
+### 2ウィンドウでの確認
+
+次の例では、片方をクリックして Mod + Ctrl でマウスを動かし、選んだ方だけが画面上にとどまることを確認できます。続けて Alt も押し、リサイズが加わることを試してください。
+
+```bash
+GDK_BACKEND=wayland target/debug/axial \
+  --output DP-5 --hz 60 --duration 120 -- sh -c '
+    zenity --text-info --filename=docs/jp/guide.md --width=800 --height=600 &
+    zenity --text-info --filename=docs/jp/architecture.md --width=640 --height=480
+    wait'
+```
+
+Zenity を左上から中央、右端、右下へ移動し、背景に別の画面の断片が出ないか、ウィンドウやポインタが途中で切れないかを確認します。サイズ変更、クリック位置、静止後と終了時の応答も確認してください。2台接続時は `--output` を変更して1台ずつ試します。`--hz 30` と `--hz 60` の違いを調べるときは同じ出力で比較してください。周波数だけでは DSC の有無は判定できません。
+
+## 4K で画面が帯状に崩れる場合
+
+RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと、GPU で全画素が一致していても実画面では左上以外が崩れる例がありました。[Gamescope の類似報告](https://github.com/ValveSoftware/gamescope/issues/2309)を参考に、GBM に `SCANOUT | RENDERING` を指定して確保したメモリに Vulkan で直接描画します。起動ログの `GBM scanout` 2行で使用した配置とバイト数を確認できます。実表示の判定には TTY での確認が必要です。

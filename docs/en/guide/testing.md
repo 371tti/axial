@@ -1,0 +1,71 @@
+# Verifying Rendering and Input Behavior
+
+[日本語](../../jp/guide/testing.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
+
+**Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
+
+## Verification Without Switching the Screen
+
+The following checks use Vulkan Validation Layers and `XDG_RUNTIME_DIR`, which is set at login.
+
+```bash
+cargo build --workspace --locked
+cargo test --workspace --locked
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+export VK_LAYER_VALIDATE_SYNC=1
+cargo run --locked -p axial-renderer --example offscreen
+cargo test --workspace --locked -- --ignored --nocapture
+grep -H '^connected$' /sys/class/drm/card*-*/status
+target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
+```
+
+`offscreen` compares color, transparency, and draw order in a 4K image, as well as the four edges of rectangles during interpolation and grid positions. `shm_tree` runs a real client on a dedicated socket and verifies synchronized subsurfaces, reattachment, rendering and input coordinates during animation, and frame notifications. The test side signals only PageFlip completion. `control` uses headless mode to verify primary-screen read restrictions, independence of images and operations per Seat, and release of keys and buttons on reconnect.
+
+`--probe` allocates two display buffers with GBM, imports them into Vulkan as DMA-BUFs, and renders to them. It draws asymmetric rectangles in different colors to each reacquired buffer, reads them back, and compares every pixel. It also registers the same two buffers with DRM and checks the format, dimensions, modifier, pitch, and offset returned by the kernel. It does not change the mode or display anything on screen. Replace `card2` and `DP-5` with the names confirmed by the preceding `grep`.
+
+## Display Verification from a TTY
+
+Log in on another TTY and launch as a regular user from the repository root. This example loads the repository's configuration directly and exits automatically after 120 seconds.
+
+```bash
+target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
+```
+
+Press **Home + Enter** to open a terminal. The default terminal is Konsole. Axial continues running after **Mod + Q** closes the terminal. Press **Ctrl + Alt + Esc** to exit Axial. If `--config` is omitted, the user's configuration is used. If `--duration` is omitted, there is no time limit.
+
+To run a 30-second test with a log, run `./test.sh DP-5 60 30`. Set the connector name and Hz for the actual device. The log path is printed at startup.
+
+To test resizing, launch Zenity's text viewer as follows. Axial also exits when the client specified after `--` is closed.
+
+```bash
+GDK_BACKEND=wayland target/debug/axial \
+  --output DP-5 --hz 60 --duration 120 -- \
+  zenity --text-info --filename=docs/en/guide.md --width=800 --height=600
+```
+
+### Manually Checking Animation
+
+1. Place the cursor on a window corner and hold Mod to check zooming out and the background grid.
+2. Scroll the wheel and confirm that the corner under the cursor stays in place while only the zoom level changes.
+3. Move with Mod + arrow keys, then release Mod and confirm that the view returns to 100% at the destination.
+4. Hold Mod + Alt and move the mouse slowly left and right. Confirm that only one edge moves at each grid line. Also confirm there is no second jump when releasing the buttons.
+
+Check the defaults for the Mod key and grid with `--print-config`. Add `--mod home --grid 64x48` before `--`, or set the `AXIAL_MOD` and `AXIAL_GRID` environment variables. Command-line settings take precedence. Key names can be `super`, `leftsuper`, `rightsuper`, `home`, `capslock`, or a numeric Linux evdev keycode (for example, `102` is Home).
+
+### Checking with Two Windows
+
+In the example below, click one window and move the mouse with Mod + Ctrl to confirm that only the selected window stays on screen. Then hold Alt as well to try resizing.
+
+```bash
+GDK_BACKEND=wayland target/debug/axial \
+  --output DP-5 --hz 60 --duration 120 -- sh -c '
+    zenity --text-info --filename=docs/en/guide.md --width=800 --height=600 &
+    zenity --text-info --filename=docs/en/architecture.md --width=640 --height=480
+    wait'
+```
+
+Move Zenity from the top left to the center, right edge, and bottom right. Check that no fragment of another screen appears in the background and that windows and the pointer are not clipped along the way. Also check resizing, click position, and behavior while idle and when the animation ends. With two displays connected, change `--output` and test each one separately. To compare `--hz 30` and `--hz 60`, use the same output. Refresh rate alone does not indicate whether DSC is in use.
+
+## If the 4K Display Appears as Horizontal Bands
+
+On an RTX 4070 SUPER, directly passing a Vulkan-allocated image to KMS caused corruption outside the top-left region on the physical display, even though every pixel matched on the GPU. Following a [similar Gamescope report](https://github.com/ValveSoftware/gamescope/issues/2309), Vulkan renders directly into memory allocated by GBM with `SCANOUT | RENDERING`. Check the two `GBM scanout` lines in the startup log for the layout and byte count used. Verifying the physical display requires the TTY procedure above.

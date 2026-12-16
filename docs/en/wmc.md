@@ -1,0 +1,71 @@
+# Window Management Command (WMC)
+
+[日本語](../jp/wmc.md)
+
+[Architecture index](architecture.md) · [World and Window Management](wm.md) · [Current user guide](guide/controls.md#wmc)
+
+## Startup and Configuration
+
+Fix the Seat that launched WMC and the Viewport assigned to it at that time as the operation target. Apply the same rules to physical displays and remote virtual displays. In the standard setup, Axial launches itself as a separate process and runs the `axial-wmc-ui` entry point. Display the UI in the target output's Overlay Layer with `KeyboardInteractivity::Exclusive`. Do not register the preview in World. On exit, remove the layer by disconnecting the Wayland connection.
+
+By default, configuration files are in `~/.config/axial/`.
+
+- `shortcuts` in `config.yaml` specifies the launch keys accepted by Axial and the initial input string for each key.
+- `wmc.yaml` configures input-field key bindings, fonts and colors, search and completion, history, and preview. Read it each time WMC starts so changes take effect without restarting Axial.
+
+All launch keys open the same command input field. By default, Mod + M opens it with `"move "`, Mod + C with `"call "`, and Ctrl + / with an empty field. Preserve the trailing space and place the cursor at the end.
+
+The entire command, including its name, can be edited. Completion, preview, and execution are always determined from the current input. For example, even if opened with Mod + M, changing `move` to `call` switches to a call operation. The initial input alone does not execute anything.
+
+## Colors
+
+To let the Shell and WMC share colors, `wmc.yaml` can set `palette_file` to a YAML palette generated from the Shell theme. Load background, text, accent, and selection colors at startup. Individual values in `wmc.yaml` take precedence. Use WMC's default colors when no palette is specified. Report an unreadable palette or invalid color as a configuration error. Do not add a resident watcher or Shell-specific IPC.
+
+## WMC Input
+
+All bindings below can be changed in `wmc.yaml`. Key behavior remains the same while completion candidates are displayed.
+
+| Default key | Action |
+|---|---|
+| ↑ / ↓ | Load older / newer history into the input field |
+| Tab / Shift + Tab | Apply next / previous completion candidate |
+| Enter | Apply the current preview as one operation |
+| Esc | Close without applying |
+| Ctrl + A | Select all |
+| Ctrl + C / X / V | Copy / cut / paste |
+| Ctrl + Z / Y | Undo / redo input editing |
+| Ctrl + ← / → | Move by word |
+| Shift + ← / → | Extend selection |
+| Home / End | Move to start / end of line |
+
+Repeated completion cycles through candidates for the original search string. Each time, replace only the completion target in the input field and update the placement preview. Loading history or completing text does not change placement. Execution requires a valid preview corresponding to the current input.
+
+## WMC Search and Completion
+
+Normal input searches across application name, title, and executable name. Matching is case-insensitive and prioritized as exact, prefix, then substring. On ties, prefer the Window most recently focused by the operating Seat.
+
+- Complete both field names and values. Supported fields are `name:` (display name), `app:` (App ID), `title:`, `proc:` (executable name), `pid:`, `tag:`, `type:` (kind), and `#` (Window ID). Filter to entries matching every space-separated condition. Quote values containing spaces.
+- For example, `pi` can complete to `pid:`. At `pid:`, show actual PIDs of candidate Windows. At `pid:12`, show candidates whose PIDs have that numeric prefix, such as `pid:1234`. For PID and Window ID, show exact matches first. Show Windows sharing a PID separately, distinguished by title and Window ID.
+- Show the matching value alongside its Window reference. For example, completing `pid:1234 → Firefox#42` inserts `Firefox#42` into the input field. Quote names containing spaces or reserved characters, as in `"foo_bar"#42`. Use Window ID for identification at execution time.
+- Exclude Window IDs already referenced elsewhere in the placement expression from candidates. Do not exclude the reference currently being edited. A Window whose reference was removed becomes selectable again.
+
+## WMC History
+
+Axial keeps session history in memory per Seat. History remains when WMC closes. The default limit is 100 entries and can be changed in `wmc.yaml`.
+
+- Record commands successfully applied in one operation and their resolved `WindowId` references. Re-running the same command moves its existing entry to the newest position. Remove the oldest entry when the limit is exceeded.
+- When a Window is destroyed, remove from every Seat any history entry containing its ID. Do not remove entries when a Window is minimized or temporarily hidden.
+- Save the current input when history navigation begins. Moving past the newest entry restores that saved input.
+
+## WMC Placement and Execution
+
+- `move` centers the camera on the target's center, rounded to the nearest grid position. Preserve the target Rect, unminimize it, and raise it.
+- `call` keeps the camera fixed and places only the targets in the current Viewport. A single target uses the entire grid area. Unmaximize, exit fullscreen, and unminimize the targets. Stack them to the front in written order and focus the last target. Do not swap with unrelated Windows.
+- `call` placement uses the [central grid area](wm.md#viewport-central-grid-area) at 1:1 scale. The minimum size of an empty cell is 1×1 grid cell. On a specified axis, leave cells left over after sizing all elements at the right or top within the area. Extend to the right or top when minimum sizes exceed the area, and reject violations of maximum sizes.
+- Resolve references using [`WindowId`](wm.md#window). Choose a display name in this order: app ID suffix, title, executable name. Obtain PID from Wayland connection credentials and, when available, executable name from `/proc`. Tags use xdg-toplevel-tag. `dialog` type denotes a modal child.
+
+## Preview and Commit Consistency
+
+Interprocess communication uses a private pipe inherited as standard input/output, with one JSON object per line. When state changes during input, Core increments the revision and sends Windows in back-to-front order, Viewport, and Grid. The UI renders the same Plan produced by `complete`, `parse`, and `plan`, then passes it to `execute`. Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID, and camera movement is represented by a destination.
+
+Immediately before applying, Core fetches current state and validates revision, targets, duplicates, coordinate range, grid, and size constraints. If the plan has expired, return the latest state and rejection reason and wait for a new confirmation. On success, WM updates everything in one event handling step and receives Configure responses asynchronously. Do not retain a layout tree.

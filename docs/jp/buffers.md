@@ -1,6 +1,8 @@
 # クライアントバッファと GPU 同期
 
-[設計の目次](../axial-architecture.md) · [Surface の状態確定](wayland.md#surface-の状態確定) · [描画](rendering.md) · [Scanout](outputs.md#double-buffering)
+[English](../en/buffers.md)
+
+[設計の目次](architecture.md) · [Surface の状態確定](wayland.md#surface-の状態確定) · [描画](rendering.md) · [Scanout](outputs.md#double-buffering)
 
 ## バッファの取り込み
 

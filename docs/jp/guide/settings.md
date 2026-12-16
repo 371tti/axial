@@ -1,0 +1,141 @@
+# 設定とデスクトップ環境
+
+[English](../../en/guide/settings.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+
+英語コメント付きの [config.yaml](../../../config.yaml) を用意しています。標準の保存先は `~/.config/axial/config.yaml` です。`XDG_CONFIG_HOME` を指定している場合はその下の `axial/config.yaml` を読みます。初回は次のようにコピーできます。
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
+mkdir -p "$dir"
+cp -n config.yaml "$dir/config.yaml"
+target/debug/axial --check-config
+```
+
+**保存すると自動で反映される項目** は `shortcuts`、`terminal`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。ほかの項目も変更した場合はファイル全体の反映に再起動が必要です。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
+
+`--config` で指定したファイルも対象です。起動後に設定ディレクトリを作成した場合や、シンボリックリンクの参照先だけを更新した場合は、Axial 本体の PID に `kill -HUP <PID>` を送ると読み直せます。
+
+ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。グリッドと Mod はコマンドライン、環境変数、YAML の順で優先します。
+
+## ショートカット
+
+変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Enter**、方向キーを **J / L / I / K** に変更できます。
+
+```yaml
+terminal: [konsole, --separate]
+shortcuts:
+  terminal: Mod+Enter
+  left: J
+  right: L
+  up: I
+  down: K
+```
+
+`terminal` は実行ファイルと引数の配列です。シェルは介しません。`shortcuts` では物理キー名を使い、英字の大文字・小文字は区別しません。大文字の入力には `Shift` を明示します。同じ操作条件に対する二重割り当てはエラーになります。たとえば方向キーに `H` を使うなら、最小化の `Mod+H` も変更してください。
+
+音量キーと音量キーを送るローラーは、WirePlumber の `wpctl` で既定の出力を 5% 刻みで調整します（上限 100%）。ミュートは出力とマイクに対応します。再生操作は Axial と同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中、次に一時停止中のプレーヤーを優先します。専用バスで起動した場合は、再生アプリも Axial 内で起動してください。
+
+`shortcuts.commands` には追加・変更する割り当てだけを書きます。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
+
+```yaml
+shortcuts:
+  commands:
+    F13: play_pause
+    BTN_SIDE: previous
+    Mod+BTN_EXTRA: next
+    Mod+E: [dolphin]
+    BrightnessUp: [brightnessctl, set, "+5%"]
+    MicMute: null
+```
+
+組み込み操作は `volume_up`、`volume_down`、`mute`、`mic_mute`、`play_pause`、`play`、`pause`、`stop`、`previous`、`next` です。独自 HID レポートや `REL_DIAL` のみを送るデバイスは対象外です。
+
+## アニメーション
+
+移動・ズーム・リサイズ・ウィンドウの表示と最小化に共通の曲線を使います。設定を変更すると、進行中のアニメーションは目標位置で完了し、次の操作から新しい設定を使います。
+
+```yaml
+animation:
+  duration_ms: 150
+  easing: [0.25, 1.0, 0.5, 1.0]
+  mod_zoom: 0.90
+  grid_opacity: 0.06
+```
+
+`easing` は `cubic-bezier(x1, y1, x2, y2)` の順で指定します。X は時間で 0〜1、Y は進み具合で、負の値や 1 を超える値も使えます。極端な曲線で大きさが反転しないよう、拡大縮小時には制御点を制限します。
+
+| 動き | `easing` |
+| --- | --- |
+| 素早く動き出してゆっくり止まる（既定） | `[0.25, 1.0, 0.5, 1.0]` |
+| 等速 | `[0, 0, 1, 1]` |
+| ゆっくり加速して減速 | `[0.42, 0, 0.58, 1]` |
+| 少し行き過ぎて戻る | `[0.34, 1.56, 0.64, 1]` |
+
+`duration_ms` は 0〜2000 ミリ秒で、0 なら即時に切り替わります。`mod_zoom` は Mod を押したときの倍率（0.05〜1）、`grid_opacity` は背景グリッドの不透明度（0〜1、0 なら非表示）です。
+
+### 画面外のプレビュー
+
+`thumbnail_fps: 5` で Mod 中に他の Viewport にも映らない Window を画面下に縮小表示します。前面から横一列に収まる分を表示します。最後にコミットされた Surface を合成し、画面下の一覧やズームアウト時の等倍枠外にだけ見える Window のフレーム通知を毎秒最大5回に抑えます。合成速度は変わりません。自力で描画するアプリの更新は制限しません。`0` は追加の更新要求なし、既定の `null` は一覧を非表示にし、枠外も通常頻度で更新します。
+
+## キーボードと日本語入力
+
+- 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
+- 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に専用の Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
+- Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
+- 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
+
+## シェルとアプリの起動
+
+[Dux Modular Shell（DMS）](https://duxlabs.dev/docs/dms/installation/) を使う場合、Arch Linux / CachyOS では `sudo pacman -S dux-shell` で導入できます。次の設定を既存の YAML に統合し、Axial を再起動します。二重起動を避けるため、DMS の systemd 自動起動とは併用しません。
+
+```yaml
+shell: [dms, run]
+shortcuts:
+  commands:
+    Mod+Space: [dms, ipc, call, launcher, toggle]
+```
+
+**Mod + Space** でランチャーを開閉します。端末からは [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher) を実行できます。
+
+`shell` は実行ファイルと引数の配列です。既定の `[]` ではシェルを起動しません。シェルが終了しても Axial は動作を続けます。
+
+名前付きカーソルは Axial 起動時の環境変数 `XCURSOR_THEME`（既定は `default`）と `XCURSOR_SIZE`（既定は 24）で設定できます。アニメーションは先頭フレームのみ表示します。
+
+クリップボード管理用の ext-data-control と wlr-data-control は、設定から起動したシェル自身にだけ公開します。
+
+ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。DMS のように別プロセスで UI を動かす構成では、子プロセスにこれらの権限は引き継がれません。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
+
+起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。
+
+GPU 共有に必要な機能がある環境では linux-dmabuf を公開します。対応形式は単一プレーンの ARGB8888 と XRGB8888 です。アプリが選ぶ描画方式はアプリやドライバにも依存します。動作比較には `es2gears_wayland -info` と `GSK_RENDERER=cairo zenity --info` を使えます。
+
+### VS Code や Edge が別のデスクトップに開く場合
+
+VS Code と Edge Dev は、同じプロファイルを使用中のプロセスに新規ウィンドウの要求を転送することがあります。表示先はそのプロセスが接続中の Wayland サーバーです。たとえば、サーバーを A → B の順に起動し、最初に B でアプリを開くと、A から `--new-window` を付けて起動しても B に開きます。
+
+両方のセッションで同時に使う場合は、Axial 内の端末から別のプロファイルを指定します。次の例では起動ごとに一時プロファイルを作成します。
+
+```sh
+code --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/code.XXXXXXXX")" .
+microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX")" about:blank
+```
+
+この方法で表示できたら、普段の設定を使うには別セッションの同じアプリを終了してから、Axial で通常どおり起動します。一時プロファイルには普段の設定やログイン状態は引き継がれません。
+
+## 複数の物理出力
+
+出力指定を省略すると自動選択します。`--output` だけなら対象の1台を最高解像度・最高 Hz で起動します。`--hz` は希望の Hz を推奨解像度で探します。主画面と追加画面を指定する例です。端子名は実機に合わせます。
+
+```bash
+target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+```
+
+`--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面の左下を示す World 座標です。右と上が正で、負の座標も使えます。中央のグリッド領域が最寄りの交点に揃います。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
+
+初期配置は主画面から指定順に右へ並びます。実画面の位置は `wlr-randr --output DP-6-Viewport --pos 0,-2160` のように変更できます。負の Y は上側です。同じセッションで再接続しても位置を保持します。カメラの位置は変わりません。表示モードの変更には対応していません。
+
+すべての物理画面で seat0 を共有し、ポインタを上下左右の接している辺から移すと移動先のカメラを Mod で操作できます。操作中と Grab 中は移動しません。パネルとそのポップアップは Shell が指定した出力に表示します。出力を省略した場合は主画面に表示します。画面共有は出力ごとに選べます。端子を外すと Viewport を保持したまま wl_output を解除し、パネルとその出力の画面共有を閉じます。再接続したら、共有先を選び直してください。
+
+`--output`、`--secondary`、`--hz` をすべて省略した場合は、起動後に同一カードの空き端子につないだ画面を右端に追加します。明示指定時は指定した端子だけを使用します。再接続時は起動時と同じ条件で表示モードを選び直します。明示した Hz に対応しない端子は停止したままになります。仮想画面のサイズは起動時のままです。詳細は[物理出力の仕様](../outputs.md)を参照してください。
+
+縦置き画面は YAML の `rotations: {DP-2: 270}` で指定できます。端子名は実機に合わせ、描画を時計回りに回す角度を 0、90、180、270 から選びます。未指定は 0 度です。90 度と 270 度では 3840×2160 の画面を 2160×3840 として配置・共有します。

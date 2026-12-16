@@ -1,6 +1,8 @@
 # 合成・シェーダー・アニメーション
 
-[設計の目次](../axial-architecture.md) · [World と Rect](wm.md#world-と-rect) · [GPU 同期](buffers.md) · [描画スケジュール](frames.md)
+[English](../en/rendering.md)
+
+[設計の目次](architecture.md) · [World と Rect](wm.md#world-と-rect) · [GPU 同期](buffers.md) · [描画スケジュール](frames.md)
 
 ## Composition
 

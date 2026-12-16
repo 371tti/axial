@@ -1,0 +1,78 @@
+# リモートデスクトップ
+
+[English](../../en/guide/remote-desktop.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+
+[RD](../remote-desktop.md) にはホスト側で Vulkan Video の AV1 ハードウェア符号化、クライアント側で AV1 ハードウェア復号が必要です。Linux クライアントは Vulkan Video、Windows クライアントは D3D11 Video を使います。Windows のビルドには Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意してください。Slang は Windows クライアントには不要です。
+
+## ホストの設定
+
+ホストで初回登録またはパスワード変更時に `cargo run -p axial-rd-server -- passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
+
+```yaml
+capture: true
+rd_server: 192.168.1.10
+```
+
+ホストの待受 IP を指定します。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `cargo run -p axial-rd-server -- 192.168.1.10` を実行します。
+
+`./run.sh` と `./install.sh` は本体とサーバーを一緒にビルドします。自動起動したサーバーは Axial と同時に終了します。
+
+[画面ロック中](sharing.md#画面ロック)も独立した Viewport への接続は継続します。
+
+## クライアントから接続
+
+クライアントからサーバーのアドレスを指定します。初回は双方の SHA-256 が一致することを確認してから `yes` を入力します。
+
+```sh
+cargo run -p axial-rd-client -- alice@192.168.1.10 --list
+cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
+cargo run -p axial-rd-client --release -- alice@192.168.1.10 --size 1920x1080
+cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Viewport --view-only
+```
+
+**手元に戻るには Ctrl + Alt + Esc** を押します。接続を維持したまま最小化し、ウィンドウを選び直すと全画面に戻ります。切断するには最小化後にタスクバーなどからウィンドウを閉じます。
+
+全画面の対話接続では、マウスやトラックパッドの相対移動量をリモートに送ります。Windows では前面にある間、左右の Windows キーをそれぞれ接続先の Super キーとして扱い、Alt + Tab や Alt + F4 も接続先に送ります。OS や WM が予約するキー、入力の専有を許可しない環境では一部の操作が手元に残ります。手元も Axial の場合は本体をあわせて更新してください。
+
+## 画質と帯域
+
+既定は画質優先です。GPU の最高品質レベルで AV1 を符号化し、帯域が足りないときは更新頻度を下げます。既存の `rd.yaml` に設定が残っていても、次の指定でこの接続だけ最高画質を選べます。
+
+```sh
+cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
+```
+
+| クライアント指定 | 範囲と効果 |
+|---|---|
+| `--bitrate` | 500K〜500M bps。整数の bps、K、M を指定。送信待ちが増えると目標値を下げ、解消後は接続したまま指定値まで戻します。 |
+| `--fps` | 1〜240。更新頻度の上限。同じ帯域なら下げると 1 枚に使えるデータ量が増えます。 |
+| `--max-q-index` | 1〜220。1 で最高画質に固定します。動きの多い画面で遅い場合は 48 などに上げると、帯域に応じて圧縮を強められます。 |
+
+AV1 は直近のキーフレームから差分を圧縮します。最高画質でも 8 bit・4:2:0 のため、細い色文字にはにじみが残る場合があります。拡大縮小によるぼやけを避けるには `--size` で表示先と同じ解像度を指定してください。
+
+指定は今回の接続だけに適用します。省略した項目はサーバーの `rd.yaml` から引き継ぎます。`--stats` の `video received` は受信が完了した映像の fps と Mbps です。静止時は新しい映像が届かないため表示も止まります。
+
+## 接続と切断
+
+`--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+
+## 映像と入力の診断
+
+映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。画像は保存しません。成功したら `--probe` を `--stats` に替えて実際の表示を確認します。`video GPU` に使用中の GPU が出ます。
+
+- Windows の `probe: D3D11 AV1` は画面中央の最大 64×64 ピクセルで、復号後の YUV と変換後の RGB の値域を示します。YUV がすべて 0 なら診断は失敗します。
+- Linux の `probe: decode status` は画面全体から 64×64 点を抜き取り、YUV と RGB の値域を示します。ドライバーが復号ステータスの取得に対応しない場合は `unsupported` と表示します。
+
+入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数` と同じ番号の `acknowledged` が出ます。後者はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
+
+## サーバーの既定値
+
+`rd.yaml` には次の値を指定できます。省略時はこの例の値になります。`stats: true` にすると映像送信中に FPS、現在の目標値 `target`、実際の UDP 送信量 `UDP`、直近のパケット損失数 `lost`、累積送信見送り数 `dropped`、送信前の待ち量 `queue`、往復時間、累積 CPU 時間を出力します。静止画面やカーソルだけの更新では、通信量が目標値を大きく下回ることがあります。
+
+```yaml
+port: 4433
+fps: 60
+bitrate: 100000000
+max_q_index: 1
+stats: false
+```

@@ -1,6 +1,8 @@
 # Window Management Command（WMC）
 
-[設計の目次](../axial-architecture.md) · [World とウィンドウ操作](wm.md) · [現行の操作ガイド](../GUIDE.md#wmc)
+[English](../en/wmc.md)
+
+[設計の目次](architecture.md) · [World とウィンドウ操作](wm.md) · [現行の操作ガイド](guide/controls.md#wmc)
 
 ## 起動と設定
 

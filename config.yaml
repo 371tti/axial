@@ -1,53 +1,53 @@
-# Axial の設定
-# ~/.config/axial/config.yaml に置きます。shortcuts、terminal、animation、thumbnail_fps は保存時に反映します。
-# その他の項目も変更した場合はファイル全体の反映に再起動が必要です。
-# 構文と割り当ての確認  target/debug/axial --check-config --config ./config.yaml
+# Axial settings — ~/.config/axial/config.yaml
+# Saving reloads shortcuts, terminal, animation and thumbnail_fps.
+# If other settings change, restart Axial to apply the entire file.
+# Validate with target/debug/axial --check-config --config ./config.yaml
 
-# 端子ごとの描画の時計回り回転（0、90、180、270 度）。例 {DP-2: 270}
+# Clockwise rotation per connector (0, 90, 180 or 270 degrees). Example {DP-2: 270}
 rotations: {}
 
-# ── キーボード ─────────────────────────────────────
+# Keyboard
 keyboard:
-  layout: jp             # 日本語配列は jp、英語配列は us
-  model: jp106           # 英語配列の例は pc105
-  variant: ""            # 通常は空欄
-  options: ""            # XKB オプションの例は ctrl:nocaps
-  repeat_delay_ms: 600   # 押し続けてからリピートを始めるまでのミリ秒
-  repeat_rate: 25        # 1秒あたりの回数。0 でリピートを無効化
+  layout: jp             # Use jp for Japanese or us for US English
+  model: jp106           # Use pc105 for a standard US keyboard
+  variant: ""            # Leave empty for the default variant
+  options: ""            # XKB options, e.g. ctrl:nocaps
+  repeat_delay_ms: 600   # Delay before the first repeat, in milliseconds
+  repeat_rate: 25        # Repeats per second. Set to 0 to disable.
 
-# ── 日本語入力 ─────────────────────────────────────
-# fcitx5 / ibus / inherit（起動元の設定を引き継ぐ）
-# Mozc の追加、変換や切り替えのキーは Fcitx5 側で設定します。
+# Input method
+# Choose fcitx5, ibus or inherit to keep the session environment.
+# Configure Mozc and input switching keys in Fcitx5.
 ime: fcitx5
 
-# ── 端末とグリッド ─────────────────────────────────
-# 最初が実行ファイル、以降が引数です。空白を含む引数は引用符で囲みます。
+# Applications and layout
+# List the executable first, followed by its arguments. Quote arguments containing spaces.
 terminal: [konsole, --separate]
-shell: []               # Dux Modular Shell を起動する場合は [dms, run]
-preallocated_seats: 1   # アプリ起動前に公開する予備の入力 Seat 数。Viewport 数は制限しない
-thumbnail_fps: null     # Mod 中の画面外プレビュー。null で非表示、0 で更新要求なし、正数で毎秒の更新要求上限
-grid: [120, 135]         # 横・縦の順。単位は論理ピクセル
+shell: []               # Use [dms, run] to start Dux Modular Shell
+preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
+thumbnail_fps: null     # null hides thumbnails, 0 requests no updates, positive values cap updates per second
+grid: [120, 135]         # Width and height in logical pixels
 
-# ── 画面取得・リモートデスクトップ ─────────────────
-capture: true           # 同一ユーザー用の主画面・Viewport 取得ソケットを公開
-rd_server: null         # 自動起動する場合は待受 IP を指定。例 127.0.0.1、0.0.0.0（全 IPv4）
-                        # 事前に axial-rd-server passwd ユーザー名 でパスワードを登録
+# Capture and remote desktop
+capture: true           # Expose capture sockets to the current user
+rd_server: null         # Set a listen IP to start the server, e.g. 127.0.0.1 or 0.0.0.0 (all IPv4 interfaces)
+                        # Register a password first with axial-rd-server passwd USER
 
-# ── アニメーション ────────────────────────────────
+# Animation
 animation:
-  duration_ms: 150       # 移動・ズーム・リサイズ・表示切替の時間。0 で即時（最大 2000）
-  # cubic-bezier の [x1, y1, x2, y2]。x は 0〜1、y は範囲外も可
-  # 等速は [0, 0, 1, 1]、少し行き過ぎて戻る動きは [0.34, 1.56, 0.64, 1]
+  duration_ms: 150       # Move, zoom, resize and visibility transitions (0–2000 ms). Set to 0 for instant changes.
+  # Cubic Bézier [x1, y1, x2, y2]. Only x is constrained to [0, 1].
+  # Use [0, 0, 1, 1] for linear motion or [0.34, 1.56, 0.64, 1] for overshoot.
   easing: [0.25, 1.0, 0.5, 1.0]
-  mod_zoom: 0.90         # Mod を押している間の倍率（0.05〜1.0）
-  grid_opacity: 0.06     # 背景に表示するスナップグリッドの不透明度（0〜1、0 で非表示）
+  mod_zoom: 0.90         # Zoom while holding Mod (0.05–1.0)
+  grid_opacity: 0.06     # Grid opacity (0–1). Set to 0 to hide.
 
-# ── ショートカット ─────────────────────────────────
+# Shortcuts
 shortcuts:
-  mod: Super             # 左右の Super。片側だけなら LeftSuper / RightSuper
+  mod: Super             # Either Super key. Use LeftSuper or RightSuper to select just one.
 
-  # 音量・ミュート・再生・曲送りは標準で有効。変更したいキーだけ指定します。
-  # キー名は Linux KEY_* 名（KEY_ は省略可）。null で標準動作を解除します。
+  # Volume, mute and playback keys work by default. List only overrides.
+  # Linux key names accept an optional KEY_ prefix. Use null to unbind a media key.
   commands: {}
   # commands:
   #   Mod+Space: [dms, ipc, call, launcher, toggle]
@@ -58,30 +58,30 @@ shortcuts:
   #   F13: play_pause
   #   MicMute: null
 
-  # アプリとウィンドウ
-  terminal: Home+Enter   # 端末を開く
-  close: Mod+Q           # フォーカス中のウィンドウを閉じる
-  minimize: Mod+H        # 最小化
-  restore: Mod+Tab       # 最小化したウィンドウを復元
-  wmc:                   # 起動キーと初期入力。末尾の空白も保持します
+  # Applications and windows
+  terminal: Home+Enter   # Launch the terminal
+  close: Mod+Q           # Close the focused window
+  minimize: Mod+H        # Minimize the focused window
+  restore: Mod+Tab       # Restore a minimized window
+  wmc:                   # Initial command text preserves trailing spaces
     Mod+M: "move "
     Mod+C: "call "
     Ctrl+Slash: ""
-  reset_view: Mod+0      # 表示位置とズームをリセット
+  reset_view: Mod+0      # Reset viewport position and zoom
 
-  # 以下のキーを押しながら操作します。マウスボタンは不要です。
-  pan: Mod               # 矢印またはマウスで表示範囲を移動。Shift+矢印は境界へ移動
-  carry: Mod+Ctrl        # 選択中のウィンドウを画面上に固定して移動。Shift+矢印は境界へ移動
-  resize: Mod+Alt        # 矢印またはマウスでリサイズ。Shift+矢印は境界へリサイズ
-  carry_resize: Mod+Ctrl+Alt  # マウスで固定移動とリサイズ
-  focus: Mod+Ctrl+Alt        # 矢印で方向フォーカス
-  focus_visible: Mod+Ctrl+Alt+Shift # 完全に隠れた候補を除いて方向フォーカス
-  zoom: Mod              # ホイールで拡大・縮小
+  # Hold these modifiers while moving the pointer or pressing arrows. No mouse button is needed.
+  pan: Mod               # Pan. Add Shift to arrows to jump to a boundary.
+  carry: Mod+Ctrl        # Pan with the focused window. Shift + arrows snap to boundaries.
+  resize: Mod+Alt        # Resize. Shift + arrows resize to a boundary.
+  carry_resize: Mod+Ctrl+Alt  # Carry and resize with the mouse
+  focus: Mod+Ctrl+Alt        # Focus in the arrow direction
+  focus_visible: Mod+Ctrl+Alt+Shift # Skip completely obscured windows
+  zoom: Mod              # Zoom with the wheel
 
-  # 移動とリサイズの方向キー。例として J / L / I / K にも変更できます。
+  # Direction keys. Alternatives include J, L, I and K.
   left: Left
   right: Right
   up: Up
   down: Down
 
-# Ctrl+Alt+Esc は終了、Ctrl+Alt+F1〜F12 は物理キーボードの TTY 切り替え用に予約しています。
+# Ctrl+Alt+Esc exits Axial. Ctrl+Alt+F1 through F12 switch TTYs on a physical keyboard.

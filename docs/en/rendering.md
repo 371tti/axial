@@ -1,0 +1,138 @@
+# Composition, Shaders, and Animation
+
+[日本語](../jp/rendering.md)
+
+[Architecture](architecture.md) · [World and Rect](wm.md#world-and-rect) · [GPU Synchronization](buffers.md) · [Rendering Schedule](frames.md)
+
+## Composition
+
+Core combines WM Layout with WL's committed SurfaceTree and produces a DrawList in Viewport coordinates.
+
+```rust
+struct DrawItem {
+    rect: RenderRect,
+    uv: [[f32; 2]; 4],
+    content: Content,
+    shader: ShaderId,
+    parameters: Parameters,
+}
+```
+
+- Use Smithay's ordered traversal for SurfaceTree.
+- Apply Buffer Transform, Buffer Scale, Surface Offset, and Subsurface Position.
+- Distinguish XDG Window Geometry from Surface-local coordinates.
+- Follow the Protocol rules for Popup coordinates, draw order, and Grab.
+- Represent rotation, flipping, and cropping with UVs.
+- Cull against Visual Bounds that include Shader transformations.
+- Do not cull content whose Visual Bounds cannot be guaranteed.
+- Allow multiple DrawItems to reference the same Texture.
+- Build the DrawList immediately before execution. Do not accumulate unexecuted DrawLists.
+
+Keep logical geometry distinct from visual transformations. WM defines the rendering contract and Bounds even when a Shader transforms the image.
+
+### Surface Effects
+
+`wp_alpha_modifier_v1` is committed per Surface and applies the same multiplier to linear, premultiplied RGB and Alpha. It does not change the input region. Synchronized Subsurfaces wait for the parent Commit.
+
+Expose `ext_background_effect_v1` only when an in-GPU copy of the composition target is possible. Clip the requested region to the Surface and account for the camera and animation. Save the background immediately before drawing the target Surface and apply a weighted 5×5 average in physical pixels. Allocate the intermediate image on demand and reuse it when its dimensions match. No CPU readback or screen-sharing permission is required.
+
+## Renderer
+
+Renderer takes a RenderTarget, DrawList, and rendering time as input. It does not know about Windows, Surfaces, or the World.
+
+```rust
+impl Renderer {
+    fn render(
+        &mut self,
+        target: RenderTargetId,
+        items: &[DrawItem],
+        time: RenderTime,
+    ) -> Result<(), RenderError>;
+
+    fn poll_completion(&mut self) -> Result<Completion, RenderError>;
+}
+```
+
+```text
+Required Uploads
+    → Graphics Pipeline
+    → Ordered Draws
+    → Hardware Blending
+    → RenderTarget
+```
+
+- One PhysicalDevice / LogicalDevice / Graphics Queue.
+- At most one GPU Submission at a time.
+- Use Vulkan Dynamic Rendering and Synchronization2.
+- Generate vertices in the Vertex Shader.
+- Use GPU fixed-function operations for Rasterization, Clipping, Scissor, and Blending.
+- The initial implementation may use ordinary Descriptor Sets and one Draw Call per DrawItem.
+- Do not use Batching that changes draw order.
+- Redraw the entire Viewport.
+
+Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
+
+## Shader / Animation
+
+WM may register trusted Shaders at startup. Compile Shaders from Slang to SPIR-V.
+
+Shaders share a fixed interface with the following inputs.
+
+- Rectangle coordinates and UVs
+- Texture / Sampler
+- Fixed-format Element Parameters
+- Viewport Parameters
+- Relative rendering time
+
+Validate the Shader Interface and required Device Limits. The Vertex Shader generates vertices, transforms coordinates, and applies visual transformations. The Fragment Shader handles Sampling, color conversion, decoration, and visual effects.
+
+Limit writes from rendering to the Color Attachment. Do not introduce arbitrary Storage Buffer / Image writes, Compute Shaders, or dynamic Interface generation. Shaders are trusted WM code. Do not isolate external Shaders.
+
+### Animation
+
+Interpolate [placement in the World](wm.md#world-and-rect) for display. Input uses the [target placement](wayland.md#input-hit-testing).
+
+Use the same rectangle interpolation for geometric changes to Windows and Viewports. Commit the target Rect when an operation is accepted. Do not rewrite logical coordinates every frame for rendering. Disabling animation must not change WM operation results.
+
+1. On first change, use the previous rectangle as the start value. For a new operation during a transition, use the interpolated result at that time, including fractional values, as the next start value. Add the new movement to the previous **target**. For example, if X is moving from 0 to 100, entering +100 again at 40 makes the display move from 40 to 200.
+2. Retain a start rectangle and start time per target. Use the target's Rect as the end value. During zoom operations, derive the display target range from the ordinary Rect. Do not write interpolation fractions back into the committed integer Rect.
+3. Use one shared time per frame and interpolate all four edges in the Shader with `mix(from, target, easing(t))`. Progress reaches 1 at the end. If duration is zero, use the target immediately. Keep rectangle width and height positive during interpolation.
+4. Project each Window's interpolated result into each Viewport's interpolated visible range. Camera-only movement must not create transitions for individual Windows. A Window transition is shared by every Viewport that sees it and is not cut short when the operating Seat changes.
+
+While waiting for a [resize request](wm.md#configure) response, project the committed XDG Window Geometry separately into the WM start and target rectangles. ACK alone does not change the display. When new dimensions are committed, replace the content at the same interpolation time. If the post-response content is smaller than the target on an axis, leave [padding](wm.md#window).
+
+Request rendering at the start. Keep `layout.next_frame` enabled for each Viewport only while visible change continues. Account for targets that enter the screen along the path. Redraw if display of the final state fails. Do not continuously render to external buffers without capture requests.
+
+Do not introduce an Animation Engine, TransitionTable, or Keyframe Registry.
+
+## Color / Alpha
+
+The initial color space is sRGB. The compositing representation is Linear RGB + Premultiplied Alpha.
+
+| Input | Alpha representation | Conversion to Linear Premultiplied |
+|---|---|---|
+| XRGB8888 | Opaque | `Decode(RGB)`, Alpha = 1 |
+| ARGB8888 | Premultiplied Encoded | `Decode(RGB / Alpha) * Alpha` |
+
+Assume Client Content is sRGB. When Alpha is 0, set RGB to 0. Do not apply a TransferFunction to Alpha itself.
+
+Read ARGB8888 from a UNORM Texture and convert explicitly in the Shader. Initial Sampling is limited to Nearest.
+
+Fixed-function blending uses premultiplied source-over with the following settings.
+
+```text
+ColorBlendOp   = ADD
+SrcColorFactor = ONE
+DstColorFactor = ONE_MINUS_SRC_ALPHA
+AlphaBlendOp   = ADD
+SrcAlphaFactor = ONE
+DstAlphaFactor = ONE_MINUS_SRC_ALPHA
+```
+
+Shader output is Linear Premultiplied. The final image, including the background, is opaque. Encode it to sRGB for Scanout.
+
+Draw directly when the target GPU supports a compatible sRGB Attachment and Export / Scanout path. Otherwise use a Linear Attachment and a final Encode Pass.
+
+During [Phase 0](validation.md#phase-0--hardware-verification), select one path for the initial implementation. Do not add a generic mechanism to switch between both. Do not apply the TransferFunction twice.
+
+HDR, wide gamut, ICC Profiles, and generic Color Management are out of scope.

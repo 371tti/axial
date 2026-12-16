@@ -1,6 +1,8 @@
 # World とウィンドウ操作
 
-[設計の目次](../axial-architecture.md) · [入力判定](wayland.md#入力位置の判定) · [アニメーション](rendering.md#animation) · [WMC](wmc.md)
+[English](../en/wm.md)
+
+[設計の目次](architecture.md) · [入力判定](wayland.md#入力位置の判定) · [アニメーション](rendering.md#animation) · [WMC](wmc.md)
 
 ## World と Rect
 
