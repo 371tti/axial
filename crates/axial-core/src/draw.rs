@@ -23,6 +23,14 @@ use crate::{
     desktop::{Desktop, Surface},
 };
 
+pub(super) type CursorLabel = (axial_renderer::TextureRef, u32, u32);
+
+pub(super) struct Cursor<'a> {
+    pub position: [f64; 2],
+    pub image: &'a CursorImageStatus,
+    pub label: Option<&'a CursorLabel>,
+}
+
 // Keep only identities and placement between frames. In particular a snapshot
 // must not keep a DMA-BUF lease alive after the GPU releases it.
 #[derive(Default)]
@@ -655,7 +663,11 @@ impl Desktop {
         self.draw_viewport(
             layout,
             self.active,
-            std::iter::once((self.pointer, &self.cursor)),
+            std::iter::once(Cursor {
+                position: self.pointer,
+                image: &self.cursor,
+                label: None,
+            }),
             |_| layout.camera,
         )
     }
@@ -696,13 +708,15 @@ impl Desktop {
         &self,
         list: &mut DrawList,
         extent: [u32; 2],
-        cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
+        cursors: impl Iterator<Item = Cursor<'a>>,
     ) -> Result<()> {
         let effect = Effect::default();
-        for (pointer_position, cursor_image) in cursors {
-            let pointer = pointer_position.map(f64::floor);
-            match cursor_image {
-                CursorImageStatus::Hidden => {}
+        let mut labels: Vec<[f32; 3]> = Vec::new();
+        for cursor in cursors {
+            let pointer = cursor.position.map(f64::floor);
+            let before = list.items.len();
+            match cursor.image {
+                CursorImageStatus::Hidden => continue,
                 CursorImageStatus::Named(icon) => {
                     let (texture, [w, h], [x, y]) = self
                         .cursors
@@ -769,6 +783,45 @@ impl Desktop {
                     result?;
                 }
             }
+            if list.items.len() > before
+                && let Some((texture, width, height)) = cursor.label
+            {
+                let [w, h] = [*width as f32, *height as f32];
+                let [x, y] = pointer.map(|v| v as f32);
+                let left = if x + 16. + w <= extent[0] as f32 {
+                    x + 16.
+                } else {
+                    (x - w - 4.).max(0.)
+                };
+                // Try rows on both sides when several seats share a hotspot.
+                let bottom = (extent[1] as f32 - h).max(0.);
+                let first = (y + 14.).min(bottom);
+                let top = (0..=labels.len() * 2)
+                    .map(|i| {
+                        let offset = i.div_ceil(2) as f32 * (h + 2.);
+                        if i % 2 == 0 {
+                            first + offset
+                        } else {
+                            first - offset
+                        }
+                    })
+                    .find(|&t| {
+                        (0.0..=bottom).contains(&t)
+                            && !labels.iter().any(|&[a, b, c]| {
+                                left < a + c && left + w > a && t < b + h && t + h > b
+                            })
+                    })
+                    .unwrap_or(first);
+                labels.push([left, top, w]);
+                list.items.push(DrawItem {
+                    rect: [left, top, w, h],
+                    transition: None,
+                    uv: FULL_UV,
+                    content: Content::Texture(texture.clone(), 1.),
+                    shader: effect.shader,
+                    parameters: effect.parameters,
+                });
+            }
         }
         Ok(())
     }
@@ -798,7 +851,11 @@ impl Desktop {
             if let Some(hit) = &hit
                 && hit.surface == *surface
             {
-                cursor = Some(([0, 1].map(|i| p.position[i] + hit.local[i]), &self.cursor));
+                cursor = Some(Cursor {
+                    position: [0, 1].map(|i| p.position[i] + hit.local[i]),
+                    image: &self.cursor,
+                    label: None,
+                });
             }
             list.visible.insert(surface.clone());
             list.items.push(DrawItem {
@@ -822,7 +879,7 @@ impl Desktop {
         &self,
         layout: &Layout,
         id: usize,
-        cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
+        cursors: impl Iterator<Item = Cursor<'a>>,
         camera_for: impl Fn(usize) -> crate::Camera,
     ) -> Result<DrawList> {
         let extent = self.views[&id].size;

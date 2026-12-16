@@ -1,5 +1,6 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
+use crate::draw::{Cursor, CursorLabel};
 use crate::stats::Damage;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -35,6 +36,7 @@ type Request = (Option<usize>, String, Answer);
 struct Agent {
     name: String,
     owner: Option<String>,
+    label: Option<CursorLabel>,
     viewport: Option<usize>,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
@@ -205,6 +207,9 @@ impl<W: WindowManager> Runtime<W> {
             self.controls.seats.push(Agent {
                 name: name.clone(),
                 owner: None,
+                label: (!pooled)
+                    .then(|| crate::desktop::label(&self.renderer, &name))
+                    .transpose()?,
                 viewport,
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
@@ -451,38 +456,49 @@ impl<W: WindowManager> Runtime<W> {
         self.wm.layout(&desktop, now)
     }
 
-    pub(super) fn cursors(
-        &self,
-        id: usize,
-        camera: Camera,
-    ) -> impl Iterator<Item = ([f64; 2], &CursorImageStatus)> {
+    pub(super) fn cursors(&self, id: usize, camera: Camera) -> impl Iterator<Item = Cursor<'_>> {
         let desktop = &self.desktop;
         let size = desktop.views[&id].size;
         let locked = self.control.locked();
-        let primary = (desktop.active, desktop.pointer, &desktop.cursor);
-        let others = self
-            .controls
-            .seats
+        let seats = &self.controls.seats;
+        let primary = (
+            desktop.active,
+            desktop.pointer,
+            &desktop.cursor,
+            seats.first(),
+        );
+        let others = seats
             .iter()
             .skip(1)
-            .filter_map(|seat| Some((seat.viewport?, seat.pointer, &seat.cursor)));
-        std::iter::once(primary)
-            .chain(others)
-            .filter_map(move |(source_id, pointer, cursor)| {
-                if locked && desktop.output_for(source_id).is_some() {
-                    return None;
-                }
-                // Keep the owning pointer fixed even while its camera is animating.
-                if source_id == id {
-                    return Some((pointer, cursor));
-                }
+            .filter_map(|s| Some((s.viewport?, s.pointer, &s.cursor, Some(s))));
+        let sources = std::iter::once(primary).chain(others);
+        let shared = sources.clone().filter(|s| s.0 == id).nth(1).is_some();
+        sources.filter_map(move |(source_id, pointer, image, seat)| {
+            if locked && desktop.output_for(source_id).is_some() {
+                return None;
+            }
+            let position = if source_id == id {
+                // Keep each pointer fixed while its own camera is animating.
+                pointer
+            } else {
                 let source = self.wm.camera(source_id);
                 let origin = camera.screen_position(source.origin, source.fractional_offset);
-                let position = [0, 1].map(|i| origin[i] + pointer[i] * camera.scale / source.scale);
-                (0..2)
-                    .all(|i| (0.0..f64::from(size[i])).contains(&position[i]))
-                    .then_some((position, cursor))
+                let projected =
+                    [0, 1].map(|i| origin[i] + pointer[i] * camera.scale / source.scale);
+                if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
+                    return None;
+                }
+                projected
+            };
+            let label = seat
+                .filter(|_| shared || source_id != id)
+                .and_then(|s| s.label.as_ref());
+            Some(Cursor {
+                position,
+                image,
+                label,
             })
+        })
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
@@ -502,6 +518,7 @@ impl<W: WindowManager> Runtime<W> {
                 "ERR expected claim NAME with a unique name".into()
             } else {
                 let seat = &mut self.controls.seats[index];
+                seat.label = Some(crate::desktop::label(&self.renderer, name)?);
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
             };
@@ -625,6 +642,7 @@ impl<W: WindowManager> Runtime<W> {
                         if seat.viewport.is_some() {
                             self.desktop.dirty |= Damage::CURSOR;
                         }
+                        seat.label = None;
                         seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();

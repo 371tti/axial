@@ -43,6 +43,8 @@ Window は World に置く。特定の Viewport に所属せず、配置、重�
 
 ## Seat と Layout
 
+別の Viewport から投影されたカーソルには Seat 名を添える。同じ Viewport を複数の Seat で操作する場合は、それぞれのカーソルに名前を表示する。予備 Seat には接続時に割り当てた利用名を使う。非表示のカーソルやカーソル除外のキャプチャには名前を描かない。
+
 Seat は Viewport への割り当てと Window へのフォーカスを別々に持つ。操作対象の Viewport は Seat ごとに最大一つ。複数の Seat が同じ Viewport を操作でき、未割り当ての Seat と Seat のない Viewport も存在できる。割り当て変更でカメラを初期化しない。ポインタ、修飾キー、操作途中の状態は Seat ごとに独立させる。
 
 実画面と外部バッファは同じ Layout、当たり判定、合成を使う。消費先が決めるのは描画要求、提出先、完了通知。WM は対象 Viewport と評価時刻から一時的な Layout を生成する。描画順は配列順とし、Depth Buffer や数値 Layer は使わない。Group・Element Registry・SceneGraph は導入しない。
