@@ -260,6 +260,7 @@ impl smithay::wayland::tablet_manager::TabletSeatHandler for ProtocolState {}
 smithay::delegate_cursor_shape!(ProtocolState);
 smithay::delegate_relative_pointer!(ProtocolState);
 
+smithay::delegate_presentation!(ProtocolState);
 smithay::delegate_viewporter!(ProtocolState);
 smithay::delegate_alpha_modifier!(ProtocolState);
 smithay::delegate_content_type!(ProtocolState);
@@ -396,6 +397,10 @@ impl WaylandControl {
         let global = output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
+        smithay::wayland::presentation::PresentationState::new::<ProtocolState>(
+            &handle,
+            libc::CLOCK_MONOTONIC as u32,
+        );
         smithay::wayland::cursor_shape::CursorShapeManagerState::new::<ProtocolState>(&handle);
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<ProtocolState>(
             &handle,

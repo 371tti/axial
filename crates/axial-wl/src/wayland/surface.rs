@@ -7,10 +7,13 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use smithay::{
     input::pointer::CursorImageSurfaceData,
+    output::Output,
+    reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum,
         backend::ClientId,
@@ -25,6 +28,7 @@ use smithay::{
         },
     },
     utils::{Buffer, Logical, Point, Size, Transform},
+    wayland::presentation::{PresentationFeedbackCachedState as Feedback, Refresh},
     wayland::{
         alpha_modifier::AlphaModifierSurfaceCachedState,
         compositor::{
@@ -104,6 +108,8 @@ impl Drop for FrameCallback {
 #[derive(Default)]
 struct Changes {
     explicit: Option<Arc<()>>,
+    feedback: Feedback,
+    revision: u64,
     changed: bool,
     blur: Option<Arc<RegionAttributes>>,
     buffer: BufferUpdate,
@@ -135,6 +141,11 @@ impl Cacheable for Changes {
         }
         if self.blur.is_some() {
             current.blur = self.blur;
+        }
+        if self.explicit.is_some() {
+            // Replacement also discards older feedback when this commit has none.
+            current.revision += 1;
+            current.feedback = self.feedback;
         }
         current.changed |= self.changed;
         current.callbacks.append(&mut self.callbacks);
@@ -306,6 +317,7 @@ impl CompositorHandler for ProtocolState {
             let mut changes = states.cached_state.get::<Changes>();
             *changes.pending() = Changes::default();
             changes.current().callbacks.clear();
+            changes.current().feedback = Feedback::default();
         });
         self.remove_layer(surface);
         self.cleanup_popups();
@@ -477,6 +489,8 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     let mut changes = states.cached_state.get::<Changes>();
                     let pending = changes.pending();
                     pending.explicit = Some(slot);
+                    pending.feedback = mem::take(states.cached_state.get::<Feedback>().pending());
+                    pending.changed |= !pending.feedback.callbacks.is_empty();
                     let mut attrs = states.cached_state.get::<SurfaceAttributes>();
                     let attrs = attrs.pending();
                     if let Some(scale) = pending.scale.take() {
@@ -515,13 +529,20 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
     }
 }
 
-type FrameBatch = Vec<(WlSurface, Vec<FrameCallback>)>;
+struct Submitted {
+    surface: WlSurface,
+    revision: u64,
+    callbacks: Vec<FrameCallback>,
+    feedback: Feedback,
+}
+type FrameBatch = Vec<Submitted>;
 
 #[derive(Default)]
 pub(super) struct Frames {
     visible: HashSet<WlSurface>,
     submitted: FrameBatch,
     flipping: FrameBatch,
+    virtual_output: Option<Output>,
 }
 
 impl WaylandControl {
@@ -587,7 +608,15 @@ impl WaylandControl {
         self.frames[output].submitted.extend(batch);
     }
 
-    pub fn begin_virtual_frame(&mut self, visible: &HashSet<WlSurface>) {
+    pub fn begin_virtual_frame(
+        &mut self,
+        source: super::CaptureSource,
+        visible: &HashSet<WlSurface>,
+    ) {
+        let super::CaptureSource::Virtual(id) = source else {
+            return;
+        };
+        self.frames[0].virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
         // A capture drives clients outside the physical viewport without
         // changing wl_output membership or stealing an outstanding page flip.
         let physical: HashSet<_> = self
@@ -603,12 +632,18 @@ impl WaylandControl {
         visible: impl Iterator<Item = &'a WlSurface>,
     ) {
         for surface in visible {
-            let callbacks = with_states(surface, |states| {
-                mem::take(&mut states.cached_state.get::<Changes>().current().callbacks)
+            with_states(surface, |states| {
+                let mut changes = states.cached_state.get::<Changes>();
+                let current = changes.current();
+                if !current.callbacks.is_empty() || !current.feedback.callbacks.is_empty() {
+                    submitted.push(Submitted {
+                        surface: surface.clone(),
+                        revision: current.revision,
+                        callbacks: mem::take(&mut current.callbacks),
+                        feedback: mem::take(&mut current.feedback),
+                    });
+                }
             });
-            if !callbacks.is_empty() {
-                submitted.push((surface.clone(), callbacks));
-            }
         }
     }
 
@@ -618,22 +653,58 @@ impl WaylandControl {
         mem::swap(&mut frames.flipping, &mut frames.submitted);
     }
 
-    pub fn finish_flip(&mut self, output: usize, timestamp_ms: u32) {
-        Self::resolve(&mut self.frames[output].flipping, Some(timestamp_ms));
+    pub fn finish_flip(&mut self, output: usize, time: Duration, sequence: u32) {
+        let monitor = &self.state.outputs[output];
+        let rate = monitor.current_mode().unwrap().refresh as u64;
+        let refresh = Refresh::fixed(Duration::from_nanos(1_000_000_000_000 / rate));
+        Self::resolve(
+            &mut self.frames[output].flipping,
+            monitor,
+            Some(time),
+            refresh,
+            sequence as u64,
+            Kind::Vsync | Kind::HwCompletion,
+        );
     }
 
-    pub fn finish_frame(&mut self, output: usize, timestamp_ms: Option<u32>) {
-        Self::resolve(&mut self.frames[output].submitted, timestamp_ms);
+    pub fn finish_frame(&mut self, output: usize, time: Option<Duration>) {
+        let frames = &mut self.frames[output];
+        let capture = frames.virtual_output.take();
+        let monitor = capture.as_ref().unwrap_or(&self.state.outputs[output]);
+        Self::resolve(
+            &mut frames.submitted,
+            monitor,
+            time,
+            Refresh::Unknown,
+            0,
+            Kind::empty(),
+        );
     }
 
-    fn resolve(batch: &mut FrameBatch, timestamp_ms: Option<u32>) {
-        for (surface, mut callbacks) in batch.drain(..) {
+    fn resolve(
+        batch: &mut FrameBatch,
+        monitor: &Output,
+        time: Option<Duration>,
+        refresh: Refresh,
+        seq: u64,
+        flags: Kind,
+    ) {
+        for Submitted {
+            surface,
+            revision,
+            mut callbacks,
+            mut feedback,
+        } in batch.drain(..)
+        {
             if !surface.is_alive() {
                 continue;
             }
-            if let Some(time) = timestamp_ms {
+            if let Some(time) = time {
                 for callback in callbacks {
-                    callback.0.done(time);
+                    callback.0.done(time.as_millis() as u32);
+                }
+                for request in feedback.callbacks.drain(..) {
+                    request.presented(monitor, time, refresh, seq, flags);
                 }
             } else {
                 with_states(&surface, |states| {
@@ -641,6 +712,9 @@ impl WaylandControl {
                     let current = changes.current();
                     callbacks.append(&mut current.callbacks);
                     current.callbacks = callbacks;
+                    if current.revision == revision {
+                        current.feedback = feedback;
+                    }
                 });
             }
         }

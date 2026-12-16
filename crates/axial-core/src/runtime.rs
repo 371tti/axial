@@ -353,11 +353,10 @@ impl<W: WindowManager> Runtime<W> {
     ) -> Result<()> {
         let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
         self.control.finish_gpu_copy(Some(timestamp.into()));
-        self.control
-            .finish_frame(index, Some(timestamp.as_millis()));
         if let Some(result) = frame {
             self.complete_capture(index, result, Some(timestamp.into()))?;
         }
+        self.control.finish_frame(index, Some(timestamp.into()));
         Ok(())
     }
 
@@ -507,9 +506,8 @@ impl<W: WindowManager> Runtime<W> {
             if std::mem::take(&mut self.drm_ready)
                 && let Some(kms) = output.as_deref_mut()
             {
-                for (index, timestamp) in kms.receive_page_flips()? {
-                    self.control
-                        .finish_flip(index, timestamp.as_millis() as u32);
+                for (index, timestamp, sequence) in kms.receive_page_flips()? {
+                    self.control.finish_flip(index, timestamp, sequence);
                     if let Some(result) = screens[index].readback.take() {
                         self.complete_capture(index, result, Some(timestamp))?;
                     }
@@ -538,7 +536,10 @@ impl<W: WindowManager> Runtime<W> {
                         .ok_or("unknown scanout target")?;
                     let screen = &mut screens[index];
                     if !kms.connected(index) {
-                        self.finish_offscreen(index, completed.readback)?;
+                        self.control.finish_frame(index, None);
+                        if let Some(result) = completed.readback {
+                            self.complete_capture(index, result, None)?;
+                        }
                     } else {
                         match kms.present(index, usize::from(id == screen.targets[1])) {
                             Ok(()) => {
@@ -808,7 +809,7 @@ impl<W: WindowManager> Runtime<W> {
                             next_screen = (screen_id + 1) % screens.len();
                         } else if virtual_due {
                             last_view = viewport;
-                            self.control.begin_virtual_frame(&list.visible);
+                            self.control.begin_virtual_frame(source, &list.visible);
                         } else {
                             screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);

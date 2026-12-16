@@ -132,8 +132,8 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### presentation-time
 
-- [ ] `wp_presentation` 実際に表示された時刻の通知を描画面ごとに要求する。
-- [ ] `wp_presentation_feedback` 更新が表示された時刻や、表示されず破棄されたことを通知する。
+- [x] `wp_presentation` (v2) 実際に表示された時刻の通知を描画面ごとに要求する。
+- [x] `wp_presentation_feedback` (v2) 更新が表示された時刻や、表示されず破棄されたことを通知する。
 
 <details>
 <summary>要求とイベント</summary>

@@ -20,6 +20,10 @@ use wayland_client::{
         wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
+use wayland_protocols::wp::presentation_time::client::{
+    wp_presentation::WpPresentation,
+    wp_presentation_feedback::{self as feedback, WpPresentationFeedback},
+};
 use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
@@ -140,6 +144,7 @@ struct Client {
     decoration: Option<deco::Mode>,
     releases: usize,
     frames: Vec<(u32, u32)>,
+    feedback: Vec<(u32, Option<(u32, u32)>)>,
     synced: bool,
     key_serial: Option<u32>,
     repeat: Option<(i32, i32)>,
@@ -311,6 +316,26 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
     ) {
         if let wl_buffer::Event::Release = e {
             s.releases += 1;
+        }
+    }
+}
+
+delegate_noop!(Client: ignore WpPresentation);
+impl Dispatch<WpPresentationFeedback, u32> for Client {
+    fn event(
+        s: &mut Self,
+        _: &WpPresentationFeedback,
+        e: feedback::Event,
+        id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            feedback::Event::Discarded => s.feedback.push((*id, None)),
+            feedback::Event::Presented {
+                tv_nsec, seq_lo, ..
+            } => s.feedback.push((*id, Some((tv_nsec, seq_lo)))),
+            _ => {}
         }
     }
 }
@@ -1146,7 +1171,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .pending_size(hit.window.unwrap()),
         None
     );
-    server.control.finish_frame(0, Some(123));
+    server
+        .control
+        .finish_frame(0, Some(std::time::Duration::from_millis(123)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);
     assert!(server.control.has_callbacks(0));
@@ -1154,13 +1181,37 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     server.control.finish_frame(0, None);
     assert!(server.control.has_callbacks(0));
     server.control.begin_frame(0, HashSet::new());
-    server.control.finish_frame(0, Some(124));
+    server
+        .control
+        .finish_frame(0, Some(std::time::Duration::from_millis(124)));
     assert!(!server.control.has_callbacks(0));
     server.control.begin_frame(0, list.visible.clone());
-    server.control.finish_frame(0, Some(125));
+    server
+        .control
+        .finish_frame(0, Some(std::time::Duration::from_millis(125)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123), (2, 125)]);
 
+    // A superseded commit is discarded even if its replacement has no feedback.
+    let clock: WpPresentation = registry.bind(client.globals["wp_presentation"], 2, &qh, ());
+    clock.feedback(&root, &qh, 1);
+    root.commit();
+    root.commit();
+    clock.feedback(&root, &qh, 2);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    server.control.begin_frame(0, list.visible.clone());
+    server.control.queue_flip(0);
+    server
+        .control
+        .finish_frame(0, Some(Duration::from_millis(126)));
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.feedback, [(1, None)]);
+    server
+        .control
+        .finish_flip(0, Duration::new(3, 127_123_456), 42);
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.feedback, [(1, None), (2, Some((127_123_456, 42)))]);
     // Replace the same buffer ID while a submission still samples the old texture.
     server
         .renderer

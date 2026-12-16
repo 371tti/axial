@@ -473,7 +473,7 @@ impl KmsOutput {
         })
     }
 
-    pub fn receive_page_flips(&mut self) -> Result<Vec<(usize, Duration)>> {
+    pub fn receive_page_flips(&mut self) -> Result<Vec<(usize, Duration, u32)>> {
         let events = match self.kms.device.card().receive_events() {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Vec::new()),
             result => result?,
@@ -495,7 +495,7 @@ impl KmsOutput {
                 if std::mem::take(&mut output.1.retire_after_flip) {
                     self.disable_idle(index)?;
                 }
-                flips.push((index, event.duration));
+                flips.push((index, event.duration, event.frame));
             }
         }
         Ok(flips)
@@ -582,6 +582,7 @@ impl Config {
         for cap in [
             DriverCapability::AddFB2Modifiers,
             DriverCapability::CRTCInVBlankEvent,
+            DriverCapability::MonotonicTimestamp,
         ] {
             if card.get_driver_capability(cap)? == 0 {
                 return Err(format!("missing DRM capability {cap:?}").into());
