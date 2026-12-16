@@ -1,4 +1,4 @@
-use crate::input::Input;
+use crate::{grab::Grab, input::Input};
 use anyhow::{Context, Result, bail};
 use axial_rd_protocol::{Control, Reply, receive, send, video};
 use axial_rd_video::Presenter;
@@ -12,7 +12,7 @@ use winit::{
     dpi::PhysicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
-    window::{Window, WindowId},
+    window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
 
 #[derive(Clone, Default)]
@@ -23,9 +23,12 @@ struct Latest {
 }
 
 struct Viewer {
+    keyboard: Option<Grab>,
+    focused: bool,
+    interactive: bool,
     window: Option<Arc<Window>>,
     source: [u32; 2],
-    input: Option<Input>,
+    input: Input,
     tx: mpsc::Sender<Control>,
     video: watch::Sender<Latest>,
     errors: winit::event_loop::EventLoopProxy<anyhow::Error>,
@@ -55,6 +58,39 @@ impl InputStats {
     }
 }
 
+impl Viewer {
+    fn focus(&mut self, focused: bool) {
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        let window = self.window.as_ref().unwrap();
+        if focused && window.fullscreen().is_none() {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        // Ctrl+Alt+Esc must reach the viewer even in view-only mode.
+        self.keyboard = if focused {
+            Grab::new(window)
+                .inspect_err(|e| eprintln!("Cannot inhibit local keyboard shortcuts: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        if !self.interactive {
+            return;
+        }
+        let mode = if focused {
+            CursorGrabMode::Confined
+        } else {
+            CursorGrabMode::None
+        };
+        if let Err(e) = window.set_cursor_grab(mode) {
+            eprintln!("Cannot set pointer confinement: {e}");
+        }
+        window.set_cursor_visible(!focused);
+    }
+}
+
 impl ApplicationHandler<anyhow::Error> for Viewer {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -62,13 +98,13 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
         }
         let [w, h] = self.source;
         let attrs = Window::default_attributes()
+            .with_fullscreen(Some(Fullscreen::Borderless(None)))
             .with_title(format!("Axial · {w}×{h}"))
             .with_inner_size(PhysicalSize::new(w, h));
         let window = match events.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => return self.user_event(events, e.into()),
         };
-        window.set_cursor_visible(self.input.is_none());
         // Win32 only exposes the HWND on the event loop thread.
         let mut player = match Presenter::new(window.clone(), self.source, self.stats.is_some()) {
             Ok(player) => player,
@@ -77,7 +113,9 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
         let mut frames = self.video.subscribe();
         self.video
             .send_modify(|f| f.size = window.inner_size().into());
+        let focused = window.has_focus();
         self.window = Some(window);
+        self.focus(focused);
         let errors = self.errors.clone();
         let control = self.tx.clone();
         tokio::task::spawn_blocking(move || {
@@ -108,25 +146,47 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
         self.error = Some(error);
         events.exit();
     }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.focus(false);
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(size) => self.video.send_modify(|f| f.size = size.into()),
-            other => {
-                if let Some(input) = &mut self.input {
-                    let mut failed = false;
-                    input.handle(other, self.source, self.video.borrow().size, |msg| {
+            WindowEvent::Focused(true) => self.focus(true),
+            event if self.focused => {
+                let escape = self.input.escape(&event);
+                let event = if escape {
+                    WindowEvent::Focused(false)
+                } else {
+                    event
+                };
+                let lost = matches!(event, WindowEvent::Focused(false));
+                let mut failed = false;
+                self.input
+                    .handle(event, self.source, self.video.borrow().size, |msg| {
+                        if !self.interactive {
+                            return;
+                        }
                         if self.tx.try_send(msg).is_err() {
                             failed = true;
                         } else if let Some(stats) = &mut self.stats {
                             stats.sample(&self.tx);
                         }
                     });
-                    if failed {
-                        self.user_event(events, anyhow::anyhow!("input connection stalled"));
-                    }
+                if lost {
+                    self.focus(false);
+                }
+                if escape {
+                    let window = self.window.as_ref().unwrap();
+                    window.set_fullscreen(None);
+                    window.set_minimized(true);
+                }
+                if failed {
+                    self.user_event(events, anyhow::anyhow!("input connection stalled"));
                 }
             }
+            _ => {}
         }
     }
 }
@@ -227,7 +287,10 @@ pub async fn run(
     let mut viewer = Viewer {
         window: None,
         source,
-        input: interactive.then(Input::default),
+        keyboard: None,
+        focused: false,
+        interactive,
+        input: Input::default(),
         tx: sender,
         video,
         errors,

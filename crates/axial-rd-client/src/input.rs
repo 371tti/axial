@@ -40,6 +40,17 @@ fn key(key: PhysicalKey) -> Option<u16> {
         0xe022 => 164,
         0xe010 => 165,
         0xe024 => 166,
+        0xe06a => 158,
+        0xe069 => 159,
+        0xe067 => 173,
+        0xe068 => 128,
+        0xe065 => 217,
+        0xe066 => 156,
+        0xe032 => 172,
+        0xe06b => 157,
+        0xe021 => 140,
+        0xe06c => 155,
+        0xe06d => 226,
         0x70 => 93,
         0x73 => 89,
         0x79 => 92,
@@ -61,6 +72,13 @@ pub struct Input {
     wheel: [f64; 2],
 }
 impl Input {
+    pub fn escape(&self, event: &WindowEvent) -> bool {
+        matches!(event, WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+            if event.state.is_pressed() && !event.repeat && key(event.physical_key) == Some(1))
+            && (self.keys.contains(&29) || self.keys.contains(&97))
+            && (self.keys.contains(&56) || self.keys.contains(&100))
+    }
+
     pub fn handle(
         &mut self,
         event: WindowEvent,

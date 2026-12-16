@@ -301,6 +301,10 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
    ```
 
+**手元に戻るには Ctrl + Alt + Esc** を押します。接続を維持したまま最小化し、ウィンドウを選び直すと全画面に戻ります。切断するには最小化後にタスクバーなどからウィンドウを閉じます。
+
+対話接続では全画面の間、キーボードとマウスの入力をリモートに送ります。OS や WM が予約するキー、入力の専有を許可しない環境では一部の操作が手元に残ります。手元も Axial の場合は本体をあわせて更新してください。旧版では Ctrl + Alt + Esc で手元の Axial が終了します。
+
 文字や細線を優先する場合は、次の設定から試してください。接続時にサーバーが採用した値が表示されます。
 
 ```sh

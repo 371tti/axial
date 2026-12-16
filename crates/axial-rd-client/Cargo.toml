@@ -14,3 +14,11 @@ rustls = { version = "0.23", default-features = false, features = ["std", "aws_l
 tokio = { version = "1", features = ["rt-multi-thread","macros","sync","net","time"] }
 axial-rd-video = { path = "../axial-rd-video" }
 winit = "0.30"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+x11-dl = "2.21"

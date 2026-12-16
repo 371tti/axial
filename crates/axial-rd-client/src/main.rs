@@ -1,3 +1,6 @@
+#[cfg_attr(windows, path = "grab/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "grab/linux.rs")]
+mod grab;
 mod input;
 mod trust;
 mod viewer;
