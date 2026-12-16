@@ -226,6 +226,15 @@ struct Sample {
 }
 
 impl Sample {
+    // Both endpoints use the same occupied fraction of the WM rectangle.
+    // While a resize is outstanding, the last committed tree fills it.
+    fn content_size(self, requested: [u32; 2], content: [u32; 2]) -> [f64; 2] {
+        [0, 1].map(|i| {
+            let occupied = f64::from(content[i].min(requested[i])) / f64::from(requested[i]);
+            self.size[i] * occupied
+        })
+    }
+
     fn toward(mut self, target: Self, t: f32) -> Self {
         let delta = [0, 1].map(|i| {
             let d = i128::from(target.origin[i]) - i128::from(self.origin[i]);
@@ -300,12 +309,14 @@ impl Window {
             return None;
         }
         let committed = desktop.window(self.id)?.size?;
+        let requested = self.rect.size();
+        let content = desktop.pending_size(self.id).unwrap_or(committed);
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,
             origin: target.origin,
             fractional_offset: target.fraction,
-            scale: [if self.minimized { 0.9 } else { 1. }; 2],
+            size: target.content_size(requested, content),
             transition: None,
             effect: Effect::default(),
         };
@@ -313,8 +324,10 @@ impl Window {
             return Some((placement, false));
         };
         let [x, y] = camera.screen_position(from.origin, from.fraction);
-        let end = placement.target_rect(camera, committed);
-        let [w, h] = [0, 1].map(|i| end[i + 2] * (from.size[i] / target.size[i]));
+        let end = placement.target_rect(camera);
+        let [w, h] = from
+            .content_size(requested, content)
+            .map(|n| n * camera.scale);
         let t = WindowTransition {
             from: [x, y, w, h],
             easing,

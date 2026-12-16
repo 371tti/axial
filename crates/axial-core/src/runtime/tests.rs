@@ -127,7 +127,7 @@ impl WindowManager for FixedLayout {
                         accepts_input: true,
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
-                        scale: [2.; 2],
+                        size: w.size.unwrap().map(|n| f64::from(n) * 2.),
                         transition: None,
                         effect: Default::default(),
                     })
@@ -894,7 +894,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // At 7/8 progress both paths give [11, 8, 15, 12], even when neither
     // endpoint fits in f32 with pixel precision. The rotated child starts
     // at (16, 12), scaled by (5, 4).
-    for distance in [0, 1 << 27] {
+    for distance in [1 << 27, 0] {
         let LayoutItem::Window(w) = &mut layout.items[0] else {
             unreachable!()
         };
@@ -918,8 +918,23 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         let row = &pixels.as_chunks::<4>().0[17 * 96..];
         assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
         assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+        assert_eq!(row[25..=26], [[0, 0, 255, 255], [0, 0, 0, 255]]);
         layout.render_camera.origin[0] -= distance;
     }
+
+    // A new XDG geometry at the same progress must leave the right edge at 26.
+    shell.set_window_geometry(0, 0, 4, 3);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let animated = server.desktop.draw(&layout)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
+    let row = &pixels.as_chunks::<4>().0[17 * 96..];
+    assert_eq!(row[25..=26], [[0, 0, 255, 255], [0, 0, 0, 255]]);
+    shell.set_window_geometry(1, 0, 3, 3);
+    root.commit();
+    sync(&mut client, &mut server)?;
 
     // A minimizing window remains visible without receiving new clicks.
     let LayoutItem::Window(w) = &mut layout.items[0] else {
@@ -1196,6 +1211,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .pending_size(hit.window.unwrap()),
         None
     );
+    // Focus-only configures must not stretch the 3x3 client back to 6x3.
+    server.focus(None)?;
+    assert_eq!(server.desktop.view(&server.control).pending_size(id), None);
+    server.focus(Some(id))?;
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(123)));

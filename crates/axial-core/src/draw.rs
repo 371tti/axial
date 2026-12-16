@@ -367,7 +367,7 @@ impl Desktop {
                         continue;
                     };
                     let size = geometry.size();
-                    let target = w.target_rect(camera, size);
+                    let target = w.target_rect(camera);
                     let end = Projection::window(target, size)?;
                     let (projection, start) = if drawing && let Some(t) = w.transition {
                         if !t.easing.is_valid() {
@@ -840,10 +840,7 @@ impl Desktop {
                 let LayoutItem::Window(w) = item else {
                     continue;
                 };
-                let Some(bounds) = self.geometry(self.toplevel(w.window)?.wl_surface()) else {
-                    continue;
-                };
-                let [x, y, width, height] = w.target_rect(layout.normal, bounds.size());
+                let [x, y, width, height] = w.target_rect(layout.normal);
                 if x + width <= 0.
                     || y + height <= 0.
                     || x >= extent[0] as f64
@@ -1100,18 +1097,15 @@ impl Desktop {
             let size = bounds.size();
             let visible = self.views.iter().any(|(&id, view)| {
                 let active = id == current;
-                let rect = window.target_rect(
-                    if active {
-                        layout.render_camera
-                    } else {
-                        camera_for(id)
-                    },
-                    size,
-                );
+                let rect = window.target_rect(if active {
+                    layout.render_camera
+                } else {
+                    camera_for(id)
+                });
                 let [x, y, w, h] = if active {
                     window
                         .transition
-                        .map_or_else(|| window.target_rect(camera, size), |t| t.sample(rect))
+                        .map_or_else(|| window.target_rect(camera), |t| t.sample(rect))
                 } else {
                     rect
                 };

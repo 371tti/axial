@@ -169,7 +169,8 @@ impl DesktopView<'_> {
         }))
     }
 
-    /// Latest configured size while the client still needs to acknowledge or commit it.
+    /// A size change is pending through ACK until commit. A focus-only
+    /// configure must not stretch a client that chose a smaller geometry.
     pub fn pending_size(&self, id: WindowId) -> Option<[u32; 2]> {
         let root = self.desktop.windows.get(&id)?.wl_surface();
         with_states(root, |states| {
@@ -179,13 +180,8 @@ impl DesktopView<'_> {
                 .unwrap()
                 .lock()
                 .unwrap();
-            if !xdg.pending_configures().is_empty() || xdg.configure_serial != xdg.current_serial {
-                xdg.current_server_state()
-                    .size
-                    .map(|size| [size.w as u32, size.h as u32])
-            } else {
-                None
-            }
+            let size = xdg.current_server_state().size?;
+            (Some(size) != xdg.current.size).then_some([size.w as u32, size.h as u32])
         })
     }
 }

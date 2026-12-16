@@ -652,13 +652,11 @@ impl<W: WindowManager> Runtime<W> {
             ("windows", []) => {
                 let layout = self.layout_for(Instant::now());
                 let mut result = Vec::new();
-                let desktop = self.desktop.view(&self.control);
                 for item in layout.items {
                     if let LayoutItem::Window(w) = item
                         && w.accepts_input
-                        && let Some(size) = desktop.window(w.window).and_then(|w| w.size)
                     {
-                        let rect = w.target_rect(layout.camera, size);
+                        let rect = w.target_rect(layout.camera);
                         let [x, y, width, height] = w.transition.map_or(rect, |t| t.sample(rect));
                         result.push(format!("{},{x},{y},{width},{height}", w.window.get()));
                     }

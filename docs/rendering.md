@@ -98,6 +98,8 @@ Window と Viewport の幾何変化には同じ矩形補間を使う。操作を
 3. 同一フレームでは共通の時刻を使い、Shader で四辺を `mix(from, target, easing(t))` により補間する。進捗は終了時に 1 とし、継続時間がゼロなら直ちに目標を使う。補間中も矩形の幅・高さを正に保つ。
 4. Window の補間結果を各 Viewport の補間済みの観測範囲へ投影する。カメラだけが動くとき、個々の Window に遷移を作らない。Window の遷移はそれを見る全 Viewport で共有し、操作 Seat の切り替えで打ち切らない。
 
+[リサイズ要求](wm.md#configure)の応答待ちでは、WM の開始矩形と目標矩形に、確定済みの XDG Window Geometry をそれぞれ投影する。ACK だけでは表示を変えない。新しい寸法が commit されても同じ時刻の補間結果に内容を差し替える。応答後の内容が目標より小さい軸には[余白](wm.md#window)を残す。
+
 開始時に描画需要を発行する。`layout` の `next_frame` は各 Viewport で視覚的な変化が続く間だけ有効にする。経路の途中で画面に入る対象も考慮する。終了状態の表示に失敗した場合は再描画する。取得要求のない外部バッファへ連続描画は行わない。
 
 Animation Engine・TransitionTable・Keyframe Registry は導入しない。

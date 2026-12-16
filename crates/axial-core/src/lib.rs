@@ -224,16 +224,16 @@ pub struct WindowPlacement {
     pub origin: [i64; 2],
     /// Subpixel translation in world units while moving with a fractional camera.
     pub fractional_offset: [f64; 2],
-    /// Independent axes let an old buffer follow an asynchronous XDG resize.
-    pub scale: [f64; 2],
+    /// Destination of the committed XDG window geometry, in world units.
+    pub size: [f64; 2],
     pub transition: Option<WindowTransition>,
     pub effect: Effect,
 }
 
 impl WindowPlacement {
-    pub fn target_rect(&self, camera: Camera, size: [u32; 2]) -> [f64; 4] {
+    pub fn target_rect(&self, camera: Camera) -> [f64; 4] {
         let [x, y] = camera.screen_position(self.origin, self.fractional_offset);
-        let [w, h] = [0, 1].map(|i| f64::from(size[i]) * self.scale[i] * camera.scale);
+        let [w, h] = self.size.map(|n| n * camera.scale);
         [x, y, w, h]
     }
 }
