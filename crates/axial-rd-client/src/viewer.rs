@@ -17,6 +17,7 @@ use winit::{
 
 #[derive(Clone, Default)]
 struct Latest {
+    id: u64,
     frame: Arc<[u8]>,
     size: [u32; 2],
 }
@@ -78,15 +79,27 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
             .send_modify(|f| f.size = window.inner_size().into());
         self.window = Some(window);
         let errors = self.errors.clone();
+        let control = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let rt = tokio::runtime::Handle::current();
+            let mut acknowledged = 0;
             while rt.block_on(frames.changed()).is_ok() {
                 let f = frames.borrow_and_update().clone();
-                if !f.frame.is_empty()
-                    && let Err(e) = player.present(&f.frame, f.size)
-                {
-                    let _ = errors.send_event(e);
-                    break;
+                if f.frame.is_empty() {
+                    continue;
+                }
+                match player.present(&f.frame, f.size) {
+                    Ok(true) if f.id != acknowledged => {
+                        if control.blocking_send(Control::KeyReady(f.id)).is_err() {
+                            break;
+                        }
+                        acknowledged = f.id;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        let _ = errors.send_event(e);
+                        break;
+                    }
                 }
             }
         });
@@ -148,7 +161,7 @@ async fn frames(
                     }
                     latest=id;
                     check.reset();
-                    output.send_modify(|f|f.frame=bytes.into());
+                    output.send_modify(|f| { f.id=id; f.frame=bytes.into(); });
                 }
             }
             // The final update may have been lost in its entirety.

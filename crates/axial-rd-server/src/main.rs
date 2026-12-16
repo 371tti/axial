@@ -132,14 +132,14 @@ impl Server {
             },
         )
         .await?;
-        let (refresh, requests) = tokio::sync::mpsc::channel(1);
+        let (video, requests) = tokio::sync::mpsc::channel(4);
         let controls = async {
             loop {
                 match receive(&mut rx).await? {
                     Control::Ping(token) => send(&mut tx, &Reply::Pong(token)).await?,
                     Control::Close => return Ok::<_, anyhow::Error>(()),
-                    Control::Refresh(last) => {
-                        let _ = refresh.try_send(last);
+                    msg @ (Control::Refresh(_) | Control::KeyReady(_)) => {
+                        video.try_send(msg).context("video control queue full")?;
                     }
                     input => {
                         seat.as_mut()
@@ -168,12 +168,14 @@ async fn stream(
     conn: &Connection,
     view: desktop::View,
     config: Config,
-    mut refresh: tokio::sync::mpsc::Receiver<u64>,
+    mut requests: tokio::sync::mpsc::Receiver<Control>,
 ) -> Result<()> {
     let (mut capture, mut encoder) =
         tokio::task::spawn_blocking(move || capture::Capture::new(view)).await??;
     let mut sender = rd::video::Sender::new(config.bitrate);
     let mut id = 0;
+    let mut pending_key = None;
+    let mut since_key = 0;
     let mut report = std::time::Instant::now();
     let mut sent = 0;
     let mut frame = Vec::new();
@@ -184,21 +186,33 @@ async fn stream(
         tokio::pin!(next);
         loop {
             tokio::select! {
-                result=&mut next=>{result?;break;}
-                Some(last)=refresh.recv(),if !frame.is_empty()=>{
-                    if last==id {continue}
-                    id+=1;
-                    sender.transmit(conn,id,&frame)?;
+                result = &mut next, if pending_key.is_none() => { result?; break; }
+                Some(request) = requests.recv() => match request {
+                    Control::KeyReady(ready) if pending_key.is_some_and(|first| (first..=id).contains(&ready)) => {
+                        pending_key = None;
+                    }
+                    Control::Refresh(last) if last < id => {
+                        id += 1;
+                        sender.transmit(conn, id, &frame)?;
+                    }
+                    _ => {}
                 }
             }
         }
+        // Only keys become references. A dropped prediction never breaks the next one.
+        let key = since_key == 0;
+        since_key = (since_key + 1) % 120;
         let bitrate = sender.bitrate;
         (encoder, frame) = tokio::task::spawn_blocking(move || {
-            let data = encoder.frame(bitrate, config.fps, config.max_q_index)?;
+            let data = encoder.frame(key, bitrate, config.fps, config.max_q_index)?;
             Ok::<_, anyhow::Error>((encoder, data))
         })
         .await??;
         id += 1;
+        if key {
+            // Do not let the latest-frame mailbox overwrite an undecoded reference.
+            pending_key = Some(id);
+        }
         sent += u64::from(sender.transmit(conn, id, &frame)?);
         if config.stats && report.elapsed() >= Duration::from_secs(1) {
             use nix::sys::{

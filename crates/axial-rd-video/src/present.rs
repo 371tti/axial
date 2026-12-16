@@ -144,16 +144,16 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
         Ok(())
     }
 
-    pub fn present(&mut self, frame: &[u8], [width, height]: [u32; 2]) -> Result<()> {
+    pub fn present(&mut self, frame: &[u8], [width, height]: [u32; 2]) -> Result<bool> {
         if width == 0 || height == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let requested = vk::Extent2D { width, height };
         if requested != self.extent {
             self.resize(requested)?;
         }
         if self.extent.width == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let acquired = unsafe {
             self.api
@@ -163,14 +163,14 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             Ok((i, _)) => i,
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 self.extent = Default::default();
-                return Ok(());
+                return Ok(false);
             }
             Err(e) => return Err(e).context("acquire video surface"),
         };
-        let cmd = self.decoder.decode(frame)?;
+        let (cmd, key) = self.decoder.decode(frame)?;
         let g = &self.decoder.gpu;
         let size = self.decoder.video.size;
-        g.convert(size, size);
+
         let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
         let src = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
         let sub = vk::ImageSubresourceLayers::default()
@@ -228,7 +228,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 Err(e) => return Err(e.into()),
             }
         }
-        Ok(())
+        Ok(key)
     }
 }
 impl<W> Drop for Presenter<W> {

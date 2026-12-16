@@ -90,7 +90,13 @@ impl Encoder {
         })
     }
 
-    pub fn frame(&mut self, bitrate: u32, fps: u32, max_q_index: u32) -> Result<Vec<u8>> {
+    pub fn frame(
+        &mut self,
+        key: bool,
+        bitrate: u32,
+        fps: u32,
+        max_q_index: u32,
+    ) -> Result<Vec<u8>> {
         let g = &self.gpu;
         let cmd = g.begin(g.work)?;
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
@@ -123,7 +129,7 @@ impl Encoder {
         );
         // Apply the session limit even to the first (possibly only) frame.
         self.q = self.q.min(max_q_index);
-        let bytes = self.encode()?;
+        let bytes = self.encode(key)?;
         // Target bytes per frame, damped to avoid large quality swings on scene changes.
         let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
         self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
@@ -136,7 +142,7 @@ impl Encoder {
         Codec::new(&mut g, Mode::Encode, [640, 480])?;
         Ok(())
     }
-    fn encode(&mut self) -> Result<Vec<u8>> {
+    fn encode(&mut self, key: bool) -> Result<Vec<u8>> {
         let g = &self.gpu;
         let v = &mut self.video;
         let cmd = g.work.cmd;
@@ -171,6 +177,29 @@ impl Encoder {
         unsafe {
             g.cmd_reset_query_pool(cmd, g.query, 0, 1);
         }
+        let target = usize::from(!key);
+        let layout = vk::ImageLayout::VIDEO_ENCODE_DPB_KHR;
+        transition(
+            g,
+            cmd,
+            v.dpb_images[target],
+            vk::ImageLayout::UNDEFINED,
+            layout,
+            family,
+            family,
+        );
+        if !key {
+            transition(g, cmd, v.dpb_images[0], layout, layout, family, family);
+        }
+        let mut reconstructed: StdVideoEncodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
+        reconstructed.frame_type = target as u32;
+        let anchor: StdVideoEncodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
+        let mut out =
+            vk::VideoEncodeAV1DpbSlotInfoKHR::default().std_reference_info(&reconstructed);
+        let mut prev = vk::VideoEncodeAV1DpbSlotInfoKHR::default().std_reference_info(&anchor);
+        let mut resources = v.resources(target);
+        let setup = resources[0].slot_index(target as i32).push(&mut out);
+        resources[1] = resources[1].push(&mut prev);
         let rate = || {
             vk::VideoEncodeRateControlInfoKHR::default()
                 .rate_control_mode(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
@@ -178,7 +207,8 @@ impl Encoder {
         let mut current = rate();
         let mut begin = vk::VideoBeginCodingInfoKHR::default()
             .video_session(g.session)
-            .video_session_parameters(g.params);
+            .video_session_parameters(g.params)
+            .reference_slots(&resources[..=target]);
         if !v.first {
             begin = begin.push(&mut current);
         }
@@ -206,7 +236,12 @@ impl Encoder {
         pic.flags.set_show_frame(1);
         pic.flags.set_error_resilient_mode(1);
         pic.primary_ref_frame = 7;
-        pic.refresh_frame_flags = 255;
+        pic.frame_type = reconstructed.frame_type;
+        pic.refresh_frame_flags = if key { 255 } else { 0 };
+        let mut names = [-1; 7];
+        if !key {
+            names[0] = 0;
+        }
         pic.render_width_minus_1 = (width - 1) as u16;
         pic.render_height_minus_1 = (height - 1) as u16;
         pic.TxMode = StdVideoAV1TxMode_STD_VIDEO_AV1_TX_MODE_SELECT;
@@ -214,15 +249,25 @@ impl Encoder {
         pic.pQuantization = &quant;
         pic.pLoopFilter = &filter;
         let mut av1 = vk::VideoEncodeAV1PictureInfoKHR::default()
-            .reference_name_slot_indices([-1; 7])
-            .prediction_mode(vk::VideoEncodeAV1PredictionModeKHR::INTRA_ONLY)
-            .rate_control_group(vk::VideoEncodeAV1RateControlGroupKHR::INTRA)
+            .reference_name_slot_indices(names)
+            .prediction_mode(if key {
+                vk::VideoEncodeAV1PredictionModeKHR::INTRA_ONLY
+            } else {
+                vk::VideoEncodeAV1PredictionModeKHR::SINGLE_REFERENCE
+            })
+            .rate_control_group(if key {
+                vk::VideoEncodeAV1RateControlGroupKHR::INTRA
+            } else {
+                vk::VideoEncodeAV1RateControlGroupKHR::PREDICTIVE
+            })
             .std_picture_info(&pic)
             .constant_q_index(self.q);
         let info = vk::VideoEncodeInfoKHR::default()
             .dst_buffer(v.stream)
             .dst_buffer_range(CAPACITY)
             .src_picture_resource(v.picture)
+            .setup_reference_slot(&setup)
+            .reference_slots(&resources[1..=target])
             .push(&mut av1);
         let api = khr::video_encode_queue::Device::load(&g.instance.api, g);
         unsafe {
@@ -255,7 +300,7 @@ impl Encoder {
 
 #[test]
 #[ignore]
-fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
+fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<()> {
     let mut gpu = Gpu::new(true, None, None)?;
     let video = Codec::new(&mut gpu, Mode::Encode, [640, 480])?;
     let mut enc = Encoder {
@@ -273,23 +318,38 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
             .usage(vk::BufferUsageFlags::TRANSFER_DST),
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
-    for gray in [64u8, 172] {
+    for (i, gray) in [64u8, 104, 172, 64, 172, 172].into_iter().enumerate() {
         let g = &enc.gpu;
         let cmd = g.begin(g.work)?;
+        let key = i == 0 || i == 4;
+        // A small edit over a detailed static image catches stale prediction data
+        // that a whole-frame change can hide by selecting intra blocks.
+        let luma: Vec<u8> = (0..640 * 480)
+            .map(|n| {
+                let (x, y) = (n % 640, n / 640);
+                if x < 64 && y < 64 {
+                    gray
+                } else if (x / 4 + y / 4 * 31) % 7 < 2 && y % 16 < 12 && x % 64 < 56 {
+                    212
+                } else {
+                    36
+                }
+            })
+            .collect();
         unsafe {
-            g.cmd_fill_buffer(
-                cmd,
-                enc.video.packed,
-                0,
-                640 * 480,
-                u32::from_ne_bytes([gray; 4]),
-            );
+            for (i, chunk) in luma.chunks(65536).enumerate() {
+                g.cmd_update_buffer(cmd, enc.video.packed, i as u64 * 65536, chunk);
+            }
             g.cmd_fill_buffer(cmd, enc.video.packed, 640 * 480, vk::WHOLE_SIZE, 0x80808080);
         }
-        let data = enc.encode()?;
-        let cmd = dec.decode(&data)?;
+        let data = enc.encode(key)?;
+        if i == 1 {
+            continue;
+        }
+        let (cmd, decoded_key) = dec.decode(&data)?;
+        ensure!(decoded_key == key, "unexpected coded frame type");
         let g = &dec.gpu;
-        g.convert(dec.video.size, dec.video.size);
+
         g.work_barrier(
             vk::AccessFlags2::SHADER_WRITE,
             vk::AccessFlags2::TRANSFER_READ,
@@ -308,7 +368,9 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
             let samples = std::slice::from_raw_parts(ptr.cast::<u8>(), 640 * 480 * 4);
             let expected = ((gray as u32 - 16) * 255 / 219) as u8;
             let max = samples
-                .chunks_exact(4)
+                .chunks_exact(640 * 4)
+                .take(60)
+                .flat_map(|row| row[..60 * 4].chunks_exact(4))
                 .flat_map(|p| &p[..3])
                 .map(|v| v.abs_diff(expected))
                 .max()

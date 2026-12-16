@@ -14,9 +14,12 @@ pub enum Mode {
 }
 pub struct Codec {
     pub size: vk::Extent2D,
+    pub dpb: [vk::VideoPictureResourceInfoKHR<'static>; 2],
+    pub dpb_images: [vk::Image; 2],
     pub picture: vk::VideoPictureResourceInfoKHR<'static>,
     pub image: vk::Image,
     pub sample_copy: Option<vk::Image>,
+    pub planes: [[vk::ImageView; 2]; 2],
     pub stream: vk::Buffer,
     pub memory: vk::DeviceMemory,
     pub packed: vk::Buffer,
@@ -35,10 +38,16 @@ impl Codec {
             .chroma_bit_depth(vk::VideoComponentBitDepthFlagsKHR::TYPE_8);
         let mut ep = vk::VideoEncodeAV1ProfileInfoKHR::default();
         let mut dp = vk::VideoDecodeAV1ProfileInfoKHR::default();
+        let usage = vk::VideoEncodeUsageInfoKHR::default()
+            .video_usage_hints(vk::VideoEncodeUsageFlagsKHR::STREAMING)
+            .video_content_hints(vk::VideoEncodeContentFlagsKHR::DESKTOP)
+            .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
+        let mut hints = usage;
         let profile = if encode {
             profile
                 .video_codec_operation(vk::VideoCodecOperationFlagsKHR::ENCODE_AV1)
                 .push(&mut ep)
+                .push(&mut hints)
         } else {
             profile
                 .video_codec_operation(vk::VideoCodecOperationFlagsKHR::DECODE_AV1)
@@ -51,11 +60,13 @@ impl Codec {
                         | vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN,
                 );
             let mut av1 = vk::VideoEncodeAV1ProfileInfoKHR::default();
+            let mut hints = usage;
             let mut query_profile = vk::VideoProfileInfoKHR {
                 p_next: std::ptr::null(),
                 ..profile
             }
-            .push(&mut av1);
+            .push(&mut av1)
+            .push(&mut hints);
             let query = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::VIDEO_ENCODE_FEEDBACK_KHR)
                 .query_count(1);
@@ -105,14 +116,36 @@ impl Codec {
             "AV1 extent {width}x{height} outside device limits"
         );
         let align = caps.min_bitstream_buffer_size_alignment;
-        // Independent keyframes need no DPB slots or active references.
+        ensure!(
+            caps.max_dpb_slots >= 2
+                && caps.max_active_reference_pictures >= 1
+                && caps
+                    .flags
+                    .contains(vk::VideoCapabilityFlagsKHR::SEPARATE_REFERENCE_IMAGES),
+            "AV1 requires two independent DPB images and one active reference"
+        );
+        let std_header = caps.std_header_version;
+        if encode {
+            ensure!(
+                ea.max_single_reference_count > 0 && ea.single_reference_name_mask & 1 != 0,
+                "AV1 LAST reference unavailable"
+            );
+        } else {
+            ensure!(
+                dc.flags
+                    .contains(vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE),
+                "AV1 requires shared DPB and output support"
+            );
+        }
         let create = vk::VideoSessionCreateInfoKHR::default()
             .queue_family_index(g.codec.family)
             .video_profile(&profile)
             .max_coded_extent(size)
             .picture_format(NV12)
             .reference_picture_format(NV12)
-            .std_header_version(&caps.std_header_version);
+            .max_dpb_slots(2)
+            .max_active_reference_pictures(1)
+            .std_header_version(&std_header);
         g.session = unsafe {
             g.video
                 .create_video_session(&create, None)
@@ -163,7 +196,7 @@ impl Codec {
         let picture_use = if encode {
             vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR
         } else {
-            vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR
+            vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR | vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR
         };
         let families = [g.work.family, g.codec.family];
         let base = vk::ImageCreateInfo::default()
@@ -230,7 +263,7 @@ impl Codec {
                 );
             }
         }
-        if encode && families[0] != families[1] {
+        if families[0] != families[1] {
             info = info
                 .sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(&families);
@@ -240,6 +273,27 @@ impl Codec {
         let picture = vk::VideoPictureResourceInfoKHR::default()
             .coded_extent(size)
             .image_view_binding(view);
+        let mut dpb = [picture; 2];
+        let mut dpb_images = [image; 2];
+        if encode {
+            let usage = vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR;
+            let mut profiles =
+                vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(&profile));
+            let info = base.usage(usage).push(&mut profiles);
+            for i in 0..2 {
+                dpb_images[i] = g.local_image(&info)?;
+                dpb[i].image_view_binding =
+                    g.view(dpb_images[i], NV12, usage, vk::ImageAspectFlags::COLOR)?;
+            }
+        } else {
+            dpb_images[1] = g.local_image(&info)?;
+            dpb[1].image_view_binding = g.view(
+                dpb_images[1],
+                NV12,
+                picture_use,
+                vk::ImageAspectFlags::COLOR,
+            )?;
+        }
         let bytes = if encode {
             width.next_multiple_of(4) * height * 3 / 2
         } else {
@@ -251,28 +305,37 @@ impl Codec {
                 | vk::BufferUsageFlags::TRANSFER_DST,
         );
         let (packed, _) = g.buffer(buffer, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+        let mut planes = [[vk::ImageView::null(); 2]; 2];
         if !encode {
-            let image = sample_copy.unwrap_or(image);
-            let y = g.view(
-                image,
-                vk::Format::R8_UNORM,
-                sampled,
-                vk::ImageAspectFlags::PLANE_0,
-            )?;
-            let uv = g.view(
-                image,
-                vk::Format::R8G8_UNORM,
-                sampled,
-                vk::ImageAspectFlags::PLANE_1,
-            )?;
+            let count = if sample_copy.is_some() { 1 } else { 2 };
+            for i in 0..count {
+                let image = sample_copy.unwrap_or(dpb_images[i]);
+                planes[i] = [
+                    g.view(
+                        image,
+                        vk::Format::R8_UNORM,
+                        sampled,
+                        vk::ImageAspectFlags::PLANE_0,
+                    )?,
+                    g.view(
+                        image,
+                        vk::Format::R8G8_UNORM,
+                        sampled,
+                        vk::ImageAspectFlags::PLANE_1,
+                    )?,
+                ];
+            }
             g.conversion(
                 packed,
-                &[y, uv],
+                &planes[0],
                 include_bytes!(concat!(env!("OUT_DIR"), "/decode.spv")),
             )?;
         }
         Ok(Self {
             size,
+            dpb,
+            dpb_images,
+            planes,
             picture,
             image,
             sample_copy,
@@ -315,6 +378,19 @@ impl Codec {
         };
         g.params = unsafe { g.video.create_video_session_parameters(&info, None)? };
         Ok(())
+    }
+
+    // Slot 0 retains the last key. Slot 1 is scratch space, never a reference.
+    // The first resource is unbound until the coding operation sets it up.
+    pub fn resources(&self, target: usize) -> [vk::VideoReferenceSlotInfoKHR<'_>; 2] {
+        [
+            vk::VideoReferenceSlotInfoKHR::default()
+                .slot_index(-1)
+                .picture_resource(&self.dpb[target]),
+            vk::VideoReferenceSlotInfoKHR::default()
+                .slot_index(0)
+                .picture_resource(&self.dpb[0]),
+        ]
     }
 
     pub fn planes(&self) -> [vk::BufferImageCopy; 2] {

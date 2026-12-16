@@ -39,9 +39,12 @@ impl Sender {
         let queued = QUEUE_BYTES.saturating_sub(space);
         let path = connection.stats().path;
         let backlog = queued > (self.bitrate as usize / 8 / 10).max(path.cwnd as usize);
-        let fits = !frame.is_empty()
-            && frame.len() <= MAX_FRAME
-            && frame.len() + frame.len().div_ceil(chunk) * HEADER <= space;
+        ensure!(
+            (1..=MAX_FRAME).contains(&frame.len()),
+            "AV1 frame empty or exceeds 3 MiB ({} bytes), increase --max-q-index or lower --size",
+            frame.len()
+        );
+        let fits = frame.len() + frame.len().div_ceil(chunk) * HEADER <= space;
         let now = Instant::now();
         if now >= self.next_adjust {
             if !fits || backlog || path.congestion_events > self.congestion {

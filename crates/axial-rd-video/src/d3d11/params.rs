@@ -1,5 +1,5 @@
 //! dxva.h structures omitted by windows-rs. Only the fields used by our
-//! single-tile, 8-bit keyframes are populated. Pod rejects implicit padding.
+//! single-tile, 8-bit frames are populated. Pod rejects implicit padding.
 use crate::av1::Header;
 use bytemuck::{Pod, Zeroable};
 
@@ -85,11 +85,20 @@ pub(super) fn parameters(size: [u32; 2], h: Header, bytes: u32) -> (Picture, Til
         bit_depth: 8,
         columns: 1,
         rows: 1,
-        coding: INTEGER_MV | (h.reduced << 20) | (h.tx << 22) | UPDATE_REFS,
-        format: (1 << 2) | (1 << 4) | (1 << 5), // show_frame, subsampling_x/y
+        coding: (h.reduced << 20)
+            | (h.tx << 22)
+            | if h.inter {
+                (h.high_precision << 13) | (h.motion_switch << 14) | (h.reference_select << 18)
+            } else {
+                INTEGER_MV | UPDATE_REFS
+            },
+        texture_index: u8::from(h.inter),
+        interpolation_filter: h.filter as u8,
+        format: u8::from(h.inter) | (1 << 2) | (1 << 4) | (1 << 5), // show_frame, subsampling_x/y
         primary_ref_frame: 7,
         references: [Reference {
-            index: 0xff,
+            index: if h.inter { 0 } else { 0xff },
+            dimensions: if h.inter { size } else { [0; 2] },
             motion: [0, 0, 1 << 16, 0, 0, 1 << 16],
             ..Reference::zeroed()
         }; 7],
@@ -102,6 +111,9 @@ pub(super) fn parameters(size: [u32; 2], h: Header, bytes: u32) -> (Picture, Til
         matrices: [0xff; 3],
         ..Picture::zeroed()
     };
+    if h.inter {
+        pic.reference_map[0] = 0;
+    }
     pic.widths[0] = size[0].div_ceil(64) as u16;
     pic.heights[0] = size[1].div_ceil(64) as u16;
     let tile = Tile {

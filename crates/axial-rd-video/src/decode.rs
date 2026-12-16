@@ -19,7 +19,7 @@ impl Decoder {
         Codec::new(&mut g, Mode::Decode, [640, 480])?;
         Ok(())
     }
-    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<vk::CommandBuffer> {
+    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<(vk::CommandBuffer, bool)> {
         let h = header(data)?;
         let g = &self.gpu;
         let v = &mut self.video;
@@ -36,11 +36,14 @@ impl Decoder {
         }
         let cmd = g.begin(g.codec)?;
         let family = vk::QUEUE_FAMILY_IGNORED;
-        let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
+        let dst = vk::ImageLayout::VIDEO_DECODE_DPB_KHR;
+        let target = usize::from(h.inter);
+        ensure!(!v.first || !h.inter, "missing AV1 keyframe");
+        let image = v.dpb_images[target];
         transition(
             g,
             cmd,
-            v.image,
+            image,
             vk::ImageLayout::UNDEFINED,
             dst,
             family,
@@ -54,17 +57,26 @@ impl Decoder {
         filter.loop_filter_level = h.levels;
         filter.loop_filter_sharpness = h.sharpness;
         let mut pic: StdVideoDecodeAV1PictureInfo = unsafe { std::mem::zeroed() };
-        pic.frame_type = StdVideoAV1FrameType_STD_VIDEO_AV1_FRAME_TYPE_KEY;
+        pic.frame_type = target as u32;
+        pic.interpolation_filter = h.filter;
+        pic.flags.set_is_filter_switchable(u32::from(h.filter == 4));
+        pic.flags.set_allow_high_precision_mv(h.high_precision);
+        pic.flags.set_is_motion_mode_switchable(h.motion_switch);
+        pic.flags.set_reference_select(h.reference_select);
         pic.flags.set_error_resilient_mode(1);
-        pic.flags.set_force_integer_mv(1);
+        pic.flags.set_force_integer_mv(u32::from(!h.inter));
         pic.flags.set_reduced_tx_set(h.reduced);
         pic.primary_ref_frame = 7;
-        pic.refresh_frame_flags = 255;
+        pic.refresh_frame_flags = if h.inter { 0 } else { 255 };
         pic.TxMode = h.tx;
         pic.pQuantization = &quant;
         pic.pTileInfo = &tile;
         pic.pLoopFilter = &filter;
-        let motion: StdVideoAV1GlobalMotion = unsafe { std::mem::zeroed() };
+        // AV1 identity motion has a unit diagonal in 16.16 fixed point.
+        let motion = StdVideoAV1GlobalMotion {
+            GmType: [0; 8],
+            gm_params: [[0, 0, 1 << 16, 0, 0, 1 << 16]; 8],
+        };
         let cdef: StdVideoAV1CDEF = unsafe { std::mem::zeroed() };
         let restoration: StdVideoAV1LoopRestoration = unsafe { std::mem::zeroed() };
         let segmentation: StdVideoAV1Segmentation = unsafe { std::mem::zeroed() };
@@ -74,15 +86,26 @@ impl Decoder {
         pic.pSegmentation = &segmentation;
         let sizes = [data.len() as u32 - h.offset];
         let offsets = [h.offset];
+        let mut reconstructed: StdVideoDecodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
+        reconstructed.frame_type = target as u8;
+        let anchor: StdVideoDecodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
+        let mut out =
+            vk::VideoDecodeAV1DpbSlotInfoKHR::default().std_reference_info(&reconstructed);
+        let mut prev = vk::VideoDecodeAV1DpbSlotInfoKHR::default().std_reference_info(&anchor);
+        let mut resources = v.resources(target);
+        let setup = resources[0].slot_index(target as i32).push(&mut out);
+        resources[1] = resources[1].push(&mut prev);
         let mut av1 = vk::VideoDecodeAV1PictureInfoKHR::default()
             .std_picture_info(&pic)
-            .reference_name_slot_indices([-1; 7])
+            .reference_name_slot_indices(if h.inter { [0; 7] } else { [-1; 7] })
             .tile_offsets(&offsets)
             .tile_sizes(&sizes);
         let info = vk::VideoDecodeInfoKHR::default()
             .src_buffer(v.stream)
             .src_buffer_range(range)
-            .dst_picture_resource(v.picture)
+            .dst_picture_resource(v.dpb[target])
+            .setup_reference_slot(&setup)
+            .reference_slots(&resources[1..=target])
             .push(&mut av1);
         let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
         let query = g.query != vk::QueryPool::null();
@@ -94,7 +117,8 @@ impl Decoder {
                 cmd,
                 &vk::VideoBeginCodingInfoKHR::default()
                     .video_session(g.session)
-                    .video_session_parameters(g.params),
+                    .video_session_parameters(g.params)
+                    .reference_slots(&resources[..=target]),
             );
             if v.first {
                 g.video.cmd_control_video_coding(
@@ -118,14 +142,8 @@ impl Decoder {
         } else {
             sampled
         };
-        // Release on decode and acquire on graphics across the handoff semaphore.
-        // The next keyframe discards the entire previous image after the fence.
-        let handoff = |cmd| transition(g, cmd, v.image, dst, next, g.codec.family, g.work.family);
-        if g.codec.family != g.work.family {
-            handoff(cmd);
-        }
         let cmd = g.begin(g.work)?;
-        handoff(cmd);
+        transition(g, cmd, image, dst, next, family, family);
         if let Some(copy) = v.sample_copy {
             let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
             let barrier = |old, new| transition(g, cmd, copy, old, new, family, family);
@@ -136,11 +154,17 @@ impl Decoder {
                     .dst_subresource(plane.image_subresource)
                     .extent(plane.image_extent)
             });
-            unsafe { g.cmd_copy_image(cmd, v.image, next, copy, target, &regions) };
+            unsafe { g.cmd_copy_image(cmd, image, next, copy, target, &regions) };
             barrier(target, sampled);
+        } else {
+            g.bind_planes(&v.planes[target]);
+        }
+        g.convert(v.size, v.size);
+        if !h.inter && g.probe_pipeline == vk::Pipeline::null() {
+            transition(g, cmd, image, next, dst, family, family);
         }
         v.first = false;
-        Ok(cmd)
+        Ok((cmd, !h.inter))
     }
 
     pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
@@ -161,9 +185,9 @@ impl Decoder {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
         let mut d = Self { gpu, video };
-        let cmd = d.decode(data)?;
+        let (cmd, _) = d.decode(data)?;
         let g = &d.gpu;
-        g.convert(d.video.size, d.video.size);
+
         g.work_barrier(
             vk::AccessFlags2::SHADER_WRITE,
             vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,

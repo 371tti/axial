@@ -37,10 +37,10 @@ pub struct Decoder {
     video: ID3D11VideoContext1,
     decoder: ID3D11VideoDecoder,
     nv12: ID3D11Texture2D,
-    target: ID3D11VideoDecoderOutputView,
+    targets: [ID3D11VideoDecoderOutputView; 2],
     formats: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
-    input: ID3D11VideoProcessorInputView,
+    inputs: [ID3D11VideoProcessorInputView; 2],
     size: [u32; 2],
     frame: u32,
 }
@@ -118,7 +118,7 @@ impl Decoder {
                     Width: width.next_multiple_of(128),
                     Height: height.next_multiple_of(128),
                     MipLevels: 1,
-                    ArraySize: 1,
+                    ArraySize: 2,
                     SampleDesc: SAMPLE,
                     Format: DXGI_FORMAT_NV12,
                     BindFlags: D3D11_BIND_DECODER.0 as u32,
@@ -126,17 +126,24 @@ impl Decoder {
                 },
             )
             .context("allocate AV1 NV12 output")?;
-            let mut target = None;
-            api.CreateVideoDecoderOutputView(
-                &nv12,
-                &D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC {
-                    DecodeProfile: PROFILE,
-                    ViewDimension: D3D11_VDOV_DIMENSION_TEXTURE2D,
-                    ..Default::default()
-                },
-                Some(&mut target),
-            )
-            .context("create AV1 output view")?;
+            // Slice 0 is the persistent keyframe. Slice 1 contains disposable predictions.
+            let target = |slice| -> Result<_> {
+                let mut view = None;
+                api.CreateVideoDecoderOutputView(
+                    &nv12,
+                    &D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC {
+                        DecodeProfile: PROFILE,
+                        ViewDimension: D3D11_VDOV_DIMENSION_TEXTURE2D,
+                        Anonymous: D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC_0 {
+                            Texture2D: D3D11_TEX2D_VDOV { ArraySlice: slice },
+                        },
+                    },
+                    Some(&mut view),
+                )
+                .context("create AV1 output view")?;
+                view.context("missing decoder output")
+            };
+            let targets = [target(0)?, target(1)?];
             let rate = DXGI_RATIONAL {
                 Numerator: 60,
                 Denominator: 1,
@@ -155,17 +162,27 @@ impl Decoder {
             let processor = api
                 .CreateVideoProcessor(&formats, 0)
                 .context("create NV12 video processor")?;
-            let mut input = None;
-            api.CreateVideoProcessorInputView(
-                &nv12,
-                &formats,
-                &D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                    ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                    ..Default::default()
-                },
-                Some(&mut input),
-            )
-            .context("create NV12 processor input")?;
+            let input = |slice| -> Result<_> {
+                let mut view = None;
+                api.CreateVideoProcessorInputView(
+                    &nv12,
+                    &formats,
+                    &D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+                        ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+                        Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                            Texture2D: D3D11_TEX2D_VPIV {
+                                ArraySlice: slice,
+                                MipSlice: 0,
+                            },
+                        },
+                        ..Default::default()
+                    },
+                    Some(&mut view),
+                )
+                .context("create NV12 processor input")?;
+                view.context("missing processor input")
+            };
+            let inputs = [input(0)?, input(1)?];
             let rect = RECT {
                 right: width as i32,
                 bottom: height as i32,
@@ -193,10 +210,10 @@ impl Decoder {
                 video,
                 decoder,
                 nv12,
-                target: target.context("missing decoder output")?,
+                targets,
                 formats,
                 processor,
-                input: input.context("missing processor input")?,
+                inputs,
                 size,
                 frame: 0,
             })
@@ -255,14 +272,17 @@ impl Decoder {
         })
     }
 
-    fn decode(&mut self, data: &[u8], output: &ID3D11VideoProcessorOutputView) -> Result<()> {
-        let (pic, tile) = params::parameters(self.size, header(data)?, data.len().try_into()?);
+    fn decode(&mut self, data: &[u8], output: &ID3D11VideoProcessorOutputView) -> Result<bool> {
+        let header = header(data)?;
+        ensure!(self.frame != 0 || !header.inter, "missing AV1 keyframe");
+        let index = usize::from(header.inter);
+        let (pic, tile) = params::parameters(self.size, header, data.len().try_into()?);
         unsafe {
             let start = Instant::now();
             loop {
                 match self
                     .video
-                    .DecoderBeginFrame(&self.decoder, &self.target, 0, None)
+                    .DecoderBeginFrame(&self.decoder, &self.targets[index], 0, None)
                 {
                     Ok(()) => break,
                     // E_PENDING or D3DERR_WASSTILLDRAWING: the previous frame is in use.
@@ -297,7 +317,7 @@ impl Decoder {
             let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 InputFrameOrField: self.frame,
-                pInputSurface: ManuallyDrop::new(Some(self.input.clone())),
+                pInputSurface: ManuallyDrop::new(Some(self.inputs[index].clone())),
                 ..Default::default()
             };
             let result = self.video.VideoProcessorBlt(
@@ -309,8 +329,8 @@ impl Decoder {
             ManuallyDrop::drop(&mut stream.pInputSurface);
             result.context("convert NV12 to BGRA")?;
         }
-        self.frame = self.frame.wrapping_add(1);
-        Ok(())
+        self.frame = self.frame.wrapping_add(1).max(1);
+        Ok(index == 0)
     }
 }
 
@@ -365,16 +385,17 @@ impl<W: HasWindowHandle> Presenter<W> {
         })
     }
 
-    pub fn present(&mut self, frame: &[u8], [width, height]: [u32; 2]) -> Result<()> {
+    pub fn present(&mut self, frame: &[u8], [width, height]: [u32; 2]) -> Result<bool> {
         if width == 0 || height == 0 {
-            return Ok(());
+            return Ok(false);
         }
-        self.decoder.decode(frame, &self.output)?;
+        let key = self.decoder.decode(frame, &self.output)?;
         unsafe {
             self.chain
                 .Present(1, DXGI_PRESENT(0))
                 .ok()
-                .context("present D3D11 frame")
+                .context("present D3D11 frame")?;
         }
+        Ok(key)
     }
 }

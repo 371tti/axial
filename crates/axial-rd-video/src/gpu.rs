@@ -516,26 +516,29 @@ impl Gpu {
             let buffer = [vk::DescriptorBufferInfo::default()
                 .buffer(output)
                 .range(vk::WHOLE_SIZE)];
-            let images: Vec<_> = views
-                .iter()
-                .map(|&view| {
-                    vk::DescriptorImageInfo::default()
-                        .image_view(view)
-                        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                })
-                .collect();
             let write = vk::WriteDescriptorSet::default().dst_set(self.set);
-            let mut writes = vec![write.descriptor_type(STORAGE_BUFFER).buffer_info(&buffer)];
-            writes.extend(images.iter().enumerate().map(|(i, image)| {
-                write
-                    .dst_binding(i as u32 + 1)
-                    .descriptor_type(SAMPLED)
-                    .image_info(std::slice::from_ref(image))
-            }));
-            self.update_descriptor_sets(&writes, &[]);
+            self.update_descriptor_sets(
+                &[write.descriptor_type(STORAGE_BUFFER).buffer_info(&buffer)],
+                &[],
+            );
+            self.bind_planes(views);
         }
         self.pipeline = self.compute_pipeline(shader)?;
         Ok(())
+    }
+    pub fn bind_planes(&self, views: &[vk::ImageView]) {
+        // The previous submission has completed before the descriptor is reused.
+        for (i, &view) in views.iter().enumerate() {
+            let image = [vk::DescriptorImageInfo::default()
+                .image_view(view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let write = vk::WriteDescriptorSet::default()
+                .dst_set(self.set)
+                .dst_binding(i as u32 + 1)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(&image);
+            unsafe { self.update_descriptor_sets(&[write], &[]) };
+        }
     }
     pub fn compute_pipeline(&self, shader: &[u8]) -> Result<vk::Pipeline> {
         unsafe {
