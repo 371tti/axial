@@ -556,20 +556,28 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 ### Multiple Outputs
 
-`--output`、`--secondary`、`--hz` をすべて省略すると、、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
+`--output`、`--secondary`、`--hz` をすべて省略すると、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
 
 - 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
 - 各物理 Output は独立した Viewport を通して、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
 - Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
 - Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
-- 物理画面は `seat0` を共有する。ポインタが左右の境界を越えると、接続中の隣の画面へ入力先を移す。Grab 中と Mod 操作中は画面を移らない。
+- 物理画面は `seat0` を共有する。ポインタが上下左右の共有辺を越えると、その位置で接する画面へ入力先を移す。隣の画面がない部分では端に留める。Grab 中と Mod 操作中は画面を移らない。
 - 複数 Output の GPU 描画と KMS 提出は Output ごとに独立した所有状態を持つ。共有 Queue は Submit を直列化するが、他 Output の PageFlip 完了を待って対象 Output の期限処理を止めない。
+
+### 実画面の配置
+
+[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更できるようにする。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
+
+- 各実画面の左上位置と回転・スケール反映後の論理寸法で配置を表す。Wayland の右向き・下向き正の座標で負の位置も許可する。`wl_output`、`xdg-output`、ポインタの画面間移動は同じ配置を参照する。
+- `set_position` が変更するのは実画面同士の位置関係だけとする。World 上の `Viewport.rect`、Window、Seat の割り当ては維持する。カメラのパンやズームも実画面の配置に影響しない。
+- 初期対応は位置変更とする。`test` は配置を変更せずに検証し、`apply` は全画面分を一括で反映する。構成が古ければ `cancelled`、未対応の変更を含む場合は `failed` を返し、既存の配置を維持する。
 
 ### Output Hotplug
 
 - 自動選択時は同じカードの新規端子を検出し、利用可能な画面を右端に追加する。明示指定時は起動時に選んだ端子の抜き差しのみを扱う。
 - 切断時は対象の物理表示を止め、`wl_output` の公開を解除し、そのパネルと物理画面の共有を閉じる。Viewport と ID は保持する。
-- 再接続時は起動時の条件で Mode を再選択し、`wl_output` を新規公開する。指定 Hz を満たせない出力は停止したままにする。画面共有は再選択を要する。
+- 再接続時は起動時の条件で Mode を再選択し、`wl_output` を新規公開する。同一セッションでは同じ端子の設定済み位置を保持し、他の画面を検出順に並べ直さない。指定 Hz を満たせない出力は停止したままにする。画面共有は再選択を要する。
 - 使用中のバッファは GPU と PageFlip の完了を確認するまで保持する。通知が欠落した場合も時間経過だけで再利用しない。
 
 ### Capture と Headless

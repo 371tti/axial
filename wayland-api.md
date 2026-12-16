@@ -1225,6 +1225,8 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-output-management-unstable-v1
 
+[Issue #36](issue-report.md) で[実画面の配置](axial-architecture.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
+
 - [ ] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
 - [ ] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。
 - [ ] `zwlr_output_mode_v1` 出力の解像度やリフレッシュレートを表す。
