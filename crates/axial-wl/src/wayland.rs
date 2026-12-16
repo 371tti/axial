@@ -25,7 +25,7 @@ use std::{
 
 use smithay::{
     backend::input::{ButtonState, KeyState, Keycode},
-    delegate_data_device, delegate_output, delegate_seat,
+    delegate_data_device, delegate_seat,
     desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
@@ -259,7 +259,7 @@ smithay::delegate_data_control!(ProtocolState);
 impl smithay::wayland::tablet_manager::TabletSeatHandler for ProtocolState {}
 smithay::delegate_cursor_shape!(ProtocolState);
 smithay::delegate_relative_pointer!(ProtocolState);
-delegate_output!(ProtocolState);
+
 smithay::delegate_viewporter!(ProtocolState);
 smithay::delegate_alpha_modifier!(ProtocolState);
 smithay::delegate_content_type!(ProtocolState);
@@ -522,6 +522,9 @@ impl WaylandControl {
         let index = self.state.outputs.len();
         let output = Self::make_output(index, mode, x)?;
         let global = output.create_global::<ProtocolState>(&self.state.display);
+        self.state
+            .copies
+            .publish(&self.state.display, CaptureSource::Physical(index), &output);
         self.state.output_globals.push(Some(global));
         self.state.outputs.push(output);
         self.frames.push(Default::default());
@@ -531,7 +534,9 @@ impl WaylandControl {
     pub fn disconnect_output(&mut self, index: usize) {
         self.update_membership(index, Default::default());
         let state = &mut self.state;
-        state.copies.stop_source(CaptureSource::Physical(index));
+        state
+            .copies
+            .stop_source(&state.display, CaptureSource::Physical(index));
         let global = state.output_globals[index].take().unwrap();
         state.display.remove_global::<ProtocolState>(global);
         state.close_layers(&state.outputs[index].clone());
@@ -545,6 +550,9 @@ impl WaylandControl {
         let state = &mut self.state;
         let output = Self::make_output(index, mode, state.outputs[index].current_location().x)?;
         state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
+        state
+            .copies
+            .publish(&state.display, CaptureSource::Physical(index), &output);
         state.outputs[index] = output;
         let mut x = state.outputs[index].current_location().x + i32::try_from(mode.width)?;
         for next in &state.outputs[index + 1..] {
@@ -594,23 +602,10 @@ impl WaylandControl {
             Some((0, 0).into()),
         );
         let global = output.create_global::<ProtocolState>(&self.state.display);
+        self.state
+            .copies
+            .publish(&self.state.display, CaptureSource::Virtual(index), &output);
         self.state.viewport_outputs.insert(index, (output, global));
-        if self.state.copies.enabled {
-            let global = self
-                .state
-                .display
-                .create_global::<ProtocolState, wl_output::WlOutput, _>(
-                    4,
-                    screencopy::Viewport {
-                        index,
-                        name: name.into(),
-                    },
-                );
-            self.state
-                .copies
-                .viewport_globals
-                .insert(index, (global, mode));
-        }
     }
 
     pub fn unpublish_viewport(&mut self, index: usize) {
@@ -618,10 +613,9 @@ impl WaylandControl {
             self.state.close_layers(&output);
             self.state.display.remove_global::<ProtocolState>(global);
         }
-        if let Some((global, _)) = self.state.copies.viewport_globals.remove(&index) {
-            self.state.display.remove_global::<ProtocolState>(global);
-        }
-        self.state.copies.stop_source(CaptureSource::Virtual(index));
+        self.state
+            .copies
+            .stop_source(&self.state.display, CaptureSource::Virtual(index));
     }
 
     pub fn seat_name(&self) -> &str {
@@ -683,7 +677,7 @@ impl WaylandControl {
                         .set(())
                         .unwrap();
                 }
-                if self.state.copies.enabled {
+                if self.state.copies.portal {
                     screencopy::identify(&client, &self.state.display);
                 }
                 self.clients.push_back(client.id());

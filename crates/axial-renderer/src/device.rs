@@ -34,7 +34,6 @@ pub(super) struct Vulkan {
     pub device: ash::Device,
     pub queue: vk::Queue,
     pub queue_family: u32,
-    pub export_uuid: Option<u128>,
     pub scanout: Option<Scanout>,
     pub import_formats: Vec<(u32, u64)>,
     pub render_device: Option<(u32, u32)>,
@@ -79,18 +78,6 @@ impl Vulkan {
             .dynamic_rendering(true)
             .synchronization2(true);
         let mut extensions = Vec::new();
-        let mut props = vk::ExternalBufferProperties::default();
-        let query = vk::PhysicalDeviceExternalBufferInfo::default()
-            .usage(super::stream_usage())
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-        unsafe {
-            instance.get_physical_device_external_buffer_properties(physical, &query, &mut props)
-        };
-        let export = (scanout.is_some() || !import_formats.is_empty())
-            && props
-                .external_memory_properties
-                .external_memory_features
-                .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE);
         if scanout.is_some() || !import_formats.is_empty() {
             extensions.extend(IMPORT_EXTENSIONS.iter().map(|name| name.as_ptr()));
         }
@@ -123,7 +110,6 @@ impl Vulkan {
             import_formats,
             render_device,
             limits: props.properties.limits,
-            export_uuid: export.then(|| u128::from_be_bytes(vk11.device_uuid)),
             memory,
             max_allocation_size: vk11.max_memory_allocation_size,
             allocations: Cell::new(0),

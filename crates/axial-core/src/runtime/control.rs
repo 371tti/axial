@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{FrameReadback, StreamBuffer, StreamDescriptor};
+use axial_renderer::FrameReadback;
+use axial_wl::CaptureSource;
 use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 use smithay::{
@@ -17,18 +18,18 @@ use smithay::{
     reexports::wayland_server::ListeningSocket,
     utils::{Clock, Monotonic},
 };
-use std::{os::fd::AsRawFd, rc::Rc};
+use std::os::fd::{AsRawFd, OwnedFd};
 
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
 use crate::{Camera, Layout, LayoutItem, Result};
 
 enum Reply {
-    Buffer(StreamDescriptor),
+    Wayland(OwnedFd, String),
     Line(String),
     Frame([u32; 2], FrameReadback),
 }
 type Answer = mpsc::Sender<Reply>;
-type Request = (usize, String, Answer);
+type Request = (Option<usize>, String, Answer);
 
 struct Agent {
     name: String,
@@ -46,9 +47,7 @@ pub(super) struct Controls {
     seats: Vec<Agent>,
     pool_start: Option<usize>,
     temporary: HashSet<usize>,
-    pending: VecDeque<(usize, Answer, Option<Rc<StreamBuffer>>)>,
-    stream_slots: HashMap<(usize, usize), Rc<StreamBuffer>>,
-    stream_reply: Option<Answer>,
+    pending: VecDeque<(usize, Answer)>,
     submitted: HashMap<usize, ([u32; 2], Answer)>,
 }
 
@@ -57,29 +56,11 @@ impl Controls {
         self.pending.iter().any(|(i, ..)| *i == id)
     }
 
-    pub fn begin_stream(&mut self, viewport: usize) -> Option<Rc<StreamBuffer>> {
-        let at = self.pending.iter().position(|(id, ..)| *id == viewport)?;
-        self.pending[at].2.as_ref()?;
-        let (_, sender, slot) = self.pending.remove(at)?;
-        self.stream_reply = Some(sender);
-        slot
-    }
-
-    pub fn finish_stream(&mut self, result: std::result::Result<(), String>) {
-        if let Some(answer) = self.stream_reply.take() {
-            let _ = answer.send(Reply::Line(match result {
-                Ok(()) => "OK ready".into(),
-                Err(e) => format!("ERR {e}"),
-            }));
-        }
-    }
-
     pub fn begin_capture(&mut self, viewport: usize, output: usize, size: [u32; 2]) -> bool {
         let Some(at) = self.pending.iter().position(|(id, ..)| *id == viewport) else {
             return false;
         };
-        let (_, sender, slot) = self.pending.remove(at).unwrap();
-        debug_assert!(slot.is_none());
+        let (_, sender) = self.pending.remove(at).unwrap();
         self.submitted.insert(output, (size, sender));
         true
     }
@@ -165,13 +146,10 @@ impl<W: WindowManager> Runtime<W> {
         }
         let mut unique = HashSet::new();
         for name in names {
-            if (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
-                || name.is_empty()
-                || name.len() > 32
+            if (capture && name == "views")
+                || (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
                 || !unique.insert(name)
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !valid_name(name)
             {
                 return Err(format!("invalid or duplicate agent seat {name:?}").into());
             }
@@ -180,7 +158,18 @@ impl<W: WindowManager> Runtime<W> {
         let (tx, rx) = channel::channel::<Request>();
         handle.insert_source(rx, |msg, _, rt| {
             if let channel::Event::Msg((index, line, answer)) = msg {
-                rt.process(|rt| rt.request(index, &line, answer));
+                rt.process(|rt| match index {
+                    Some(index) => rt.request(index, &line, answer),
+                    None => {
+                        let reply = match rt.view_request(&line) {
+                            Ok(reply) => reply,
+                            Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
+                            Err(e) => Reply::Line(format!("ERR {e}")),
+                        };
+                        let _ = answer.send(reply);
+                        Ok(())
+                    }
+                });
             }
         })?;
         let secondary = names
@@ -228,37 +217,115 @@ impl<W: WindowManager> Runtime<W> {
             let readonly = index == 0 && !primary_input;
             let pooled = index == pool_start;
             let name = if pooled { "pool" } else { &name };
-            let socket = format!("axial-{name}.sock");
-            let listener = ListeningSocket::bind(&socket)?;
-            eprintln!("Axial {name} socket {socket}");
             let count = if pooled { reserved } else { 1 };
-            let active: Vec<_> = (0..count).map(|_| Arc::new(())).collect();
-            let tx = tx.clone();
-            handle.insert_source(
-                Generic::new(listener, Interest::READ, Mode::Level),
-                move |_, listener, _| {
-                    if let Some(stream) = listener.accept()?
-                        && let Some(slot) = active.iter().position(|a| Arc::strong_count(a) == 1)
-                    {
-                        let guard = active[slot].clone();
-                        let index = index + slot;
-                        let tx = tx.clone();
-                        std::thread::Builder::new()
-                            .name(format!("axial-control-{index}"))
-                            .spawn(move || {
-                                let _guard = guard;
-                                if let Err(err) = serve(stream, index, readonly, &tx) {
-                                    eprintln!("axial: control connection: {err}");
-                                }
-                                // The channel preserves order across disconnect and reconnect.
-                                let _ = tx.send((index, String::new(), mpsc::channel().0));
-                            })?;
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )?;
+            self.listen(event_loop, &tx, name, index..index + count, readonly)?;
+        }
+        if capture {
+            self.listen(event_loop, &tx, "views", 0..0, false)?;
         }
         Ok(())
+    }
+
+    fn listen(
+        &self,
+        event_loop: &EventLoop<'_, Self>,
+        tx: &channel::Sender<Request>,
+        name: &str,
+        indices: std::ops::Range<usize>,
+        readonly: bool,
+    ) -> Result<()> {
+        let socket = format!("axial-{name}.sock");
+        let listener = ListeningSocket::bind(&socket)?;
+        eprintln!("Axial {name} socket {socket}");
+        let seats: Vec<_> = indices.map(|i| (i, Arc::new(()))).collect();
+        let tx = tx.clone();
+        event_loop.handle().insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, listener, _| {
+                if let Some(stream) = listener.accept()? {
+                    let slot = seats
+                        .iter()
+                        .find(|(_, guard)| Arc::strong_count(guard) == 1)
+                        .cloned();
+                    if !seats.is_empty() && slot.is_none() {
+                        return Ok(PostAction::Continue);
+                    }
+                    let tx = tx.clone();
+                    std::thread::Builder::new()
+                        .name(socket.clone())
+                        .spawn(move || {
+                            let index = slot.as_ref().map(|(i, _)| *i);
+                            if let Err(err) = serve(stream, index, readonly, &tx) {
+                                eprintln!("axial: control connection: {err}");
+                            }
+                            if index.is_some() {
+                                // Queue release before the next user can claim this seat.
+                                let _ = tx.send((index, String::new(), mpsc::channel().0));
+                            }
+                        })?;
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(())
+    }
+
+    fn view_names(&self) -> String {
+        self.desktop
+            .views
+            .values()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn view_request(&mut self, line: &str) -> Result<Reply> {
+        let words = line.split_ascii_whitespace().collect::<Vec<_>>();
+        let id = match words.as_slice() {
+            ["list"] => return Ok(Reply::Line(format!("OK {}", self.view_names()))),
+            ["open", name] => self.desktop.viewport_id(name).ok_or("unknown viewport")?,
+            ["create", name, extent] => {
+                let (w, h) = extent.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+                let size = [w.parse()?, h.parse()?];
+                if !valid_name(name) || self.desktop.viewport_id(name).is_some() {
+                    return Err("expected a unique viewport NAME".into());
+                }
+                self.renderer.validate_viewport(size)?;
+                let id = self.create_viewport(name, size)?;
+                self.controls.temporary.insert(id);
+                id
+            }
+            _ => return Err("expected list, open NAME or create NAME WIDTHxHEIGHT".into()),
+        };
+        let source = self
+            .desktop
+            .output_for(id)
+            .map_or(CaptureSource::Virtual(id), CaptureSource::Physical);
+        let (fd, output) = self.control.viewport_socket(source)?;
+        let [width, height] = self.desktop.views[&id].size;
+        Ok(Reply::Wayland(
+            fd,
+            format!("{id} {output} {width}x{height}"),
+        ))
+    }
+
+    fn view_in_use(&self, id: usize) -> bool {
+        self.controls.seats.iter().any(|s| s.viewport == Some(id))
+            || self.controls.pending(id)
+            || self.control.capture_in_use(CaptureSource::Virtual(id))
+    }
+
+    pub(super) fn collect_temporary_views(&mut self) {
+        let unused: Vec<_> = self
+            .controls
+            .temporary
+            .iter()
+            .copied()
+            .filter(|&id| !self.view_in_use(id))
+            .collect();
+        for id in unused {
+            self.destroy_viewport(id);
+        }
     }
 
     pub(super) fn assigned_seat(&self, name: &str) -> Option<usize> {
@@ -379,87 +446,21 @@ impl<W: WindowManager> Runtime<W> {
             && seat.owner.is_none()
             && !line.is_empty()
         {
-            let session = line.strip_prefix("session ");
-            let claim = line.strip_prefix("claim ");
-            let (name, size) = if let Some(args) = session {
-                let mut words = args.split_ascii_whitespace();
-                let name = words.next().unwrap_or("");
-                let size = words.next().map(axial_rd_protocol::resolution).transpose();
-                let exact = words.next().is_none();
-                match (size, exact) {
-                    (Ok(size), true) => (name, size.map(|(w, h)| [w, h])),
-                    _ => ("", None),
-                }
-            } else {
-                (claim.unwrap_or(""), None)
-            };
-            let reply = if (session.is_some() && self.desktop.viewport_id(name).is_some())
-                || name.is_empty()
-                || name.len() > 32
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            let name = line.strip_prefix("claim ").unwrap_or("");
+            let reply = if !valid_name(name)
                 || self
                     .controls
                     .seats
                     .iter()
                     .any(|s| s.name == name || s.owner.as_deref() == Some(name))
             {
-                "ERR expected claim NAME or session NAME [WIDTHxHEIGHT] with a unique name".into()
+                "ERR expected claim NAME with a unique name".into()
             } else {
-                if session.is_some() {
-                    let id = match self.create_viewport(name, size.unwrap_or(self.desktop.size)) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            let _ = answer.send(Reply::Line(format!("ERR {e}")));
-                            return Ok(());
-                        }
-                    };
-                    self.controls.temporary.insert(id);
-                    self.controls.seats[index].viewport = Some(id);
-                    self.controls.seats[index].pointer =
-                        size.unwrap_or(self.desktop.size).map(|n| f64::from(n) / 2.);
-                    self.control.select_seat(index);
-                    let result = self.repoint(Clock::<Monotonic>::new().now().as_millis());
-                    self.control.select_seat(0);
-                    result?;
-                }
                 let seat = &mut self.controls.seats[index];
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
             };
             let _ = answer.send(Reply::Line(reply));
-            return Ok(());
-        }
-        if let Some((op @ ("gpu-buffer" | "gpu-capture"), value)) = line.split_once(' ') {
-            // Only the session owner can export its own offscreen viewport.
-            let reply = match (seat.viewport, value.parse::<usize>()) {
-                (Some(id), Ok(slot @ 0..=1))
-                    if self.controls.temporary.contains(&id)
-                        && seat.owner.as_deref() == Some(&self.desktop.views[&id].name) =>
-                {
-                    let key = (id, slot);
-                    if op == "gpu-buffer" {
-                        match self.renderer.stream_buffer(self.desktop.views[&id].size) {
-                            Ok((buffer, descriptor)) => {
-                                self.controls.stream_slots.insert(key, Rc::new(buffer));
-                                Reply::Buffer(descriptor)
-                            }
-                            Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
-                            Err(e) => Reply::Line(format!("ERR {e}")),
-                        }
-                    } else if let Some(buffer) = self.controls.stream_slots.get(&key) {
-                        self.controls
-                            .pending
-                            .push_back((id, answer, Some(buffer.clone())));
-                        return Ok(());
-                    } else {
-                        Reply::Line("ERR unallocated GPU slot".into())
-                    }
-                }
-                _ => Reply::Line("ERR invalid GPU session or slot".into()),
-            };
-            let _ = answer.send(reply);
             return Ok(());
         }
         if line == "capture" || line.starts_with("capture ") {
@@ -469,7 +470,7 @@ impl<W: WindowManager> Runtime<W> {
                 None => seat.viewport,
             };
             if let Some(id) = id {
-                self.controls.pending.push_back((id, answer, None));
+                self.controls.pending.push_back((id, answer));
             } else {
                 let _ = answer.send(Reply::Line("ERR unknown or unassigned viewport".into()));
             }
@@ -486,13 +487,6 @@ impl<W: WindowManager> Runtime<W> {
             self.control.reset_activation();
         }
         self.control.select_seat(0);
-        if let Some(id) = old
-            && self.controls.seats[index].viewport != old
-            && self.controls.temporary.contains(&id)
-            && !self.controls.seats.iter().any(|s| s.viewport == old)
-        {
-            self.destroy_viewport(id);
-        }
         let reply = match result {
             Ok(response) => format!("OK {response}"),
             Err(e) => format!("ERR {e}"),
@@ -507,16 +501,6 @@ impl<W: WindowManager> Runtime<W> {
         self.desktop.views.remove(&id);
         self.wm.remove_viewport(id);
         self.desktop.dirty = true;
-        // Already submitted GPU work retains its original reply and textures.
-        self.controls
-            .stream_slots
-            .retain(|(view, _), _| *view != id);
-        self.controls.pending.retain(|(target, answer, _)| {
-            if *target == id {
-                let _ = answer.send(Reply::Line("ERR viewport destroyed".into()));
-            }
-            *target != id
-        });
     }
 
     fn command(&mut self, index: usize, line: &str) -> Result<String> {
@@ -528,33 +512,19 @@ impl<W: WindowManager> Runtime<W> {
         let primary = index == 0;
         let seat = &mut self.controls.seats[index];
         match (op, args.as_slice()) {
-            ("list", []) => {
-                return Ok(self
-                    .desktop
-                    .views
-                    .values()
-                    .map(|v| v.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "));
-            }
+            ("list", []) => return Ok(self.view_names()),
             ("destroy", [name]) if !primary => {
                 let id = self.desktop.viewport_id(name).ok_or("unknown viewport")?;
                 if self.desktop.output_for(id).is_some() {
                     return Err("cannot destroy a display output".into());
                 }
-                if self.controls.seats.iter().any(|s| s.viewport == Some(id)) {
-                    return Err("detach all seats before destroying the viewport".into());
+                if self.view_in_use(id) {
+                    return Err("viewport still in use".into());
                 }
                 self.destroy_viewport(id);
             }
             ("create", [name]) if !primary => {
-                if name.is_empty()
-                    || name.len() > 32
-                    || !name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                    || self.desktop.viewport_id(name).is_some()
-                {
+                if !valid_name(name) || self.desktop.viewport_id(name).is_some() {
                     return Err("expected a unique viewport NAME".into());
                 }
                 let id = self.create_viewport(name, self.desktop.size)?;
@@ -728,6 +698,14 @@ impl<W: WindowManager> Runtime<W> {
     }
 }
 
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn change(held: &mut HashSet<u32>, code: u32, state: &str) -> Result<bool> {
     match state {
         "down" if held.insert(code) => Ok(true),
@@ -738,7 +716,7 @@ fn change(held: &mut HashSet<u32>, code: u32, state: &str) -> Result<bool> {
 
 fn serve(
     stream: UnixStream,
-    index: usize,
+    index: Option<usize>,
     readonly: bool,
     tx: &channel::Sender<Request>,
 ) -> io::Result<()> {
@@ -763,21 +741,15 @@ fn serve(
         }
         match rx.recv() {
             Ok(Reply::Line(result)) => writeln!(stream.get_mut(), "{result}")?,
-            Ok(Reply::Buffer(desc)) => {
+            Ok(Reply::Wayland(fd, metadata)) => {
                 sendmsg::<()>(
                     stream.get_ref().as_raw_fd(),
                     &[io::IoSlice::new(b"F")],
-                    &[ControlMessage::ScmRights(&[desc.fd.as_raw_fd()])],
+                    &[ControlMessage::ScmRights(&[fd.as_raw_fd()])],
                     MsgFlags::MSG_NOSIGNAL,
                     None,
                 )?;
-                writeln!(
-                    stream.get_mut(),
-                    "{} {} {}",
-                    desc.bytes,
-                    desc.memory_type,
-                    desc.uuid
-                )?;
+                writeln!(stream.get_mut(), "{metadata}")?;
             }
             Ok(Reply::Frame([width, height], frame)) => {
                 writeln!(

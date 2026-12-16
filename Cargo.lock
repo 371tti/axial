@@ -168,7 +168,6 @@ name = "axial-core"
 version = "0.1.0"
 dependencies = [
  "axial-management",
- "axial-rd-protocol",
  "axial-renderer",
  "axial-wl",
  "calloop",

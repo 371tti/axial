@@ -17,7 +17,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --print-config  Print the annotated default configuration
 --headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
 --screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
---capture   Expose a read-only local capture socket for the primary viewport
+--capture   Expose local primary capture and per-viewport Wayland capture sockets
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
 --secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
 --output    Select one connector, e.g. DP-5. With no output or rate options, use all available connectors on one card at their highest resolution and refresh

@@ -147,8 +147,8 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     if renderer.supports_backdrop() {
         control.enable_background_effect();
     }
-    if options.screencopy {
-        control.enable_screencopy();
+    if options.screencopy || options.capture {
+        control.enable_screencopy(options.screencopy);
     }
     let input = Input::new(
         options.keyboard.repeat_delay_ms,
@@ -561,7 +561,6 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                 } else {
-                    self.controls.finish_stream(Ok(()));
                     self.finish_offscreen(0, completed.readback)?;
                 }
             }
@@ -663,6 +662,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
 
+            self.collect_temporary_views();
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             if std::mem::take(&mut self.desktop.dirty) {
@@ -730,21 +730,9 @@ impl<W: WindowManager> Runtime<W> {
                 };
                 let cursor = (!virtual_due && screens[screen_id].copied_without_cursor)
                     || self.control.screencopy_cursor(source).unwrap_or(true);
-                let stream = if virtual_due && cursor {
-                    self.controls.begin_stream(viewport)
-                } else {
-                    None
-                };
                 let target = if virtual_due {
                     let size = self.desktop.views[&viewport].size;
-                    match self.renderer.ensure_virtual_target(size) {
-                        Ok(target) => target,
-                        Err(e) if stream.is_some() && !is_device_lost(e.as_ref()) => {
-                            self.controls.finish_stream(Err(e.to_string()));
-                            continue;
-                        }
-                        Err(e) => return Err(e),
-                    }
+                    self.renderer.ensure_virtual_target(size)?
                 } else {
                     let index = match output.as_ref() {
                         Some(kms) => kms
@@ -766,18 +754,14 @@ impl<W: WindowManager> Runtime<W> {
                     .desktop
                     .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
                 let time = start.elapsed().as_secs_f32();
-                let local = stream.is_none()
-                    && cursor
+                let local = cursor
                     && self.controls.begin_capture(
                         viewport,
                         output_id,
                         self.desktop.views[&viewport].size,
                     );
-                let capture =
-                    stream.is_none() && (self.control.begin_screencopy(source, cursor) || local);
-                let submission = if let Some(slot) = &stream {
-                    self.renderer.render_stream(target, &list.items, time, slot)
-                } else if capture {
+                let capture = self.control.begin_screencopy(source, cursor) || local;
+                let submission = if capture {
                     self.renderer
                         .render_with_readback(target, &list.items, time)
                         .map(|_| ())
@@ -817,12 +801,6 @@ impl<W: WindowManager> Runtime<W> {
                             next_frame = now + interval;
                         }
                         gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
-                    }
-                    Err(e) if stream.is_some() => {
-                        self.controls.finish_stream(Err(e.to_string()));
-                        if is_device_lost(e.as_ref()) {
-                            return Err(e);
-                        }
                     }
                     Err(e) if capture => {
                         self.control

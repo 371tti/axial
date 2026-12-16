@@ -38,22 +38,55 @@ use smithay::{
 use std::{
     collections::HashMap,
     os::{fd::OwnedFd, unix::net::UnixStream},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 #[derive(Default)]
 pub(super) struct Copies {
-    pub enabled: bool,
+    enabled: bool,
+    pub portal: bool,
     trace: bool,
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
-    pub(super) viewport_globals: HashMap<usize, (super::GlobalId, super::Mode)>,
+    outputs: HashMap<CaptureSource, CaptureOutput>,
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
+struct CaptureOutput {
+    global: super::GlobalId,
+    output: smithay::output::Output,
+    viewers: Arc<()>,
+}
+
 impl Copies {
-    pub fn stop_source(&mut self, source: CaptureSource) {
+    pub fn publish(
+        &mut self,
+        display: &DisplayHandle,
+        source: CaptureSource,
+        output: &smithay::output::Output,
+    ) {
+        if self.enabled {
+            let view = Viewport {
+                source,
+                output: output.clone(),
+            };
+            let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
+            self.outputs.insert(
+                source,
+                CaptureOutput {
+                    global,
+                    output: output.clone(),
+                    viewers: Arc::new(()),
+                },
+            );
+        }
+    }
+
+    pub fn stop_source(&mut self, display: &DisplayHandle, source: CaptureSource) {
+        if let Some(output) = self.outputs.remove(&source) {
+            display.remove_global::<ProtocolState>(output.global);
+        }
         if let Some(sessions) = self.sessions.remove(&source) {
             for session in sessions.into_iter().filter(|session| session.is_alive()) {
                 session.stopped();
@@ -83,22 +116,8 @@ pub enum CaptureSource {
 type SourceBinding = Option<(CaptureSource, super::GlobalId)>;
 
 impl ProtocolState {
-    fn capture_mode(&self, source: CaptureSource) -> super::Mode {
-        match source {
-            CaptureSource::Physical(index) => self.outputs[index].current_mode().unwrap(),
-            CaptureSource::Virtual(id) => self.copies.viewport_globals[&id].1,
-        }
-    }
-
     fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
-        match source {
-            CaptureSource::Physical(id) => self.output_globals[id].as_ref(),
-            CaptureSource::Virtual(id) => self
-                .copies
-                .viewport_globals
-                .get(&id)
-                .map(|(global, _)| global),
-        }
+        self.copies.outputs.get(&source).map(|o| &o.global)
     }
 }
 
@@ -181,21 +200,11 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
-            let viewport = output
-                .data::<Viewport>()
-                .map(|v| CaptureSource::Virtual(v.index))
-                .or_else(|| {
-                    let monitor = smithay::output::Output::from_resource(&output)?;
-                    state
-                        .outputs
-                        .iter()
-                        .position(|o| o == &monitor)
-                        .map(CaptureSource::Physical)
-                });
-            init.init(
-                source,
-                viewport.and_then(|v| state.source_global(v).cloned().map(|g| (v, g))),
-            );
+            let binding = output.data::<Viewport>().and_then(|v| {
+                let current = state.copies.outputs.get(&v.source)?;
+                (current.output == v.output).then(|| (v.source, current.global.clone()))
+            });
+            init.init(source, binding);
         }
     }
 }
@@ -252,7 +261,11 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     .entry(viewport)
                     .or_default()
                     .push(session.clone());
-                let size = state.capture_mode(viewport).size;
+                let size = state.copies.outputs[&viewport]
+                    .output
+                    .current_mode()
+                    .unwrap()
+                    .size;
                 session.buffer_size(size.w as u32, size.h as u32);
                 session.shm_format(Format::Xrgb8888);
                 session.done();
@@ -393,8 +406,14 @@ impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState
 }
 
 impl WaylandControl {
-    pub fn enable_screencopy(&mut self) {
+    pub fn enable_screencopy(&mut self, portal: bool) {
+        self.state.copies.portal = portal;
         self.state.copies.enabled = true;
+        for (i, output) in self.state.outputs.iter().enumerate() {
+            self.state
+                .copies
+                .publish(&self.state.display, CaptureSource::Physical(i), output);
+        }
         self.state.copies.trace =
             std::env::var_os("AXIAL_CAPTURE_TRACE").as_deref() == Some("1".as_ref());
         self.state
@@ -406,15 +425,46 @@ impl WaylandControl {
     }
 
     pub fn screenshot_socket(&mut self) -> std::io::Result<OwnedFd> {
-        if !self.state.copies.enabled {
-            return Err(std::io::Error::other("start Axial with --screencopy"));
-        }
+        self.viewport_socket(CaptureSource::Physical(0))
+            .map(|(fd, _)| fd)
+    }
+
+    pub fn viewport_socket(&mut self, source: CaptureSource) -> std::io::Result<(OwnedFd, String)> {
+        let target = self
+            .state
+            .copies
+            .outputs
+            .get(&source)
+            .ok_or_else(|| std::io::Error::other("viewport unavailable or capture disabled"))?;
+        let name = target.output.name();
+        let access = Access::View {
+            output: target.output.clone(),
+            _lease: target.viewers.clone(),
+        };
+        Ok((self.capture_socket(access)?, name))
+    }
+
+    pub fn capture_in_use(&self, source: CaptureSource) -> bool {
+        let copies = &self.state.copies;
+        copies
+            .outputs
+            .get(&source)
+            .is_some_and(|o| Arc::strong_count(&o.viewers) > 1)
+            || copies.sessions.get(&source).is_some_and(|s| !s.is_empty())
+            || copies
+                .pending
+                .iter()
+                .chain(&copies.submitted)
+                .any(|r| r.viewport == source && r.frame.is_alive())
+    }
+
+    fn capture_socket(&mut self, access: Access) -> std::io::Result<OwnedFd> {
         if self.clients.len() >= super::MAX_CLIENTS {
             return Err(std::io::Error::other("Wayland client limit reached"));
         }
         let (server, peer) = UnixStream::pair()?;
         let data = ClientState {
-            capture: Access::Screenshot.into(),
+            capture: access.into(),
             ..Default::default()
         };
         let client = self
@@ -449,8 +499,7 @@ impl WaylandControl {
     }
 
     pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
-        let physical = self.state.outputs[output].current_mode().unwrap().size;
-        let modes = &self.state.copies.viewport_globals;
+        let outputs = &self.state.copies.outputs;
 
         for CopyRequest {
             frame,
@@ -466,10 +515,7 @@ impl WaylandControl {
             if !frame.is_alive() {
                 continue;
             }
-            let size = match viewport {
-                CaptureSource::Physical(_) => physical,
-                CaptureSource::Virtual(id) => modes[&id].1.size,
-            };
+            let size = outputs[&viewport].output.current_mode().unwrap().size;
             let (width, height) = (size.w, size.h);
             let row = width as usize * 4;
             let Some(src) =
@@ -525,34 +571,37 @@ impl WaylandControl {
     }
 }
 
-// Portal-only output globals name virtual capture sources independently of
-// the regular wl_output globals used by layer-shell surfaces.
+// Capture clients see only the permitted outputs, independent of the desktop layout.
 #[derive(Clone)]
-pub(super) struct Viewport {
-    pub index: usize,
-    pub name: String,
+struct Viewport {
+    source: CaptureSource,
+    output: smithay::output::Output,
 }
 
-fn portal(client: &Client) -> bool {
-    client
-        .get_data::<ClientState>()
-        .and_then(|s| s.capture.get())
-        == Some(&Access::Portal)
+fn access(client: &Client) -> Option<&Access> {
+    client.get_data::<ClientState>()?.capture.get()
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(Debug)]
 pub(super) enum Access {
     Portal,
-    Screenshot,
+    View {
+        output: smithay::output::Output,
+        _lease: Arc<()>,
+    },
 }
 
 impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
-    fn can_view(client: Client, _: &Viewport) -> bool {
-        portal(&client)
+    fn can_view(client: Client, view: &Viewport) -> bool {
+        match access(&client) {
+            Some(Access::Portal) => true,
+            Some(Access::View { output, .. }) => *output == view.output,
+            None => false,
+        }
     }
 
     fn bind(
-        state: &mut Self,
+        _: &mut Self,
         _: &DisplayHandle,
         _: &Client,
         id: New<WlOutput>,
@@ -560,7 +609,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
-        let mode = state.capture_mode(CaptureSource::Virtual(view.index));
+        let mode = view.output.current_mode().unwrap();
         output.geometry(
             0,
             0,
@@ -568,7 +617,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
             0,
             wl_output::Subpixel::Unknown,
             "Axial".into(),
-            view.name.clone(),
+            view.output.name(),
             wl_output::Transform::Normal,
         );
         output.mode(
@@ -578,8 +627,8 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
             mode.refresh,
         );
         if output.version() >= 4 {
-            output.name(format!("Axial-view-{}", view.name));
-            output.description(format!("Viewport {}", view.name));
+            output.name(view.output.name());
+            output.description(view.output.description());
         }
         if output.version() >= 2 {
             output.scale(1);
@@ -601,27 +650,88 @@ impl Dispatch<WlOutput, Viewport> for ProtocolState {
     }
 }
 
-use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_manager_v1::ZxdgOutputManagerV1 as XdgOutputs;
+use smithay::{
+    reexports::{
+        wayland_protocols::xdg::xdg_output::zv1::server::{
+            zxdg_output_manager_v1::{self as xdg, ZxdgOutputManagerV1 as XdgOutputs},
+            zxdg_output_v1::{self, ZxdgOutputV1},
+        },
+        wayland_server::{delegate_dispatch, delegate_global_dispatch},
+    },
+    wayland::output::{OutputManagerState, OutputUserData, WlOutputData, XdgOutputUserData},
+};
 
-// Only actual desktop outputs have Smithay xdg-output state. The portal uses
-// the names and dimensions from wl_output v4 directly.
-pub(super) struct DesktopOnly;
-impl GlobalDispatch<XdgOutputs, DesktopOnly> for ProtocolState {
-    fn can_view(client: Client, _: &DesktopOnly) -> bool {
-        !portal(&client)
+// Delegate Smithay's desktop outputs while filtering out private capture clients.
+impl GlobalDispatch<WlOutput, WlOutputData> for ProtocolState {
+    fn can_view(client: Client, _: &WlOutputData) -> bool {
+        access(&client).is_none()
     }
     fn bind(
         state: &mut Self,
         handle: &DisplayHandle,
         client: &Client,
-        id: New<XdgOutputs>,
-        _: &DesktopOnly,
+        id: New<WlOutput>,
+        data: &WlOutputData,
         init: &mut DataInit<'_, Self>,
     ) {
-        <Self as GlobalDispatch<XdgOutputs, ()>>::bind(state, handle, client, id, &(), init);
+        <OutputManagerState as GlobalDispatch<WlOutput, WlOutputData, Self>>::bind(
+            state, handle, client, id, data, init,
+        );
+    }
+}
+delegate_dispatch!(ProtocolState: [WlOutput: OutputUserData] => OutputManagerState);
+delegate_global_dispatch!(ProtocolState: [XdgOutputs: ()] => OutputManagerState);
+
+delegate_dispatch!(ProtocolState: [ZxdgOutputV1: XdgOutputUserData] => OutputManagerState);
+
+// Capture clients see an upright output at the origin. Normal desktop
+// clients receive the live layout and subsequent changes from Smithay.
+impl Dispatch<XdgOutputs, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        manager: &XdgOutputs,
+        request: xdg::Request,
+        data: &(),
+        handle: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            xdg::Request::GetXdgOutput { id, output } if output.data::<Viewport>().is_some() => {
+                let view = &output.data::<Viewport>().unwrap().output;
+                let xdg = init.init(id, ());
+                let size = view.current_mode().unwrap().size;
+                xdg.logical_position(0, 0);
+                xdg.logical_size(size.w, size.h);
+                if xdg.version() >= 2 {
+                    xdg.name(view.name());
+                    xdg.description(view.description());
+                }
+                if xdg.version() < 3 || output.version() < 2 {
+                    xdg.done();
+                } else {
+                    output.done();
+                }
+            }
+            other => <OutputManagerState as Dispatch<XdgOutputs, (), Self>>::request(
+                state, client, manager, other, data, handle, init,
+            ),
+        }
+    }
+}
+impl Dispatch<ZxdgOutputV1, ()> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &ZxdgOutputV1,
+        _: zxdg_output_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
     }
 }
 
 pub(super) fn desktop_outputs(handle: &DisplayHandle) {
-    handle.create_global::<ProtocolState, XdgOutputs, _>(3, DesktopOnly);
+    handle.create_global::<ProtocolState, XdgOutputs, _>(3, ());
 }

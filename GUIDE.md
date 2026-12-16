@@ -240,7 +240,7 @@ sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire w
 AXIAL_PORTAL=1 ./run.sh DP-5 60
 ```
 
-他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport は一般アプリやシェルのモニター一覧には出ません。
+他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport にも通常の `wl_output` と Shell を提供します。
 
 配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて、読み戻しバッファから Portal の `wl_shm` に転送します。ウィンドウ単位の共有には未対応です。
 
@@ -267,6 +267,12 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は1です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
 
 予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
+
+`--capture` で起動すると、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。コマンドは改行で区切ります。
+
+- `list` は `OK` に続けて Viewport 名を返します。
+- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。どちらも成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ` の行を返します。失敗時は `ERR` で始まる行を返します。
+- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力が必要な場合だけ別途 Seat を借りて `attach work` します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
 
 ## Viewport 操作 GUI
 
