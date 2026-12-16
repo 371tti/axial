@@ -1,4 +1,5 @@
 mod activation;
+mod constraints;
 mod decoration;
 mod dmabuf;
 mod foreign;
@@ -27,7 +28,7 @@ use std::{
 
 use smithay::{
     backend::input::{ButtonState, KeyState, Keycode},
-    delegate_data_device, delegate_seat,
+    delegate_data_device, delegate_keyboard_shortcuts_inhibit, delegate_seat,
     desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
@@ -56,6 +57,10 @@ use smithay::{
         content_type::ContentTypeState,
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState},
+        keyboard_shortcuts_inhibit::{
+            KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState,
+            KeyboardShortcutsInhibitor, KeyboardShortcutsInhibitorSeat,
+        },
         output::OutputHandler,
         selection::{
             SelectionHandler,
@@ -206,6 +211,7 @@ impl ClientData for ClientState {
 struct ProtocolState {
     lock: Option<surface::lock::Session>,
     idle: idle::Idle,
+    shortcuts: KeyboardShortcutsInhibitState,
     layout: layout::Layout,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
@@ -271,6 +277,17 @@ smithay::delegate_viewporter!(ProtocolState);
 smithay::delegate_alpha_modifier!(ProtocolState);
 smithay::delegate_content_type!(ProtocolState);
 delegate_seat!(ProtocolState);
+delegate_keyboard_shortcuts_inhibit!(ProtocolState);
+
+impl KeyboardShortcutsInhibitHandler for ProtocolState {
+    fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
+        &mut self.shortcuts
+    }
+
+    fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        inhibitor.activate();
+    }
+}
 impl SeatHandler for ProtocolState {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;
@@ -412,6 +429,9 @@ impl WaylandControl {
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<ProtocolState>(
             &handle,
         );
+        smithay::wayland::pointer_constraints::PointerConstraintsState::new::<ProtocolState>(
+            &handle,
+        );
         AlphaModifierState::new::<ProtocolState>(&handle);
         ContentTypeState::new::<ProtocolState>(&handle);
         smithay::wayland::viewporter::ViewporterState::new::<ProtocolState>(&handle);
@@ -454,6 +474,7 @@ impl WaylandControl {
         let state = ProtocolState {
             lock: None,
             idle: Default::default(),
+            shortcuts: KeyboardShortcutsInhibitState::new::<ProtocolState>(&handle),
             layout: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
@@ -791,6 +812,14 @@ impl WaylandControl {
             i != self.selected
                 && seat.get_keyboard().unwrap().current_focus().as_ref() == Some(surface)
         })
+    }
+
+    pub fn shortcuts_inhibited(&self) -> bool {
+        self.keyboard_focus()
+            .and_then(|surface| {
+                self.inputs[self.selected].keyboard_shortcuts_inhibitor_for_surface(&surface)
+            })
+            .is_some_and(|inhibitor| inhibitor.is_active())
     }
 
     pub fn keyboard_focus(&self) -> Option<WlSurface> {

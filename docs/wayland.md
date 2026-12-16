@@ -41,6 +41,10 @@ Protocol Commit
 
 WL は Input Device・Seat・Serial・Focus・Grab を管理する。WM は操作の消費・Focus 方針・Window 操作を決定する。
 
+`keyboard-shortcuts-inhibit` は Seat とキーボードフォーカス中の Surface の組に適用し、メディアキーを含むショートカットを転送する。物理キーボードによる VT 切り替えと主 Seat の `Ctrl + Alt + Shift + Esc` による Axial 終了は手元に残す。抑止中の `Ctrl + Alt + Esc` はアプリに渡す。
+
+`pointer-constraints` は同じ Seat のキーボードとポインターのフォーカスが一致するとき、移動時に有効化を判定する。Surface、入力領域、指定領域の矩形の共通部分で座標を制限する。固定中も相対移動は送る。複数矩形や除外領域を含む指定は有効化しない。
+
 ### Seat 単位の入力インターフェイス
 
 物理デバイス、Wayland の仮想入力、RD からの入力は、入力元の境界で対象 Seat とイベントを確定し、共通の処理へ渡す。キー・ボタンの押下と解放、ポインタ移動、スクロールは Seat ごとに順序を保ち、同じ規則で WM 操作とクライアントへの転送を判断する。

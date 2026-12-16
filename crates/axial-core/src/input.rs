@@ -280,9 +280,23 @@ impl<W: WindowManager> Runtime<W> {
             }
             return Ok(());
         }
-        // Keep the exit chord available during grabs.
-        if index == 0 && pressed && code == 9 && self.inputs[index].ctrl_alt() {
+        // Inhibited presses bypass all WM bindings, including media keys.
+        // Releases still clear any bindings held before the focus change.
+        let inhibited = pressed && self.control.shortcuts_inhibited();
+        let keys = &self.inputs[index].keys;
+        if index == 0
+            && pressed
+            && code == 9
+            && self.inputs[index].ctrl_alt()
+            && (!inhibited || keys.contains_key(&50) || keys.contains_key(&62))
+        {
             self.stop = true;
+            return Ok(());
+        }
+        if inhibited {
+            if forward(&mut self.inputs[index].keys, code, true, true) {
+                self.control.keyboard_input(key, state, time, true);
+            }
             return Ok(());
         }
         let grabbed = self.control.keyboard_is_grabbed()
@@ -354,12 +368,22 @@ impl<W: WindowManager> Runtime<W> {
         if position != previous {
             self.control.input_activity();
         }
-        let primary = self.control.selected_seat() == 0;
+        let index = self.control.selected_seat();
+        let constrained = self.inputs[index].last_hit.as_ref().and_then(|hit| {
+            self.control
+                .constrain_pointer(&hit.surface, hit.rect, hit.scale, previous, position)
+        });
+        let primary = index == 0;
         let desktop = &mut self.desktop;
         let old_output = desktop.active;
-        let mut position = position;
+        let mut position = constrained.unwrap_or(position);
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if primary && !grabbed && delta.is_some() && !self.management.active(0) {
+        if primary
+            && constrained.is_none()
+            && !grabbed
+            && delta.is_some()
+            && !self.management.active(0)
+        {
             let (id, local) =
                 self.control
                     .pointer_output(desktop.active_output(), desktop.pointer, position);

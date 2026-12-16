@@ -110,6 +110,8 @@ pub(super) struct Hit {
     pub layer: Option<WlSurface>,
     pub surface: WlSurface,
     pub local: [f64; 2],
+    pub rect: [f64; 4],
+    pub scale: [f64; 2],
 }
 
 // Keep all input geometry in f64. Only the final visible draw uses f32.
@@ -628,6 +630,8 @@ impl Desktop {
                     window,
                     layer: layer.cloned(),
                     surface: surface.clone(),
+                    rect: element.current_rect(),
+                    scale: anchor.scale,
                     local,
                 });
             }

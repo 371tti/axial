@@ -9,14 +9,14 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**101 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**106 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
 | [Staging](#staging) | 31 | 31 / 76 |
-| [Unstable](#unstable) | 22 | 21 / 69 |
+| [Unstable](#unstable) | 22 | 26 / 69 |
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
@@ -797,8 +797,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### keyboard-shortcuts-inhibit-unstable-v1
 
-- [ ] `zwp_keyboard_shortcuts_inhibit_manager_v1` コンポジターのキーボードショートカット抑止機能を提供する。
-- [ ] `zwp_keyboard_shortcuts_inhibitor_v1` サーフェスがフォーカス中のショートカット抑止状態を制御する。
+Seat ごとにフォーカス中の Surface に適用する。[手元に残す操作](docs/wayland.md#input)を除く。
+
+- [x] `zwp_keyboard_shortcuts_inhibit_manager_v1` コンポジターのキーボードショートカット抑止機能を提供する。
+- [x] `zwp_keyboard_shortcuts_inhibitor_v1` サーフェスがフォーカス中のショートカット抑止状態を制御する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -848,9 +850,11 @@ Stable と同じ識別子を使用。独立した実装ではない。
 
 ### pointer-constraints-unstable-v1
 
-- [ ] `zwp_pointer_constraints_v1` ポインターを固定または領域内に制限する機能を提供する。
-- [ ] `zwp_locked_pointer_v1` ポインターを固定し、固定状態の変化を通知する。
-- [ ] `zwp_confined_pointer_v1` ポインターの移動を指定領域内に制限する。
+両方のフォーカスを持つ Surface の矩形領域に対応。複雑な領域では有効化しない。解除時の位置ヒントは採用しない。
+
+- [x] `zwp_pointer_constraints_v1` ポインターを固定または領域内に制限する機能を提供する。
+- [x] `zwp_locked_pointer_v1` ポインターを固定し、固定状態の変化を通知する。
+- [x] `zwp_confined_pointer_v1` ポインターの移動を指定領域内に制限する。
 
 <details>
 <summary>要求とイベント</summary>
