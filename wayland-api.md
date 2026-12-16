@@ -29,11 +29,15 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率、明示的同期、表示時刻通知は現行仕様の対象外。
+実装箇所は [初期化・委譲](crates/axial-wl/src/wayland.rs)、[装飾の交渉](crates/axial-wl/src/wayland/decoration.rs)、[SHM](crates/axial-wl/src/wayland/shm.rs)、[IME](crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と明示的同期のプロトコルは[対象外](axial-architecture.md#非対応非導入事項)。[表示時刻通知](docs/frames.md#presentation-feedback)は #29 で実装予定。
 
-## 実装優先順
+## 対応順
 
-日常的な操作への影響、既存の Seat・Surface 処理を利用できる範囲、権限管理の順に検討する。番号は個々のインターフェースに対応する。同じプロトコルのオブジェクトはまとめて実装する。
+今後の優先度は [Issue 対応リスト](issue-report.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
+
+### 初回の選定
+
+初回は日常的な操作への影響、既存の Seat・Surface 処理を利用できる範囲、権限管理の順に検討した。番号は個々のインターフェースに対応する。同じプロトコルのオブジェクトはまとめて実装する。
 
 | 順位 | プロトコル | 目的 |
 |---|---|---|
@@ -1225,7 +1229,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-output-management-unstable-v1
 
-[Issue #36](issue-report.md) で[実画面の配置](axial-architecture.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
+[Issue #36](issue-report.md) で[実画面の配置](docs/outputs.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
 
 - [ ] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
 - [ ] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。
@@ -1819,7 +1823,7 @@ IME ソケット初期化時にアプリへ公開。
 
 </details>
 
-### wayland-eglstream-controller
+### wayland-eglstream-controller（KDE Plasma）
 
 - [ ] `wl_eglstream_controller` EGLStreamのWayland接続を制御する。
 
@@ -1862,7 +1866,7 @@ IME ソケット初期化時にアプリへ公開。
 
 </details>
 
-### wayland-eglstream-controller
+### wayland-eglstream-controller（DRM と EGLStream）
 
 - [ ] `wl_eglstream_controller` EGLStreamのWayland接続を制御する。
 

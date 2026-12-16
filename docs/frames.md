@@ -1,0 +1,88 @@
+# 描画スケジュールと表示時刻
+
+[設計の目次](../axial-architecture.md) · [GPU 同期](buffers.md) · [出力と画面取得](outputs.md) · [Wayland](wayland.md)
+
+## 描画需要とイベントループ
+
+物理出力ごとに Surface・WM・Cursor の変更、可視アニメーションの継続、可視 Surface の Frame Callback、画面取得要求から描画需要を判断する。外部バッファへの描画は取得要求があるときだけ行う。双方に需要がある場合は交互に選び、外部の取得要求は到着順に処理する。GPU への提出はコンポジタ全体で同時に 1 件までとする。PageFlip の完了待ちは対象の物理出力に限る。
+
+変更が表示に影響する Viewport だけを再描画の対象とする。移動・縮小・消去では直前の描画範囲と変更後の範囲の両方を考慮する。描画可能になった時点で最新状態から Layout と DrawList を生成し、対象 Viewport の全面を合成する。矩形単位の部分再描画は計測で必要性を確認してから検討する。
+
+- Submit 成功時に今回の需要を消費する。`layout.next_frame` が true の場合は次回の需要を維持する。
+- Submit 後の状態変更は Dirty を再設定する。
+- Submit / KMS Commit の失敗時は再描画需要を失わない。再試行には有限の間隔・回数を設ける。
+- 通知可能な可視 Surface の Frame Callback だけが存在する場合も、初期実装では 1 回描画して進行させる。通知間隔の待機中や提出済みの Callback を描画需要に数えない。
+- 非表示 Surface の Callback だけで描画を継続しない。
+
+```text
+EventLoop
+    → Dispatch Wayland / Input / DRM / Timer
+    → Reflect Committed State
+    → Update WM / Apply Actions
+    → Process GPU Completion / Presentation
+    → Render If Possible
+    → Wait For Events
+```
+
+GPU Completion と PageFlip は別の Event とする。物理出力では PageFlip を継続描画の進行基準とし、独立した FrameClock・Deadline Prediction・Slack Scheduling は導入しない。
+
+状態変更を処理する区間と描画を開始する区間を分離する。イベントの連続供給によって描画が永久に延期されないよう、Dispatch の処理量を制限する。
+
+描画需要も未完了の実行もない場合は EventLoop を休止させ、GPU を実行しない。
+
+## Frame Callback
+
+Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。
+
+ズームアウトで等倍枠（`Viewport.rect`）の外に見える Window と、画面下の一覧に縮小表示する Window を **サムネイル（thumbnail）** と呼ぶ。実画面と取得中の仮想画面を通して次の表を上から順に適用する。取得要求のない仮想画面は判定に含めない。
+
+| Window が映る領域 | 通知頻度 |
+|---|---|
+| いずれかの等倍枠に一部でも映る | 通常 |
+| サムネイルでのみ映る | `thumbnail_fps` で制限 |
+| どこにも映らない | 通知を保留 |
+
+`thumbnail_fps` が正数なら各 Surface への通知を毎秒その回数までに制限し、`0` なら通知を保留する。`null` では画面下の一覧を非表示とし、ズームアウトで見える Window は通常頻度で更新する。
+
+パンに伴って等倍の枠も移動する。枠内に入った Window はすぐに通常の通知頻度に戻す。間引くのは可視 Surface の `wl_surface.frame` の完了通知（`wl_callback.done`）で、未通知の要求は次に通知可能になるまで保持する。要求がなければ定期的に起床しない。
+
+Viewport の合成 FPS にズームによる上限を設けない。カメラ操作やカーソルは通常どおり更新し、クライアントが独自に Commit した内容も通常どおり合成する。
+
+### 通知するフレームの選択
+
+更新頻度を決めた後、同じ Callback を複数回送らないように通知元を一つ選ぶ。物理出力は PageFlip 成功、ヘッドレスと仮想 Viewport は描画完了を通知の基準とする。
+
+- 同一 Surface が物理画面と仮想画面に重なる場合、同じ更新を表示する物理画面の通知を優先する。仮想画面の取得だけで物理画面向けの Callback を消費しない。
+- 物理画面同士の重複では、対象 Commit を描画する最初の Submission が Callback を取得する。他の画面は同じ Callback を再送せず、個別に GPU 利用参照を保持する。
+- GPU 完了待ちと PageFlip 待ちの期限・Callback を分ける。物理画面の読み戻しが表示完了を待つ間は、同じ取得要求の管理領域を使う仮想キャプチャを延期する。
+- Submission の対象となる可視 Surface のうち、通知可能な Surface の確定済み Callback を WL がまとめて取得し、対応する表示結果まで保持する。
+- 表示成功時は該当 Callback を一度だけ通知し、提出後に確定した Callback は次回以降に処理する。
+- 表示失敗時は未通知 Callback を次回の処理対象に戻す。破棄済み Surface 等の Callback は Protocol に従って処理する。
+- 非表示 Surface の Callback は抑制し、再表示時に処理を再開する。
+- Frame Callback の対象は表示範囲との交差で決める。他の Window による完全遮蔽はこの判定に含めない。
+
+Buffer Release は Client Memory の利用終了に基づいて独立に処理する。
+
+## Presentation Feedback
+
+[presentation-time](https://wayland.app/protocols/presentation-time) の各 Feedback 要求を対象 Surface の次の Commit に結び付ける。対応する更新の表示が確定したら `presented`、表示されずに置き換えられた場合や表示前に Surface が破棄された場合は `discarded` で一度だけ完了する。
+
+物理出力では実際に更新を含む PageFlip の時刻を `clock_id` と整合する精度で保持する。複数出力に同じ更新が映る場合も、通知の基準は一つの出力に絞る。GPU 完了やキャプチャへのコピー完了を物理画面への表示として通知しない。統計表示を無効にしても通知は行う。
+
+Headless または仮想出力だけに提示する更新では、合成済みフレームをその出力の利用者に引き渡した時刻を基準とする。物理表示や RD 端末の表示時刻とは区別し、取得できないハードウェア由来のフラグは立てない。単なる読み戻しで同じ更新に再度通知しない。
+
+## Viewport ごとの描画計測
+
+Viewport ID と Frame ID で描画要求・GPU 提出・完了・表示を対応付ける。異なる出力の結果は混ぜない。計測できない値は `N/A` とする。
+
+| 項目 | 計測内容 |
+|---|---|
+| 描画 FPS・件数 | 単位時間内の合成完了数。提出・GPU 完了・表示・破棄の件数を分ける |
+| CPU | Layout・DrawList 構築と描画コマンド記録にかかった時間 |
+| GPU | Vulkan Timestamp Query で測った合成時間。GPU 完了後に回収し、計測のために待機しない |
+| 表示 | 同じ出力の PageFlip 時刻の差と、同一時計で測った GPU 提出から PageFlip までの時間 |
+| 再描画理由 | Surface 更新、WM 操作、カーソル、アニメーション、Frame Callback、キャプチャなど。統合された要求の理由も残す |
+
+物理出力の表示時刻には [Presentation Feedback](#presentation-feedback) と同じ PageFlip イベントを使う。取得専用フレームは物理表示の集計から除く。仮想出力の合成完了とリモート端末での表示は別の計測点とする。
+
+オンスクリーン表示には対象 Viewport の解像度・リフレッシュレートと上記の統計を載せる。通常の描画時に直近の確定値を表示し、数値の更新だけで再描画やタイマー起床を要求しない。静止中は最後の表示値が残るため、無描画の確認には提出件数の差を使う。

@@ -1,0 +1,101 @@
+# Wayland・入力・Shell
+
+[設計の目次](../axial-architecture.md) · [API 対応表](../wayland-api.md) · [座標系](wm.md#world-と-rect) · [フレーム通知](frames.md#frame-callback)
+
+## 公開する機能
+
+Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。xdg-decoration v1 と KDE server-decoration ではクライアント側の装飾を既定とし、Axial はタイトルバーや外枠を描画しない。
+
+`wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
+
+要求・イベント・エラー・オブジェクトの寿命は各 Wayland プロトコルの仕様に従う。必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
+
+前面化には Seat のフォーカスと入力シリアルを検証した有効期間 5 秒の単発トークンを使う。Seat の再割り当て時に失効させる。クリップボード管理 API は起動したシェル自身に限定する。
+
+プロセスをまたぐ親子関係も同じ重なり順で扱う。親を持つ子は Viewport 中央に初期配置し、親の前面化時にはモーダルな子へのフォーカスを優先する。WM が消費した相対移動はアプリに送らない。
+
+基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
+
+## Surface の状態確定
+
+独立した Transaction System は導入しない。Wayland の Pending State と同期 Subsurface の原子性は Smithay の状態確定機構を利用する。
+
+```text
+Protocol Commit
+    → Smithay State Applied
+    → Reflect All Related Surface Changes
+    → Notify WM / Apply Actions
+    → Invalidate
+```
+
+- Commit の通知と実際の状態確定を区別する。
+- 同期 Subsurface の未確定状態を独立して描画しない。
+- 確定した親子の Content・Geometry・Order をすべて反映してから描画可能とする。
+- 確定した Buffer を処理する際は、読み取りと必要な割り当てを検証し、失敗した場合は不整合な状態を描画せず Protocol に適合する失敗処理を行う。
+- WM は単一の `update` 内で複数 Window を変更できる。
+- 描画前に複数の Commit が確定した場合、順序どおりに状態を反映し、最新の確定済み状態を描画する。
+
+原子性は EventLoop の処理境界によって確保する。非同期処理や外部 Protocol 要求をまたぐ原子性・Rollback は提供しない。
+
+## Input
+
+WL は Input Device・Seat・Serial・Focus・Grab を管理する。WM は操作の消費・Focus 方針・Window 操作を決定する。
+
+### Seat 単位の入力インターフェイス
+
+物理デバイス、Wayland の仮想入力、RD からの入力は、入力元の境界で対象 Seat とイベントを確定し、共通の処理へ渡す。キー・ボタンの押下と解放、ポインタ移動、スクロールは Seat ごとに順序を保ち、同じ規則で WM 操作とクライアントへの転送を判断する。
+
+Seat の事前確保、接続への貸し出し、Viewport への割り当ては Axial が管理する。外部入力はその接続に許可した Seat にだけ送る。未割り当て時に別の Seat や Viewport へ転送しない。同じ Viewport を操作する複数の Seat でも入力状態を分け、切断時は該当 Seat の押下を解放してから返却する。
+
+外部公開には、許可した Seat への配送を保証できる既存の Wayland プロトコルを優先する。入力元ごとのプロトコルや接続方式は共通処理に持ち込まない。
+
+### 入力位置の判定
+
+物理画面間の移動は[実画面の配置](outputs.md#実画面の配置)で解決する。出力内では Core が WM の論理 Layout と WL の確定済み SurfaceTree から Hit Test を行う。
+
+```text
+Output Position
+    → World Position (target viewport)
+    → Window Position (target rect)
+    → Surface-local Position
+    → Input Region Test
+```
+
+- 描画順序の逆順で探索する。
+- クリック、フォーカス移動、境界判定、グリッド操作には Window と Viewport の目標配置を使う。補間途中の矩形は入力判定に使用しない。例えば移動中の Window は到着位置でクリックでき、出発位置に残って見える部分では新たにヒットしない。
+- Surface の入力領域、確定済み Content の配置、既存の Grab は引き続き尊重する。Shader の視覚効果だけで入力領域を広げない。
+- 装飾・Popup・Subsurface・Input Region・Cursor の扱いを区別する。
+- WM の操作判断は Protocol 上の Grab や Serial の規則を無効化しない。
+
+## セッションとシェル
+
+- アプリとシェルに同じ Wayland 接続先と IME 設定を渡す。親の X11、固定の Wayland FD、起動トークン、別ウィンドウの CLI 接続は継承しない。ホーム、アプリ設定、認証状態は利用者のものを使う。既存の別プロファイルは移動・削除しない。
+- YAML の `shell` はセッション開始時に実行する argv。通常ウィンドウ起動と同じ処理で子プロセスを管理する。シェル終了後もセッションを維持する。
+- `zwlr_layer_shell_v1` の Background、Bottom、通常ウィンドウ、Top、Overlay の順に合成する。Layer は出力の座標に固定し、WM カメラによる移動やズームを適用しない。ヒット判定は描画の逆順を用いる。
+- 通常配置と最大化にはパネルの予約領域を反映する。最大化・全画面の矩形は [Window の配置規則](wm.md#window) に従う。キーボードの対話指定と既存の Grab を尊重する。
+
+## Shell からの Window 操作
+
+設定から起動した Shell と同じ PID の接続に `zwlr_foreign_toplevel_manager_v1` v1 を公開する。一般 Client の一覧取得は `ext_foreign_toplevel_list_v1` を使う。Handle はマップ期間に限り有効とする。
+
+Activate は要求元に許可された Seat の操作先に適用する。未割り当て、Grab 中、排他的 Layer の表示中は受理しない。通常は対象を復元して前面へ出し、作業領域の中心に近いグリッド位置へカメラをアニメーション移動する。最大化・全画面では現在の表示位置を維持する。最小化解除だけではフォーカスを変更しない。
+
+## 画面ロック
+
+[ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) を使い、認証とロック画面 UI は外部クライアントに任せる。Axial はセッション全体のロック状態を管理する。
+
+- ロック開始時に全 Seat から通常のクライアントへの入力を止め、全 Viewport で通常の内容を隠す。追加出力も含め、ロック画面がない出力は不透明な単色で覆う。全実画面で切り替えを確認し、外部取得を停止してから `locked` を通知する。
+- ロック中は Window・Viewport の取得を禁止する。既存の配信も停止し、RD と Computer Use からの入力を受け付けない。
+- ロッククライアントが異常終了してもロックを維持する。
+
+## アイドル通知と抑止
+
+Shell の自動ロックや消灯には [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) を使う。入力の有無は対象 Seat ごとに判定する。動画再生などによる自動動作の抑止には [idle-inhibit-unstable-v1](https://wayland.app/protocols/idle-inhibit-unstable-v1) を使い、対象 Surface が見えている間だけ有効にする。完全に覆われた場合も抑止を解除する。この可視性判定は描画を省略する最適化から独立させる。入力だけを監視する `get_input_idle_notification` と手動のロック要求には抑止を適用しない。
+
+## Computer Use の境界
+
+- 起動時にしか Seat を検出しない GUI のため、Shell 起動前に `preallocated_seats` 個の予備 wl_seat を公開する。Wayland 上の ID は固定し、利用名と入力先は実行時に割り当てる。切断で返却する。予約数は同時に貸し出せる入力 Seat 数だけを決める。
+- 予備 Seat が 1 個以上（既定 1）のとき `$XDG_RUNTIME_DIR/axial-pool.sock` を開く。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
+- Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
+- 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
+- [操作とデータ形式](../GUIDE.md#computer-use) を公開契約とする。

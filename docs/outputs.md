@@ -1,0 +1,121 @@
+# 物理出力・画面取得・Headless
+
+[設計の目次](../axial-architecture.md) · [Viewport と倍率](wm.md#viewport-と倍率) · [フレーム通知](frames.md) · [RD](remote-desktop.md)
+
+## 物理出力
+
+物理出力では同じ GPU の GBM、Vulkan、Atomic KMS を使う。Scanout 用の形式とメモリ配置は、[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)とは別に検証する。
+
+```text
+GBM Scanout Buffer
+    → DMA-BUF Import into Vulkan RenderTarget
+    → DRM Framebuffer
+    → Atomic KMS
+    → Display
+```
+
+Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
+
+### Capability
+
+- `VK_EXT_physical_device_drm` により Vulkan と DRM Device を対応付ける。
+- Rendering・External Memory Import・KMS Scanout の共通 Format / Modifier を検証する。
+- Vulkan の External Image Format Capability と Plane Layout を取得する。
+- DRM Framebuffer の Fourcc・Modifier・Plane・Pitch・Offset を正しく設定する。
+- Modifier の内部構造を独自に解釈しない。
+- FD の寿命と所有権移譲を RAII で管理する。
+
+同一 DRM カード上の複数物理出力に対応する。単画面と複数画面の実機検証状況は [Issue #7](../issue-report.md) で管理する。
+
+## Multiple Outputs
+
+`--output`、`--secondary`、`--hz` をすべて省略すると、起動時に選択した DRM カードで利用可能な接続画面を検出順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
+
+- 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
+- 各物理 Output は独立した Viewport を通して、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
+- Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
+- Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
+- 物理画面は `seat0` を共有する。ポインタが上下左右の共有辺を越えると、その位置で接する画面へ入力先を移す。隣の画面がない部分では端に留める。Grab 中と Mod 操作中は画面を移らない。
+- 複数 Output の GPU 描画と KMS 提出は Output ごとに独立した所有状態を持つ。共有 Queue は Submit を直列化するが、他 Output の PageFlip 完了を待って対象 Output の期限処理を止めない。
+
+## 実画面の配置
+
+[現行の複数出力](../GUIDE.md#複数の物理出力)は横一列の配置に対応する。任意配置と再接続時の位置保持は #36 で追加する。
+
+[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更できるようにする。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
+
+- 各実画面の左上位置と回転・スケール反映後の論理寸法で配置を表す。Wayland の右向き・下向き正の座標で負の位置も許可する。`wl_output`、`xdg-output`、ポインタの画面間移動は同じ配置を参照する。
+- `set_position` が変更するのは実画面同士の位置関係だけとする。World 上の `Viewport.rect`、Window、Seat の割り当ては維持する。カメラのパンやズームも実画面の配置に影響しない。
+- 初期対応は位置変更とする。`test` は配置を変更せずに検証し、`apply` は全画面分を一括で反映する。構成が古ければ `cancelled`、未対応の変更を含む場合は `failed` を返し、既存の配置を維持する。
+
+## Output Hotplug
+
+- 自動選択時は同じカードの新規端子を検出し、利用可能な画面を右端に追加する。明示指定時は起動時に選んだ端子の抜き差しのみを扱う。
+- 切断時は対象の物理表示を止め、`wl_output` の公開を解除し、そのパネルと物理画面の共有を閉じる。Viewport と ID は保持する。
+- 再接続時は起動時の条件で Mode を再選択し、`wl_output` を新規公開する。同一セッションでは同じ端子の設定済み位置を保持し、他の画面を検出順に並べ直さない。指定 Hz を満たせない出力は停止したままにする。画面共有は再選択を要する。
+- 使用中のバッファは GPU と PageFlip の完了を確認するまで保持する。通知が欠落した場合も時間経過だけで再利用しない。
+
+## Double Buffering
+
+物理出力ごとに RenderTarget は 2 枚、未完了の PageFlip は 1 件までとする。
+
+```text
+Available → Rendering → Ready → Queued → ScanningOut
+    ↑                                          │
+    └────── Replaced by a completed flip ──────┘
+```
+
+この図はライフサイクルを表し、GPU と KMS の状態を重複して保持する統合 State Registry を設けない。
+
+- 初回 Modeset は有効な描画済み Target を用いて行う。初回には旧 Front が存在しない場合がある。
+- GPU と KMS の双方から利用されていない Target のみを描画先に選択する。
+- GPU 完了と外部 Ownership Release を確認してから Atomic KMS Commit を行う。
+- Commit 成功時は新 Target を Queued とし、旧 Front は引き続き ScanningOut として扱う。
+- PageFlip 完了時に新 Target を Front とし、置き換えられた旧 Front を再利用可能とする。
+- KMS Commit 失敗時は旧 Front を維持する。新 Target は未 Queued であることを確認した場合のみ再利用できる。
+- KMS の利用状態が不明な場合は Target を再利用せず、安全な停止に移行する。
+- 初期構成・Mode 設定には Atomic Test Commit を利用する。
+
+初期実装では GPU 完了前の KMS 提出、追加 Scanout Buffer、Direct Scanout、Hardware Overlay、Hardware Cursor を導入しない。
+
+## Capture と Headless
+
+### Viewport 取得の内部インターフェイス
+
+Core に実画面・仮想画面で共通の取得処理を設ける。公開側で取得許可を確認し、対象を Viewport ID に、転送先を検証済みのバッファに解決する。映像取得に Seat の割り当ては要求しない。入力権限、Viewport の生成・破棄、映像の符号化はこのインターフェイスの対象外とする。
+
+- 1 回の要求に対象 Viewport、カーソルの有無、転送先を渡す。Core は通常の合成経路を使い、Wayland オブジェクト、RD の接続やスロット番号を扱わない。
+- 転送先を読み出せる時点でフレーム情報とともに完了を非同期で通知する。失敗や対象消失も要求元に返す。取得待ちで通常描画や入力を止めず、切断時も GPU が使用中のバッファは完了まで保持する。
+
+外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
+
+Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。転送と[画面ロック](wayland.md#画面ロック)の規則は Viewport 取得と共通にする。
+
+### 現行の読み戻しと Headless
+
+物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付ける。実画面と共有する画像は当該出力の PageFlip 完了時に返す。カーソル除外の取得専用画像は画面へ提出せず、GPU 完了時に返す。異なる出力の完了順序には依存しない。
+
+`render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に読み取れるデータは Frame ID と上から下に詰めた BGRA8 である。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
+
+Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
+
+現行の Wayland キャプチャは `wl_shm` の XRGB8888 に対応する。クライアントからの [DMA-BUF 取り込み](buffers.md#linux-dma-buf) と、キャプチャ先への DMA-BUF 書き出しは別々に対応状況を管理する。
+
+## Initialization / Error Handling
+
+```text
+Initialize → Active → Shutdown
+```
+
+起動時に Session・GPU・Output・Mode・Format / Modifier を確定する。初期化不能な構成では原因を明示して終了する。
+
+一時的な KMS エラーは有限の再試行を許容する。継続不能な場合は安全に停止する。
+
+Device Lost は致命的エラーとし、正常な GPU Completion として扱わない。
+端子の切断は [Output Hotplug](#output-hotplug) に従う。DRM カード自体の取り外し・Session Revocation・継続不能な構成変更では新規描画と権限を失った KMS 操作を停止する。
+
+終了時は Session の規則に従い、可能な範囲で Scanout を停止し、GPU・KMS・DRM Framebuffer の利用状態に応じてリソースを破棄する。
+
+通常経路では `vkDeviceWaitIdle` を使用しない。正常終了時の GPU 完了待ちは許容する。Device Lost や権限喪失時に完了を無条件に仮定しない。
+
+自動 Device Recovery・DeviceEpoch・復旧用画像バックアップは導入しない。

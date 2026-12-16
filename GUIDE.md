@@ -54,6 +54,8 @@ target/debug/axial --headless 1280x720 --duration 30
 
 ## 操作
 
+このガイドは現行版の操作を説明します。[方向フォーカス](docs/wm.md#方向フォーカス)、[WMC の履歴と補完](docs/wmc.md)、[実画面の配置](docs/outputs.md#実画面の配置)、[サムネイルの更新](docs/frames.md#frame-callback)は再設計後に操作や設定の意味が変わります。
+
 **Mod は既定で左右どちらの Super キーでも使えます。** 左クリックでウィンドウにフォーカスします。Mod を押したままマウスを動かすと、カーソルの画面座標を固定して操作します。ボタンを押す必要はありません。
 
 | キー | 動作 |
@@ -251,7 +253,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-[RD の設計](axial-architecture.md#リモートデスクトップ)は検討中です。新しい接続手順はまだ確定していません。
+[RD の新仕様](docs/remote-desktop.md)は決定済みです。専用アカウントによるログインと QUIC 接続はまだ利用できません。[実装と実機確認の進捗](issue-report.md#合意後の反映)を参照してください。
 
 ## Viewport と Seat
 

@@ -1,0 +1,135 @@
+# 合成・シェーダー・アニメーション
+
+[設計の目次](../axial-architecture.md) · [World と Rect](wm.md#world-と-rect) · [GPU 同期](buffers.md) · [描画スケジュール](frames.md)
+
+## Composition
+
+Core は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、Viewport 座標の DrawList を生成する。
+
+```rust
+struct DrawItem {
+    rect: RenderRect,
+    uv: [[f32; 2]; 4],
+    content: Content,
+    shader: ShaderId,
+    parameters: Parameters,
+}
+```
+
+- SurfaceTree は Smithay の順序付き Traversal を利用する。
+- Buffer Transform・Buffer Scale・Surface Offset・Subsurface Position を反映する。
+- XDG Window Geometry と Surface のローカル座標を区別する。
+- Popup の座標・描画順序・Grab は Protocol の規則に従う。
+- UV によって回転・反転・切り出しを表現する。
+- Shader による変形を含む Visual Bounds で Viewport Culling を行う。
+- Visual Bounds を保証できない描画は Culling しない。
+- 同じ Texture を複数の DrawItem から参照可能とする。
+- DrawList は実行直前に生成し、未実行の DrawList を蓄積しない。
+
+論理形状と視覚的な変形は区別する。Shader が変形する場合も、描画契約と Bounds を WM が定義する。
+
+### Surface の効果
+
+`wp_alpha_modifier_v1` は Surface ごとに commit で確定し、線形・事前乗算済みの RGB と Alpha に同じ倍率を掛ける。入力領域は変えない。同期 Subsurface は親の commit まで待つ。
+
+`ext_background_effect_v1` は合成先の GPU 内コピーが可能な場合に公開する。指定した領域を Surface 内に切り詰め、カメラとアニメーションを反映する。対象 Surface の描画直前に背景を保存し、物理画素上で 5×5 の加重平均を取る。中間画像は要求時に確保し、同じ寸法なら再利用する。CPU への読み戻しや画面共有の権限は不要。
+
+## Renderer
+
+Renderer の入力は RenderTarget・DrawList・描画時刻である。Window・Surface・World を認識しない。
+
+```rust
+impl Renderer {
+    fn render(
+        &mut self,
+        target: RenderTargetId,
+        items: &[DrawItem],
+        time: RenderTime,
+    ) -> Result<(), RenderError>;
+
+    fn poll_completion(&mut self) -> Result<Completion, RenderError>;
+}
+```
+
+```text
+Required Uploads
+    → Graphics Pipeline
+    → Ordered Draws
+    → Hardware Blending
+    → RenderTarget
+```
+
+- 単一 PhysicalDevice / LogicalDevice / Graphics Queue。
+- GPU Submission は同時に 1 件まで。
+- Vulkan Dynamic Rendering と Synchronization2 を使用する。
+- 頂点は Vertex Shader 内で生成する。
+- Rasterization・Clipping・Scissor・Blending は GPU の固定機能を使用する。
+- 初期実装は通常の Descriptor Set と DrawItem ごとの Draw Call を許容する。
+- 描画順序を変更する Batching は行わない。
+- Viewport 全体を再描画する。
+
+Upload・Draw・外部出力に必要な命令と Barrier を直接記録する。汎用 RenderGraph・Operation Graph・自動 Hazard Analysis は導入しない。
+
+## Shader / Animation
+
+WM は起動時に信頼された Shader を登録できる。Shader は Slang から SPIR-V にコンパイルする。
+
+共通 Interface は固定する。
+
+- 矩形座標・UV
+- Texture / Sampler
+- 固定形式の Element Parameters
+- Viewport Parameters
+- 相対描画時刻
+
+Shader Interface と必要な Device Limits を検証する。
+Vertex Shader は頂点生成・座標変換・視覚的変形、Fragment Shader は Sampling・色変換・装飾・視覚効果を担当する。
+
+描画結果の書き込みは Color Attachment に限定する。任意の Storage Buffer / Image 書き込み、Compute Shader、動的 Interface 生成は導入しない。Shader は信頼された WM のコードであり、外部 Shader を隔離する仕組みは設けない。
+
+### Animation
+
+[World 上の配置](wm.md#world-と-rect)を表示用に補間する。入力には[目標配置](wayland.md#入力位置の判定)を使う。
+
+Window と Viewport の幾何変化には同じ矩形補間を使う。操作を受け付けた時点で目標 Rect を確定する。描画のために毎フレーム論理座標を書き換えない。アニメーションを無効にしても WM の操作結果は変わらない。
+
+1. 初回は変更前の矩形を開始値にする。遷移中の再操作では、その時刻の補間結果を端数ごと次の開始値にする。新しい移動量は直前の**目標**に加える。例えば X が 0 から 100 へ移動中に 40 で再度 +100 を入力すると、表示は 40 から 200 へ進む。
+2. 対象ごとに開始矩形と開始時刻を保持する。終了値には対象の Rect を使い、操作中のズームでは通常の Rect から表示用の目標範囲を算出する。補間用の端数は確定した整数 Rect に書き戻さない。
+3. 同一フレームでは共通の時刻を使い、Shader で四辺を `mix(from, target, easing(t))` により補間する。進捗は終了時に 1 とし、継続時間がゼロなら直ちに目標を使う。補間中も矩形の幅・高さを正に保つ。
+4. Window の補間結果を各 Viewport の補間済みの観測範囲へ投影する。カメラだけが動くとき、個々の Window に遷移を作らない。Window の遷移はそれを見る全 Viewport で共有し、操作 Seat の切り替えで打ち切らない。
+
+開始時に描画需要を発行する。`layout` の `next_frame` は各 Viewport で視覚的な変化が続く間だけ有効にする。経路の途中で画面に入る対象も考慮する。終了状態の表示に失敗した場合は再描画する。取得要求のない外部バッファへ連続描画は行わない。
+
+Animation Engine・TransitionTable・Keyframe Registry は導入しない。
+
+## Color / Alpha
+
+初期色域は sRGB とし、合成表現は Linear RGB + Premultiplied Alpha とする。
+
+| 入力 | Alpha 表現 | Linear Premultiplied への変換 |
+|---|---|---|
+| XRGB8888 | Opaque | `Decode(RGB)`、Alpha = 1 |
+| ARGB8888 | Premultiplied Encoded | `Decode(RGB / Alpha) * Alpha` |
+
+Client Content は sRGB と仮定する。Alpha が 0 の場合は RGB を 0 とし、Alpha 自体には TransferFunction を適用しない。
+
+ARGB8888 は UNORM Texture から取得し、Shader で明示的に変換する。初期 Sampling は Nearest に限定する。
+
+固定機能による Premultiplied Source-over Blending には次の設定を使う。
+
+```text
+ColorBlendOp   = ADD
+SrcColorFactor = ONE
+DstColorFactor = ONE_MINUS_SRC_ALPHA
+AlphaBlendOp   = ADD
+SrcAlphaFactor = ONE
+DstAlphaFactor = ONE_MINUS_SRC_ALPHA
+```
+
+Shader の出力は Linear Premultiplied とする。背景を含む最終画像は不透明とし、sRGB に符号化して Scanout する。
+
+対象 GPU で sRGB Attachment と Export / Scanout の互換性が得られる場合は直接描画する。得られない場合は Linear Attachment と最終 Encode Pass を使用する。
+
+初期実装では [Phase 0](validation.md#phase-0--hardware-verification) で一方の経路に固定する。両方の汎用切り替え機構は導入しない。TransferFunction の二重適用を禁止する。
+
+HDR・広色域・ICC Profile・汎用 Color Management は扱わない。
