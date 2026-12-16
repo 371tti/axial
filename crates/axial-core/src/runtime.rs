@@ -122,7 +122,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         screens.push(Screen::new(mode, TARGETS));
         (mode, Renderer::new(width, height)?, None)
     } else {
-        let (mut session, notifier) = LibSeatSession::new()?;
+        let (session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
         let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
         let (mut renderer, targets) =
@@ -144,6 +144,8 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         handle.insert_source(notifier, move |event, _, rt| {
             rt.process(|rt| match event {
                 SessionEvent::PauseSession => {
+                    eprintln!("axial: VT paused");
+                    rt.pending_vt = None;
                     input.suspend();
                     rt.reset_input(0..1)
                 }
@@ -156,7 +158,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         })?;
         handle.insert_source(backend, move |event, _, rt| {
             if session.is_active() {
-                rt.process(|rt| rt.input_event(event, &mut session));
+                rt.process(|rt| rt.input_event(event));
             }
         })?;
         handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
@@ -302,6 +304,7 @@ pub(super) struct Runtime<W> {
     error: Option<Box<dyn std::error::Error>>,
     drm_ready: bool,
     resumed: bool,
+    pub(super) pending_vt: Option<i32>,
     devices: Vec<UdevEvent>,
     rotations: std::collections::BTreeMap<String, crate::Rotation>,
     auto_outputs: bool,
@@ -338,6 +341,7 @@ impl<W: WindowManager> Runtime<W> {
             error: None,
             drm_ready: false,
             resumed: false,
+            pending_vt: None,
             devices: Vec::new(),
             rotations: Default::default(),
             auto_outputs: false,
@@ -568,6 +572,7 @@ impl<W: WindowManager> Runtime<W> {
         let mut gpu_deadline = None;
         let mut measuring = None;
         let mut submitted_lock = None;
+        let mut pause_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
         let preview_interval = self
@@ -588,10 +593,22 @@ impl<W: WindowManager> Runtime<W> {
                 return Err(error);
             }
             self.repeat_key(Instant::now())?;
-            let active = output.as_ref().is_none_or(|kms| kms.is_active());
+            let mut active = output.as_ref().is_none_or(|kms| kms.is_active());
+            if !active || self.resumed {
+                pause_deadline = None;
+            } else if let Some(deadline) = pause_deadline {
+                // Switching to the current VT can succeed without a pause event.
+                if Instant::now() >= deadline {
+                    pause_deadline = None;
+                    self.resumed = true;
+                } else {
+                    active = false;
+                }
+            }
             if active && let Some(kms) = output.as_deref_mut() {
                 if std::mem::take(&mut self.resumed) {
                     kms.resume()?;
+                    eprintln!("axial: VT active, restoring {} outputs", screens.len());
                     self.desktop.dirty |= Damage::OUTPUT;
                     for screen in screens.iter_mut() {
                         screen.dirty = true;
@@ -678,7 +695,7 @@ impl<W: WindowManager> Runtime<W> {
                         .get_mut(&self.desktop.outputs[index].viewport)
                         .unwrap()
                         .stats;
-                    if !active || !kms.connected(index) {
+                    if !active || self.pending_vt.is_some() || !kms.connected(index) {
                         if let Some(stats) = stats {
                             stats.discarded += 1;
                         }
@@ -712,7 +729,7 @@ impl<W: WindowManager> Runtime<W> {
                                     kms.refresh_connector(index)?;
                                     if kms.connected(index) {
                                         return Err(
-                                            format!("atomic KMS commit failed: {error}").into()
+                                            format!("atomic KMS commit failed on output {index} ({}x{}): {error}", screen.mode.width, screen.mode.height).into()
                                         );
                                     }
                                 }
@@ -829,6 +846,26 @@ impl<W: WindowManager> Runtime<W> {
                 None
             };
 
+            // Quiesce physical presentation before libseat can revoke DRM master.
+            // Keep dispatching until submitted flips really retire.
+            if active
+                && !self.stop
+                && gpu_deadline.is_none()
+                && flip_deadline.is_none()
+                && let Some(vt) = self.pending_vt.take()
+                && let Some(kms) = output.as_deref_mut()
+            {
+                match kms.switch_vt(vt) {
+                    Ok(()) => {
+                        active = false;
+                        pause_deadline = Some(Instant::now() + Duration::from_secs(1));
+                    }
+                    Err(e) => {
+                        eprintln!("axial: cannot switch to tty{vt}: {e}");
+                        self.desktop.dirty |= Damage::OUTPUT;
+                    }
+                }
+            }
             if gpu_deadline.is_none() {
                 self.control.confirm_lock();
             }
@@ -851,6 +888,7 @@ impl<W: WindowManager> Runtime<W> {
                 .find(|&i| {
                     let screen = &mut screens[i];
                     active
+                        && self.pending_vt.is_none()
                         && screen.flip.is_none()
                         && screen.retry.ready(now)
                         && (output.is_some() || now >= next_frame)
@@ -1079,6 +1117,7 @@ impl<W: WindowManager> Runtime<W> {
             timeout = [
                 gpu_deadline,
                 flip_deadline,
+                pause_deadline,
                 poll,
                 screens
                     .iter()

@@ -11,7 +11,6 @@ use smithay::{
             KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
         },
         libinput::LibinputInputBackend,
-        session::{Session, libseat::LibSeatSession},
     },
     input::{
         keyboard::Keycode,
@@ -186,11 +185,7 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
-    pub fn input_event(
-        &mut self,
-        event: InputEvent<LibinputInputBackend>,
-        session: &mut LibSeatSession,
-    ) -> Result<()> {
+    pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
         match event {
             InputEvent::Keyboard { event } => {
                 // Multiple devices share a seat. Report only the first press and last release.
@@ -201,9 +196,7 @@ impl<W: WindowManager> Runtime<W> {
                     if let Some(vt) = vt_number(code) {
                         let input = &self.inputs[0];
                         if state == KeyState::Pressed && input.ctrl_alt() {
-                            if let Err(e) = session.change_vt(vt) {
-                                eprintln!("axial: cannot switch to tty{vt}: {e}");
-                            }
+                            self.pending_vt = Some(vt);
                             return Ok(());
                         }
                         if state == KeyState::Released

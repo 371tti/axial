@@ -108,7 +108,7 @@ Active / Paused → Shutdown
 
 起動時に Session・GPU・Output・Mode・Format / Modifier を確定する。初期化不能な構成では原因を明示して終了する。
 
-物理キーボードの Ctrl + Alt + F1〜F12 から libseat に VT 切り替えを要求する。Session Pause 中はローカル入力と物理画面への新規描画・Commit を停止する。物理 Seat の押下状態を解放し、他の Seat やウィンドウは維持する。復帰時に入力を再開し、端子状態を確認して各画面を再設定・再描画する。Pause 中の経過時間で Page Flip をタイムアウトさせず、未完了の Scanout Buffer は実際の完了通知まで再利用しない。
+物理キーボードの Ctrl + Alt + F1〜F12 で VT 切り替えを予約する。実画面への新規提出を止め、描画中の処理と提出済み Page Flip の完了を待って Scanout を解除してから、libseat に切り替えを要求する。Session Pause 中はローカル入力と物理画面への新規描画・Commit を停止する。物理 Seat の押下状態を解放し、他の Seat やウィンドウは維持する。復帰時に入力を再開し、端子状態と他のセッションが使用した Plane の割り当てを取得し直して各画面を再設定・再描画する。Pause 中の経過時間で Page Flip をタイムアウトさせず、未完了の Scanout Buffer は実際の完了通知まで再利用しない。
 
 一時的な KMS エラーは有限の再試行を許容する。継続不能な場合は安全に停止する。
 

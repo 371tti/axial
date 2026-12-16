@@ -337,11 +337,27 @@ impl KmsOutput {
         self.kms.device.session.is_active()
     }
 
+    pub fn switch_vt(&mut self, vt: i32) -> Result<()> {
+        if self.outputs.iter().any(|o| o.scanout.queued.is_some()) {
+            return Err("cannot switch VT with outstanding KMS flips".into());
+        }
+        for i in 0..self.outputs.len() {
+            self.disable_idle(i)?;
+        }
+        self.kms.device.session.change_vt(vt)?;
+        Ok(())
+    }
+
     pub fn resume(&mut self) -> Result<()> {
         // Another VT may have replaced the CRTC state. Keep the front and
         // pending buffers reserved until a real flip transfers ownership.
         for i in 0..self.outputs.len() {
             let output = &mut self.outputs[i];
+            // Plane assignments (in particular the cursor) belong to the last
+            // DRM master. Rebuild the modeset from the current assignments.
+            let r = &mut output.requests;
+            (r.enable, r.disable, r.fb_id) =
+                self.kms.configs[i].modeset(&self.kms.device.card(), r.mode_blob)?;
             output.scanout.restore_mode = true;
             if output.scanout.queued.is_none() && std::mem::take(&mut output.retire_after_flip) {
                 self.disable_idle(i)?;
@@ -725,6 +741,23 @@ impl Config {
             .create_property_blob(&self.mode)?
             .as_blob()
             .ok_or("missing DRM mode blob")?;
+        let (enable, disable, fb_id) = self.modeset(card, mode_blob)?;
+        Ok(Requests {
+            targets,
+            enable,
+            disable,
+            framebuffers,
+            primary: self.primary,
+            fb_id,
+            mode_blob,
+        })
+    }
+
+    fn modeset(
+        &self,
+        card: &Card<'_>,
+        mode_blob: u64,
+    ) -> Result<(AtomicModeReq, AtomicModeReq, property::Handle)> {
         let mut enable = AtomicModeReq::new();
         let mut disable = AtomicModeReq::new();
         let crtc = u64::from(u32::from(self.crtc));
@@ -775,15 +808,7 @@ impl Config {
                 )?;
             }
         }
-        Ok(Requests {
-            targets,
-            enable,
-            disable,
-            framebuffers,
-            primary: self.primary,
-            fb_id,
-            mode_blob,
-        })
+        Ok((enable, disable, fb_id))
     }
 }
 
@@ -801,7 +826,7 @@ fn properties<H: ResourceHandle>(
             .ok_or_else(|| format!("missing DRM property {name}"))?
             .handle();
         enable.add_raw_property(object.into(), handle, value);
-        if matches!(name, "ACTIVE" | "MODE_ID" | "CRTC_ID") {
+        if matches!(name, "ACTIVE" | "MODE_ID" | "CRTC_ID" | "FB_ID") {
             disable.add_raw_property(object.into(), handle, 0);
         }
     }
