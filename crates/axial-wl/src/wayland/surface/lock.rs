@@ -81,9 +81,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
             covered: HashSet::new(),
             surfaces: HashMap::new(),
         });
-        state.suspend_captures();
-        state.popup_grabs.clear();
-        state.last_press.clear();
+        state.lock_outputs(true);
         state.events.push_back(WlEvent::LockChanged);
     }
 }
@@ -109,7 +107,7 @@ impl Dispatch<Lock, ()> for ProtocolState {
                     return;
                 }
                 state.lock = None;
-                state.resume_captures();
+                state.lock_outputs(false);
                 state.events.push_back(WlEvent::LockChanged);
             }
             lock::Request::Destroy => {
@@ -265,6 +263,7 @@ impl WaylandControl {
         }
     }
     pub fn release_grabs(&mut self, time: u32) {
+        self.state.popup_grabs.remove(&self.inputs[self.selected]);
         self.keyboard.unset_grab(&mut self.state);
         self.pointer
             .unset_grab(&mut self.state, SERIAL_COUNTER.next_serial(), time);

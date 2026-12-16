@@ -89,7 +89,7 @@ Core に実画面・仮想画面で共通の取得処理を設ける。公開側
 
 外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
 
-Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。許可された Portal にだけ公開する。Window Geometry 内の本体とサブサーフェスを合成し、サイズ変更時は取得先の寸法を再通知する。アンマップ時に取得を終了する。転送と[画面ロック](wayland.md#画面ロック)の規則は Viewport 取得と共通にする。
+Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。許可された Portal にだけ公開する。Window Geometry 内の本体とサブサーフェスを合成し、サイズ変更時は取得先の寸法を再通知する。アンマップ時に取得を終了する。転送は Viewport 取得と共通にする。個別 Window は物理出力に紐づかないので[画面ロック](wayland.md#画面ロック)中も取得できる。
 
 ### 現行の読み戻しと Headless
 

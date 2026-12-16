@@ -51,7 +51,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Copies {
     enabled: bool,
-    suspended: bool,
+    outputs_locked: bool,
     pub portal: bool,
     trace: bool,
     pending: Vec<CopyRequest>,
@@ -94,7 +94,7 @@ impl Copies {
         source: CaptureSource,
         output: &smithay::output::Output,
     ) {
-        if self.enabled && !self.suspended {
+        if self.enabled && !(self.outputs_locked && matches!(source, CaptureSource::Physical(_))) {
             let view = Viewport {
                 source,
                 output: output.clone(),
@@ -148,24 +148,15 @@ pub enum CaptureSource {
 type SourceBinding = Option<(CaptureSource, std::sync::Weak<()>)>;
 
 impl ProtocolState {
-    pub(super) fn suspend_captures(&mut self) {
-        self.copies.suspended = true;
-        for source in self.copies.targets.keys().copied().collect::<Vec<_>>() {
-            self.copies.stop_source(&self.display, source);
-        }
-    }
-
-    pub(super) fn resume_captures(&mut self) {
-        self.copies.suspended = false;
-        for (i, o) in self.outputs.iter().enumerate() {
-            if self.output_globals[i].is_some() {
-                self.copies
-                    .publish(&self.display, CaptureSource::Physical(i), o);
+    pub(super) fn lock_outputs(&mut self, locked: bool) {
+        self.copies.outputs_locked = locked;
+        for (i, output) in self.outputs.iter().enumerate() {
+            let source = CaptureSource::Physical(i);
+            if locked {
+                self.copies.stop_source(&self.display, source);
+            } else if self.output_globals[i].is_some() {
+                self.copies.publish(&self.display, source, output);
             }
-        }
-        for (&id, (o, _)) in &self.viewport_outputs {
-            self.copies
-                .publish(&self.display, CaptureSource::Virtual(id), o);
         }
     }
 
@@ -175,12 +166,10 @@ impl ProtocolState {
     }
 
     fn current_source(&self, id: CaptureSource, key: &std::sync::Weak<()>) -> bool {
-        self.lock.is_none()
-            && self
-                .copies
-                .targets
-                .get(&id)
-                .is_some_and(|o| key.as_ptr() == Arc::as_ptr(&o.viewers))
+        self.copies
+            .targets
+            .get(&id)
+            .is_some_and(|o| key.as_ptr() == Arc::as_ptr(&o.viewers))
     }
 }
 
@@ -592,7 +581,7 @@ impl WaylandControl {
     }
 
     pub fn window_capture_enabled(&self) -> bool {
-        self.state.copies.portal && !self.state.copies.suspended
+        self.state.copies.portal
     }
 
     pub fn update_window_source(&mut self, root: &super::WlSurface, id: u64, size: [u32; 2]) {
@@ -638,11 +627,6 @@ impl WaylandControl {
                 }
                 _ => None,
             })
-    }
-
-    pub fn screenshot_socket(&mut self) -> std::io::Result<OwnedFd> {
-        self.viewport_socket(CaptureSource::Physical(0))
-            .map(|(fd, _)| fd)
     }
 
     pub fn viewport_socket(&mut self, source: CaptureSource) -> std::io::Result<(OwnedFd, String)> {

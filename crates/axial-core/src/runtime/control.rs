@@ -49,23 +49,21 @@ pub(super) struct Controls {
     pool_start: Option<usize>,
     temporary: HashSet<usize>,
     pending: VecDeque<(usize, Answer)>,
-    submitted: HashMap<usize, ([u32; 2], Answer)>,
+    submitted: HashMap<usize, (usize, [u32; 2], Answer)>,
 }
 
 impl Controls {
-    pub fn stop_captures(&mut self) {
-        for sender in self
-            .pending
-            .drain(..)
-            .map(|(_, s)| s)
-            .chain(self.submitted.drain().map(|(_, (_, s))| s))
-        {
-            let _ = sender.send(Reply::Line("ERR session locked".into()));
-        }
-        for seat in &mut self.seats {
-            seat.keys.clear();
-            seat.buttons.clear();
-        }
+    fn stop_captures(&mut self, physical: impl Fn(usize) -> bool) {
+        let keep = |id, sender: &Answer| {
+            if physical(id) {
+                let _ = sender.send(Reply::Line("ERR session locked".into()));
+                return false;
+            }
+            true
+        };
+        self.pending.retain(|(id, sender)| keep(*id, sender));
+        self.submitted
+            .retain(|_, (id, _, sender)| keep(*id, sender));
     }
 
     pub fn pending(&self, id: usize) -> bool {
@@ -77,7 +75,7 @@ impl Controls {
             return false;
         };
         let (_, sender) = self.pending.remove(at).unwrap();
-        self.submitted.insert(output, (size, sender));
+        self.submitted.insert(output, (viewport, size, sender));
         true
     }
 
@@ -94,7 +92,7 @@ impl Controls {
     }
 
     pub fn complete(&mut self, output: usize, result: Result<FrameReadback>) -> Result<()> {
-        let Some((size, sender)) = self.submitted.remove(&output) else {
+        let Some((_, size, sender)) = self.submitted.remove(&output) else {
             return result.map(|_| ());
         };
         let reply = match result {
@@ -171,10 +169,6 @@ impl<W: WindowManager> Runtime<W> {
         let (tx, rx) = channel::channel::<Request>();
         handle.insert_source(rx, |msg, _, rt| {
             if let channel::Event::Msg((index, line, answer)) = msg {
-                if rt.control.locked() && !line.is_empty() {
-                    let _ = answer.send(Reply::Line("ERR session locked".into()));
-                    return;
-                }
                 rt.process(|rt| match index {
                     Some(index) => rt.request(index, &line, answer),
                     None => {
@@ -287,11 +281,42 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    fn physical_seat(&self, index: usize) -> bool {
+        index == 0
+            || self.controls.seats[index]
+                .viewport
+                .is_some_and(|id| self.desktop.output_for(id).is_some())
+    }
+
+    pub(crate) fn input_locked(&self) -> bool {
+        self.control.locked() && self.physical_seat(self.control.selected_seat())
+    }
+
+    pub(super) fn lock_changed(&mut self) -> Result<()> {
+        for index in 0..self.inputs.len() {
+            if self.physical_seat(index) {
+                self.reset_input(index)?;
+                self.management.disconnect(index, false);
+                if let Some(seat) = self.controls.seats.get_mut(index) {
+                    seat.keys.clear();
+                    seat.buttons.clear();
+                }
+            }
+        }
+        if self.control.locked() {
+            self.controls
+                .stop_captures(|id| self.desktop.output_for(id).is_some());
+        }
+        self.desktop.dirty |= Damage::OUTPUT;
+        Ok(())
+    }
+
     fn view_names(&self) -> String {
         self.desktop
             .views
-            .values()
-            .map(|v| v.name.as_str())
+            .iter()
+            .filter(|(id, _)| !self.control.locked() || self.desktop.output_for(**id).is_none())
+            .map(|(_, v)| v.name.as_str())
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -314,10 +339,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             _ => return Err("expected list, open NAME or create NAME WIDTHxHEIGHT".into()),
         };
-        let source = self
-            .desktop
-            .output_for(id)
-            .map_or(CaptureSource::Virtual(id), CaptureSource::Physical);
+        let source = self.desktop.capture_source(id);
         let (fd, output) = self.control.viewport_socket(source)?;
         let [width, height] = self.desktop.views[&id].size;
         Ok(Reply::Wayland(
@@ -436,6 +458,7 @@ impl<W: WindowManager> Runtime<W> {
     ) -> impl Iterator<Item = ([f64; 2], &CursorImageStatus)> {
         let desktop = &self.desktop;
         let size = desktop.views[&id].size;
+        let locked = self.control.locked();
         let primary = (desktop.active, desktop.pointer, &desktop.cursor);
         let others = self
             .controls
@@ -446,6 +469,9 @@ impl<W: WindowManager> Runtime<W> {
         std::iter::once(primary)
             .chain(others)
             .filter_map(move |(source_id, pointer, cursor)| {
+                if locked && desktop.output_for(source_id).is_some() {
+                    return None;
+                }
                 // Keep the owning pointer fixed even while its camera is animating.
                 if source_id == id {
                     return Some((pointer, cursor));
@@ -488,7 +514,9 @@ impl<W: WindowManager> Runtime<W> {
                 None if index == 0 => Some(self.desktop.active),
                 None => seat.viewport,
             };
-            if let Some(id) = id {
+            if id.is_some_and(|id| self.control.locked() && self.desktop.output_for(id).is_some()) {
+                let _ = answer.send(Reply::Line("ERR session locked".into()));
+            } else if let Some(id) = id {
                 self.controls.pending.push_back((id, answer));
             } else {
                 let _ = answer.send(Reply::Line("ERR unknown or unassigned viewport".into()));
@@ -529,6 +557,7 @@ impl<W: WindowManager> Runtime<W> {
         let op = args.next().unwrap_or("");
         let args: Vec<_> = args.collect();
         let primary = index == 0;
+        let locked = self.input_locked();
         let seat = &mut self.controls.seats[index];
         match (op, args.as_slice()) {
             ("list", []) => return Ok(self.view_names()),
@@ -561,6 +590,11 @@ impl<W: WindowManager> Runtime<W> {
                     .first()
                     .map(|name| self.desktop.viewport_id(name).ok_or("unknown viewport"))
                     .transpose()?;
+                if target.is_some_and(|id| {
+                    self.control.locked() && self.desktop.output_for(id).is_some()
+                }) {
+                    return Err("session locked".into());
+                }
                 if target == seat.viewport {
                     return Ok(String::new());
                 }
@@ -598,6 +632,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
             }
+            _ if locked => return Err("session locked".into()),
             _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
             ("info", []) => {
                 let (id, [x, y]) = self.input_target();

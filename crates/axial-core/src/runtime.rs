@@ -152,7 +152,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
                 SessionEvent::PauseSession => {
                     rt.pending_vt = None;
                     input.suspend();
-                    rt.reset_input(0..1)
+                    rt.reset_input(0)
                 }
                 SessionEvent::ActivateSession => {
                     input.resume().map_err(|_| "cannot resume libinput")?;
@@ -432,7 +432,7 @@ impl<W: WindowManager> Runtime<W> {
             }
         };
         let submit: Result<()> = (|| {
-            let hit = if cursor {
+            let hit = if cursor && !self.control.locked() {
                 let layout = self.wm.layout(&self.desktop.view(&self.control), now);
                 self.desktop.hit(&layout, None)?
             } else {
@@ -910,17 +910,12 @@ impl<W: WindowManager> Runtime<W> {
                 });
             let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;
-            let source_for = |id| {
-                self.desktop
-                    .output_for(id)
-                    .map_or(CaptureSource::Virtual(id), CaptureSource::Physical)
-            };
             let pending_view = views
                 .range(last_view + 1..)
                 .chain(views.range(..=last_view))
                 .map(|(&id, _)| id)
                 .find(|&id| {
-                    let source = source_for(id);
+                    let source = self.desktop.capture_source(id);
                     self.control.gpu_copy_pending(source)
                         || (matches!(source, CaptureSource::Virtual(_))
                             && screens[0].readback.is_none()
@@ -950,7 +945,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.outputs[screen_id].viewport
                 };
                 let output_id = if virtual_due { 0 } else { screen_id };
-                let source = source_for(viewport);
+                let source = self.desktop.capture_source(viewport);
                 let gpu_copy = if virtual_due {
                     self.control.begin_gpu_copy(source)
                 } else {
@@ -980,7 +975,7 @@ impl<W: WindowManager> Runtime<W> {
                     .wm
                     .layout(&self.desktop.view_for(&self.control, viewport), now);
                 let layout_time = layout_start.map(|start| start.elapsed());
-                let locked = self.control.locked();
+                let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
                 if !locked && viewport == self.desktop.active && !virtual_due {
                     self.refresh_pointer(&layout)?;
                     self.drain_wayland()?;
@@ -1166,14 +1161,8 @@ impl<W: WindowManager> Runtime<W> {
             };
             let update = match event {
                 WlEvent::LockChanged => {
-                    self.reset_input(0..self.inputs.len())?;
-                    self.desktop.dirty |= Damage::OUTPUT;
-                    if self.control.locked() {
-                        self.controls.stop_captures();
-                        self.management.close_all();
-                    } else {
-                        layers_changed = true;
-                    }
+                    self.lock_changed()?;
+                    layers_changed = true;
                     None
                 }
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
@@ -1337,7 +1326,7 @@ impl<W: WindowManager> Runtime<W> {
         if refresh_agents {
             self.refresh_agent_focus();
         }
-        if self.control.locked() {
+        if self.control.locked() && self.control.selected_seat() == 0 {
             self.lock_focus();
         }
         Ok(())
@@ -1400,7 +1389,8 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 Action::Screenshot => {
-                    if let Err(error) = self.clients.screenshot(&mut self.control) {
+                    let source = self.desktop.capture_source(self.input_target().0);
+                    if let Err(error) = self.clients.screenshot(&mut self.control, source) {
                         eprintln!("axial: screenshot: {error}");
                     }
                 }
@@ -1459,7 +1449,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn set_focus(&mut self, target: Option<WlSurface>) {
-        if self.control.locked() {
+        if self.input_locked() {
             return;
         }
         let old = self.control.keyboard_focus();

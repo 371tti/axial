@@ -1507,7 +1507,10 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
     server.add_output("DP-6-Viewport", MODE)?;
-    server.enable_screencopy(false, &[], None);
+    server.enable_screencopy(true, &[], None);
+    let independent = CaptureSource::Virtual(2);
+    server.publish_viewport(2, "remote", [800, 600]);
+    let _viewer = server.viewport_socket(independent)?;
     let acquire = |server: &mut WaylandControl| -> Result<_> {
         let (conn, qh, registry, client) = connect(server, &socket, &path)?;
         let manager: Manager =
@@ -1519,6 +1522,11 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     };
     let (conn, owner) = acquire(&mut server)?;
     assert!(server.viewport_socket(CaptureSource::Physical(0)).is_err());
+    assert!(server.viewport_socket(CaptureSource::Physical(1)).is_err());
+    assert!(server.capture_in_use(independent));
+    assert!(server.window_capture_enabled());
+    server.publish_viewport(3, "share", [800, 600]);
+    let _share = server.viewport_socket(CaptureSource::Virtual(3))?;
     let token = server.lock_id();
     server.covered(0, token.clone());
     server.covered(1, None);
@@ -1534,6 +1542,8 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     conn.flush()?;
     server.dispatch();
     assert!(!server.locked());
+    assert!(server.capture_in_use(independent));
+    assert!(server.capture_in_use(CaptureSource::Virtual(3)));
     assert!(server.viewport_socket(CaptureSource::Physical(0)).is_ok());
     drop(acquire(&mut server)?);
     server.dispatch();

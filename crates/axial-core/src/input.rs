@@ -130,41 +130,39 @@ fn forward(pressed: &mut HashMap<u32, bool>, code: u32, down: bool, decision: bo
 }
 
 impl<W: WindowManager> Runtime<W> {
-    pub(super) fn reset_input(&mut self, seats: std::ops::Range<usize>) -> Result<()> {
+    pub(super) fn reset_input(&mut self, seat: usize) -> Result<()> {
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .as_millis();
-        for seat in seats {
-            self.control.select_seat(seat);
-            self.control.release_grabs(time);
-            self.control.reset_activation();
-            let input = &mut self.inputs[seat];
-            input.prefix = None;
-            input.last_hit = None;
-            input.repeats = Default::default();
-            let keys = std::mem::take(&mut input.keys);
-            let buttons = std::mem::take(&mut input.buttons);
-            for (code, sent) in keys {
-                self.control
-                    .keyboard_input(code.into(), KeyState::Released, time, sent);
-                self.update(Event::KeyboardKey {
-                    key: code,
-                    pressed: false,
-                    repeat: false,
-                    grabbed: true,
-                })?;
+        self.control.select_seat(seat);
+        self.control.release_grabs(time);
+        self.control.reset_activation();
+        let input = &mut self.inputs[seat];
+        input.prefix = None;
+        input.last_hit = None;
+        input.repeats = Default::default();
+        let keys = std::mem::take(&mut input.keys);
+        let buttons = std::mem::take(&mut input.buttons);
+        for (code, sent) in keys {
+            self.control
+                .keyboard_input(code.into(), KeyState::Released, time, sent);
+            self.update(Event::KeyboardKey {
+                key: code,
+                pressed: false,
+                repeat: false,
+                grabbed: true,
+            })?;
+        }
+        for (button, sent) in buttons {
+            if sent {
+                self.control.pointer_button(button, false, time);
             }
-            for (button, sent) in buttons {
-                if sent {
-                    self.control.pointer_button(button, false, time);
-                }
-                self.update(Event::PointerButton {
-                    button,
-                    pressed: false,
-                    window: None,
-                    grabbed: true,
-                })?;
-            }
+            self.update(Event::PointerButton {
+                button,
+                pressed: false,
+                window: None,
+                grabbed: true,
+            })?;
         }
         self.control.select_seat(0);
         Ok(())
@@ -244,7 +242,7 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn axis(&mut self, amount: [f64; 2], frame: AxisFrame, time: u32) -> Result<()> {
         self.control.input_activity();
-        if self.control.locked() {
+        if self.input_locked() {
             self.control.pointer_axis(frame);
             return Ok(());
         }
@@ -269,7 +267,7 @@ impl<W: WindowManager> Runtime<W> {
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
-        if self.control.locked() {
+        if self.input_locked() {
             if self.control.any_keyboard_grab() {
                 self.control.release_grabs(time);
                 self.control.reset_activation();
@@ -399,7 +397,7 @@ impl<W: WindowManager> Runtime<W> {
         if old_output != desktop.active {
             self.switched_output()?;
         }
-        if self.control.locked() {
+        if self.input_locked() {
             self.set_pointer(position);
             self.lock_focus();
             let target = self.control.keyboard_focus().map(|s| (s, position));
@@ -425,7 +423,7 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
         self.control.input_activity();
         let index = self.control.selected_seat();
-        if self.control.locked() {
+        if self.input_locked() {
             if forward(&mut self.inputs[index].buttons, button, pressed, true) {
                 self.control.pointer_button(button, pressed, time);
             }
@@ -481,7 +479,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(crate) fn repoint(&mut self, time: u32) -> Result<()> {
-        if !self.control.locked() {
+        if !self.input_locked() {
             self.point(self.hit()?, time);
         }
         Ok(())

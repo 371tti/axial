@@ -5,7 +5,7 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-use axial_wl::WaylandControl;
+use axial_wl::{CaptureSource, WaylandControl};
 use nix::sys::signal::SigSet;
 
 use crate::Result;
@@ -98,13 +98,18 @@ impl Clients {
         ))
     }
 
-    pub fn screenshot(&mut self, control: &mut WaylandControl) -> Result<()> {
+    pub fn screenshot(
+        &mut self,
+        control: &mut WaylandControl,
+        source: CaptureSource,
+    ) -> Result<()> {
+        let (socket, name) = control.viewport_socket(source)?;
         // Only this child receives the pre-authorized connection.
         let mut cmd = Command::new("/usr/bin/grim");
         cmd.arg("-o")
-            .arg(control.primary_output_name())
+            .arg(name)
             .env("WAYLAND_SOCKET", "0")
-            .stdin(control.screenshot_socket()?);
+            .stdin(socket);
         self.spawn(cmd)?;
         Ok(())
     }

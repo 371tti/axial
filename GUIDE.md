@@ -32,7 +32,7 @@ target/debug/axial --headless 1280x720 --duration 30
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 
-**画面ロック**は `ext-session-lock-v1` 対応の外部クライアントを Axial 内から起動します。ロック中は RD・画面共有と外部操作を停止します。認証はロッククライアントが担当します。クライアントが異常終了しても解除されないため、初回の実機確認は作業を保存したテスト用セッションで行ってください。
+**画面ロック**は `ext-session-lock-v1` 対応の外部クライアントを Axial 内から起動します。ロックの対象は物理画面とその入力です。物理画面の共有は終了し、解除後は選び直す必要があります。**独立 Viewport への RD 接続・画面共有と個別ウィンドウの配信はロック中も続きます。** 同じ World を操作するため、RD での変更は手元にも反映されます。共有を残したくない場合は、ロック前に配信やサーバーを停止してください。認証はロッククライアントが担当します。クライアントが異常終了しても解除されないため、初回の実機確認は作業を保存したテスト用セッションで行ってください。
 
 自動ロックのタイミングは Shell または外部のアイドル監視クライアントで設定します。`ext-idle-notify-v1` は Seat ごとに通知します。動画などが `idle-inhibit` を要求していても、対象が完全に隠れると抑止を解除します。入力専用の通知と手動ロックには影響しません。
 
@@ -267,7 +267,7 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 `run.sh` は専用 D-Bus で [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
 
-**PrintScreen**（SysRq / Print）で `grim` が主 Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
+**PrintScreen**（SysRq / Print）で `grim` が操作中の Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
 
 動画が止まる場合は `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
 

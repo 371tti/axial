@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use axial_renderer::{
     DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
 };
-use axial_wl::{BufferUpdate, ShmFormat, SurfaceCommit, WaylandControl};
+use axial_wl::{BufferUpdate, CaptureSource, ShmFormat, SurfaceCommit, WaylandControl};
 use smithay::{
     backend::allocator::{
         Buffer,
@@ -300,6 +300,11 @@ impl Desktop {
 
     pub fn output_for(&self, viewport: usize) -> Option<usize> {
         self.outputs.iter().position(|o| o.viewport == viewport)
+    }
+
+    pub fn capture_source(&self, viewport: usize) -> CaptureSource {
+        self.output_for(viewport)
+            .map_or(CaptureSource::Virtual(viewport), CaptureSource::Physical)
     }
 
     pub fn active_output(&self) -> usize {

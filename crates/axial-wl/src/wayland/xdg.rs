@@ -270,10 +270,6 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        if self.lock.is_some() {
-            surface.send_popup_done();
-            return;
-        }
         let popup = PopupKind::from(surface);
         let Ok(root) = find_popup_root_surface(&popup) else {
             return;
