@@ -837,17 +837,13 @@ impl WaylandControl {
         self.keyboard.current_focus()
     }
 
-    pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32, forward: bool) {
+    pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
         self.keyboard
             .input(&mut self.state, key, key_state, serial, time, |_, _, _| {
-                if forward {
-                    FilterResult::Forward
-                } else {
-                    FilterResult::Intercept(())
-                }
+                FilterResult::<()>::Forward
             });
-        if forward && key_state == KeyState::Pressed {
+        if key_state == KeyState::Pressed {
             self.record_press(serial, self.keyboard.current_focus());
         }
     }

@@ -1101,7 +1101,6 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         38_u32.into(),
         smithay::backend::input::KeyState::Pressed,
         11,
-        true,
     );
     sync(&mut client, &mut server)?;
     let activation: XdgActivationV1 =
@@ -1142,7 +1141,6 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         38_u32.into(),
         smithay::backend::input::KeyState::Released,
         90,
-        true,
     );
     sync(&mut client, &mut server)?;
     assert_eq!(

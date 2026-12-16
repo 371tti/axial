@@ -81,8 +81,9 @@ impl Clients {
         output: &str,
         seat: &str,
     ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
+        // Exec the running build even if Cargo replaced its path during the session.
         let mut cmd = self.command(&[
-            std::env::current_exe()?.into(),
+            "/proc/self/exe".into(),
             "--wmc".into(),
             initial.into(),
             output.into(),

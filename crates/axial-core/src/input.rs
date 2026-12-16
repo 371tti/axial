@@ -144,8 +144,10 @@ impl<W: WindowManager> Runtime<W> {
         let keys = std::mem::take(&mut input.keys);
         let buttons = std::mem::take(&mut input.buttons);
         for (code, sent) in keys {
-            self.control
-                .keyboard_input(code.into(), KeyState::Released, time, sent);
+            if sent {
+                self.control
+                    .keyboard_input(code.into(), KeyState::Released, time);
+            }
             self.update(Event::KeyboardKey {
                 key: code,
                 pressed: false,
@@ -274,7 +276,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.lock_focus();
             }
             if forward(&mut self.inputs[index].keys, code, pressed, true) {
-                self.control.keyboard_input(key, state, time, true);
+                self.control.keyboard_input(key, state, time);
             }
             return Ok(());
         }
@@ -293,7 +295,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         if inhibited {
             if forward(&mut self.inputs[index].keys, code, true, true) {
-                self.control.keyboard_input(key, state, time, true);
+                self.control.keyboard_input(key, state, time);
             }
             return Ok(());
         }
@@ -318,8 +320,9 @@ impl<W: WindowManager> Runtime<W> {
                 && !grabbed
                 && focus == self.control.keyboard_focus();
             self.inputs[index].keys.insert(prefix.raw(), send);
-            self.control
-                .keyboard_input(prefix, KeyState::Pressed, at, send);
+            if send {
+                self.control.keyboard_input(prefix, KeyState::Pressed, at);
+            }
         }
         if disposition == InputDisposition::DeferKey {
             self.inputs[index].prefix = Some((key, time, self.control.keyboard_focus()));
@@ -331,7 +334,11 @@ impl<W: WindowManager> Runtime<W> {
             pressed,
             disposition == InputDisposition::Forward,
         );
-        self.control.keyboard_input(key, state, time, send);
+        // Smithay updates XKB even for intercepted keys. A focus change during
+        // Mod+C would give the panel a held Super without its matching release.
+        if send {
+            self.control.keyboard_input(key, state, time);
+        }
         Ok(())
     }
 
