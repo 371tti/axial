@@ -172,12 +172,13 @@ async fn stream(
 ) -> Result<()> {
     let (mut capture, mut encoder) =
         tokio::task::spawn_blocking(move || capture::Capture::new(view)).await??;
-    let mut sender = rd::video::Sender::new(config.bitrate);
+    let mut sender = rd::video::Sender::new(conn.datagram_send_buffer_space(), config.bitrate);
     let mut id = 0;
     let mut pending_key = None;
     let mut since_key = 0;
     let mut report = std::time::Instant::now();
     let mut sent = 0;
+    let mut prev = conn.stats();
     let mut frame = Vec::new();
     let interval = Duration::from_secs_f64(1. / config.fps as f64);
     let mut deadline = tokio::time::Instant::now();
@@ -188,9 +189,18 @@ async fn stream(
             capture.next().await
         };
         tokio::pin!(next);
+        // One early retry repairs a lost reference without waiting for the
+        // viewer's one-second idle refresh. Subsequent refreshes can change MTU.
+        let mut retry_key = pending_key.is_some();
+        let retry_at =
+            tokio::time::Instant::now() + (conn.rtt() * 4).max(Duration::from_millis(100));
         loop {
             tokio::select! {
                 result = &mut next, if pending_key.is_none() => { result?; break; }
+                _ = tokio::time::sleep_until(retry_at), if retry_key && pending_key.is_some() => {
+                    retry_key = false;
+                    sender.transmit(conn, id, &frame)?;
+                }
                 Some(request) = requests.recv() => match request {
                     Control::KeyReady(ready) if pending_key.is_some_and(|first| (first..=id).contains(&ready)) => {
                         pending_key = None;
@@ -225,24 +235,32 @@ async fn stream(
                 time::TimeValLike,
             };
             let cpu = getrusage(UsageWho::RUSAGE_SELF)?;
-            let queued = rd::video::QUEUE_BYTES - conn.datagram_send_buffer_space();
+            let stats = conn.stats();
+            let elapsed = report.elapsed().as_secs_f64();
+            let queued = sender.queued;
             eprintln!(
-                "RD {}  {:.1} fps  {} bps  dropped={}  queue={} B (~{:.1} ms)  RTT={:.1} ms  server CPU={} ms",
+                "RD {}  {:.1} fps  target={:.2} Mbps  UDP={:.2} Mbps  lost={}  dropped={}  queue={} B (~{:.1} ms)  RTT={:.1} ms  server CPU={} ms",
                 conn.remote_address(),
-                sent as f64 / report.elapsed().as_secs_f64(),
-                sender.bitrate,
+                sent as f64 / elapsed,
+                sender.bitrate as f64 / 1e6,
+                (stats.udp_tx.bytes - prev.udp_tx.bytes) as f64 * 8e-6 / elapsed,
+                stats.path.lost_packets - prev.path.lost_packets,
                 sender.dropped,
                 queued,
                 queued as f64 * 8000. / sender.bitrate as f64,
                 conn.rtt().as_secs_f64() * 1000.,
                 (cpu.user_time() + cpu.system_time()).num_milliseconds()
             );
+            prev = stats;
             report = std::time::Instant::now();
             sent = 0;
         }
         // At the quality limit, spend more time per frame instead of degrading detail.
-        let budget = Duration::from_secs_f64(frame.len() as f64 * 8. / bitrate as f64);
-        deadline = start + interval.max(budget);
+        let budget = |rate: u32| Duration::from_secs_f64(frame.len() as f64 * 8. / rate as f64);
+        // A temporarily reduced target must not postpone the next recovery
+        // check by seconds. Always respect the configured session limit.
+        let adaptive = budget(bitrate).min(Duration::from_millis(250));
+        deadline = start + interval.max(budget(config.bitrate)).max(adaptive);
     }
 }
 
