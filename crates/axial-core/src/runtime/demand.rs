@@ -130,6 +130,7 @@ impl<W: WindowManager> Runtime<W> {
         screens: &mut [Screen],
         now: Instant,
         interval: Option<Duration>,
+        active_outputs: bool,
     ) -> Callbacks {
         let mut schedule = Callbacks::default();
         let mut normal = HashSet::new();
@@ -137,7 +138,7 @@ impl<W: WindowManager> Runtime<W> {
         for (&id, view) in &self.desktop.views {
             let output = self.desktop.output_for(id);
             if let Some(i) = output {
-                if !self.desktop.outputs[i].connected {
+                if !active_outputs || !self.desktop.outputs[i].connected {
                     continue;
                 }
                 schedule.physical.extend(

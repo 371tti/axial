@@ -122,12 +122,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         screens.push(Screen::new(mode, TARGETS));
         (mode, Renderer::new(width, height)?, None)
     } else {
-        let (session, notifier) = LibSeatSession::new()?;
-        handle.insert_source(notifier, |event, _, rt| {
-            if matches!(event, SessionEvent::PauseSession) {
-                rt.stop = true;
-            }
-        })?;
+        let (mut session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
         let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
         let (mut renderer, targets) =
@@ -144,8 +139,25 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             ..device.info().mode
         };
         screens.push(Screen::new(mode, TARGETS));
-        handle.insert_source(axial_wl::input_backend(&session)?, |event, _, rt| {
-            rt.process(|rt| rt.input_event(event));
+        let backend = axial_wl::input_backend(&session)?;
+        let mut input = backend.context().clone();
+        handle.insert_source(notifier, move |event, _, rt| {
+            rt.process(|rt| match event {
+                SessionEvent::PauseSession => {
+                    input.suspend();
+                    rt.reset_input(0..1)
+                }
+                SessionEvent::ActivateSession => {
+                    input.resume().map_err(|_| "cannot resume libinput")?;
+                    rt.resumed = true;
+                    Ok(())
+                }
+            });
+        })?;
+        handle.insert_source(backend, move |event, _, rt| {
+            if session.is_active() {
+                rt.process(|rt| rt.input_event(event, &mut session));
+            }
         })?;
         handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
         (mode, renderer, Some(device.bind(targets)?))
@@ -289,6 +301,7 @@ pub(super) struct Runtime<W> {
     pub stop: bool,
     error: Option<Box<dyn std::error::Error>>,
     drm_ready: bool,
+    resumed: bool,
     devices: Vec<UdevEvent>,
     rotations: std::collections::BTreeMap<String, crate::Rotation>,
     auto_outputs: bool,
@@ -324,6 +337,7 @@ impl<W: WindowManager> Runtime<W> {
             stop: false,
             error: None,
             drm_ready: false,
+            resumed: false,
             devices: Vec::new(),
             rotations: Default::default(),
             auto_outputs: false,
@@ -574,9 +588,16 @@ impl<W: WindowManager> Runtime<W> {
                 return Err(error);
             }
             self.repeat_key(Instant::now())?;
-            if let Some(kms) = output.as_deref_mut() {
-                if !kms.is_active() {
-                    return Ok(());
+            let active = output.as_ref().is_none_or(|kms| kms.is_active());
+            if active && let Some(kms) = output.as_deref_mut() {
+                if std::mem::take(&mut self.resumed) {
+                    kms.resume()?;
+                    self.desktop.dirty |= Damage::OUTPUT;
+                    for screen in screens.iter_mut() {
+                        screen.dirty = true;
+                        screen.flip = screen.flip.map(|_| Instant::now() + FRAME_TIMEOUT);
+                        screen.retry = Retry::default();
+                    }
                 }
                 if !self.devices.is_empty() {
                     for event in self.devices.drain(..) {
@@ -657,7 +678,7 @@ impl<W: WindowManager> Runtime<W> {
                         .get_mut(&self.desktop.outputs[index].viewport)
                         .unwrap()
                         .stats;
-                    if !kms.connected(index) {
+                    if !active || !kms.connected(index) {
                         if let Some(stats) = stats {
                             stats.discarded += 1;
                         }
@@ -683,8 +704,11 @@ impl<W: WindowManager> Runtime<W> {
                                     self.complete_capture(index, result, None)?;
                                 }
                                 screen.dirty = true;
-                                if !matches!(error.raw_os_error(), Some(code) if code == Errno::EBUSY as i32 || code == Errno::EAGAIN as i32)
-                                {
+                                // Permission can be revoked just before libseat reports pause.
+                                if !matches!(
+                                    Errno::from_raw(error.raw_os_error().unwrap_or(0)),
+                                    Errno::EBUSY | Errno::EAGAIN | Errno::EACCES | Errno::EPERM
+                                ) {
                                     kms.refresh_connector(index)?;
                                     if kms.connected(index) {
                                         return Err(
@@ -706,7 +730,7 @@ impl<W: WindowManager> Runtime<W> {
             if gpu_deadline.is_some_and(|at| now >= at) {
                 return Err("GPU completion timed out, refusing to reuse the target".into());
             }
-            if let Some(kms) = output.as_deref_mut() {
+            if active && let Some(kms) = output.as_deref_mut() {
                 for (i, screen) in screens.iter_mut().enumerate() {
                     if screen.flip.is_some_and(|at| now >= at) {
                         kms.refresh_connector(i)?;
@@ -799,7 +823,11 @@ impl<W: WindowManager> Runtime<W> {
                     )?;
                 }
             }
-            let flip_deadline = screens.iter().filter_map(|s| s.flip).min();
+            let flip_deadline = if active {
+                screens.iter().filter_map(|s| s.flip).min()
+            } else {
+                None
+            };
 
             if gpu_deadline.is_none() {
                 self.control.confirm_lock();
@@ -808,7 +836,7 @@ impl<W: WindowManager> Runtime<W> {
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             self.damage_views(screens, now)?;
-            let callbacks = self.callbacks(screens, now, preview_interval);
+            let callbacks = self.callbacks(screens, now, preview_interval, active);
             let capture_requested = |i: usize| {
                 self.controls.pending(self.desktop.outputs[i].viewport)
                     || self
@@ -822,7 +850,8 @@ impl<W: WindowManager> Runtime<W> {
                 .chain(0..next_screen)
                 .find(|&i| {
                     let screen = &mut screens[i];
-                    screen.flip.is_none()
+                    active
+                        && screen.flip.is_none()
                         && screen.retry.ready(now)
                         && (output.is_some() || now >= next_frame)
                         && output
@@ -1051,7 +1080,11 @@ impl<W: WindowManager> Runtime<W> {
                 gpu_deadline,
                 flip_deadline,
                 poll,
-                screens.iter().filter_map(|s| s.retry.after).min(),
+                screens
+                    .iter()
+                    .filter_map(|s| s.retry.after)
+                    .filter(|_| active)
+                    .min(),
                 end,
                 self.inputs.iter().filter_map(Input::repeat_at).min(),
                 callbacks.wake,
@@ -1085,7 +1118,7 @@ impl<W: WindowManager> Runtime<W> {
             };
             let update = match event {
                 WlEvent::LockChanged => {
-                    self.reset_input()?;
+                    self.reset_input(0..self.inputs.len())?;
                     self.desktop.dirty |= Damage::OUTPUT;
                     if self.control.locked() {
                         self.controls.stop_captures();

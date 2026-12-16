@@ -6,6 +6,7 @@ pub use axial_renderer::{
     BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,
 };
 pub use desktop::DesktopView;
+pub use input::vt_number;
 pub use output::probe;
 pub use runtime::{Options, run};
 

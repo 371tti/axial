@@ -11,6 +11,7 @@ use smithay::{
             KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
         },
         libinput::LibinputInputBackend,
+        session::{Session, libseat::LibSeatSession},
     },
     input::{
         keyboard::Keycode,
@@ -39,7 +40,21 @@ struct KeyRepeat {
     next: Instant,
 }
 
+// XKB uses evdev + 8. F11 and F12 follow the numeric keypad.
+pub fn vt_number(code: u32) -> Option<i32> {
+    match code {
+        67..=76 => Some(code as i32 - 66),
+        95..=96 => Some(code as i32 - 84),
+        _ => None,
+    }
+}
+
 impl Input {
+    fn ctrl_alt(&self) -> bool {
+        let held = |key| self.keys.contains_key(&key);
+        (held(37) || held(105)) && (held(64) || held(108))
+    }
+
     pub(super) fn new(repeat_delay_ms: i32, repeat_rate: i32) -> Self {
         let repeat_interval = (repeat_rate > 0)
             .then(|| Duration::from_nanos((1_000_000_000 / repeat_rate as u64).max(1)));
@@ -116,11 +131,11 @@ fn forward(pressed: &mut HashMap<u32, bool>, code: u32, down: bool, decision: bo
 }
 
 impl<W: WindowManager> Runtime<W> {
-    pub(super) fn reset_input(&mut self) -> Result<()> {
+    pub(super) fn reset_input(&mut self, seats: std::ops::Range<usize>) -> Result<()> {
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .as_millis();
-        for seat in 0..self.inputs.len() {
+        for seat in seats {
             self.control.select_seat(seat);
             self.control.release_grabs(time);
             self.control.reset_activation();
@@ -133,27 +148,23 @@ impl<W: WindowManager> Runtime<W> {
             for (code, sent) in keys {
                 self.control
                     .keyboard_input(code.into(), KeyState::Released, time, sent);
-                if self.control.locked() {
-                    self.update(Event::KeyboardKey {
-                        key: code,
-                        pressed: false,
-                        repeat: false,
-                        grabbed: true,
-                    })?;
-                }
+                self.update(Event::KeyboardKey {
+                    key: code,
+                    pressed: false,
+                    repeat: false,
+                    grabbed: true,
+                })?;
             }
             for (button, sent) in buttons {
                 if sent {
                     self.control.pointer_button(button, false, time);
                 }
-                if self.control.locked() {
-                    self.update(Event::PointerButton {
-                        button,
-                        pressed: false,
-                        window: None,
-                        grabbed: true,
-                    })?;
-                }
+                self.update(Event::PointerButton {
+                    button,
+                    pressed: false,
+                    window: None,
+                    grabbed: true,
+                })?;
             }
         }
         self.control.select_seat(0);
@@ -175,12 +186,33 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
-    pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
+    pub fn input_event(
+        &mut self,
+        event: InputEvent<LibinputInputBackend>,
+        session: &mut LibSeatSession,
+    ) -> Result<()> {
         match event {
             InputEvent::Keyboard { event } => {
                 // Multiple devices share a seat. Report only the first press and last release.
                 let state = event.state();
                 if event.count() == u32::from(state == KeyState::Pressed) {
+                    // Only physical devices may switch the host VT, even during a grab.
+                    let code = event.key_code().raw();
+                    if let Some(vt) = vt_number(code) {
+                        let input = &self.inputs[0];
+                        if state == KeyState::Pressed && input.ctrl_alt() {
+                            if let Err(e) = session.change_vt(vt) {
+                                eprintln!("axial: cannot switch to tty{vt}: {e}");
+                            }
+                            return Ok(());
+                        }
+                        if state == KeyState::Released
+                            && !input.keys.contains_key(&code)
+                            && !input.prefix.as_ref().is_some_and(|(k, ..)| k.raw() == code)
+                        {
+                            return Ok(());
+                        }
+                    }
                     self.key(event.key_code(), state, event.time_msec())?;
                 }
             }
@@ -255,10 +287,8 @@ impl<W: WindowManager> Runtime<W> {
             }
             return Ok(());
         }
-        let held = |key| self.inputs[index].keys.contains_key(&key);
-        // XKB keycodes are evdev + 8. Keep the exit chord available during grabs.
-        if index == 0 && pressed && code == 9 && (held(37) || held(105)) && (held(64) || held(108))
-        {
+        // Keep the exit chord available during grabs.
+        if index == 0 && pressed && code == 9 && self.inputs[index].ctrl_alt() {
             self.stop = true;
             return Ok(());
         }

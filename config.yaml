@@ -83,4 +83,4 @@ shortcuts:
   up: Up
   down: Down
 
-# Ctrl+Alt+Esc はいつでも使える終了キーです。
+# Ctrl+Alt+Esc は終了、Ctrl+Alt+F1〜F12 は物理キーボードの TTY 切り替え用に予約しています。

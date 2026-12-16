@@ -133,8 +133,13 @@ impl Bindings {
         let mut commands = HashMap::new();
         let mut modes = HashMap::new();
         let mut bind = |chord: Chord, command: Command, value: &str| {
-            if chord.key == 9 && chord.modifiers & (CTRL | ALT) == CTRL | ALT {
-                return Err("Ctrl+Alt+Esc is reserved to exit Axial".to_string());
+            if chord.modifiers & (CTRL | ALT) == CTRL | ALT {
+                if chord.key == 9 {
+                    return Err("Ctrl+Alt+Esc is reserved to exit Axial".to_string());
+                }
+                if axial_core::vt_number(chord.key).is_some() {
+                    return Err(format!("{value} is reserved for VT switching"));
+                }
             }
             if let Some(previous) = commands.insert(chord, command) {
                 return Err(format!("shortcut {value:?} conflicts with {previous:?}"));
@@ -587,6 +592,9 @@ mod tests {
             "Mod+Left",
             "Mod+Q",
             "Ctrl+Alt+Esc",
+            "Ctrl+Alt+F1",
+            "Ctrl+Alt+F11",
+            "Ctrl+Alt+F12",
             "Home+Home",
             "Mod+NotAKey",
             "Mod+\0",

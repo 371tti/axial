@@ -102,10 +102,13 @@ Wayland の取得先は XRGB8888 の `wl_shm` と単一 plane の DMA-BUF に対
 ## Initialization / Error Handling
 
 ```text
-Initialize → Active → Shutdown
+Initialize → Active ⇄ Paused
+Active / Paused → Shutdown
 ```
 
 起動時に Session・GPU・Output・Mode・Format / Modifier を確定する。初期化不能な構成では原因を明示して終了する。
+
+物理キーボードの Ctrl + Alt + F1〜F12 から libseat に VT 切り替えを要求する。Session Pause 中はローカル入力と物理画面への新規描画・Commit を停止する。物理 Seat の押下状態を解放し、他の Seat やウィンドウは維持する。復帰時に入力を再開し、端子状態を確認して各画面を再設定・再描画する。Pause 中の経過時間で Page Flip をタイムアウトさせず、未完了の Scanout Buffer は実際の完了通知まで再利用しない。
 
 一時的な KMS エラーは有限の再試行を許容する。継続不能な場合は安全に停止する。
 

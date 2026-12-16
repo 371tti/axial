@@ -220,6 +220,7 @@ pub fn probe_scanout(
 struct Scanout {
     front: Option<usize>,
     queued: Option<usize>,
+    restore_mode: bool,
 }
 
 impl Scanout {
@@ -239,7 +240,8 @@ impl Scanout {
                 "attempt to scan out an unavailable target",
             ));
         }
-        commit(self.front.is_none())?;
+        commit(self.front.is_none() || self.restore_mode)?;
+        self.restore_mode = false;
         self.queued = Some(target);
         Ok(())
     }
@@ -333,6 +335,20 @@ impl KmsOutput {
 
     pub fn is_active(&self) -> bool {
         self.kms.device.session.is_active()
+    }
+
+    pub fn resume(&mut self) -> Result<()> {
+        // Another VT may have replaced the CRTC state. Keep the front and
+        // pending buffers reserved until a real flip transfers ownership.
+        for i in 0..self.outputs.len() {
+            let output = &mut self.outputs[i];
+            output.scanout.restore_mode = true;
+            if output.scanout.queued.is_none() && std::mem::take(&mut output.retire_after_flip) {
+                self.disable_idle(i)?;
+            }
+            self.refresh_connector(i)?;
+        }
+        Ok(())
     }
 
     pub fn event_fd(&self) -> io::Result<OwnedFd> {
@@ -478,6 +494,7 @@ impl KmsOutput {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Vec::new()),
             result => result?,
         };
+        let active = self.is_active();
         let mut flips = Vec::new();
         for event in events {
             if let Event::PageFlip(event) = event {
@@ -492,7 +509,7 @@ impl KmsOutput {
                     return Err("page flip on an unexpected CRTC".into());
                 };
                 output.1.scanout.complete()?;
-                if std::mem::take(&mut output.1.retire_after_flip) {
+                if active && std::mem::take(&mut output.1.retire_after_flip) {
                     self.disable_idle(index)?;
                 }
                 flips.push((index, event.duration, event.frame));
@@ -951,6 +968,27 @@ mod tests {
         state.complete().unwrap();
         assert!(state.complete().is_err());
         assert_eq!(state.available(), Some(0));
+    }
+
+    #[test]
+    fn resume_preserves_pending_flip_and_requires_modeset_until_commit_succeeds() {
+        let mut state = Scanout::default();
+        state.queue(0, |_| Ok(())).unwrap();
+        state.restore_mode = true;
+        assert_eq!(state.available(), None);
+        state.complete().unwrap();
+        assert_eq!(state.available(), Some(1));
+        assert!(
+            state
+                .queue(1, |_| Err(io::ErrorKind::WouldBlock.into()))
+                .is_err()
+        );
+        state
+            .queue(1, |modeset| {
+                assert!(modeset);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

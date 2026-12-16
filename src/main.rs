@@ -11,7 +11,7 @@ const HELP: &str =
        axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
 
-Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+Alt+Esc to exit.
+Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+Alt+F1..F12 to switch TTY, Ctrl+Alt+Esc to exit.
 --config FILE   Read this YAML file instead of $XDG_CONFIG_HOME/axial/config.yaml
 --check-config  Validate the settings without taking over a display
 --print-config  Print the annotated default configuration
