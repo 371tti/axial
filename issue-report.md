@@ -50,7 +50,7 @@
 - [x] **#29　描画負荷の評価と presentation-time**　GPU 利用率が高い。[Viewport ごとの描画計測](axial-architecture.md#viewport-ごとの描画計測)と [表示時刻通知](axial-architecture.md#presentation-feedback)を設計。オンスクリーン表示は通常の描画時だけ更新する。
   - 調査メモ　[Surface の commit](crates/axial-core/src/desktop.rs) で立てた `desktop.dirty` を [描画ループ](crates/axial-core/src/runtime.rs) が全画面に伝播する。片方だけを更新したときに、もう片方の合成回数と理由を計測する。負荷への寄与は未確認。
   - 調査メモ　[KMS](crates/axial-wl/src/kms.rs) は出力別の PageFlip 時刻を取得済み。GPU 実行時間と表示時刻は分けて扱う。
-- [x] **#30　再描画範囲と更新通知**　変更の影響を受ける Viewport だけを全面合成する。合成 FPS は維持し、[Frame Callback](axial-architecture.md#frame-callback) は Window が映る全領域のうち最も高い通知頻度に合わせる。
+- [x] **#30　再描画範囲と更新通知**　変更の影響を受ける Viewport だけを全面合成する。合成 FPS は維持し、サムネイルだけに映る Window の [Frame Callback](axial-architecture.md#frame-callback) に #10 の `thumbnail_fps` を共用する。
 
 ## 合意後の反映
 
@@ -121,11 +121,11 @@
 
 ## P2　描画性能・Wayland API
 
-- [ ] **#30　再描画範囲と更新通知**　#29 の計測を基にズーム倍率の閾値と通知頻度を調整する。矩形単位の部分再描画は必要性が確認できた場合に限る。
+- [ ] **#30　再描画範囲と更新通知**　矩形単位の部分再描画は #29 の計測で必要性が確認できた場合に限る。
   - [ ] 変更前後の表示範囲から再描画する Viewport を決める。
-  - [ ] 大幅なズームアウトで広がった範囲にだけ映る Window の通知を間引く。いずれかの Viewport の等倍枠に一部でも映れば通常頻度を保つ。
+  - [ ] ズームアウト時の枠外と画面下の一覧でサムネイルの通知制御を共通化する。いずれかの Viewport の等倍枠に一部でも映れば通常頻度を保つ。
   - [ ] 実機で無関係な出力が静止し、移動・縮小・終了後に描画欠けや残像がないことを確認。
-  - [ ] 実機で合成 FPS と Window への通知回数を別々に計測し、パンで等倍の枠をまたぐ場合と別画面の枠内にも映る場合に通常頻度へ戻ることを確認。
+  - [ ] #10 と合わせて `thumbnail_fps` が null・0・5 の各場合に合成 FPS と通知回数を別々に計測。パンで等倍枠をまたぐ場合と別画面の枠内にも映る場合に通常頻度へ戻ることを実機確認。
 - [ ] **#31　Shell 向けの画面ロック**　#8 の対応表と合わせて必要な Wayland API の範囲を決める。
   - [ ] 実機で複数出力・Seat のロックと解除を確認。
 - [ ] **#32　Window 単位のキャプチャ API**　既存の Viewport 共有と区別して対象を指定したい。
