@@ -229,9 +229,20 @@ shortcuts:
 
 ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
 
-起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。別のデスクトップですでに同じプロファイルのアプリが起動中の場合、そのプロセスに新規ウィンドウの要求が届くことがあります。別インスタンスが必要な場合だけ、たとえば `code --user-data-dir="$XDG_RUNTIME_DIR/axial-code" .` で一時プロファイルを指定できます。
+起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。
 
 GPU 共有に必要な機能がある環境では linux-dmabuf を公開します。対応形式は単一プレーンの ARGB8888 と XRGB8888 です。アプリが選ぶ描画方式はアプリやドライバにも依存します。動作比較には `es2gears_wayland -info` と `GSK_RENDERER=cairo zenity --info` を使えます。
+
+### VS Code や Edge が別のデスクトップに開く場合
+
+同じプロファイルのアプリが別のセッションで動いていると、`--new-window` を付けても先に起動したプロセスが新しいウィンドウを開くことがあります。Axial 内の端末で、対象のアプリだけ一時プロファイルで起動してみてください。
+
+```sh
+code --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/code.XXXXXXXX")" .
+microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX")" about:blank
+```
+
+この方法で表示できたら、普段の設定を使うには別セッションの同じアプリを終了してから、Axial で通常どおり起動します。一時プロファイルには普段の設定やログイン状態は引き継がれません。
 
 ### 画面外のプレビュー
 
