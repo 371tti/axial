@@ -214,6 +214,13 @@ Seat は Viewport への割り当てと Window へのフォーカスを別々に
 
 実画面と外部バッファは同じ Layout、当たり判定、合成を使う。消費先が決めるのは描画要求、提出先、完了通知。WM は対象 Viewport と評価時刻から一時的な Layout を生成する。描画順は配列順とし、Depth Buffer や数値 Layer は使わない。Group・Element Registry・SceneGraph は導入しない。
 
+### 複数 Seat の同時操作
+
+同じ Window・Viewport に対する WM 操作を同時に許可する。操作中の Seat に対象を占有させず、WM がイベントループの処理順に Rect を更新する。対象 ID、操作モード、軸ごとに動かす辺、グリッド未満の移動残量は Seat ごとに保持する。
+
+- 移動・パン・リサイズは毎回、最新の確定済み Rect に差分を適用する。リサイズの反対辺はその時点の位置に固定し、サイズ制約も毎回適用する。操作開始時の Rect で他の Seat の変更を上書きしない。
+- 最大化・全画面・WMC の `call` は受理時に配置を確定する。進行中の操作は次の入力からその Rect を基準に続ける。Wayland の Grab・Serial、モーダル制約、WMC の revision 検証は維持する。
+
 ## 6. Composition
 
 Core は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、Viewport 座標の DrawList を生成する。
