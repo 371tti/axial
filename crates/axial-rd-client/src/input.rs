@@ -1,69 +1,6 @@
 use axial_rd_protocol::Control;
 use std::collections::BTreeSet;
-use winit::{
-    event::{MouseButton, MouseScrollDelta, WindowEvent},
-    keyboard::PhysicalKey,
-    platform::scancode::PhysicalKeyExtScancode,
-};
-
-fn key(key: PhysicalKey) -> Option<u16> {
-    let scan = key.to_scancode()?;
-    #[cfg(target_os = "windows")]
-    let scan = match scan {
-        // Set 1 shares its basic block with evdev. Extended keys do not.
-        1..=83 | 86..=88 => scan,
-        0xe045 => 69,
-        0xe01c => 96,
-        0xe01d => 97,
-        0xe035 => 98,
-        0xe037 => 99,
-        0xe038 => 100,
-        0xe047 => 102,
-        0xe048 => 103,
-        0xe049 => 104,
-        0xe04b => 105,
-        0xe04d => 106,
-        0xe04f => 107,
-        0xe050 => 108,
-        0xe051 => 109,
-        0xe052 => 110,
-        0xe053 => 111,
-        0xe020 => 113,
-        0xe02e => 114,
-        0xe030 => 115,
-        0xe05e => 116,
-        0xe046 | 0xe11d45 => 119,
-        0xe05b => 125,
-        0xe05c => 126,
-        0xe05d => 127,
-        0xe019 => 163,
-        0xe022 => 164,
-        0xe010 => 165,
-        0xe024 => 166,
-        0xe06a => 158,
-        0xe069 => 159,
-        0xe067 => 173,
-        0xe068 => 128,
-        0xe065 => 217,
-        0xe066 => 156,
-        0xe032 => 172,
-        0xe06b => 157,
-        0xe021 => 140,
-        0xe06c => 155,
-        0xe06d => 226,
-        0x70 => 93,
-        0x73 => 89,
-        0x79 => 92,
-        0x7b => 94,
-        0x7d => 124,
-        0xe0f2 => 122,
-        0xe0f1 => 123,
-        0x64..=0x6e => 183 + scan - 0x64,
-        0x76 => 194,
-        _ => return None,
-    };
-    (1..=767).contains(&scan).then_some(scan as u16)
-}
+use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 
 #[derive(Default)]
 pub struct Input {
@@ -72,11 +9,15 @@ pub struct Input {
     wheel: [f64; 2],
 }
 impl Input {
-    pub fn escape(&self, event: &WindowEvent) -> bool {
-        matches!(event, WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
-            if event.state.is_pressed() && !event.repeat && key(event.physical_key) == Some(1))
+    pub fn escape(&self, code: u16, pressed: bool) -> bool {
+        code == 1
+            && pressed
             && (self.keys.contains(&29) || self.keys.contains(&97))
             && (self.keys.contains(&56) || self.keys.contains(&100))
+    }
+
+    pub fn key(&mut self, code: u16, pressed: bool) -> Option<Control> {
+        change(&mut self.keys, code, pressed).then_some(Control::Key { code, pressed })
     }
 
     pub fn release(&mut self) -> impl Iterator<Item = Control> + use<> {
@@ -95,15 +36,6 @@ impl Input {
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Control> {
         match event {
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } if !event.repeat => {
-                let code = key(event.physical_key)?;
-                let pressed = event.state.is_pressed();
-                change(&mut self.keys, code, pressed).then_some(Control::Key { code, pressed })
-            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let code = match button {
                     MouseButton::Left => 0x110,
@@ -138,5 +70,19 @@ fn change(held: &mut BTreeSet<u16>, code: u16, pressed: bool) -> bool {
         held.insert(code)
     } else {
         held.remove(&code)
+    }
+}
+
+#[test]
+fn local_escape_and_focus_loss_release_both_sides_of_modifiers() {
+    for (ctrl, alt) in [(29, 56), (97, 100)] {
+        let mut input = Input::default();
+        assert!(input.key(ctrl, true).is_some());
+        assert!(input.key(ctrl, true).is_none());
+        assert!(!input.escape(1, true));
+        input.key(alt, true);
+        assert!(input.escape(1, true));
+        assert_eq!(input.release().count(), 2);
+        assert!(!input.escape(1, true));
     }
 }

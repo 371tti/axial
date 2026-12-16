@@ -2,6 +2,9 @@
 #[cfg_attr(target_os = "linux", path = "grab/linux.rs")]
 mod grab;
 mod input;
+#[cfg(any(windows, test))]
+#[path = "grab/scancode.rs"]
+mod scancode;
 mod trust;
 mod viewer;
 

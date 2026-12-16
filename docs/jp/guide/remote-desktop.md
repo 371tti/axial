@@ -34,6 +34,8 @@ cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Vie
 
 全画面の対話接続では、マウスやトラックパッドの相対移動量をリモートに送ります。Windows では前面にある間、左右の Windows キーをそれぞれ接続先の Super キーとして扱い、Alt + Tab や Alt + F4 も接続先に送ります。OS や WM が予約するキー、入力の専有を許可しない環境では一部の操作が手元に残ります。手元も Axial の場合は本体をあわせて更新してください。
 
+Windows では `--stats` に `keyboard: foreground grab active` が出たら、左右の Windows キーと `Win + E` で手元のスタートメニューやエクスプローラーが開かないことを確認できます。専有の開始に失敗した場合はエラーで終了します。`Ctrl + Alt + Delete` は Windows が処理します。
+
 ## 画質と帯域
 
 既定は画質優先です。GPU の最高品質レベルで AV1 を符号化し、帯域が足りないときは更新頻度を下げます。既存の `rd.yaml` に設定が残っていても、次の指定でこの接続だけ最高画質を選べます。

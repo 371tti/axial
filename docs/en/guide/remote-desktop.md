@@ -34,6 +34,8 @@ cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Vie
 
 In a fullscreen interactive connection, relative mouse or trackpad movement is sent to the remote host. On Windows, while the client is foregrounded, the left and right Windows keys are sent as the corresponding Super keys, and Alt + Tab and Alt + F4 are also sent to the remote host. Some keys remain local when reserved by the OS or WM, or when the environment does not allow input capture. If the local machine is also running Axial, update the compositor as well.
 
+On Windows, wait for `keyboard: foreground grab active` with `--stats`. Press each Windows key and try `Win + E` to confirm that the local Start menu and File Explorer stay closed. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
+
 ## Image Quality and Bandwidth
 
 The default favors image quality. AV1 is encoded at the GPU's highest quality level, and the update rate is reduced when bandwidth is insufficient. Even if values remain in an existing `rd.yaml`, use these options to select the highest quality for this connection only.

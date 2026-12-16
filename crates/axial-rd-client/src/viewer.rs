@@ -22,6 +22,16 @@ struct Latest {
     size: [u32; 2],
 }
 
+pub(crate) enum ViewerEvent {
+    Error(anyhow::Error),
+    #[cfg(windows)]
+    Key {
+        owner: u32,
+        code: u16,
+        pressed: bool,
+    },
+}
+
 struct Viewer {
     keyboard: Option<Grab>,
     focused: bool,
@@ -31,7 +41,7 @@ struct Viewer {
     input: Input,
     tx: mpsc::Sender<Control>,
     video: watch::Sender<Latest>,
-    errors: winit::event_loop::EventLoopProxy<anyhow::Error>,
+    proxy: winit::event_loop::EventLoopProxy<ViewerEvent>,
     error: Option<anyhow::Error>,
     stats: Option<InputStats>,
 }
@@ -64,13 +74,29 @@ impl Viewer {
             return;
         }
         if self.tx.try_send(msg).is_err() {
-            self.user_event(events, anyhow::anyhow!("input connection stalled"));
+            self.fail(events, anyhow::anyhow!("input connection stalled"));
         } else if let Some(stats) = &mut self.stats {
             stats.sample(&self.tx);
         }
     }
 
-    fn focus(&mut self, focused: bool) {
+    fn fail(&mut self, events: &ActiveEventLoop, error: anyhow::Error) {
+        self.error.get_or_insert(error);
+        events.exit();
+    }
+
+    fn key(&mut self, events: &ActiveEventLoop, code: u16, pressed: bool) {
+        if self.input.escape(code, pressed) {
+            self.focus(events, false);
+            let window = self.window.as_ref().unwrap();
+            window.set_fullscreen(None);
+            window.set_minimized(true);
+        } else if let Some(msg) = self.input.key(code, pressed) {
+            self.send_input(events, msg);
+        }
+    }
+
+    fn focus(&mut self, events: &ActiveEventLoop, focused: bool) {
         if self.focused == focused {
             return;
         }
@@ -80,6 +106,17 @@ impl Viewer {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         self.keyboard = if focused && self.interactive {
+            #[cfg(windows)]
+            match Grab::new(window, self.proxy.clone()) {
+                Ok(grab) => {
+                    if self.stats.is_some() {
+                        eprintln!("keyboard: foreground grab active");
+                    }
+                    Some(grab)
+                }
+                Err(e) => return self.fail(events, e.context("Cannot grab keyboard")),
+            }
+            #[cfg(not(windows))]
             Grab::new(window)
                 .inspect_err(|e| eprintln!("Cannot inhibit local keyboard shortcuts: {e}"))
                 .ok()
@@ -100,10 +137,15 @@ impl Viewer {
             eprintln!("Cannot set pointer confinement: {e}");
         }
         window.set_cursor_visible(!focused);
+        if !focused {
+            for msg in self.input.release() {
+                self.send_input(events, msg);
+            }
+        }
     }
 }
 
-impl ApplicationHandler<anyhow::Error> for Viewer {
+impl ApplicationHandler<ViewerEvent> for Viewer {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -115,20 +157,20 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
             .with_inner_size(PhysicalSize::new(w, h));
         let window = match events.create_window(attrs) {
             Ok(w) => Arc::new(w),
-            Err(e) => return self.user_event(events, e.into()),
+            Err(e) => return self.fail(events, e.into()),
         };
         // Win32 only exposes the HWND on the event loop thread.
         let mut player = match Presenter::new(window.clone(), self.source, self.stats.is_some()) {
             Ok(player) => player,
-            Err(e) => return self.user_event(events, e),
+            Err(e) => return self.fail(events, e),
         };
         let mut frames = self.video.subscribe();
         self.video
             .send_modify(|f| f.size = window.inner_size().into());
         let focused = window.has_focus();
         self.window = Some(window);
-        self.focus(focused);
-        let errors = self.errors.clone();
+        self.focus(events, focused);
+        let proxy = self.proxy.clone();
         let control = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let rt = tokio::runtime::Handle::current();
@@ -147,19 +189,34 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        let _ = errors.send_event(e);
+                        let _ = proxy.send_event(ViewerEvent::Error(e));
                         break;
                     }
                 }
             }
         });
     }
-    fn user_event(&mut self, events: &ActiveEventLoop, error: anyhow::Error) {
-        self.error = Some(error);
-        events.exit();
+    fn user_event(&mut self, events: &ActiveEventLoop, event: ViewerEvent) {
+        match event {
+            ViewerEvent::Error(e) => self.fail(events, e),
+            #[cfg(windows)]
+            ViewerEvent::Key {
+                owner,
+                code,
+                pressed,
+            } => {
+                if self
+                    .keyboard
+                    .as_ref()
+                    .is_some_and(|grab| grab.owner() == owner)
+                {
+                    self.key(events, code, pressed);
+                }
+            }
+        }
     }
-    fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.focus(false);
+    fn exiting(&mut self, events: &ActiveEventLoop) {
+        self.focus(events, false);
     }
     fn device_event(&mut self, events: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if self.focused
@@ -172,21 +229,21 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
         match event {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(size) => self.video.send_modify(|f| f.size = size.into()),
-            WindowEvent::Focused(true) => self.focus(true),
-            event if self.focused => {
-                let escape = self.input.escape(&event);
-                if escape || matches!(event, WindowEvent::Focused(false)) {
-                    self.focus(false);
-                    for msg in self.input.release() {
-                        self.send_input(events, msg);
-                    }
-                } else if let Some(msg) = self.input.handle(event) {
-                    self.send_input(events, msg);
+            WindowEvent::Focused(focused) => self.focus(events, focused),
+            #[cfg(not(windows))]
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if self.focused && self.interactive && !event.repeat => {
+                use winit::platform::scancode::PhysicalKeyExtScancode;
+                if let Some(code @ 1..=767) = event.physical_key.to_scancode() {
+                    self.key(events, code as u16, event.state.is_pressed());
                 }
-                if escape {
-                    let window = self.window.as_ref().unwrap();
-                    window.set_fullscreen(None);
-                    window.set_minimized(true);
+            }
+            event if self.focused && self.interactive => {
+                if let Some(msg) = self.input.handle(event) {
+                    self.send_input(events, msg);
                 }
             }
             _ => {}
@@ -241,13 +298,13 @@ pub async fn run(
     interactive: bool,
     stats: bool,
 ) -> Result<quinn::SendStream> {
-    let events = EventLoop::<anyhow::Error>::with_user_event().build()?;
-    let errors = events.create_proxy();
+    let events = EventLoop::<ViewerEvent>::with_user_event().build()?;
+    let proxy = events.create_proxy();
     let (sender, mut controls) = mpsc::channel(4096);
     let (video, _) = watch::channel(Latest::default());
     let start = Instant::now();
     let reader = tokio::spawn({
-        let errors = errors.clone();
+        let proxy = proxy.clone();
         let frames = frames(conn, video.clone(), sender.clone(), stats);
         async move {
             let responses = async {
@@ -272,15 +329,15 @@ pub async fn run(
                 result=frames=>result.unwrap_err(),
                 result=responses=>result.unwrap_err(),
             };
-            let _ = errors.send_event(error);
+            let _ = proxy.send_event(ViewerEvent::Error(error));
         }
     });
     let writer = tokio::spawn({
-        let errors = errors.clone();
+        let proxy = proxy.clone();
         async move {
             while let Some(msg) = controls.recv().await {
                 if let Err(e) = send(&mut tx, &msg).await {
-                    let _ = errors.send_event(e);
+                    let _ = proxy.send_event(ViewerEvent::Error(e));
                     bail!("input stream closed")
                 }
             }
@@ -296,7 +353,7 @@ pub async fn run(
         input: Input::default(),
         tx: sender,
         video,
-        errors,
+        proxy,
         error: None,
         stats: stats.then_some(InputStats {
             start,
