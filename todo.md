@@ -12,7 +12,7 @@
 
 ## 情報待ち
 
-- [ ] **#28 P0**　Windows / Intel Arc（Core Ultra 7 Gen 2）、1920×1080 の RD 対話接続で、最初の入力応答後、AV1 復号コマンドの記録中に `0xc0000005` で終了する。復号先スロット明示後の実機結果待ち。[`--probe` と `--stats`](GUIDE.md#リモートデスクトップ) の最終行・終了コードを確認する。表示が続くようになったら、旧 RD で映像更新中も入力が時々しか届かなかった症状を `queued`・`acknowledged` で確認する。
+- [ ] **#28 P0**　Windows / Intel Arc（Core Ultra 7 Gen 2）、1920×1080 の RD で [`--probe` と `--stats`](GUIDE.md#リモートデスクトップ) ともに `vkCmdDecodeVideoKHR` 内で `0xc0000005`。[`pFilmGrain` の NULL 参照の報告](https://github.com/IGCIT/Intel-GPU-Community-Issue-Tracker-IGCIT/issues/1488)に基づく変更後の実機結果待ち。復号できたら映像の破損と、旧 RD で映像更新中も入力が時々しか届かなかった症状の有無を確認する。
 
 ## 新規報告
 

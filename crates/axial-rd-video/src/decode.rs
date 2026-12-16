@@ -161,6 +161,10 @@ impl Decoder {
         pic.pCDEF = &cdef;
         pic.pLoopRestoration = &restoration;
         pic.pSegmentation = &segmentation;
+        // Intel's Windows driver can read pFilmGrain even with apply_grain off
+        // (IGCIT #1488). Keep the flags off and supply valid storage for the call.
+        let grain: StdVideoAV1FilmGrain = unsafe { std::mem::zeroed() };
+        pic.pFilmGrain = &grain;
         let sizes = [data.len() as u32 - h.offset];
         let offsets = [h.offset];
         let mut av1 = vk::VideoDecodeAV1PictureInfoKHR::default()
