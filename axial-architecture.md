@@ -691,6 +691,16 @@ Buffer Release は Client Memory の利用終了に基づいて独立に処理�
 
 WL は Input Device・Seat・Serial・Focus・Grab を管理する。WM は操作の消費・Focus 方針・Window 操作を決定する。
 
+#### Seat 単位の入力インターフェイス（#14 目標仕様）
+
+物理デバイス、Wayland の仮想入力、RD からの入力は、入力元の境界で対象 Seat とイベントを確定し、共通の処理へ渡す。キー・ボタンの押下と解放、ポインタ移動、スクロールは Seat ごとに順序を保ち、同じ規則で WM 操作とクライアントへの転送を判断する。
+
+Seat の事前確保、接続への貸し出し、Viewport への割り当ては Axial が管理する。外部入力はその接続に許可した Seat にだけ送る。未割り当て時に別の Seat や Viewport へ転送しない。同じ Viewport を操作する複数の Seat でも入力状態を分け、切断時は該当 Seat の押下を解放してから返却する。
+
+外部公開には、許可した Seat への配送を保証できる既存の Wayland プロトコルを優先する。入力元ごとのプロトコルや接続方式は共通処理に持ち込まない。
+
+#### 入力位置の判定
+
 Core は WM の論理 Layout と WL の確定済み SurfaceTree から Hit Test を行う。
 
 ```text
