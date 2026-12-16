@@ -583,6 +583,8 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
 
+Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。転送と[画面ロック](#画面ロック)の規則は Viewport 取得と共通にする。
+
 #### 現行の読み戻し
 
 物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付ける。実画面と共有する画像は当該出力の PageFlip 完了時に返す。カーソル除外の取得専用画像は画面へ提出せず、GPU 完了時に返す。異なる出力の完了順序には依存しない。
@@ -666,13 +668,21 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 `wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
 
-必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
+要求・イベント・エラー・オブジェクトの寿命は各 Wayland プロトコルの仕様に従う。必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
 
 前面化には Seat のフォーカスと入力シリアルを検証した有効期間 5 秒の単発トークンを使う。Seat の再割り当て時に失効させる。クリップボード管理 API は起動したシェル自身に限定する。
 
 プロセスをまたぐ親子関係も同じ重なり順で扱う。親を持つ子は Viewport 中央に初期配置し、親の前面化時にはモーダルな子へのフォーカスを優先する。WM が消費した相対移動はアプリに送らない。
 
 基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
+
+### 画面ロック
+
+[ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) を使い、認証とロック画面 UI は外部クライアントに任せる。Axial はセッション全体のロック状態を管理する。
+
+- ロック開始時に全 Seat から通常のクライアントへの入力を止め、全 Viewport で通常の内容を隠す。追加出力も含め、ロック画面がない出力は不透明な単色で覆う。全出力で切り替えを確認してから `locked` を通知する。
+- ロック中は Window・Viewport の取得を禁止する。既存の配信も停止し、RD と Computer Use からの入力を受け付けない。
+- ロッククライアントが異常終了してもロックを維持する。
 
 ### Shell からの Window 操作
 
