@@ -4,6 +4,8 @@
 
 ## 物理出力
 
+実画面の登録時に DRM コネクター名へ `-Viewport` を付け、Viewport と `wl_output` の共通名とする。例は `DP-5-Viewport`。検出順による連番は使わない。
+
 物理出力では同じ GPU の GBM、Vulkan、Atomic KMS を使う。Scanout 用の形式とメモリ配置は、[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)とは別に検証する。
 
 ```text

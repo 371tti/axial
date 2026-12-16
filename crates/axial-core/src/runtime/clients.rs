@@ -101,7 +101,8 @@ impl Clients {
     pub fn screenshot(&mut self, control: &mut WaylandControl) -> Result<()> {
         // Only this child receives the pre-authorized connection.
         let mut cmd = Command::new("/usr/bin/grim");
-        cmd.args(["-o", "Axial-1"])
+        cmd.arg("-o")
+            .arg(control.primary_output_name())
             .env("WAYLAND_SOCKET", "0")
             .stdin(control.screenshot_socket()?);
         self.spawn(cmd)?;

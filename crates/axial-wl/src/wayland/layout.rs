@@ -408,8 +408,8 @@ mod tests {
             height: 80,
             refresh_millihz: 60000,
         };
-        let mut wl = WaylandControl::new(mode, &Default::default()).unwrap();
-        wl.add_output(mode).unwrap();
+        let mut wl = WaylandControl::new("DP-5-Viewport", mode, &Default::default()).unwrap();
+        wl.add_output("DP-6-Viewport", mode).unwrap();
         wl.state.outputs[1].change_current_state(None, None, None, Some((-50, -80).into()));
         let above = |wl: &WaylandControl| wl.pointer_output(0, [10., 1.], [10., -5.]);
         assert_eq!(above(&wl), (1, [60., 75.]));

@@ -104,7 +104,8 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
     let mut screens = Vec::new();
-    let (mode, mut renderer, mut output) = if let Some([width, height]) = options.headless {
+    let (primary, mode, mut renderer, mut output) = if let Some([width, height]) = options.headless
+    {
         if !options.secondary.is_empty() || options.output.is_some() || width == 0 || height == 0 {
             return Err(
                 "--headless needs positive dimensions and excludes physical outputs".into(),
@@ -120,7 +121,12 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             refresh_millihz: hz * 1000,
         };
         screens.push(Screen::new(mode, TARGETS));
-        (mode, Renderer::new(width, height)?, None)
+        (
+            "Axial-1".to_owned(),
+            mode,
+            Renderer::new(width, height)?,
+            None,
+        )
     } else {
         let (session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
@@ -161,10 +167,15 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
             }
         })?;
         handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
-        (mode, renderer, Some(device.bind(targets)?))
+        (
+            format!("{}-Viewport", device.info().name),
+            mode,
+            renderer,
+            Some(device.bind(targets)?),
+        )
     };
     let size = [mode.width, mode.height];
-    let mut control = WaylandControl::new(mode, &options.keyboard)?;
+    let mut control = WaylandControl::new(&primary, mode, &options.keyboard)?;
     if output.is_some() {
         control.enable_output_management();
     }
@@ -330,7 +341,7 @@ impl<W: WindowManager> Runtime<W> {
         );
         Ok(Self {
             wm,
-            desktop: Desktop::new(size, &renderer)?,
+            desktop: Desktop::new(control.primary_output_name(), size, &renderer)?,
             control,
             inputs: vec![input],
             clients,
@@ -509,7 +520,7 @@ impl<W: WindowManager> Runtime<W> {
         origin: Option<[i64; 2]>,
     ) -> Result<()> {
         let x = i32::try_from(screens.iter().map(|s| i64::from(s.mode.width)).sum::<i64>())?;
-        let label = format!("Axial-{}", screens.len() + 1);
+        let label = format!("{name}-Viewport");
         if self.desktop.viewport_id(&label).is_some() {
             return Err(format!("viewport {label} already exists").into());
         }
@@ -531,7 +542,7 @@ impl<W: WindowManager> Runtime<W> {
                 let view = crate::desktop::Viewport::new(&self.renderer, label, [width, height])?;
                 let rect = axial_management::Rect::new(origin, [width, height])
                     .ok_or("viewport outside World")?;
-                self.control.add_output(mode)?;
+                self.control.add_output(&view.name, mode)?;
                 Ok((mode, ids, view, rect))
             })();
             if result.is_err() {

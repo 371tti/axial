@@ -125,7 +125,7 @@ target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 1
 
 `--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面の左下を示す World 座標です。右と上が正で、負の座標も使えます。中央のグリッド領域が最寄りの交点に揃います。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
 
-初期配置は主画面から指定順に右へ並びます。実画面の位置は `wlr-randr --output Axial-2 --pos 0,-2160` のように変更できます。負の Y は上側です。同じセッションで再接続しても位置を保持します。カメラの位置は変わりません。表示モードの変更には対応していません。
+初期配置は主画面から指定順に右へ並びます。実画面の位置は `wlr-randr --output DP-6-Viewport --pos 0,-2160` のように変更できます。負の Y は上側です。同じセッションで再接続しても位置を保持します。カメラの位置は変わりません。表示モードの変更には対応していません。
 
 すべての物理画面で seat0 を共有し、ポインタを上下左右の接している辺から移すと移動先のカメラを Mod で操作できます。操作中と Grab 中は移動しません。パネルとそのポップアップは Shell が指定した出力に表示します。出力を省略した場合は主画面に表示します。画面共有は出力ごとに選べます。端子を外すと Viewport を保持したまま wl_output を解除し、パネルとその出力の画面共有を閉じます。再接続したら、共有先を選び直してください。
 
@@ -261,7 +261,7 @@ sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire w
 AXIAL_PORTAL=1 ./run.sh DP-5 60
 ```
 
-他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport にも通常の `wl_output` と Shell を提供します。
+他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。実画面は登録時のコネクター名に `-Viewport` が付きます。例えば `DP-5-Viewport`、`HDMI-A-1-Viewport` です。ヘッドレスの主画面は `Axial-1` です。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport にも通常の `wl_output` と Shell を提供します。
 
 配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。取得先が DMA-BUF なら GPU 内でコピーします。`wl_shm` では実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて読み戻します。ウィンドウ共有に対応した Portal では、対象ウィンドウの本体とサブサーフェスだけを取得できます。別ウィンドウが手前に重なっても映りません。
 
@@ -298,7 +298,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
    cargo run -p axial-rd-client -- alice@192.168.1.10 --list
    cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --size 1920x1080
-   cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
+   cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Viewport --view-only
    ```
 
 **手元に戻るには Ctrl + Alt + Esc** を押します。接続を維持したまま最小化し、ウィンドウを選び直すと全画面に戻ります。切断するには最小化後にタスクバーなどからウィンドウを閉じます。
@@ -388,7 +388,7 @@ target/debug/axial --headless 1280x720 --duration 120 --agent alice --agent bob 
 | `list` | Viewport 名を空白区切りで取得 |
 | `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない |
 | `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
-| `attach NAME` | 追加 Seat の入力先を選択。物理画面は `Axial-1`、`Axial-2` など |
+| `attach NAME` | 追加 Seat の入力先を選択。物理画面は `DP-5-Viewport` など |
 | `detach` | 入力先を外し、Seat と Viewport は残す |
 | `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
 | `windows` | ウィンドウごとの `ID,X,Y,幅,高さ` を空白区切りで返す。座標は画面基準、画面外も含む |

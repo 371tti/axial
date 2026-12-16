@@ -410,10 +410,14 @@ impl WaylandControl {
         Ok(())
     }
 
-    pub fn new(mode: OutputMode, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
+    pub fn new(
+        name: &str,
+        mode: OutputMode,
+        config: &KeyboardConfig,
+    ) -> Result<Self, Box<dyn Error>> {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
-        let output = Self::make_output(0, mode, (0, 0))?;
+        let output = Self::make_output(name, mode, (0, 0))?;
         screencopy::desktop_outputs(&handle);
         foreign::register(&handle);
         idle::register(&handle);
@@ -526,7 +530,7 @@ impl WaylandControl {
     }
 
     fn make_output(
-        index: usize,
+        name: &str,
         mode: OutputMode,
         position: (i32, i32),
     ) -> Result<Output, Box<dyn Error>> {
@@ -537,12 +541,12 @@ impl WaylandControl {
             return Err("Wayland output mode must be positive".into());
         }
         let output = Output::new(
-            format!("Axial-{}", index + 1),
+            name.to_owned(),
             PhysicalProperties {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
                 make: "Axial".into(),
-                model: format!("Physical viewport {}", index + 1),
+                model: name.to_owned(),
             },
         );
         let output_mode = Mode {
@@ -559,7 +563,11 @@ impl WaylandControl {
         Ok(output)
     }
 
-    pub fn add_output(&mut self, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
+    pub fn primary_output_name(&self) -> String {
+        self.state.outputs[0].name()
+    }
+
+    pub fn add_output(&mut self, name: &str, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
         let index = self.state.outputs.len();
         let x = self
             .state
@@ -572,7 +580,7 @@ impl WaylandControl {
             })
             .max()
             .unwrap_or(0);
-        let output = Self::make_output(index, mode, (x.try_into()?, 0))?;
+        let output = Self::make_output(name, mode, (x.try_into()?, 0))?;
         let global = output.create_global::<ProtocolState>(&self.state.display);
         self.state
             .copies
@@ -605,8 +613,11 @@ impl WaylandControl {
         mode: OutputMode,
     ) -> Result<(), Box<dyn Error>> {
         let state = &mut self.state;
-        let output =
-            Self::make_output(index, mode, state.outputs[index].current_location().into())?;
+        let output = Self::make_output(
+            &state.outputs[index].name(),
+            mode,
+            state.outputs[index].current_location().into(),
+        )?;
         state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
         state
             .copies

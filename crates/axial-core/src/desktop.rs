@@ -274,10 +274,10 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
+    pub fn new(name: String, size: [u32; 2], renderer: &Renderer) -> Result<Self> {
         Ok(Self {
             next_view: 1,
-            views: BTreeMap::from([(0, Viewport::new(renderer, "Axial-1".into(), size)?)]),
+            views: BTreeMap::from([(0, Viewport::new(renderer, name, size)?)]),
             outputs: vec![DisplayBinding {
                 viewport: 0,
                 connected: true,
