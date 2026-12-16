@@ -9,6 +9,3 @@ anyhow = "1"
 ash = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 ash-window = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 raw-window-handle = { version = "0.6", features = ["std"] }
-
-[build-dependencies]
-naga = { version = "27", features = ["wgsl-in", "spv-out"] }

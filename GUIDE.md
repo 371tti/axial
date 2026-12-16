@@ -279,7 +279,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-[RD](docs/remote-desktop.md) を使うには、ホストに Vulkan Video AV1 のハードウェア符号化、クライアントに同じ形式のハードウェア復号が必要です。Windows でのクライアントのビルドには Rust の MSVC ツールチェーンと Visual Studio の C++ ビルドツール、Windows SDK を使います。
+[RD](docs/remote-desktop.md) を使うには、ホストに Vulkan Video AV1 のハードウェア符号化、クライアントに同じ形式のハードウェア復号が必要です。Windows でのクライアントのビルドには Rust の MSVC ツールチェーンと Visual Studio の C++ ビルドツール、Windows SDK、Slang コンパイラが必要です。PowerShell で `Get-Command slangc` が通るように `slangc.exe` のディレクトリを PATH に追加してからビルドします。
 
 1. ホストで初回登録またはパスワード変更時に `cargo run -p axial-rd-server -- passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
 

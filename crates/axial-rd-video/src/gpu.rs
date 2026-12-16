@@ -523,10 +523,10 @@ impl Gpu {
             }));
             self.update_descriptor_sets(&writes, &[]);
         }
-        self.pipeline = self.compute_pipeline(shader, c"main")?;
+        self.pipeline = self.compute_pipeline(shader)?;
         Ok(())
     }
-    pub fn compute_pipeline(&self, shader: &[u8], name: &CStr) -> Result<vk::Pipeline> {
+    pub fn compute_pipeline(&self, shader: &[u8]) -> Result<vk::Pipeline> {
         unsafe {
             let words = ash::util::read_spv(&mut std::io::Cursor::new(shader))?;
             let module = self
@@ -534,7 +534,7 @@ impl Gpu {
             let stage = vk::PipelineShaderStageCreateInfo::default()
                 .module(module)
                 .stage(vk::ShaderStageFlags::COMPUTE)
-                .name(name);
+                .name(c"main");
             let result = self.create_compute_pipelines(
                 vk::PipelineCache::null(),
                 &[vk::ComputePipelineCreateInfo::default()

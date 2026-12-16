@@ -244,10 +244,8 @@ impl Decoder {
         );
         let mut gpu = Gpu::new(false, None, None)?;
         let video = Codec::new(&mut gpu, Mode::Probe, size)?;
-        gpu.probe_pipeline = gpu.compute_pipeline(
-            include_bytes!(concat!(env!("OUT_DIR"), "/decode.spv")),
-            c"summarize",
-        )?;
+        gpu.probe_pipeline =
+            gpu.compute_pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/summarize.spv")))?;
         let (report, memory) = gpu.buffer(
             vk::BufferCreateInfo::default()
                 .size(16)
