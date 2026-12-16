@@ -23,8 +23,7 @@ ime: fcitx5
 # ── 端末とグリッド ─────────────────────────────────
 # 最初が実行ファイル、以降が引数です。空白を含む引数は引用符で囲みます。
 terminal: [konsole, --separate]
-# セッション開始時に起動するデスクトップシェル。例 [noctalia]
-shell: []
+shell: []               # Dux Modular Shell を起動する場合は [dms, run]
 preallocated_seats: 1   # アプリ起動前に公開する予備の入力 Seat 数。Viewport 数は制限しない
 thumbnail_fps: null     # Mod 中の画面外プレビュー。null で非表示、0 で更新要求なし、正数で毎秒の更新要求上限
 grid: [120, 135]         # 横・縦の順。単位は論理ピクセル
@@ -51,6 +50,7 @@ shortcuts:
   # キー名は Linux KEY_* 名（KEY_ は省略可）。null で標準動作を解除します。
   commands: {}
   # commands:
+  #   Mod+Space: [dms, ipc, call, launcher, toggle]
   #   Calc: [kcalc]
   #   Mod+E: [dolphin]
   #   BrightnessUp: [brightnessctl, set, "+5%"]

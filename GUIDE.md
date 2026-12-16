@@ -218,18 +218,18 @@ animation:
 
 ## シェルとアプリの起動
 
-YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
-
-Noctalia 5.7.0 で画面外や最小化中のウィンドウもタスクバーから選ぶには、タスクバーの設定で `show_all_outputs = true` を指定します。選択すると対象の位置までカメラが移動します。この版では RD の追加画面にもバーを表示できますが、操作できるポインタは最初の Seat に限られます。
-
-Noctalia のランチャーを使う場合は、次の設定を既存の YAML に統合します。再起動後に Mod + Space でランチャーを開き、アプリ名を入力して Enter で起動できます。端末から開くコマンドは `noctalia msg panel-open launcher` です。
+[Dux Modular Shell（DMS）](https://duxlabs.dev/docs/dms/installation/) を使う場合、Arch Linux / CachyOS では `sudo pacman -S dux-shell` で導入できます。次の設定を既存の YAML に統合し、Axial を再起動します。二重起動を避けるため、DMS の systemd 自動起動とは併用しません。
 
 ```yaml
-shell: [noctalia]
+shell: [dms, run]
 shortcuts:
   commands:
-    Mod+Space: [noctalia, msg, panel-open, launcher]
+    Mod+Space: [dms, ipc, call, launcher, toggle]
 ```
+
+**Mod + Space** でランチャーを開閉します。端末からは [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher) を実行できます。
+
+`shell` は実行ファイルと引数の配列です。既定の `[]` ではシェルを起動しません。シェルが終了しても Axial は動作を続けます。
 
 名前付きカーソルは Axial 起動時の環境変数 `XCURSOR_THEME`（既定は `default`）と `XCURSOR_SIZE`（既定は 24）で設定できます。アニメーションは先頭フレームのみ表示します。
 
