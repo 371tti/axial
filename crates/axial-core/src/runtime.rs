@@ -31,6 +31,7 @@ use crate::{
 
 mod clients;
 mod control;
+mod demand;
 mod management;
 #[cfg(test)]
 mod tests;
@@ -480,8 +481,7 @@ impl<W: WindowManager> Runtime<W> {
             .thumbnail_fps
             .filter(|&fps| fps > 0)
             .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
-        let mut next_preview = start;
-        let mut preview_wake = None;
+
         let mut last_virtual = false;
         let mut copy_only = None;
         let mut last_view = 0;
@@ -718,20 +718,8 @@ impl<W: WindowManager> Runtime<W> {
             self.collect_temporary_views();
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
-            let damage = std::mem::take(&mut self.desktop.dirty);
-            if !damage.is_empty() {
-                for view in self.desktop.views.values_mut() {
-                    view.reasons |= damage;
-                }
-                self.control.damage_captures(None);
-                for screen in screens.iter_mut() {
-                    screen.dirty = true;
-                }
-            }
-            if preview_wake.is_some_and(|at| now >= at) {
-                screens[self.desktop.active_output()].dirty = true;
-                preview_wake = None;
-            }
+            self.damage_views(screens, now)?;
+            let callbacks = self.callbacks(screens, now, preview_interval);
             let capture_requested = |i: usize| {
                 self.controls.pending(self.desktop.outputs[i].viewport)
                     || self
@@ -824,6 +812,7 @@ impl<W: WindowManager> Runtime<W> {
                     .desktop
                     .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
                 let draw_time = draw_start.map(|start| start.elapsed());
+                let scene_len = list.items.len();
                 let view = &self.desktop.views[&viewport];
                 if let Some(stats) = &view.stats {
                     let hz = self
@@ -869,6 +858,9 @@ impl<W: WindowManager> Runtime<W> {
                             reasons |= Damage::CAPTURE;
                         }
                         if !copy {
+                            list.items.truncate(scene_len);
+                            view.scene.remember(&list);
+                            view.scene.cursorless = !cursor;
                             view.reasons = if layout.next_frame {
                                 Damage::ANIMATION
                             } else {
@@ -897,23 +889,20 @@ impl<W: WindowManager> Runtime<W> {
                             next_screen = (screen_id + 1) % screens.len();
                         } else if virtual_due {
                             last_view = viewport;
-                            self.control.begin_virtual_frame(source, &list.visible);
+                            if let CaptureSource::Virtual(id) = source {
+                                self.control.begin_virtual_frame(
+                                    id,
+                                    &list.visible,
+                                    &list.previews,
+                                    &callbacks.physical,
+                                    &callbacks.due,
+                                );
+                            }
                         } else {
                             screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);
-                            if viewport == self.desktop.active {
-                                preview_wake = None;
-                                if let Some(period) = preview_interval
-                                    && !list.previews.is_empty()
-                                {
-                                    if now >= next_preview {
-                                        self.control.begin_previews(screen_id, &list.previews);
-                                        next_preview = now + period;
-                                    } else if self.control.callbacks_requested(&list.previews) {
-                                        preview_wake = Some(next_preview);
-                                    }
-                                }
-                            }
+                            self.control
+                                .begin_previews(screen_id, &list.previews, &callbacks.due);
                             screens[screen_id].dirty = layout.next_frame;
                             next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
@@ -967,7 +956,7 @@ impl<W: WindowManager> Runtime<W> {
                 screens.iter().filter_map(|s| s.retry.after).min(),
                 end,
                 self.inputs.iter().filter_map(Input::repeat_at).min(),
-                preview_wake,
+                callbacks.wake,
                 wake,
             ]
             .into_iter()

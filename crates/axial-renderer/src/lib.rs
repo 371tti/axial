@@ -95,7 +95,7 @@ pub const GRID_SHADER: ShaderSource = ShaderSource {
     fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/grid.spv")),
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BezierSample {
     /// Parameter solving x(t) = elapsed / duration, shared by every vertex.
     pub t: f32,
@@ -115,7 +115,7 @@ impl BezierSample {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
     pub from: [f32; 4],
     pub easing: BezierSample,

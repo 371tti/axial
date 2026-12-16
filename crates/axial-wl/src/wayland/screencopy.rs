@@ -564,6 +564,14 @@ impl WaylandControl {
         }
     }
 
+    pub fn waiting_for_copy(&self, source: CaptureSource) -> bool {
+        self.state
+            .copies
+            .pending
+            .iter()
+            .any(|r| r.viewport == source && r.frame.is_alive())
+    }
+
     pub fn gpu_copy_pending(&self, source: CaptureSource) -> bool {
         self.state
             .copies

@@ -1,4 +1,8 @@
-use std::{cell::Cell, collections::HashSet};
+use std::{
+    cell::Cell,
+    collections::HashSet,
+    rc::{Rc, Weak},
+};
 
 use axial_renderer::{Content, DrawItem, Transition};
 use smithay::{
@@ -18,6 +22,80 @@ use crate::{
     Effect, Layout, LayoutItem, Rect, Result, WindowId, WindowPlacement, WindowTransition,
     desktop::{Desktop, Surface},
 };
+
+// Keep only identities and placement between frames. In particular a snapshot
+// must not keep a DMA-BUF lease alive after the GPU releases it.
+#[derive(Default)]
+pub(super) struct Scene {
+    pub cursorless: bool,
+    items: Vec<Placement>,
+    pub normal: HashSet<WlSurface>,
+    pub previews: HashSet<WlSurface>,
+}
+
+struct Placement {
+    rect: [f32; 4],
+    transition: Option<Transition>,
+    shader: axial_renderer::ShaderId,
+    parameters: [f32; 4],
+    content: Material,
+}
+
+enum Material {
+    Solid([f32; 4]),
+    Texture(Weak<axial_renderer::Texture>),
+    Blur,
+}
+
+impl Placement {
+    fn matches(&self, item: &DrawItem) -> bool {
+        self.rect == item.rect
+            && self.transition == item.transition
+            && self.shader == item.shader
+            && self.parameters == item.parameters
+            && match (&self.content, &item.content) {
+                (Material::Solid(a), Content::Solid(b)) => a == b,
+                (Material::Texture(old), Content::Texture(t, _)) => old.as_ptr() == Rc::as_ptr(t),
+                (Material::Blur, Content::Blur(_)) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Scene {
+    pub fn affected(&self, changed: &HashSet<WlSurface>) -> bool {
+        !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
+    }
+
+    // UV, opacity and blur regions only change on a Surface commit, handled by affected().
+    pub fn matches(&self, list: &DrawList) -> bool {
+        self.items.len() == list.items.len()
+            && self
+                .items
+                .iter()
+                .zip(&list.items)
+                .all(|(a, b)| a.matches(b))
+            && self.normal == list.visible
+            && self.previews == list.previews
+    }
+
+    pub fn remember(&mut self, list: &DrawList) {
+        self.normal.clone_from(&list.visible);
+        self.previews.clone_from(&list.previews);
+        self.items.clear();
+        self.items.extend(list.items.iter().map(|item| Placement {
+            rect: item.rect,
+            transition: item.transition,
+            shader: item.shader,
+            parameters: item.parameters,
+            content: match &item.content {
+                Content::Solid(c) => Material::Solid(*c),
+                Content::Texture(t, _) => Material::Texture(Rc::downgrade(t)),
+                Content::Blur(_) => Material::Blur,
+            },
+        }));
+    }
+}
 
 pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
@@ -590,7 +668,28 @@ impl Desktop {
             }
             self.overview(&mut list, id, camera, extent, &camera_for)?;
         }
+        let mut thumbnails = HashSet::new();
+        if self.thumbnail_fps.is_some() && layout.overview.is_some() {
+            for item in &layout.items {
+                let LayoutItem::Window(w) = item else {
+                    continue;
+                };
+                let Some(bounds) = self.geometry(self.toplevel(w.window)?.wl_surface()) else {
+                    continue;
+                };
+                let [x, y, width, height] = w.target_rect(layout.normal, bounds.size());
+                if x + width <= 0.
+                    || y + height <= 0.
+                    || x >= extent[0] as f64
+                    || y >= extent[1] as f64
+                {
+                    thumbnails.insert(w.window);
+                }
+            }
+        }
         self.elements(layout, id, extent, true, |element| {
+            let preview =
+                matches!(&element.source,Source::Surface(w,..) if thumbnails.contains(&w.window));
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,
@@ -619,7 +718,11 @@ impl Desktop {
                 Source::Solid(color) | Source::Guide(color) => (Content::Solid(color), FULL_UV),
                 Source::Surface(_, surface, content, _, _)
                 | Source::Layer(_, surface, content, _, _) => {
-                    list.visible.insert(surface.clone());
+                    if preview {
+                        list.previews.insert(surface.clone());
+                    } else {
+                        list.visible.insert(surface.clone());
+                    }
                     blur = &content.blur;
                     (
                         Content::Texture(content.texture.clone(), content.opacity),

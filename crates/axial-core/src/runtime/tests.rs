@@ -114,6 +114,7 @@ impl WindowManager for FixedLayout {
             scale: 2.,
         };
         Layout {
+            normal: camera,
             overview: None,
             camera,
             render_camera: camera,
@@ -1212,6 +1213,33 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_flip(0, Duration::new(3, 127_123_456), 42);
     sync(&mut client, &mut server)?;
     assert_eq!(client.feedback, [(1, None), (2, Some((127_123_456, 42)))]);
+    // A zero thumbnail rate withholds only frame callbacks. Returning to the
+    // normal view releases the callback without requiring a new client commit.
+    root.frame(&qh, 3);
+    clock.feedback(&root, &qh, 3);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let preview = HashSet::from([list
+        .visible
+        .iter()
+        .find(|s| server.desktop.id(s) == hit.window)
+        .unwrap()
+        .clone()]);
+    server.control.begin_frame(0, HashSet::new());
+    server.control.begin_previews(0, &preview, &HashSet::new());
+    server
+        .control
+        .finish_frame(0, Some(Duration::from_millis(3001)));
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.feedback.last(), Some(&(3, Some((1_000_000, 0)))));
+    assert!(server.control.callbacks_requested(&preview));
+    server.control.begin_frame(0, list.visible.clone());
+    server
+        .control
+        .finish_frame(0, Some(Duration::from_millis(3002)));
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.frames.last(), Some(&(3, 3002)));
+
     // Replace the same buffer ID while a submission still samples the old texture.
     server
         .renderer

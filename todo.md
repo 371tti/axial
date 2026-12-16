@@ -8,13 +8,6 @@
 
 現行の構造が仕様の実現や正しさの確認を難しくしている箇所は、責務と状態の持ち方から積極的に作り直す。旧実装との互換性は維持しない。
 
-[描画性能](#描画性能) → [Wayland・Shell](#wayland-と-shell)
-
-### 描画性能
-
-- [ ] **#30 P2**　[再描画](docs/frames.md)を変更の影響がある Viewport に絞る。合成 FPS は維持し、サムネイルだけに映る Window の通知に `thumbnail_fps` を共用する。矩形単位の部分再描画は #29 の結果で判断する。
-  - [Surface の commit](crates/axial-core/src/desktop.rs) で立つ `desktop.dirty` が[描画ループ](crates/axial-core/src/runtime.rs)で全画面に伝わる。GPU 負荷への寄与は未確定。
-
 ### Wayland と Shell
 
 - [ ] **#31 P2**　[画面ロック](docs/wayland.md#画面ロック)をセッション全体に適用し、RD を含む入力・画面取得を制限する。

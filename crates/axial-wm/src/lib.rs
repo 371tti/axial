@@ -782,6 +782,7 @@ impl WindowManager for AxialWm {
             );
         }
         Layout {
+            normal: view.normal(),
             overview: (guides > 0.).then_some(camera),
             camera: view.camera(),
             render_camera: camera,

@@ -193,6 +193,8 @@ impl Default for Effect {
 }
 
 pub struct Layout {
+    /// Unit-scale bounds before any temporary camera zoom.
+    pub normal: Camera,
     /// Animated camera used for screen-space overview guides.
     pub overview: Option<Camera>,
     /// Destination projection for input.

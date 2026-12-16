@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use smithay::{
@@ -109,6 +109,7 @@ impl Drop for FrameCallback {
 struct Changes {
     explicit: Option<Arc<()>>,
     feedback: Feedback,
+    last_done: Option<Instant>,
     revision: u64,
     changed: bool,
     blur: Option<Arc<RegionAttributes>>,
@@ -570,7 +571,7 @@ impl WaylandControl {
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
-        Self::collect_callbacks(&mut frames.submitted, visible.iter());
+        Self::collect_callbacks(&mut frames.submitted, visible.iter(), |_| true);
         if self.state.output_globals[output].is_some() {
             self.update_membership(output, visible);
         }
@@ -597,49 +598,76 @@ impl WaylandControl {
         frames.visible = visible;
     }
 
-    pub fn begin_previews(&mut self, output: usize, previews: &HashSet<WlSurface>) {
-        let mut batch = Vec::new();
-        Self::collect_callbacks(
-            &mut batch,
-            previews
-                .iter()
-                .filter(|s| !self.frames.iter().any(|frame| frame.visible.contains(*s))),
-        );
-        self.frames[output].submitted.extend(batch);
+    pub fn preview_deadline(
+        surface: &WlSurface,
+        now: Instant,
+        interval: Option<Duration>,
+    ) -> Option<Instant> {
+        if !surface.is_alive() {
+            return None;
+        }
+        with_states(surface, |states| {
+            let mut changes = states.cached_state.get::<Changes>();
+            let current = changes.current();
+            if current.callbacks.is_empty() {
+                return None;
+            }
+            let period = interval?;
+            Some(current.last_done.map_or(now, |last| last + period))
+        })
+    }
+
+    pub fn begin_previews(
+        &mut self,
+        output: usize,
+        previews: &HashSet<WlSurface>,
+        due: &HashSet<WlSurface>,
+    ) {
+        Self::collect_callbacks(&mut self.frames[output].submitted, previews.iter(), |s| {
+            due.contains(s)
+        });
     }
 
     pub fn begin_virtual_frame(
         &mut self,
-        source: super::CaptureSource,
+        id: usize,
         visible: &HashSet<WlSurface>,
+        previews: &HashSet<WlSurface>,
+        physical: &HashSet<WlSurface>,
+        due: &HashSet<WlSurface>,
     ) {
-        let super::CaptureSource::Virtual(id) = source else {
-            return;
-        };
-        self.frames[0].virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
-        // A capture drives clients outside the physical viewport without
-        // changing wl_output membership or stealing an outstanding page flip.
-        let physical: HashSet<_> = self
-            .frames
-            .iter()
-            .flat_map(|frames| frames.visible.iter().cloned())
-            .collect();
-        Self::collect_callbacks(&mut self.frames[0].submitted, visible.difference(&physical));
+        let frames = &mut self.frames[0];
+        frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
+        // A capture must not consume an update awaiting a physical page flip.
+        Self::collect_callbacks(&mut frames.submitted, visible.difference(physical), |_| {
+            true
+        });
+        Self::collect_callbacks(&mut frames.submitted, previews.difference(physical), |s| {
+            due.contains(s)
+        });
     }
 
     fn collect_callbacks<'a>(
         submitted: &mut FrameBatch,
         visible: impl Iterator<Item = &'a WlSurface>,
+        notify: impl Fn(&WlSurface) -> bool,
     ) {
         for surface in visible {
             with_states(surface, |states| {
                 let mut changes = states.cached_state.get::<Changes>();
                 let current = changes.current();
-                if !current.callbacks.is_empty() || !current.feedback.callbacks.is_empty() {
+                // Throttling affects wl_surface.frame only. Presentation feedback
+                // still belongs to the exact commit included in this submission.
+                let take = !current.callbacks.is_empty() && notify(surface);
+                if take || !current.feedback.callbacks.is_empty() {
                     submitted.push(Submitted {
                         surface: surface.clone(),
                         revision: current.revision,
-                        callbacks: mem::take(&mut current.callbacks),
+                        callbacks: if take {
+                            mem::take(&mut current.callbacks)
+                        } else {
+                            Vec::new()
+                        },
                         feedback: mem::take(&mut current.feedback),
                     });
                 }
@@ -700,6 +728,12 @@ impl WaylandControl {
                 continue;
             }
             if let Some(time) = time {
+                if !callbacks.is_empty() {
+                    with_states(&surface, |states| {
+                        states.cached_state.get::<Changes>().current().last_done =
+                            Some(Instant::now())
+                    });
+                }
                 for callback in callbacks {
                     callback.0.done(time.as_millis() as u32);
                 }

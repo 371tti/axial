@@ -204,6 +204,7 @@ pub(super) struct Surface {
 pub(super) struct Viewport {
     pub stats: Option<Box<crate::stats::Stats>>,
     pub reasons: Damage,
+    pub scene: crate::draw::Scene,
     pub layer_seats: HashMap<WlSurface, usize>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
     pub work_area: [i32; 4],
@@ -218,6 +219,7 @@ impl Viewport {
             label: label(renderer, &name)?.0,
             stats: renderer.timing().map(|_| Box::default()),
             reasons: Damage::OUTPUT,
+            scene: Default::default(),
             name,
             size,
             layer_seats: HashMap::new(),
@@ -268,6 +270,7 @@ pub(super) struct Desktop {
     pub arrow: TextureRef,
     pub cursors: HashMap<smithay::input::pointer::CursorIcon, Option<cursor::Cursor>>,
     pub dirty: Damage,
+    pub changed: std::collections::HashSet<WlSurface>,
 }
 
 impl Desktop {
@@ -291,6 +294,7 @@ impl Desktop {
             cursors: HashMap::new(),
             arrow: arrow(renderer)?,
             dirty: Damage::OUTPUT,
+            changed: Default::default(),
         })
     }
 
@@ -397,6 +401,7 @@ impl Desktop {
         }
         let surface = commit.surface.clone();
         let was_mapped = self.surfaces.contains_key(&surface);
+        self.changed.insert(surface.clone());
         self.dirty |= Damage::SURFACE;
         if let Err(error) = self.apply(renderer, commit) {
             if is_device_lost(error.as_ref()) {
