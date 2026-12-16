@@ -86,7 +86,7 @@ impl Encoder {
             gpu: g,
             video,
             source,
-            q: 88,
+            q: 1,
         })
     }
 
@@ -127,14 +127,19 @@ impl Encoder {
             g.work.family,
             external,
         );
-        // Apply the session limit even to the first (possibly only) frame.
-        self.q = self.q.min(max_q_index);
+        // Every prediction depends on this reference, including after packet loss.
+        if key {
+            self.q = 1;
+        }
         let bytes = self.encode(key)?;
         // Target bytes per frame, damped to avoid large quality swings on scene changes.
-        let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
-        self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
-            .round()
-            .clamp(24., max_q_index as f32) as u32;
+        let max_q_index = max_q_index.min(self.video.max_q_index);
+        if max_q_index > 1 {
+            let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
+            self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
+                .round()
+                .clamp(1., max_q_index as f32) as u32;
+        }
         Ok(bytes)
     }
     pub fn check() -> Result<()> {
@@ -216,13 +221,17 @@ impl Encoder {
             g.video.cmd_begin_video_coding(cmd, &begin);
             if v.first {
                 let mut initial = rate();
+                let mut quality =
+                    vk::VideoEncodeQualityLevelInfoKHR::default().quality_level(v.quality_level);
                 let flags = vk::VideoCodingControlFlagsKHR::RESET
+                    | vk::VideoCodingControlFlagsKHR::ENCODE_QUALITY_LEVEL
                     | vk::VideoCodingControlFlagsKHR::ENCODE_RATE_CONTROL;
                 g.video.cmd_control_video_coding(
                     cmd,
                     &vk::VideoCodingControlInfoKHR::default()
                         .flags(flags)
-                        .push(&mut initial),
+                        .push(&mut initial)
+                        .push(&mut quality),
                 );
             }
         }
@@ -307,7 +316,7 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
         gpu,
         video,
         source: vk::Image::null(),
-        q: 96,
+        q: 1,
     };
     let mut gpu = Gpu::new(false, None, None)?;
     let video = Codec::new(&mut gpu, Mode::Decode, [640, 480])?;
@@ -346,6 +355,10 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
         if i == 1 {
             continue;
         }
+        ensure!(
+            u32::from(crate::av1::header(&data)?.q) == enc.q,
+            "AV1 encoder changed the requested Q-index"
+        );
         let (cmd, decoded_key) = dec.decode(&data)?;
         ensure!(decoded_key == key, "unexpected coded frame type");
         let g = &dec.gpu;

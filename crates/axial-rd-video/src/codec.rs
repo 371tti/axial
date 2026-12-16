@@ -6,7 +6,7 @@ use ash::{
 };
 
 const NV12: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
-pub const CAPACITY: u64 = 4 << 20;
+pub const CAPACITY: u64 = 16 << 20;
 pub enum Mode {
     Encode,
     Decode,
@@ -25,6 +25,8 @@ pub struct Codec {
     pub packed: vk::Buffer,
     pub align: u64,
     pub first: bool,
+    pub quality_level: u32,
+    pub max_q_index: u32,
 }
 
 impl Codec {
@@ -41,7 +43,7 @@ impl Codec {
         let usage = vk::VideoEncodeUsageInfoKHR::default()
             .video_usage_hints(vk::VideoEncodeUsageFlagsKHR::STREAMING)
             .video_content_hints(vk::VideoEncodeContentFlagsKHR::DESKTOP)
-            .tuning_mode(vk::VideoEncodeTuningModeKHR::LOW_LATENCY);
+            .tuning_mode(vk::VideoEncodeTuningModeKHR::HIGH_QUALITY);
         let mut hints = usage;
         let profile = if encode {
             profile
@@ -125,18 +127,28 @@ impl Codec {
             "AV1 requires two independent DPB images and one active reference"
         );
         let std_header = caps.std_header_version;
-        if encode {
+        let quality_level = if encode {
             ensure!(
                 ea.max_single_reference_count > 0 && ea.single_reference_name_mask & 1 != 0,
                 "AV1 LAST reference unavailable"
             );
+            ensure!(
+                ea.min_q_index <= 1 && ea.max_q_index >= 1,
+                "AV1 encoder Q-index range {}..{} does not include 1",
+                ea.min_q_index,
+                ea.max_q_index
+            );
+            ec.max_quality_levels
+                .checked_sub(1)
+                .context("no AV1 encode quality level")?
         } else {
             ensure!(
                 dc.flags
                     .contains(vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE),
                 "AV1 requires shared DPB and output support"
             );
-        }
+            0
+        };
         let create = vk::VideoSessionCreateInfoKHR::default()
             .queue_family_index(g.codec.family)
             .video_profile(&profile)
@@ -177,7 +189,7 @@ impl Codec {
         unsafe {
             g.video.bind_video_session_memory(g.session, &bindings)?;
         }
-        Self::parameters(g, size, encode)?;
+        Self::parameters(g, size, encode.then_some(quality_level))?;
 
         let mut list =
             vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(&profile));
@@ -344,10 +356,12 @@ impl Codec {
             packed,
             align,
             first: true,
+            quality_level,
+            max_q_index: ea.max_q_index,
         })
     }
 
-    fn parameters(g: &mut Gpu, size: vk::Extent2D, encode: bool) -> Result<()> {
+    fn parameters(g: &mut Gpu, size: vk::Extent2D, quality_level: Option<u32>) -> Result<()> {
         // Both endpoints use the same restricted AV1 sequence (8-bit limited range BT.709).
         let mut color: StdVideoAV1ColorConfig = unsafe { std::mem::zeroed() };
         color.BitDepth = 8;
@@ -371,8 +385,10 @@ impl Codec {
         let mut dec = vk::VideoDecodeAV1SessionParametersCreateInfoKHR::default()
             .std_sequence_header(&sequence);
         let info = vk::VideoSessionParametersCreateInfoKHR::default().video_session(g.session);
-        let info = if encode {
-            info.push(&mut enc)
+        let mut quality;
+        let info = if let Some(level) = quality_level {
+            quality = vk::VideoEncodeQualityLevelInfoKHR::default().quality_level(level);
+            info.push(&mut enc).push(&mut quality)
         } else {
             info.push(&mut dec)
         };

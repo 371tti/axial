@@ -23,8 +23,8 @@ impl Default for Config {
         Self {
             port: rd::PORT,
             fps: 60,
-            bitrate: 12_000_000,
-            max_q_index: 220,
+            bitrate: 100_000_000,
+            max_q_index: 1,
             stats: false,
         }
     }
@@ -50,8 +50,8 @@ impl Config {
             "bitrate must be 500K..500M bits/s"
         );
         ensure!(
-            (24..=220).contains(&self.max_q_index),
-            "max_q_index must be 24..220"
+            (1..=220).contains(&self.max_q_index),
+            "max_q_index must be 1..220"
         );
         Ok(())
     }
@@ -180,9 +180,13 @@ async fn stream(
     let mut sent = 0;
     let mut frame = Vec::new();
     let interval = Duration::from_secs_f64(1. / config.fps as f64);
+    let mut deadline = tokio::time::Instant::now();
     loop {
-        let start = tokio::time::Instant::now();
-        let next = capture.next();
+        let delay = tokio::time::sleep_until(deadline);
+        let next = async {
+            delay.await;
+            capture.next().await
+        };
         tokio::pin!(next);
         loop {
             tokio::select! {
@@ -202,6 +206,7 @@ async fn stream(
         // Only keys become references. A dropped prediction never breaks the next one.
         let key = since_key == 0;
         since_key = (since_key + 1) % 120;
+        let start = tokio::time::Instant::now();
         let bitrate = sender.bitrate;
         (encoder, frame) = tokio::task::spawn_blocking(move || {
             let data = encoder.frame(key, bitrate, config.fps, config.max_q_index)?;
@@ -235,7 +240,9 @@ async fn stream(
             report = std::time::Instant::now();
             sent = 0;
         }
-        tokio::time::sleep_until(start + interval).await;
+        // At the quality limit, spend more time per frame instead of degrading detail.
+        let budget = Duration::from_secs_f64(frame.len() as f64 * 8. / bitrate as f64);
+        deadline = start + interval.max(budget);
     }
 }
 

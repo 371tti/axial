@@ -3,9 +3,9 @@ use anyhow::{Context, Result, ensure};
 use quinn::Connection;
 use std::time::{Duration, Instant};
 
-pub const QUEUE_BYTES: usize = 4 << 20;
+pub const QUEUE_BYTES: usize = 16 << 20;
 const HEADER: usize = 16;
-const MAX_FRAME: usize = 3 << 20;
+const MAX_FRAME: usize = 15 << 20;
 
 pub struct Sender {
     ceiling: u32,
@@ -41,7 +41,7 @@ impl Sender {
         let backlog = queued > (self.bitrate as usize / 8 / 10).max(path.cwnd as usize);
         ensure!(
             (1..=MAX_FRAME).contains(&frame.len()),
-            "AV1 frame empty or exceeds 3 MiB ({} bytes), increase --max-q-index or lower --size",
+            "AV1 frame empty or exceeds 15 MiB ({} bytes), lower --size",
             frame.len()
         );
         let fits = frame.len() + frame.len().div_ceil(chunk) * HEADER <= space;

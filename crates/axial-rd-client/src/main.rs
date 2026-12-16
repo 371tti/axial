@@ -40,8 +40,8 @@ struct Args {
     /// Maximum frames per second (1..240)
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240), conflicts_with_all = ["list", "forget"])]
     fps: Option<u32>,
-    /// AV1 quantizer ceiling (24..220). Lower values preserve detail but need bandwidth
-    #[arg(long, value_parser = clap::value_parser!(u32).range(24..=220), conflicts_with_all = ["list", "forget"])]
+    /// AV1 quantizer ceiling (1..220). Lower values preserve detail but need bandwidth
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=220), conflicts_with_all = ["list", "forget"])]
     max_q_index: Option<u32>,
     /// Connect without reserving a keyboard or pointer
     #[arg(long)]
