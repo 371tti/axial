@@ -574,6 +574,17 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 ### Capture と Headless
 
+#### Viewport 取得の内部インターフェイス
+
+#14 の目標仕様では、Core に実画面・仮想画面で共通の取得処理を設ける。公開側で取得許可を確認し、対象を Viewport ID に、転送先を検証済みのバッファに解決する。映像取得に Seat の割り当ては要求しない。入力権限、Viewport の生成・破棄、映像の符号化はこのインターフェイスの対象外とする。
+
+- 1 回の要求に対象 Viewport、カーソルの有無、転送先を渡す。Core は通常の合成経路を使い、Wayland オブジェクト、RD の接続やスロット番号を扱わない。
+- 転送先を読み出せる時点でフレーム情報とともに完了を非同期で通知する。失敗や対象消失も要求元に返す。取得待ちで通常描画や入力を止めず、切断時も GPU が使用中のバッファは完了まで保持する。
+
+外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
+
+#### 現行の読み戻し
+
 物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付ける。実画面と共有する画像は当該出力の PageFlip 完了時に返す。カーソル除外の取得専用画像は画面へ提出せず、GPU 完了時に返す。異なる出力の完了順序には依存しない。
 
 `render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に Frame ID と上から下に詰めた BGRA8 を渡す。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
@@ -582,7 +593,7 @@ Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと V
 
 #### Viewport の GPU バッファ共有
 
-現行の実装では同一 GPU 上の Vulkan 外部メモリを使う。共有要求は Seat の制御接続で受け付け、その接続が所有する一時 Viewport に限定している。
+現行の Wayland キャプチャは `wl_shm` の XRGB8888 に対応する。以下は別途実装済みの同一 GPU 上の Vulkan 外部メモリ共有手順。Axial が確保した `OPAQUE_FD` を渡す方式で、Wayland の DMA-BUF 転送先には直接流用できない。現状は Seat の制御接続で要求を受け付け、その接続が所有する一時 Viewport に限定している。
 
 1. ストリーム開始時に `gpu-buffer` で BGRA バッファ 2 枚の `OPAQUE_FD` を Unix ソケット経由で各 1 回渡す。取得側は GPU の UUID とメモリの互換性を確認して取り込む。
 2. 取得側は空きスロットを `gpu-capture` で指定する。Axial は合成画像を GPU 上で共有バッファにコピーし、外部への所有権移譲と書き込みの完了後に応答する。フレームごとの CPU 読み戻しは行わない。
