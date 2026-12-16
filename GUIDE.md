@@ -7,13 +7,13 @@
 | 初めて起動する | [ビルドと起動](#ビルドと起動) · [ログイン画面に登録](#ログイン画面から起動) |
 | ウィンドウを動かす | [基本操作](#操作) · [検索と配置](#wmc) · [複数のモニター](#複数の物理出力) |
 | 環境を整える | [設定とショートカット](#設定) · [日本語入力](#キーボードと日本語入力) · [シェル](#シェルとアプリの起動) |
-| 画面を共有する | [Discord](#discord-で画面を共有する) · [リモートデスクトップ](#リモートデスクトップ) · [Windows から接続](#windows-x64-クライアント) |
+| 画面を共有する | [Discord](#discord-で画面を共有する) · [リモートデスクトップ](#リモートデスクトップ) |
 | Viewport を追加・操作する | [操作 GUI](#viewport-操作-gui) · [Computer Use](#computer-use) |
 | 描画を検証する | [画面を切り替えない検証](#画面を切り替えない検証) · [実機確認](#tty-での表示確認) · [4K の表示崩れ](#4k-で画面が帯状に崩れる場合) |
 
 ## ビルドと起動
 
-以下のコマンドはリポジトリのルートで実行します。別の端末から接続するだけなら、[クライアントの手順](#リモートデスクトップ)に進んでください。
+以下のコマンドはリポジトリのルートで実行します。
 
 Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、Cairo、pkg-config が必要です。
 
@@ -199,8 +199,6 @@ animation:
 
 ## シェルとアプリの起動
 
-RD の仮想出力は `Axial-view-<名前>` として公開されます。新しい出力を自動検出するシェル、またはその出力を指定したパネルを使ってください。映像のキーフレーム通知に対応するため、RD サーバーとクライアントは同じ版に更新してください。
-
 YAML の `shell: []` を `shell: [noctalia]` に変更すると起動時に実行します。既定の `[]` では起動しません。端末と同様に引数を配列で指定し、シェルが終了しても Axial は動作を続けます。パネル用に wlr-layer-shell と wp_viewporter、出力情報用に xdg-output、タイトルとアプリ ID の一覧用に ext-foreign-toplevel-list を提供します。
 
 Noctalia のランチャーを使う場合は、次の設定を既存の YAML に統合します。再起動後に Mod + Space でランチャーを開き、アプリ名を入力して Enter で起動できます。端末から開くコマンドは `noctalia msg panel-open launcher` です。
@@ -253,92 +251,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-開発中の機能です。接続ごとに一時 Viewport と入力用の Seat を割り当てます。
-
-### サーバーの起動
-
-Axial を起動し、同じユーザーの端末からサーバーを起動します。既存の YAML に `preallocated_seats: 0` がある場合は 1 以上に変更して Axial を再起動してください。同時接続数に合わせて予備 Seat を用意します。
-
-```bash
-# サーバー側。引数省略ならローカル限定
-cargo run --release -p axial-rd-server -- 0.0.0.0
-# LAN 内の別端末側。IP はサーバーが表示したものに置き換える
-cargo run --release -p axial-rd-client -- 192.168.0.26
-```
-
-接続コードの入力を求められたら、サーバーが起動時に表示したコードを入力します。非対話実行ではクライアントの `AXIAL_RD_TOKEN` に設定します。サーバーにも同じ環境変数を設定すると固定コードを使えます（空白を含まない印字可能 ASCII 12〜128文字）。ローカル限定の既定値 `127.0.0.1:7410` ではコード不要です。
-
-**信頼できる LAN 専用です。** コード・映像・入力は平文です。`0.0.0.0` は全 IPv4 インターフェースで待ち受けます。LAN のみに絞るには LAN 側の IP を指定します。サーバーのファイアウォールでは信頼する端末からの TCP と UDP の両方で 7410 番（変更時は指定ポート）への着信が必要です。ルーターでインターネット向けにポートを公開しないでください。
-
-映像送信には Vulkan Video AV1 エンコード対応 GPU が必要です。`vidr` の Vulkan バックエンドが `ash` で `vkCmdEncodeVideoKHR` を実行します。FFmpeg は不要です。
-
-### Windows x64 クライアント
-
-Rust stable（MSVC、1.93 以上）、Visual Studio Build Tools の「C++ によるデスクトップ開発」（Windows SDK を含む）、CMake を用意します。CMake が PATH にない場合は Developer PowerShell で実行してください。SDL2 は同梱ソースから静的ビルドし、dav1d は初回ビルド時に GitHub Releases から取得して SHA-256 を検証します。Windows 標準の curl、tar、certutil を使います。pkg-config や dav1d の手動導入は不要です。
-
-```powershell
-git pull --ff-only
-cargo run --locked --release --target x86_64-pc-windows-msvc -p axial-rd-client -- 192.168.0.26
-```
-
-Windows ではクライアントだけをビルドします。IP は接続先に置き換えてください。
-
-### Linux・macOS クライアント
-
-SDL2 と dav1d の開発ライブラリが必要です。別の端末から以下で接続します。
-
-```bash
-cargo run --release -p axial-rd-client
-# 別ホストへの接続例
-cargo run --release -p axial-rd-client -- workstation --resolution 1920x1080 --fps 60 --bitrate 12000 --stats
-```
-
-### 対話モードとベンチマーク
-
-端末で引数なしで起動すると対話モードになります。Enter で現在の接続先へ接続、ホスト名を入力して Enter で接続先を変更できます。`/` で候補を表示、Tab で補完、↑ で履歴を呼び出します。
-
-```text
-› /fps 60
-› /bitrate auto
-› /stats
-› /settings
-› /server workstation:7410
-› /benchmark 10
-› workstation:7410
-```
-
-`/settings` は現在値と既定値を表示します。`/server HOST[:PORT]` は接続せずに接続先を変更します。`/benchmark [seconds]` は選択中のサーバーへ接続し、指定秒数（1〜300、既定10秒）計測して自動切断します。計測は初回フレーム表示後のクライアント SDL present 間隔で、FPS、間隔の p95 と最大値を出力します。ネットワーク遅延は計測しません。
-
-切断後は設定を保持したままプロンプトに戻ります。Enter で再接続、`/reset` で初期化、`/quit` または Ctrl+D で終了します。履歴と設定はプロセス内だけで保持します。
-
-引数付きや非対話環境では直接接続します。`-i` を付けると初期値を指定して対話モードを開けます。接続先は `HOST[:PORT]`、既定は `127.0.0.1:7410` です。
-
-| オプション | 内容 | 既定 |
-|---|---|---|
-| `--resolution WIDTHxHEIGHT` | 接続ごとの Viewport 寸法。各辺は 64〜8192 の偶数、合計 16,777,216 画素以下 | 主画面の寸法 |
-| `-f, --fps` | 目標 FPS（1〜120） | 30 |
-| `-b, --bitrate` | 目標 kbps（100〜100000） | 解像度と FPS から自動計算、上限 12000 |
-| `-g, --gop` | キーフレーム間隔（1〜600 フレーム） | 60 |
-| `-s, --stats` | 毎秒、表示 FPS と累積フレーム数を端末に出力 | 無効 |
-| `--benchmark 10` | 初回表示後にクライアントの SDL present 間隔を計測し、FPS・間隔の p95・最大値を出力して自動切断（1〜300秒） | 無効 |
-
-`--help` で使用例、`--version` でバージョンを表示します。終了コードは正常終了が 0、接続・実行エラーが 1、引数エラーが 2 です。
-
-- Ctrl + Shift + Esc で終了
-- Ctrl + Shift + PageUp / PageDown でビットレートを 1000 kbps ずつ増減
-- Home、左右の修飾キー、メディアキー、マウスなどを転送。OS が専有するショートカットは転送できない場合があります。
-
-### 通信仕様
-
-対話モードでは `/resolution 1920x1080` で次回接続の解像度を設定し、`/resolution auto` で既定に戻せます。物理出力のモードは変わりません。
-
-Axial 本体、サーバー、クライアントを同じ版に更新してください。TCP で `AXIAL-RD/3 [WIDTHxHEIGHT]` を LF 終端で送ります。`OK AUTH` が返った場合は接続コードを1行で送ります。`OK UDP ID` を受けたら同じサーバーの同じポートに ID だけを UDP で送ります。サーバーは TCP と同じ IP からの ID を確認し、受信元を映像の送信先として登録後、TCP に `OK 幅 高さ` を返します。満席時は `ERR session unavailable` で始まる行を返します。`move X Y`、`key EVDEV down|up`、`button EVDEV down|up`、`scroll X Y`、`ping` は各行に `OK` を返します。座標は左上原点のピクセル、スクロールはステップ単位です。15秒の無通信または `quit` で終了します。
-
-サーバーは予備 Seat のソケットに `session NAME [WIDTHxHEIGHT]` を送り、同名の一時 Viewport を生成して割り当てます。最後の Seat が離れた時点で一時 Viewport を削除します。通常の `create` で作った Viewport は残ります。
-
-映像は ID を送信した UDP ソケットで受信します。TCP で `video 30 12000 60` を送ります。順に FPS（1〜120）、CBR の kbps（100〜100000）、GOP 長（1〜600）です。再送するとエンコーダを再起動し、`stop` で映像だけを停止します。`OK 世代番号` はVulkan エンコーダの初期化成功を示します。GPU 初期化失敗時はサーバーのログを確認してください。無操作時も 15 秒以内に `ping` を送ります。
-
-UDP は 1 パケット最大 1200 バイト。先頭に ASCII の `ARD1`、続いて世代番号、フレーム番号、フレーム全体のバイト数、分割位置を各 32 ビットのビッグエンディアンで格納し、残りは AV1 データです。世代ごとにフレーム番号は 0 から始まります。合成済み BGRA は Vulkan の外部メモリで共有し、GPU 上で BT.709 の NV12 に変換します。Axial とサーバーには同一 GPU と OPAQUE_FD 共有、指定サイズの AV1 エンコード対応が必要です。
+[RD の設計](axial-architecture.md#リモートデスクトップ)は検討中です。新しい接続手順はまだ確定していません。
 
 ## Viewport と Seat
 

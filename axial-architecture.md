@@ -591,13 +591,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
-#### Viewport の GPU バッファ共有
-
-現行の Wayland キャプチャは `wl_shm` の XRGB8888 に対応する。以下は別途実装済みの同一 GPU 上の Vulkan 外部メモリ共有手順。Axial が確保した `OPAQUE_FD` を渡す方式で、Wayland の DMA-BUF 転送先には直接流用できない。現状は Seat の制御接続で要求を受け付け、その接続が所有する一時 Viewport に限定している。
-
-1. ストリーム開始時に `gpu-buffer` で BGRA バッファ 2 枚の `OPAQUE_FD` を Unix ソケット経由で各 1 回渡す。取得側は GPU の UUID とメモリの互換性を確認して取り込む。
-2. 取得側は空きスロットを `gpu-capture` で指定する。Axial は合成画像を GPU 上で共有バッファにコピーし、外部への所有権移譲と書き込みの完了後に応答する。フレームごとの CPU 読み戻しは行わない。
-3. 取得側は所有権を取得して合成済み BGRA を読む。共有バッファの読み取りと所有権の返却が完了するまで同じスロットを再使用しない。
+Wayland キャプチャは現在 `wl_shm` の XRGB8888 に対応する。
 
 ### Double Buffering
 
@@ -748,7 +742,7 @@ Device Lost は致命的エラーとし、正常な GPU Completion として扱�
 
 #### 責務と接続
 
-RD は新規設計とする。`axial-rd-server` は Axial 本体と別プロセスで動き、ネットワーク接続と映像の符号化を担当する。Axial 本体はネットワークを待ち受けない。クライアントは解像度を指定できる。リモート用の Viewport にも通常の合成と Shell を適用する。
+`axial-rd-server` は Axial 本体と別プロセスで動き、ネットワーク接続と映像の符号化を担当する。Axial 本体はネットワークを待ち受けない。クライアントは解像度を指定できる。リモート用の Viewport にも通常の合成と Shell を適用する。
 
 #### セッションの処理
 
