@@ -151,6 +151,9 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     };
     let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(mode, &options.keyboard)?;
+    if output.is_some() {
+        control.enable_output_management();
+    }
     if renderer.supports_backdrop() {
         control.enable_background_effect();
     }
@@ -437,7 +440,7 @@ impl<W: WindowManager> Runtime<W> {
                 let view = crate::desktop::Viewport::new(&self.renderer, label, [width, height])?;
                 let rect = axial_management::Rect::new(origin, [width, height])
                     .ok_or("viewport outside World")?;
-                self.control.add_output(mode, x)?;
+                self.control.add_output(mode)?;
                 Ok((mode, ids, view, rect))
             })();
             if result.is_err() {

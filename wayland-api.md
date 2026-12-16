@@ -9,7 +9,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**91 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**96 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
@@ -17,7 +17,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | [Stable](#stable) | 5 | 12 / 21 |
 | [Staging](#staging) | 31 | 28 / 76 |
 | [Unstable](#unstable) | 22 | 19 / 69 |
-| [wlroots](#wlroots) | 10 | 8 / 25 |
+| [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
 | [KDE Plasma](#kde-plasma) | 30 | 2 / 56 |
@@ -1229,13 +1229,13 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-output-management-unstable-v1
 
-[タスク #36](todo.md#wayland-と-shell) で[実画面の配置](docs/outputs.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
+[実画面の配置](docs/outputs.md#実画面の配置)に v1 で対応。位置変更だけを受け付け、仮想画面は公開しない。
 
-- [ ] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
-- [ ] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。
-- [ ] `zwlr_output_mode_v1` 出力の解像度やリフレッシュレートを表す。
-- [ ] `zwlr_output_configuration_v1` 出力構成の変更案を表す。
-- [ ] `zwlr_output_configuration_head_v1` 個別出力に適用する構成を指定する。
+- [x] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
+- [x] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。
+- [x] `zwlr_output_mode_v1` 出力の解像度やリフレッシュレートを表す。
+- [x] `zwlr_output_configuration_v1` 出力構成の変更案を表す。
+- [x] `zwlr_output_configuration_head_v1` 個別出力に適用する構成を指定する。
 
 <details>
 <summary>要求とイベント</summary>

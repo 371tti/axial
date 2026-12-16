@@ -40,9 +40,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 ## 実画面の配置
 
-[現行の複数出力](../GUIDE.md#複数の物理出力)は横一列の配置に対応する。任意配置と再接続時の位置保持は #36 で追加する。
-
-[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更できるようにする。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
+[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更する。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
 
 - 各実画面の左上位置と回転・スケール反映後の論理寸法で配置を表す。Wayland の右向き・下向き正の座標で負の位置も許可する。`wl_output`、`xdg-output`、ポインタの画面間移動は同じ配置を参照する。
 - `set_position` が変更するのは実画面同士の位置関係だけとする。World 上の `Viewport.rect`、Window、Seat の割り当ては維持する。カメラのパンやズームも実画面の配置に影響しない。

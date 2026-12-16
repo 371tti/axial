@@ -332,31 +332,14 @@ impl<W: WindowManager> Runtime<W> {
         let mut position = position;
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
         if primary && !grabbed && delta.is_some() && !self.management.active(0) {
-            let mut id = desktop.active_output();
-            let mut x = position[0];
-            while id > 0 && x < 0. {
-                let Some(left) = (0..id).rev().find(|&i| desktop.outputs[i].connected) else {
-                    break;
-                };
-                id = left;
-                x += f64::from(desktop.views[&desktop.outputs[id].viewport].size[0]);
-            }
-            while id + 1 < desktop.outputs.len()
-                && x >= f64::from(desktop.views[&desktop.outputs[id].viewport].size[0])
-            {
-                let Some(right) =
-                    (id + 1..desktop.outputs.len()).find(|&i| desktop.outputs[i].connected)
-                else {
-                    break;
-                };
-                x -= f64::from(desktop.views[&desktop.outputs[id].viewport].size[0]);
-                id = right;
-            }
+            let (id, local) =
+                self.control
+                    .pointer_output(desktop.active_output(), desktop.pointer, position);
             let id = desktop.outputs[id].viewport;
             if id != desktop.active && self.wm.can_switch_viewport() {
                 desktop.active = id;
                 desktop.dirty |= Damage::CURSOR;
-                position[0] = x;
+                position = local;
             }
         }
         let size = desktop.views[&if primary { desktop.active } else { viewport }].size;

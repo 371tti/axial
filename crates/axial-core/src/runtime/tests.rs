@@ -1480,7 +1480,7 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = WaylandControl::new(MODE, &Default::default())?;
-    server.add_output(MODE, 64)?;
+    server.add_output(MODE)?;
     server.enable_screencopy(false, &[], None);
     let acquire = |server: &mut WaylandControl| -> Result<_> {
         let (conn, qh, registry, client) = connect(server, &socket, &path)?;

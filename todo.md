@@ -10,7 +10,6 @@
 
 ### Wayland と Shell
 
-- [ ] **#36 P2**　[実画面の配置](docs/outputs.md#実画面の配置)を `wlr-output-management` で変更できるようにする。ポインタの境界判定と再接続時の位置復元に同じ配置を使う。仮想画面は対象外。
 - [ ] **#32 P2**　[Window 単位のキャプチャ](docs/outputs.md#viewport-取得の内部インターフェイス)で Toplevel を指定できるようにし、Viewport 取得と転送処理を共用する。
 - [ ] **#33 P2**　Shell の自動ロックと動画再生向けに[アイドル通知と抑止](docs/wayland.md#アイドル通知と抑止)を実装する。
 

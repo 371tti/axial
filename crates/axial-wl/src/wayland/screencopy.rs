@@ -745,7 +745,7 @@ struct Viewport {
     output: smithay::output::Output,
 }
 
-fn access(client: &Client) -> Option<&Access> {
+pub(super) fn access(client: &Client) -> Option<&Access> {
     client.get_data::<ClientState>()?.capture.get()
 }
 

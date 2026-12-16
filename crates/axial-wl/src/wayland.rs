@@ -4,6 +4,7 @@ mod dmabuf;
 mod foreign;
 mod ime;
 mod layer;
+mod layout;
 mod screencopy;
 mod shm;
 mod surface;
@@ -203,6 +204,7 @@ impl ClientData for ClientState {
 
 struct ProtocolState {
     lock: Option<surface::lock::Session>,
+    layout: layout::Layout,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
     viewport_outputs: HashMap<usize, (Output, GlobalId)>,
@@ -392,7 +394,7 @@ impl WaylandControl {
     pub fn new(mode: OutputMode, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
-        let output = Self::make_output(0, mode, 0)?;
+        let output = Self::make_output(0, mode, (0, 0))?;
         screencopy::desktop_outputs(&handle);
         foreign::register(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
@@ -448,6 +450,7 @@ impl WaylandControl {
         surface::lock::register(&handle);
         let state = ProtocolState {
             lock: None,
+            layout: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
             viewport_outputs: HashMap::new(),
@@ -497,7 +500,11 @@ impl WaylandControl {
         })
     }
 
-    fn make_output(index: usize, mode: OutputMode, x: i32) -> Result<Output, Box<dyn Error>> {
+    fn make_output(
+        index: usize,
+        mode: OutputMode,
+        position: (i32, i32),
+    ) -> Result<Output, Box<dyn Error>> {
         let width: i32 = mode.width.try_into()?;
         let height: i32 = mode.height.try_into()?;
         let refresh: i32 = mode.refresh_millihz.try_into()?;
@@ -522,20 +529,32 @@ impl WaylandControl {
             Some(output_mode),
             Some(smithay::utils::Transform::Normal),
             Some(Scale::Integer(1)),
-            Some((x, 0).into()),
+            Some(position.into()),
         );
         Ok(output)
     }
 
-    pub fn add_output(&mut self, mode: OutputMode, x: i32) -> Result<usize, Box<dyn Error>> {
+    pub fn add_output(&mut self, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
         let index = self.state.outputs.len();
-        let output = Self::make_output(index, mode, x)?;
+        let x = self
+            .state
+            .outputs
+            .iter()
+            .zip(&self.state.output_globals)
+            .filter(|(_, g)| g.is_some())
+            .map(|(o, _)| {
+                i64::from(o.current_location().x) + i64::from(o.current_mode().unwrap().size.w)
+            })
+            .max()
+            .unwrap_or(0);
+        let output = Self::make_output(index, mode, (x.try_into()?, 0))?;
         let global = output.create_global::<ProtocolState>(&self.state.display);
         self.state
             .copies
             .publish(&self.state.display, CaptureSource::Physical(index), &output);
         self.state.output_globals.push(Some(global));
         self.state.outputs.push(output);
+        self.state.layout_changed(index);
         self.frames.push(Default::default());
         Ok(index)
     }
@@ -552,6 +571,7 @@ impl WaylandControl {
         let global = state.output_globals[index].take().unwrap();
         state.display.remove_global::<ProtocolState>(global);
         state.close_layers(&state.outputs[index].clone());
+        state.layout_changed(index);
     }
 
     pub fn reconnect_output(
@@ -560,21 +580,14 @@ impl WaylandControl {
         mode: OutputMode,
     ) -> Result<(), Box<dyn Error>> {
         let state = &mut self.state;
-        let output = Self::make_output(index, mode, state.outputs[index].current_location().x)?;
+        let output =
+            Self::make_output(index, mode, state.outputs[index].current_location().into())?;
         state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
         state
             .copies
             .publish(&state.display, CaptureSource::Physical(index), &output);
         state.outputs[index] = output;
-        let mut x = state.outputs[index].current_location().x + i32::try_from(mode.width)?;
-        for next in &state.outputs[index + 1..] {
-            if next.current_location().x != x {
-                next.change_current_state(None, None, None, Some((x, 0).into()));
-            }
-            x = x
-                .checked_add(next.current_mode().unwrap().size.w)
-                .ok_or("output layout too wide")?;
-        }
+        state.layout_changed(index);
         Ok(())
     }
 
