@@ -37,7 +37,10 @@ use smithay::{
             RegionUserData, SUBSURFACE_ROLE, SurfaceAttributes, SurfaceUserData,
             get_region_attributes, with_states,
         },
-        shell::xdg::SurfaceCachedState,
+        shell::{
+            wlr_layer::{Anchor, LAYER_SURFACE_ROLE, LayerSurfaceCachedState},
+            xdg::SurfaceCachedState,
+        },
         viewporter::{ViewportCachedState, ensure_viewport_valid},
     },
 };
@@ -503,6 +506,18 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     return;
                 };
                 with_states(surface, |states| {
+                    // Smithay 0.7 keeps its size check after layer.destroy resets
+                    // the anchors. Let the remaining wl_surface commits through
+                    // (e.g. Qt detaching the buffer) without validating a dead role.
+                    if states.role == Some(LAYER_SURFACE_ROLE)
+                        && !state.layer_surfaces.contains_key(surface)
+                    {
+                        states
+                            .cached_state
+                            .get::<LayerSurfaceCachedState>()
+                            .pending()
+                            .anchor = Anchor::all();
+                    }
                     let mut changes = states.cached_state.get::<Changes>();
                     let pending = changes.pending();
                     pending.explicit = Some(slot);

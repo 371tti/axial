@@ -221,6 +221,8 @@ delegate_noop!(Client: ignore ExtBackgroundEffectSurfaceV1);
 delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
 delegate_noop!(Client: ignore WpViewporter);
 delegate_noop!(Client: ignore WpViewport);
+delegate_noop!(Client: ignore wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1);
+delegate_noop!(Client: ignore wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -455,6 +457,50 @@ fn keyboard_advertises_repeat_rate_and_delay_in_wire_order() -> Result<()> {
             Some((keyboard.repeat_rate, keyboard.repeat_delay_ms))
         );
     }
+    Ok(())
+}
+
+#[test]
+fn layer_size_validation_ends_at_role_destruction_and_resumes_on_reuse() -> Result<()> {
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1},
+        zwlr_layer_surface_v1::{Anchor, Error, ZwlrLayerSurfaceV1},
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let shell: ZwlrLayerShellV1 = registry.bind(client.globals["zwlr_layer_shell_v1"], 1, &qh, ());
+    let surface = comp.create_surface(&qh, ());
+    let create =
+        || shell.get_layer_surface(&surface, None, Layer::Background, "test".into(), &qh, ());
+    let layer = create();
+    layer.set_anchor(Anchor::all());
+    surface.commit();
+    // Qt detaches the buffer after destroying the layer object.
+    layer.destroy();
+    surface.attach(None, 0, 0);
+    surface.commit();
+    conn.display().sync(&qh, 0);
+    conn.flush()?;
+    server.dispatch();
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+
+    let fresh: ZwlrLayerSurfaceV1 = create();
+    surface.commit();
+    conn.flush()?;
+    server.dispatch();
+    server.flush()?;
+    assert!(conn.prepare_read().unwrap().read().is_err());
+    let err = conn.protocol_error().unwrap();
+    assert_eq!(
+        (err.object_id, err.code),
+        (fresh.id().protocol_id(), Error::InvalidSize as u32)
+    );
     Ok(())
 }
 

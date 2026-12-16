@@ -9,8 +9,8 @@ use smithay::{
         compositor::with_states,
         shell::{
             wlr_layer::{
-                Layer, LayerSurface as ProtocolLayerSurface, LayerSurfaceData,
-                WlrLayerShellHandler, WlrLayerShellState,
+                Anchor, Layer, LayerSurface as ProtocolLayerSurface, LayerSurfaceCachedState,
+                LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
             },
             xdg::PopupSurface,
         },
@@ -31,6 +31,14 @@ impl WlrLayerShellHandler for ProtocolState {
         _layer: Layer,
         namespace: String,
     ) {
+        // A new role object on a reused wl_surface starts without anchors.
+        with_states(surface.wl_surface(), |states| {
+            states
+                .cached_state
+                .get::<LayerSurfaceCachedState>()
+                .pending()
+                .anchor = Anchor::empty();
+        });
         let Some(output) = self
             .outputs
             .iter()
