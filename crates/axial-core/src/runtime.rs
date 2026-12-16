@@ -607,7 +607,8 @@ impl<W: WindowManager> Runtime<W> {
             }
             if active && let Some(kms) = output.as_deref_mut() {
                 if std::mem::take(&mut self.resumed) {
-                    kms.resume()?;
+                    eprintln!("axial: VT resuming, reading KMS state");
+                    kms.resume().map_err(|e| format!("VT resume failed: {e}"))?;
                     eprintln!("axial: VT active, restoring {} outputs", screens.len());
                     self.desktop.dirty |= Damage::OUTPUT;
                     for screen in screens.iter_mut() {
@@ -752,9 +753,9 @@ impl<W: WindowManager> Runtime<W> {
                     if screen.flip.is_some_and(|at| now >= at) {
                         kms.refresh_connector(i)?;
                         if kms.connected(i) {
-                            return Err(
-                                "KMS page flip timed out, refusing to reuse the target".into()
-                            );
+                            return Err(format!(
+                                "KMS page flip timed out on output {i}, refusing to reuse the target"
+                            ).into());
                         }
                         // Keep the scanout queued until a real flip arrives.
                         screen.flip = None;

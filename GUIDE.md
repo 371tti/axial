@@ -415,6 +415,8 @@ target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 
 ## TTY での表示確認
 
+TTY で `./run.sh` を直接実行すると、切り替えと KMS の診断を `$XDG_RUNTIME_DIR/axial-vt.log` に保存します。復帰に失敗した場合は、再起動する前に同じユーザーで別の TTY から `cat "$XDG_RUNTIME_DIR/axial-vt.log"` を実行してください。次の起動時に上書きされます。
+
 別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。
 
 ```bash

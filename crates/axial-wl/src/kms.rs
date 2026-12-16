@@ -341,22 +341,28 @@ impl KmsOutput {
         if self.outputs.iter().any(|o| o.scanout.queued.is_some()) {
             return Err("cannot switch VT with outstanding KMS flips".into());
         }
-        for i in 0..self.outputs.len() {
-            self.disable_idle(i)?;
-        }
+        eprintln!("axial: VT releasing outputs for tty{vt}");
+        self.disable(0..self.outputs.len())?;
+        eprintln!("axial: VT released outputs, activating tty{vt}");
         self.kms.device.session.change_vt(vt)?;
         Ok(())
     }
 
     pub fn resume(&mut self) -> Result<()> {
-        // Another VT may have replaced the CRTC state. Keep the front and
-        // pending buffers reserved until a real flip transfers ownership.
+        // The previous master may have swapped CRTCs between connectors.
+        // Detach the whole group before restoring outputs independently.
+        // An external VT switch can leave flips outstanding. In that case
+        // keep both buffers reserved until their page flip events arrive.
+        if self.outputs.iter().all(|o| o.scanout.queued.is_none()) {
+            self.disable(0..self.outputs.len())
+                .map_err(|e| format!("resetting KMS outputs: {e}"))?;
+        }
         for i in 0..self.outputs.len() {
             let output = &mut self.outputs[i];
             // Plane assignments (in particular the cursor) belong to the last
             // DRM master. Rebuild the modeset from the current assignments.
             let r = &mut output.requests;
-            (r.enable, r.disable, r.fb_id) =
+            (r.enable, r.fb_id) =
                 self.kms.configs[i].modeset(&self.kms.device.card(), r.mode_blob)?;
             output.scanout.restore_mode = true;
             if output.scanout.queued.is_none() && std::mem::take(&mut output.retire_after_flip) {
@@ -464,12 +470,43 @@ impl KmsOutput {
 
     // A pending flip still owns both buffers. Retire it through its event first.
     fn disable_idle(&mut self, index: usize) -> Result<()> {
-        let output = &mut self.outputs[index];
-        if output.scanout.front.is_some() {
-            self.kms
-                .device
-                .card()
-                .atomic_commit(Flags::ALLOW_MODESET, output.requests.disable.clone())?;
+        if self.outputs[index].scanout.front.is_some() {
+            self.disable(index..index + 1)?;
+        }
+        Ok(())
+    }
+
+    fn disable(&mut self, indices: std::ops::Range<usize>) -> Result<()> {
+        let card = self.kms.device.card();
+        let configs = &self.kms.configs[indices.clone()];
+        let mut request = AtomicModeReq::new();
+        let managed = |crtc| configs.iter().any(|c| c.crtc == crtc);
+        for &connector in card.resource_handles()?.connectors() {
+            if let Some(encoder) = card.get_connector(connector, false)?.current_encoder()
+                && let Some(crtc) = card.get_encoder(encoder)?.crtc()
+                && managed(crtc)
+            {
+                properties(&card, connector, &mut request, &[("CRTC_ID", 0)])?;
+            }
+        }
+        for config in configs {
+            properties(
+                &card,
+                config.crtc,
+                &mut request,
+                &[("ACTIVE", 0), ("MODE_ID", 0)],
+            )?;
+        }
+        for plane in card.plane_handles()? {
+            if let Some(crtc) = card.get_plane(plane)?.crtc()
+                && managed(crtc)
+            {
+                properties(&card, plane, &mut request, &[("FB_ID", 0), ("CRTC_ID", 0)])?;
+            }
+        }
+        // Blocking modeset: release fronts only after the whole commit succeeds.
+        card.atomic_commit(Flags::ALLOW_MODESET, request)?;
+        for output in &mut self.outputs[indices] {
             output.scanout.front = None;
         }
         Ok(())
@@ -479,7 +516,7 @@ impl KmsOutput {
         self.outputs.get(output)?.scanout.available()
     }
 
-    pub fn present(&mut self, output: usize, target: usize) -> io::Result<()> {
+    pub fn present(&mut self, index: usize, target: usize) -> io::Result<()> {
         if !self.is_active() {
             return Err(io::Error::other(
                 "lost libseat session before atomic commit",
@@ -488,7 +525,7 @@ impl KmsOutput {
         let card = self.kms.device.card();
         let output = self
             .outputs
-            .get_mut(output)
+            .get_mut(index)
             .ok_or_else(|| io::Error::other("unknown output"))?;
         let framebuffer = *output
             .requests
@@ -501,7 +538,13 @@ impl KmsOutput {
                 flags |= Flags::ALLOW_MODESET;
             }
             let request = output.requests.flip(framebuffer, first);
-            card.atomic_commit(flags, request)
+            card.atomic_commit(flags, request).inspect_err(|e| {
+                let config = &self.kms.configs[index];
+                eprintln!(
+                    "axial: KMS {} CRTC {:?} {flags:?}: {e}",
+                    config.info.name, config.crtc
+                );
+            })
         })
     }
 
@@ -534,7 +577,7 @@ impl KmsOutput {
         Ok(flips)
     }
 
-    pub fn shutdown(self) -> Result<()> {
+    pub fn shutdown(mut self) -> Result<()> {
         // Never issue modesets after revoke or guess that an outstanding flip finished.
         // In those cases close the DRM file and let the kernel retire its references.
         if !self.kms.device.session.is_active()
@@ -542,11 +585,11 @@ impl KmsOutput {
         {
             return Ok(());
         }
+        if self.outputs.iter().any(|o| o.scanout.front.is_some()) {
+            self.disable(0..self.outputs.len())?;
+        }
         let card = self.kms.device.card();
         for output in self.outputs {
-            if output.scanout.front.is_some() {
-                card.atomic_commit(Flags::ALLOW_MODESET, output.requests.disable.clone())?;
-            }
             output.requests.release(&card)?;
         }
         Ok(())
@@ -556,7 +599,6 @@ impl KmsOutput {
 struct Requests {
     targets: [ScanoutTarget; 2],
     enable: AtomicModeReq,
-    disable: AtomicModeReq,
     primary: plane::Handle,
     fb_id: property::Handle,
     framebuffers: [framebuffer::Handle; 2],
@@ -741,11 +783,10 @@ impl Config {
             .create_property_blob(&self.mode)?
             .as_blob()
             .ok_or("missing DRM mode blob")?;
-        let (enable, disable, fb_id) = self.modeset(card, mode_blob)?;
+        let (enable, fb_id) = self.modeset(card, mode_blob)?;
         Ok(Requests {
             targets,
             enable,
-            disable,
             framebuffers,
             primary: self.primary,
             fb_id,
@@ -757,31 +798,22 @@ impl Config {
         &self,
         card: &Card<'_>,
         mode_blob: u64,
-    ) -> Result<(AtomicModeReq, AtomicModeReq, property::Handle)> {
+    ) -> Result<(AtomicModeReq, property::Handle)> {
         let mut enable = AtomicModeReq::new();
-        let mut disable = AtomicModeReq::new();
         let crtc = u64::from(u32::from(self.crtc));
         let width = u64::from(self.info.mode.width);
         let height = u64::from(self.info.mode.height);
-        properties(
-            card,
-            self.connector,
-            &mut enable,
-            &mut disable,
-            &[("CRTC_ID", crtc)],
-        )?;
+        properties(card, self.connector, &mut enable, &[("CRTC_ID", crtc)])?;
         properties(
             card,
             self.crtc,
             &mut enable,
-            &mut disable,
             &[("ACTIVE", 1), ("MODE_ID", mode_blob)],
         )?;
         let plane_props = properties(
             card,
             self.primary,
             &mut enable,
-            &mut disable,
             &[
                 ("CRTC_ID", crtc),
                 ("SRC_X", 0),
@@ -795,28 +827,20 @@ impl Config {
             ],
         )?;
         let fb_id = plane_props.get("FB_ID").ok_or("missing FB_ID")?.handle();
-        disable.add_raw_property(self.primary.into(), fb_id, 0);
         // Remove any stale cursor or overlay left on this CRTC by the previous master.
         for handle in card.plane_handles()? {
             if handle != self.primary && card.get_plane(handle)?.crtc() == Some(self.crtc) {
-                properties(
-                    card,
-                    handle,
-                    &mut enable,
-                    &mut disable,
-                    &[("FB_ID", 0), ("CRTC_ID", 0)],
-                )?;
+                properties(card, handle, &mut enable, &[("FB_ID", 0), ("CRTC_ID", 0)])?;
             }
         }
-        Ok((enable, disable, fb_id))
+        Ok((enable, fb_id))
     }
 }
 
 fn properties<H: ResourceHandle>(
     card: &Card<'_>,
     object: H,
-    enable: &mut AtomicModeReq,
-    disable: &mut AtomicModeReq,
+    request: &mut AtomicModeReq,
     values: &[(&str, u64)],
 ) -> Result<HashMap<String, property::Info>> {
     let props = card.get_properties(object)?.as_hashmap(card)?;
@@ -825,10 +849,7 @@ fn properties<H: ResourceHandle>(
             .get(name)
             .ok_or_else(|| format!("missing DRM property {name}"))?
             .handle();
-        enable.add_raw_property(object.into(), handle, value);
-        if matches!(name, "ACTIVE" | "MODE_ID" | "CRTC_ID" | "FB_ID") {
-            disable.add_raw_property(object.into(), handle, 0);
-        }
+        request.add_raw_property(object.into(), handle, value);
     }
     Ok(props)
 }
