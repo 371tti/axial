@@ -240,13 +240,10 @@ impl Codec {
         let picture = vk::VideoPictureResourceInfoKHR::default()
             .coded_extent(size)
             .image_view_binding(view);
-        let nv12_bytes = width.next_multiple_of(4) * height * 3 / 2;
-        let bgra_bytes = width * height * 4;
-        let bytes = match mode {
-            Mode::Encode => nv12_bytes,
-            // The probe compares the original NV12 planes with the sampled copy.
-            Mode::Probe if sample_copy.is_some() => bgra_bytes + nv12_bytes,
-            _ => bgra_bytes,
+        let bytes = if encode {
+            width.next_multiple_of(4) * height * 3 / 2
+        } else {
+            width * height * 4
         };
         let buffer = vk::BufferCreateInfo::default().size(bytes.into()).usage(
             vk::BufferUsageFlags::STORAGE_BUFFER

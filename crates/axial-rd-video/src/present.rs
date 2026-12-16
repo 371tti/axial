@@ -19,7 +19,6 @@ pub struct Presenter<W> {
     acquire: vk::Semaphore,
     image: vk::Image,
     extent: vk::Extent2D,
-    trace_first_frame: bool,
     // Drop the window after the decoder has destroyed its Vulkan surface.
     _window: W,
 }
@@ -41,21 +40,12 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
         )?;
         let video = Codec::new(&mut g, Mode::Decode, size)?;
         if stats {
-            let api = &g.instance.api;
-            let props = unsafe { api.get_physical_device_properties(g.physical) };
-            let queues = unsafe { api.get_physical_device_queue_family_properties(g.physical) };
-            let flags = queues[g.codec.family as usize].queue_flags;
+            let props = unsafe { g.instance.api.get_physical_device_properties(g.physical) };
             eprintln!(
-                "video GPU={} driver={:#x} decode={} ({flags:?}) graphics={} NV12={}",
+                "video GPU={} Vulkan Video AV1 Main NV12 {}x{}",
                 props.device_name_as_c_str()?.to_string_lossy(),
-                props.driver_version,
-                g.codec.family,
-                g.work.family,
-                if video.sample_copy.is_some() {
-                    "copy"
-                } else {
-                    "direct"
-                },
+                size[0],
+                size[1],
             );
         }
         let formats = unsafe {
@@ -94,7 +84,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             acquire,
             image,
             extent: Default::default(),
-            trace_first_frame: stats,
             _window: window,
         })
     }
@@ -160,13 +149,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             return Ok(());
         }
         let requested = vk::Extent2D { width, height };
-        let first = self.trace_first_frame;
-        let trace = |step: &str| {
-            if first {
-                eprintln!("video first frame: {step}");
-            }
-        };
-        trace("acquiring swapchain image");
         if requested != self.extent {
             self.resize(requested)?;
         }
@@ -185,8 +167,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             }
             Err(e) => return Err(e).context("acquire video surface"),
         };
-        let cmd = self.decoder.decode(frame, trace)?;
-        trace("recording color conversion and blit");
+        let cmd = self.decoder.decode(frame)?;
         let g = &self.decoder.gpu;
         let size = self.decoder.video.size;
         g.convert(size, size);
@@ -231,9 +212,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             g.cmd_blit_image(cmd, self.image, src, swap, dst, &[blit], vk::Filter::LINEAR);
             barrier(swap, dst, vk::ImageLayout::PRESENT_SRC_KHR);
             let done = self.finished[i as usize];
-            trace("submitting GPU work");
             g.execute(g.codec, g.work, Some(self.acquire), Some(done))?;
-            trace("GPU complete, presenting");
             let result = self.api.queue_present(
                 g.work.handle,
                 &vk::PresentInfoKHR::default()
@@ -248,8 +227,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 }
                 Err(e) => return Err(e.into()),
             }
-            trace("present returned");
-            self.trace_first_frame = false;
         }
         Ok(())
     }

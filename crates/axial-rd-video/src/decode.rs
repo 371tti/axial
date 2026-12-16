@@ -19,17 +19,12 @@ impl Decoder {
         Codec::new(&mut g, Mode::Decode, [640, 480])?;
         Ok(())
     }
-    pub(crate) fn decode(
-        &mut self,
-        data: &[u8],
-        trace: impl Fn(&str),
-    ) -> Result<vk::CommandBuffer> {
+    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<vk::CommandBuffer> {
         let h = header(data)?;
         let g = &self.gpu;
         let v = &mut self.video;
         let range = (data.len() as u64).next_multiple_of(v.align);
         ensure!(range <= CAPACITY, "AV1 bitstream too large");
-        trace("uploading AV1 bitstream");
         unsafe {
             let p = g
                 .map_memory(v.memory, 0, range, vk::MemoryMapFlags::empty())?
@@ -39,7 +34,6 @@ impl Decoder {
                 .write_bytes(0, range as usize - data.len());
             g.unmap_memory(v.memory);
         }
-        trace("beginning decode command buffer");
         let cmd = g.begin(g.codec)?;
         let family = vk::QUEUE_FAMILY_IGNORED;
         let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
@@ -78,10 +72,6 @@ impl Decoder {
         pic.pCDEF = &cdef;
         pic.pLoopRestoration = &restoration;
         pic.pSegmentation = &segmentation;
-        // Intel's Windows driver can read pFilmGrain even with apply_grain off
-        // (IGCIT #1488). Keep the flags off and supply valid storage for the call.
-        let grain: StdVideoAV1FilmGrain = unsafe { std::mem::zeroed() };
-        pic.pFilmGrain = &grain;
         let sizes = [data.len() as u32 - h.offset];
         let offsets = [h.offset];
         let mut av1 = vk::VideoDecodeAV1PictureInfoKHR::default()
@@ -100,7 +90,6 @@ impl Decoder {
             if query {
                 g.cmd_reset_query_pool(cmd, g.query, 0, 1);
             }
-            trace("vkCmdBeginVideoCodingKHR");
             g.video.cmd_begin_video_coding(
                 cmd,
                 &vk::VideoBeginCodingInfoKHR::default()
@@ -108,7 +97,6 @@ impl Decoder {
                     .video_session_parameters(g.params),
             );
             if v.first {
-                trace("vkCmdControlVideoCodingKHR");
                 g.video.cmd_control_video_coding(
                     cmd,
                     &vk::VideoCodingControlInfoKHR::default()
@@ -118,12 +106,10 @@ impl Decoder {
             if query {
                 g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
             }
-            trace("vkCmdDecodeVideoKHR");
             api.cmd_decode_video(cmd, &info);
             if query {
                 g.cmd_end_query(cmd, g.query, 0);
             }
-            trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
@@ -141,7 +127,6 @@ impl Decoder {
         let cmd = g.begin(g.work)?;
         handoff(cmd);
         if let Some(copy) = v.sample_copy {
-            trace("copying NV12 into a sampleable GPU image");
             let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
             let barrier = |old, new| transition(g, cmd, copy, old, new, family, family);
             barrier(vk::ImageLayout::UNDEFINED, target);
@@ -153,25 +138,17 @@ impl Decoder {
             });
             unsafe { g.cmd_copy_image(cmd, v.image, next, copy, target, &regions) };
             barrier(target, sampled);
-        } else {
-            trace("sampling decoded NV12 planes directly");
         }
         v.first = false;
         Ok(cmd)
     }
-}
 
-impl Decoder {
     pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
-        eprintln!(
-            "probe: received {} bytes, initializing AV1 decoder",
-            data.len()
-        );
         let mut gpu = Gpu::new(false, None, None)?;
         let video = Codec::new(&mut gpu, Mode::Probe, size)?;
         gpu.probe_pipeline =
             gpu.compute_pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/summarize.spv")))?;
-        type Report = [u32; 7];
+        type Report = [u32; 4];
         const REPORT_SIZE: u64 = size_of::<Report>() as u64;
         ensure!(
             u64::from(size[0]) * u64::from(size[1]) * 4 >= REPORT_SIZE,
@@ -184,29 +161,11 @@ impl Decoder {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
         let mut d = Self { gpu, video };
-        let cmd = d.decode(data, |step| eprintln!("probe: {step}"))?;
-        eprintln!("probe: converting and submitting GPU work");
+        let cmd = d.decode(data)?;
         let g = &d.gpu;
         g.convert(d.video.size, d.video.size);
-        if d.video.sample_copy.is_some() {
-            // Independent of the NV12 image copy and the shader's plane views.
-            let offset = u64::from(size[0]) * u64::from(size[1]) * 4;
-            let planes = d
-                .video
-                .planes()
-                .map(|p| p.buffer_offset(p.buffer_offset + offset));
-            unsafe {
-                g.cmd_copy_image_to_buffer(
-                    cmd,
-                    d.video.image,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    d.video.packed,
-                    &planes,
-                );
-            }
-        }
         g.work_barrier(
-            vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
+            vk::AccessFlags2::SHADER_WRITE,
             vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
         );
         unsafe {
@@ -244,14 +203,8 @@ impl Decoder {
             g.unmap_memory(memory);
             words
         };
-        let [low, high, rgb_low, rgb_high, raw_low, raw_high, _] =
+        let [low, high, rgb_low, rgb_high] =
             report.map(|x| [x as u8, (x >> 8) as u8, (x >> 16) as u8]);
-        if d.video.sample_copy.is_some() {
-            eprintln!(
-                "probe: source NV12={raw_low:?}..{raw_high:?} copy mismatches={}/4096",
-                report[6]
-            );
-        }
         eprintln!(
             "probe: decode status={} YUV={low:?}..{high:?} RGB={rgb_low:?}..{rgb_high:?}",
             status.map_or_else(|| "unsupported".into(), |s| format!("{s:?}"))
@@ -262,10 +215,6 @@ impl Decoder {
                 "AV1 decode status: {status:?}"
             );
         }
-        ensure!(
-            report[6] == 0,
-            "NV12 transfer readback differs from sampled image"
-        );
         ensure!(high != [0; 3], "all sampled NV12 values are zero");
         Ok(())
     }
