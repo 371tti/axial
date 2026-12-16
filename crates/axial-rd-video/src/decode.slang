@@ -33,15 +33,34 @@ void main(uint3 id : SV_DispatchThreadID) {
     bgra[id.y * frame.outputSize.x + id.x] = packBytes(bytes) | 0xff000000;
 }
 
+// The probe appends NV12 to the BGRA buffer only on the copy path.
+uint sourceByte(uint offset) {
+    return (bgra[offset / 4] >> (8 * (offset % 4))) & 255;
+}
+
 // Probe only. The converted image is disposable after the last sample.
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void summarize() {
+    uint words, stride;
+    bgra.GetDimensions(words, stride);
+    uint pixels = frame.size.x * frame.size.y;
+    uint pitch = (frame.size.x + 3) & ~3u;
+    uint3 rawMin = 255, rawMax = 0;
+    uint mismatches = 0;
     uint3 yuvMin = 255, yuvMax = 0;
     uint3 rgbMin = 255, rgbMax = 0;
     for (uint i = 0; i < 4096; ++i) {
         uint2 pixel = uint2(i % 64, i / 64) * frame.size / 64;
         uint3 yuv = uint3(readNV12(pixel));
+        if (words > pixels) {
+            uint y = pixels * 4 + pixel.y * pitch + pixel.x;
+            uint uv = pixels * 4 + (frame.size.y + pixel.y / 2) * pitch + (pixel.x & ~1u);
+            uint3 raw = uint3(sourceByte(y), sourceByte(uv), sourceByte(uv + 1));
+            rawMin = min(rawMin, raw);
+            rawMax = max(rawMax, raw);
+            if (any(raw != yuv)) ++mismatches;
+        }
         uint value = bgra[pixel.y * frame.outputSize.x + pixel.x];
         uint3 rgb = uint3(value >> 16, value >> 8, value) & 255;
         yuvMin = min(yuvMin, yuv);
@@ -53,4 +72,7 @@ void summarize() {
     bgra[1] = packBytes(yuvMax);
     bgra[2] = packBytes(rgbMin);
     bgra[3] = packBytes(rgbMax);
+    bgra[4] = packBytes(rawMin);
+    bgra[5] = packBytes(rawMax);
+    bgra[6] = mismatches;
 }

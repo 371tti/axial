@@ -193,26 +193,35 @@ impl Decoder {
             trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
-        let cmd = g.begin(g.work)?;
-        let barrier = |image, old, new| transition(g, cmd, image, old, new, family, family);
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let next = if v.sample_copy.is_some() {
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+        } else {
+            sampled
+        };
+        // Release on decode and acquire on graphics across the handoff semaphore.
+        // The next keyframe discards the entire previous image after the fence.
+        let handoff = |cmd| transition(g, cmd, v.image, dst, next, g.codec.family, g.work.family);
+        if g.codec.family != g.work.family {
+            handoff(cmd);
+        }
+        let cmd = g.begin(g.work)?;
+        handoff(cmd);
         if let Some(copy) = v.sample_copy {
             trace("copying NV12 into a sampleable GPU image");
-            let src = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
             let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-            barrier(v.image, dst, src);
-            barrier(copy, vk::ImageLayout::UNDEFINED, target);
+            let barrier = |old, new| transition(g, cmd, copy, old, new, family, family);
+            barrier(vk::ImageLayout::UNDEFINED, target);
             let regions = v.planes().map(|plane| {
                 vk::ImageCopy::default()
                     .src_subresource(plane.image_subresource)
                     .dst_subresource(plane.image_subresource)
                     .extent(plane.image_extent)
             });
-            unsafe { g.cmd_copy_image(cmd, v.image, src, copy, target, &regions) };
-            barrier(copy, target, sampled);
+            unsafe { g.cmd_copy_image(cmd, v.image, next, copy, target, &regions) };
+            barrier(target, sampled);
         } else {
             trace("sampling decoded NV12 planes directly");
-            barrier(v.image, dst, sampled);
         }
         v.first = false;
         Ok(cmd)
@@ -229,9 +238,15 @@ impl Decoder {
         let video = Codec::new(&mut gpu, Mode::Probe, size)?;
         gpu.probe_pipeline =
             gpu.compute_pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/summarize.spv")))?;
+        type Report = [u32; 7];
+        const REPORT_SIZE: u64 = size_of::<Report>() as u64;
+        ensure!(
+            u64::from(size[0]) * u64::from(size[1]) * 4 >= REPORT_SIZE,
+            "frame too small for probe summary"
+        );
         let (report, memory) = gpu.buffer(
             vk::BufferCreateInfo::default()
-                .size(16)
+                .size(REPORT_SIZE)
                 .usage(vk::BufferUsageFlags::TRANSFER_DST),
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
@@ -240,8 +255,25 @@ impl Decoder {
         eprintln!("probe: converting and submitting GPU work");
         let g = &d.gpu;
         g.convert(d.video.size, d.video.size);
+        if d.video.sample_copy.is_some() {
+            // Independent of the NV12 image copy and the shader's plane views.
+            let offset = u64::from(size[0]) * u64::from(size[1]) * 4;
+            let planes = d
+                .video
+                .planes()
+                .map(|p| p.buffer_offset(p.buffer_offset + offset));
+            unsafe {
+                g.cmd_copy_image_to_buffer(
+                    cmd,
+                    d.video.image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    d.video.packed,
+                    &planes,
+                );
+            }
+        }
         g.work_barrier(
-            vk::AccessFlags2::SHADER_WRITE,
+            vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
             vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
         );
         unsafe {
@@ -255,7 +287,7 @@ impl Decoder {
                 cmd,
                 d.video.packed,
                 report,
-                &[vk::BufferCopy::default().size(16)],
+                &[vk::BufferCopy::default().size(REPORT_SIZE)],
             );
         }
         g.execute(g.codec, g.work, None, None)?;
@@ -273,15 +305,20 @@ impl Decoder {
         } else {
             None
         };
-        let [low, high, rgb_low, rgb_high] = unsafe {
-            let ptr = g.map_memory(memory, 0, 16, vk::MemoryMapFlags::empty())?;
-            let ranges = ptr
-                .cast::<[u32; 4]>()
-                .read()
-                .map(|x| [x as u8, (x >> 8) as u8, (x >> 16) as u8]);
+        let report = unsafe {
+            let ptr = g.map_memory(memory, 0, REPORT_SIZE, vk::MemoryMapFlags::empty())?;
+            let words = ptr.cast::<Report>().read();
             g.unmap_memory(memory);
-            ranges
+            words
         };
+        let [low, high, rgb_low, rgb_high, raw_low, raw_high, _] =
+            report.map(|x| [x as u8, (x >> 8) as u8, (x >> 16) as u8]);
+        if d.video.sample_copy.is_some() {
+            eprintln!(
+                "probe: source NV12={raw_low:?}..{raw_high:?} copy mismatches={}/4096",
+                report[6]
+            );
+        }
         eprintln!(
             "probe: decode status={} YUV={low:?}..{high:?} RGB={rgb_low:?}..{rgb_high:?}",
             status.map_or_else(|| "unsupported".into(), |s| format!("{s:?}"))
@@ -292,6 +329,10 @@ impl Decoder {
                 "AV1 decode status: {status:?}"
             );
         }
+        ensure!(
+            report[6] == 0,
+            "NV12 transfer readback differs from sampled image"
+        );
         ensure!(high != [0; 3], "all sampled NV12 values are zero");
         Ok(())
     }
