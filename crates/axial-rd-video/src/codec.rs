@@ -11,6 +11,7 @@ pub struct Codec {
     pub size: vk::Extent2D,
     pub picture: vk::VideoPictureResourceInfoKHR<'static>,
     pub image: vk::Image,
+    pub separate_dpb: Option<(vk::Image, vk::VideoPictureResourceInfoKHR<'static>)>,
     pub stream: vk::Buffer,
     pub memory: vk::DeviceMemory,
     pub packed: vk::Buffer,
@@ -85,9 +86,18 @@ impl Codec {
                 && width.div_ceil(64) * height.div_ceil(64) <= 2304,
             "unsupported single-tile AV1 extent {width}x{height}"
         );
+        // Each keyframe replaces slot 0. No earlier picture is read.
+        let slots = u32::from(!encode);
+        ensure!(
+            caps.max_dpb_slots >= slots && caps.max_active_reference_pictures >= slots,
+            "AV1 decoder needs one reconstruction slot"
+        );
+        let align = caps.min_bitstream_buffer_size_alignment;
         let create = vk::VideoSessionCreateInfoKHR::default()
             .queue_family_index(g.codec.family)
             .video_profile(&profile)
+            .max_dpb_slots(slots)
+            .max_active_reference_pictures(slots)
             .max_coded_extent(size)
             .picture_format(NV12)
             .reference_picture_format(NV12)
@@ -139,7 +149,12 @@ impl Codec {
                 .push(&mut list),
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
-        let (picture_use, copy_use) = if encode {
+        let dpb = vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR;
+        let shared = !encode
+            && dc
+                .flags
+                .contains(vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE);
+        let (mut picture_use, copy_use) = if encode {
             (
                 vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR,
                 vk::ImageUsageFlags::TRANSFER_DST,
@@ -150,10 +165,13 @@ impl Codec {
                 vk::ImageUsageFlags::TRANSFER_SRC,
             )
         };
+        if shared {
+            picture_use |= dpb;
+        }
         // Only the work queue is guaranteed to support copies. Share the NV12
         // image across queues; the packed buffer stays on the work queue.
         let families = [g.work.family, g.codec.family];
-        let mut info = vk::ImageCreateInfo::default()
+        let base = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(NV12)
             .extent(vk::Extent3D {
@@ -164,26 +182,33 @@ impl Codec {
             .mip_levels(1)
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
-            .usage(picture_use | copy_use)
             .push(&mut list);
+        let mut info = base.usage(picture_use | copy_use);
         if families[0] != families[1] {
             info = info
                 .sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(&families);
         }
-        let image = g.image(&info)?;
-        let mem = g.alloc(
-            unsafe { g.get_image_memory_requirements(image) },
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            Default::default(),
-        )?;
-        unsafe {
-            g.bind_image_memory(image, mem, 0)?;
-        }
-        let view = g.view(image, NV12, picture_use)?;
-        let picture = vk::VideoPictureResourceInfoKHR::default()
-            .coded_extent(size)
-            .image_view_binding(view);
+        let mut allocate_picture = |info, usage| -> Result<_> {
+            let image = g.image(&info)?;
+            let mem = g.alloc(
+                unsafe { g.get_image_memory_requirements(image) },
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                Default::default(),
+            )?;
+            unsafe { g.bind_image_memory(image, mem, 0)? };
+            let view = g.view(image, NV12, usage)?;
+            let picture = vk::VideoPictureResourceInfoKHR::default()
+                .coded_extent(size)
+                .image_view_binding(view);
+            Ok((image, picture))
+        };
+        let (image, picture) = allocate_picture(info, picture_use)?;
+        let separate_dpb = if encode || shared {
+            None
+        } else {
+            Some(allocate_picture(base.usage(dpb), dpb)?)
+        };
         let pitch = width.next_multiple_of(4);
         let buffer = vk::BufferCreateInfo::default()
             .size((pitch * height * 3 / 2) as u64)
@@ -197,11 +222,12 @@ impl Codec {
             size,
             picture,
             image,
+            separate_dpb,
             stream,
             memory,
             packed,
             pitch,
-            align: caps.min_bitstream_buffer_size_alignment,
+            align,
             first: true,
         })
     }

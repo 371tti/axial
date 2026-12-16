@@ -197,8 +197,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             }
             Err(e) => return Err(e).context("acquire video surface"),
         };
-        trace("recording AV1 decode");
-        let cmd = self.decoder.decode(frame)?;
+        let cmd = self.decoder.decode(frame, trace)?;
         trace("recording color conversion and blit");
         let g = &self.decoder.gpu;
         let size = self.decoder.video.size;

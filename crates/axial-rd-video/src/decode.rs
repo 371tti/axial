@@ -86,12 +86,17 @@ impl Decoder {
         Codec::new(&mut g, false, [640, 480])?;
         Ok(())
     }
-    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<vk::CommandBuffer> {
+    pub(crate) fn decode(
+        &mut self,
+        data: &[u8],
+        trace: impl Fn(&str),
+    ) -> Result<vk::CommandBuffer> {
         let h = header(data)?;
         let g = &self.gpu;
         let v = &mut self.video;
         let range = (data.len() as u64).next_multiple_of(v.align);
         ensure!(range <= CAPACITY, "AV1 bitstream too large");
+        trace("uploading AV1 bitstream");
         unsafe {
             let p = g
                 .map_memory(v.memory, 0, range, vk::MemoryMapFlags::empty())?
@@ -101,9 +106,26 @@ impl Decoder {
                 .write_bytes(0, range as usize - data.len());
             g.unmap_memory(v.memory);
         }
+        trace("beginning decode command buffer");
         let cmd = g.begin(g.codec)?;
         let family = vk::QUEUE_FAMILY_IGNORED;
-        let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
+        let dpb = vk::ImageLayout::VIDEO_DECODE_DPB_KHR;
+        let (dst, reconstructed) = if let Some((image, picture)) = &v.separate_dpb {
+            trace("separate DPB and output");
+            transition(
+                g,
+                cmd,
+                *image,
+                vk::ImageLayout::UNDEFINED,
+                dpb,
+                family,
+                family,
+            );
+            (vk::ImageLayout::VIDEO_DECODE_DST_KHR, picture)
+        } else {
+            trace("shared DPB and output");
+            (dpb, &v.picture)
+        };
         transition(
             g,
             cmd,
@@ -121,6 +143,7 @@ impl Decoder {
         filter.loop_filter_level = h.levels;
         filter.loop_filter_sharpness = h.sharpness;
         let mut pic: StdVideoDecodeAV1PictureInfo = unsafe { std::mem::zeroed() };
+        pic.frame_type = StdVideoAV1FrameType_STD_VIDEO_AV1_FRAME_TYPE_KEY;
         pic.flags.set_error_resilient_mode(1);
         pic.flags.set_force_integer_mv(1);
         pic.flags.set_reduced_tx_set(h.reduced);
@@ -145,28 +168,44 @@ impl Decoder {
             .reference_name_slot_indices([-1; 7])
             .tile_offsets(&offsets)
             .tile_sizes(&sizes);
+        // Bind the resource without a prior association. Decode writes slot 0
+        // but does not consume it as a reference for any subsequent frame.
+        let resource = vk::VideoReferenceSlotInfoKHR::default()
+            .slot_index(-1)
+            .picture_resource(reconstructed);
+        let mut key: StdVideoDecodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
+        key.frame_type = pic.frame_type as u8;
+        let mut dpb_info = vk::VideoDecodeAV1DpbSlotInfoKHR::default().std_reference_info(&key);
+        let setup = resource.slot_index(0).push(&mut dpb_info);
         let info = vk::VideoDecodeInfoKHR::default()
             .src_buffer(v.stream)
             .src_buffer_range(range)
             .dst_picture_resource(v.picture)
+            .setup_reference_slot(&setup)
             .push(&mut av1);
         let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
         unsafe {
+            trace("vkCmdBeginVideoCodingKHR");
             g.video.cmd_begin_video_coding(
                 cmd,
                 &vk::VideoBeginCodingInfoKHR::default()
                     .video_session(g.session)
+                    .reference_slots(&[resource])
                     .video_session_parameters(g.params),
             );
             if v.first {
+                trace("vkCmdControlVideoCodingKHR");
                 g.video.cmd_control_video_coding(
                     cmd,
                     &vk::VideoCodingControlInfoKHR::default()
                         .flags(vk::VideoCodingControlFlagsKHR::RESET),
                 );
             }
+            trace("vkCmdDecodeVideoKHR");
             api.cmd_decode_video(cmd, &info);
+            trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
+            trace("transitioning decoded image for copy");
             transition(
                 g,
                 cmd,
@@ -177,6 +216,7 @@ impl Decoder {
                 family,
             );
         }
+        trace("copying NV12 on graphics queue");
         let cmd = g.begin(g.work)?;
         unsafe {
             g.cmd_copy_image_to_buffer(
@@ -198,6 +238,10 @@ impl Decoder {
 
 impl Decoder {
     pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
+        eprintln!(
+            "probe: received {} bytes, initializing AV1 decoder",
+            data.len()
+        );
         let mut gpu = Gpu::new(false, None, None)?;
         let video = Codec::new(&mut gpu, false, size)?;
         let (rgb, _) = gpu.buffer(
@@ -208,7 +252,8 @@ impl Decoder {
         )?;
         gpu.conversion(video.packed, crate::gpu::Color::Destination(rgb))?;
         let mut d = Self { gpu, video };
-        d.decode(data)?;
+        d.decode(data, |step| eprintln!("probe: {step}"))?;
+        eprintln!("probe: converting and submitting GPU work");
         let g = &d.gpu;
         g.convert(d.video.size, d.video.size);
         g.execute(g.codec, g.work, None, None)

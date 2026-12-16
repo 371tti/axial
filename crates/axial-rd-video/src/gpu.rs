@@ -444,16 +444,17 @@ impl Drop for Gpu {
 }
 
 pub enum Color {
+    #[cfg(target_os = "linux")]
     Source(vk::ImageView),
     Destination(vk::Buffer),
 }
 impl Gpu {
     pub fn conversion(&mut self, nv12: vk::Buffer, rgb: Color) -> Result<()> {
         const STORAGE_BUFFER: vk::DescriptorType = vk::DescriptorType::STORAGE_BUFFER;
-        const SAMPLED_IMAGE: vk::DescriptorType = vk::DescriptorType::SAMPLED_IMAGE;
         let (kind, shader): (_, &[u8]) = match rgb {
+            #[cfg(target_os = "linux")]
             Color::Source(_) => (
-                SAMPLED_IMAGE,
+                vk::DescriptorType::SAMPLED_IMAGE,
                 include_bytes!(concat!(env!("OUT_DIR"), "/encode.spv")),
             ),
             Color::Destination(_) => (
@@ -511,9 +512,11 @@ impl Gpu {
                     .dst_binding(i)
                     .descriptor_type(t)
             };
+            #[cfg(target_os = "linux")]
             let info;
             let dst;
             let other = match rgb {
+                #[cfg(target_os = "linux")]
                 Color::Source(view) => {
                     info = [vk::DescriptorImageInfo::default()
                         .image_view(view)

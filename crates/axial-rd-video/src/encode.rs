@@ -280,7 +280,7 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
             );
         }
         let data = enc.encode()?;
-        let cmd = dec.decode(&data)?;
+        let cmd = dec.decode(&data, |_| {})?;
         let g = &dec.gpu;
         unsafe {
             g.cmd_copy_buffer(
