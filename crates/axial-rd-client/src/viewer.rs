@@ -68,26 +68,26 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
             Err(e) => return self.user_event(events, e.into()),
         };
         window.set_cursor_visible(self.input.is_none());
-        self.window = Some(window.clone());
+        // Win32 only exposes the HWND on the event loop thread.
+        let mut player = match Presenter::new(window.clone(), self.source) {
+            Ok(player) => player,
+            Err(e) => return self.user_event(events, e),
+        };
         let mut frames = self.video.subscribe();
         self.video
             .send_modify(|f| f.size = window.inner_size().into());
+        self.window = Some(window);
         let errors = self.errors.clone();
-        let source = self.source;
         tokio::task::spawn_blocking(move || {
-            let result = (|| -> Result<()> {
-                let mut player = Presenter::new(&*window, source)?;
-                let rt = tokio::runtime::Handle::current();
-                while rt.block_on(frames.changed()).is_ok() {
-                    let f = frames.borrow_and_update().clone();
-                    if !f.frame.is_empty() {
-                        player.present(&f.frame, f.size)?;
-                    }
+            let rt = tokio::runtime::Handle::current();
+            while rt.block_on(frames.changed()).is_ok() {
+                let f = frames.borrow_and_update().clone();
+                if !f.frame.is_empty()
+                    && let Err(e) = player.present(&f.frame, f.size)
+                {
+                    let _ = errors.send_event(e);
+                    break;
                 }
-                Ok(())
-            })();
-            if let Err(e) = result {
-                let _ = errors.send_event(e);
             }
         });
     }

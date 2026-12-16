@@ -12,7 +12,7 @@
 
 ## 情報待ち
 
-- [ ] **#28 P0**　旧 RD では Windows で映像は更新されるのに入力が時々しか届かなかった。[新しい RD](docs/remote-desktop.md) では画面取得待ちと入力を分離済み。Windows 実機で [`--stats` 付きの対話接続](docs/remote-desktop.md#入力の到達確認)を試し、再発時は操作内容と `queued`・`acknowledged` のログで切り分ける。
+- [ ] **#28 P0**　Windows での RD 入力。対話接続時の `the underlying handle is not available` を修正し、実機確認待ち。[`--stats` 付きで接続](docs/remote-desktop.md#入力の到達確認)し、ウィンドウが開くことと、旧 RD で映像更新中も入力が時々しか届かなかった症状の有無を確認する。再発時は操作内容と `queued`・`acknowledged` のログで切り分ける。
 
 ## 新規報告
 

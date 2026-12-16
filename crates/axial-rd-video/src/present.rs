@@ -10,9 +10,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 const BGRA: vk::Format = vk::Format::B8G8R8A8_UNORM;
 const IGNORED: u32 = vk::QUEUE_FAMILY_IGNORED;
 
-// The surface cannot outlive its window. All presentation calls run on the
-// video thread, including waits on a minimized or occluded desktop.
-pub struct Presenter<'w> {
+pub struct Presenter<W> {
     decoder: Decoder,
     api: khr::swapchain::Device,
     chain: vk::SwapchainKHR,
@@ -22,18 +20,22 @@ pub struct Presenter<'w> {
     rgb: vk::Buffer,
     image: vk::Image,
     extent: vk::Extent2D,
-    window: std::marker::PhantomData<&'w ()>,
+    // Drop the window after the decoder has destroyed its Vulkan surface.
+    _window: W,
 }
-impl<'w> Presenter<'w> {
-    pub fn new(
-        window: &'w (impl HasDisplayHandle + HasWindowHandle),
-        size: [u32; 2],
-    ) -> Result<Self> {
+impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
+    pub fn new(window: W, size: [u32; 2]) -> Result<Self> {
         let mut g = Gpu::new(
             false,
             Some((
-                window.display_handle()?.as_raw(),
-                window.window_handle()?.as_raw(),
+                window
+                    .display_handle()
+                    .context("get display handle")?
+                    .as_raw(),
+                window
+                    .window_handle()
+                    .context("get window handle")?
+                    .as_raw(),
             )),
             None,
         )?;
@@ -90,7 +92,7 @@ impl<'w> Presenter<'w> {
             rgb,
             image,
             extent: Default::default(),
-            window: Default::default(),
+            _window: window,
         })
     }
 
@@ -243,7 +245,7 @@ impl<'w> Presenter<'w> {
         Ok(())
     }
 }
-impl Drop for Presenter<'_> {
+impl<W> Drop for Presenter<W> {
     fn drop(&mut self) {
         let g = &self.decoder.gpu;
         unsafe {
