@@ -739,7 +739,7 @@ fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
         .then(|| [x, y, w, h].map(|v| v as f32))
 }
 
-const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+pub(crate) const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
 
 impl Desktop {
     fn overview(

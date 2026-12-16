@@ -106,6 +106,7 @@ impl Renderer {
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
+        let started = self.timing.map(|_| std::time::Instant::now());
         unsafe {
             device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
             let sets = self.descriptors(&textures)?;
@@ -114,6 +115,10 @@ impl Renderer {
                 &vk::CommandBufferBeginInfo::default()
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
             )?;
+            if let Some(pool) = self.timestamps {
+                device.cmd_reset_query_pool(cmd, pool, 0, 2);
+                device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, pool, 0);
+            }
             for texture in &textures {
                 if texture.dmabuf.is_some() {
                     self.acquire_texture(texture);
@@ -136,14 +141,25 @@ impl Renderer {
                     self.release_texture(texture);
                 }
             }
+            if let Some(pool) = self.timestamps {
+                device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, pool, 1);
+            }
             device.end_command_buffer(cmd)?;
             device.reset_fences(&[self.fence])?;
         }
+        let recording = started.map(|start| start.elapsed());
         let (mut sync_semaphores, waits) = self.prepare_dmabuf_sync(&textures, destination)?;
         let command = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
         let submit = vk::SubmitInfo2::default()
             .command_buffer_infos(slice::from_ref(&command))
             .wait_semaphore_infos(&waits);
+        if let Some(recording) = recording {
+            self.timing = Some(super::SubmissionTime {
+                frame_id: self.next_frame_id,
+                recording,
+                submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
+            });
+        }
         let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
         // Device loss on submit must be treated as pending for resource lifetime.
         let frame_id = self.next_frame_id;

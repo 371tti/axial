@@ -13,6 +13,7 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -246,11 +247,21 @@ pub struct Renderer {
     fence: vk::Fence,
     in_flight: Option<Submission>,
     next_frame_id: u64,
+    timestamps: Option<vk::QueryPool>,
+    timing: Option<SubmissionTime>,
     readback_buffers: std::collections::HashMap<usize, Buffer>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct SubmissionTime {
+    pub frame_id: u64,
+    pub recording: Duration,
+    pub submitted: Duration,
 }
 
 /// A failed host copy does not invalidate a completed presentation target.
 pub struct CompletedFrame {
+    pub gpu_time: Option<Duration>,
     pub target: RenderTargetId,
     pub readback: Option<Readback>,
 }
@@ -387,6 +398,8 @@ impl Renderer {
             fence: vk::Fence::null(),
             in_flight: None,
             next_frame_id: 0,
+            timestamps: None,
+            timing: None,
             readback_buffers: Default::default(),
             vulkan,
         };
@@ -739,9 +752,48 @@ impl Renderer {
         self.in_flight.as_ref().map(|s| s.target)
     }
 
+    pub fn timing(&self) -> Option<SubmissionTime> {
+        self.timing
+    }
+
+    pub fn enable_timing(&mut self) -> Result<()> {
+        if self.vulkan.timestamp_bits > 0 && self.timestamps.is_none() {
+            let info = vk::QueryPoolCreateInfo::default()
+                .query_type(vk::QueryType::TIMESTAMP)
+                .query_count(2);
+            self.timestamps = Some(unsafe { self.vulkan.device.create_query_pool(&info, None)? });
+        }
+        self.timing = Some(SubmissionTime::default());
+        Ok(())
+    }
+
     pub fn poll_completion(&mut self) -> Result<Option<CompletedFrame>> {
         if self.in_flight.is_some() && unsafe { self.vulkan.device.get_fence_status(self.fence)? } {
-            Ok(Some(self.complete()))
+            let mut completed = self.complete();
+            if let Some(pool) = self.timestamps {
+                let mut ticks = [0u64; 2];
+                // The fence has signalled. Never wait on a diagnostic query.
+                match unsafe {
+                    self.vulkan.device.get_query_pool_results(
+                        pool,
+                        0,
+                        &mut ticks,
+                        vk::QueryResultFlags::TYPE_64,
+                    )
+                } {
+                    Ok(()) => {
+                        let mask = u64::MAX >> (64 - self.vulkan.timestamp_bits);
+                        let elapsed = ticks[1].wrapping_sub(ticks[0]) & mask;
+                        completed.gpu_time = Some(Duration::from_nanos(
+                            (elapsed as f64 * self.vulkan.limits.timestamp_period as f64).round()
+                                as u64,
+                        ));
+                    }
+                    Err(vk::Result::NOT_READY) => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Ok(Some(completed))
         } else {
             Ok(None)
         }
@@ -763,6 +815,7 @@ impl Renderer {
             buffer,
         });
         CompletedFrame {
+            gpu_time: None,
             target: submission.target,
             readback,
         }
@@ -816,6 +869,9 @@ impl Drop for Renderer {
         }
         let device = &self.vulkan.device;
         unsafe {
+            if let Some(pool) = self.timestamps {
+                device.destroy_query_pool(pool, None);
+            }
             device.destroy_command_pool(self.command_pool, None);
             device.destroy_fence(self.fence, None);
             device.destroy_descriptor_pool(self.descriptor_pool, None);

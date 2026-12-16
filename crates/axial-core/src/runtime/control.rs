@@ -1,5 +1,6 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
+use crate::stats::Damage;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
@@ -399,7 +400,9 @@ impl<W: WindowManager> Runtime<W> {
         } else {
             &mut self.controls.seats[index].pointer
         };
-        self.desktop.dirty |= *pointer != position;
+        if *pointer != position {
+            self.desktop.dirty |= Damage::CURSOR;
+        }
         *pointer = position;
     }
 
@@ -500,7 +503,7 @@ impl<W: WindowManager> Runtime<W> {
         self.control.unpublish_viewport(id);
         self.desktop.views.remove(&id);
         self.wm.remove_viewport(id);
-        self.desktop.dirty = true;
+        self.desktop.dirty |= Damage::WM;
     }
 
     fn command(&mut self, index: usize, line: &str) -> Result<String> {
@@ -548,7 +551,7 @@ impl<W: WindowManager> Runtime<W> {
                 seat.viewport = target;
                 seat.focus = None;
                 self.control.pointer_motion(seat.pointer, None, time);
-                self.desktop.dirty = true;
+                self.desktop.dirty |= Damage::CURSOR;
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(time)?;
@@ -569,7 +572,9 @@ impl<W: WindowManager> Runtime<W> {
                     self.set_focus(None);
                     let seat = &mut self.controls.seats[index];
                     if seat.owner.take().is_some() {
-                        self.desktop.dirty |= seat.viewport.is_some();
+                        if seat.viewport.is_some() {
+                            self.desktop.dirty |= Damage::CURSOR;
+                        }
                         seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
@@ -617,7 +622,7 @@ impl<W: WindowManager> Runtime<W> {
                 )
                 .ok_or("viewport outside World")?;
                 self.wm.set_viewport(viewport, rect);
-                self.desktop.dirty = true;
+                self.desktop.dirty |= Damage::WM;
                 // A shared camera moves the scene under every attached pointer.
                 self.repoint_agents(viewport, time)?;
             }

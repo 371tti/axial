@@ -1,3 +1,4 @@
+use crate::stats::Damage;
 use std::{
     ffi::OsString,
     time::{Duration, Instant},
@@ -54,6 +55,7 @@ pub struct Options {
     pub preallocated_seats: usize,
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
+    pub stats: bool,
     pub capture: bool,
     pub screencopy: bool,
     pub keyboard: KeyboardConfig,
@@ -64,6 +66,7 @@ struct Screen {
     mode: OutputMode,
     targets: [RenderTargetId; 2],
     flip: Option<Instant>,
+    pending_time: Option<axial_renderer::SubmissionTime>,
     readback: Option<axial_renderer::Readback>,
     dirty: bool,
     copied_without_cursor: bool,
@@ -76,6 +79,7 @@ impl Screen {
             mode,
             targets,
             flip: None,
+            pending_time: None,
             readback: None,
             dirty: true,
             copied_without_cursor: false,
@@ -96,7 +100,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
     let mut screens = Vec::new();
-    let (mode, renderer, mut output) = if let Some([width, height]) = options.headless {
+    let (mode, mut renderer, mut output) = if let Some([width, height]) = options.headless {
         if !options.secondary.is_empty() || options.output.is_some() || width == 0 || height == 0 {
             return Err(
                 "--headless needs positive dimensions and excludes physical outputs".into(),
@@ -160,6 +164,9 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     );
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
+    if options.stats {
+        renderer.enable_timing()?;
+    }
     let mut rt = Runtime::new(
         wm,
         renderer,
@@ -465,6 +472,7 @@ impl<W: WindowManager> Runtime<W> {
             .transpose()?;
         let modifiers = self.renderer.scanout_modifiers().to_vec();
         let mut gpu_deadline = None;
+        let mut measuring = None;
         let mut next_screen = 0;
         let mut next_frame = start;
         let preview_interval = self
@@ -507,6 +515,17 @@ impl<W: WindowManager> Runtime<W> {
                 && let Some(kms) = output.as_deref_mut()
             {
                 for (index, timestamp, sequence) in kms.receive_page_flips()? {
+                    if let Some(submission) = screens[index].pending_time.take() {
+                        let id = self.desktop.outputs[index].viewport;
+                        self.desktop
+                            .views
+                            .get_mut(&id)
+                            .unwrap()
+                            .stats
+                            .as_mut()
+                            .unwrap()
+                            .flip(submission, timestamp);
+                    }
                     self.control.finish_flip(index, timestamp, sequence);
                     if let Some(result) = screens[index].readback.take() {
                         self.complete_capture(index, result, Some(timestamp))?;
@@ -520,6 +539,21 @@ impl<W: WindowManager> Runtime<W> {
             {
                 gpu_deadline = None;
                 let id = completed.target;
+                if let Some((view, layout, draw, reasons)) = measuring.take()
+                    && let Some(stats) = self
+                        .desktop
+                        .views
+                        .get_mut(&view)
+                        .and_then(|v| v.stats.as_mut())
+                {
+                    stats.complete(
+                        self.renderer.timing().unwrap(),
+                        completed.gpu_time,
+                        layout,
+                        draw,
+                        reasons,
+                    );
+                }
                 if let Some(index) = copy_only.take() {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
                     self.complete_capture(
@@ -535,7 +569,16 @@ impl<W: WindowManager> Runtime<W> {
                         .position(|s| s.targets.contains(&id))
                         .ok_or("unknown scanout target")?;
                     let screen = &mut screens[index];
+                    let stats = &mut self
+                        .desktop
+                        .views
+                        .get_mut(&self.desktop.outputs[index].viewport)
+                        .unwrap()
+                        .stats;
                     if !kms.connected(index) {
+                        if let Some(stats) = stats {
+                            stats.discarded += 1;
+                        }
                         self.control.finish_frame(index, None);
                         if let Some(result) = completed.readback {
                             self.complete_capture(index, result, None)?;
@@ -543,11 +586,15 @@ impl<W: WindowManager> Runtime<W> {
                     } else {
                         match kms.present(index, usize::from(id == screen.targets[1])) {
                             Ok(()) => {
+                                screen.pending_time = self.renderer.timing();
                                 self.control.queue_flip(index);
                                 screen.readback = completed.readback;
                                 screen.flip = Some(now + FRAME_TIMEOUT);
                             }
                             Err(error) => {
+                                if let Some(stats) = stats {
+                                    stats.discarded += 1;
+                                }
                                 self.control.finish_frame(index, None);
                                 if let Some(result) = completed.readback {
                                     self.complete_capture(index, result, None)?;
@@ -629,7 +676,7 @@ impl<W: WindowManager> Runtime<W> {
                                         start.elapsed().as_millis() as u32,
                                     )?;
                                 }
-                                self.desktop.dirty = true;
+                                self.desktop.dirty |= Damage::OUTPUT;
                                 eprintln!(
                                     "axial: output {i} reconfigured to {}×{} at {} mHz",
                                     mode.width, mode.height, mode.refresh_millihz
@@ -671,7 +718,11 @@ impl<W: WindowManager> Runtime<W> {
             self.collect_temporary_views();
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
-            if std::mem::take(&mut self.desktop.dirty) {
+            let damage = std::mem::take(&mut self.desktop.dirty);
+            if !damage.is_empty() {
+                for view in self.desktop.views.values_mut() {
+                    view.reasons |= damage;
+                }
                 self.control.damage_captures(None);
                 for screen in screens.iter_mut() {
                     screen.dirty = true;
@@ -758,17 +809,30 @@ impl<W: WindowManager> Runtime<W> {
                     };
                     Ok(screens[screen_id].targets[index])
                 };
+                let layout_start = self.renderer.timing().map(|_| Instant::now());
                 let layout = self
                     .wm
                     .layout(&self.desktop.view_for(&self.control, viewport), now);
+                let layout_time = layout_start.map(|start| start.elapsed());
                 if viewport == self.desktop.active && !virtual_due {
                     self.refresh_pointer(&layout)?;
                     self.drain_wayland()?;
                 }
+                let draw_start = self.renderer.timing().map(|_| Instant::now());
                 let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
-                let list = self
+                let mut list = self
                     .desktop
                     .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
+                let draw_time = draw_start.map(|start| start.elapsed());
+                let view = &self.desktop.views[&viewport];
+                if let Some(stats) = &view.stats {
+                    let hz = self
+                        .desktop
+                        .output_for(viewport)
+                        .map(|i| screens[i].mode.refresh_millihz);
+                    list.items
+                        .push(stats.overlay(&self.renderer, viewport, view.size, hz)?);
+                }
                 let time = start.elapsed().as_secs_f32();
                 let local = gpu_copy.is_none()
                     && cursor
@@ -797,6 +861,30 @@ impl<W: WindowManager> Runtime<W> {
                 });
                 match submission {
                     Ok(()) => {
+                        let view = self.desktop.views.get_mut(&viewport).unwrap();
+                        let copy = matches!(source, CaptureSource::Physical(_))
+                            && (virtual_due || !cursor);
+                        let mut reasons = view.reasons;
+                        if capture || gpu_copy.is_some() {
+                            reasons |= Damage::CAPTURE;
+                        }
+                        if !copy {
+                            view.reasons = if layout.next_frame {
+                                Damage::ANIMATION
+                            } else {
+                                Damage::empty()
+                            };
+                        }
+                        if let Some(stats) = &mut view.stats {
+                            if self.control.callbacks_requested(&list.visible)
+                                || self.control.callbacks_requested(&list.previews)
+                            {
+                                reasons |= Damage::CALLBACK;
+                            }
+                            stats.submitted += 1;
+                            measuring =
+                                Some((viewport, layout_time.unwrap(), draw_time.unwrap(), reasons));
+                        }
                         last_virtual = virtual_due;
                         if layout.next_frame {
                             self.control.damage_captures(Some(source));
@@ -918,7 +1006,7 @@ impl<W: WindowManager> Runtime<W> {
                     };
                     self.management.forget(window.get());
                     self.desktop.windows.remove(&window);
-                    self.desktop.dirty = true;
+                    self.desktop.dirty |= Damage::WM;
                     Some(Event::WindowDestroyed(window))
                 }
                 WlEvent::ImportDmabuf(buffer, notifier) => {
@@ -936,7 +1024,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 WlEvent::LayersChanged => {
                     layers_changed = true;
-                    self.desktop.dirty = true;
+                    self.desktop.dirty |= Damage::SURFACE;
                     None
                 }
                 WlEvent::SurfaceCommitted(commit) => {
@@ -958,15 +1046,15 @@ impl<W: WindowManager> Runtime<W> {
                     }
                     if seat != "seat0" {
                         self.controls.cursor(&seat, image);
-                        self.desktop.dirty = true;
+                        self.desktop.dirty |= Damage::CURSOR;
                         continue;
                     }
                     self.desktop.cursor = image;
-                    self.desktop.dirty = true;
+                    self.desktop.dirty |= Damage::CURSOR;
                     None
                 }
                 WlEvent::TreeChanged => {
-                    self.desktop.dirty = true;
+                    self.desktop.dirty |= Damage::SURFACE;
                     None
                 }
                 WlEvent::MoveRequest(_, top, button, pointer) => {
@@ -1154,7 +1242,7 @@ impl<W: WindowManager> Runtime<W> {
                     req.resizing,
                 )?,
                 Action::Close(id) => self.control.close(self.desktop.toplevel(id)?),
-                Action::Redraw => self.desktop.dirty = true,
+                Action::Redraw => self.desktop.dirty |= Damage::WM,
             }
         }
         Ok(())

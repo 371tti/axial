@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bitflags = "2"
 axial-management = { path = "../axial-management" }
 xcursor = "0.3.12"
 axial-renderer = { path = "../axial-renderer" }

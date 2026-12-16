@@ -6,7 +6,7 @@ use axial_core::Options;
 use config::Config;
 
 const HELP: &str =
-    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats] [--capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
        axial --check-config [--config FILE]
        axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
@@ -17,6 +17,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --print-config  Print the annotated default configuration
 --headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
 --screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
+--stats     Show per-viewport frame counters, timings and redraw reasons
 --capture   Expose local primary capture and per-viewport Wayland capture sockets
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
 --secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
@@ -74,6 +75,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             }
             Some("--agent") => options.agents.push(string(value()?, "--agent")?),
             Some("--screencopy") => options.screencopy = true,
+            Some("--stats") => options.stats = true,
             Some("--capture") => options.capture = true,
             Some("--secondary") => {
                 let name = string(value()?, "--secondary")?;
@@ -109,6 +111,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     }
     if (options.headless.is_some()
         || !options.secondary.is_empty()
+        || options.stats
         || options.capture
         || options.screencopy
         || !options.agents.is_empty())

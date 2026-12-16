@@ -965,11 +965,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(target(&server), child.id().protocol_id());
 
     // A geometry-only change moves the local origin without a new buffer.
-    server.desktop.dirty = false;
+    server.desktop.dirty = Damage::empty();
     shell.set_window_geometry(0, 0, 4, 3);
     root.commit();
     sync(&mut client, &mut server)?;
-    assert!(server.desktop.dirty);
+    assert!(!server.desktop.dirty.is_empty());
     assert_eq!(target(&server), root.id().protocol_id());
     shell.set_window_geometry(1, 0, 3, 3);
     root.commit();
@@ -978,7 +978,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
 
     // Change only the child's input region while the pointer stays put.
     server.refresh_pointer(&layout)?;
-    server.desktop.dirty = false;
+    server.desktop.dirty = Damage::empty();
     let empty = comp.create_region(&qh, ());
     child.set_input_region(Some(&empty));
     root.commit();
@@ -986,10 +986,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(target(&server), child.id().protocol_id());
     child.commit();
     sync(&mut client, &mut server)?;
-    assert!(!server.desktop.dirty);
+    assert!(server.desktop.dirty.is_empty());
     root.commit();
     sync(&mut client, &mut server)?;
-    assert!(server.desktop.dirty);
+    assert!(!server.desktop.dirty.is_empty());
     server.refresh_pointer(&layout)?;
     let focus = server.control.pointer_focus().unwrap();
     assert_eq!(focus.id().protocol_id(), root.id().protocol_id());
@@ -1159,11 +1159,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Some([6, 3])
     );
     server.control.begin_frame(0, list.visible.clone());
-    server.desktop.dirty = false;
+    server.desktop.dirty = Damage::empty();
     root.frame(&qh, 2);
     root.commit();
     sync(&mut client, &mut server)?;
-    assert!(!server.desktop.dirty);
+    assert!(server.desktop.dirty.is_empty());
     assert_eq!(
         server
             .desktop

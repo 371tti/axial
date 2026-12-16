@@ -1,3 +1,4 @@
+use crate::stats::Damage;
 use std::collections::{BTreeMap, HashMap};
 
 use axial_renderer::{
@@ -201,6 +202,8 @@ pub(super) struct Surface {
 }
 
 pub(super) struct Viewport {
+    pub stats: Option<Box<crate::stats::Stats>>,
+    pub reasons: Damage,
     pub layer_seats: HashMap<WlSurface, usize>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
     pub work_area: [i32; 4],
@@ -212,7 +215,9 @@ pub(super) struct Viewport {
 impl Viewport {
     pub(super) fn new(renderer: &Renderer, name: String, size: [u32; 2]) -> Result<Self> {
         Ok(Self {
-            label: label(renderer, &name)?,
+            label: label(renderer, &name)?.0,
+            stats: renderer.timing().map(|_| Box::default()),
+            reasons: Damage::OUTPUT,
             name,
             size,
             layer_seats: HashMap::new(),
@@ -262,7 +267,7 @@ pub(super) struct Desktop {
     pub cursor: CursorImageStatus,
     pub arrow: TextureRef,
     pub cursors: HashMap<smithay::input::pointer::CursorIcon, Option<cursor::Cursor>>,
-    pub dirty: bool,
+    pub dirty: Damage,
 }
 
 impl Desktop {
@@ -285,7 +290,7 @@ impl Desktop {
             cursor: CursorImageStatus::default_named(),
             cursors: HashMap::new(),
             arrow: arrow(renderer)?,
-            dirty: true,
+            dirty: Damage::OUTPUT,
         })
     }
 
@@ -309,7 +314,7 @@ impl Desktop {
         let id = self.next_view;
         self.views.insert(id, view);
         self.next_view += 1;
-        self.dirty = true;
+        self.dirty |= Damage::WM;
         id
     }
 
@@ -359,9 +364,11 @@ impl Desktop {
     pub fn destroy_surface(&mut self, surface: &WlSurface) {
         if matches!(&self.cursor, CursorImageStatus::Surface(cursor) if cursor == surface) {
             self.cursor = CursorImageStatus::default_named();
-            self.dirty = true;
+            self.dirty |= Damage::CURSOR;
         }
-        self.dirty |= self.surfaces.remove(surface).is_some();
+        if self.surfaces.remove(surface).is_some() {
+            self.dirty |= Damage::SURFACE;
+        }
     }
 
     pub fn import(&mut self, renderer: &Renderer, buffer: Dmabuf) -> Result<()> {
@@ -390,7 +397,7 @@ impl Desktop {
         }
         let surface = commit.surface.clone();
         let was_mapped = self.surfaces.contains_key(&surface);
-        self.dirty = true;
+        self.dirty |= Damage::SURFACE;
         if let Err(error) = self.apply(renderer, commit) {
             if is_device_lost(error.as_ref()) {
                 return Err(error);
@@ -505,20 +512,28 @@ fn arrow(renderer: &Renderer) -> Result<TextureRef> {
     )
 }
 
-fn label(renderer: &Renderer, name: &str) -> Result<TextureRef> {
+pub(crate) fn label(renderer: &Renderer, name: &str) -> Result<(TextureRef, u32, u32)> {
     use font8x8::{BASIC_FONTS, UnicodeFonts};
-    // Viewport names are validated ASCII. Rasterize only once per viewport.
-    let width = 8 * name.len() + 6;
-    let mut pixels = [39, 27, 19, 255].repeat(width * 12);
-    for (i, c) in name.chars().enumerate() {
-        for (y, row) in BASIC_FONTS.get(c).unwrap().into_iter().enumerate() {
-            for x in 0..8 {
-                if row & (1 << x) != 0 {
-                    let at = ((y + 2) * width + 3 + i * 8 + x) * 4;
-                    pixels[at..at + 4].copy_from_slice(&[159, 230, 255, 255]);
+    let width = 8 * name.lines().map(str::len).max().unwrap_or_default() + 6;
+    let height = 12 * name.lines().count();
+    let mut pixels = [39, 27, 19, 255].repeat(width * height);
+    for (line, text) in name.lines().enumerate() {
+        for (i, c) in text.chars().enumerate() {
+            for (y, row) in BASIC_FONTS.get(c).unwrap().into_iter().enumerate() {
+                for x in 0..8 {
+                    if row & (1 << x) != 0 {
+                        let at = ((line * 12 + y + 2) * width + 3 + i * 8 + x) * 4;
+                        pixels[at..at + 4].copy_from_slice(&[159, 230, 255, 255]);
+                    }
                 }
             }
         }
     }
-    renderer.upload_texture(width as u32, 12, TextureFormat::Xrgb8888, &pixels)
+    let texture = renderer.upload_texture(
+        width as u32,
+        height as u32,
+        TextureFormat::Xrgb8888,
+        &pixels,
+    )?;
+    Ok((texture, width as u32, height as u32))
 }

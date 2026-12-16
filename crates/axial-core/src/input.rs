@@ -1,3 +1,4 @@
+use crate::stats::Damage;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -280,7 +281,7 @@ impl<W: WindowManager> Runtime<W> {
             let id = desktop.outputs[id].viewport;
             if id != desktop.active && self.wm.can_switch_viewport() {
                 desktop.active = id;
-                desktop.dirty = true;
+                desktop.dirty |= Damage::CURSOR;
                 position[0] = x;
             }
         }

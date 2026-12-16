@@ -14,6 +14,7 @@ mod draw;
 mod input;
 mod output;
 mod runtime;
+mod stats;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

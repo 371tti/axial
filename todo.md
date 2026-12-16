@@ -12,7 +12,6 @@
 
 ### 描画性能
 
-- [ ] **#29**　[Viewport ごとの統計](docs/frames.md#viewport-ごとの描画計測)と `presentation-time` を実装する。GPU 完了と PageFlip 時刻を区別する。
 - [ ] **#30 P2**　[再描画](docs/frames.md)を変更の影響がある Viewport に絞る。合成 FPS は維持し、サムネイルだけに映る Window の通知に `thumbnail_fps` を共用する。矩形単位の部分再描画は #29 の結果で判断する。
   - [Surface の commit](crates/axial-core/src/desktop.rs) で立つ `desktop.dirty` が[描画ループ](crates/axial-core/src/runtime.rs)で全画面に伝わる。GPU 負荷への寄与は未確定。
 

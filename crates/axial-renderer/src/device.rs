@@ -34,6 +34,7 @@ pub(super) struct Vulkan {
     pub device: ash::Device,
     pub queue: vk::Queue,
     pub queue_family: u32,
+    pub timestamp_bits: u32,
     pub scanout: Option<Scanout>,
     pub import_formats: Vec<(u32, u64)>,
     pub capture_modifiers: Vec<u64>,
@@ -62,6 +63,7 @@ impl Vulkan {
         let Selected {
             physical,
             queue_family,
+            timestamp_bits,
             scanout,
             import_formats,
             capture_modifiers,
@@ -108,6 +110,7 @@ impl Vulkan {
             device,
             queue,
             queue_family,
+            timestamp_bits,
             scanout,
             import_formats,
             capture_modifiers,
@@ -133,6 +136,7 @@ impl Drop for Vulkan {
 struct Selected {
     physical: vk::PhysicalDevice,
     queue_family: u32,
+    timestamp_bits: u32,
     scanout: Option<Scanout>,
     import_formats: Vec<(u32, u64)>,
     capture_modifiers: Vec<u64>,
@@ -248,6 +252,7 @@ fn select(
         return Ok(Selected {
             physical: gpu,
             queue_family: queue_family as u32,
+            timestamp_bits: queues[queue_family].timestamp_valid_bits,
             scanout,
             import_formats,
             capture_modifiers,
