@@ -1,5 +1,6 @@
 //! Each video worker owns its decoder and GPU context.
 mod av1;
+pub use av1::validate_extent;
 
 #[cfg(windows)]
 mod d3d11;

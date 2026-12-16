@@ -12,6 +12,8 @@ use winit::{
     dpi::PhysicalSize,
     event::{DeviceEvent, DeviceId, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
+    monitor::MonitorHandle,
+    platform::run_on_demand::EventLoopExtRunOnDemand,
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
 
@@ -32,7 +34,48 @@ pub(crate) enum ViewerEvent {
     },
 }
 
+pub struct Display {
+    events: EventLoop<ViewerEvent>,
+    monitor: MonitorHandle,
+}
+
+impl Display {
+    // Open needs the dimensions before we can create the viewer. Ask winit
+    // for the monitor without creating a temporary window or a second loop.
+    pub fn detect() -> Result<Self> {
+        #[derive(Default)]
+        struct Detect(Option<MonitorHandle>);
+        impl ApplicationHandler<ViewerEvent> for Detect {
+            fn resumed(&mut self, events: &ActiveEventLoop) {
+                self.0 = events
+                    .primary_monitor()
+                    .or_else(|| events.available_monitors().next());
+                events.exit();
+            }
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+        }
+        let mut events = EventLoop::with_user_event().build()?;
+        let mut detect = Detect::default();
+        events.run_app_on_demand(&mut detect)?;
+        Ok(Self {
+            events,
+            monitor: detect
+                .0
+                .context("cannot detect a monitor, specify --size WIDTHxHEIGHT")?,
+        })
+    }
+
+    pub fn size(&self) -> Result<[u32; 2]> {
+        let size = self.monitor.size();
+        let extent = [size.width & !1, size.height & !1];
+        axial_rd_video::validate_extent(extent)
+            .context("display size unsupported, specify a smaller --size WIDTHxHEIGHT")?;
+        Ok(extent)
+    }
+}
+
 struct Viewer {
+    monitor: Option<MonitorHandle>,
     keyboard: Option<Grab>,
     focused: bool,
     interactive: bool,
@@ -152,7 +195,7 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
         }
         let [w, h] = self.source;
         let attrs = Window::default_attributes()
-            .with_fullscreen(Some(Fullscreen::Borderless(None)))
+            .with_fullscreen(Some(Fullscreen::Borderless(self.monitor.take())))
             .with_title(format!("Axial · {w}×{h}"))
             .with_inner_size(PhysicalSize::new(w, h));
         let window = match events.create_window(attrs) {
@@ -291,6 +334,7 @@ async fn frames(
 }
 
 pub async fn run(
+    display: Option<Display>,
     conn: quinn::Connection,
     mut tx: quinn::SendStream,
     mut rx: quinn::RecvStream,
@@ -298,7 +342,10 @@ pub async fn run(
     interactive: bool,
     stats: bool,
 ) -> Result<quinn::SendStream> {
-    let events = EventLoop::<ViewerEvent>::with_user_event().build()?;
+    let (mut events, monitor) = match display {
+        Some(display) => (display.events, Some(display.monitor)),
+        None => (EventLoop::with_user_event().build()?, None),
+    };
     let proxy = events.create_proxy();
     let (sender, mut controls) = mpsc::channel(4096);
     let (video, _) = watch::channel(Latest::default());
@@ -345,6 +392,7 @@ pub async fn run(
         }
     });
     let mut viewer = Viewer {
+        monitor,
         window: None,
         source,
         keyboard: None,
@@ -361,7 +409,7 @@ pub async fn run(
             count: 0,
         }),
     };
-    let result = events.run_app(&mut viewer);
+    let result = events.run_app_on_demand(&mut viewer);
     reader.abort();
     let err = viewer.error.take();
     drop(viewer);

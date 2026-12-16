@@ -50,7 +50,7 @@ Authenticate access to the running Axial Session with a username and password. D
 
 ## RD Viewport Selection and Disconnection
 
-- By default, create a temporary Viewport at the specified resolution with an independent camera looking into the same World.
+- By default, create a temporary Viewport at the specified resolution with an independent camera looking into the same World. Use the physical pixel size of the client’s primary monitor for a new Viewport and open fullscreen on that monitor. If no primary is defined, use the first monitor. Round odd dimensions down by one pixel for NV12. Explicit `--size` takes precedence. Headless `--probe` defaults to 1920×1080.
 - Share an existing camera and resolution only when the user explicitly selects an existing Viewport after authentication. Do not reset its camera or change its resolution on connect. Panning remotely while sharing with a physical display pans the physical display to the same region.
 - Pass the selected Viewport ID, whether new or existing, to the common capture path. If the target disappears, notify the client and do not automatically connect it to another Viewport.
 - View-only connections do not consume a Seat. Lend one spare Seat only to an interactive connection and assign it to the selected Viewport. Seats are independent per connection even when multiple connections share a Viewport.

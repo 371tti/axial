@@ -34,7 +34,7 @@ struct Args {
     /// Share the selected camera instead of creating a new viewport
     #[arg(short, long, conflicts_with = "size")]
     viewport: Option<String>,
-    /// Pixel dimensions of the new viewport (default 1920x1080)
+    /// Pixel dimensions of the new viewport (default: local display size, 1920x1080 for headless --probe)
     #[arg(short,long,value_name="WIDTHxHEIGHT",value_parser=parse_size)]
     size: Option<[u32; 2]>,
     /// Target bitrate in bits/s, e.g. 50M or 8000K (500K..500M)
@@ -150,6 +150,7 @@ async fn main() -> Result<()> {
             println!("{name}");
         }
     } else {
+        let mut display = None;
         let target = if let Some(name) = args.viewport {
             ensure!(
                 views.contains(&name),
@@ -158,7 +159,11 @@ async fn main() -> Result<()> {
             );
             Selection::Share(name)
         } else {
-            let [width, height] = args.size.unwrap_or([1920, 1080]);
+            let [width, height] = match args.size {
+                Some(size) => size,
+                None if args.probe => [1920, 1080],
+                None => display.insert(viewer::Display::detect()?).size()?,
+            };
             Selection::Create { width, height }
         };
         send(
@@ -228,6 +233,7 @@ async fn main() -> Result<()> {
             );
         } else {
             tx = viewer::run(
+                display,
                 connection.clone(),
                 tx,
                 rx,

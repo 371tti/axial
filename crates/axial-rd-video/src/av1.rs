@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 
-pub(crate) fn validate_extent([width, height]: [u32; 2]) -> Result<()> {
+pub fn validate_extent([width, height]: [u32; 2]) -> Result<()> {
     ensure!(
         width > 0
             && height > 0

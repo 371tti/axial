@@ -26,9 +26,11 @@ Specify the server address from the client. On first connection, confirm that th
 ```sh
 cargo run -p axial-rd-client -- alice@192.168.1.10 --list
 cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
-cargo run -p axial-rd-client --release -- alice@192.168.1.10 --size 1920x1080
+cargo run -p axial-rd-client --release -- alice@192.168.1.10
 cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Viewport --view-only
 ```
+
+A new connection uses the resolution of your primary monitor, or the first monitor if no primary is defined. Odd dimensions round down by one pixel. Use an option such as `--size 1920x1080` to override this or if your display exceeds the AV1 limits. `--viewport` keeps the shared resolution. `--probe` runs without a window and defaults to 1920×1080.
 
 **Press Ctrl + Alt + Esc to return to your local desktop.** The connection stays open and the window is minimized. Selecting the window again restores fullscreen. To disconnect, minimize the window and close it from the taskbar or similar.
 
@@ -50,7 +52,7 @@ cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fp
 | `--fps` | 1–240. Maximum update rate. At the same bandwidth, lowering it allows more data per frame. |
 | `--max-q-index` | 1–220. `1` locks to the highest quality. If motion-heavy scenes are slow, increasing this to e.g. 48 allows stronger compression according to available bandwidth. |
 
-AV1 encodes differences from the latest keyframe. Even at highest quality, it uses 8-bit 4:2:0, so fine colored text may look blurred. To avoid scaling blur, set `--size` to the same resolution as the display.
+AV1 encodes differences from the latest keyframe. Even at highest quality, it uses 8-bit 4:2:0, so fine colored text may look blurred.
 
 Options apply only to this connection. Unspecified values inherit the server's `rd.yaml` settings. `video received` in `--stats` reports FPS and Mbps for completed video reception. The display also stops updating while the screen is static because no new video arrives.
 

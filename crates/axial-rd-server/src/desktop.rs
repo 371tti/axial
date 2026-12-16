@@ -51,10 +51,7 @@ impl View {
         let mut socket = views()?;
         let name = match target {
             Selection::Create { width, height } => {
-                ensure!(
-                    width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0,
-                    "NV12 requires positive, even dimensions"
-                );
+                axial_rd_video::validate_extent([width, height])?;
                 writeln!(socket, "create {owner} {width}x{height}")?;
                 owner.to_owned()
             }
