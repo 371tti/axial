@@ -2,7 +2,7 @@
 
 Axial は一つの World に Window を置き、各 Viewport から必要な範囲を合成する Vulkan ベースの Wayland コンポジタ。実画面と外部バッファで同じ配置・入力判定・合成処理を使う。Seat は操作先の Viewport とフォーカス先の Window を別々に持つ。
 
-ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](GUIDE.md)、公開済みの機能は [Wayland API 対応表](wayland-api.md)、実装順と実機確認の結果は [Issue 対応リスト](issue-report.md#対応順) を参照する。
+ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](GUIDE.md)、公開済みの機能は [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](todo.md#対応順) を参照する。
 
 ## 分野別の仕様
 
@@ -16,7 +16,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | 実画面に表示する、外部から画像を取得する | [出力と KMS](docs/outputs.md) · [実画面の配置](docs/outputs.md#実画面の配置) · [画面取得](docs/outputs.md#capture-と-headless) |
 | いつ描画し、いつアプリに通知するか | [描画需要](docs/frames.md) · [Frame Callback](docs/frames.md#frame-callback) · [表示時刻](docs/frames.md#presentation-feedback) · [計測](docs/frames.md#viewport-ごとの描画計測) |
 | リモートからログインして操作する | [RD](docs/remote-desktop.md) · [接続と切断](docs/remote-desktop.md#rd-の-viewport-選択と切断) · [AV1 映像](docs/remote-desktop.md#rd-の映像経路) |
-| 変更後に何を確認するか | [検証の段階と受け入れ条件](docs/validation.md) · [実機確認待ち](issue-report.md#実機確認待ち) |
+| 変更後に何を確認するか | [検証の段階と受け入れ条件](docs/validation.md) · [実機確認の手順](GUIDE.md#tty-での表示確認) |
 
 ## 責務とデータの流れ
 

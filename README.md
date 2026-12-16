@@ -7,4 +7,4 @@
 
 これは AI Agent による computer use や自動検証で便利だとおもいます。そうでしょう？
 
-[利用ガイド](GUIDE.md) | [設計仕様](axial-architecture.md)
+[利用ガイド](GUIDE.md) | [設計仕様](axial-architecture.md) | [TODO](todo.md)

@@ -1,10 +1,10 @@
 # 検証項目と受け入れ条件
 
-[設計の目次](../axial-architecture.md) · [検証手順](../GUIDE.md#画面を切り替えない検証) · [実機確認待ち](../issue-report.md#実機確認待ち)
+[設計の目次](../axial-architecture.md) · [検証手順](../GUIDE.md#画面を切り替えない検証) · [タスク一覧](../todo.md)
 
 ## 検証の段階
 
-Phase は機能の依存関係に沿った検証区分。現在の作業順と試験結果は [Issue 対応リスト](../issue-report.md#対応順) で管理する。
+Phase は機能の依存関係に沿った検証区分。現在の作業順は [タスク一覧](../todo.md#対応順) で管理する。
 
 ### Phase 0 — Hardware Verification
 

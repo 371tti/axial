@@ -1,6 +1,6 @@
 # Wayland API 対応チェックリスト
 
-Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md) · [実機確認](issue-report.md#実機確認待ち)
+Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md) · [タスク一覧](todo.md#wayland-と-shell)
 
 - `[x]` Axial または委譲先が機能を提供する。公開条件や制限は各節に記載。全バージョン・全要求の適合試験を意味しない。
 - `[ ]` 未実装、非公開、または実用可能な処理を確認できない。旧仕様や対象外の機能も含む。
@@ -33,7 +33,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 対応順
 
-今後の優先度は [Issue 対応リスト](issue-report.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
+今後の優先度は [タスク一覧](todo.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
 
 ### 初回の選定
 
@@ -1229,7 +1229,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-output-management-unstable-v1
 
-[Issue #36](issue-report.md) で[実画面の配置](docs/outputs.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
+[タスク #36](todo.md#wayland-と-shell) で[実画面の配置](docs/outputs.md#実画面の配置)を扱う予定。仮想画面は管理対象に含めない。
 
 - [ ] `zwlr_output_manager_v1` 出力デバイス構成の取得と変更を管理する。
 - [ ] `zwlr_output_head_v1` 出力デバイスの識別情報と状態を表す。

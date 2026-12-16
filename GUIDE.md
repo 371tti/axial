@@ -253,7 +253,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-[RD の新仕様](docs/remote-desktop.md)は決定済みです。専用アカウントによるログインと QUIC 接続はまだ利用できません。[実装と実機確認の進捗](issue-report.md#合意後の反映)を参照してください。
+[RD の新仕様](docs/remote-desktop.md)は決定済みです。専用アカウントによるログインと QUIC 接続はまだ利用できません。[実装タスク](todo.md#リモートデスクトップ)を参照してください。
 
 ## Viewport と Seat
 

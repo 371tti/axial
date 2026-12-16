@@ -25,7 +25,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - Modifier の内部構造を独自に解釈しない。
 - FD の寿命と所有権移譲を RAII で管理する。
 
-同一 DRM カード上の複数物理出力に対応する。単画面と複数画面の実機検証状況は [Issue #7](../issue-report.md) で管理する。
+同一 DRM カード上の複数物理出力に対応する。起動時の指定方法は[複数の物理出力](../GUIDE.md#複数の物理出力)を参照する。
 
 ## Multiple Outputs
 
