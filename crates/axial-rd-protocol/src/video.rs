@@ -50,7 +50,12 @@ impl Sender {
         !backlog
     }
 
-    pub fn transmit(&mut self, connection: &Connection, id: u64, frame: &[u8]) -> Result<bool> {
+    pub async fn transmit(
+        &mut self,
+        connection: &Connection,
+        id: u64,
+        frame: &[u8],
+    ) -> Result<bool> {
         let mtu = connection
             .max_datagram_size()
             .context("peer does not support video datagrams")?;
@@ -84,7 +89,16 @@ impl Sender {
             return Ok(false);
         }
         self.fragments = Some((id, chunk));
+        // Pace large frames in ~5 ms batches. Sleeping after a whole keyframe
+        // has been queued cannot prevent bursts overflowing a slow link.
+        let start = tokio::time::Instant::now();
+        let batch = (self.ceiling as usize / 8 / 200 / chunk).max(1);
         for (i, payload) in frame.chunks(chunk).enumerate() {
+            if i != 0 && i % batch == 0 {
+                let elapsed =
+                    Duration::from_secs_f64((i * chunk) as f64 * 8. / self.ceiling as f64);
+                tokio::time::sleep_until(start + elapsed).await;
+            }
             let mut datagram = Vec::with_capacity(HEADER + payload.len());
             datagram.extend(id.to_be_bytes());
             datagram.extend((frame.len() as u32).to_be_bytes());

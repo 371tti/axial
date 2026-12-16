@@ -221,6 +221,7 @@ async fn main() -> Result<()> {
                         _=retry.tick()=>send(&mut tx,&Control::Refresh(0)).await?,
                         msg=&mut status=>bail!("unexpected message: {:?}",msg?),
                         data=connection.read_datagram()=>{
+                            retry.reset();
                             if let Some((_,unit))=video.push(&data?)?{return Ok::<_,anyhow::Error>(unit)}
                         }
                     }

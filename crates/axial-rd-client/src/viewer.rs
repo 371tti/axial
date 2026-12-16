@@ -310,6 +310,7 @@ async fn frames(
     loop {
         tokio::select! {
             data=conn.read_datagram()=>{
+                check.reset();
                 if let Some((id,bytes))=decoder.push(&data?)?{
                     if stats {
                         received += bytes.len() as u64;
@@ -323,7 +324,6 @@ async fn frames(
                         }
                     }
                     latest=id;
-                    check.reset();
                     output.send_modify(|f| { f.id=id; f.frame=bytes.into(); });
                 }
             }

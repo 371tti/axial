@@ -127,19 +127,41 @@ impl Encoder {
             g.work.family,
             external,
         );
-        // Every prediction depends on this reference, including after packet loss.
+        self.encode_to_budget(key, bitrate, fps, max_q_index)
+    }
+
+    fn encode_to_budget(
+        &mut self,
+        key: bool,
+        bitrate: u32,
+        fps: u32,
+        max_q_index: u32,
+    ) -> Result<Vec<u8>> {
+        let size = self.video.size;
+        let limit = max_q_index.min(self.video.max_q_index);
+        // Start references from the available bits per pixel. A cursor-only
+        // run can drive prediction Q down to 1 before a costly scene change.
+        let seed = reference_q(size.width * size.height, bitrate).min(limit);
         if key {
-            self.q = 1;
+            self.q = seed.max(self.q.saturating_sub(16));
         }
-        let bytes = self.encode(key)?;
-        // Target bytes per frame, damped to avoid large quality swings on scene changes.
-        let max_q_index = max_q_index.min(self.video.max_q_index);
-        if max_q_index > 1 {
-            let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
-            self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
-                .round()
-                .clamp(1., max_q_index as f32) as u32;
+        self.q = self.q.min(limit);
+        let mut bytes = self.encode(key)?;
+        // Allow a reference up to 1/6 second of the video budget. Keep
+        // predictions responsive to changes in scene complexity and bitrate.
+        let rate = if key { fps.min(6) } else { fps };
+        let budget = bitrate as f32 / (8. * rate as f32);
+        // On a scene cut, spend one extra GPU pass instead of stalling the
+        // link for several frames. Reuse the converted NV12 buffer.
+        if bytes.len() as f32 > 3. * budget && self.q < limit {
+            self.q = (self.q + 48).min(limit);
+            self.gpu.begin(self.gpu.work)?;
+            bytes = self.encode(key)?;
         }
+        let ratio = bytes.len() as f32 / budget;
+        self.q = (self.q as f32 + (ratio.log2() * 16.).clamp(-6., 36.))
+            .round()
+            .clamp((seed / 2).max(1) as f32, limit as f32) as u32;
         Ok(bytes)
     }
     pub fn check() -> Result<()> {
@@ -307,6 +329,13 @@ impl Encoder {
     }
 }
 
+// Initial estimate for desktop content at 30 fps. Each doubling of the
+// pixel load adds 24 Q-index steps. Actual encoded sizes drive subsequent Q.
+fn reference_q(pixels: u32, bitrate: u32) -> u32 {
+    let pixels_per_bit = pixels as f32 * 30. / bitrate as f32;
+    (40. + 24. * pixels_per_bit.log2()).round().max(1.) as u32
+}
+
 #[test]
 #[ignore]
 fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<()> {
@@ -351,14 +380,22 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
             }
             g.cmd_fill_buffer(cmd, enc.video.packed, 640 * 480, vk::WHOLE_SIZE, 0x80808080);
         }
-        let data = enc.encode(key)?;
+        // Change the link budget between references. The first forces
+        // compression, the replacement explicitly requests maximum detail.
+        let limit = if i < 4 { 200 } else { 1 };
+        let data = enc.encode_to_budget(key, 500_000, 30, limit)?;
+        let q = crate::av1::header(&data)?.q;
+        ensure!(
+            if limit == 1 {
+                q == 1
+            } else {
+                q > 1 && q <= 200
+            },
+            "unexpected Q-index {q} with limit {limit}"
+        );
         if i == 1 {
             continue;
         }
-        ensure!(
-            u32::from(crate::av1::header(&data)?.q) == enc.q,
-            "AV1 encoder changed the requested Q-index"
-        );
         let (cmd, decoded_key) = dec.decode(&data)?;
         ensure!(decoded_key == key, "unexpected coded frame type");
         let g = &dec.gpu;

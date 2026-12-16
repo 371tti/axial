@@ -40,7 +40,15 @@ On Windows, wait for `keyboard: foreground grab active` with `--stats`. Press ea
 
 ## Image Quality and Bandwidth
 
-The default favors image quality. AV1 is encoded at the GPU's highest quality level, and the update rate is reduced when bandwidth is insufficient. Even if values remain in an existing `rd.yaml`, use these options to select the highest quality for this connection only.
+The defaults target 5 Mbps of video at up to 30 fps on a roughly 6 Mbps connection. This leaves room for network headers and input. The encoder increases compression during motion. If frames are still too large, the update rate drops. If scrolling at 4K feels slow, try `--size 1920x1080`.
+
+Use the following command to select the defaults for this session even if your existing `rd.yaml` still forces maximum quality.
+
+```sh
+cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 5M --fps 30 --max-q-index 200 --stats
+```
+
+On a fast LAN, use the following settings to prioritize maximum quality.
 
 ```sh
 cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
@@ -50,7 +58,7 @@ cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fp
 |---|---|
 | `--bitrate` | 500K–500M bps. Specify integer bps, K, or M. The target is lowered when queued data grows and restored to the requested value after congestion clears. |
 | `--fps` | 1–240. Maximum update rate. At the same bandwidth, lowering it allows more data per frame. |
-| `--max-q-index` | 1–220. `1` locks to the highest quality. If motion-heavy scenes are slow, increasing this to e.g. 48 allows stronger compression according to available bandwidth. |
+| `--max-q-index` | 1–220. `1` locks to the highest quality. Higher limits allow stronger compression when bandwidth is scarce. |
 
 AV1 encodes differences from the latest keyframe. Even at highest quality, it uses 8-bit 4:2:0, so fine colored text may look blurred.
 
@@ -75,8 +83,8 @@ The following values can be specified in `rd.yaml`. They are used when omitted. 
 
 ```yaml
 port: 4433
-fps: 60
-bitrate: 100000000
-max_q_index: 1
+fps: 30
+bitrate: 5000000
+max_q_index: 200
 stats: false
 ```

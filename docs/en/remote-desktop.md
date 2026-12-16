@@ -69,7 +69,9 @@ Send relative movement deltas for mouse and trackpad. Preserve fractional deltas
 
 ## RD Session Image Quality Settings
 
-At connection time, specify `--bitrate` (500,000–500,000,000 bps), `--fps` (1–240), and `--max-q-index` (1–220) independently. The server fills in omitted values from `rd.yaml`, validates ranges before reserving a Viewport and Seat, and returns the accepted values. Settings do not affect other connections. Defaults are a 100 Mbps target, a 60 fps limit, and Q-index 1. Always use 1 for keyframes. Only when the limit is greater than 1, adjust the quantizer for difference frames based on bytes produced and target bitrate.
+At connection time, specify `--bitrate` (500,000–500,000,000 bps), `--fps` (1–240), and `--max-q-index` (1–220) independently. The server fills in omitted values from `rd.yaml`, validates ranges before reserving a Viewport and Seat, and returns the accepted values. Settings do not affect other connections. Defaults are a 5 Mbps target, a 30 fps limit, and a maximum Q-index of 200. A limit of 1 locks quality at the highest setting.
+
+Choose the keyframe quantizer from pixel count, bitrate, and the preceding quantizer. Budget one frame interval for predictions and at least one sixth of a second for keyframes. If a frame exceeds three times its budget and more compression is allowed, encode it once more using the converted NV12 data. Adjust the next quantizer based on the final encoded size.
 
 ## RD Video Pipeline
 
@@ -101,7 +103,7 @@ The server holds one capture DMA-BUF. Request the next capture only after GPU re
 
 Use one [QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) connection per session. Send login, input, and control over a bidirectional stream that guarantees ordering and retransmission. Send AV1 video using [QUIC DATAGRAM](https://www.rfc-editor.org/rfc/rfc9221.html).
 
-Record available send capacity per connection and treat any decrease as queued data. In addition to QUIC's loss control, skip a frame if queued data exceeds 50 ms at the current target bitrate, or the entire frame cannot fit. Adjust the target every 250 ms: reduce it by 25% during congestion. When the queue clears, increase it by 10% of the requested value until it reaches that value. The receiver must not pass incomplete frames to the decoder. Make input latency, communication CPU use, and video send-queue time measurable.
+Pace large frames in batches of about 5 ms of the configured bitrate, with a minimum of one packet per batch. Reset the refresh timer on each incoming fragment. Record available send capacity per connection and treat any decrease as queued data. In addition to QUIC's loss control, skip a frame if queued data exceeds 50 ms at the current target bitrate, or the entire frame cannot fit. Adjust the target every 250 ms: reduce it by 25% during congestion. When the queue clears, increase it by 10% of the requested value until it reaches that value. The receiver must not pass incomplete frames to the decoder. Make input latency, communication CPU use, and video send-queue time measurable.
 
 After sending a keyframe, wait for the client to decode it and return its number as `KeyReady` on the control stream before requesting the next video capture. Continue input processing while waiting. If acknowledgment is delayed beyond the longer of 100 ms and four times the RTT, retransmit the same number once, only if it fits using the same fragment size. If updates stop, the client reports the last frame number it received. If the server has newer content, send its latest retained image with a new number. Do not retransmit individual missing fragments or re-encode while the screen is static.
 

@@ -22,9 +22,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             port: rd::PORT,
-            fps: 60,
-            bitrate: 100_000_000,
-            max_q_index: 1,
+            fps: 30,
+            bitrate: 5_000_000,
+            max_q_index: 200,
             stats: false,
         }
     }
@@ -199,7 +199,7 @@ async fn stream(
                 result = &mut next, if pending_key.is_none() => { result?; break; }
                 _ = tokio::time::sleep_until(retry_at), if retry_key && pending_key.is_some() => {
                     retry_key = false;
-                    sender.transmit(conn, id, &frame)?;
+                    sender.transmit(conn, id, &frame).await?;
                 }
                 Some(request) = requests.recv() => match request {
                     Control::KeyReady(ready) if pending_key.is_some_and(|first| (first..=id).contains(&ready)) => {
@@ -207,7 +207,7 @@ async fn stream(
                     }
                     Control::Refresh(last) if last < id => {
                         id += 1;
-                        sender.transmit(conn, id, &frame)?;
+                        sender.transmit(conn, id, &frame).await?;
                     }
                     _ => {}
                 }
@@ -228,7 +228,7 @@ async fn stream(
             // Do not let the latest-frame mailbox overwrite an undecoded reference.
             pending_key = Some(id);
         }
-        sent += u64::from(sender.transmit(conn, id, &frame)?);
+        sent += u64::from(sender.transmit(conn, id, &frame).await?);
         if config.stats && report.elapsed() >= Duration::from_secs(1) {
             use nix::sys::{
                 resource::{UsageWho, getrusage},
