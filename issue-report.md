@@ -40,7 +40,8 @@
   - [x] [入力処理](axial-architecture.md#input)は Seat 単位で共通化する。Axial が予備 Seat と割り当てを管理し、許可した Seat への配送を保証できる既存の Wayland プロトコルを優先する。
   - [x] [RD の映像経路](axial-architecture.md#rd-の映像経路)は DMA-BUF と Vulkan Video AV1 を使用する。サーバーはハードウェア符号化、クライアントはハードウェア復号を必須とする。
   - [x] [セッションの処理](axial-architecture.md#セッションの処理)は入力・制御と映像の 2 系統に分ける。
-  - [ ] 切断時に既存の Viewport と接続時に作成した Viewport をどう扱うか決める。
+  - [x] 初期実装では再接続用に端末ごとのカメラ位置を保存しない。
+  - [ ] 既存 Viewport の共有範囲と、切断時に一時 Viewport を削除する条件を決める。
 - [x] **#27　RD の認証と通信保護**　[RD ログイン](axial-architecture.md#rd-ログイン)
   - [x] RD 専用の単一アカウントで起動中の Axial Session にログインし、同時接続を許可する。認証後に Viewport を選択または作成し、操作する接続にだけ Seat を貸し出す。
   - [x] [QUIC 接続](axial-architecture.md#rd-の通信方式)に統一。ログイン・入力・制御は双方向ストリーム、映像は DATAGRAM を使う。
