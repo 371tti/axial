@@ -79,8 +79,7 @@ impl Viewer {
         if focused && window.fullscreen().is_none() {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        // Ctrl+Alt+Esc must reach the viewer even in view-only mode.
-        self.keyboard = if focused {
+        self.keyboard = if focused && self.interactive {
             Grab::new(window)
                 .inspect_err(|e| eprintln!("Cannot inhibit local keyboard shortcuts: {e}"))
                 .ok()
