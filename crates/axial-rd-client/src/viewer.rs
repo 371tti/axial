@@ -122,7 +122,11 @@ async fn frames(
     conn: quinn::Connection,
     output: watch::Sender<Latest>,
     control: mpsc::Sender<Control>,
+    stats: bool,
 ) -> Result<()> {
+    let mut report = Instant::now();
+    let mut received = 0u64;
+    let mut count = 0u64;
     let mut decoder = video::Receiver::default();
     let mut latest = 0;
     let mut check = tokio::time::interval(Duration::from_secs(1));
@@ -131,6 +135,17 @@ async fn frames(
         tokio::select! {
             data=conn.read_datagram()=>{
                 if let Some((id,bytes))=decoder.push(&data?)?{
+                    if stats {
+                        received += bytes.len() as u64;
+                        count += 1;
+                        let elapsed = report.elapsed().as_secs_f64();
+                        if elapsed >= 1. {
+                            eprintln!("video received {:.1} fps  {:.2} Mbps", count as f64 / elapsed, received as f64 * 8e-6 / elapsed);
+                            report = Instant::now();
+                            received = 0;
+                            count = 0;
+                        }
+                    }
                     latest=id;
                     check.reset();
                     output.send_modify(|f|f.frame=bytes.into());
@@ -157,7 +172,7 @@ pub async fn run(
     let start = Instant::now();
     let reader = tokio::spawn({
         let errors = errors.clone();
-        let frames = frames(conn, video.clone(), sender.clone());
+        let frames = frames(conn, video.clone(), sender.clone(), stats);
         async move {
             let responses = async {
                 loop {

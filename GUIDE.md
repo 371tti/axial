@@ -301,6 +301,20 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
    ```
 
+文字や細線を優先する場合は、次の設定から試してください。接続時にサーバーが採用した値が表示されます。
+
+```sh
+cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 50M --fps 30 --max-q-index 72 --stats
+```
+
+| クライアント指定 | 範囲と効果 |
+|---|---|
+| `--bitrate` | 500K〜500M bps。整数の bps、K、M を指定。回線混雑時は目標値を自動調整します。 |
+| `--fps` | 1〜240。更新頻度の上限。同じ帯域なら下げると 1 枚に使えるデータ量が増えます。 |
+| `--max-q-index` | 24〜220。小さいほど強い圧縮を抑えます。低すぎると目標帯域を超え、フレームが落ちる場合があります。 |
+
+指定は今回の接続だけに適用します。省略した項目はサーバーの `rd.yaml` から引き継ぎます。`--stats` の `video received` は受信が完了した映像の fps と Mbps です。静止時は新しい映像が届かないため表示も止まります。通信形式が変わったため、サーバーとクライアントを一緒に更新してください。
+
 `--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
 
 映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。画像は保存しません。成功したら `--probe` を `--stats` に替えて実際の表示を確認します。`video GPU` に使用中の GPU が出ます。
@@ -316,6 +330,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 port: 4433
 fps: 60
 bitrate: 12000000
+max_q_index: 220
 stats: false
 ```
 

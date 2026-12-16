@@ -90,7 +90,7 @@ impl Encoder {
         })
     }
 
-    pub fn frame(&mut self, bitrate: u32, fps: u32) -> Result<Vec<u8>> {
+    pub fn frame(&mut self, bitrate: u32, fps: u32, max_q_index: u32) -> Result<Vec<u8>> {
         let g = &self.gpu;
         let cmd = g.begin(g.work)?;
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
@@ -121,12 +121,14 @@ impl Encoder {
             g.work.family,
             external,
         );
+        // Apply the session limit even to the first (possibly only) frame.
+        self.q = self.q.min(max_q_index);
         let bytes = self.encode()?;
         // Target bytes per frame, damped to avoid large quality swings on scene changes.
         let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
         self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
             .round()
-            .clamp(24., 220.) as u32;
+            .clamp(24., max_q_index as f32) as u32;
         Ok(bytes)
     }
     pub fn check() -> Result<()> {

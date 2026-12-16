@@ -31,15 +31,38 @@ struct Args {
     /// Pixel dimensions of the new viewport (default 1920x1080)
     #[arg(short,long,value_name="WIDTHxHEIGHT",value_parser=parse_size)]
     size: Option<[u32; 2]>,
+    /// Target bitrate in bits/s, e.g. 50M or 8000K (500K..500M)
+    #[arg(long, value_parser = parse_bitrate, conflicts_with_all = ["list", "forget"])]
+    bitrate: Option<u32>,
+    /// Maximum frames per second (1..240)
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240), conflicts_with_all = ["list", "forget"])]
+    fps: Option<u32>,
+    /// AV1 quantizer ceiling (24..220). Lower values preserve detail but need bandwidth
+    #[arg(long, value_parser = clap::value_parser!(u32).range(24..=220), conflicts_with_all = ["list", "forget"])]
+    max_q_index: Option<u32>,
     /// Connect without reserving a keyboard or pointer
     #[arg(long)]
     view_only: bool,
-    /// Sample input acknowledgement times without logging keys or pointer coordinates
-    #[arg(long, conflicts_with_all = ["probe","list","view_only","forget"])]
+    /// Report received video rate and input acknowledgement times
+    #[arg(long, conflicts_with_all = ["probe","list","forget"])]
     stats: bool,
     /// Check login, control RTT and GPU decoding of the first frame, then exit
     #[arg(long)]
     probe: bool,
+}
+
+fn parse_bitrate(text: &str) -> Result<u32, &'static str> {
+    let (number, scale) = match text.as_bytes().last() {
+        Some(b'k' | b'K') => (&text[..text.len() - 1], 1_000),
+        Some(b'm' | b'M') => (&text[..text.len() - 1], 1_000_000),
+        _ => (text, 1),
+    };
+    number
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| n.checked_mul(scale))
+        .filter(|n| (500_000..=500_000_000).contains(n))
+        .ok_or("expected 500K..500M bits/s, e.g. 50M")
 }
 
 fn parse_size(text: &str) -> Result<[u32; 2], String> {
@@ -137,6 +160,9 @@ async fn main() -> Result<()> {
             &Some(Open {
                 target,
                 view_only: args.view_only,
+                bitrate: args.bitrate,
+                fps: args.fps,
+                max_q_index: args.max_q_index,
             }),
         )
         .await?;
@@ -144,6 +170,9 @@ async fn main() -> Result<()> {
             name,
             width,
             height,
+            bitrate,
+            fps,
+            max_q_index,
         } = reply(&mut rx).await?
         else {
             bail!("unexpected open response")
@@ -155,6 +184,10 @@ async fn main() -> Result<()> {
             } else {
                 "interactive"
             }
+        );
+        println!(
+            "AV1  target {} Mbps  up to {fps} fps  Q-index ≤ {max_q_index}",
+            bitrate as f64 / 1_000_000.
         );
         if args.probe {
             let start = Instant::now();

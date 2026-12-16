@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
-pub const ALPN: &[u8] = b"axial-rd/1";
+pub const ALPN: &[u8] = b"axial-rd/2";
 pub const PORT: u16 = 4433;
 pub const TLS_NAME: &str = "axial.invalid";
 
@@ -42,6 +42,9 @@ pub enum Selection {
 pub struct Open {
     pub target: Selection,
     pub view_only: bool,
+    pub bitrate: Option<u32>,
+    pub fps: Option<u32>,
+    pub max_q_index: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,6 +54,9 @@ pub enum Reply {
         name: String,
         width: u32,
         height: u32,
+        bitrate: u32,
+        fps: u32,
+        max_q_index: u32,
     },
     Pong(u64),
     Error(String),

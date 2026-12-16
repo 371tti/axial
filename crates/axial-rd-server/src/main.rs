@@ -15,6 +15,7 @@ struct Config {
     port: u16,
     fps: u32,
     bitrate: u32,
+    max_q_index: u32,
     stats: bool,
 }
 impl Default for Config {
@@ -23,6 +24,7 @@ impl Default for Config {
             port: rd::PORT,
             fps: 60,
             bitrate: 12_000_000,
+            max_q_index: 220,
             stats: false,
         }
     }
@@ -36,12 +38,32 @@ impl Config {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(e.into()),
         };
+        ensure!(config.port != 0, "invalid port in rd.yaml");
+        config.validate_video().context("invalid rd.yaml")?;
+        Ok(config)
+    }
+
+    fn validate_video(&self) -> Result<()> {
+        ensure!((1..=240).contains(&self.fps), "fps must be 1..240");
         ensure!(
-            config.port != 0
-                && (1..=240).contains(&config.fps)
-                && (500_000..=500_000_000).contains(&config.bitrate),
-            "invalid port, fps or bitrate in rd.yaml"
+            (500_000..=500_000_000).contains(&self.bitrate),
+            "bitrate must be 500K..500M bits/s"
         );
+        ensure!(
+            (24..=220).contains(&self.max_q_index),
+            "max_q_index must be 24..220"
+        );
+        Ok(())
+    }
+
+    fn session(self, request: &Open) -> Result<Self> {
+        let config = Self {
+            bitrate: request.bitrate.unwrap_or(self.bitrate),
+            fps: request.fps.unwrap_or(self.fps),
+            max_q_index: request.max_q_index.unwrap_or(self.max_q_index),
+            ..self
+        };
+        config.validate_video()?;
         Ok(config)
     }
 }
@@ -83,8 +105,13 @@ impl Server {
         let Some(request) = request else {
             return Ok(());
         };
-        let (view, mut seat) = match desktop::open(request).await {
-            Ok(pair) => pair,
+        let open = async {
+            let config = self.config.session(&request)?;
+            let (view, seat) = desktop::open(request).await?;
+            Ok::<_, anyhow::Error>((config, view, seat))
+        };
+        let (config, view, mut seat) = match open.await {
+            Ok(session) => session,
             Err(e) => {
                 send(&mut tx, &Reply::Error(e.to_string())).await?;
                 tx.finish()?;
@@ -99,6 +126,9 @@ impl Server {
                 name: view.name.clone(),
                 width,
                 height,
+                bitrate: config.bitrate,
+                fps: config.fps,
+                max_q_index: config.max_q_index,
             },
         )
         .await?;
@@ -122,7 +152,7 @@ impl Server {
         };
         tokio::select! {
             result=controls=>result,
-            result=stream(&connection,view,self.config,requests)=>{
+            result=stream(&connection,view,config,requests)=>{
                 if let Err(error)=&result{
                     send(&mut tx,&Reply::Error(format!("{error:#}"))).await?;
                     tx.finish()?;
@@ -164,7 +194,7 @@ async fn stream(
         }
         let bitrate = sender.bitrate;
         (encoder, frame) = tokio::task::spawn_blocking(move || {
-            let data = encoder.frame(bitrate, config.fps)?;
+            let data = encoder.frame(bitrate, config.fps, config.max_q_index)?;
             Ok::<_, anyhow::Error>((encoder, data))
         })
         .await??;
