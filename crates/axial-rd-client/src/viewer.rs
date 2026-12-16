@@ -29,7 +29,7 @@ pub(crate) enum ViewerEvent {
     #[cfg(windows)]
     Key {
         owner: u32,
-        code: u16,
+        code: Option<u16>,
         pressed: bool,
     },
 }
@@ -93,18 +93,23 @@ struct InputStats {
     start: Instant,
     next: Instant,
     count: u64,
+    keyboard: u64,
 }
 
 impl InputStats {
-    fn sample(&mut self, tx: &mpsc::Sender<Control>) {
+    fn sample(&mut self, tx: &mpsc::Sender<Control>, key: bool) {
+        self.keyboard += u64::from(key);
         self.count += 1;
         let now = Instant::now();
-        if now >= self.next {
+        if now >= self.next || (key && self.keyboard == 1) {
             // The server processes each preceding input through the Seat before replying.
             let token = now.duration_since(self.start).as_micros() as u64;
             let queued = tx.max_capacity() - tx.capacity();
             if tx.try_send(Control::Ping(token)).is_ok() {
-                eprintln!("input {token} queued={queued} total={}", self.count);
+                eprintln!(
+                    "input {token} queued={queued} total={} keyboard={}",
+                    self.count, self.keyboard
+                );
                 self.next = now + Duration::from_secs(1);
             }
         }
@@ -116,10 +121,11 @@ impl Viewer {
         if !self.interactive {
             return;
         }
+        let key = matches!(msg, Control::Key { .. });
         if self.tx.try_send(msg).is_err() {
             self.fail(events, anyhow::anyhow!("input connection stalled"));
         } else if let Some(stats) = &mut self.stats {
-            stats.sample(&self.tx);
+            stats.sample(&self.tx, key);
         }
     }
 
@@ -153,7 +159,9 @@ impl Viewer {
             match Grab::new(window, self.proxy.clone()) {
                 Ok(grab) => {
                     if self.stats.is_some() {
-                        eprintln!("keyboard: foreground grab active");
+                        eprintln!(
+                            "keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)"
+                        );
                     }
                     Some(grab)
                 }
@@ -253,7 +261,11 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                     .as_ref()
                     .is_some_and(|grab| grab.owner() == owner)
                 {
-                    self.key(events, code, pressed);
+                    if let Some(code) = code {
+                        self.key(events, code, pressed);
+                    } else if pressed && self.stats.is_some() {
+                        eprintln!("keyboard: unmapped key suppressed locally");
+                    }
                 }
             }
         }
@@ -407,6 +419,7 @@ pub async fn run(
             start,
             next: start,
             count: 0,
+            keyboard: 0,
         }),
     };
     let result = events.run_app_on_demand(&mut viewer);

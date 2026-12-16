@@ -36,7 +36,7 @@ A new connection uses the resolution of your primary monitor, or the first monit
 
 In a fullscreen interactive connection, relative mouse or trackpad movement is sent to the remote host. On Windows, while the client is foregrounded, the left and right Windows keys are sent as the corresponding Super keys, and Alt + Tab and Alt + F4 are also sent to the remote host. Some keys remain local when reserved by the OS or WM, or when the environment does not allow input capture. If the local machine is also running Axial, update the compositor as well.
 
-On Windows, wait for `keyboard: foreground grab active` with `--stats`. Press each Windows key and try `Win + E` to confirm that the local Start menu and File Explorer stay closed. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
+On Windows, run with `--stats` and wait for `keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)`. Hold a Windows key before trying other keys. With the default bindings the remote grid should appear, and releasing the key should leave the local Start menu closed. Check that `Home + Enter` opens a remote terminal. Keys without a remote equivalent are suppressed locally and reported as `unmapped key suppressed locally` with `--stats`. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
 
 ## Image Quality and Bandwidth
 
@@ -75,7 +75,9 @@ If no video appears, run `--probe` at the same resolution to see whether decodin
 - On Windows, `probe: D3D11 AV1` reports the value ranges of decoded YUV and converted RGB from a maximum 64×64-pixel region at the center of the screen. If every YUV value is 0, diagnosis has failed.
 - On Linux, `probe: decode status` samples 64×64 points across the screen and reports YUV and RGB value ranges. It prints `unsupported` if the driver cannot provide decode status.
 
-If input is slow, add `--stats` to an interactive connection. For example, connect with `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
+If input is slow, add `--stats` to an interactive connection. For example, connect with `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count keyboard=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
+
+The `keyboard` counter totals key presses and releases queued for the server. It does not record which keys were used.
 
 ## Server Defaults
 

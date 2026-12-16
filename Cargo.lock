@@ -345,7 +345,7 @@ dependencies = [
  "tokio",
  "wayland-client",
  "wayland-protocols",
- "windows-sys 0.61.2",
+ "windows",
  "winit",
  "x11-dl",
 ]

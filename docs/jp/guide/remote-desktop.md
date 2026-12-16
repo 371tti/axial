@@ -36,7 +36,7 @@ cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Vie
 
 全画面の対話接続では、マウスやトラックパッドの相対移動量をリモートに送ります。Windows では前面にある間、左右の Windows キーをそれぞれ接続先の Super キーとして扱い、Alt + Tab や Alt + F4 も接続先に送ります。OS や WM が予約するキー、入力の専有を許可しない環境では一部の操作が手元に残ります。手元も Axial の場合は本体をあわせて更新してください。
 
-Windows では `--stats` に `keyboard: foreground grab active` が出たら、左右の Windows キーと `Win + E` で手元のスタートメニューやエクスプローラーが開かないことを確認できます。専有の開始に失敗した場合はエラーで終了します。`Ctrl + Alt + Delete` は Windows が処理します。
+Windows では `--stats` に `keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)` が出たら、最初に Win キーを長押ししてください。既定の設定では接続先にグリッドが表示され、離しても手元のスタートメニューは開きません。`Home + Enter` で接続先のターミナルが開くことも確認してください。接続先のキーに変換できない場合は手元の動作も抑止し、`--stats` に `unmapped key suppressed locally` と表示します。専有の開始に失敗した場合はエラーで終了します。`Ctrl + Alt + Delete` は Windows が処理します。
 
 ## 画質と帯域
 
@@ -75,7 +75,7 @@ AV1 は直近のキーフレームから差分を圧縮します。最高画質�
 - Windows の `probe: D3D11 AV1` は画面中央の最大 64×64 ピクセルで、復号後の YUV と変換後の RGB の値域を示します。YUV がすべて 0 なら診断は失敗します。
 - Linux の `probe: decode status` は画面全体から 64×64 点を抜き取り、YUV と RGB の値域を示します。ドライバーが復号ステータスの取得に対応しない場合は `unsupported` と表示します。
 
-入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数` と同じ番号の `acknowledged` が出ます。後者はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
+入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数 keyboard=累積キーイベント数` と同じ番号の `acknowledged` が出ます。`keyboard` は送信キューに入ったキーの押下と解放の合計です。キーの内容は記録しません。`acknowledged` はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
 
 ## サーバーの既定値
 
