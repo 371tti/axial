@@ -63,7 +63,7 @@ pub enum Control {
     Key { code: u16, pressed: bool },
     Wheel { x: i16, y: i16 },
     Ping(u64),
-    Refresh,
+    Refresh(u64),
     Close,
 }
 

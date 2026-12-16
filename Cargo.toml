@@ -12,6 +12,7 @@ members = [
     "crates/axial-renderer",
     "crates/axial-rd-server",
     "crates/axial-rd-protocol",
+    "crates/axial-rd-video",
     "crates/axial-rd-client",
     "crates/axial-wl",
     "crates/axial-wm",

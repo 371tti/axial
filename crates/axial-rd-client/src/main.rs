@@ -1,4 +1,6 @@
+mod input;
 mod trust;
+mod viewer;
 
 use anyhow::{Context, Result, bail, ensure};
 use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, Selection, receive, send};
@@ -32,7 +34,7 @@ struct Args {
     /// Connect without reserving a keyboard or pointer
     #[arg(long)]
     view_only: bool,
-    /// Check login, viewport selection and control RTT, then exit
+    /// Check login, control RTT and GPU decoding of the first frame, then exit
     #[arg(long)]
     probe: bool,
 }
@@ -91,6 +93,9 @@ async fn main() -> Result<()> {
     let key = trust::HostKey::new(host, args.port)?;
     if args.forget {
         return key.forget();
+    }
+    if !args.list {
+        axial_rd_video::Decoder::check()?;
     }
     let (endpoint, connection) = connect(host, args.port).await?;
     key.verify(&connection)?;
@@ -158,8 +163,29 @@ async fn main() -> Result<()> {
                 "Control RTT  {:.2} ms",
                 start.elapsed().as_secs_f64() * 1000.
             );
+            let mut video = rd::video::Receiver::default();
+            let first=timeout(Duration::from_secs(8),async{
+                let status=reply(&mut rx);
+                tokio::pin!(status);
+                let mut retry=tokio::time::interval(Duration::from_secs(1));
+                retry.tick().await;
+                loop{
+                    tokio::select!{
+                        _=retry.tick()=>send(&mut tx,&Control::Refresh(0)).await?,
+                        msg=&mut status=>bail!("unexpected message: {:?}",msg?),
+                        data=connection.read_datagram()=>{
+                            if let Some((_,unit))=video.push(&data?)?{return Ok::<_,anyhow::Error>(unit)}
+                        }
+                    }
+                }
+            }).await.context("no complete video frame")??;
+            axial_rd_video::Decoder::probe([width, height], &first)?;
+            println!(
+                "AV1  {} bytes  GPU decode + conversion complete",
+                first.len()
+            );
         } else {
-            bail!("video is unavailable in this build");
+            tx = viewer::run(connection.clone(), tx, rx, [width, height], !args.view_only).await?;
         }
         send(&mut tx, &Control::Close).await?;
     }

@@ -258,7 +258,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-[RD](docs/remote-desktop.md) のログインと制御経路を試せます。映像転送は実装中です。
+[RD](docs/remote-desktop.md) を使うには、ホストに Vulkan Video AV1 のハードウェア符号化、クライアントに同じ形式のハードウェア復号が必要です。Windows でのクライアントのビルドには Rust の MSVC ツールチェーンと Visual Studio の C++ ビルドツール、Windows SDK を使います。
 
 1. ホストでは Axial を `--capture` 付きで起動し、同じユーザーで次を実行します。初回登録とパスワード変更には同じコマンドを使います。
 
@@ -272,10 +272,20 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
    ```sh
    cargo run -p axial-rd-client -- alice@192.168.1.10 --list
    cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
-   cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --viewport Axial-1 --view-only
+   cargo run -p axial-rd-client --release -- alice@192.168.1.10 --size 1920x1080
+   cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
    ```
 
-`--probe` は画面選択と制御の往復時間を確認して切断します。`--view-only` を付けると Seat を消費しません。サーバーは待受 IP 省略時に 127.0.0.1 を使用し、0.0.0.0 では全 IPv4 インターフェイスで待ち受けます。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+`--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。サーバーは待受 IP 省略時に 127.0.0.1 を使用し、0.0.0.0 では全 IPv4 インターフェイスで待ち受けます。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+
+`rd.yaml` には次の値を指定できます。省略時はこの例の値になります。`stats: true` にすると映像送信中に FPS、目標ビットレート、破棄数、推定送信待ち時間、往復時間、サーバープロセス全体の累積 CPU 時間を出力します。
+
+```yaml
+port: 4433
+fps: 60
+bitrate: 12000000
+stats: false
+```
 
 ## Viewport と Seat
 

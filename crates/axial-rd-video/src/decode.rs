@@ -1,0 +1,210 @@
+use crate::{
+    codec::{CAPACITY, Codec, transition},
+    gpu::Gpu,
+};
+use anyhow::{Context, Result, ensure};
+use ash::{
+    khr,
+    vk::{self, TaggedStructure, native::*},
+};
+
+// Our AV1 subset is one frame OBU per access unit, no inter references,
+// superres, segmentation or CDEF. The driver can override quantization and
+// deblocking levels, so read them from the actual encoded header.
+struct Header {
+    q: u8,
+    levels: [u8; 4],
+    sharpness: u8,
+    tx: u32,
+    reduced: u32,
+    offset: u32,
+}
+fn header(data: &[u8]) -> Result<Header> {
+    ensure!(
+        data.first() == Some(&0x32),
+        "expected AV1 frame OBU with size"
+    );
+    let mut size = 0;
+    let mut start = 1;
+    loop {
+        ensure!(start <= 4, "invalid OBU size");
+        let b = *data.get(start).context("truncated OBU size")?;
+        size |= usize::from(b & 127) << (7 * (start - 1));
+        start += 1;
+        if b & 128 == 0 {
+            break;
+        }
+    }
+    ensure!(
+        size + start == data.len() && size >= 8,
+        "invalid AV1 frame length"
+    );
+    let mut bits = u64::from_be_bytes(data[start..start + 8].try_into()?);
+    let mut n = 0usize;
+    let mut read = |len: usize| {
+        let x = (bits >> (64 - len)) as u8;
+        bits <<= len;
+        n += len;
+        x
+    };
+    ensure!(
+        read(8) == 0x10 && read(3) == 4,
+        "expected single-tile AV1 keyframe"
+    );
+    let q = read(8);
+    ensure!(
+        q != 0 && read(6) == 0,
+        "unexpected AV1 quantization or segmentation"
+    );
+    let mut levels = [read(6), read(6), 0, 0];
+    if levels[0] != 0 || levels[1] != 0 {
+        levels[2] = read(6);
+        levels[3] = read(6);
+    }
+    let sharpness = read(3);
+    ensure!(read(1) == 0, "unexpected loop filter deltas");
+    let tx = 1 + read(1) as u32;
+    let reduced = read(1) as u32;
+    let offset = (start + n.div_ceil(8)) as u32;
+    Ok(Header {
+        q,
+        levels,
+        sharpness,
+        tx,
+        reduced,
+        offset,
+    })
+}
+
+pub struct Decoder {
+    pub(crate) gpu: Gpu,
+    pub(crate) video: Codec,
+}
+impl Decoder {
+    pub fn check() -> Result<()> {
+        let mut g = Gpu::new(false, None, None)?;
+        Codec::new(&mut g, false, [640, 480])?;
+        Ok(())
+    }
+    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<()> {
+        let h = header(data)?;
+        let g = &self.gpu;
+        let v = &mut self.video;
+        let range = (data.len() as u64).next_multiple_of(v.align);
+        ensure!(range <= CAPACITY, "AV1 bitstream too large");
+        unsafe {
+            let p = g
+                .map_memory(v.memory, 0, range, vk::MemoryMapFlags::empty())?
+                .cast::<u8>();
+            p.copy_from_nonoverlapping(data.as_ptr(), data.len());
+            p.add(data.len())
+                .write_bytes(0, range as usize - data.len());
+            g.unmap_memory(v.memory);
+        }
+        let cmd = g.begin(g.codec)?;
+        let family = vk::QUEUE_FAMILY_IGNORED;
+        let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
+        transition(
+            g,
+            cmd,
+            v.image,
+            vk::ImageLayout::UNDEFINED,
+            dst,
+            family,
+            family,
+        );
+        let geometry = crate::codec::Tile::new(v.size);
+        let tile = geometry.info();
+        let mut quant: StdVideoAV1Quantization = unsafe { std::mem::zeroed() };
+        quant.base_q_idx = h.q;
+        let mut filter: StdVideoAV1LoopFilter = unsafe { std::mem::zeroed() };
+        filter.loop_filter_level = h.levels;
+        filter.loop_filter_sharpness = h.sharpness;
+        let mut pic: StdVideoDecodeAV1PictureInfo = unsafe { std::mem::zeroed() };
+        pic.flags.set_error_resilient_mode(1);
+        pic.flags.set_force_integer_mv(1);
+        pic.flags.set_reduced_tx_set(h.reduced);
+        pic.primary_ref_frame = 7;
+        pic.refresh_frame_flags = 255;
+        pic.TxMode = h.tx;
+        pic.pQuantization = &quant;
+        pic.pTileInfo = &tile;
+        pic.pLoopFilter = &filter;
+        let motion: StdVideoAV1GlobalMotion = unsafe { std::mem::zeroed() };
+        let cdef: StdVideoAV1CDEF = unsafe { std::mem::zeroed() };
+        let restoration: StdVideoAV1LoopRestoration = unsafe { std::mem::zeroed() };
+        let segmentation: StdVideoAV1Segmentation = unsafe { std::mem::zeroed() };
+        pic.pGlobalMotion = &motion;
+        pic.pCDEF = &cdef;
+        pic.pLoopRestoration = &restoration;
+        pic.pSegmentation = &segmentation;
+        let sizes = [data.len() as u32 - h.offset];
+        let offsets = [h.offset];
+        let mut av1 = vk::VideoDecodeAV1PictureInfoKHR::default()
+            .std_picture_info(&pic)
+            .reference_name_slot_indices([-1; 7])
+            .tile_offsets(&offsets)
+            .tile_sizes(&sizes);
+        let info = vk::VideoDecodeInfoKHR::default()
+            .src_buffer(v.stream)
+            .src_buffer_range(range)
+            .dst_picture_resource(v.picture)
+            .push(&mut av1);
+        let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
+        unsafe {
+            g.video.cmd_begin_video_coding(
+                cmd,
+                &vk::VideoBeginCodingInfoKHR::default()
+                    .video_session(g.session)
+                    .video_session_parameters(g.params),
+            );
+            if v.first {
+                g.video.cmd_control_video_coding(
+                    cmd,
+                    &vk::VideoCodingControlInfoKHR::default()
+                        .flags(vk::VideoCodingControlFlagsKHR::RESET),
+                );
+            }
+            api.cmd_decode_video(cmd, &info);
+            g.video.cmd_end_video_coding(cmd, &Default::default());
+            transition(
+                g,
+                cmd,
+                v.image,
+                dst,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                family,
+                family,
+            );
+            g.cmd_copy_image_to_buffer(
+                cmd,
+                v.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                v.packed,
+                &v.planes(),
+            );
+        }
+        v.first = false;
+        Ok(())
+    }
+}
+
+impl Decoder {
+    pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
+        let mut gpu = Gpu::new(false, None, None)?;
+        let video = Codec::new(&mut gpu, false, size)?;
+        let (rgb, _) = gpu.buffer(
+            vk::BufferCreateInfo::default()
+                .size(u64::from(size[0] * size[1]) * 4)
+                .usage(vk::BufferUsageFlags::STORAGE_BUFFER),
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        )?;
+        gpu.conversion(video.packed, crate::gpu::Color::Destination(rgb))?;
+        let mut d = Self { gpu, video };
+        d.decode(data)?;
+        let g = &d.gpu;
+        g.begin(g.work)?;
+        g.convert(d.video.size, d.video.size);
+        g.execute(g.codec, g.work, None, None)
+    }
+}

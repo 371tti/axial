@@ -1,0 +1,297 @@
+use crate::{
+    codec::{CAPACITY, Codec, transition},
+    gpu::Gpu,
+};
+use anyhow::{Result, ensure};
+use ash::{
+    khr,
+    vk::{self, TaggedStructure, native::*},
+};
+
+pub struct Encoder {
+    gpu: Gpu,
+    video: Codec,
+    q: u32,
+    source: vk::Image,
+}
+impl Encoder {
+    #[cfg(target_os = "linux")]
+    pub fn new(
+        size: [u32; 2],
+        node: (i64, i64),
+        fd: std::os::fd::OwnedFd,
+        stride: u32,
+        offset: u32,
+        modifier: u64,
+    ) -> Result<Self> {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        let mut g = Gpu::new(true, None, Some(node))?;
+        let video = Codec::new(&mut g, true, size)?;
+        let dma = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+        let planes = [vk::SubresourceLayout::default()
+            .row_pitch(stride.into())
+            .offset(offset.into())];
+        let mut layout = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+            .drm_format_modifier(modifier)
+            .plane_layouts(&planes);
+        let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(dma);
+        let format = vk::Format::B8G8R8A8_UNORM;
+        let usage = vk::ImageUsageFlags::SAMPLED;
+        let source = g.image(
+            &vk::ImageCreateInfo::default()
+                .image_type(vk::ImageType::TYPE_2D)
+                .extent(vk::Extent3D {
+                    width: size[0],
+                    height: size[1],
+                    depth: 1,
+                })
+                .format(format)
+                .mip_levels(1)
+                .array_layers(1)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .usage(usage)
+                .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+                .push(&mut layout)
+                .push(&mut external),
+        )?;
+        let mut req = unsafe { g.get_image_memory_requirements(source) };
+        let mut props = vk::MemoryFdPropertiesKHR::default();
+        let api = khr::external_memory_fd::Device::load(&g.instance.api, &g);
+        unsafe {
+            api.get_memory_fd_properties(dma, fd.as_raw_fd(), &mut props)?;
+        }
+        req.memory_type_bits &= props.memory_type_bits;
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(source);
+        let mut import = vk::ImportMemoryFdInfoKHR::default()
+            .handle_type(dma)
+            .fd(fd.as_raw_fd());
+        let mem = g.alloc(
+            req,
+            vk::MemoryPropertyFlags::empty(),
+            vk::MemoryAllocateInfo::default()
+                .push(&mut dedicated)
+                .push(&mut import),
+        )?;
+        let _ = fd.into_raw_fd();
+        unsafe {
+            g.bind_image_memory(source, mem, 0)?;
+        }
+        let view = g.view(source, format, usage)?;
+        g.conversion(video.packed, crate::gpu::Color::Source(view))?;
+        Ok(Self {
+            gpu: g,
+            video,
+            source,
+            q: 88,
+        })
+    }
+
+    pub fn frame(&mut self, bitrate: u32, fps: u32) -> Result<Vec<u8>> {
+        let g = &self.gpu;
+        let cmd = g.begin(g.work)?;
+        let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let external = vk::QUEUE_FAMILY_FOREIGN_EXT;
+        let size = self.video.size;
+        transition(
+            g,
+            cmd,
+            self.source,
+            vk::ImageLayout::GENERAL,
+            sampled,
+            external,
+            g.work.family,
+        );
+        g.convert(
+            size,
+            vk::Extent2D {
+                width: size.width.div_ceil(4),
+                height: size.height / 2,
+            },
+        );
+        transition(
+            g,
+            cmd,
+            self.source,
+            sampled,
+            vk::ImageLayout::GENERAL,
+            g.work.family,
+            external,
+        );
+        let bytes = self.encode()?;
+        // Target bytes per frame, damped to avoid large quality swings on scene changes.
+        let ratio = bytes.len() as f32 * 8.0 * fps as f32 / bitrate as f32;
+        self.q = (self.q as f32 + (ratio.log2() * 8.).clamp(-8., 16.))
+            .round()
+            .clamp(24., 220.) as u32;
+        Ok(bytes)
+    }
+    pub fn check() -> Result<()> {
+        let mut g = Gpu::new(true, None, None)?;
+        Codec::new(&mut g, true, [640, 480])?;
+        Ok(())
+    }
+    fn encode(&mut self) -> Result<Vec<u8>> {
+        let g = &self.gpu;
+        let v = &mut self.video;
+        let cmd = g.begin(g.codec)?;
+        let family = vk::QUEUE_FAMILY_IGNORED;
+        let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+        transition(
+            g,
+            cmd,
+            v.image,
+            vk::ImageLayout::UNDEFINED,
+            dst,
+            family,
+            family,
+        );
+        unsafe {
+            g.cmd_copy_buffer_to_image(cmd, v.packed, v.image, dst, &v.planes());
+            g.cmd_reset_query_pool(cmd, g.query, 0, 1);
+        }
+        transition(
+            g,
+            cmd,
+            v.image,
+            dst,
+            vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
+            family,
+            family,
+        );
+        let rate = || {
+            vk::VideoEncodeRateControlInfoKHR::default()
+                .rate_control_mode(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
+        };
+        let mut current = rate();
+        let mut begin = vk::VideoBeginCodingInfoKHR::default()
+            .video_session(g.session)
+            .video_session_parameters(g.params);
+        if !v.first {
+            begin = begin.push(&mut current);
+        }
+        unsafe {
+            g.video.cmd_begin_video_coding(cmd, &begin);
+            if v.first {
+                let mut initial = rate();
+                let flags = vk::VideoCodingControlFlagsKHR::RESET
+                    | vk::VideoCodingControlFlagsKHR::ENCODE_RATE_CONTROL;
+                g.video.cmd_control_video_coding(
+                    cmd,
+                    &vk::VideoCodingControlInfoKHR::default()
+                        .flags(flags)
+                        .push(&mut initial),
+                );
+            }
+        }
+        let vk::Extent2D { width, height } = v.size;
+        let geometry = crate::codec::Tile::new(v.size);
+        let tile = geometry.info();
+        let mut quant: StdVideoAV1Quantization = unsafe { std::mem::zeroed() };
+        quant.base_q_idx = self.q as u8;
+        let filter: StdVideoAV1LoopFilter = unsafe { std::mem::zeroed() };
+        let mut pic: StdVideoEncodeAV1PictureInfo = unsafe { std::mem::zeroed() };
+        pic.flags.set_show_frame(1);
+        pic.flags.set_error_resilient_mode(1);
+        pic.primary_ref_frame = 7;
+        pic.refresh_frame_flags = 255;
+        pic.render_width_minus_1 = (width - 1) as u16;
+        pic.render_height_minus_1 = (height - 1) as u16;
+        pic.TxMode = StdVideoAV1TxMode_STD_VIDEO_AV1_TX_MODE_SELECT;
+        pic.pTileInfo = &tile;
+        pic.pQuantization = &quant;
+        pic.pLoopFilter = &filter;
+        let mut av1 = vk::VideoEncodeAV1PictureInfoKHR::default()
+            .reference_name_slot_indices([-1; 7])
+            .prediction_mode(vk::VideoEncodeAV1PredictionModeKHR::INTRA_ONLY)
+            .rate_control_group(vk::VideoEncodeAV1RateControlGroupKHR::INTRA)
+            .std_picture_info(&pic)
+            .constant_q_index(self.q);
+        let info = vk::VideoEncodeInfoKHR::default()
+            .dst_buffer(v.stream)
+            .dst_buffer_range(CAPACITY)
+            .src_picture_resource(v.picture)
+            .push(&mut av1);
+        let api = khr::video_encode_queue::Device::load(&g.instance.api, g);
+        unsafe {
+            g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
+            api.cmd_encode_video(cmd, &info);
+            g.cmd_end_query(cmd, g.query, 0);
+            g.video.cmd_end_video_coding(cmd, &Default::default());
+        }
+        g.execute(g.work, g.codec, None, None)?;
+        v.first = false;
+        let mut result = [[0u32; 2]];
+        unsafe {
+            g.get_query_pool_results(g.query, 0, &mut result, vk::QueryResultFlags::WAIT)?;
+        }
+        let [[offset, len]] = result;
+        ensure!(
+            len > 0 && offset as u64 + len as u64 <= CAPACITY,
+            "invalid AV1 encode feedback ({offset}, {len})"
+        );
+        unsafe {
+            let ptr = g.map_memory(v.memory, 0, CAPACITY, vk::MemoryMapFlags::empty())?;
+            let data =
+                std::slice::from_raw_parts(ptr.cast::<u8>().add(offset as usize), len as usize)
+                    .to_vec();
+            g.unmap_memory(v.memory);
+            Ok(data)
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
+    let mut gpu = Gpu::new(true, None, None)?;
+    let video = Codec::new(&mut gpu, true, [640, 480])?;
+    let mut enc = Encoder {
+        gpu,
+        video,
+        source: vk::Image::null(),
+        q: 96,
+    };
+    let mut gpu = Gpu::new(false, None, None)?;
+    let video = Codec::new(&mut gpu, false, [640, 480])?;
+    let mut dec = crate::Decoder { gpu, video };
+    let (readback, memory) = dec.gpu.buffer(
+        vk::BufferCreateInfo::default()
+            .size(640 * 480 * 3 / 2)
+            .usage(vk::BufferUsageFlags::TRANSFER_DST),
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )?;
+    for gray in [64u8, 172] {
+        let g = &enc.gpu;
+        let cmd = g.begin(g.work)?;
+        unsafe {
+            g.cmd_fill_buffer(
+                cmd,
+                enc.video.packed,
+                0,
+                vk::WHOLE_SIZE,
+                u32::from_ne_bytes([gray; 4]),
+            );
+        }
+        let data = enc.encode()?;
+        dec.decode(&data)?;
+        let g = &dec.gpu;
+        let cmd = g.begin(g.work)?;
+        unsafe {
+            g.cmd_copy_buffer(
+                cmd,
+                dec.video.packed,
+                readback,
+                &[vk::BufferCopy::default().size(640 * 480 * 3 / 2)],
+            );
+        }
+        g.execute(g.codec, g.work, None, None)?;
+        unsafe {
+            let ptr = g.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?;
+            let samples = std::slice::from_raw_parts(ptr.cast::<u8>(), 640 * 480 * 3 / 2);
+            let max = samples.iter().map(|v| v.abs_diff(gray)).max().unwrap();
+            g.unmap_memory(memory);
+            ensure!(max < 5, "decoded frame differs by {max}");
+        }
+    }
+    Ok(())
+}

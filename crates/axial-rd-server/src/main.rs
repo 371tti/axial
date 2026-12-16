@@ -1,4 +1,5 @@
 mod account;
+mod capture;
 mod desktop;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -8,12 +9,13 @@ use serde::Deserialize;
 use std::{env, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::timeout};
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
     port: u16,
     fps: u32,
     bitrate: u32,
+    stats: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -21,6 +23,7 @@ impl Default for Config {
             port: rd::PORT,
             fps: 60,
             bitrate: 12_000_000,
+            stats: false,
         }
     }
 }
@@ -99,20 +102,96 @@ impl Server {
             },
         )
         .await?;
-        let _video = (&self.config, &view.display);
+        let (refresh, requests) = tokio::sync::mpsc::channel(1);
+        let controls = async {
+            loop {
+                match receive(&mut rx).await? {
+                    Control::Ping(token) => send(&mut tx, &Reply::Pong(token)).await?,
+                    Control::Close => return Ok::<_, anyhow::Error>(()),
+                    Control::Refresh(last) => {
+                        let _ = refresh.try_send(last);
+                    }
+                    input => {
+                        seat.as_mut()
+                            .context("read-only connection")?
+                            .input(input)
+                            .await?
+                    }
+                }
+            }
+        };
+        tokio::select! {
+            result=controls=>result,
+            result=stream(&connection,view,self.config,requests)=>{
+                if let Err(error)=&result{
+                    send(&mut tx,&Reply::Error(format!("{error:#}"))).await?;
+                    tx.finish()?;
+                    let _=timeout(Duration::from_secs(2),tx.stopped()).await;
+                }
+                result
+            }
+        }
+    }
+}
+
+async fn stream(
+    conn: &Connection,
+    view: desktop::View,
+    config: Config,
+    mut refresh: tokio::sync::mpsc::Receiver<u64>,
+) -> Result<()> {
+    let (mut capture, mut encoder) =
+        tokio::task::spawn_blocking(move || capture::Capture::new(view)).await??;
+    let mut sender = rd::video::Sender::new(config.bitrate);
+    let mut id = 0;
+    let mut report = std::time::Instant::now();
+    let mut sent = 0;
+    let mut frame = Vec::new();
+    let interval = Duration::from_secs_f64(1. / config.fps as f64);
+    loop {
+        let start = tokio::time::Instant::now();
+        let next = capture.next();
+        tokio::pin!(next);
         loop {
-            match receive(&mut rx).await? {
-                Control::Ping(token) => send(&mut tx, &Reply::Pong(token)).await?,
-                Control::Close => return Ok(()),
-                Control::Refresh => {}
-                input => {
-                    seat.as_mut()
-                        .context("read-only connection")?
-                        .input(input)
-                        .await?
+            tokio::select! {
+                result=&mut next=>{result?;break;}
+                Some(last)=refresh.recv(),if !frame.is_empty()=>{
+                    if last==id {continue}
+                    id+=1;
+                    sender.transmit(conn,id,&frame)?;
                 }
             }
         }
+        let bitrate = sender.bitrate;
+        (encoder, frame) = tokio::task::spawn_blocking(move || {
+            let data = encoder.frame(bitrate, config.fps)?;
+            Ok::<_, anyhow::Error>((encoder, data))
+        })
+        .await??;
+        id += 1;
+        sent += u64::from(sender.transmit(conn, id, &frame)?);
+        if config.stats && report.elapsed() >= Duration::from_secs(1) {
+            use nix::sys::{
+                resource::{UsageWho, getrusage},
+                time::TimeValLike,
+            };
+            let cpu = getrusage(UsageWho::RUSAGE_SELF)?;
+            let queued = rd::video::QUEUE_BYTES - conn.datagram_send_buffer_space();
+            eprintln!(
+                "RD {}  {:.1} fps  {} bps  dropped={}  queue={} B (~{:.1} ms)  RTT={:.1} ms  server CPU={} ms",
+                conn.remote_address(),
+                sent as f64 / report.elapsed().as_secs_f64(),
+                sender.bitrate,
+                sender.dropped,
+                queued,
+                queued as f64 * 8000. / sender.bitrate as f64,
+                conn.rtt().as_secs_f64() * 1000.,
+                (cpu.user_time() + cpu.system_time()).num_milliseconds()
+            );
+            report = std::time::Instant::now();
+            sent = 0;
+        }
+        tokio::time::sleep_until(start + interval).await;
     }
 }
 
@@ -136,6 +215,7 @@ async fn main() -> Result<()> {
     );
     let config = Config::load()?;
     desktop::list()?;
+    axial_rd_video::Encoder::check()?;
     let endpoint = Endpoint::server(account::tls(&dir)?, (address, config.port).into())?;
     println!("Axial RD listening on {}", endpoint.local_addr()?);
     let server = Arc::new(Server {
