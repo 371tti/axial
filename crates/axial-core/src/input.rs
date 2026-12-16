@@ -162,7 +162,7 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerAxis {
             horizontal: amount[0],
             vertical: amount[1],
-            grabbed: grabbed || (self.control.selected_seat() == 0 && self.management.active()),
+            grabbed: grabbed || self.management.active(self.control.selected_seat()),
         })?;
         if grabbed || disposition == InputDisposition::Forward {
             let target = self.hit()?;
@@ -186,7 +186,7 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         let grabbed = self.control.keyboard_is_grabbed()
-            || (self.control.selected_seat() == 0 && self.management.active());
+            || self.management.active(self.control.selected_seat());
         let disposition = self.update(Event::KeyboardKey {
             repeat: false,
             key: code,
@@ -231,8 +231,7 @@ impl<W: WindowManager> Runtime<W> {
                     repeat: true,
                     key: key.raw(),
                     pressed: true,
-                    grabbed: self.control.keyboard_is_grabbed()
-                        || (index == 0 && self.management.active()),
+                    grabbed: self.control.keyboard_is_grabbed() || self.management.active(index),
                 });
                 self.control.select_seat(0);
                 result?;
@@ -257,7 +256,7 @@ impl<W: WindowManager> Runtime<W> {
         let old_output = desktop.active;
         let mut position = position;
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if primary && !grabbed && delta.is_some() && !self.management.active() {
+        if primary && !grabbed && delta.is_some() && !self.management.active(0) {
             let mut id = desktop.active_output();
             let mut x = position[0];
             while id > 0 && x < 0. {
@@ -293,7 +292,7 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerMotion {
             position,
             delta,
-            grabbed: grabbed || (self.control.selected_seat() == 0 && self.management.active()),
+            grabbed: grabbed || self.management.active(self.control.selected_seat()),
         })?;
         if !grabbed && disposition == InputDisposition::Consume {
             return Ok(());
@@ -330,7 +329,7 @@ impl<W: WindowManager> Runtime<W> {
                 && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
                 && self.desktop.views[&self.input_target().0].focusable_layer(root)
                 && self.desktop.views[&self.input_target().0]
-                    .exclusive_layer()
+                    .exclusive_layer(index)
                     .is_none()
             {
                 self.remember_focus(Some(root.clone()));

@@ -95,7 +95,7 @@ pub struct WmResponse {
 pub enum Action {
     /// Executable and arguments, without an intermediate shell.
     Launch(Vec<OsString>),
-    Management(&'static str),
+    Management(String),
     Screenshot,
     Focus(Option<WindowId>),
     Minimized(WindowId, bool),

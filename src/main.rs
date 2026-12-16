@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 fn start() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(
         env::args_os().nth(1).as_deref().and_then(|s| s.to_str()),
-        Some("move" | "call")
+        Some("--wmc")
     ) {
         return axial_wmc_ui::run();
     }

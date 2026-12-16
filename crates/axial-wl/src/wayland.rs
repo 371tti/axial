@@ -624,6 +624,10 @@ impl WaylandControl {
         self.state.copies.stop_source(CaptureSource::Virtual(index));
     }
 
+    pub fn seat_name(&self) -> &str {
+        self.inputs[self.selected].name()
+    }
+
     pub fn selected_seat(&self) -> usize {
         self.selected
     }

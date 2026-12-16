@@ -299,7 +299,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.surfaces.contains_key(root)
                         && (self.desktop.id(root).is_some() || view.focusable_layer(root))
                 });
-                let target = view.exclusive_layer().or_else(|| agent.focus.clone());
+                let target = view.exclusive_layer(index).or_else(|| agent.focus.clone());
                 self.set_focus(target);
             }
         }
@@ -479,6 +479,10 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(index);
         let result = self.command(index, line);
         if line.is_empty() || self.controls.seats[index].viewport != old {
+            self.management.disconnect(
+                index,
+                index >= self.controls.pool_start.unwrap_or(usize::MAX),
+            );
             self.control.reset_activation();
         }
         self.control.select_seat(0);
@@ -579,7 +583,9 @@ impl<W: WindowManager> Runtime<W> {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(time)?;
                 }
-                self.set_focus(target.and_then(|id| self.desktop.views[&id].exclusive_layer()));
+                self.set_focus(
+                    target.and_then(|id| self.desktop.views[&id].exclusive_layer(index)),
+                );
             }
             ("", []) => {
                 for button in std::mem::take(&mut seat.buttons) {

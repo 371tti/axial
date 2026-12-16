@@ -201,6 +201,7 @@ pub(super) struct Surface {
 }
 
 pub(super) struct Viewport {
+    pub layer_seats: HashMap<WlSurface, usize>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
     pub work_area: [i32; 4],
     pub name: String,
@@ -214,17 +215,22 @@ impl Viewport {
             label: label(renderer, &name)?,
             name,
             size,
+            layer_seats: HashMap::new(),
             layer_placements: Vec::new(),
             work_area: [0, 0, size[0] as i32, size[1] as i32],
         })
     }
-    pub fn exclusive_layer(&self) -> Option<WlSurface> {
+    pub fn exclusive_layer(&self, seat: usize) -> Option<WlSurface> {
         use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
         self.layer_placements
             .iter()
             .rev()
             .find(|(layer, _)| {
                 layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
+                    && self
+                        .layer_seats
+                        .get(layer.wl_surface())
+                        .is_none_or(|owner| *owner == seat)
             })
             .map(|(layer, _)| layer.wl_surface().clone())
     }

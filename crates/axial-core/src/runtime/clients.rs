@@ -58,13 +58,16 @@ impl Clients {
 
     pub fn management(
         &mut self,
-        mode: &str,
-        output: usize,
+        initial: &str,
+        output: &str,
+        seat: &str,
     ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
         let mut cmd = self.command(&[
             std::env::current_exe()?.into(),
-            mode.into(),
-            format!("Axial-{}", output + 1).into(),
+            "--wmc".into(),
+            initial.into(),
+            output.into(),
+            seat.into(),
         ])?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let pid = self.spawn(cmd)?;

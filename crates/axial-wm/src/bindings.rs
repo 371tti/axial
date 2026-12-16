@@ -23,8 +23,7 @@ pub struct Shortcuts {
     pub close: String,
     pub minimize: String,
     pub restore: String,
-    pub wmc_move: String,
-    pub wmc_call: String,
+    pub wmc: BTreeMap<String, String>,
     pub reset_view: String,
     pub pan: String,
     pub carry: String,
@@ -48,8 +47,11 @@ impl Default for Shortcuts {
             close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
-            wmc_move: "Mod+M".into(),
-            wmc_call: "Mod+C".into(),
+            wmc: BTreeMap::from([
+                ("Mod+M".into(), "move ".into()),
+                ("Mod+C".into(), "call ".into()),
+                ("Ctrl+Slash".into(), String::new()),
+            ]),
             reset_view: "Mod+0".into(),
             pan: "Mod".into(),
             carry: "Mod+Ctrl".into(),
@@ -82,7 +84,7 @@ pub(super) enum Command {
     Close,
     Minimize,
     Restore,
-    Management(&'static str),
+    Management(String),
     ResetView,
     Step(Mode, usize, i8, bool),
     Focus(usize, i8, bool),
@@ -144,11 +146,19 @@ impl Bindings {
             (&s.close, Command::Close),
             (&s.minimize, Command::Minimize),
             (&s.restore, Command::Restore),
-            (&s.wmc_move, Command::Management("move")),
-            (&s.wmc_call, Command::Management("call")),
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;
+        }
+        for (chord, initial) in s.wmc {
+            if initial.contains(char::is_control) {
+                return Err("WMC initial input must be a single line".into());
+            }
+            bind(
+                parse_chord(&chord, main)?,
+                Command::Management(initial),
+                &chord,
+            )?;
         }
         let mut overrides = HashSet::new();
         let mut buttons = HashMap::new();

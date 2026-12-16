@@ -276,6 +276,8 @@ dependencies = [
  "axial-management",
  "axial-wmc",
  "cairo-rs",
+ "serde",
+ "serde-saphyr",
  "serde_json",
  "smithay-client-toolkit",
  "wayland-client",

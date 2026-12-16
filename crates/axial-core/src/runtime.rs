@@ -904,6 +904,7 @@ impl<W: WindowManager> Runtime<W> {
                     let Some(window) = id(top.wl_surface()) else {
                         continue;
                     };
+                    self.management.forget(window.get());
                     self.desktop.windows.remove(&window);
                     self.desktop.dirty = true;
                     Some(Event::WindowDestroyed(window))
@@ -1017,6 +1018,13 @@ impl<W: WindowManager> Runtime<W> {
                     .iter()
                     .position(|o| o.viewport == viewport);
                 let (layers, area) = self.control.mapped_layers(viewport, output);
+                view.layer_seats.clear();
+                for (layer, _) in &layers {
+                    let root = layer.wl_surface();
+                    if let Some(owner) = self.management.layer_owner(root, &self.control) {
+                        view.layer_seats.insert(root.clone(), owner);
+                    }
+                }
                 view.layer_placements = layers;
                 view.work_area = area;
             }
@@ -1038,7 +1046,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         if layers_changed {
             let current = self.control.keyboard_focus();
-            if self.desktop.active_view().exclusive_layer().is_some()
+            if self.desktop.active_view().exclusive_layer(0).is_some()
                 || !current
                     .as_ref()
                     .is_some_and(|surface| self.desktop.active_view().focusable_layer(surface))
@@ -1063,7 +1071,7 @@ impl<W: WindowManager> Runtime<W> {
                 if self.control.keyboard_is_grabbed()
                     || self.control.pointer_is_grabbed()
                     || self.desktop.views[&self.input_target().0]
-                        .exclusive_layer()
+                        .exclusive_layer(self.control.selected_seat())
                         .is_some() =>
             {
                 false
@@ -1104,7 +1112,7 @@ impl<W: WindowManager> Runtime<W> {
         for action in actions {
             match action {
                 Action::Management(mode) => {
-                    if let Err(e) = self.open_management(mode) {
+                    if let Err(e) = self.open_management(&mode) {
                         eprintln!("axial: window management: {e}");
                     }
                 }
@@ -1157,8 +1165,12 @@ impl<W: WindowManager> Runtime<W> {
             return Err("WM tried to focus an unmapped window".into());
         }
         let target = next.map(|top| top.wl_surface().clone());
+        if let Some(id) = id {
+            self.management.focused(seat, id.get());
+        }
         self.remember_focus(target.clone());
-        let layer = self.desktop.views[&self.input_target().0].exclusive_layer();
+        let layer = self.desktop.views[&self.input_target().0]
+            .exclusive_layer(self.control.selected_seat());
         self.set_focus(layer.or(target));
         Ok(())
     }

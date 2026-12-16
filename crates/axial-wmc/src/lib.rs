@@ -1,11 +1,12 @@
 use std::{io::Write, ops::Range};
 
 mod search;
-pub use search::complete;
+pub use search::{complete, complete_ranked};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub range: Range<usize>,
+    pub label: String,
     pub reference: String,
     pub id: u64,
 }
@@ -445,8 +446,20 @@ fn distribute(children: &[Measured], axis: usize, mut remaining: u32) -> Vec<u32
     sizes
 }
 
-pub fn execute(plan: &Plan, writer: impl Write) -> std::io::Result<()> {
-    axial_management::send(writer, plan)
+pub fn execute(
+    plan: &Plan,
+    command: &str,
+    history_limit: usize,
+    writer: impl Write,
+) -> std::io::Result<()> {
+    axial_management::send(
+        writer,
+        &Execution {
+            plan: plan.clone(),
+            command: command.to_owned(),
+            history_limit,
+        },
+    )
 }
 
 #[cfg(test)]

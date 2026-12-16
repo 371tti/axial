@@ -9,7 +9,13 @@ impl App {
         let mut image = ImageSurface::create(Format::ARgb32, w, h)?;
         {
             let ctx = Context::new(&image)?;
-            ctx.set_source_rgb(0.047, 0.063, 0.094);
+            let [r, g, b] = self.config.background;
+            ctx.set_source_rgb(r, g, b);
+            ctx.select_font_face(
+                &self.config.font,
+                cairo::FontSlant::Normal,
+                cairo::FontWeight::Normal,
+            );
             ctx.paint()?;
             let scale = (w as f64 / WIDTH as f64).min(h as f64 / HEIGHT as f64);
             ctx.translate(
@@ -31,17 +37,20 @@ impl App {
     }
 
     fn panel(&self, c: &Context) -> Result<(), cairo::Error> {
-        let moving = self.mode == "move";
-        c.set_source_rgb(0.43, 0.84, 0.98);
+        let line = &self.editor.line;
+        let command = line.text.split_whitespace().next();
+        let moving = command == Some("move");
+        let [r, g, b] = self.config.accent;
+        c.set_source_rgb(r, g, b);
         text(
             c,
             32.,
             44.,
             20.,
-            if moving {
-                "MOVE    /    Go to window"
-            } else {
-                "CALL    /    Arrange in this viewport"
+            match command {
+                Some("move") => "MOVE    /    Go to window",
+                Some("call") => "CALL    /    Arrange in this viewport",
+                _ => "Window command    /    move or call",
             },
         )?;
         c.set_source_rgb(0.10, 0.14, 0.20);
@@ -51,16 +60,18 @@ impl App {
         c.rectangle(46., 66., 1028., 60.);
         c.clip();
         c.set_font_size(22.);
-        let advance = c.text_extents(&self.input[..self.cursor])?.x_advance();
+        let advance = c.text_extents(&line.text[..line.cursor])?.x_advance();
         let x = 47. - (advance - 1020.).max(0.);
-        if self.anchor != self.cursor {
-            let anchor = c.text_extents(&self.input[..self.anchor])?.x_advance();
-            c.set_source_rgb(0.18, 0.35, 0.62);
+        if line.anchor != line.cursor {
+            let anchor = c.text_extents(&line.text[..line.anchor])?.x_advance();
+            let [r, g, b] = self.config.selection;
+            c.set_source_rgb(r, g, b);
             c.rectangle(x + anchor.min(advance), 80., (advance - anchor).abs(), 34.);
             c.fill()?;
         }
-        c.set_source_rgb(0.95, 0.97, 1.);
-        text(c, x, 104., 22., &self.input)?;
+        let [r, g, b] = self.config.text;
+        c.set_source_rgb(r, g, b);
+        text(c, x, 104., 22., &line.text)?;
         c.rectangle(x + advance, 83., 2., 27.);
         c.fill()?;
         c.restore()?;
@@ -79,14 +90,16 @@ impl App {
                     c.paint()?;
                 }
                 c.set_source_rgb(0.93, 0.96, 1.);
-                text(c, 44., y + 23., 17., &item.reference)?;
+                text(c, 44., y + 23., 17., &item.label)?;
                 if let Some(w) = state.windows.iter().find(|w| w.id == item.id) {
                     c.set_source_rgb(0.66, 0.76, 0.87);
                     text(c, 44., y + 44., 14., &w.title)?;
                 }
                 c.restore()?;
             }
-            if let Some(plan) = &self.plan {
+            if self.config.preview
+                && let Some(plan) = &self.plan
+            {
                 minimap(c, state, plan)?;
             } else {
                 c.set_source_rgb(0.65, 0.74, 0.85);
@@ -95,7 +108,7 @@ impl App {
                     538.,
                     238.,
                     17.,
-                    "Search by name, app:, proc:, type:, tag:, pid: or #ID",
+                    "Search by name, app:, title:, proc:, type:, tag:, pid: or #ID",
                 )?;
                 if !moving {
                     text(
@@ -125,7 +138,7 @@ impl App {
             32.,
             644.,
             16.,
-            "↑ ↓    Select          Tab    Complete          Enter    Apply          Esc    Cancel",
+            "↑ ↓    History          Tab / Shift+Tab    Complete          Enter    Apply          Esc    Cancel",
         )
     }
 }

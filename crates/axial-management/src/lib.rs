@@ -44,7 +44,18 @@ pub struct Plan {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct Execution {
+    pub plan: Plan,
+    pub command: String,
+    pub history_limit: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    Context {
+        history: Vec<String>,
+        recent: Vec<u64>,
+    },
     State(State),
     Applied,
     Rejected(String),
@@ -56,7 +67,7 @@ pub fn send(mut writer: impl std::io::Write, value: &impl Serialize) -> std::io:
     writer.flush()
 }
 
-pub fn decode_plan(line: &[u8]) -> std::io::Result<Plan> {
+pub fn decode_execution(line: &[u8]) -> std::io::Result<Execution> {
     Ok(serde_json::from_slice(line)?)
 }
 

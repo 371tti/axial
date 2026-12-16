@@ -1,11 +1,16 @@
 use axial_management::{Plan, Reply, State};
-use axial_wmc::{Candidate, complete, execute, parse, plan};
+use axial_wmc::{Candidate, complete_ranked, execute, parse, plan};
 use smithay_client_toolkit::reexports::{
     calloop::{EventLoop, channel},
     calloop_wayland_source::WaylandSource,
 };
 use std::{io, num::NonZeroU32, thread};
+mod clipboard;
+mod config;
 mod draw;
+mod editor;
+use config::{Action, Config};
+use editor::{Editor, Line};
 
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
@@ -37,10 +42,16 @@ const WIDTH: u32 = 1120;
 const HEIGHT: u32 = 680;
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mode = std::env::args().nth(1).unwrap_or_else(|| "call".into());
-    if mode != "move" && mode != "call" {
-        return Err("usage: axial-wmc-ui [move|call]".into());
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|s| s == "--wmc") {
+        args.next();
     }
+    let initial = args.next().unwrap_or_default();
+    let requested_output = args.next();
+    let seat_name = args.next().unwrap_or_else(|| "seat0".into());
+    let config = Config::load()?;
+    let mut editor = Editor::default();
+    editor.line = Line::new(initial);
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
@@ -49,9 +60,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shm = Shm::bind(&globals, &qh)?;
     let pool = SlotPool::new((WIDTH * HEIGHT * 4) as usize, &shm)?;
     let mut events: EventLoop<'static, App> = EventLoop::try_new()?;
+    let clipboard = clipboard::Clipboard::new(globals.bind(&qh, 1..=3, ())?, qh.clone(), &events);
     let mut app = App {
+        clipboard,
         loop_handle: events.handle(),
-        anchor: 0,
+        config,
+        editor,
+        seat_name,
+        recent: Vec::new(),
+        cycling: None,
         modifiers: Modifiers::default(),
         registry: RegistryState::new(&globals),
         seat: SeatState::new(&globals, &qh),
@@ -65,9 +82,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         keyboard_seat: None,
         configured: false,
         closed: false,
-        mode,
-        input: String::new(),
-        cursor: 0,
         state: None,
         plan: None,
         diagnostic: None,
@@ -78,7 +92,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ipc_error: None,
     };
     queue.roundtrip(&mut app)?;
-    let requested_output = std::env::args().nth(2);
     let output = requested_output
         .as_deref()
         .map(|name| {
@@ -115,7 +128,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = channel::channel();
     events.handle().insert_source(rx, |event, _, app| {
         match event {
-            channel::Event::Msg(Reply::State(state)) => app.state = Some(state),
+            channel::Event::Msg(Reply::Context {
+                mut history,
+                recent,
+            }) => {
+                history.truncate(app.config.history_limit);
+                app.editor.history = history;
+                app.recent = recent;
+            }
+            channel::Event::Msg(Reply::State(state)) => {
+                app.cycling = None;
+                app.state = Some(state);
+            }
             channel::Event::Msg(Reply::Rejected(reason)) => {
                 app.pending = false;
                 app.ipc_error = Some(reason);
@@ -152,8 +176,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct App {
+    clipboard: clipboard::Clipboard,
     loop_handle: smithay_client_toolkit::reexports::calloop::LoopHandle<'static, App>,
-    anchor: usize,
+    config: Config,
+    editor: Editor,
+    seat_name: String,
+    recent: Vec<u64>,
+    cycling: Option<Line>,
     modifiers: Modifiers,
     registry: RegistryState,
     seat: SeatState,
@@ -167,9 +196,6 @@ struct App {
     keyboard_seat: Option<wl_seat::WlSeat>,
     configured: bool,
     closed: bool,
-    mode: String,
-    input: String,
-    cursor: usize,
     state: Option<State>,
     plan: Option<Plan>,
     diagnostic: Option<String>,
@@ -186,13 +212,32 @@ impl App {
             self.diagnostic = Some("Waiting for window state…".into());
             return;
         };
-        self.candidates = complete(&self.input, self.cursor, &state.windows);
-        self.selected = self.selected.min(self.candidates.len().saturating_sub(1));
+        let line = &self.editor.line;
+        if self.cycling.is_none() {
+            self.selected = 0;
+            self.candidates.clear();
+            if self.config.completion
+                && let Some(start) = line.text.find(char::is_whitespace)
+                && line.cursor > start
+            {
+                let offset = start + line.text[start..].chars().next().unwrap().len_utf8();
+                self.candidates = complete_ranked(
+                    &line.text[offset..],
+                    line.cursor - offset,
+                    &state.windows,
+                    &self.recent,
+                );
+                for candidate in &mut self.candidates {
+                    candidate.range =
+                        (candidate.range.start + offset)..(candidate.range.end + offset);
+                }
+            }
+        }
         self.diagnostic = self.ipc_error.clone();
-        self.plan = parse(&format!("{} {}", self.mode, self.input))
+        self.plan = parse(&line.text)
             .and_then(|cmd| plan(&cmd, state))
             .map_err(|e| {
-                if !self.input.trim().is_empty() {
+                if self.diagnostic.is_none() && !matches!(line.text.trim(), "" | "move" | "call") {
                     self.diagnostic = Some(e)
                 }
             })
@@ -203,74 +248,22 @@ impl App {
         if self.pending {
             return;
         }
-        let ctrl = self.modifiers.ctrl;
-        let shift = self.modifiers.shift;
-        let selection = self.anchor.min(self.cursor)..self.anchor.max(self.cursor);
-        let left = &self.input[..self.cursor];
-        let right = &self.input[self.cursor..];
-        let prev = if ctrl {
-            left.trim_end()
-                .trim_end_matches(|c: char| !c.is_whitespace())
-                .len()
-        } else {
-            left.char_indices().next_back().map_or(0, |(i, _)| i)
-        };
-        let next = if ctrl {
-            self.input.len()
-                - right
-                    .trim_start_matches(|c: char| !c.is_whitespace())
-                    .trim_start()
-                    .len()
-        } else {
-            self.cursor + right.chars().next().map_or(0, char::len_utf8)
-        };
-        let target = match event.keysym {
-            Keysym::a | Keysym::A if ctrl => {
-                self.anchor = 0;
-                self.cursor = self.input.len();
-                self.dirty = true;
-                return;
-            }
-            Keysym::Left => {
-                if !shift && !selection.is_empty() {
-                    selection.start
-                } else {
-                    prev
-                }
-            }
-            Keysym::Right => {
-                if !shift && !selection.is_empty() {
-                    selection.end
-                } else {
-                    next
-                }
-            }
-            Keysym::Home => 0,
-            Keysym::End => self.input.len(),
-            _ => self.cursor,
-        };
-        if matches!(
-            event.keysym,
-            Keysym::Left | Keysym::Right | Keysym::Home | Keysym::End
-        ) {
-            self.cursor = target;
-            if !shift {
-                self.anchor = target;
-            }
-            self.dirty = true;
-            return;
-        }
-        let pasted;
-        let edit = match event.keysym {
-            Keysym::Escape => {
+        let action = self.config.action(event.keysym, self.modifiers);
+        match action {
+            Some(Action::Cancel) => {
                 self.closed = true;
                 return;
             }
-            Keysym::Return | Keysym::KP_Enter => {
+            Some(Action::Apply) => {
                 if !self.dirty
                     && let Some(plan) = &self.plan
                 {
-                    match execute(plan, io::stdout().lock()) {
+                    match execute(
+                        plan,
+                        &self.editor.line.text,
+                        self.config.history_limit,
+                        io::stdout().lock(),
+                    ) {
                         Ok(()) => self.pending = true,
                         Err(error) => {
                             self.ipc_error = Some(error.to_string());
@@ -280,93 +273,62 @@ impl App {
                 }
                 return;
             }
-            Keysym::Tab => {
+            Some(Action::Next | Action::Previous) => {
                 if self.dirty {
-                    self.rebuild()
+                    self.rebuild();
                 }
-                let Some(c) = self.candidates.get(self.selected) else {
+                let n = self.candidates.len();
+                if n == 0 {
                     return;
-                };
-                Some((c.range.clone(), c.reference.as_str()))
+                }
+                let backwards = action == Some(Action::Previous);
+                if let Some(original) = &self.cycling {
+                    self.selected = (self.selected + if backwards { n - 1 } else { 1 }) % n;
+                    self.editor.line = original.clone();
+                } else {
+                    self.selected = if backwards { n - 1 } else { 0 };
+                    self.cycling = Some(self.editor.line.clone());
+                }
+                let c = &self.candidates[self.selected];
+                self.editor.replace(c.range.clone(), &c.reference);
+                self.ipc_error = None;
             }
-            Keysym::Up => {
-                self.selected = self.selected.saturating_sub(1);
-                None
+            None if event.utf8.as_deref().is_none_or(str::is_empty)
+                || self.modifiers.ctrl
+                || self.modifiers.alt
+                || self.modifiers.logo =>
+            {
+                return;
             }
-            Keysym::Down => {
-                self.selected = (self.selected + 1).min(self.candidates.len().saturating_sub(1));
-                None
-            }
-            Keysym::BackSpace | Keysym::Delete if !selection.is_empty() => Some((selection, "")),
-            Keysym::BackSpace => Some((prev..self.cursor, "")),
-            Keysym::Delete => Some((self.cursor..next, "")),
-            Keysym::c | Keysym::C | Keysym::x | Keysym::X if ctrl => {
+            Some(Action::Copy | Action::Cut) => {
+                let selection = self.editor.line.selection();
                 if selection.is_empty() {
                     return;
                 }
-                use std::io::Write;
-                use std::process::{Command, Stdio};
-                let copy = (|| -> io::Result<()> {
-                    let mut child = Command::new("wl-copy")
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::null())
-                        .spawn()?;
-                    let written = child
-                        .stdin
-                        .take()
-                        .unwrap()
-                        .write_all(self.input[selection.clone()].as_bytes());
-                    let status = child.wait()?;
-                    written?;
-                    if !status.success() {
-                        return Err(io::Error::other("wl-copy failed"));
-                    }
-                    Ok(())
-                })();
-                if let Err(err) = copy {
-                    self.ipc_error = Some(format!("wl-copy: {err}"));
-                    self.dirty = true;
-                    return;
+                self.clipboard
+                    .copy(&self.editor.line.text[selection.clone()]);
+                if action == Some(Action::Cut) {
+                    self.cycling = None;
+                    self.editor.replace(selection, "");
                 }
-                if matches!(event.keysym, Keysym::c | Keysym::C) {
-                    return;
-                }
-                Some((selection, ""))
             }
-            Keysym::v | Keysym::V if ctrl => {
-                match std::process::Command::new("wl-paste")
-                    .args(["--no-newline", "--type", "text"])
-                    .output()
-                {
-                    Ok(out) if out.status.success() => {
-                        pasted = String::from_utf8_lossy(&out.stdout).replace(char::is_control, " ")
-                    }
-                    _ => {
-                        self.ipc_error = Some("wl-paste failed".into());
-                        self.dirty = true;
-                        return;
-                    }
-                }
-                Some((selection, pasted.as_str()))
+            Some(Action::Paste) => {
+                self.ipc_error = self
+                    .clipboard
+                    .paste(self.editor.line.clone())
+                    .err()
+                    .map(|e| e.to_string());
             }
-            _ if ctrl => return,
             _ => {
-                let Some(s) = event
-                    .utf8
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-                else {
-                    return;
-                };
-                Some((selection, s))
+                self.cycling = None;
+                self.editor.edit(
+                    action,
+                    event.utf8.as_deref(),
+                    self.modifiers.shift,
+                    self.modifiers.ctrl,
+                );
+                self.ipc_error = None;
             }
-        };
-        if let Some((range, s)) = edit {
-            self.cursor = range.start + s.len();
-            self.anchor = self.cursor;
-            self.input.replace_range(range, s);
-            self.ipc_error = None;
-            self.selected = 0;
         }
         self.dirty = true;
     }
@@ -448,7 +410,8 @@ impl SeatHandler for App {
     ) {
         if cap == Capability::Keyboard
             && self.keyboard.is_none()
-            && self.seat.info(&seat).and_then(|info| info.name).as_deref() == Some("seat0")
+            && self.seat.info(&seat).and_then(|info| info.name).as_deref()
+                == Some(self.seat_name.as_str())
         {
             self.keyboard = self
                 .seat
@@ -461,6 +424,7 @@ impl SeatHandler for App {
                 )
                 .ok();
             if self.keyboard.is_some() {
+                self.clipboard.device = Some(self.clipboard.manager.get_data_device(&seat, qh, ()));
                 self.keyboard_seat = Some(seat);
             }
         }
@@ -512,9 +476,10 @@ impl KeyboardHandler for App {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         e: KeyEvent,
     ) {
+        self.clipboard.serial = serial;
         self.key(e)
     }
     fn repeat_key(

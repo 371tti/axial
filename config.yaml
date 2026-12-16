@@ -57,8 +57,10 @@ shortcuts:
   close: Mod+Q           # フォーカス中のウィンドウを閉じる
   minimize: Mod+H        # 最小化
   restore: Mod+Tab       # 最小化したウィンドウを復元
-  wmc_move: Mod+M       # 対象ウィンドウまでカメラを移動
-  wmc_call: Mod+C       # 現在の Viewport に呼び出して配置
+  wmc:                   # 起動キーと初期入力。末尾の空白も保持します
+    Mod+M: "move "
+    Mod+C: "call "
+    Ctrl+Slash: ""
   reset_view: Mod+0      # 表示位置とズームをリセット
 
   # 以下のキーを押しながら操作します。マウスボタンは不要です。

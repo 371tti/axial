@@ -1,25 +1,164 @@
 use super::Candidate;
 use axial_management::Window;
-/// Complete the window leaf containing `cursor`. Search terms in that leaf are ANDed.
-/// Delimiters inside quoted values and escaped quotes are treated as ordinary text.
+use std::ops::Range;
+
+const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
+
 pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate> {
-    if cursor > input.len() || !input.is_char_boundary(cursor) {
+    complete_ranked(input, cursor, windows, &[])
+}
+
+/// Complete one expression leaf. Recent IDs are ordered most-recent first.
+pub fn complete_ranked(
+    input: &str,
+    cursor: usize,
+    windows: &[Window],
+    recent: &[u64],
+) -> Vec<Candidate> {
+    if !input.is_char_boundary(cursor) {
         return Vec::new();
     }
-    let (leaf_start, leaf_end) = leaf_bounds(input, cursor);
-    let (start, search_end, query) = leaf_query(input, leaf_start, leaf_end);
-    let Some(terms) = parse_terms(query) else {
-        return Vec::new();
-    };
-    windows
+    let (start, end) = leaf_bounds(input, cursor);
+    let range = leaf_value_range(input, start, end);
+    let tokens = terms(input, range.start, range.end);
+    let active = tokens
         .iter()
-        .filter(|window| terms.iter().all(|term| term.matches(window)))
-        .map(|window| Candidate {
-            range: start..search_end,
-            reference: format_ref(&window.name, window.id),
-            id: window.id,
-        })
-        .collect()
+        .position(|(r, _)| r.start <= cursor && cursor <= r.end);
+    let (token, raw) = active
+        .map(|i| tokens[i].clone())
+        .unwrap_or((cursor..cursor, String::new()));
+    let mut candidates = vec![];
+    for field in FIELDS
+        .into_iter()
+        .filter(|f| !raw.is_empty() && f.starts_with(&raw.to_ascii_lowercase()))
+    {
+        let label = format!("{field}:");
+        candidates.push((
+            0,
+            0,
+            Candidate {
+                range: token.clone(),
+                reference: label.clone(),
+                label,
+                id: 0,
+            },
+        ));
+    }
+    let selected = referenced_ids(input, &range);
+    let filters: Vec<_> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != active)
+        .map(|(_, (_, s))| Term::new(s))
+        .collect();
+    let query = Term::new(&raw);
+    for w in windows {
+        if selected.contains(&w.id) || filters.iter().any(|term| term.find(w).is_none()) {
+            continue;
+        }
+        let Some((rank, matched)) = query.find(w) else {
+            continue;
+        };
+        let reference = format_ref(&w.name, w.id);
+        let label = match query.field {
+            "" => reference.clone(),
+            "#" => format!("#{matched} → {reference}"),
+            field => format!("{field}:{matched} → {reference}"),
+        };
+        let recency = recent
+            .iter()
+            .position(|&id| id == w.id)
+            .unwrap_or(usize::MAX);
+        candidates.push((
+            rank,
+            recency,
+            Candidate {
+                range: range.clone(),
+                reference,
+                label,
+                id: w.id,
+            },
+        ));
+    }
+    candidates.sort_by_key(|(rank, recent, c)| (*rank, *recent, c.id));
+    candidates.into_iter().map(|(_, _, c)| c).collect()
+}
+
+struct Term<'a> {
+    field: &'a str,
+    value: String,
+}
+
+impl<'a> Term<'a> {
+    fn new(raw: &'a str) -> Self {
+        let (field, value) = if let Some(digits) = raw.strip_prefix('#') {
+            ("#", digits)
+        } else if let Some((_, id)) = raw.rsplit_once('#')
+            && id.bytes().all(|c| c.is_ascii_digit())
+        {
+            ("#", id)
+        } else {
+            raw.split_once(':')
+                .filter(|(field, _)| FIELDS.contains(field))
+                .unwrap_or(("", raw))
+        };
+        let value = value
+            .trim_matches('"')
+            .replace(r#"\""#, "\"")
+            .replace(r"\\", "\\")
+            .to_lowercase();
+        Self { field, value }
+    }
+
+    fn find(&self, w: &Window) -> Option<(u8, String)> {
+        let text = match self.field {
+            "" => {
+                return [&w.name, &w.title, &w.process, &w.app]
+                    .into_iter()
+                    .filter_map(|v| rank(v, &self.value))
+                    .min()
+                    .map(|r| (r, String::new()));
+            }
+            "name" => &w.name,
+            "app" => &w.app,
+            "title" => &w.title,
+            "proc" => &w.process,
+            "tag" => &w.tag,
+            "type" => &w.kind,
+            "pid" | "#" => {
+                let digits = if self.field == "pid" {
+                    w.pid?.to_string()
+                } else {
+                    w.id.to_string()
+                };
+                return digits
+                    .starts_with(&self.value)
+                    .then(|| (u8::from(digits != self.value), digits));
+            }
+            _ => return None,
+        };
+        if text.is_empty() {
+            return None;
+        }
+        rank(text, &self.value).map(|r| (r, text.clone()))
+    }
+}
+
+fn rank(text: &str, query: &str) -> Option<u8> {
+    let text = text.to_lowercase();
+    if query.is_empty() || text == query {
+        Some(0)
+    } else if text.starts_with(query) {
+        Some(1)
+    } else if text.contains(query) {
+        Some(2)
+    } else {
+        let mut chars = text.chars();
+        query
+            .chars()
+            .all(|needle| chars.by_ref().any(|c| c == needle))
+            .then_some(3)
+    }
 }
 
 fn is_delimiter(c: char) -> bool {
@@ -48,157 +187,106 @@ fn leaf_bounds(input: &str, cursor: usize) -> (usize, usize) {
     (start, input.len())
 }
 
-fn leaf_query(input: &str, start: usize, end: usize) -> (usize, usize, &str) {
+fn leaf_value_range(input: &str, start: usize, end: usize) -> Range<usize> {
     let leaf = input[start..end].trim_start();
-    let start = end - leaf.len();
-    let mut query = leaf.trim_end();
-    if let Some((prefix, n)) = query.rsplit_once(':')
-        && !n.trim().is_empty()
-        && n.trim().bytes().all(|b| b.is_ascii_digit())
-        && !matches!(
-            prefix.split_whitespace().next_back(),
-            Some("pid" | "app" | "type" | "tag" | "name" | "proc")
-        )
+    let begin = end - leaf.len();
+    let trimmed = leaf.trim_end();
+    let mut value_end = begin + trimmed.len();
+    if let Some((prefix, suffix)) = trimmed.rsplit_once(':')
+        && !prefix
+            .split_whitespace()
+            .next_back()
+            .is_some_and(|word| FIELDS.contains(&word))
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_digit())
     {
-        query = prefix.trim_end();
+        value_end = begin + prefix.trim_end().len();
     }
-    (start, start + query.len(), query)
+    begin..value_end
 }
 
-#[derive(Debug)]
-struct Term {
-    field: Field,
-    value: String,
-}
-
-#[derive(Debug)]
-enum Field {
-    Any,
-    Name,
-    Process,
-    App,
-    Kind,
-    Pid,
-    Tag,
-    Id,
-}
-
-impl Term {
-    fn matches(&self, window: &Window) -> bool {
-        let value = self.value.as_str();
-        let fuzzy = |haystack: &str| subsequence(haystack, value);
-        match self.field {
-            Field::Any => {
-                fuzzy(&window.name)
-                    || fuzzy(&window.title)
-                    || fuzzy(&window.process)
-                    || fuzzy(&window.app)
-                    || fuzzy(&window.kind)
-                    || fuzzy(&window.tag)
-                    || window
-                        .pid
-                        .is_some_and(|pid| subsequence(&pid.to_string(), value))
-                    || subsequence(&window.id.to_string(), value)
-            }
-            Field::Name => fuzzy(&window.name),
-            Field::Process => fuzzy(&window.process),
-            Field::App => fuzzy(&window.app),
-            Field::Kind => fuzzy(&window.kind),
-            Field::Pid => window
-                .pid
-                .is_some_and(|pid| prefix(&pid.to_string(), value)),
-            Field::Tag => fuzzy(&window.tag),
-            Field::Id => prefix(&window.id.to_string(), value),
+fn terms(input: &str, start: usize, end: usize) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
+    let mut i = start;
+    while i < end {
+        while i < end && input[i..].chars().next().is_some_and(char::is_whitespace) {
+            i += input[i..].chars().next().unwrap().len_utf8();
         }
-    }
-}
-
-fn prefix(value: &str, query: &str) -> bool {
-    value.starts_with(query)
-}
-
-/// Case-insensitive subsequence matching allows short, non-contiguous queries such as `ffx`.
-fn subsequence(value: &str, query: &str) -> bool {
-    let mut chars = value.chars().flat_map(char::to_lowercase);
-    query
-        .chars()
-        .flat_map(char::to_lowercase)
-        .all(|needle| chars.by_ref().any(|candidate| candidate == needle))
-}
-
-fn parse_terms(query: &str) -> Option<Vec<Term>> {
-    let mut terms = Vec::new();
-    let mut i = 0;
-    while i < query.len() {
-        while query[i..].chars().next().is_some_and(char::is_whitespace) {
-            i += query[i..].chars().next()?.len_utf8();
-        }
-        if i == query.len() {
+        if i == end {
             break;
         }
-        let mut token = String::new();
-        let mut quoted = false;
+        let begin = i;
+        let mut quote = false;
         let mut escaped = false;
-        while i < query.len() {
-            let c = query[i..].chars().next()?;
-            if quoted {
+        while i < end {
+            let c = input[i..].chars().next().unwrap();
+            if escaped {
+                escaped = false;
                 i += c.len_utf8();
-                if escaped {
-                    if !matches!(c, '"' | '\\') {
-                        token.push('\\');
-                    }
-                    token.push(c);
-                    escaped = false;
-                } else if c == '\\' {
-                    escaped = true;
-                } else if c == '"' {
-                    quoted = false;
-                } else {
-                    token.push(c);
-                }
-            } else if c == '"' {
-                quoted = true;
-                i += c.len_utf8();
-            } else if c.is_whitespace() {
-                break;
-            } else {
-                token.push(c);
-                i += c.len_utf8();
+                continue;
             }
+            if quote && c == '\\' {
+                escaped = true;
+                i += 1;
+                continue;
+            }
+            if c == '"' {
+                quote = !quote;
+                i += 1;
+                continue;
+            }
+            if !quote && c.is_whitespace() {
+                break;
+            }
+            i += c.len_utf8();
         }
-        if escaped {
-            token.push('\\');
-        }
-        if i < query.len() && query[i..].chars().next()?.is_whitespace() {
-            i += query[i..].chars().next()?.len_utf8();
-        }
-        terms.push(parse_term(&token)?);
+        out.push((begin..i, input[begin..i].to_owned()));
     }
-    Some(terms)
+    out
 }
 
-fn parse_term(token: &str) -> Option<Term> {
-    let (field, value) = match token.split_once(':') {
-        Some(("name", value)) => (Field::Name, value),
-        Some(("proc", value)) => (Field::Process, value),
-        Some(("app", value)) => (Field::App, value),
-        Some(("type", value)) => (Field::Kind, value),
-        Some(("pid", value)) => (Field::Pid, value),
-        Some(("tag", value)) => (Field::Tag, value),
-        Some(_) => return None,
-        None if token.starts_with('#') => (Field::Id, &token[1..]),
-        None => (Field::Any, token),
-    };
-    Some(Term {
-        field,
-        value: value.to_lowercase(),
-    })
+fn referenced_ids(input: &str, target: &Range<usize>) -> Vec<u64> {
+    let mut ids = Vec::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut chars = input.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quoted && c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if c == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if !quoted && c == '#' && !(target.start <= index && index < target.end) {
+            let mut digits = String::new();
+            while let Some((_, digit)) = chars.peek().copied() {
+                if !digit.is_ascii_digit() {
+                    break;
+                }
+                digits.push(digit);
+                chars.next();
+            }
+            if let Ok(id) = digits.parse() {
+                ids.push(id);
+            }
+        }
+    }
+    ids
 }
 
 fn format_ref(name: &str, id: u64) -> String {
     let reserved = name.chars().any(|c| {
         c.is_whitespace()
-            || matches!(c, '_' | '#' | ':' | '|' | '/' | '+' | '(' | ')' | '"' | '\\')
+            || matches!(
+                c,
+                '_' | '#' | ':' | '|' | '/' | '+' | '(' | ')' | '"' | '\\'
+            )
     });
     if reserved {
         format!(
@@ -213,7 +301,6 @@ fn format_ref(name: &str, id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn windows() -> Vec<Window> {
         vec![
             Window {
@@ -229,13 +316,13 @@ mod tests {
             },
             Window {
                 id: 18,
-                name: "Firefox Nightly".into(),
+                name: "Firefox_Nightly".into(),
                 title: "YouTube".into(),
                 app: "org.mozilla.firefox".into(),
                 process: "firefox".into(),
                 pid: Some(82),
                 kind: "dialog".into(),
-                tag: "media".into(),
+                tag: "12".into(),
                 ..Window::default()
             },
             Window {
@@ -251,7 +338,6 @@ mod tests {
             },
         ]
     }
-
     #[test]
     fn combines_typed_terms_with_and_and_fuzzy_matching() {
         let windows = windows();
@@ -263,7 +349,7 @@ mod tests {
         assert_eq!(hits[0].range, 0..9);
         let query = "type:dialog #1";
         assert_eq!(complete(query, query.len(), &windows)[0].id, 18);
-        let query = "proc:nope tag:media";
+        let query = "proc:nope tag:dev";
         assert!(complete(query, query.len(), &windows).is_empty());
     }
 
@@ -307,5 +393,53 @@ mod tests {
         assert_eq!(candidate.reference, "\"Visual Studio Code\"#37");
         assert_eq!(candidate.range, 0..2);
         assert_eq!(format_ref("A \\\"B", 1), "\"A \\\\\\\"B\"#1");
+    }
+    #[test]
+    fn completes_field_names_values_and_numeric_prefixes() {
+        let ws = windows();
+        assert!(
+            complete("pi", 2, &ws)
+                .iter()
+                .any(|c| c.id == 0 && c.reference == "pid:")
+        );
+        let mut input = "pid:18".to_string();
+        let c = &complete(&input, input.len(), &ws)[0];
+        input.replace_range(c.range.clone(), &c.reference);
+        assert_eq!(
+            crate::parse(&format!("move {input}")).unwrap(),
+            crate::Command::Move(12)
+        );
+        assert!(complete("tag:1", 5, &ws).iter().any(|c| c.id == 18));
+        assert!(complete("title:Vulk", 10, &ws).iter().any(|c| c.id == 12));
+    }
+    #[test]
+    fn ranks_exact_prefix_partial_then_recent_and_excludes_used_windows() {
+        let ws = windows();
+        let ids: Vec<_> = complete_ranked("Firefox", 7, &ws, &[18, 12])
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, [18, 12]);
+        assert_eq!(
+            complete(
+                "Firefox_Nightly#18 | Fire",
+                "Firefox_Nightly#18 | Fire".len(),
+                &ws
+            )
+            .iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>(),
+            [12]
+        );
+    }
+    #[test]
+    fn replacement_range_preserves_other_terms_and_size_and_underscore_reference_is_quoted() {
+        let ws = windows();
+        let input = "name:Fire tag:dev | tail#8";
+        let c = &complete(input, 9, &ws)[0];
+        assert_eq!(&input[c.range.clone()], "name:Fire tag:dev");
+        assert!(c.label.contains("Firefox"));
+        let c = &complete("#18", 3, &ws)[0];
+        assert_eq!(c.reference, "\"Firefox_Nightly\"#18");
     }
 }

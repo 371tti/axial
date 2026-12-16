@@ -1,0 +1,39 @@
+# ~/.config/axial/wmc.yaml
+# WMC を開くたびに読み込みます。
+
+font: Sans
+history_limit: 100
+preview: true
+completion: true
+
+# Shell の共有パレット。相対パスはこのファイルの場所が基準です。
+# 色は RGB の順に 0.0 から 1.0 の範囲で指定します。
+# 下の個別指定が優先されます。パレットから読む色はコメントアウトしてください。
+# palette_file: shell-palette.yaml
+background: [0.047, 0.063, 0.094]
+text: [0.95, 0.97, 1.0]
+accent: [0.43, 0.84, 0.98]
+selection: [0.18, 0.35, 0.62]
+
+# キーは XK_ を除いた XKB 名で指定します。
+keys:
+  older: Up
+  newer: Down
+  next: Tab
+  previous: Shift+Tab
+  apply: Return
+  cancel: Escape
+  select_all: Ctrl+A
+  copy: Ctrl+C
+  cut: Ctrl+X
+  paste: Ctrl+V
+  undo: Ctrl+Z
+  redo: Ctrl+Y
+  word_left: Ctrl+Left
+  word_right: Ctrl+Right
+  left: Left
+  right: Right
+  home: Home
+  end: End
+  backspace: BackSpace
+  delete: Delete

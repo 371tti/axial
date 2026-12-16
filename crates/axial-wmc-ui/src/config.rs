@@ -1,0 +1,167 @@
+use serde::Deserialize;
+use smithay_client_toolkit::seat::keyboard::{Keysym, Modifiers};
+use std::{collections::HashMap, env, fs, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Older,
+    Newer,
+    Next,
+    Previous,
+    Apply,
+    Cancel,
+    SelectAll,
+    Copy,
+    Cut,
+    Paste,
+    Undo,
+    Redo,
+    WordLeft,
+    WordRight,
+    Left,
+    Right,
+    Home,
+    End,
+    Backspace,
+    Delete,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    font: Option<String>,
+    history_limit: Option<usize>,
+    preview: Option<bool>,
+    completion: Option<bool>,
+    palette_file: Option<PathBuf>,
+    background: Option<[f64; 3]>,
+    text: Option<[f64; 3]>,
+    accent: Option<[f64; 3]>,
+    selection: Option<[f64; 3]>,
+    keys: HashMap<Action, String>,
+}
+
+pub struct Config {
+    pub font: String,
+    pub history_limit: usize,
+    pub preview: bool,
+    pub completion: bool,
+    pub background: [f64; 3],
+    pub text: [f64; 3],
+    pub accent: [f64; 3],
+    pub selection: [f64; 3],
+    bindings: HashMap<(bool, bool, String), Action>,
+}
+
+type Error = Box<dyn std::error::Error>;
+
+impl Config {
+    pub fn load() -> Result<Self, Error> {
+        let dir = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .ok_or("No configuration directory")?
+            .join("axial");
+        let user: Settings = match fs::read_to_string(dir.join("wmc.yaml")) {
+            Ok(s) if !s.trim().is_empty() => serde_saphyr::from_str(&s)?,
+            Ok(_) => Settings::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+            Err(e) => return Err(e.into()),
+        };
+        let palette = if let Some(path) = &user.palette_file {
+            serde_saphyr::from_str(&fs::read_to_string(dir.join(path))?)?
+        } else {
+            Settings::default()
+        };
+        Self::build(user, palette)
+    }
+
+    fn build(user: Settings, palette: Settings) -> Result<Self, Error> {
+        let mut defaults: Settings = serde_saphyr::from_str(include_str!("../../../wmc.yaml"))?;
+        defaults.keys.extend(user.keys);
+        let mut bindings = HashMap::new();
+        for (action, chord) in defaults.keys {
+            let mut parts = chord.split('+').map(str::trim);
+            let key = parts.next_back().unwrap().to_ascii_lowercase();
+            let (mut ctrl, mut shift) = (false, false);
+            for part in parts {
+                match part.to_ascii_lowercase().as_str() {
+                    "ctrl" if !ctrl => ctrl = true,
+                    "shift" if !shift => shift = true,
+                    _ => return Err(format!("invalid WMC modifier in {chord}").into()),
+                }
+            }
+            if key.is_empty() || bindings.insert((ctrl, shift, key), action).is_some() {
+                return Err(format!("empty or duplicate WMC key: {chord}").into());
+            }
+        }
+        let color = |local: Option<[f64; 3]>, shared: Option<[f64; 3]>, default| {
+            local
+                .or(shared)
+                .or(default)
+                .filter(|rgb| rgb.iter().all(|v| (0.0..=1.0).contains(v)))
+                .ok_or("WMC colors must contain RGB values in 0..=1")
+        };
+        let font = user.font.or(defaults.font).unwrap();
+        if font.trim().is_empty() || font.contains(char::is_control) {
+            return Err("invalid WMC font".into());
+        }
+        Ok(Self {
+            font,
+            history_limit: user.history_limit.or(defaults.history_limit).unwrap(),
+            preview: user.preview.or(defaults.preview).unwrap(),
+            completion: user.completion.or(defaults.completion).unwrap(),
+            background: color(user.background, palette.background, defaults.background)?,
+            text: color(user.text, palette.text, defaults.text)?,
+            accent: color(user.accent, palette.accent, defaults.accent)?,
+            selection: color(user.selection, palette.selection, defaults.selection)?,
+            bindings,
+        })
+    }
+
+    pub fn action(&self, key: Keysym, modifiers: Modifiers) -> Option<Action> {
+        if modifiers.alt || modifiers.logo {
+            return None;
+        }
+        let name = match key {
+            Keysym::ISO_Left_Tab => "Tab",
+            Keysym::KP_Enter => "Return",
+            _ => key.name()?.strip_prefix("XK_")?,
+        };
+        let lookup = |ctrl, shift| {
+            self.bindings
+                .get(&(ctrl, shift, name.to_ascii_lowercase()))
+                .copied()
+        };
+        let (ctrl, shift) = (modifiers.ctrl, modifiers.shift);
+        if let Some(action) = lookup(ctrl, shift) {
+            return Some(action);
+        }
+        use Action::*;
+        if shift
+            && let Some(a @ (Left | Right | WordLeft | WordRight | Home | End)) =
+                lookup(ctrl, false)
+        {
+            return Some(a);
+        }
+        lookup(false, false).filter(|a| matches!(a, Backspace | Delete))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shift_tab_and_modified_navigation_use_the_configured_actions() {
+        let c = Config::build(Settings::default(), Settings::default()).unwrap();
+        let mut mods = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(c.action(Keysym::ISO_Left_Tab, mods), Some(Action::Previous));
+        mods.ctrl = true;
+        assert_eq!(c.action(Keysym::Left, mods), Some(Action::WordLeft));
+    }
+}

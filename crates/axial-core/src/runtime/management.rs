@@ -1,19 +1,36 @@
 //! Each UI inherits a private pair of pipes. No listening socket or global authority.
 use super::*;
-use axial_management::{Plan, Reply, State, decode_plan, send};
+use axial_management::{Execution, Reply, State, decode_execution, send};
 use calloop::channel;
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Read},
     sync::mpsc,
     thread,
 };
 
-type Request = (u32, Option<Plan>);
+type Request = (usize, u32, Option<Execution>);
+
+#[derive(Default)]
+struct Memory {
+    recent: Vec<u64>,
+    history: Vec<(String, Vec<u64>)>,
+}
+
+impl Memory {
+    fn record(&mut self, execution: Execution) {
+        let ids = execution.plan.tiles.iter().filter_map(|t| t.id).collect();
+        self.history.retain(|(s, _)| *s != execution.command);
+        self.history.insert(0, (execution.command, ids));
+        self.history.truncate(execution.history_limit);
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Management {
     requests: Option<channel::Sender<Request>>,
-    session: Option<Session>,
+    sessions: HashMap<usize, Session>,
+    memory: HashMap<usize, Memory>,
     pub(super) changed: bool,
 }
 
@@ -24,8 +41,42 @@ struct Session {
 }
 
 impl Management {
-    pub(crate) fn active(&self) -> bool {
-        self.session.is_some()
+    pub(crate) fn active(&self, seat: usize) -> bool {
+        self.sessions.contains_key(&seat)
+    }
+
+    pub(super) fn layer_owner(&self, root: &WlSurface, control: &WaylandControl) -> Option<usize> {
+        if self.sessions.is_empty() {
+            return None;
+        }
+        let pid = root
+            .client()?
+            .get_credentials(&control.display_handle())
+            .ok()?
+            .pid as u32;
+        self.sessions
+            .iter()
+            .find_map(|(&seat, session)| (session.pid == pid).then_some(seat))
+    }
+
+    pub(super) fn focused(&mut self, seat: usize, id: u64) {
+        let recent = &mut self.memory.entry(seat).or_default().recent;
+        recent.retain(|&old| old != id);
+        recent.insert(0, id);
+    }
+
+    pub(super) fn forget(&mut self, id: u64) {
+        for memory in self.memory.values_mut() {
+            memory.recent.retain(|&old| old != id);
+            memory.history.retain(|(_, ids)| !ids.contains(&id));
+        }
+    }
+
+    pub(super) fn disconnect(&mut self, seat: usize, pooled: bool) {
+        self.sessions.remove(&seat);
+        if pooled {
+            self.memory.remove(&seat);
+        }
     }
 }
 
@@ -34,20 +85,28 @@ impl<W: WindowManager> Runtime<W> {
         let (tx, rx) = channel::channel();
         self.management.requests = Some(tx);
         events.handle().insert_source(rx, |event, _, rt| {
-            if let channel::Event::Msg((pid, plan)) = event {
-                rt.process(|rt| rt.management_request(pid, plan));
+            if let channel::Event::Msg((seat, pid, plan)) = event {
+                rt.process(|rt| rt.management_request(seat, pid, plan));
             }
         })?;
         Ok(())
     }
 
-    pub(super) fn open_management(&mut self, mode: &str) -> Result<()> {
-        if self.management.active() {
+    pub(super) fn open_management(&mut self, initial: &str) -> Result<()> {
+        let seat = self.control.selected_seat();
+        if self.management.active(seat) {
             return Ok(());
         }
-        let (pid, input, output) = self
-            .clients
-            .management(mode, self.desktop.active_output())?;
+        let viewport = self.input_target().0;
+        let name = &self.desktop.views[&viewport].name;
+        let output = if self.desktop.output_for(viewport).is_some() {
+            name.clone()
+        } else {
+            format!("Axial-view-{name}")
+        };
+        let (pid, input, output) =
+            self.clients
+                .management(initial, &output, self.control.seat_name())?;
         let tx = self.management.requests.as_ref().unwrap().clone();
         let (replies, rx) = mpsc::sync_channel(8);
         thread::Builder::new()
@@ -75,21 +134,31 @@ impl<W: WindowManager> Runtime<W> {
                     {
                         break;
                     }
-                    let Ok(plan) = decode_plan(&line) else { break };
-                    if tx.send((pid, Some(plan))).is_err() {
+                    let Ok(plan) = decode_execution(&line) else {
+                        break;
+                    };
+                    if tx.send((seat, pid, Some(plan))).is_err() {
                         return;
                     }
                 }
-                let _ = tx.send((pid, None));
+                let _ = tx.send((seat, pid, None));
             })?;
-        self.management.session = Some(Session {
-            pid,
-            replies,
-            state: State {
-                viewport: self.desktop.active,
-                ..Default::default()
+        let memory = self.management.memory.entry(seat).or_default();
+        replies.try_send(Reply::Context {
+            history: memory.history.iter().map(|(s, _)| s.clone()).collect(),
+            recent: memory.recent.clone(),
+        })?;
+        self.management.sessions.insert(
+            seat,
+            Session {
+                pid,
+                replies,
+                state: State {
+                    viewport,
+                    ..Default::default()
+                },
             },
-        });
+        );
         self.management.changed = true;
         Ok(())
     }
@@ -98,64 +167,114 @@ impl<W: WindowManager> Runtime<W> {
         if !std::mem::take(&mut self.management.changed) {
             return;
         }
-        let Some(session) = &mut self.management.session else {
-            return;
-        };
-        if session.state.viewport != self.desktop.active
-            || !self.desktop.outputs[self.desktop.active_output()].connected
-        {
-            self.management.session = None;
-            return;
-        }
-        let mut state = self.wm.management_state(&self.desktop.view(&self.control));
-        state.viewport = self.desktop.active;
-        state.revision = session.state.revision;
-        if session.state != state {
-            state.revision += 1;
-            if session
-                .replies
-                .try_send(Reply::State(state.clone()))
-                .is_err()
+        let selected = self.control.selected_seat();
+        self.management.sessions.retain(|&seat, session| {
+            let id = session.state.viewport;
+            if (seat == 0 && id != self.desktop.active)
+                || self
+                    .desktop
+                    .output_for(id)
+                    .is_some_and(|i| !self.desktop.outputs[i].connected)
             {
-                eprintln!("axial: management client disconnected or stalled");
-                self.management.session = None;
-            } else {
+                return false;
+            }
+            self.control.select_seat(seat);
+            let mut state = self
+                .wm
+                .management_state(&self.desktop.view_for(&self.control, id));
+            state.viewport = id;
+            state.revision = session.state.revision;
+            if session.state != state {
+                state.revision += 1;
+                if session
+                    .replies
+                    .try_send(Reply::State(state.clone()))
+                    .is_err()
+                {
+                    eprintln!("axial: management client disconnected or stalled");
+                    return false;
+                }
                 session.state = state;
             }
-        }
+            true
+        });
+        self.control.select_seat(selected);
     }
 
-    fn management_request(&mut self, pid: u32, plan: Option<Plan>) -> Result<()> {
-        if !self
+    fn management_request(
+        &mut self,
+        seat: usize,
+        pid: u32,
+        request: Option<Execution>,
+    ) -> Result<()> {
+        if self
             .management
-            .session
-            .as_ref()
-            .is_some_and(|s| s.pid == pid)
+            .sessions
+            .get(&seat)
+            .is_none_or(|s| s.pid != pid)
         {
             return Ok(());
         }
-        let Some(plan) = plan else {
-            self.management.session = None;
+        let Some(execution) = request else {
+            self.management.sessions.remove(&seat);
             return Ok(());
         };
         self.management.changed = true;
         self.publish_management();
-        let Some(session) = self.management.session.take() else {
+        let Some(session) = self.management.sessions.remove(&seat) else {
             return Ok(());
         };
-        if let Err(error) = session.state.validate(&plan) {
+        if let Err(error) = session.state.validate(&execution.plan) {
             if session
                 .replies
                 .try_send(Reply::Rejected(error.into()))
                 .is_ok()
             {
-                self.management.session = Some(session);
+                self.management.sessions.insert(seat, session);
             }
             return Ok(());
         }
-        let actions = self.wm.apply_plan(&self.desktop.view(&self.control), &plan);
-        self.actions(actions)?;
+        self.control.select_seat(seat);
+        let view = self.desktop.view_for(&self.control, session.state.viewport);
+        let actions = self.wm.apply_plan(&view, &execution.plan);
+        let applied = self.actions(actions);
+        self.control.select_seat(0);
+        applied?;
+        self.management
+            .memory
+            .entry(seat)
+            .or_default()
+            .record(execution);
         let _ = session.replies.try_send(Reply::Applied);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axial_management::{Plan, Rect, Tile};
+    #[test]
+    fn history_is_seat_local_bounded_and_invalidated_on_destroy() {
+        let mut wm = Management::default();
+        let rect = Rect::default();
+        for (seat, id) in [(0, 1), (0, 2), (0, 1), (0, 3), (1, 1)] {
+            wm.memory.entry(seat).or_default().record(Execution {
+                plan: Plan {
+                    revision: 1,
+                    viewport: 0,
+                    view: rect,
+                    destination: None,
+                    tiles: vec![Tile { id: Some(id), rect }],
+                },
+                command: format!("call app#{id}"),
+                history_limit: 2,
+            });
+        }
+        assert_eq!(wm.memory[&0].history[1].0, "call app#1");
+        wm.forget(1);
+        assert_eq!(wm.memory[&0].history.len(), 1);
+        assert_eq!(wm.memory[&0].history[0].0, "call app#3");
+        assert!(wm.memory[&1].history.is_empty());
     }
 }
