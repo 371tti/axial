@@ -79,39 +79,30 @@ impl Input {
             && (self.keys.contains(&56) || self.keys.contains(&100))
     }
 
-    pub fn handle(
-        &mut self,
-        event: WindowEvent,
-        source: [u32; 2],
-        window: [u32; 2],
-        mut send: impl FnMut(Control),
-    ) {
+    pub fn release(&mut self) -> impl Iterator<Item = Control> + use<> {
+        let Self { buttons, keys, .. } = std::mem::take(self);
+        buttons
+            .into_iter()
+            .map(|code| Control::Button {
+                code,
+                pressed: false,
+            })
+            .chain(keys.into_iter().map(|code| Control::Key {
+                code,
+                pressed: false,
+            }))
+    }
+
+    pub fn handle(&mut self, event: WindowEvent) -> Option<Control> {
         match event {
-            WindowEvent::CursorMoved { position, .. } if !window.contains(&0) => {
-                let coord = |value: f64, i: usize| {
-                    ((value * source[i] as f64 / window[i] as f64) as u32).min(source[i] - 1)
-                };
-                send(Control::Pointer {
-                    x: coord(position.x, 0),
-                    y: coord(position.y, 1),
-                });
-            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
                 ..
             } if !event.repeat => {
-                let Some(code) = key(event.physical_key) else {
-                    return;
-                };
+                let code = key(event.physical_key)?;
                 let pressed = event.state.is_pressed();
-                if if pressed {
-                    self.keys.insert(code)
-                } else {
-                    self.keys.remove(&code)
-                } {
-                    send(Control::Key { code, pressed });
-                }
+                change(&mut self.keys, code, pressed).then_some(Control::Key { code, pressed })
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let code = match button {
@@ -120,16 +111,11 @@ impl Input {
                     MouseButton::Middle => 0x112,
                     MouseButton::Back => 0x113,
                     MouseButton::Forward => 0x114,
-                    _ => return,
+                    _ => return None,
                 };
                 let pressed = state.is_pressed();
-                if if pressed {
-                    self.buttons.insert(code)
-                } else {
-                    self.buttons.remove(&code)
-                } {
-                    send(Control::Button { code, pressed });
-                }
+                change(&mut self.buttons, code, pressed)
+                    .then_some(Control::Button { code, pressed })
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta {
@@ -140,26 +126,17 @@ impl Input {
                 self.wheel[1] -= dy;
                 let [x, y] = self.wheel.map(|d| d.clamp(-1000., 1000.) as i16);
                 self.wheel = self.wheel.map(f64::fract);
-                if x != 0 || y != 0 {
-                    send(Control::Wheel { x, y });
-                }
+                (x != 0 || y != 0).then_some(Control::Wheel { x, y })
             }
-            WindowEvent::Focused(false) => {
-                for code in std::mem::take(&mut self.buttons) {
-                    send(Control::Button {
-                        code,
-                        pressed: false,
-                    });
-                }
-                for code in std::mem::take(&mut self.keys) {
-                    send(Control::Key {
-                        code,
-                        pressed: false,
-                    });
-                }
-                self.wheel = [0.; 2];
-            }
-            _ => {}
+            _ => None,
         }
+    }
+}
+
+fn change(held: &mut BTreeSet<u16>, code: u16, pressed: bool) -> bool {
+    if pressed {
+        held.insert(code)
+    } else {
+        held.remove(&code)
     }
 }

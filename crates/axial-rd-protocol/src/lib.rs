@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
-pub const ALPN: &[u8] = b"axial-rd/3";
+pub const ALPN: &[u8] = b"axial-rd/4";
 pub const PORT: u16 = 4433;
 pub const TLS_NAME: &str = "axial.invalid";
 
@@ -64,7 +64,7 @@ pub enum Reply {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Control {
-    Pointer { x: u32, y: u32 },
+    Motion { dx: f64, dy: f64 },
     Button { code: u16, pressed: bool },
     Key { code: u16, pressed: bool },
     Wheel { x: i16, y: i16 },

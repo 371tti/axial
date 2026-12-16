@@ -677,21 +677,23 @@ impl<W: WindowManager> Runtime<W> {
                 // A shared camera moves the scene under every attached pointer.
                 self.repoint_agents(viewport, time)?;
             }
-            ("move", [x, y]) => {
-                let id = seat.viewport.unwrap();
-                let [width, height] = self.desktop.views[&id].size;
-                let pos = [x.parse::<f64>()?, y.parse::<f64>()?];
-                if !(0. ..f64::from(width)).contains(&pos[0])
-                    || !(0. ..f64::from(height)).contains(&pos[1])
-                {
-                    return Err("pointer outside viewport".into());
-                }
-                let previous = if primary {
-                    self.desktop.pointer
+            ("move" | "motion", [x, y]) => {
+                let (id, [px, py]) = self.input_target();
+                let (x, y) = (x.parse::<f64>()?, y.parse::<f64>()?);
+                let (pos, delta) = if op == "motion" {
+                    if !(x.abs() <= i32::MAX as f64 && y.abs() <= i32::MAX as f64) {
+                        return Err("invalid pointer delta".into());
+                    }
+                    ([px + x, py + y], (x, y).into())
                 } else {
-                    seat.pointer
+                    let [width, height] = self.desktop.views[&id].size;
+                    if !(0. ..f64::from(width)).contains(&x)
+                        || !(0. ..f64::from(height)).contains(&y)
+                    {
+                        return Err("pointer outside viewport".into());
+                    }
+                    ([x, y], (x - px, y - py).into())
                 };
-                let delta = (pos[0] - previous[0], pos[1] - previous[1]).into();
                 let event = RelativeMotionEvent {
                     delta,
                     delta_unaccel: delta,

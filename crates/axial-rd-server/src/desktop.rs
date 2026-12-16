@@ -134,7 +134,7 @@ impl Seat {
     pub async fn input(&mut self, event: Control) -> Result<()> {
         let state = |pressed: bool| if pressed { "down" } else { "up" };
         let cmd = match event {
-            Control::Pointer { x, y } => format!("move {x} {y}"),
+            Control::Motion { dx, dy } => format!("motion {dx} {dy}"),
             Control::Button { code, pressed } => format!("button {code} {}", state(pressed)),
             Control::Key { code, pressed } => format!("key {code} {}", state(pressed)),
             Control::Wheel { x, y } => format!("scroll {x} {y}"),

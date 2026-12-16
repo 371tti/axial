@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::WindowEvent,
+    event::{DeviceEvent, DeviceId, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
@@ -59,6 +59,17 @@ impl InputStats {
 }
 
 impl Viewer {
+    fn send_input(&mut self, events: &ActiveEventLoop, msg: Control) {
+        if !self.interactive {
+            return;
+        }
+        if self.tx.try_send(msg).is_err() {
+            self.user_event(events, anyhow::anyhow!("input connection stalled"));
+        } else if let Some(stats) = &mut self.stats {
+            stats.sample(&self.tx);
+        }
+    }
+
     fn focus(&mut self, focused: bool) {
         if self.focused == focused {
             return;
@@ -80,6 +91,8 @@ impl Viewer {
             return;
         }
         let mode = if focused {
+            // A hidden Win32 cursor is pinned to the center. Movement comes
+            // from DeviceEvent::MouseMotion, independent of cursor position.
             CursorGrabMode::Confined
         } else {
             CursorGrabMode::None
@@ -149,6 +162,13 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.focus(false);
     }
+    fn device_event(&mut self, events: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if self.focused
+            && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+        {
+            self.send_input(events, Control::Motion { dx, dy });
+        }
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => events.exit(),
@@ -156,34 +176,18 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
             WindowEvent::Focused(true) => self.focus(true),
             event if self.focused => {
                 let escape = self.input.escape(&event);
-                let event = if escape {
-                    WindowEvent::Focused(false)
-                } else {
-                    event
-                };
-                let lost = matches!(event, WindowEvent::Focused(false));
-                let mut failed = false;
-                self.input
-                    .handle(event, self.source, self.video.borrow().size, |msg| {
-                        if !self.interactive {
-                            return;
-                        }
-                        if self.tx.try_send(msg).is_err() {
-                            failed = true;
-                        } else if let Some(stats) = &mut self.stats {
-                            stats.sample(&self.tx);
-                        }
-                    });
-                if lost {
+                if escape || matches!(event, WindowEvent::Focused(false)) {
                     self.focus(false);
+                    for msg in self.input.release() {
+                        self.send_input(events, msg);
+                    }
+                } else if let Some(msg) = self.input.handle(event) {
+                    self.send_input(events, msg);
                 }
                 if escape {
                     let window = self.window.as_ref().unwrap();
                     window.set_fullscreen(None);
                     window.set_minimized(true);
-                }
-                if failed {
-                    self.user_event(events, anyhow::anyhow!("input connection stalled"));
                 }
             }
             _ => {}

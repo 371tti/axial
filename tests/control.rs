@@ -105,6 +105,16 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     assert_eq!(alice.request("move 10 12")?, "OK");
     assert_eq!(alice.request("info")?, "OK 96 64 10 12 96 -48 1 0");
     assert!(alice.capture()? != pixels, "moved cursor was absent");
+    for cmd in ["motion -2.5 0.25", "motion -2.5 0.25"] {
+        assert_eq!(alice.request(cmd)?, "OK");
+    }
+    assert_eq!(alice.request("info")?, "OK 96 64 5 12.5 96 -48 1 0");
+    assert!(alice.request("motion NaN 0")?.starts_with("ERR "));
+    // Mod consumes deltas without moving the pointer, even past the viewport edge.
+    for cmd in ["key 125 down", "motion -64 0", "motion -64 0", "key 125 up"] {
+        assert_eq!(alice.request(cmd)?, "OK");
+    }
+    assert_eq!(alice.request("info")?, "OK 96 64 5 12.5 -48 -48 1 0");
     for other in [&mut primary, &mut bob] {
         assert_eq!(other.request("info")?, initial);
         assert!(other.capture()? == pixels, "another seat's image changed");
