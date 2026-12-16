@@ -9,13 +9,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**96 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**97 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 28 / 76 |
+| [Staging](#staging) | 31 | 29 / 76 |
 | [Unstable](#unstable) | 22 | 19 / 69 |
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -411,11 +411,11 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-image-capture-source-v1
 
-画面共有時に Viewport を出力として公開。個別ウィンドウ指定は未対応。
+許可された Portal は Viewport または Toplevel を選択できる。個別の Viewport 用接続にはウィンドウ取得権限を与えない。
 
 - [x] `ext_image_capture_source_v1` 画像キャプチャ対象を不透明な参照として表す。
 - [x] `ext_output_image_capture_source_manager_v1` 出力画面を画像キャプチャ対象として取得する。
-- [ ] `ext_foreign_toplevel_image_capture_source_manager_v1` 外部トップレベルウィンドウを画像キャプチャ対象として取得する。
+- [x] `ext_foreign_toplevel_image_capture_source_manager_v1` 外部トップレベルウィンドウを画像キャプチャ対象として取得する。
 
 <details>
 <summary>要求とイベント</summary>

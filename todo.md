@@ -10,7 +10,6 @@
 
 ### Wayland と Shell
 
-- [ ] **#32 P2**　[Window 単位のキャプチャ](docs/outputs.md#viewport-取得の内部インターフェイス)で Toplevel を指定できるようにし、Viewport 取得と転送処理を共用する。
 - [ ] **#33 P2**　Shell の自動ロックと動画再生向けに[アイドル通知と抑止](docs/wayland.md#アイドル通知と抑止)を実装する。
 
 ## 情報待ち

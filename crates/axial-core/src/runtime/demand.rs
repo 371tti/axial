@@ -17,6 +17,36 @@ impl<W: WindowManager> Runtime<W> {
         if damage.is_empty() {
             return Ok(());
         }
+        if self.control.window_capture_enabled() {
+            let changed: HashSet<_> = self
+                .desktop
+                .changed
+                .iter()
+                .filter(|s| s.is_alive())
+                .map(|s| {
+                    let mut node = s.clone();
+                    while let Some(parent) = smithay::wayland::compositor::get_parent(&node) {
+                        node = parent;
+                    }
+                    node
+                })
+                .collect();
+            for (&id, top) in &self.desktop.windows {
+                let root = top.wl_surface();
+                let update = damage.contains(Damage::OUTPUT)
+                    || changed.contains(root)
+                    || (damage.contains(Damage::SURFACE) && changed.is_empty());
+                if update && let Some(g) = self.desktop.geometry(root) {
+                    self.control.update_window_source(root, id.get(), g.size());
+                }
+                let source = CaptureSource::Window(id.get());
+                if (update || damage.contains(Damage::CURSOR))
+                    && self.control.capture_in_use(source)
+                {
+                    self.control.damage_captures(Some(source));
+                }
+            }
+        }
         let mut affected = Vec::new();
         for (&id, view) in &self.desktop.views {
             let output = self.desktop.output_for(id);

@@ -723,6 +723,18 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    // A window copy is clipped to its own geometry, independent of the camera.
+    let id = server.desktop.windows.keys().copied().next().unwrap();
+    let (window, size) = server.desktop.draw_window(id, None)?;
+    assert_eq!(size, [3, 3]);
+    let target = server.renderer.ensure_virtual_target(size)?;
+    let capture = server
+        .renderer
+        .render_offscreen(target, &window.items, 0.)?;
+    let pixels = capture.as_chunks::<4>().0;
+    assert_eq!(pixels[0], [0, 0, 255, 255]);
+    assert_eq!(pixels[4], [0, 255, 0, 255]);
+    assert_eq!(pixels[7], [255, 0, 0, 255]);
     // Surface effects on a synchronized child wait for its parent, including
     // commits without a new attachment. Destroying the region must not erase it.
     let alpha: WpAlphaModifierV1 =

@@ -610,19 +610,12 @@ impl Desktop {
         list
     }
 
-    pub fn draw_viewport<'a>(
+    fn draw_cursors<'a>(
         &self,
-        layout: &Layout,
-        id: usize,
+        list: &mut DrawList,
+        extent: [u32; 2],
         cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
-        camera_for: impl Fn(usize) -> crate::Camera,
-    ) -> Result<DrawList> {
-        let extent = self.views[&id].size;
-        let mut list = DrawList {
-            items: Vec::new(),
-            visible: HashSet::new(),
-            previews: HashSet::new(),
-        };
+    ) -> Result<()> {
         let effect = Effect::default();
         for (pointer_position, cursor_image) in cursors {
             let pointer = pointer_position.map(f64::floor);
@@ -695,6 +688,64 @@ impl Desktop {
                 }
             }
         }
+        Ok(())
+    }
+
+    // Capture the mapped surface tree in window-local coordinates. Never sample
+    // the desktop behind it, even when the surface has alpha or requests blur.
+    pub fn draw_window(&self, id: WindowId, hit: Option<Hit>) -> Result<(DrawList, [u32; 2])> {
+        let root = self.toplevel(id)?.wl_surface();
+        let g = self.geometry(root).ok_or("unmapped capture target")?;
+        let mut list = DrawList::default();
+        let mut cursor = None;
+        self.tree(root, [-g.x0, -g.y0], |surface, content, local, _| {
+            let p = Projection {
+                position: local.map(|v| v as f64),
+                scale: [1.; 2],
+            };
+            let rect = p
+                .offset(content.origin.map(i64::from))
+                .rect(content.size.map(f64::from));
+            if rect[0] + rect[2] <= 0.
+                || rect[1] + rect[3] <= 0.
+                || rect[0] >= g.size()[0] as f64
+                || rect[1] >= g.size()[1] as f64
+            {
+                return false;
+            }
+            if let Some(hit) = &hit
+                && hit.surface == *surface
+            {
+                cursor = Some(([0, 1].map(|i| p.position[i] + hit.local[i]), &self.cursor));
+            }
+            list.visible.insert(surface.clone());
+            list.items.push(DrawItem {
+                rect: rect.map(|v| v as f32),
+                transition: None,
+                uv: content.uv,
+                content: Content::Texture(content.texture.clone(), content.opacity),
+                shader: axial_renderer::ShaderId::DEFAULT,
+                parameters: [0.; 4],
+            });
+            false
+        });
+        list.items.reverse();
+        let n = list.items.len();
+        self.draw_cursors(&mut list, g.size(), cursor.into_iter())?;
+        list.items[n..].reverse();
+        Ok((list, g.size()))
+    }
+
+    pub fn draw_viewport<'a>(
+        &self,
+        layout: &Layout,
+        id: usize,
+        cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
+        camera_for: impl Fn(usize) -> crate::Camera,
+    ) -> Result<DrawList> {
+        let extent = self.views[&id].size;
+        let mut list = DrawList::default();
+        self.draw_cursors(&mut list, extent, cursors)?;
         if let Some(camera) = layout.overview {
             if self.thumbnail_fps.is_some() {
                 self.thumbnails(&mut list, layout, id, camera, extent, &camera_for)?;

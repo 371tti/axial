@@ -1,10 +1,14 @@
-//! Authorized viewport capture into client-supplied SHM or DMA-BUF storage.
+//! Authorized viewport and toplevel capture into client-supplied SHM or DMA-BUF storage.
 use super::{ClientState, DmabufContent, ProtocolState, WaylandControl};
 use smithay::backend::allocator::{Buffer, Fourcc};
 use smithay::{
     reexports::{
         wayland_protocols::ext::{
             image_capture_source::v1::server::{
+                ext_foreign_toplevel_image_capture_source_manager_v1::{
+                    self as window_manager,
+                    ExtForeignToplevelImageCaptureSourceManagerV1 as Windows,
+                },
                 ext_image_capture_source_v1::{self as source, ExtImageCaptureSourceV1 as Source},
                 ext_output_image_capture_source_manager_v1::{
                     self as output_manager, ExtOutputImageCaptureSourceManagerV1 as Outputs,
@@ -55,17 +59,35 @@ pub(super) struct Copies {
     gpu: Option<CopyRequest>,
     modifiers: Vec<u64>,
     device: Option<libc::dev_t>,
-    outputs: HashMap<CaptureSource, CaptureOutput>,
+    targets: HashMap<CaptureSource, CaptureTarget>,
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
-struct CaptureOutput {
-    global: super::GlobalId,
-    output: smithay::output::Output,
+struct CaptureTarget {
+    output: Option<(super::GlobalId, smithay::output::Output)>,
+    size: [u32; 2],
     viewers: Arc<()>,
 }
 
 impl Copies {
+    fn constraints(&self, session: &Session, source: CaptureSource) {
+        let [w, h] = self.targets[&source].size;
+        session.buffer_size(w, h);
+        session.shm_format(Format::Xrgb8888);
+        if !self.modifiers.is_empty() {
+            if let Some(device) = self.device {
+                session.dmabuf_device(device.to_ne_bytes().to_vec());
+            }
+            let modifiers = self
+                .modifiers
+                .iter()
+                .flat_map(|m| m.to_ne_bytes())
+                .collect();
+            session.dmabuf_format(Fourcc::Xrgb8888 as u32, modifiers);
+        }
+        session.done();
+    }
+
     pub fn publish(
         &mut self,
         display: &DisplayHandle,
@@ -78,11 +100,14 @@ impl Copies {
                 output: output.clone(),
             };
             let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
-            self.outputs.insert(
+            self.targets.insert(
                 source,
-                CaptureOutput {
-                    global,
-                    output: output.clone(),
+                CaptureTarget {
+                    output: Some((global, output.clone())),
+                    size: {
+                        let size = output.current_mode().unwrap().size;
+                        [size.w as u32, size.h as u32]
+                    },
                     viewers: Arc::new(()),
                 },
             );
@@ -90,8 +115,8 @@ impl Copies {
     }
 
     pub fn stop_source(&mut self, display: &DisplayHandle, source: CaptureSource) {
-        if let Some(output) = self.outputs.remove(&source) {
-            display.remove_global::<ProtocolState>(output.global);
+        if let Some((global, _)) = self.targets.remove(&source).and_then(|s| s.output) {
+            display.remove_global::<ProtocolState>(global);
         }
         if let Some(sessions) = self.sessions.remove(&source) {
             for session in sessions.into_iter().filter(|session| session.is_alive()) {
@@ -117,14 +142,15 @@ impl Copies {
 pub enum CaptureSource {
     Physical(usize),
     Virtual(usize),
+    Window(u64),
 }
 
-type SourceBinding = Option<(CaptureSource, super::GlobalId)>;
+type SourceBinding = Option<(CaptureSource, std::sync::Weak<()>)>;
 
 impl ProtocolState {
     pub(super) fn suspend_captures(&mut self) {
         self.copies.suspended = true;
-        for source in self.copies.outputs.keys().copied().collect::<Vec<_>>() {
+        for source in self.copies.targets.keys().copied().collect::<Vec<_>>() {
             self.copies.stop_source(&self.display, source);
         }
     }
@@ -143,11 +169,18 @@ impl ProtocolState {
         }
     }
 
-    fn source_global(&self, source: CaptureSource) -> Option<&super::GlobalId> {
-        if self.lock.is_some() {
-            return None;
-        }
-        self.copies.outputs.get(&source).map(|o| &o.global)
+    fn bind_source(&self, id: CaptureSource) -> SourceBinding {
+        let target = self.copies.targets.get(&id)?;
+        Some((id, Arc::downgrade(&target.viewers)))
+    }
+
+    fn current_source(&self, id: CaptureSource, key: &std::sync::Weak<()>) -> bool {
+        self.lock.is_none()
+            && self
+                .copies
+                .targets
+                .get(&id)
+                .is_some_and(|o| key.as_ptr() == Arc::as_ptr(&o.viewers))
     }
 }
 
@@ -155,7 +188,7 @@ impl CaptureSource {
     fn output(self) -> usize {
         match self {
             Self::Physical(i) => i,
-            Self::Virtual(_) => 0,
+            Self::Virtual(_) | Self::Window(_) => 0,
         }
     }
 }
@@ -174,10 +207,18 @@ struct CopyRequest {
     frame: Frame,
     buffer: WlBuffer,
     destination: Option<Arc<DmabufContent>>,
-    global: super::GlobalId,
+    generation: std::sync::Weak<()>,
+    size: [u32; 2],
 }
 
 impl CopyRequest {
+    fn needs_shm_copy(&self, source: CaptureSource) -> bool {
+        self.viewport == source
+            && self.destination.is_none()
+            && self.frame.is_alive()
+            && (!matches!(source, CaptureSource::Window(_)) || self.dirty.load(Relaxed))
+    }
+
     fn needs_gpu_copy(&self, source: CaptureSource) -> bool {
         self.viewport == source
             && self.destination.is_some()
@@ -239,6 +280,48 @@ macro_rules! capture_global {
 capture_global!(Outputs);
 capture_global!(Manager);
 
+impl GlobalDispatch<Windows, ()> for ProtocolState {
+    fn can_view(client: Client, _: &()) -> bool {
+        matches!(access(&client), Some(Access::Portal))
+    }
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<Windows>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ());
+    }
+}
+
+impl Dispatch<Windows, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &Windows,
+        req: window_manager::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
+        if let window_manager::Request::CreateSource {
+            source,
+            toplevel_handle,
+        } = req
+        {
+            let binding = ForeignToplevelHandle::from_resource(&toplevel_handle)
+                .filter(|h| !h.is_closed())
+                .and_then(|h| {
+                    state.bind_source(CaptureSource::Window(*h.user_data().get::<u64>()?))
+                });
+            init.init(source, binding);
+        }
+    }
+}
+
 impl Dispatch<Outputs, ()> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -251,8 +334,11 @@ impl Dispatch<Outputs, ()> for ProtocolState {
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
             let binding = output.data::<Viewport>().and_then(|v| {
-                let current = state.copies.outputs.get(&v.source)?;
-                (current.output == v.output).then(|| (v.source, current.global.clone()))
+                let current = state.copies.targets.get(&v.source)?;
+                if current.output.as_ref()?.1 != v.output {
+                    return None;
+                }
+                state.bind_source(v.source)
             });
             init.init(source, binding);
         }
@@ -300,8 +386,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                         dirty: Arc::new(AtomicBool::new(true)),
                     },
                 );
-                let Some((viewport, _)) =
-                    viewport.filter(|(v, g)| state.source_global(*v) == Some(g))
+                let Some((viewport, _)) = viewport.filter(|(v, g)| state.current_source(*v, g))
                 else {
                     session.stopped();
                     return;
@@ -312,26 +397,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     .entry(viewport)
                     .or_default()
                     .push(session.clone());
-                let size = state.copies.outputs[&viewport]
-                    .output
-                    .current_mode()
-                    .unwrap()
-                    .size;
-                session.buffer_size(size.w as u32, size.h as u32);
-                session.shm_format(Format::Xrgb8888);
-                if !state.copies.modifiers.is_empty() {
-                    if let Some(device) = state.copies.device {
-                        session.dmabuf_device(device.to_ne_bytes().to_vec());
-                    }
-                    let modifiers = state
-                        .copies
-                        .modifiers
-                        .iter()
-                        .flat_map(|m| m.to_ne_bytes())
-                        .collect();
-                    session.dmabuf_format(Fourcc::Xrgb8888 as u32, modifiers);
-                }
-                session.done();
+                state.copies.constraints(&session, viewport);
             }
             manager::Request::CreatePointerCursorSession { session, .. } => {
                 init.init(session, Mutex::new(false));
@@ -447,24 +513,20 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                     frame.post_error(frame::Error::NoBuffer, "missing buffer");
                     return;
                 };
-                let Some((viewport, global)) = viewport
+                let Some((viewport, generation)) = viewport
                     .as_ref()
-                    .filter(|(v, g)| state.source_global(*v) == Some(g))
+                    .filter(|(v, g)| state.current_source(*v, g))
                 else {
                     frame.failed(frame::FailureReason::Stopped);
                     return;
                 };
                 let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
                     let format = dma.format();
-                    let size = state.copies.outputs[viewport]
-                        .output
-                        .current_mode()
-                        .unwrap()
-                        .size;
+                    let [w, h] = state.copies.targets[viewport].size;
                     if format.code != Fourcc::Xrgb8888
                         || !state.copies.modifiers.contains(&format.modifier.into())
-                        || dma.size().w != size.w
-                        || dma.size().h != size.h
+                        || dma.size().w != w as i32
+                        || dma.size().h != h as i32
                     {
                         frame.failed(frame::FailureReason::BufferConstraints);
                         return;
@@ -489,7 +551,8 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                     frame: frame.clone(),
                     buffer,
                     destination,
-                    global: global.clone(),
+                    generation: generation.clone(),
+                    size: state.copies.targets[viewport].size,
                 });
             }
             _ => {}
@@ -507,6 +570,11 @@ impl WaylandControl {
         self.state.copies.modifiers = modifiers.to_vec();
         self.state.copies.device = device.map(|(major, minor)| libc::makedev(major, minor));
         self.state.copies.portal = portal;
+        if portal {
+            self.state
+                .display
+                .create_global::<ProtocolState, Windows, _>(1, ());
+        }
         self.state.copies.enabled = true;
         for (i, output) in self.state.outputs.iter().enumerate() {
             self.state
@@ -523,6 +591,55 @@ impl WaylandControl {
             .create_global::<ProtocolState, Manager, _>(1, ());
     }
 
+    pub fn window_capture_enabled(&self) -> bool {
+        self.state.copies.portal && !self.state.copies.suspended
+    }
+
+    pub fn update_window_source(&mut self, root: &super::WlSurface, id: u64, size: [u32; 2]) {
+        let Some(mapped) = self.state.foreign_toplevel_handles.get(&root.id()) else {
+            return;
+        };
+        mapped.list.user_data().insert_if_missing(|| id);
+        let source = CaptureSource::Window(id);
+        let copies = &mut self.state.copies;
+        let target = copies
+            .targets
+            .entry(source)
+            .or_insert_with(|| CaptureTarget {
+                size,
+                output: None,
+                viewers: Arc::new(()),
+            });
+        if target.size != size {
+            target.size = size;
+            if let Some(sessions) = copies.sessions.get(&source) {
+                for session in sessions {
+                    copies.constraints(session, source);
+                }
+            }
+            for req in copies.pending.extract_if(.., |r| r.viewport == source) {
+                req.frame.failed(frame::FailureReason::BufferConstraints);
+            }
+        }
+    }
+
+    pub fn pending_window(&self, shm_available: bool) -> Option<u64> {
+        self.state
+            .copies
+            .pending
+            .iter()
+            .find_map(|r| match r.viewport {
+                CaptureSource::Window(id)
+                    if r.frame.is_alive()
+                        && r.dirty.load(Relaxed)
+                        && (r.destination.is_some() || shm_available) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+    }
+
     pub fn screenshot_socket(&mut self) -> std::io::Result<OwnedFd> {
         self.viewport_socket(CaptureSource::Physical(0))
             .map(|(fd, _)| fd)
@@ -532,12 +649,16 @@ impl WaylandControl {
         let target = self
             .state
             .copies
-            .outputs
+            .targets
             .get(&source)
             .ok_or_else(|| std::io::Error::other("viewport unavailable or capture disabled"))?;
-        let name = target.output.name();
+        let (_, output) = target
+            .output
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("not a viewport"))?;
+        let name = output.name();
         let access = Access::View {
-            output: target.output.clone(),
+            output: output.clone(),
             _lease: target.viewers.clone(),
         };
         Ok((self.capture_socket(access)?, name))
@@ -546,7 +667,7 @@ impl WaylandControl {
     pub fn capture_in_use(&self, source: CaptureSource) -> bool {
         let copies = &self.state.copies;
         copies
-            .outputs
+            .targets
             .get(&source)
             .is_some_and(|o| Arc::strong_count(&o.viewers) > 1)
             || copies.sessions.get(&source).is_some_and(|s| !s.is_empty())
@@ -628,7 +749,7 @@ impl WaylandControl {
             req.dirty.store(true, Relaxed);
             return;
         }
-        if self.state.source_global(req.viewport) != Some(&req.global) {
+        if !self.state.current_source(req.viewport, &req.generation) {
             req.frame.failed(frame::FailureReason::Stopped);
         } else if let Some(now) = timestamp.filter(|_| req.buffer.is_alive()) {
             let [w, h] = req.destination.unwrap().size();
@@ -644,29 +765,29 @@ impl WaylandControl {
             .copies
             .pending
             .iter()
-            .find(|r| r.viewport == viewport && r.destination.is_none() && r.frame.is_alive())
+            .find(|r| r.needs_shm_copy(viewport))
             .map(|r| r.cursor)
     }
 
     pub fn begin_screencopy(&mut self, viewport: CaptureSource, cursor: bool) -> bool {
         let copies = &mut self.state.copies;
         let before = copies.submitted.len();
-        for req in copies.pending.extract_if(.., |r| {
-            r.viewport == viewport && r.destination.is_none() && r.cursor == cursor
-        }) {
-            if req.frame.is_alive() {
-                copies.submitted.push(req);
-            }
+        for req in copies
+            .pending
+            .extract_if(.., |r| r.needs_shm_copy(viewport) && r.cursor == cursor)
+        {
+            req.dirty.store(false, Relaxed);
+            copies.submitted.push(req);
         }
         copies.submitted.len() > before
     }
 
     pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
-        let outputs = &self.state.copies.outputs;
-
         for CopyRequest {
             frame,
             buffer,
+            size: [w, h],
+            dirty,
             viewport,
             ..
         } in self
@@ -676,15 +797,16 @@ impl WaylandControl {
             .extract_if(.., |r| r.viewport.output() == output)
         {
             if !frame.is_alive() {
+                dirty.store(true, Relaxed);
                 continue;
             }
-            let size = outputs[&viewport].output.current_mode().unwrap().size;
-            let (width, height) = (size.w, size.h);
+            let (width, height) = (w as i32, h as i32);
             let row = width as usize * 4;
             let Some(src) =
                 pixels.filter(|src| buffer.is_alive() && src.len() == row * height as usize)
             else {
                 frame.failed(frame::FailureReason::Unknown);
+                dirty.store(true, Relaxed);
                 continue;
             };
             let copied = with_buffer_contents_mut(&buffer, |dst, len, data| {
@@ -713,6 +835,7 @@ impl WaylandControl {
             });
             if !matches!(copied, Ok(true)) {
                 frame.failed(frame::FailureReason::BufferConstraints);
+                dirty.store(true, Relaxed);
                 continue;
             }
             if self.state.copies.trace {

@@ -246,7 +246,7 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。`Axial-1` は主 Viewport（seat0）です。追加の物理画面は指定順に `Axial-2`、`Axial-3` と表示されます。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport にも通常の `wl_output` と Shell を提供します。
 
-配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。取得先が DMA-BUF なら GPU 内でコピーします。`wl_shm` では実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて読み戻します。ウィンドウ単位の共有には未対応です。
+配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。取得先が DMA-BUF なら GPU 内でコピーします。`wl_shm` では実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて読み戻します。ウィンドウ共有に対応した Portal では、対象ウィンドウの本体とサブサーフェスだけを取得できます。別ウィンドウが手前に重なっても映りません。
 
 `run.sh` は専用 D-Bus で [Portal 設定](session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
 
@@ -254,7 +254,7 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 動画が止まる場合は `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
 
-共有先が出ない場合は Axial の端末で以下を実行します。`u 1` はモニター共有に対応していることを示します。
+共有先が出ない場合は Axial の端末で以下を実行します。ビット 1 はモニター、ビット 2 はウィンドウの共有を示します。両方に対応していれば `u 3` です。
 
 ```sh
 busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes

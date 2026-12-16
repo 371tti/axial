@@ -579,7 +579,7 @@ impl WaylandControl {
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
-        Self::collect_callbacks(&mut frames.submitted, visible.iter(), |_| true);
+        Self::collect_callbacks(&mut frames.submitted, visible.iter(), true, |_| true);
         if self.state.output_globals[output].is_some() {
             self.update_membership(output, visible);
         }
@@ -631,9 +631,12 @@ impl WaylandControl {
         previews: &HashSet<WlSurface>,
         due: &HashSet<WlSurface>,
     ) {
-        Self::collect_callbacks(&mut self.frames[output].submitted, previews.iter(), |s| {
-            due.contains(s)
-        });
+        Self::collect_callbacks(
+            &mut self.frames[output].submitted,
+            previews.iter(),
+            true,
+            |s| due.contains(s),
+        );
     }
 
     pub fn begin_virtual_frame(
@@ -647,17 +650,38 @@ impl WaylandControl {
         let frames = &mut self.frames[0];
         frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
         // A capture must not consume an update awaiting a physical page flip.
-        Self::collect_callbacks(&mut frames.submitted, visible.difference(physical), |_| {
-            true
-        });
-        Self::collect_callbacks(&mut frames.submitted, previews.difference(physical), |s| {
-            due.contains(s)
-        });
+        Self::collect_callbacks(
+            &mut frames.submitted,
+            visible.difference(physical),
+            true,
+            |_| true,
+        );
+        Self::collect_callbacks(
+            &mut frames.submitted,
+            previews.difference(physical),
+            true,
+            |s| due.contains(s),
+        );
+    }
+
+    pub fn begin_window_frame(
+        &mut self,
+        visible: &HashSet<WlSurface>,
+        physical: &HashSet<WlSurface>,
+    ) {
+        // A window copy has no wl_output to report as presentation feedback.
+        Self::collect_callbacks(
+            &mut self.frames[0].submitted,
+            visible.difference(physical),
+            false,
+            |_| true,
+        );
     }
 
     fn collect_callbacks<'a>(
         submitted: &mut FrameBatch,
         visible: impl Iterator<Item = &'a WlSurface>,
+        present: bool,
         notify: impl Fn(&WlSurface) -> bool,
     ) {
         for surface in visible {
@@ -667,7 +691,7 @@ impl WaylandControl {
                 // Throttling affects wl_surface.frame only. Presentation feedback
                 // still belongs to the exact commit included in this submission.
                 let take = !current.callbacks.is_empty() && notify(surface);
-                if take || !current.feedback.callbacks.is_empty() {
+                if take || (present && !current.feedback.callbacks.is_empty()) {
                     submitted.push(Submitted {
                         surface: surface.clone(),
                         revision: current.revision,
@@ -676,7 +700,11 @@ impl WaylandControl {
                         } else {
                             Vec::new()
                         },
-                        feedback: mem::take(&mut current.feedback),
+                        feedback: if present {
+                            mem::take(&mut current.feedback)
+                        } else {
+                            Feedback::default()
+                        },
                     });
                 }
             });
