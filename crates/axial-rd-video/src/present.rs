@@ -1,6 +1,6 @@
 use crate::{
     Decoder,
-    codec::{Codec, transition},
+    codec::{Codec, Mode, transition},
     gpu::{Color, Gpu},
 };
 use anyhow::{Context, Result, ensure};
@@ -53,7 +53,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 g.work.family
             );
         }
-        let video = Codec::new(&mut g, false, size)?;
+        let video = Codec::new(&mut g, Mode::Decode, size)?;
         let formats = unsafe {
             g.instance
                 .wsi

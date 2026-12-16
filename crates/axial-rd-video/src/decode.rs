@@ -1,5 +1,5 @@
 use crate::{
-    codec::{CAPACITY, Codec, transition},
+    codec::{CAPACITY, Codec, Mode, transition},
     gpu::Gpu,
 };
 use anyhow::{Context, Result, ensure};
@@ -83,7 +83,7 @@ pub struct Decoder {
 impl Decoder {
     pub fn check() -> Result<()> {
         let mut g = Gpu::new(false, None, None)?;
-        Codec::new(&mut g, false, [640, 480])?;
+        Codec::new(&mut g, Mode::Decode, [640, 480])?;
         Ok(())
     }
     pub(crate) fn decode(
@@ -188,7 +188,11 @@ impl Decoder {
             .setup_reference_slot(&setup)
             .push(&mut av1);
         let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
+        let query = g.query != vk::QueryPool::null();
         unsafe {
+            if query {
+                g.cmd_reset_query_pool(cmd, g.query, 0, 1);
+            }
             trace("vkCmdBeginVideoCodingKHR");
             g.video.cmd_begin_video_coding(
                 cmd,
@@ -205,23 +209,31 @@ impl Decoder {
                         .flags(vk::VideoCodingControlFlagsKHR::RESET),
                 );
             }
+            if query {
+                g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
+            }
             trace("vkCmdDecodeVideoKHR");
             api.cmd_decode_video(cmd, &info);
+            if query {
+                g.cmd_end_query(cmd, g.query, 0);
+            }
             trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
-            trace("transitioning decoded image for copy");
-            transition(
-                g,
-                cmd,
-                v.image,
-                dst,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                family,
-                family,
-            );
         }
-        trace("copying NV12 on graphics queue");
+        // The video family can be decode-only. Keep the layout transition
+        // with the copy, after the graphics queue waits for decode completion.
         let cmd = g.begin(g.work)?;
+        trace("transitioning decoded image for copy");
+        transition(
+            g,
+            cmd,
+            v.image,
+            dst,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            family,
+            family,
+        );
+        trace("copying NV12 on graphics queue");
         unsafe {
             g.cmd_copy_image_to_buffer(
                 cmd,
@@ -247,19 +259,77 @@ impl Decoder {
             data.len()
         );
         let mut gpu = Gpu::new(false, None, None)?;
-        let video = Codec::new(&mut gpu, false, size)?;
+        let video = Codec::new(&mut gpu, Mode::Probe, size)?;
         let (rgb, _) = gpu.buffer(
             vk::BufferCreateInfo::default()
                 .size(u64::from(size[0] * size[1]) * 4)
-                .usage(vk::BufferUsageFlags::STORAGE_BUFFER),
+                .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC),
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
         gpu.conversion(video.packed, crate::gpu::Color::Destination(rgb))?;
+        gpu.probe_pipeline = gpu.compute_pipeline(
+            include_bytes!(concat!(env!("OUT_DIR"), "/decode.spv")),
+            c"summarize",
+        )?;
+        let (report, memory) = gpu.buffer(
+            vk::BufferCreateInfo::default()
+                .size(16)
+                .usage(vk::BufferUsageFlags::TRANSFER_DST),
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        )?;
         let mut d = Self { gpu, video };
-        d.decode(data, |step| eprintln!("probe: {step}"))?;
+        let cmd = d.decode(data, |step| eprintln!("probe: {step}"))?;
         eprintln!("probe: converting and submitting GPU work");
         let g = &d.gpu;
         g.convert(d.video.size, d.video.size);
-        g.execute(g.codec, g.work, None, None)
+        g.work_barrier(
+            vk::AccessFlags2::SHADER_WRITE,
+            vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+        );
+        unsafe {
+            g.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, g.probe_pipeline);
+            g.cmd_dispatch(cmd, 1, 1, 1);
+            g.work_barrier(
+                vk::AccessFlags2::SHADER_WRITE,
+                vk::AccessFlags2::TRANSFER_READ,
+            );
+            g.cmd_copy_buffer(cmd, rgb, report, &[vk::BufferCopy::default().size(16)]);
+        }
+        g.execute(g.codec, g.work, None, None)?;
+        let status = if g.query != vk::QueryPool::null() {
+            let mut result = [vk::QueryResultStatusKHR::NOT_READY];
+            unsafe {
+                g.get_query_pool_results(
+                    g.query,
+                    0,
+                    &mut result,
+                    vk::QueryResultFlags::WITH_STATUS_KHR | vk::QueryResultFlags::WAIT,
+                )?;
+            }
+            Some(result[0])
+        } else {
+            None
+        };
+        let [low, high, rgb_low, rgb_high] = unsafe {
+            let ptr = g.map_memory(memory, 0, 16, vk::MemoryMapFlags::empty())?;
+            let ranges = ptr
+                .cast::<[u32; 4]>()
+                .read()
+                .map(|x| [x as u8, (x >> 8) as u8, (x >> 16) as u8]);
+            g.unmap_memory(memory);
+            ranges
+        };
+        eprintln!(
+            "probe: decode status={} YUV={low:?}..{high:?} RGB={rgb_low:?}..{rgb_high:?}",
+            status.map_or_else(|| "unsupported".into(), |s| format!("{s:?}"))
+        );
+        if let Some(status) = status {
+            ensure!(
+                status == vk::QueryResultStatusKHR::COMPLETE,
+                "AV1 decode status: {status:?}"
+            );
+        }
+        ensure!(high != [0; 3], "all sampled NV12 values are zero");
+        Ok(())
     }
 }

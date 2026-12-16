@@ -1,5 +1,5 @@
 use crate::{
-    codec::{CAPACITY, Codec, transition},
+    codec::{CAPACITY, Codec, Mode, transition},
     gpu::Gpu,
 };
 use anyhow::{Result, ensure};
@@ -26,7 +26,7 @@ impl Encoder {
     ) -> Result<Self> {
         use std::os::fd::{AsRawFd, IntoRawFd};
         let mut g = Gpu::new(true, None, Some(node))?;
-        let video = Codec::new(&mut g, true, size)?;
+        let video = Codec::new(&mut g, Mode::Encode, size)?;
         let dma = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
         let planes = [vk::SubresourceLayout::default()
             .row_pitch(stride.into())
@@ -127,7 +127,7 @@ impl Encoder {
     }
     pub fn check() -> Result<()> {
         let mut g = Gpu::new(true, None, None)?;
-        Codec::new(&mut g, true, [640, 480])?;
+        Codec::new(&mut g, Mode::Encode, [640, 480])?;
         Ok(())
     }
     fn encode(&mut self) -> Result<Vec<u8>> {
@@ -251,7 +251,7 @@ impl Encoder {
 #[ignore]
 fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
     let mut gpu = Gpu::new(true, None, None)?;
-    let video = Codec::new(&mut gpu, true, [640, 480])?;
+    let video = Codec::new(&mut gpu, Mode::Encode, [640, 480])?;
     let mut enc = Encoder {
         gpu,
         video,
@@ -259,7 +259,7 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
         q: 96,
     };
     let mut gpu = Gpu::new(false, None, None)?;
-    let video = Codec::new(&mut gpu, false, [640, 480])?;
+    let video = Codec::new(&mut gpu, Mode::Decode, [640, 480])?;
     let mut dec = crate::Decoder { gpu, video };
     let (readback, memory) = dec.gpu.buffer(
         vk::BufferCreateInfo::default()

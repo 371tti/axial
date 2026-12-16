@@ -76,6 +76,7 @@ pub struct Gpu {
     pub params: vk::VideoSessionParametersKHR,
     pub query: vk::QueryPool,
     pub pipeline: vk::Pipeline,
+    pub probe_pipeline: vk::Pipeline,
     pub layout: vk::PipelineLayout,
     pub descriptors: vk::DescriptorPool,
     pub bindings: vk::DescriptorSetLayout,
@@ -229,6 +230,7 @@ impl Gpu {
                 params: Default::default(),
                 query: Default::default(),
                 pipeline: Default::default(),
+                probe_pipeline: Default::default(),
                 layout: Default::default(),
                 descriptors: Default::default(),
                 bindings: Default::default(),
@@ -419,6 +421,7 @@ impl Drop for Gpu {
             self.destroy_fence(self.fence, None);
             self.destroy_semaphore(self.handoff, None);
             self.destroy_query_pool(self.query, None);
+            self.destroy_pipeline(self.probe_pipeline, None);
             self.destroy_pipeline(self.pipeline, None);
             self.destroy_pipeline_layout(self.layout, None);
             self.destroy_descriptor_pool(self.descriptors, None);
@@ -532,13 +535,19 @@ impl Gpu {
                 &[write(0, STORAGE_BUFFER).buffer_info(&plane), other],
                 &[],
             );
+        }
+        self.pipeline = self.compute_pipeline(shader, c"main")?;
+        Ok(())
+    }
+    pub fn compute_pipeline(&self, shader: &[u8], name: &CStr) -> Result<vk::Pipeline> {
+        unsafe {
             let words = ash::util::read_spv(&mut std::io::Cursor::new(shader))?;
             let module = self
                 .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)?;
             let stage = vk::PipelineShaderStageCreateInfo::default()
                 .module(module)
                 .stage(vk::ShaderStageFlags::COMPUTE)
-                .name(c"main");
+                .name(name);
             let result = self.create_compute_pipelines(
                 vk::PipelineCache::null(),
                 &[vk::ComputePipelineCreateInfo::default()
@@ -547,9 +556,8 @@ impl Gpu {
                 None,
             );
             self.destroy_shader_module(module, None);
-            self.pipeline = result.map_err(|(_, e)| e)?[0];
+            Ok(result.map_err(|(_, e)| e)?[0])
         }
-        Ok(())
     }
     pub fn convert(&self, size: vk::Extent2D, out: vk::Extent2D) {
         let words = [size.width, size.height, out.width, out.height].map(u32::to_ne_bytes);
