@@ -1,4 +1,6 @@
+use crate::animation::ViewMotion;
 use axial_core::Camera;
+use axial_management::Rect;
 
 /// Keep the integral part separate even at world positions outside f64's exact range.
 pub(super) fn translate(origin: &mut [i64; 2], fraction: &mut [f64; 2], delta: [f64; 2]) {
@@ -21,65 +23,97 @@ pub(super) fn pan(camera: &mut Camera, delta: [f64; 2]) {
 
 pub(super) fn zoom(camera: &mut Camera, cursor: [f64; 2], scale: f64) {
     let factor = camera.scale.recip() - scale.recip();
-    pan(camera, cursor.map(|p| p * factor));
+    pan(camera, [cursor[0] * factor, -cursor[1] * factor]);
     camera.scale = scale;
 }
 
-/// The position at 100% is authoritative. A wheel gesture at a fixed cursor
-/// must never leave a fractional pan behind when Mod is released.
 #[derive(Clone, Copy)]
 pub(super) struct Viewport {
-    pub normal: Camera,
+    pub rect: Rect,
     pub scale: f64,
     anchor: [f64; 2],
-}
-
-impl Default for Viewport {
-    fn default() -> Self {
-        Self {
-            normal: Camera::default(),
-            scale: 1.,
-            anchor: [0.; 2],
-        }
-    }
+    pub motion: Option<ViewMotion>,
 }
 
 impl Viewport {
-    pub fn switch_camera(&mut self, camera: Camera) -> Camera {
-        let previous = self.normal;
-        self.normal = camera;
-        self.scale = 1.;
-        self.anchor = [0.; 2];
-        previous
+    pub fn new(rect: Rect, grid: [u32; 2]) -> Self {
+        let rect = Rect::new(rect.centered_on(rect, grid), rect.size()).unwrap();
+        Self {
+            rect,
+            scale: 1.,
+            anchor: [0.; 2],
+            motion: None,
+        }
+    }
+
+    pub fn normal(self) -> Camera {
+        Camera {
+            origin: [self.rect.origin()[0], self.rect.end()[1]],
+            ..Camera::default()
+        }
     }
 
     pub fn camera(self) -> Camera {
-        let mut camera = self.normal;
+        let mut camera = self.normal();
         zoom(&mut camera, self.anchor, self.scale);
         camera
     }
 
     pub fn zoom_at(&mut self, cursor: [f64; 2], scale: f64) {
-        let delta = [0, 1].map(|i| (cursor[i] - self.anchor[i]) * (self.scale.recip() - 1.));
-        pan(&mut self.normal, delta);
         self.anchor = cursor;
         self.scale = scale;
     }
 }
 
-/// Always break ties in the same direction: carrying a window over zero must
-/// leave an integral number of cells between it and the viewport.
-pub(super) fn snap(value: i64, fraction: f64, step: u32) -> i64 {
-    let step = i64::from(step);
-    let r = value.rem_euclid(step);
-    let up = (r as f64 + fraction) * 2. >= step as f64;
-    let lower = i128::from(value) - i128::from(r);
-    let upper = lower + i128::from(step);
-    if (up && upper <= i128::from(i64::MAX)) || lower < i128::from(i64::MIN) {
-        upper as i64
-    } else {
-        lower as i64
+/// The largest grid rectangle inside the usable part of the viewport.
+/// Work-area offsets are measured from the top left in screen coordinates.
+pub(super) fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Option<Rect> {
+    let lo = [
+        view.origin()[0].checked_add(x.into())?,
+        view.end()[1].checked_sub(i64::from(y) + i64::from(h))?,
+    ];
+    let area = Rect::new(lo, [w.try_into().ok()?, h.try_into().ok()?])?;
+    let mut origin = [0; 2];
+    let mut size = [0; 2];
+    for i in 0..2 {
+        let g = i64::from(grid[i]);
+        origin[i] = lo[i].checked_add((-lo[i].rem_euclid(g)).rem_euclid(g))?;
+        let end = area.end()[i].checked_sub(area.end()[i].rem_euclid(g))?;
+        size[i] = (end - origin[i]).try_into().ok()?;
     }
+    Rect::new(origin, size)
+}
+
+pub(super) fn initial_rect(
+    area: Rect,
+    size: [u32; 2],
+    limits: [[u32; 2]; 2],
+    grid: [u32; 2],
+    cascade: usize,
+) -> Rect {
+    let size = [0, 1].map(|i| {
+        let [min, max] = limits[i];
+        let g = grid[i];
+        let first = min.div_ceil(g);
+        let last = max / g;
+        if first > last {
+            return size[i].clamp(min, max);
+        }
+        let cells = (size[i].min(area.size()[i]) + g / 2) / g;
+        cells.clamp(first, last) * g
+    });
+    let shape = Rect::new([0; 2], size).unwrap();
+    let center = shape.centered_origin(area, grid, [0; 2]);
+    let offset = [0, 1].map(|i| {
+        let space = if i == 0 {
+            area.end()[i] - center[i] - i64::from(size[i])
+        } else {
+            center[i] - area.origin()[i]
+        };
+        let step = i64::from(grid[i]);
+        (space.max(0) / step).min(cascade as i64) * step
+    });
+    Rect::new([center[0] + offset[0], center[1] - offset[1]], size).unwrap()
 }
 
 /// Quantize the total displacement, not each individual device sample.
@@ -100,67 +134,28 @@ impl GridMotion {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Placement {
-    pub anchor: [i64; 2],
-    pub fraction: [f64; 2],
-    pub far_edge: [bool; 2],
-    pub scale: f64,
-}
-
-impl Placement {
-    pub fn origin(mut self, size: [u32; 2]) -> ([i64; 2], [f64; 2]) {
-        self.reanchor(size, [false; 2]);
-        (self.anchor, self.fraction)
-    }
-
-    // Keep the opposite edge fixed across late commits. Store its exact
-    // world position: even an integer client size can have a fractional span.
-    pub fn anchor_resize(&mut self, size: [u32; 2], edges: [i8; 2]) {
-        self.reanchor(size, edges.map(|edge| edge < 0));
-    }
-
-    fn reanchor(&mut self, size: [u32; 2], far: [bool; 2]) {
-        if far == self.far_edge {
-            return;
-        }
-        let delta = [0, 1].map(|i| {
-            let side = i8::from(far[i]) - i8::from(self.far_edge[i]);
-            f64::from(side) * f64::from(size[i]) * self.scale
-        });
-        translate(&mut self.anchor, &mut self.fraction, delta);
-        self.far_edge = far;
-    }
-}
-
+#[derive(Default)]
 pub(super) struct Resize {
-    edges: [i8; 2],
-    pub size: [u32; 2],
+    pub edges: [i8; 2],
     pub active: bool,
     motion: GridMotion,
-    limits: [[u32; 2]; 2],
 }
 
 impl Resize {
-    pub fn new(size: [u32; 2], limits: [[u32; 2]; 2], edges: [i8; 2]) -> Self {
+    pub fn new(edges: [i8; 2]) -> Self {
         Self {
             edges,
-            size,
-            active: false,
-            motion: GridMotion::default(),
-            limits,
+            ..Default::default()
         }
     }
-
-    /// Client drags have explicit XDG edges. Mod locks each direction on the
-    /// first raw movement, even when it is too small to cross a grid line.
     pub fn motion(
         &mut self,
-        placement: &mut Placement,
+        mut rect: Rect,
         delta: [f64; 2],
         grid: [u32; 2],
+        limits: [[u32; 2]; 2],
         choose_edges: bool,
-    ) -> Option<[u32; 2]> {
+    ) -> Rect {
         if choose_edges {
             for (edge, d) in self.edges.iter_mut().zip(delta) {
                 if *edge == 0 && d != 0. {
@@ -169,38 +164,45 @@ impl Resize {
             }
         }
         let movement = self.motion.advance(delta, grid);
-        let before = self.size;
         for i in 0..2 {
             if movement[i] != 0 && self.edges[i] != 0 {
-                self.step(placement, i, movement[i], grid[i]);
+                let next = resized(rect, i, self.edges[i], movement[i], grid[i], limits[i]);
+                self.active |= next != rect;
+                rect = next;
             }
         }
-        (self.size != before).then_some(self.size)
+        rect
     }
+}
 
-    /// Snap the moving edge in world space, preserving the opposite edge
-    /// even if the client initially chose an off-grid size.
-    pub fn step(&mut self, placement: &mut Placement, axis: usize, movement: i64, grid: u32) {
-        placement.anchor_resize(self.size, self.edges);
-        let edge = f64::from(self.edges[axis]);
-        let step = f64::from(grid);
-        let scale = placement.scale;
-        let phase =
-            placement.anchor[axis].rem_euclid(i64::from(grid)) as f64 + placement.fraction[axis];
-        let pos = edge * phase + f64::from(self.size[axis]) * scale;
-        let shift = edge * movement as f64;
-        // A scaled XDG size can represent a line only to half a client pixel.
-        let base = if shift > 0. {
-            ((pos + 0.5 * scale) / step).floor()
-        } else {
-            ((pos - 0.5 * scale) / step).ceil()
+/// Always read the fixed edge from the latest target, even mid-gesture.
+pub(super) fn resized(
+    rect: Rect,
+    axis: usize,
+    edge: i8,
+    movement: i64,
+    grid: u32,
+    [min, max]: [u32; 2],
+) -> Rect {
+    let mut origin = rect.origin();
+    let mut size = rect.size();
+    let (moving, fixed) = if edge > 0 {
+        (rect.end()[axis], origin[axis])
+    } else {
+        (origin[axis], rect.end()[axis])
+    };
+    let sign = i128::from(movement.signum());
+    let g = i128::from(grid);
+    let next = sign * (sign * i128::from(moving)).div_euclid(g) * g + i128::from(movement);
+    let span = (i128::from(edge) * (next - i128::from(fixed))).clamp(min.into(), max.into());
+    size[axis] = span as u32;
+    if edge < 0 {
+        let Some(lo) = fixed.checked_sub(span as i64) else {
+            return rect;
         };
-        let size = ((base * step + shift - edge * phase) / scale).round() as u32;
-        let [min, max] = self.limits[axis];
-        let next = size.clamp(min, max);
-        self.active |= self.size[axis] != next;
-        self.size[axis] = next;
+        origin[axis] = lo;
     }
+    Rect::new(origin, size).unwrap_or(rect)
 }
 
 #[cfg(test)]
@@ -221,80 +223,39 @@ mod tests {
     }
 
     #[test]
-    fn grid_snap_preserves_carried_distance_across_zero_and_at_distant_coordinates() {
-        for x in [-64, -(1 << 60) + 64, (1 << 60) + 63] {
-            assert_eq!(snap(x + 256, 0., 128) - snap(x, 0., 128), 256);
-        }
-        assert_eq!(snap(-65, 0.99, 128), -128);
-        assert_eq!(snap(-64, 0.01, 128), 0);
-        assert_eq!(snap(i64::MAX, 0.9, 128), i64::MAX - 127);
-        assert_eq!(snap(i64::MIN, 0., 3) % 3, 0);
+    fn resizing_after_another_seat_moves_the_window_keeps_the_new_fixed_edge() {
+        let mut drag = Resize::default();
+        let limits = [[1, 2000]; 2];
+        let r = Rect::new([128, 240], [512, 384]).unwrap();
+        let r = drag.motion(r, [-65., 0.], [128, 48], limits, true);
+        assert_eq!(r.origin(), [0, 240]);
+        let moved = r.translated([256, -480]).unwrap();
+        let smaller = drag.motion(moved, [128., 25.], [128, 48], limits, true);
+        assert_eq!(smaller.origin(), [384, -240]);
+        assert_eq!(smaller.end(), [896, 192]);
     }
 
     #[test]
-    fn live_resize_accumulates_per_axis_and_reverses_about_the_same_corner() {
-        let mut p = Placement {
-            anchor: [128, 240],
-            fraction: [0.; 2],
-            far_edge: [false; 2],
-            scale: 1.,
-        };
-        let mut r = Resize::new([512, 384], [[1, 2048]; 2], [0, 0]);
-        let grid = [128, 48];
-        for _ in 0..127 {
-            assert_eq!(r.motion(&mut p, [-0.5, 0.], grid, true), None);
-        }
-        assert!(!r.active);
-        assert_eq!(r.motion(&mut p, [-1.5, 1.], grid, true), Some([640, 384]));
-        assert_eq!(p.origin(r.size).0, [0, 240]);
-        assert_eq!(r.motion(&mut p, [0., 23.], grid, true), Some([640, 432]));
-        assert_eq!(r.motion(&mut p, [2., -1.], grid, true), Some([512, 384]));
-        assert_eq!(r.motion(&mut p, [128., -96.], grid, true), Some([384, 288]));
-        assert_eq!(p.origin(r.size).0, [256, 240]);
-        assert_eq!(p.anchor, [640, 240]);
-    }
-
-    #[test]
-    fn off_grid_width_snaps_the_moving_edge_and_respects_client_limits() {
-        let mut p = Placement {
-            anchor: [128, 256],
-            fraction: [0.; 2],
-            far_edge: [false; 2],
-            scale: 1.,
-        };
-        let mut r = Resize::new([300, 223], [[200, 500], [216, 250]], [1, 0]);
-        let grid = [128; 2];
-        assert_eq!(r.motion(&mut p, [1., 900.], grid, false), None);
-        assert_eq!(r.motion(&mut p, [63., 0.], grid, false), Some([384, 223]));
-        assert_eq!(r.motion(&mut p, [128., 0.], grid, false), Some([500, 223]));
-        assert_eq!(r.motion(&mut p, [-384., 0.], grid, false), Some([200, 223]));
-        assert_eq!(r.motion(&mut p, [128., 0.], grid, false), Some([256, 223]));
-
-        let mut left = Resize::new([300, 223], [[1, 1000]; 2], [0; 2]);
-        assert_eq!(left.motion(&mut p, [-1., 0.], grid, true), None);
+    fn odd_margins_and_panel_are_outside_usable_grid() {
+        let grid = [120, 135];
+        let view = Viewport::new(Rect::new([0, 0], [2161, 3841]).unwrap(), grid);
+        assert_eq!(view.rect.origin(), [0, -30]);
         assert_eq!(
-            left.motion(&mut p, [-127., 0.], grid, true),
-            Some([428, 223])
+            usable(view.rect, [0, 0, 2161, 3841], grid).unwrap(),
+            Rect::new([0, 0], [2160, 3780]).unwrap()
         );
-        assert_eq!(p.origin(left.size).0, [0, 256]);
-        assert_eq!(p.anchor, [428, 256]);
+        assert_eq!(
+            usable(view.rect, [0, 32, 2161, 3809], grid).unwrap().end(),
+            [2160, 3645]
+        );
     }
 
     #[test]
-    fn scaled_client_uses_the_same_world_grid_and_locks_before_threshold() {
-        let mut p = Placement {
-            anchor: [1 << 60, -(1 << 60)],
-            fraction: [0.; 2],
-            far_edge: [false; 2],
-            scale: 0.5,
-        };
-        let mut r = Resize::new([512, 384], [[1, 2048]; 2], [0, 0]);
-        let grid = [128, 64];
-        assert_eq!(r.motion(&mut p, [-0.25, 0.], grid, true), None);
-        assert_eq!(
-            r.motion(&mut p, [128.25, -64.], grid, true),
-            Some([256, 512])
-        );
-        assert_eq!(p.origin(r.size).0, [(1 << 60) + 128, -(1 << 60) - 64]);
+    fn off_grid_resize_snaps_in_both_directions_and_respects_limits() {
+        let r = Rect::new([128, 256], [300, 223]).unwrap();
+        assert_eq!(resized(r, 0, 1, 128, 128, [200, 500]).size()[0], 384);
+        assert_eq!(resized(r, 0, 1, -128, 128, [200, 500]).size()[0], 256);
+        assert_eq!(resized(r, 0, 1, 384, 128, [200, 500]).size()[0], 500);
+        assert_eq!(resized(r, 0, -1, -128, 128, [200, 500]).end(), r.end());
     }
 }

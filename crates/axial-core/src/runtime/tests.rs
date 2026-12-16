@@ -72,6 +72,20 @@ struct FixedLayout {
 }
 
 impl WindowManager for FixedLayout {
+    fn set_viewport(&mut self, _: usize, _: axial_management::Rect) {}
+    fn remove_viewport(&mut self, _: usize) {
+        unreachable!()
+    }
+    fn viewport(&self, _: usize) -> axial_management::Rect {
+        unreachable!()
+    }
+    fn camera(&self, _: usize) -> Camera {
+        unreachable!()
+    }
+    fn can_switch_viewport(&self) -> bool {
+        false
+    }
+
     fn update(&mut self, _: &DesktopView, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
         if matches!(event, Event::WindowActivateRequested(_)) {
@@ -89,15 +103,15 @@ impl WindowManager for FixedLayout {
 
     fn layout(&self, desktop: &DesktopView, _: Instant) -> Layout {
         const X: i64 = 1 << 60;
+        let camera = Camera {
+            origin: [X, -X],
+            fractional_offset: [0.5, 0.75],
+            scale: 2.,
+        };
         Layout {
             overview: None,
-            camera: Camera {
-                origin: [X, -X],
-                // Window and camera y-offsets must cancel before zoom, even
-                // beyond f64's exact range, for both drawing and hit testing.
-                fractional_offset: [0.5, 0.75],
-                scale: 2.,
-            },
+            camera,
+            render_camera: camera,
             items: desktop
                 .windows()
                 .filter(|w| w.mapped)
@@ -105,7 +119,7 @@ impl WindowManager for FixedLayout {
                     LayoutItem::Window(WindowPlacement {
                         window: w.id,
                         accepts_input: true,
-                        origin: [X + 4, -X + 3],
+                        origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
                         scale: [2.; 2],
                         transition: None,
@@ -831,7 +845,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         let LayoutItem::Window(w) = &mut layout.items[0] else {
             unreachable!()
         };
-        layout.camera.origin[0] += distance;
+        layout.render_camera.origin[0] += distance;
         w.transition = Some(crate::WindowTransition {
             from: [39. + 14. * distance as f64, 22., 36., 12.],
             easing: crate::BezierSample {
@@ -839,7 +853,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
                 y: [1., 1.],
             },
         });
-        server.desktop.pointer = [17.25, 17.];
+        // A transition never moves the hit target away from its destination.
+        server.desktop.pointer = [12., 15.];
         assert!(server.desktop.hit(&layout, None)?.as_ref() == Some(&hit));
         server.desktop.pointer = [88., 58.];
         let animated = server.desktop.draw(&layout)?;
@@ -850,7 +865,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         let row = &pixels.as_chunks::<4>().0[17 * 96..];
         assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
         assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
-        layout.camera.origin[0] -= distance;
+        layout.render_camera.origin[0] -= distance;
     }
 
     // A minimizing window remains visible without receiving new clicks.
@@ -872,9 +887,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     layout.items.push(LayoutItem::Rectangle(RectanglePlacement {
         rect: Rect {
             x0: x + 6,
-            y0: y + 7,
+            y0: y - 8,
             x1: x + 8,
-            y1: y + 9,
+            y1: y - 6,
         },
         color: [1.; 4],
         effect: Default::default(),

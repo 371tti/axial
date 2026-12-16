@@ -4,12 +4,11 @@ use std::cmp::Reverse;
 
 // Use doubled centers and wide differences: the World can span the i64 range.
 fn edge(r: Rect, axis: usize, side: i8) -> i128 {
-    i128::from(r.origin[axis])
-        + if side > 0 {
-            i128::from(r.size[axis])
-        } else {
-            0
-        }
+    i128::from(if side > 0 {
+        r.end()[axis]
+    } else {
+        r.origin()[axis]
+    })
 }
 fn center(r: Rect, axis: usize) -> i128 {
     edge(r, axis, -1) + edge(r, axis, 1)
@@ -43,7 +42,7 @@ fn boundary(
         .filter(|d| d.signum() == i128::from(dir))
         .min_by_key(|d| d.abs())
         .and_then(|d| {
-            // Resize::step starts at the grid line behind the moving edge.
+            // Resize starts at the grid line behind the moving edge.
             // Measure to the outward target line even when the edge starts off grid.
             let distance = if moving.is_some() {
                 let g = i128::from(grid);
@@ -126,28 +125,16 @@ impl AxialWm {
             );
             return;
         }
-        let camera = self.view.normal;
-        let view = Rect {
-            origin: camera.origin,
-            size: desktop.output_size,
-        };
+        let view = self.viewport(desktop.viewport);
         let windows = || {
             self.windows
                 .iter()
                 .filter(|w| !w.minimized && !w.fills())
-                .filter_map(|w| Some((w.id, w.world_rect(desktop, camera)?)))
+                .map(|w| (w.id, w.rect))
         };
-        let source = focus.and_then(|id| {
-            self.windows
-                .iter()
-                .find(|w| w.id == id)?
-                .world_rect(desktop, camera)
-        });
+        let source = focus.map(|id| self.windows.iter().find(|w| w.id == id).unwrap().rect);
         if mode == Mode::CarryResize {
-            let from = source.unwrap_or_else(|| Rect {
-                origin: [0, 1].map(|i| view.origin[i].saturating_add((view.size[i] / 2).into())),
-                size: [1; 2],
-            });
+            let from = source.unwrap_or(view);
             if let Some((_, id, target)) = windows()
                 .enumerate()
                 .filter_map(|(z, (id, r))| {
@@ -182,10 +169,7 @@ impl AxialWm {
                 .filter(|(id, _)| pan || Some(*id) != focus)
                 .map(|(_, r)| r)
                 .chain((!pan).then_some(view))
-                .chain(desktop.other_outputs().map(|(c, size)| Rect {
-                    origin: c.origin,
-                    size,
-                }));
+                .chain(desktop.other_viewports().map(|id| self.viewport(id)));
             let Some(d) = boundary(
                 reference,
                 targets,
@@ -201,55 +185,54 @@ impl AxialWm {
             step
         };
         if let Some(id) = resize_id {
-            let Some(size) = self
-                .gesture
-                .resize
-                .as_ref()
-                .map(|r| r.size)
-                .or_else(|| requested_size(desktop, id))
-            else {
-                return;
-            };
-            let mut r = Resize::new(size, desktop.size_limits(id).unwrap(), edges);
-            let mut placement = self.window(id).placement;
-            r.step(&mut placement, axis, distance, grid);
-            if !r.active {
+            let rect = self.window(id).rect;
+            let next = geometry::resized(
+                rect,
+                axis,
+                edges[axis],
+                distance,
+                grid,
+                desktop.size_limits(id).unwrap()[axis],
+            );
+            if next == rect {
                 return;
             }
-            self.start_window(id, desktop, actions);
+            self.start_window(id, actions);
             let w = self.window(id);
-            w.placement = placement;
+            w.rect = next;
             w.key_edges = edges;
-            if let Some(mouse) = &mut self.gesture.resize {
-                mouse.size = r.size;
-                mouse.active = false;
-            }
-            actions.push(resize(id, r.size, false));
+            actions.push(resize(id, next.size(), false));
             return;
         }
         let mut delta = [0; 2];
         delta[axis] = distance;
         let mut swap = None;
         if carry && let (Some(id), Some(rect)) = (focus, source) {
-            let mut moved = rect;
-            moved.origin[axis] = rect.origin[axis].saturating_add(distance);
+            let Some(moved) = rect.translated(delta) else {
+                return;
+            };
             if let Some((other, target)) = windows()
                 .rev()
                 .find(|(other, t)| *other != id && overlaps(moved, *t, 0) && overlaps(moved, *t, 1))
             {
-                delta = [0, 1].map(|i| {
-                    snap(
-                        target.origin[i].saturating_sub(rect.origin[i]),
-                        0.,
-                        self.grid[i],
-                    )
-                });
+                let [x, y] = [0, 1].map(|i| target.origin()[i].checked_sub(rect.origin()[i]));
+                let (Some(x), Some(y)) = (x, y) else {
+                    return;
+                };
+                delta = [x, y];
+                if delta.contains(&i64::MIN)
+                    || target.translated([-x, -y]).is_none()
+                    || view.translated(delta).is_none()
+                    || rect.translated(delta).is_none()
+                {
+                    return;
+                }
                 swap = Some(other);
             }
         }
         self.move_view(desktop, delta, focus.filter(|_| carry), actions);
         if let Some(id) = swap {
-            self.move_window(id, delta.map(i64::saturating_neg));
+            self.move_window(id, delta.map(|n| -n), actions);
         }
     }
 }
@@ -258,10 +241,7 @@ impl AxialWm {
 mod tests {
     use super::*;
     fn rect(x: i64, y: i64, w: u32, h: u32) -> Rect {
-        Rect {
-            origin: [x, y],
-            size: [w, h],
-        }
+        Rect::new([x, y], [w, h]).unwrap()
     }
 
     #[test]

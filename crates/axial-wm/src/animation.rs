@@ -7,7 +7,7 @@ use axial_core::{
 use serde::Deserialize;
 
 use crate::{
-    AxialWm, Viewport, Window, fit,
+    AxialWm, Viewport, Window,
     geometry::{pan, translate},
 };
 
@@ -98,6 +98,7 @@ fn constrain_scale(curve: &mut BezierSample, from: f64, to: f64) {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ViewMotion {
     start: Instant,
     from: Camera,
@@ -110,44 +111,42 @@ pub(super) struct ViewMotion {
 fn camera_at(mut from: Camera, to: Camera, t: f64) -> Camera {
     let scale = from.scale + (to.scale - from.scale) * t;
     let delta = to.screen_position(from.origin, from.fractional_offset);
-    pan(&mut from, delta.map(|d| -d * t / scale));
+    pan(&mut from, [-delta[0] * t / scale, delta[1] * t / scale]);
     from.scale = scale;
     from
 }
 
-impl AxialWm {
-    pub(super) fn view_at(&self, now: Instant) -> (Camera, f32, bool) {
-        let Some(m) = &self.view_motion else {
-            return (self.view.camera(), 0., false);
+impl Viewport {
+    pub(super) fn at(self, config: AnimationConfig, now: Instant) -> (Camera, f32, bool) {
+        let Some(m) = self.motion else {
+            return (self.camera(), 0., false);
         };
-        let Some(mut curve) = self.animation.sample(m.start, now) else {
-            return (self.view.camera(), m.grid_to, false);
+        let Some(mut curve) = config.sample(m.start, now) else {
+            return (self.camera(), m.grid_to, false);
         };
-        constrain_scale(&mut curve, m.from.scale, self.view.scale);
+        constrain_scale(&mut curve, m.from.scale, self.scale);
         let t = curve.value();
         let opacity = (m.grid_from + (m.grid_to - m.grid_from) * t).clamp(0., 1.);
         (
-            camera_at(m.from, self.view.camera(), f64::from(t)),
+            camera_at(m.from, self.camera(), f64::from(t)),
             opacity,
-            m.grid_from > 0. || m.grid_to > 0.,
+            true,
         )
     }
+}
 
-    /// Capture only numeric geometry. Buffers keep their normal commit lifetime.
-    pub(super) fn start_view(&mut self, desktop: &DesktopView<'_>) {
+impl AxialWm {
+    pub(super) fn start_view(&mut self, desktop: &DesktopView<'_>) -> &mut Viewport {
         let now = Instant::now();
-        let (from, grid_from, _) = self.view_at(now);
-        self.view_motion = Some(ViewMotion {
+        let view = self.views.get_mut(&desktop.viewport).unwrap();
+        let (from, grid_from, _) = view.at(self.animation, now);
+        view.motion = Some(ViewMotion {
             start: now,
             from,
             grid_from,
             grid_to: if self.bindings.mod_held() { 1. } else { 0. },
         });
-        for window in &mut self.windows {
-            if window.visible(self.animation, now) {
-                window.retarget(desktop, self.view, self.animation, now);
-            }
-        }
+        view
     }
 
     pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], opacity: f32) -> LayoutItem {
@@ -162,7 +161,9 @@ impl AxialWm {
             } else {
                 offset
             };
-            (nearest as f64 + camera.fractional_offset[i]) * camera.scale
+            (nearest as f64 + camera.fractional_offset[i])
+                * camera.scale
+                * if i == 0 { 1. } else { -1. }
         });
         LayoutItem::Guide {
             rect: [0., 0., f64::from(output[0]), f64::from(output[1])],
@@ -207,131 +208,117 @@ fn viewport_outline(normal: Camera, camera: Camera, output: [u32; 2]) -> [[f64; 
     ]
 }
 
-pub(super) struct WindowMotion {
-    start: Instant,
-    from: [f64; 4],
+/// A sampled World rectangle. Keep subpixel offsets separate from large origins.
+#[derive(Clone, Copy)]
+struct Sample {
+    origin: [i64; 2],
+    fraction: [f64; 2],
+    size: [f64; 2],
     opacity: f32,
 }
 
+impl Sample {
+    fn toward(mut self, target: Self, t: f32) -> Self {
+        let delta = [0, 1].map(|i| {
+            let d = i128::from(target.origin[i]) - i128::from(self.origin[i]);
+            (d as f64 + target.fraction[i] - self.fraction[i]) * f64::from(t)
+        });
+        translate(&mut self.origin, &mut self.fraction, delta);
+        for i in 0..2 {
+            self.size[i] += (target.size[i] - self.size[i]) * f64::from(t);
+        }
+        self.opacity = (self.opacity + (target.opacity - self.opacity) * t).clamp(0., 1.);
+        self
+    }
+}
+
+pub(super) struct WindowMotion {
+    start: Instant,
+    from: Sample,
+}
+
 impl Window {
-    pub(super) fn target(
-        &self,
-        desktop: &DesktopView<'_>,
-        view: Viewport,
-    ) -> Option<(WindowPlacement, [f64; 4])> {
-        let committed = desktop.window(self.id)?.size?;
-        let size = desktop.pending_size(self.id).unwrap_or(committed);
-        let (mut origin, mut fractional_offset, mut scale) = if self.fills() {
-            let (offset, area) = crate::work_area(desktop, self.fullscreen);
-            let mut camera = view.normal;
-            pan(&mut camera, offset.map(f64::from));
-            (camera.origin, camera.fractional_offset, fit(area, size))
-        } else {
-            let (origin, fraction) = self.placement.origin(size);
-            (origin, fraction, self.placement.scale)
+    fn target(&self) -> Sample {
+        let mut sample = Sample {
+            origin: [self.rect.origin()[0], self.rect.end()[1]],
+            fraction: [0.; 2],
+            size: self.rect.size().map(f64::from),
+            opacity: if self.minimized { 0. } else { 1. },
         };
         if self.minimized {
+            let [w, h] = sample.size;
             translate(
-                &mut origin,
-                &mut fractional_offset,
-                size.map(|n| f64::from(n) * scale * 0.05),
+                &mut sample.origin,
+                &mut sample.fraction,
+                [w * 0.05, -h * 0.05],
             );
-            scale *= 0.9;
+            sample.size = sample.size.map(|n| n * 0.9);
         }
-        // An XDG configure is asynchronous. Stretch only until its buffer arrives.
-        let placement = WindowPlacement {
-            window: self.id,
-            accepts_input: !self.minimized,
-            origin,
-            fractional_offset,
-            scale: [0, 1].map(|i| scale * (f64::from(size[i]) / f64::from(committed[i]))),
-            transition: None,
-            effect: Effect::default(),
-        };
-        let rect = placement.target_rect(view.camera(), committed);
-        Some((placement, rect))
-    }
-
-    fn opacity(&self) -> f32 {
-        if self.minimized { 0. } else { 1. }
-    }
-
-    fn visible(&self, config: AnimationConfig, now: Instant) -> bool {
-        !self.minimized
-            || self.motion.as_ref().is_some_and(|m| {
-                m.opacity > 0.
-                    && now.saturating_duration_since(m.start)
-                        < Duration::from_millis(config.duration_ms.into())
-            })
+        sample
     }
 
     fn transition(
         &self,
         config: AnimationConfig,
         now: Instant,
-        target: [f64; 4],
-    ) -> Option<(WindowTransition, f32)> {
+        target: Sample,
+    ) -> Option<(Sample, BezierSample)> {
         let motion = self.motion.as_ref()?;
         let mut easing = config.sample(motion.start, now)?;
-        constrain_scale(&mut easing, motion.from[2], target[2]);
-        constrain_scale(&mut easing, motion.from[3], target[3]);
-        Some((
-            WindowTransition {
-                from: motion.from,
-                easing,
-            },
-            motion.opacity,
-        ))
+        for i in 0..2 {
+            constrain_scale(&mut easing, motion.from.size[i], target.size[i]);
+        }
+        Some((motion.from, easing))
     }
 
-    pub(super) fn retarget(
-        &mut self,
-        desktop: &DesktopView<'_>,
-        view: Viewport,
-        config: AnimationConfig,
-        now: Instant,
-    ) {
-        if config.duration_ms == 0 {
-            return;
-        }
-        let Some((_, rect)) = self.target(desktop, view) else {
-            return;
-        };
-        let (from, opacity) =
-            self.transition(config, now, rect)
-                .map_or((rect, self.opacity()), |(t, alpha)| {
-                    let opacity = alpha + (self.opacity() - alpha) * t.easing.value();
-                    (t.sample(rect), opacity.clamp(0., 1.))
-                });
-        self.motion = Some(WindowMotion {
-            start: now,
-            from,
-            opacity,
-        });
+    pub(super) fn retarget(&mut self, config: AnimationConfig, now: Instant) {
+        let target = self.target();
+        let from = self
+            .transition(config, now, target)
+            .map_or(target, |(from, easing)| from.toward(target, easing.value()));
+        self.motion = (config.duration_ms != 0).then_some(WindowMotion { start: now, from });
     }
 
     pub(super) fn layout(
         &self,
         desktop: &DesktopView<'_>,
-        view: Viewport,
+        camera: Camera,
         config: AnimationConfig,
         now: Instant,
     ) -> Option<(WindowPlacement, bool)> {
-        if !self.visible(config, now) {
+        let target = self.target();
+        let transition = self.transition(config, now, target);
+        if self.minimized && transition.is_none_or(|(from, _)| from.opacity == 0.) {
             return None;
         }
-        let (mut placement, target) = self.target(desktop, view)?;
-        let Some((t, alpha)) = self.transition(config, now, target) else {
+        let committed = desktop.window(self.id)?.size?;
+        let mut placement = WindowPlacement {
+            window: self.id,
+            accepts_input: !self.minimized,
+            origin: target.origin,
+            fractional_offset: target.fraction,
+            scale: [if self.minimized { 0.9 } else { 1. }; 2],
+            transition: None,
+            effect: Effect::default(),
+        };
+        let Some((from, easing)) = transition else {
             return Some((placement, false));
         };
-        if alpha != self.opacity() {
+        let [x, y] = camera.screen_position(from.origin, from.fraction);
+        let end = placement.target_rect(camera, committed);
+        let [w, h] = [0, 1].map(|i| end[i + 2] * (from.size[i] / target.size[i]));
+        let t = WindowTransition {
+            from: [x, y, w, h],
+            easing,
+        };
+        if from.opacity != target.opacity {
             placement.effect.shader = ShaderId::custom(0);
-            placement.effect.parameters = [alpha, self.opacity(), 0., 0.];
-        } else if t.from == target {
+            placement.effect.parameters = [from.opacity, target.opacity, 0., 0.];
+        } else if t.from == end {
             return Some((placement, false));
         }
         placement.transition = Some(t);
-        Some((placement, crosses_output(t, target, desktop.output_size)))
+        Some((placement, crosses_output(t, end, desktop.output_size)))
     }
 }
 
@@ -411,14 +398,16 @@ mod tests {
 
     #[test]
     fn reanchored_camera_and_grid_follow_the_same_screen_path_as_vertices() {
-        let mut view = Viewport::default();
-        view.normal.origin = [1 << 60, -(1 << 60)];
+        let mut view = Viewport::new(
+            axial_management::Rect::new([1 << 60, -(1 << 60) - 1080], [1920, 1080]).unwrap(),
+            [1; 2],
+        );
         let point = [(1 << 60) + 256, -(1 << 60) + 512];
         let cursor = [1919.75, 1080.25];
         let normal = view.camera();
         view.zoom_at(cursor, 0.9);
         let middle = camera_at(normal, view.camera(), 0.7);
-        view.normal.origin[0] += 128;
+        view.rect = view.rect.translated([128, 0]).unwrap();
         view.zoom_at(cursor, 2.75);
         let end = view.camera();
         let project = |camera: Camera| camera.screen_position(point, [0.; 2]);
@@ -443,10 +432,8 @@ mod tests {
             scale: 1.,
         };
         let cursor = [320., 240.];
-        let mut view = Viewport::default();
-        view.normal = normal;
-        view.zoom_at(cursor, 0.9);
-        let camera = view.camera();
+        let mut camera = normal;
+        crate::geometry::zoom(&mut camera, cursor, 0.9);
         let outline = viewport_outline(normal, camera, [960, 640]);
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
@@ -463,9 +450,8 @@ mod tests {
 
         let mut panned = normal;
         pan(&mut panned, [40., 24.]);
-        view.normal = panned;
-        view.zoom_at(cursor, 0.9);
-        let camera = view.camera();
+        let mut camera = panned;
+        crate::geometry::zoom(&mut camera, cursor, 0.9);
         let outline = viewport_outline(panned, camera, [960, 640]);
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);

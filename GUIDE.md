@@ -114,7 +114,7 @@ Mod を押している間は、離したときに戻る Viewport の範囲を青
 target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
 ```
 
-`--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面のワールド座標の左上です。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
+`--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面の左下を示す World 座標です。右と上が正で、負の座標も使えます。中央のグリッド領域が最寄りの交点に揃います。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。
 
 主画面から指定順に右へ並びます。すべての物理画面で seat0 を共有し、ポインタを左右の端から移すと移動先のカメラを Mod で操作できます。操作中と Grab 中は移動しません。パネルとそのポップアップは Shell が指定した出力に表示します。出力を省略した場合は主画面に表示します。画面共有は出力ごとに選べます。端子を外すと Viewport を保持したまま wl_output を解除し、パネルとその出力の画面共有を閉じます。再接続したら、共有先を選び直してください。
 
@@ -273,7 +273,7 @@ python3 tools/viewport.py --claim bob
 ```
 
 1. 名前欄に `work` を入力して **Create** で生成します。**List** で既存名を確認し、**Select** で入力先を変えずにプレビューできます。
-2. **Attach** で入力先にします。画像をクリックしてキーボードを使います。外部取得用の画面では **Set camera** で左上のワールド座標と倍率を変更できます。
+2. **Attach** で入力先にします。画像をクリックしてキーボードを使います。**Set camera** で操作先の Viewport の左下を World 座標で指定できます。
 3. もう一つの端末から別名で起動し、同じ `work` に **Attach** すると複数 Seat を試せます。終了時は各 Seat を **Detach** し、不要な画面を **Destroy** します。
 
 固定 Seat を使う場合は `--agent alice` で起動した環境で `python3 tools/viewport.py --socket axial-alice.sock` を実行します。プレビューは確認用で、約 150 ms ごとに最新画像を要求します。
@@ -299,10 +299,10 @@ target/debug/axial --headless 1280x720 --duration 120 --capture --agent alice --
 | `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
 | `attach NAME` | 追加 Seat の入力先を選択。物理画面は `Axial-1`、`Axial-2` など |
 | `detach` | 入力先を外し、Seat と Viewport は残す |
-| `info` | 幅、高さ、ポインタ X Y、カメラ原点 X Y、倍率、フォーカス中のウィンドウ ID（なしは 0） |
+| `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
 | `windows` | ウィンドウごとの `ID,X,Y,幅,高さ` を空白区切りで返す。座標は画面基準、画面外も含む |
 | `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
-| `view X Y SCALE` | 割り当て先の外部取得用 Viewport のカメラを整数のワールド座標と倍率 0.05〜20 に設定 |
+| `view X Y` | 割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
 | `move X Y` | 画面内の絶対座標に移動 |
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
 | `key 30 down` / `key 30 up` | evdev キー。30 は A |
@@ -315,7 +315,7 @@ import os, socket
 with socket.socket(socket.AF_UNIX) as sock:
     sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "axial-alice.sock"))
     with sock.makefile("rb") as stream:
-        for cmd in (b"view 0 0 1", b"windows", b"capture"):
+        for cmd in (b"view 0 0", b"windows", b"capture"):
             sock.sendall(cmd + b"\n")
             header = stream.readline().decode().split()
             print(*header)

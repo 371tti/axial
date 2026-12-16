@@ -24,6 +24,8 @@ impl Session {
             .args([
                 "--headless",
                 "96x64",
+                "--grid",
+                "16x16",
                 "--agent",
                 "alice",
                 "--agent",
@@ -99,9 +101,9 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     );
     let initial = primary.request("info")?;
     let pixels = primary.capture()?;
-    assert_eq!(alice.request("view 100 50 2")?, "OK");
+    assert_eq!(alice.request("view 100 -50")?, "OK");
     assert_eq!(alice.request("move 10 12")?, "OK");
-    assert_eq!(alice.request("info")?, "OK 96 64 10 12 100 50 2 0");
+    assert_eq!(alice.request("info")?, "OK 96 64 10 12 96 -48 1 0");
     assert!(alice.capture()? != pixels, "moved cursor was absent");
     for other in [&mut primary, &mut bob] {
         assert_eq!(other.request("info")?, initial);

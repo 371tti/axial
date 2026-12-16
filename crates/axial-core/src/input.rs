@@ -259,10 +259,7 @@ impl<W: WindowManager> Runtime<W> {
                 id = right;
             }
             let id = desktop.outputs[id].viewport;
-            if id != desktop.active
-                && let Some(previous) = self.wm.switch_viewport(desktop.views[&id].camera)
-            {
-                desktop.views.get_mut(&desktop.active).unwrap().camera = previous;
+            if id != desktop.active && self.wm.can_switch_viewport() {
                 desktop.active = id;
                 desktop.dirty = true;
                 position[0] = x;

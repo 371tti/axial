@@ -26,8 +26,7 @@ pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
     pub work_area: [i32; 4],
-    /// Settled projection when the WM is controlling a different viewport.
-    pub viewport: Option<crate::Camera>,
+    pub viewport: usize,
     pub pointer_position: [f64; 2],
     pub focused_window: Option<WindowId>,
     display: DisplayHandle,
@@ -111,15 +110,14 @@ impl DesktopView<'_> {
         })
     }
 
-    pub fn other_outputs(&self) -> impl Iterator<Item = (crate::Camera, [u32; 2])> + '_ {
-        self.desktop
-            .outputs
-            .iter()
-            .filter(|o| o.connected && o.viewport != self.desktop.active)
-            .map(|o| {
-                let view = &self.desktop.views[&o.viewport];
-                (view.camera, view.size)
-            })
+    pub fn other_viewports(&self) -> impl Iterator<Item = usize> + '_ {
+        self.desktop.views.keys().copied().filter(|&id| {
+            id != self.viewport
+                && self
+                    .desktop
+                    .output_for(id)
+                    .is_none_or(|i| self.desktop.outputs[i].connected)
+        })
     }
 
     pub fn windows(&self) -> impl Iterator<Item = WindowView> {
@@ -207,21 +205,14 @@ pub(super) struct Viewport {
     pub name: String,
     pub label: TextureRef,
     pub size: [u32; 2],
-    pub camera: crate::Camera,
 }
 
 impl Viewport {
-    pub(super) fn new(
-        renderer: &Renderer,
-        name: String,
-        size: [u32; 2],
-        camera: crate::Camera,
-    ) -> Result<Self> {
+    pub(super) fn new(renderer: &Renderer, name: String, size: [u32; 2]) -> Result<Self> {
         Ok(Self {
             label: label(renderer, &name)?,
             name,
             size,
-            camera,
             layer_placements: Vec::new(),
             work_area: [0, 0, size[0] as i32, size[1] as i32],
         })
@@ -271,10 +262,7 @@ impl Desktop {
     pub fn new(size: [u32; 2], renderer: &Renderer) -> Result<Self> {
         Ok(Self {
             next_view: 1,
-            views: BTreeMap::from([(
-                0,
-                Viewport::new(renderer, "Axial-1".into(), size, Default::default())?,
-            )]),
+            views: BTreeMap::from([(0, Viewport::new(renderer, "Axial-1".into(), size)?)]),
             outputs: vec![DisplayBinding {
                 viewport: 0,
                 connected: true,
@@ -310,16 +298,6 @@ impl Desktop {
         self.view_for(control, self.active)
     }
 
-    pub fn add_viewport(
-        &mut self,
-        renderer: &Renderer,
-        name: String,
-        size: [u32; 2],
-        camera: crate::Camera,
-    ) -> Result<usize> {
-        Ok(self.insert_viewport(Viewport::new(renderer, name, size, camera)?))
-    }
-
     pub fn insert_viewport(&mut self, view: Viewport) -> usize {
         let id = self.next_view;
         self.views.insert(id, view);
@@ -344,7 +322,7 @@ impl Desktop {
             desktop: self,
             output_size: view.size,
             work_area: view.work_area,
-            viewport: (id != self.active).then_some(view.camera),
+            viewport: id,
             pointer_position: self.pointer,
             focused_window,
             display: control.display_handle(),

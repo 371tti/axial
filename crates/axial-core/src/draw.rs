@@ -222,10 +222,14 @@ impl Desktop {
         layout: &Layout,
         id: usize,
         extent: [u32; 2],
-        mutate_popup: bool,
+        drawing: bool,
         mut visit: impl FnMut(Element<'_>) -> Result<bool>,
     ) -> Result<()> {
-        let camera = layout.camera;
+        let camera = if drawing {
+            layout.render_camera
+        } else {
+            layout.camera
+        };
         if !camera.scale.is_finite()
             || camera.scale <= 0.
             || !camera.fractional_offset.iter().all(|n| n.is_finite())
@@ -263,7 +267,7 @@ impl Desktop {
                         .filter(|v| *v > 0)
                         .ok_or("invalid rectangle height")?;
                     let projection = Projection {
-                        position: camera.screen_position([x0, y0], [0.; 2]),
+                        position: camera.screen_position([x0, y1], [0.; 2]),
                         scale: [camera.scale; 2],
                     };
                     if visit(Element {
@@ -284,7 +288,7 @@ impl Desktop {
                     let size = geometry.size();
                     let target = w.target_rect(camera, size);
                     let end = Projection::window(target, size)?;
-                    let (projection, start) = if let Some(t) = w.transition {
+                    let (projection, start) = if drawing && let Some(t) = w.transition {
                         if !t.easing.is_valid() {
                             return Err("invalid window easing".into());
                         }
@@ -295,7 +299,7 @@ impl Desktop {
                     } else {
                         (end, None)
                     };
-                    if mutate_popup {
+                    if drawing && id == self.active {
                         // Keep popup constraints inside Smithay's i32 arithmetic range.
                         let limit = f64::from(i32::MAX / 8);
                         let origin = projection
@@ -491,6 +495,7 @@ impl Desktop {
             layout,
             self.active,
             std::iter::once((self.pointer, &self.cursor)),
+            |_| layout.camera,
         )
     }
 
@@ -499,6 +504,7 @@ impl Desktop {
         layout: &Layout,
         id: usize,
         cursors: impl Iterator<Item = ([f64; 2], &'a CursorImageStatus)>,
+        camera_for: impl Fn(usize) -> crate::Camera,
     ) -> Result<DrawList> {
         let extent = self.views[&id].size;
         let mut list = DrawList {
@@ -580,11 +586,11 @@ impl Desktop {
         }
         if let Some(camera) = layout.overview {
             if self.thumbnail_fps.is_some() {
-                self.thumbnails(&mut list, layout, camera, extent)?;
+                self.thumbnails(&mut list, layout, id, camera, extent, &camera_for)?;
             }
-            self.overview(&mut list, camera, extent)?;
+            self.overview(&mut list, id, camera, extent, &camera_for)?;
         }
-        self.elements(layout, id, extent, id == self.active, |element| {
+        self.elements(layout, id, extent, true, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,
@@ -736,7 +742,14 @@ fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
 const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
 
 impl Desktop {
-    fn overview(&self, list: &mut DrawList, camera: crate::Camera, extent: [u32; 2]) -> Result<()> {
+    fn overview(
+        &self,
+        list: &mut DrawList,
+        current: usize,
+        camera: crate::Camera,
+        extent: [u32; 2],
+        camera_for: impl Fn(usize) -> crate::Camera,
+    ) -> Result<()> {
         let mut labels: Vec<[f64; 3]> = Vec::new();
         let effect = Effect::default();
         let mut paint = |rect, content| -> Result<()> {
@@ -753,13 +766,14 @@ impl Desktop {
             Ok(())
         };
         for (&id, view) in &self.views {
-            if id == self.active {
+            if id == current {
                 continue;
             }
-            let [x, y] = camera.screen_position(view.camera.origin, view.camera.fractional_offset);
+            let source = camera_for(id);
+            let [x, y] = camera.screen_position(source.origin, source.fractional_offset);
             let [w, h] = view
                 .size
-                .map(|n| f64::from(n) * camera.scale / view.camera.scale);
+                .map(|n| f64::from(n) * camera.scale / source.scale);
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
@@ -795,8 +809,10 @@ impl Desktop {
         &self,
         list: &mut DrawList,
         layout: &Layout,
+        current: usize,
         camera: crate::Camera,
         extent: [u32; 2],
+        camera_for: impl Fn(usize) -> crate::Camera,
     ) -> Result<()> {
         let [width, height] = extent.map(f64::from);
         let cell = (width / 5.).min(height / 4.).min(240.);
@@ -814,9 +830,15 @@ impl Desktop {
             };
             let size = bounds.size();
             let visible = self.views.iter().any(|(&id, view)| {
-                let active = id == self.active;
-                let rect =
-                    window.target_rect(if active { layout.camera } else { view.camera }, size);
+                let active = id == current;
+                let rect = window.target_rect(
+                    if active {
+                        layout.render_camera
+                    } else {
+                        camera_for(id)
+                    },
+                    size,
+                );
                 let [x, y, w, h] = if active {
                     window
                         .transition

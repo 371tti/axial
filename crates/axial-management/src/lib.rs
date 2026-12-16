@@ -1,10 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rect {
-    pub origin: [i64; 2],
-    pub size: [u32; 2],
-}
+mod rect;
+pub use rect::Rect;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
@@ -27,7 +24,6 @@ pub struct State {
     pub revision: u64,
     pub viewport: usize,
     pub view: Rect,
-    pub zoom: f64,
     pub grid: [u32; 2],
     pub windows: Vec<Window>,
 }
@@ -90,22 +86,15 @@ impl State {
             if let Some(dest) = plan.destination {
                 if plan.tiles.len() != 1
                     || window.is_none_or(|w| w.rect != rect)
-                    || (0..2).any(|i| {
-                        !aligned(i, dest[i])
-                            || dest[i].checked_add(self.view.size[i].into()).is_none()
-                    })
+                    || dest != self.view.centered_on(rect, self.grid)
                 {
                     return Err("Invalid camera movement");
                 }
                 continue;
             }
             for i in 0..2 {
-                let size = rect.size[i];
-                if !aligned(i, rect.origin[i])
-                    || size == 0
-                    || !size.is_multiple_of(self.grid[i])
-                    || rect.origin[i].checked_add(size.into()).is_none()
-                {
+                let size = rect.size()[i];
+                if !aligned(i, rect.origin()[i]) || !size.is_multiple_of(self.grid[i]) {
                     return Err("Invalid grid rectangle");
                 }
                 if let Some(w) = window

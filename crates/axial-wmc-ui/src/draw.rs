@@ -139,25 +139,30 @@ fn text(c: &Context, x: f64, y: f64, size: f64, s: &str) -> Result<(), cairo::Er
 fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> {
     let mut view = plan.view;
     if let Some(destination) = plan.destination {
-        view.origin = destination;
+        view = axial_wmc::Rect::new(destination, view.size()).unwrap();
     }
     // Subtract in world integers first so distant windows retain cell precision.
-    let mut lo = view.origin.map(i128::from);
-    let mut hi = [0, 1].map(|i| lo[i] + i128::from(view.size[i]));
+    let mut lo = view.origin().map(i128::from);
+    let view_end = view.end();
+    let mut hi = view_end.map(i128::from);
     for t in &plan.tiles {
+        let origin = t.rect.origin();
+        let end = t.rect.end();
         for i in 0..2 {
-            let p = i128::from(t.rect.origin[i]);
+            let p = i128::from(origin[i]);
             lo[i] = lo[i].min(p);
-            hi[i] = hi[i].max(p + i128::from(t.rect.size[i]));
+            hi[i] = hi[i].max(i128::from(end[i]));
         }
     }
     let span = [0, 1].map(|i| (hi[i] - lo[i]) as f64);
     let scale = (536. / span[0]).min(316. / span[1]);
     let project = |r: axial_wmc::Rect| {
-        let [x, y] = [0, 1].map(|i| {
-            [811., 362.][i] + ((i128::from(r.origin[i]) - lo[i]) as f64 - span[i] / 2.) * scale
-        });
-        let [w, h] = r.size.map(|v| f64::from(v) * scale);
+        let origin = r.origin();
+        let size = r.size();
+        let x = 811. + ((i128::from(origin[0]) - lo[0]) as f64 - span[0] / 2.) * scale;
+        let y = 362.
+            - ((i128::from(origin[1]) - lo[1]) as f64 + f64::from(size[1]) - span[1] / 2.) * scale;
+        let [w, h] = size.map(|v| f64::from(v) * scale);
         (x, y, w, h)
     };
     for t in &plan.tiles {
@@ -180,13 +185,13 @@ fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> 
     let mut rows = std::collections::HashMap::new();
     for t in &plan.tiles {
         let (x, y, w, h) = project(t.rect);
-        let row = rows.entry((t.rect.origin, t.rect.size)).or_insert(0);
+        let row = rows.entry((t.rect.origin(), t.rect.size())).or_insert(0);
         c.save()?;
         c.rectangle(x, y, w, h);
         c.clip();
         let y = y + f64::from(*row) * 48.;
         *row += 1;
-        let [a, b] = [0, 1].map(|i| t.rect.size[i] / state.grid[i]);
+        let [a, b] = [0, 1].map(|i| t.rect.size()[i] / state.grid[i]);
         if let Some(id) = t.id {
             z += 1;
             let win = state.windows.iter().find(|w| w.id == id).unwrap();

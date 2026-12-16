@@ -45,8 +45,8 @@ class Controller(Gtk.ApplicationWindow):
             row.append(button)
         row = Gtk.Box(spacing=4)
         outer.append(row)
-        self.camera = [Gtk.Entry(text=text, width_chars=6) for text in ("0", "0", "1")]
-        for label, entry in zip(("Camera X", "Y", "Scale"), self.camera):
+        self.camera = [Gtk.Entry(text=text, width_chars=6) for text in ("0", "0")]
+        for label, entry in zip(("Camera X", "Y"), self.camera):
             row.append(Gtk.Label(label=label))
             row.append(entry)
         button = Gtk.Button(label="Set camera")

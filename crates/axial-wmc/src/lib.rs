@@ -272,15 +272,7 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
     match command {
         Command::Move(id) => {
             let w = window(state, *id)?;
-            let center = [
-                i128::from(w.rect.origin[0]) + i128::from(w.rect.size[0]) / 2,
-                i128::from(w.rect.origin[1]) + i128::from(w.rect.size[1]) / 2,
-            ];
-            let dest = [
-                center[0] - i128::from(state.view.size[0]) / 2,
-                center[1] - i128::from(state.view.size[1]) / 2,
-            ];
-            plan.destination = Some([snap(dest[0], state.grid[0])?, snap(dest[1], state.grid[1])?]);
+            plan.destination = Some(state.view.centered_on(w.rect, state.grid));
             plan.tiles.push(Tile {
                 id: Some(*id),
                 rect: w.rect,
@@ -288,20 +280,13 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
         }
         Command::Call(layout) => {
             let extent = [
-                state.view.size[0] / state.grid[0],
-                state.view.size[1] / state.grid[1],
+                state.view.size()[0] / state.grid[0],
+                state.view.size()[1] / state.grid[1],
             ];
             let measured = Measured::new(layout, state)?;
             let mins = measured.min;
             let size = [extent[0].max(mins[0]), extent[1].max(mins[1])];
-            let px_height = i128::from(pixels(size[1], state.grid[1])?);
-            let bottom = snap(
-                i128::from(state.view.origin[1]) + i128::from(state.view.size[1]),
-                state.grid[1],
-            )?;
-            let top = i64::try_from(i128::from(bottom) - px_height)
-                .map_err(|_| "layout coordinate overflow")?;
-            let anchor = [snap(i128::from(state.view.origin[0]), state.grid[0])?, top];
+            let anchor = state.view.grid_origin(state.grid);
             measured.emit(state.grid, anchor, size, &mut plan.tiles)?;
         }
     }
@@ -320,11 +305,6 @@ fn window(s: &State, id: u64) -> Result<&Window, String> {
         .iter()
         .find(|w| w.id == id)
         .ok_or_else(|| format!("unknown window #{id}"))
-}
-fn snap(x: i128, g: u32) -> Result<i64, String> {
-    let g = i128::from(g);
-    let n = ((x + g / 2).div_euclid(g)) * g;
-    i64::try_from(n).map_err(|_| "snapped coordinate overflow".into())
 }
 /// Measure once from the leaves up. Fixed spans count towards their parent's
 /// minimum, even when an enclosing group has a different split axis.
@@ -402,7 +382,7 @@ impl Measured {
                 let size = [pixels(cells[0], grid[0])?, pixels(cells[1], grid[1])?];
                 out.push(Tile {
                     id: *id,
-                    rect: Rect { origin, size },
+                    rect: Rect::new(origin, size).ok_or("Layout coordinate overflow")?,
                 });
             }
             Content::Group(None, children) => {
@@ -413,12 +393,6 @@ impl Measured {
             Content::Group(Some(axis), children) => {
                 let i = *axis;
                 let sizes = distribute(children, i, cells[i]);
-                if i == 1 {
-                    let spare = cells[i] - sizes.iter().sum::<u32>();
-                    origin[i] = origin[i]
-                        .checked_add(pixels(spare, grid[i])?.into())
-                        .ok_or("Layout coordinate overflow")?;
-                }
                 for (child, span) in children.iter().zip(sizes) {
                     cells[i] = span;
                     child.emit(grid, origin, cells, out)?;
@@ -484,11 +458,7 @@ mod tests {
         State {
             revision: 7,
             viewport: 2,
-            view: Rect {
-                origin: [3, 5],
-                size: [120, 80],
-            },
-            zoom: 1.,
+            view: Rect::new([0, 0], [120, 80]).unwrap(),
             grid: [10, 10],
             windows: vec![
                 Window {
@@ -498,20 +468,14 @@ mod tests {
                     process: "firefox".into(),
                     tag: "dev".into(),
                     min: [20, 10],
-                    rect: Rect {
-                        origin: [0, 0],
-                        size: [30, 20],
-                    },
+                    rect: Rect::new([0, 0], [30, 20]).unwrap(),
                     ..Window::default()
                 },
                 Window {
                     id: 24,
                     name: "Alacritty".into(),
                     min: [10, 20],
-                    rect: Rect {
-                        origin: [0, 0],
-                        size: [20, 20],
-                    },
+                    rect: Rect::new([0, 0], [20, 20]).unwrap(),
                     ..Window::default()
                 },
             ],
@@ -553,11 +517,11 @@ mod tests {
         let command = parse("call Firefox#12 | Alacritty#24").unwrap();
         let p = plan(&command, &s).unwrap();
         assert_eq!(p.revision, 7);
-        assert_eq!(p.tiles[0].rect.origin, [0, 10]);
-        assert_eq!(p.tiles[0].rect.size, [60, 80]);
-        assert_eq!(p.tiles[1].rect.size, [60, 80]);
+        assert_eq!(p.tiles[0].rect.origin(), [0, 0]);
+        assert_eq!(p.tiles[0].rect.size(), [60, 80]);
+        assert_eq!(p.tiles[1].rect.size(), [60, 80]);
         let p = plan(&parse("call Firefox#12:4 | Alacritty#24").unwrap(), &s).unwrap();
-        assert_eq!(p.tiles[0].rect.size[0], 40);
+        assert_eq!(p.tiles[0].rect.size()[0], 40);
         assert!(plan(&parse("call Firefox#12 | Firefox#12").unwrap(), &s).is_err());
         assert!(plan(&parse("call Firefox#12:1 | Alacritty#24").unwrap(), &s).is_err());
 
@@ -565,8 +529,8 @@ mod tests {
         overflow.windows[0].min[1] = 100;
         overflow.windows[1].min[1] = 120;
         let p = plan(&parse("call Firefox#12 | Alacritty#24").unwrap(), &overflow).unwrap();
-        assert_eq!(p.tiles[0].rect.origin[1], -30);
-        assert_eq!(p.tiles[1].rect.origin[1], -30);
+        assert_eq!(p.tiles[0].rect.origin()[1], 0);
+        assert_eq!(p.tiles[1].rect.origin()[1], 0);
 
         let moved = plan(&parse("move Firefox#12").unwrap(), &s).unwrap();
         assert_eq!(moved.destination, Some([-40, -30]));
@@ -579,9 +543,11 @@ mod tests {
         s.revision += 1;
         assert!(s.validate(&p).is_err());
         p.revision = s.revision;
-        p.tiles[1].rect.origin[0] += 1;
+        let origin = p.tiles[1].rect.origin();
+        p.tiles[1].rect = Rect::new([origin[0] + 1, origin[1]], p.tiles[1].rect.size()).unwrap();
         assert!(s.validate(&p).is_err());
-        p.tiles[1].rect.origin[0] -= 1;
+        let origin = p.tiles[1].rect.origin();
+        p.tiles[1].rect = Rect::new([origin[0] - 1, origin[1]], p.tiles[1].rect.size()).unwrap();
         s.windows[1].min[0] = 70;
         assert!(s.validate(&p).is_err());
     }
@@ -592,7 +558,7 @@ mod tests {
         s.windows[0].min[0] = 51;
         let p = plan(&parse("call A#12 | _ | B#24").unwrap(), &s).unwrap();
         assert_eq!(
-            p.tiles.iter().map(|t| t.rect.size[0]).collect::<Vec<_>>(),
+            p.tiles.iter().map(|t| t.rect.size()[0]).collect::<Vec<_>>(),
             [60, 30, 30]
         );
         let p = plan(&parse("call (A#12 + B#24) | _:3 | _").unwrap(), &s).unwrap();
@@ -601,8 +567,8 @@ mod tests {
         assert!(plan(&parse("call (A#12 | B#24):6 / _").unwrap(), &s).is_ok());
         assert!(plan(&parse("call (A#12 / B#24):5 | _").unwrap(), &s).is_err());
         let p = plan(&parse("call A#12:2 / B#24:3").unwrap(), &s).unwrap();
-        assert_eq!(p.tiles[0].rect.origin[1], 40);
-        assert_eq!(p.tiles[1].rect.origin[1], 60);
+        assert_eq!(p.tiles[0].rect.origin()[1], 0);
+        assert_eq!(p.tiles[1].rect.origin()[1], 20);
     }
 
     #[test]

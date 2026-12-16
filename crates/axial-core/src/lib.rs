@@ -35,7 +35,6 @@ pub struct WindowView {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
-    WorkAreaChanged,
     WindowCreated(WindowId),
     WindowMapped(WindowId),
     WindowUnmapped(WindowId),
@@ -143,6 +142,7 @@ impl Rect {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
+    /// Top-left World coordinate of the projection. World +Y points up.
     pub origin: [i64; 2],
     pub fractional_offset: [f64; 2],
     pub scale: f64,
@@ -163,7 +163,8 @@ impl Camera {
         [0, 1].map(|i| {
             // Two valid world coordinates can be 2^64 - 1 apart.
             let delta = i128::from(world[i]) - i128::from(self.origin[i]);
-            (delta as f64 + (fraction[i] - self.fractional_offset[i])) * self.scale
+            let distance = (delta as f64 + (fraction[i] - self.fractional_offset[i])) * self.scale;
+            if i == 0 { distance } else { -distance }
         })
     }
 }
@@ -189,7 +190,10 @@ impl Default for Effect {
 pub struct Layout {
     /// Animated camera used for screen-space overview guides.
     pub overview: Option<Camera>,
+    /// Destination projection for input.
     pub camera: Camera,
+    /// Projection sampled at the frame timestamp.
+    pub render_camera: Camera,
     pub items: Vec<LayoutItem>,
     pub next_frame: bool,
 }
@@ -261,10 +265,11 @@ pub trait WindowManager {
         unreachable!("only managers issuing Action::Management apply plans")
     }
 
-    /// Return the previous camera, or refuse a switch during a gesture.
-    fn switch_viewport(&mut self, _camera: Camera) -> Option<Camera> {
-        None
-    }
+    fn set_viewport(&mut self, id: usize, rect: axial_management::Rect);
+    fn remove_viewport(&mut self, id: usize);
+    fn viewport(&self, id: usize) -> axial_management::Rect;
+    fn camera(&self, id: usize) -> Camera;
+    fn can_switch_viewport(&self) -> bool;
 
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 

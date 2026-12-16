@@ -128,6 +128,15 @@ impl Controls {
 }
 
 impl<W: WindowManager> Runtime<W> {
+    fn create_viewport(&mut self, name: &str, size: [u32; 2]) -> Result<usize> {
+        let rect = axial_management::Rect::new([0; 2], size).ok_or("empty viewport")?;
+        let view = crate::desktop::Viewport::new(&self.renderer, name.into(), size)?;
+        let id = self.desktop.insert_viewport(view);
+        self.wm.set_viewport(id, rect);
+        self.control.publish_viewport(id, name, size);
+        Ok(id)
+    }
+
     pub(super) fn register_controls(
         &mut self,
         event_loop: &EventLoop<'_, Self>,
@@ -190,14 +199,7 @@ impl<W: WindowManager> Runtime<W> {
                 if self.desktop.viewport_id(&name).is_some() {
                     return Err(format!("agent name conflicts with viewport {name:?}").into());
                 }
-                let id = self.desktop.add_viewport(
-                    &self.renderer,
-                    name.clone(),
-                    self.desktop.size,
-                    Camera::default(),
-                )?;
-                self.control
-                    .publish_viewport(id, &name, self.desktop.views[&id].size);
+                let id = self.create_viewport(&name, self.desktop.size)?;
                 Some(id)
             };
             self.controls.seats.push(Agent {
@@ -317,7 +319,7 @@ impl<W: WindowManager> Runtime<W> {
                 if source_id == id {
                     return Some((pointer, cursor));
                 }
-                let source = desktop.views[&source_id].camera;
+                let source = self.wm.camera(source_id);
                 let origin = camera.screen_position(source.origin, source.fractional_offset);
                 let position = [0, 1].map(|i| origin[i] + pointer[i] * camera.scale / source.scale);
                 (0..2)
@@ -361,20 +363,13 @@ impl<W: WindowManager> Runtime<W> {
                 "ERR expected claim NAME or session NAME [WIDTHxHEIGHT] with a unique name".into()
             } else {
                 if session.is_some() {
-                    let id = match self.desktop.add_viewport(
-                        &self.renderer,
-                        name.into(),
-                        size.unwrap_or(self.desktop.size),
-                        Camera::default(),
-                    ) {
+                    let id = match self.create_viewport(name, size.unwrap_or(self.desktop.size)) {
                         Ok(id) => id,
                         Err(e) => {
                             let _ = answer.send(Reply::Line(format!("ERR {e}")));
                             return Ok(());
                         }
                     };
-                    self.control
-                        .publish_viewport(id, name, self.desktop.views[&id].size);
                     self.controls.temporary.insert(id);
                     self.controls.seats[index].viewport = Some(id);
                     self.controls.seats[index].pointer =
@@ -460,6 +455,7 @@ impl<W: WindowManager> Runtime<W> {
         self.controls.temporary.remove(&id);
         self.control.unpublish_viewport(id);
         self.desktop.views.remove(&id);
+        self.wm.remove_viewport(id);
         self.desktop.dirty = true;
         // Already submitted GPU work retains its original reply and textures.
         self.controls
@@ -511,14 +507,7 @@ impl<W: WindowManager> Runtime<W> {
                 {
                     return Err("expected a unique viewport NAME".into());
                 }
-                let id = self.desktop.add_viewport(
-                    &self.renderer,
-                    (*name).into(),
-                    self.desktop.size,
-                    Camera::default(),
-                )?;
-                self.control
-                    .publish_viewport(id, name, self.desktop.views[&id].size);
+                let id = self.create_viewport(name, self.desktop.size)?;
                 return Ok(id.to_string());
             }
             ("attach", [_]) | ("detach", []) if !primary => {
@@ -586,14 +575,14 @@ impl<W: WindowManager> Runtime<W> {
                     seat.pointer
                 };
                 let camera = self.layout_for(index, Instant::now()).camera;
-                let [left, top] = camera.origin;
+                let [left, bottom] = self.wm.viewport(id).origin();
                 let focus = self
                     .desktop
                     .view_for(&self.control, id)
                     .focused_window
                     .map_or(0, |w| w.get());
                 return Ok(format!(
-                    "{width} {height} {x} {y} {left} {top} {} {focus}",
+                    "{width} {height} {x} {y} {left} {bottom} {} {focus}",
                     camera.scale
                 ));
             }
@@ -613,21 +602,15 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 return Ok(result.join(" "));
             }
-            ("view", [x, y, scale]) if !primary => {
+            ("view", [x, y]) if !primary => {
                 let viewport = seat.viewport.ok_or("seat has no viewport")?;
-                if self.desktop.output_for(viewport).is_some() {
-                    return Err("view changes require a buffer viewport".into());
-                }
-                let scale = scale.parse()?;
-                if !(0.05..=20.).contains(&scale) {
-                    return Err("scale outside 0.05..20".into());
-                }
+                let rect = axial_management::Rect::new(
+                    [x.parse()?, y.parse()?],
+                    self.desktop.views[&viewport].size,
+                )
+                .ok_or("viewport outside World")?;
+                self.wm.set_viewport(viewport, rect);
                 self.desktop.dirty = true;
-                self.desktop.views.get_mut(&viewport).unwrap().camera = Camera {
-                    origin: [x.parse()?, y.parse()?],
-                    scale,
-                    fractional_offset: [0.; 2],
-                };
                 // A shared camera moves the scene under every attached pointer.
                 self.repoint_agents(viewport, time)?;
             }

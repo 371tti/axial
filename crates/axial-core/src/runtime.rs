@@ -275,7 +275,7 @@ pub(super) struct Runtime<W> {
 
 impl<W: WindowManager> Runtime<W> {
     fn new(
-        wm: W,
+        mut wm: W,
         mut renderer: Renderer,
         size: [u32; 2],
         mut control: WaylandControl,
@@ -286,6 +286,10 @@ impl<W: WindowManager> Runtime<W> {
         for &source in wm.shaders() {
             renderer.register_shader(source)?;
         }
+        wm.set_viewport(
+            0,
+            axial_management::Rect::new([0; 2], size).ok_or("empty initial viewport")?,
+        );
         Ok(Self {
             wm,
             desktop: Desktop::new(size, &renderer)?,
@@ -404,7 +408,7 @@ impl<W: WindowManager> Runtime<W> {
         let rotation = self.rotations.get(name).copied().unwrap_or_default();
         let origin = origin.unwrap_or([i64::from(x), 0]);
         let modifiers = self.renderer.scanout_modifiers().to_vec();
-        let (mode, ids, view) = kms.add_output(name, hz, &modifiers, |info, targets| {
+        let (mode, ids, view, rect) = kms.add_output(name, hz, &modifiers, |info, targets| {
             use crate::output::export;
             let ids = self
                 .renderer
@@ -416,17 +420,11 @@ impl<W: WindowManager> Runtime<W> {
                 ..info.mode
             };
             let result = (|| {
-                let view = crate::desktop::Viewport::new(
-                    &self.renderer,
-                    label,
-                    [width, height],
-                    crate::Camera {
-                        origin,
-                        ..Default::default()
-                    },
-                )?;
+                let view = crate::desktop::Viewport::new(&self.renderer, label, [width, height])?;
+                let rect = axial_management::Rect::new(origin, [width, height])
+                    .ok_or("viewport outside World")?;
                 self.control.add_output(mode, x)?;
-                Ok((mode, ids, view))
+                Ok((mode, ids, view, rect))
             })();
             if result.is_err() {
                 self.renderer.discard_new_scanout(ids);
@@ -440,6 +438,7 @@ impl<W: WindowManager> Runtime<W> {
             f64::from(mode.refresh_millihz) / 1000.
         );
         let viewport = self.desktop.insert_viewport(view);
+        self.wm.set_viewport(viewport, rect);
         self.desktop.outputs.push(crate::desktop::DisplayBinding {
             viewport,
             connected: true,
@@ -610,10 +609,15 @@ impl<W: WindowManager> Runtime<W> {
                                 let id = self.desktop.outputs[i].viewport;
                                 let view = self.desktop.views.get_mut(&id).unwrap();
                                 view.size = [mode.width, mode.height];
+                                let origin = self.wm.viewport(id).origin();
+                                self.wm.set_viewport(
+                                    id,
+                                    axial_management::Rect::new(origin, view.size)
+                                        .ok_or("resized viewport outside World")?,
+                                );
                                 view.work_area = [0, 0, mode.width as i32, mode.height as i32];
                                 self.repoint_agents(id, start.elapsed().as_millis() as u32)?;
                                 if self.desktop.active == id {
-                                    self.update(Event::WorkAreaChanged)?;
                                     self.motion(
                                         self.desktop.pointer,
                                         None,
@@ -646,13 +650,8 @@ impl<W: WindowManager> Runtime<W> {
                         .iter()
                         .find(|o| o.connected)
                         .map(|o| o.viewport)
-                    && let Some(previous) = self.wm.switch_viewport(self.desktop.views[&id].camera)
+                    && self.wm.can_switch_viewport()
                 {
-                    self.desktop
-                        .views
-                        .get_mut(&self.desktop.active)
-                        .unwrap()
-                        .camera = previous;
                     self.desktop.active = id;
                     self.switched_output()?;
                     self.motion(
@@ -763,7 +762,9 @@ impl<W: WindowManager> Runtime<W> {
                     self.drain_wayland()?;
                 }
                 let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
-                let list = self.desktop.draw_viewport(&layout, viewport, cursors)?;
+                let list = self
+                    .desktop
+                    .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
                 let time = start.elapsed().as_secs_f32();
                 let local = stream.is_none()
                     && cursor
@@ -1012,9 +1013,6 @@ impl<W: WindowManager> Runtime<W> {
                     .position(|o| o.viewport == viewport);
                 let (layers, area) = self.control.mapped_layers(viewport, output);
                 view.layer_placements = layers;
-                if view.work_area != area && viewport == self.desktop.active {
-                    updates.push(Event::WorkAreaChanged);
-                }
                 view.work_area = area;
             }
         }
@@ -1119,7 +1117,6 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn switched_output(&mut self) -> Result<()> {
-        self.update(Event::WorkAreaChanged)?;
         self.focus(self.wm_focus)
     }
 

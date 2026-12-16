@@ -6,8 +6,10 @@ mod management;
 mod media;
 mod navigation;
 
+use axial_management::Rect;
 use bindings::{Bindings, Command, KeyAction, Mode};
-use geometry::{GridMotion, Placement, Resize, Viewport, snap};
+use geometry::{GridMotion, Resize, Viewport};
+use std::collections::BTreeMap;
 use std::{ffi::OsString, time::Instant};
 
 use axial_core::{
@@ -23,31 +25,26 @@ pub use bindings::Shortcuts;
 
 struct Window {
     id: WindowId,
-    placement: Placement,
+    rect: Rect,
     key_edges: [i8; 2],
     minimized: bool,
     maximized: bool,
     fullscreen: bool,
-    restore_size: Option<[u32; 2]>,
+    restore: Option<Rect>,
     motion: Option<animation::WindowMotion>,
 }
 
 impl Window {
-    fn new(id: WindowId) -> Self {
+    fn new(id: WindowId, rect: Rect) -> Self {
         Self {
             id,
-            placement: Placement {
-                anchor: [0; 2],
-                fraction: [0.; 2],
-                far_edge: [false; 2],
-                scale: 1.,
-            },
+            rect,
             // The first map and restoring from minimize share the same transition.
             key_edges: [0; 2],
             minimized: true,
             maximized: false,
             fullscreen: false,
-            restore_size: None,
+            restore: None,
             motion: None,
         }
     }
@@ -74,9 +71,8 @@ struct Gesture {
 pub struct AxialWm {
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
-    view: Viewport,
+    views: BTreeMap<usize, Viewport>,
     animation: AnimationConfig,
-    view_motion: Option<animation::ViewMotion>,
     bindings: Bindings,
     terminal: Vec<OsString>,
     media: media::MediaControls,
@@ -103,9 +99,8 @@ impl AxialWm {
         }
         Ok(Self {
             windows: Vec::new(),
-            view: Viewport::default(),
+            views: BTreeMap::new(),
             animation,
-            view_motion: None,
             bindings: Bindings::new(shortcuts)?,
             media: Default::default(),
             terminal: terminal.into_iter().map(Into::into).collect(),
@@ -131,10 +126,9 @@ impl AxialWm {
             .expect("live WM window")
     }
 
-    fn start_window(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        let (view, config) = (self.view, self.animation);
-        self.window(id)
-            .retarget(desktop, view, config, Instant::now());
+    fn start_window(&mut self, id: WindowId, actions: &mut Vec<Action>) {
+        let config = self.animation;
+        self.window(id).retarget(config, Instant::now());
         actions.push(Action::Redraw);
     }
 
@@ -195,7 +189,7 @@ impl AxialWm {
         if self.gesture.target == Some(id) {
             self.finish(desktop, actions);
         }
-        self.start_window(id, desktop, actions);
+        self.start_window(id, actions);
         self.window(id).minimized = true;
         actions.push(Action::Minimized(id, true));
         if desktop.focused_window.is_none_or(|focused| focused == id) {
@@ -204,7 +198,7 @@ impl AxialWm {
     }
 
     fn show(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        self.start_window(id, desktop, actions);
+        self.start_window(id, actions);
         self.window(id).minimized = false;
         actions.push(Action::Minimized(id, false));
         self.raise(id, desktop, actions);
@@ -234,13 +228,9 @@ impl AxialWm {
             return;
         }
         self.finish(desktop, actions);
-        let Some(size) = requested_size(desktop, id) else {
-            return;
-        };
-        if let Some(edges) = edges {
-            self.window(id).placement.anchor_resize(size, edges);
-            self.gesture.resize = Some(resize_state(desktop, id, size, edges));
-            actions.push(resize(id, size, true));
+        if let Some([x, y]) = edges {
+            self.gesture.resize = Some(Resize::new([x, -y]));
+            actions.push(resize(id, self.window(id).rect.size(), true));
         }
         self.gesture.target = Some(id);
         self.drag = Some(drag);
@@ -254,15 +244,17 @@ impl AxialWm {
             && (dragging || r.active)
             && desktop.window(id).is_some_and(|w| w.mapped)
         {
-            actions.push(resize(id, r.size, false));
+            actions.push(resize(id, self.window(id).rect.size(), false));
         }
     }
 
-    fn move_window(&mut self, id: WindowId, delta: [i64; 2]) {
-        let w = self.window(id);
-        for (anchor, d) in w.placement.anchor.iter_mut().zip(delta) {
-            *anchor = anchor.saturating_add(d);
+    fn move_window(&mut self, id: WindowId, delta: [i64; 2], actions: &mut Vec<Action>) -> bool {
+        if let Some(rect) = self.window(id).rect.translated(delta) {
+            self.start_window(id, actions);
+            self.window(id).rect = rect;
+            return true;
         }
+        false
     }
 
     fn move_view(
@@ -275,13 +267,15 @@ impl AxialWm {
         if delta == [0; 2] {
             return;
         }
-        self.start_view(desktop);
-        for (origin, d) in self.view.normal.origin.iter_mut().zip(delta) {
-            *origin = origin.saturating_add(d);
+        let Some(rect) = self.viewport(desktop.viewport).translated(delta) else {
+            return;
+        };
+        if let Some(id) = carry
+            && !self.move_window(id, delta, actions)
+        {
+            return;
         }
-        if let Some(id) = carry {
-            self.move_window(id, delta);
-        }
+        self.start_view(desktop).rect = rect;
         actions.push(Action::Redraw);
     }
 
@@ -292,23 +286,21 @@ impl AxialWm {
         delta: [f64; 2],
         actions: &mut Vec<Action>,
     ) {
-        let mut state = match self.gesture.resize.take() {
-            Some(state) => state,
-            None => {
-                let Some(size) = requested_size(desktop, id) else {
-                    return;
-                };
-                self.gesture.target = Some(id);
-                resize_state(desktop, id, size, [0; 2])
-            }
-        };
-        let choose = self.drag.is_none();
-        let grid = self.grid;
-        if let Some(size) = state.motion(&mut self.window(id).placement, delta, grid, choose) {
-            self.start_window(id, desktop, actions);
-            actions.push(resize(id, size, true));
+        let rect = self.window(id).rect;
+        self.gesture.target = Some(id);
+        let state = self.gesture.resize.get_or_insert_default();
+        let next = state.motion(
+            rect,
+            delta,
+            self.grid,
+            desktop.size_limits(id).unwrap(),
+            self.drag.is_none(),
+        );
+        if next != rect {
+            self.start_window(id, actions);
+            self.window(id).rect = next;
+            actions.push(resize(id, next.size(), true));
         }
-        self.gesture.resize = Some(state);
     }
 
     fn relative_motion(
@@ -321,7 +313,7 @@ impl AxialWm {
         if delta == [0.; 2] {
             return;
         }
-        let delta = delta.map(|d| d / self.view.scale);
+        let delta = [delta[0], -delta[1]].map(|d| d / self.views[&desktop.viewport].scale);
         let focused = self.focused(desktop);
         if mode != Mode::Resize {
             let movement = self.gesture.motion.advance(delta, self.grid);
@@ -338,20 +330,6 @@ impl AxialWm {
             self.resize_motion(desktop, id, delta, actions);
         }
     }
-}
-
-fn requested_size(desktop: &DesktopView<'_>, id: WindowId) -> Option<[u32; 2]> {
-    let committed = desktop.window(id)?.size?;
-    Some(desktop.pending_size(id).unwrap_or(committed))
-}
-
-fn resize_state(desktop: &DesktopView<'_>, id: WindowId, size: [u32; 2], edges: [i8; 2]) -> Resize {
-    let mut limits = desktop.size_limits(id).unwrap();
-    for i in 0..2 {
-        let [min, max] = limits[i];
-        limits[i][1] = desktop.output_size[i].max(size[i]).clamp(min, max);
-    }
-    Resize::new(size, limits, edges)
 }
 
 fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
@@ -374,15 +352,24 @@ impl WindowManager for AxialWm {
         self.apply(desktop, plan)
     }
 
-    fn switch_viewport(&mut self, camera: Camera) -> Option<Camera> {
-        if self.bindings.mod_held() || self.drag.is_some() {
-            return None;
-        }
-        self.view_motion = None;
-        for window in &mut self.windows {
-            window.motion = None;
-        }
-        Some(self.view.switch_camera(camera))
+    fn set_viewport(&mut self, id: usize, rect: Rect) {
+        self.views.insert(id, Viewport::new(rect, self.grid));
+    }
+
+    fn remove_viewport(&mut self, id: usize) {
+        self.views.remove(&id);
+    }
+
+    fn viewport(&self, id: usize) -> Rect {
+        self.views[&id].rect
+    }
+
+    fn camera(&self, id: usize) -> Camera {
+        self.views[&id].camera()
+    }
+
+    fn can_switch_viewport(&self) -> bool {
+        !self.bindings.mod_held() && self.drag.is_none()
     }
 
     fn shaders(&self) -> &[ShaderSource] {
@@ -398,44 +385,40 @@ impl WindowManager for AxialWm {
         {
             self.finish(desktop, actions);
         }
-        let view = self.view;
+        let view = self.views[&desktop.viewport];
         match event {
-            Event::WorkAreaChanged => {
-                let size = work_area(desktop, false).1;
-                for window in &self.windows {
-                    if window.maximized && !window.fullscreen && desktop.window(window.id).is_some()
-                    {
-                        actions.push(Action::Configure(
-                            window.id,
-                            ConfigureRequest {
-                                size: Some(size),
-                                ..Default::default()
-                            },
-                        ));
-                    }
-                }
-            }
-            // Let the first XDG configure give the client its preferred size.
-            Event::WindowCreated(id) => self.windows.push(Window::new(id)),
+            Event::WindowCreated(id) => self.windows.push(Window::new(id, view.rect)),
             Event::WindowMapped(id) => {
                 let size = desktop.window(id).unwrap().size.unwrap();
-                let ([x, y], output) = work_area(desktop, false);
-                let mut camera = view.camera();
-                geometry::pan(&mut camera, [x, y].map(|n| f64::from(n) / view.scale));
-                let scale = fit(output, size).min(1.);
                 let cascade = if desktop.parent(id).is_some() {
                     0
                 } else {
                     (self.windows.len() - 1) % 6
                 };
-                let anchor = centered(camera, output, size, scale, cascade, self.grid);
+                let area =
+                    geometry::usable(view.rect, desktop.work_area, self.grid).unwrap_or(view.rect);
+                let normal = geometry::initial_rect(
+                    area,
+                    size,
+                    desktop.size_limits(id).unwrap(),
+                    self.grid,
+                    cascade,
+                );
                 let window = self.window(id);
-                window.placement = Placement {
-                    anchor,
-                    fraction: [0.; 2],
-                    far_edge: [false; 2],
-                    scale,
-                };
+                if window.fills() {
+                    window.restore = Some(normal);
+                } else {
+                    window.rect = normal;
+                    if size != normal.size() {
+                        actions.push(Action::Configure(
+                            id,
+                            ConfigureRequest {
+                                size: Some(normal.size()),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
                 self.show(id, desktop, actions);
             }
             Event::WindowUnmapped(id) | Event::WindowDestroyed(id) => {
@@ -445,7 +428,7 @@ impl WindowManager for AxialWm {
                 if matches!(event, Event::WindowDestroyed(_)) {
                     self.windows.retain(|w| w.id != id);
                 } else {
-                    *self.window(id) = Window::new(id);
+                    *self.window(id) = Window::new(id, view.rect);
                 }
                 actions.push(Action::Focus(self.top(desktop, false)));
             }
@@ -457,7 +440,7 @@ impl WindowManager for AxialWm {
             }
             Event::WindowRestoreRequested(id) => {
                 if self.window(id).minimized {
-                    self.start_window(id, desktop, actions);
+                    self.start_window(id, actions);
                     self.window(id).minimized = false;
                     actions.push(Action::Minimized(id, false));
                 }
@@ -466,26 +449,16 @@ impl WindowManager for AxialWm {
                 self.finish(desktop, actions);
                 self.show(id, desktop, actions);
                 if !self.window(id).fills() {
-                    let placement = self.window(id).placement;
-                    let size = requested_size(desktop, id).unwrap();
-                    let (origin, fraction) = placement.origin(size);
-                    let (offset, area) = work_area(desktop, false);
-                    self.start_view(desktop);
-                    let camera = &mut self.view.normal;
-                    camera.origin = origin;
-                    camera.fractional_offset = fraction;
-                    geometry::pan(
-                        camera,
-                        [0, 1].map(|i| {
-                            (f64::from(size[i]) * placement.scale - f64::from(area[i])) / 2.
-                                - f64::from(offset[i])
-                        }),
-                    );
-                    for i in 0..2 {
-                        camera.origin[i] =
-                            snap(camera.origin[i], camera.fractional_offset[i], self.grid[i]);
+                    let area = geometry::usable(view.rect, desktop.work_area, self.grid)
+                        .unwrap_or(view.rect);
+                    let dest = area.centered_on(self.window(id).rect, self.grid);
+                    let offset = [0, 1].map(|i| area.origin()[i] - view.rect.origin()[i]);
+                    let [Some(x), Some(y)] = [0, 1].map(|i| dest[i].checked_sub(offset[i])) else {
+                        return response;
+                    };
+                    if let Some(rect) = Rect::new([x, y], view.rect.size()) {
+                        self.start_view(desktop).rect = rect;
                     }
-                    camera.fractional_offset = [0.; 2];
                 }
             }
             Event::WindowStateRequested {
@@ -496,19 +469,27 @@ impl WindowManager for AxialWm {
                 if self.gesture.target == Some(id) {
                     self.finish(desktop, actions);
                 }
-                self.start_window(id, desktop, actions);
+                self.start_window(id, actions);
+                let grid = self.grid;
                 let window = self.window(id);
-                let was_filling = window.fills();
+                let old = (window.maximized, window.fullscreen);
                 window.maximized = maximized.unwrap_or(window.maximized);
                 window.fullscreen = fullscreen.unwrap_or(window.fullscreen);
-                let size = if window.fills() {
-                    if !was_filling {
-                        window.restore_size = desktop.window(id).and_then(|w| w.size);
+                if window.fills() {
+                    if old.1 != window.fullscreen || old == (false, false) {
+                        window.restore.get_or_insert(window.rect);
+                        let [w, h] = desktop.output_size;
+                        let area = if window.fullscreen {
+                            [0, 0, w as i32, h as i32]
+                        } else {
+                            desktop.work_area
+                        };
+                        window.rect = geometry::usable(view.rect, area, grid).unwrap_or(view.rect);
                     }
-                    Some(work_area(desktop, window.fullscreen).1)
-                } else {
-                    window.restore_size.take()
-                };
+                } else if let Some(rect) = window.restore.take() {
+                    window.rect = rect;
+                }
+                let size = Some(window.rect.size());
                 actions.push(Action::Configure(
                     id,
                     ConfigureRequest {
@@ -578,9 +559,9 @@ impl WindowManager for AxialWm {
                     }
                 }
                 if held != mod_before {
-                    self.start_view(desktop);
                     let scale = if held { self.animation.mod_zoom } else { 1. };
-                    self.view.zoom_at(desktop.pointer_position, scale);
+                    self.start_view(desktop)
+                        .zoom_at(desktop.pointer_position, scale);
                     actions.push(Action::Redraw);
                 }
                 // A modifier change ends the current grid gesture. Keeping a
@@ -614,8 +595,11 @@ impl WindowManager for AxialWm {
                     }
                     Some(Command::ResetView) => {
                         self.finish(desktop, actions);
-                        self.start_view(desktop);
-                        self.view = Viewport::default();
+                        let reset = Viewport::new(
+                            Rect::new([0; 2], desktop.output_size).unwrap(),
+                            self.grid,
+                        );
+                        self.start_view(desktop).rect = reset.rect;
                         actions.push(Action::Redraw);
                     }
                     Some(Command::Step(mode, axis, direction, shifted)) => {
@@ -631,7 +615,10 @@ impl WindowManager for AxialWm {
             } => {
                 if let Some(drag) = self.drag {
                     if grabbed {
-                        let world = [0, 1].map(|i| (position[i] - drag.last[i]) / self.view.scale);
+                        let world = [
+                            (position[0] - drag.last[0]) / view.scale,
+                            (drag.last[1] - position[1]) / view.scale,
+                        ];
                         self.drag = Some(ClientDrag {
                             last: position,
                             ..drag
@@ -642,8 +629,7 @@ impl WindowManager for AxialWm {
                         } else {
                             let movement = self.gesture.motion.advance(world, self.grid);
                             if movement != [0; 2] {
-                                self.start_window(id, desktop, actions);
-                                self.move_window(id, movement);
+                                self.move_window(id, movement, actions);
                             }
                         }
                         response.input = InputDisposition::Consume;
@@ -690,8 +676,8 @@ impl WindowManager for AxialWm {
                 if self.drag.is_none() && vertical != 0. {
                     let scale = (view.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
                     if scale != view.scale {
-                        self.start_view(desktop);
-                        self.view.zoom_at(desktop.pointer_position, scale);
+                        self.start_view(desktop)
+                            .zoom_at(desktop.pointer_position, scale);
                         actions.push(Action::Redraw);
                     }
                 }
@@ -703,33 +689,14 @@ impl WindowManager for AxialWm {
     }
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
-        // Screen-space transitions and Mod guides belong to the active viewport.
-        if let Some(camera) = desktop.viewport {
-            let mut view = self.view;
-            view.switch_camera(camera);
-            let items = self
-                .windows
-                .iter()
-                .filter(|w| !w.minimized)
-                .filter_map(|w| w.target(desktop, view))
-                .map(|(placement, _)| LayoutItem::Window(placement))
-                .collect();
-            return Layout {
-                overview: None,
-                camera,
-                items,
-                next_frame: false,
-            };
-        }
-        let (camera, guides, mut next_frame) = self.view_at(now);
+        let view = self.views[&desktop.viewport];
+        let (camera, guides, mut next_frame) = view.at(self.animation, now);
         let mut items = Vec::with_capacity(self.windows.len() + if guides > 0. { 5 } else { 0 });
         if guides > 0. && self.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
         for window in &self.windows {
-            if let Some((placement, active)) =
-                window.layout(desktop, self.view, self.animation, now)
-            {
+            if let Some((placement, active)) = window.layout(desktop, camera, self.animation, now) {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;
             }
@@ -737,7 +704,7 @@ impl WindowManager for AxialWm {
         if guides > 0. {
             let opacity = (self.animation.grid_opacity + 0.28).min(1.) * guides;
             animation::viewport_frame(
-                self.view.normal,
+                view.normal(),
                 camera,
                 desktop.output_size,
                 opacity,
@@ -746,45 +713,12 @@ impl WindowManager for AxialWm {
         }
         Layout {
             overview: (guides > 0.).then_some(camera),
-            camera: self.view.camera(),
+            camera: view.camera(),
+            render_camera: camera,
             items,
             next_frame,
         }
     }
-}
-
-fn work_area(desktop: &DesktopView<'_>, fullscreen: bool) -> ([i32; 2], [u32; 2]) {
-    let [x, y, w, h] = desktop.work_area;
-    if fullscreen {
-        ([0; 2], desktop.output_size)
-    } else {
-        ([x, y], [w.max(1) as u32, h.max(1) as u32])
-    }
-}
-
-fn fit(output: [u32; 2], size: [u32; 2]) -> f64 {
-    (f64::from(output[0]) / f64::from(size[0])).min(f64::from(output[1]) / f64::from(size[1]))
-}
-
-fn centered(
-    camera: Camera,
-    output: [u32; 2],
-    size: [u32; 2],
-    scale: f64,
-    cascade: usize,
-    grid: [u32; 2],
-) -> [i64; 2] {
-    [0, 1].map(|i| {
-        let margin = (f64::from(output[i]) / camera.scale - f64::from(size[i]) * scale) / 2.;
-        let offset = margin
-            + (cascade as f64 * f64::from(grid[i])).min(margin.max(0.))
-            + camera.fractional_offset[i];
-        snap(
-            camera.origin[i].saturating_add(offset.floor() as i64),
-            offset - offset.floor(),
-            grid[i],
-        )
-    })
 }
 
 #[cfg(test)]
@@ -806,7 +740,7 @@ mod tests {
         let point = [(1 << 60) + 400, -(1 << 60) + 200];
         let cursor = camera.screen_position(point, [0.; 2]);
         assert!((cursor[0] - 398.75).abs() < 1e-8);
-        assert!((cursor[1] - 200.25).abs() < 1e-8);
+        assert!((cursor[1] + 200.25).abs() < 1e-8);
         zoom(&mut camera, cursor, 2.75);
         let after = camera.screen_position(point, [0.; 2]);
         for i in 0..2 {
@@ -822,21 +756,5 @@ mod tests {
         };
         pan(&mut camera, [i64::MAX as f64, i64::MIN as f64]);
         assert_eq!(camera.origin, [i64::MAX, i64::MIN]);
-    }
-
-    #[test]
-    fn top_left_resize_anchors_the_committed_content_until_the_client_responds() {
-        let mut p = Placement {
-            anchor: [100, 200],
-            fraction: [0.; 2],
-            far_edge: [false; 2],
-            scale: 0.5,
-        };
-        p.anchor_resize([400, 240], [-1, -1]);
-        assert_eq!(p.origin([400, 240]).0, [100, 200]);
-        assert_eq!(p.origin([81, 41]), ([259, 299], [0.5, 0.5]));
-        assert_eq!(p.origin([80, 40]).0, [260, 300]);
-        p.anchor_resize([80, 40], [1, 0]);
-        assert_eq!(p.origin([180, 40]).0, [260, 300]);
     }
 }

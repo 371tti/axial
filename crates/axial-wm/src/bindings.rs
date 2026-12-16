@@ -185,8 +185,8 @@ impl Bindings {
         let directions = [
             (&s.left, 0, -1),
             (&s.right, 0, 1),
-            (&s.up, 1, -1),
-            (&s.down, 1, 1),
+            (&s.up, 1, 1),
+            (&s.down, 1, -1),
         ];
         for (value, mode) in [
             (&s.pan, Mode::Pan),
@@ -504,7 +504,7 @@ mod tests {
         for key in [133, 37, 64] {
             b.key(key, true, false);
         }
-        for (key, axis, direction) in [(113, 0, -1), (114, 0, 1), (111, 1, -1), (116, 1, 1)] {
+        for (key, axis, direction) in [(113, 0, -1), (114, 0, 1), (111, 1, 1), (116, 1, -1)] {
             assert_eq!(
                 b.key(key, true, false).1,
                 Some(Command::Step(Mode::CarryResize, axis, direction, false))
