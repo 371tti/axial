@@ -86,12 +86,17 @@ impl Decoder {
         Codec::new(&mut g, Mode::Decode, [640, 480])?;
         Ok(())
     }
-    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<vk::CommandBuffer> {
+    pub(crate) fn decode(
+        &mut self,
+        data: &[u8],
+        trace: impl Fn(&str),
+    ) -> Result<vk::CommandBuffer> {
         let h = header(data)?;
         let g = &self.gpu;
         let v = &mut self.video;
         let range = (data.len() as u64).next_multiple_of(v.align);
         ensure!(range <= CAPACITY, "AV1 bitstream too large");
+        trace("uploading AV1 bitstream");
         unsafe {
             let p = g
                 .map_memory(v.memory, 0, range, vk::MemoryMapFlags::empty())?
@@ -101,6 +106,7 @@ impl Decoder {
                 .write_bytes(0, range as usize - data.len());
             g.unmap_memory(v.memory);
         }
+        trace("beginning decode command buffer");
         let cmd = g.begin(g.codec)?;
         let family = vk::QUEUE_FAMILY_IGNORED;
         let dst = vk::ImageLayout::VIDEO_DECODE_DST_KHR;
@@ -156,7 +162,12 @@ impl Decoder {
             .dst_picture_resource(v.picture)
             .push(&mut av1);
         let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
+        let query = g.query != vk::QueryPool::null();
         unsafe {
+            if query {
+                g.cmd_reset_query_pool(cmd, g.query, 0, 1);
+            }
+            trace("vkCmdBeginVideoCodingKHR");
             g.video.cmd_begin_video_coding(
                 cmd,
                 &vk::VideoBeginCodingInfoKHR::default()
@@ -164,19 +175,29 @@ impl Decoder {
                     .video_session_parameters(g.params),
             );
             if v.first {
+                trace("vkCmdControlVideoCodingKHR");
                 g.video.cmd_control_video_coding(
                     cmd,
                     &vk::VideoCodingControlInfoKHR::default()
                         .flags(vk::VideoCodingControlFlagsKHR::RESET),
                 );
             }
+            if query {
+                g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
+            }
+            trace("vkCmdDecodeVideoKHR");
             api.cmd_decode_video(cmd, &info);
+            if query {
+                g.cmd_end_query(cmd, g.query, 0);
+            }
+            trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
         let cmd = g.begin(g.work)?;
         let barrier = |image, old, new| transition(g, cmd, image, old, new, family, family);
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
         if let Some(copy) = v.sample_copy {
+            trace("copying NV12 into a sampleable GPU image");
             let src = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
             let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
             barrier(v.image, dst, src);
@@ -190,9 +211,88 @@ impl Decoder {
             unsafe { g.cmd_copy_image(cmd, v.image, src, copy, target, &regions) };
             barrier(copy, target, sampled);
         } else {
+            trace("sampling decoded NV12 planes directly");
             barrier(v.image, dst, sampled);
         }
         v.first = false;
         Ok(cmd)
+    }
+}
+
+impl Decoder {
+    pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
+        eprintln!(
+            "probe: received {} bytes, initializing AV1 decoder",
+            data.len()
+        );
+        let mut gpu = Gpu::new(false, None, None)?;
+        let video = Codec::new(&mut gpu, Mode::Probe, size)?;
+        gpu.probe_pipeline =
+            gpu.compute_pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/summarize.spv")))?;
+        let (report, memory) = gpu.buffer(
+            vk::BufferCreateInfo::default()
+                .size(16)
+                .usage(vk::BufferUsageFlags::TRANSFER_DST),
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        )?;
+        let mut d = Self { gpu, video };
+        let cmd = d.decode(data, |step| eprintln!("probe: {step}"))?;
+        eprintln!("probe: converting and submitting GPU work");
+        let g = &d.gpu;
+        g.convert(d.video.size, d.video.size);
+        g.work_barrier(
+            vk::AccessFlags2::SHADER_WRITE,
+            vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE,
+        );
+        unsafe {
+            g.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, g.probe_pipeline);
+            g.cmd_dispatch(cmd, 1, 1, 1);
+            g.work_barrier(
+                vk::AccessFlags2::SHADER_WRITE,
+                vk::AccessFlags2::TRANSFER_READ,
+            );
+            g.cmd_copy_buffer(
+                cmd,
+                d.video.packed,
+                report,
+                &[vk::BufferCopy::default().size(16)],
+            );
+        }
+        g.execute(g.codec, g.work, None, None)?;
+        let status = if g.query != vk::QueryPool::null() {
+            let mut result = [vk::QueryResultStatusKHR::NOT_READY];
+            unsafe {
+                g.get_query_pool_results(
+                    g.query,
+                    0,
+                    &mut result,
+                    vk::QueryResultFlags::WITH_STATUS_KHR | vk::QueryResultFlags::WAIT,
+                )?;
+            }
+            Some(result[0])
+        } else {
+            None
+        };
+        let [low, high, rgb_low, rgb_high] = unsafe {
+            let ptr = g.map_memory(memory, 0, 16, vk::MemoryMapFlags::empty())?;
+            let ranges = ptr
+                .cast::<[u32; 4]>()
+                .read()
+                .map(|x| [x as u8, (x >> 8) as u8, (x >> 16) as u8]);
+            g.unmap_memory(memory);
+            ranges
+        };
+        eprintln!(
+            "probe: decode status={} YUV={low:?}..{high:?} RGB={rgb_low:?}..{rgb_high:?}",
+            status.map_or_else(|| "unsupported".into(), |s| format!("{s:?}"))
+        );
+        if let Some(status) = status {
+            ensure!(
+                status == vk::QueryResultStatusKHR::COMPLETE,
+                "AV1 decode status: {status:?}"
+            );
+        }
+        ensure!(high != [0; 3], "all sampled NV12 values are zero");
+        Ok(())
     }
 }

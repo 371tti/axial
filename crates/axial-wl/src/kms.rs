@@ -1,8 +1,11 @@
 use std::{
     collections::HashMap,
     error::Error,
+    fs::File,
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    os::unix::fs::MetadataExt,
+    path::Path,
     time::Duration,
 };
 
@@ -195,6 +198,22 @@ impl KmsDevice {
             outputs: vec![primary],
         })
     }
+}
+
+/// Exercise GBM allocation and AddFB2 without changing the display.
+/// The private DRM file owns every framebuffer and blob, including on early return.
+pub fn probe_scanout(
+    path: &Path,
+    name: Option<&str>,
+    hz: Option<u32>,
+    allocate: impl FnOnce(&OutputInfo) -> Result<[ScanoutTarget; 2]>,
+) -> Result<()> {
+    let fd = File::options().read(true).write(true).open(path)?;
+    let card = Card(fd.as_fd());
+    let config = Config::find(&card, fd.metadata()?.rdev(), name, hz)?;
+    let targets = allocate(&config.info)?;
+    config.prepare(&card, targets)?;
+    Ok(())
 }
 
 #[derive(Default)]

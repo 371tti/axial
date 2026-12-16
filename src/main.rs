@@ -9,6 +9,7 @@ const HELP: &str =
     "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats] [--capture | --no-capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
        axial --check-config [--config FILE]
        axial --print-config
+       axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
 
 Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+Alt+F1..F12 to switch TTY, Ctrl+Alt+Esc to exit.
 --config FILE   Read this YAML file instead of $XDG_CONFIG_HOME/axial/config.yaml
@@ -26,6 +27,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --duration  Exit automatically after this many seconds
 --mod       Physical key used as Mod: super, leftsuper, rightsuper, home, capslock, or Linux evdev keycode
 --grid      Fixed snap grid, e.g. 128x128
+--probe     Render and register two DRM framebuffers without changing the display
 --          Launch a Wayland client and exit when it finishes";
 
 fn main() -> ExitCode {
@@ -49,6 +51,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     let mut mod_key = env::var_os("AXIAL_MOD");
     let mut grid = env::var_os("AXIAL_GRID");
     let mut capture = None;
+    let mut probe = None;
     let mut config = None;
     let mut check = false;
     let mut args = env::args_os().skip(1);
@@ -68,6 +71,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             }
             Some("--config") => config = Some(PathBuf::from(value()?)),
             Some("--check-config") => check = true,
+            Some("--probe") => probe = Some(PathBuf::from(value()?)),
             Some("--headless") => {
                 options.headless = Some(parse_size(&string(value()?, "--headless")?)?);
             }
@@ -108,14 +112,27 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument {arg:?}, use --help for usage").into()),
         }
     }
+    if (options.headless.is_some()
+        || !options.secondary.is_empty()
+        || options.stats
+        || capture.is_some()
+        || options.screencopy
+        || !options.agents.is_empty())
+        && (check || probe.is_some())
+    {
+        return Err("session options cannot be combined with --probe or --check-config".into());
+    }
+    if let Some(path) = probe {
+        if !options.command.is_empty() || options.duration.is_some() || check || config.is_some() {
+            return Err(
+                "--probe cannot be combined with --config, --check-config, --duration or a command"
+                    .into(),
+            );
+        }
+        return axial_core::probe(&path, options.output.as_deref(), options.hz);
+    }
     if check
-        && (options.headless.is_some()
-            || !options.secondary.is_empty()
-            || options.stats
-            || capture.is_some()
-            || options.screencopy
-            || !options.agents.is_empty()
-            || !options.command.is_empty()
+        && (!options.command.is_empty()
             || options.duration.is_some()
             || options.output.is_some()
             || options.hz.is_some())

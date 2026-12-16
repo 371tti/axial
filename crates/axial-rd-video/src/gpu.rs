@@ -76,6 +76,7 @@ pub struct Gpu {
     pub params: vk::VideoSessionParametersKHR,
     pub query: vk::QueryPool,
     pub pipeline: vk::Pipeline,
+    pub probe_pipeline: vk::Pipeline,
     pub layout: vk::PipelineLayout,
     pub descriptors: vk::DescriptorPool,
     pub bindings: vk::DescriptorSetLayout,
@@ -229,6 +230,7 @@ impl Gpu {
                 params: Default::default(),
                 query: Default::default(),
                 pipeline: Default::default(),
+                probe_pipeline: Default::default(),
                 layout: Default::default(),
                 descriptors: Default::default(),
                 bindings: Default::default(),
@@ -431,6 +433,7 @@ impl Drop for Gpu {
             self.destroy_fence(self.fence, None);
             self.destroy_semaphore(self.handoff, None);
             self.destroy_query_pool(self.query, None);
+            self.destroy_pipeline(self.probe_pipeline, None);
             self.destroy_pipeline(self.pipeline, None);
             self.destroy_pipeline_layout(self.layout, None);
             self.destroy_descriptor_pool(self.descriptors, None);
@@ -534,7 +537,7 @@ impl Gpu {
         self.pipeline = self.compute_pipeline(shader)?;
         Ok(())
     }
-    fn compute_pipeline(&self, shader: &[u8]) -> Result<vk::Pipeline> {
+    pub fn compute_pipeline(&self, shader: &[u8]) -> Result<vk::Pipeline> {
         unsafe {
             let words = ash::util::read_spv(&mut std::io::Cursor::new(shader))?;
             let module = self

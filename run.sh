@@ -29,7 +29,7 @@ launch=("${CARGO_TARGET_DIR:-target}/debug/axial")
 for arg in "$@"; do
     case $arg in
         --) break ;;
-        --check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
+        --probe|--check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
     esac
 done
 if [[ -x /usr/bin/grim || -x /usr/lib/xdg-desktop-portal-wlr ]]; then set -- --screencopy "$@"; fi

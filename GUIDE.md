@@ -296,11 +296,14 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
    ```sh
    cargo run -p axial-rd-client -- alice@192.168.1.10 --list
+   cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --size 1920x1080
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
    ```
 
-ウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+`--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+
+映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。`probe: decode status` にはドライバーの復号結果（未対応なら `unsupported`）と、色変換直前の NV12 画像から読んだ YUV・変換後の RGB の各成分の最小値と最大値が出ます。64×64 点の抜き取りで、画像は保存しません。`sampling decoded NV12 planes directly` は直接参照、`copying NV12 into a sampleable GPU image` は GPU 内で画像を転送してから参照したことを示します。次に `--probe` を `--stats` に替えて対話接続します。`video GPU` に使用中の GPU とキュー、`video first frame` に最初のフレームの処理段階が出ます。`present returned` は表示要求の呼び出しが戻ったことを示します。
 
 入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数` と同じ番号の `acknowledged` が出ます。後者はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
 
@@ -402,9 +405,13 @@ export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
 cargo test --workspace --locked -- --ignored --nocapture
+grep -H '^connected$' /sys/class/drm/card*-*/status
+target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 ```
 
 `offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。`control` はヘッドレスで主画面の読み取り制限、Seat ごとの画像・操作の独立性、再接続時のキーとボタンの解放を確認します。
+
+`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
 
 ## TTY での表示確認
 

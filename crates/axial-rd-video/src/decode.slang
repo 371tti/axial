@@ -32,3 +32,25 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint3 bytes = uint3(round(saturate(bgr) * 255.0));
     bgra[id.y * frame.outputSize.x + id.x] = packBytes(bytes) | 0xff000000;
 }
+
+// Probe only. The converted image is disposable after the last sample.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void summarize() {
+    uint3 yuvMin = 255, yuvMax = 0;
+    uint3 rgbMin = 255, rgbMax = 0;
+    for (uint i = 0; i < 4096; ++i) {
+        uint2 pixel = uint2(i % 64, i / 64) * frame.size / 64;
+        uint3 yuv = uint3(readNV12(pixel));
+        uint value = bgra[pixel.y * frame.outputSize.x + pixel.x];
+        uint3 rgb = uint3(value >> 16, value >> 8, value) & 255;
+        yuvMin = min(yuvMin, yuv);
+        yuvMax = max(yuvMax, yuv);
+        rgbMin = min(rgbMin, rgb);
+        rgbMax = max(rgbMax, rgb);
+    }
+    bgra[0] = packBytes(yuvMin);
+    bgra[1] = packBytes(yuvMax);
+    bgra[2] = packBytes(rgbMin);
+    bgra[3] = packBytes(rgbMax);
+}

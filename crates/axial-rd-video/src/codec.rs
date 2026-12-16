@@ -10,6 +10,7 @@ pub const CAPACITY: u64 = 4 << 20;
 pub enum Mode {
     Encode,
     Decode,
+    Probe,
 }
 pub struct Codec {
     pub size: vk::Extent2D,
@@ -60,6 +61,23 @@ impl Codec {
             // Only append to a non-empty chain. Never thread feedback through the profile.
             let query = unsafe { query.extend(&mut query_profile) }.push(&mut feedback);
             g.query = unsafe { g.create_query_pool(&query, None)? };
+        }
+        if matches!(mode, Mode::Probe) {
+            let api = &g.instance.api;
+            let mut status = vk::QueueFamilyQueryResultStatusPropertiesKHR::default();
+            let count = unsafe { api.get_physical_device_queue_family_properties2_len(g.physical) };
+            let mut families = vec![vk::QueueFamilyProperties2::default(); count];
+            families[g.codec.family as usize] =
+                vk::QueueFamilyProperties2::default().push(&mut status);
+            unsafe { api.get_physical_device_queue_family_properties2(g.physical, &mut families) };
+            if status.query_result_status_support != 0 {
+                let query = vk::QueryPoolCreateInfo::default()
+                    .query_type(vk::QueryType::RESULT_STATUS_ONLY_KHR)
+                    .query_count(1);
+                let mut query_profile = profile;
+                let query = unsafe { query.extend(&mut query_profile) };
+                g.query = unsafe { g.create_query_pool(&query, None)? };
+            }
         }
         let mut ec = vk::VideoEncodeCapabilitiesKHR::default();
         let mut ea = vk::VideoEncodeAV1CapabilitiesKHR::default();
