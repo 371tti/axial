@@ -1060,7 +1060,7 @@ impl<W: WindowManager> Runtime<W> {
                             if let CaptureSource::Virtual(id) = source {
                                 self.control.begin_virtual_frame(
                                     id,
-                                    &list.visible,
+                                    list.visible,
                                     &list.previews,
                                     &callbacks.physical,
                                     &callbacks.due,
@@ -1254,7 +1254,6 @@ impl<W: WindowManager> Runtime<W> {
                         continue;
                     };
                     Some(match request {
-                        ToplevelRequest::Activate => Event::WindowActivateRequested(window),
                         ToplevelRequest::Restore => Event::WindowRestoreRequested(window),
                         ToplevelRequest::Close => Event::WindowCloseRequested(window),
                         ToplevelRequest::Minimize => Event::WindowMinimizeRequested(window),
@@ -1340,7 +1339,8 @@ impl<W: WindowManager> Runtime<W> {
             | Event::WindowMoveRequest { window: w, .. }
             | Event::WindowResizeRequest { window: w, .. } => self.desktop.windows.contains_key(&w),
             Event::WindowActivateRequested(_)
-                if self.control.keyboard_is_grabbed()
+                if self.input_locked()
+                    || self.control.keyboard_is_grabbed()
                     || self.control.pointer_is_grabbed()
                     || self.desktop.views[&self.input_target().0]
                         .exclusive_layer(self.control.selected_seat())

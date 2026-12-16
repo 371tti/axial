@@ -559,7 +559,6 @@ type FrameBatch = Vec<Submitted>;
 
 #[derive(Default)]
 pub(super) struct Frames {
-    visible: HashSet<WlSurface>,
     submitted: FrameBatch,
     flipping: FrameBatch,
     virtual_output: Option<Output>,
@@ -567,7 +566,9 @@ pub(super) struct Frames {
 
 impl WaylandControl {
     pub fn has_callbacks(&self, output: usize) -> bool {
-        self.callbacks_requested(&self.frames[output].visible)
+        self.visible
+            .get(&self.state.outputs[output])
+            .is_some_and(|surfaces| self.callbacks_requested(surfaces))
     }
 
     pub fn callbacks_requested(&self, surfaces: &HashSet<WlSurface>) -> bool {
@@ -592,18 +593,16 @@ impl WaylandControl {
         );
         Self::collect_callbacks(&mut frames.submitted, visible.iter(), true, |_| true);
         if self.state.output_globals[output].is_some() {
-            self.update_membership(output, visible);
+            self.update_membership(self.state.outputs[output].clone(), visible);
         }
     }
 
-    pub(super) fn update_membership(&mut self, output: usize, visible: HashSet<WlSurface>) {
-        let frames = &mut self.frames[output];
-        let monitor = &self.state.outputs[output];
-        for (surface, entered) in frames
-            .visible
+    pub(super) fn update_membership(&mut self, monitor: Output, visible: HashSet<WlSurface>) {
+        let previous = self.visible.remove(&monitor).unwrap_or_default();
+        for (surface, entered) in previous
             .difference(&visible)
             .map(|s| (s, false))
-            .chain(visible.difference(&frames.visible).map(|s| (s, true)))
+            .chain(visible.difference(&previous).map(|s| (s, true)))
         {
             if entered {
                 monitor.enter(surface);
@@ -611,10 +610,12 @@ impl WaylandControl {
                 monitor.leave(surface);
             }
             if let Some(top) = self.state.foreign_toplevel_handles.get_mut(&surface.id()) {
-                top.output_changed(monitor, entered);
+                top.output_changed(&monitor, entered);
             }
         }
-        frames.visible = visible;
+        if !visible.is_empty() {
+            self.visible.insert(monitor, visible);
+        }
     }
 
     pub fn preview_deadline(
@@ -653,13 +654,14 @@ impl WaylandControl {
     pub fn begin_virtual_frame(
         &mut self,
         id: usize,
-        visible: &HashSet<WlSurface>,
+        visible: HashSet<WlSurface>,
         previews: &HashSet<WlSurface>,
         physical: &HashSet<WlSurface>,
         due: &HashSet<WlSurface>,
     ) {
         let frames = &mut self.frames[0];
-        frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
+        let monitor = self.state.viewport_outputs[&id].0.clone();
+        frames.virtual_output = Some(monitor.clone());
         // A capture must not consume an update awaiting a physical page flip.
         Self::collect_callbacks(
             &mut frames.submitted,
@@ -673,6 +675,7 @@ impl WaylandControl {
             true,
             |s| due.contains(s),
         );
+        self.update_membership(monitor, visible);
     }
 
     pub fn begin_window_frame(

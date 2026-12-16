@@ -19,7 +19,7 @@ pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     error::Error,
     io,
     os::fd::{AsFd, OwnedFd},
@@ -181,7 +181,6 @@ pub enum WlEvent {
 }
 
 pub enum ToplevelRequest {
-    Activate,
     Restore,
     Close,
     Maximize,
@@ -310,8 +309,6 @@ impl SeatHandler for ProtocolState {
     }
 }
 
-impl OutputHandler for ProtocolState {}
-
 impl SelectionHandler for ProtocolState {
     type SelectionUserData = ();
 }
@@ -371,6 +368,7 @@ pub struct WaylandControl {
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     frames: Vec<surface::Frames>,
+    visible: HashMap<Output, HashSet<WlSurface>>,
 }
 
 impl WaylandControl {
@@ -526,6 +524,7 @@ impl WaylandControl {
             keyboard,
             pointer,
             frames: vec![Default::default()],
+            visible: HashMap::new(),
         })
     }
 
@@ -596,7 +595,7 @@ impl WaylandControl {
         if let Some(lock) = &mut self.state.lock {
             lock.disconnect(index);
         }
-        self.update_membership(index, Default::default());
+        self.update_membership(self.state.outputs[index].clone(), Default::default());
         let state = &mut self.state;
         state
             .copies
@@ -671,6 +670,7 @@ impl WaylandControl {
 
     pub fn unpublish_viewport(&mut self, index: usize) {
         if let Some((output, global)) = self.state.viewport_outputs.remove(&index) {
+            self.update_membership(output.clone(), Default::default());
             self.state.close_layers(&output);
             self.state.display.remove_global::<ProtocolState>(global);
         }

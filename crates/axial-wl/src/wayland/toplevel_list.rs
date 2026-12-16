@@ -97,7 +97,7 @@ fn metadata(surface: &ToplevelSurface) -> (String, String) {
     })
 }
 
-use super::{ForeignToplevelHandle, ToplevelRequest, WaylandControl, WlEvent};
+use super::{ForeignToplevelHandle, OutputHandler, ToplevelRequest, WaylandControl, WlEvent, wl_output};
 use smithay::{
     input::Seat,
     output::Output,
@@ -117,6 +117,22 @@ pub(super) struct Mapped {
     flags: [bool; 3],
     handles: Vec<Handle>,
     outputs: Vec<Output>,
+}
+
+impl OutputHandler for ProtocolState {
+    fn output_bound(&mut self, output: Output, resource: wl_output::WlOutput) {
+        // A viewport may have submitted a frame before the shell binds its output.
+        for top in self.foreign_toplevel_handles.values() {
+            if top.outputs.contains(&output) {
+                for handle in &top.handles {
+                    if handle.id().same_client_as(&resource.id()) {
+                        handle.output_enter(&resource);
+                        handle.done();
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Mapped {
@@ -246,7 +262,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
 impl Dispatch<Handle, ObjectId> for ProtocolState {
     fn request(
         state: &mut Self,
-        _: &Client,
+        client: &Client,
         resource: &Handle,
         request: handle::Request,
         key: &ObjectId,
@@ -262,10 +278,16 @@ impl Dispatch<Handle, ObjectId> for ProtocolState {
             return;
         }
         let op = match request {
-            Activate { seat }
-                if Seat::<Self>::from_resource(&seat).is_some_and(|s| s.name() == "seat0") =>
-            {
-                ToplevelRequest::Activate
+            Activate { seat } => {
+                let Some(seat) = Seat::from_resource(&seat) else {
+                    return;
+                };
+                let surface = mapped.surface.wl_surface().clone();
+                let source = state.shell_activation_seat(client, seat);
+                state
+                    .events
+                    .push_back(WlEvent::ActivationRequested(source.name().into(), surface));
+                return;
             }
             SetMaximized => ToplevelRequest::Maximize,
             UnsetMaximized => ToplevelRequest::Unmaximize,

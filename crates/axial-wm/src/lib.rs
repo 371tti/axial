@@ -501,17 +501,17 @@ impl WindowManager for AxialWm {
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, actions);
                 self.show(id, desktop, actions);
-                if !self.window(id).fills() {
-                    let area = geometry::usable(view.rect, desktop.work_area, self.grid)
-                        .unwrap_or(view.rect);
-                    let dest = area.centered_on(self.window(id).rect, self.grid);
-                    let offset = [0, 1].map(|i| area.origin()[i] - view.rect.origin()[i]);
-                    let [Some(x), Some(y)] = [0, 1].map(|i| dest[i].checked_sub(offset[i])) else {
-                        return response;
-                    };
-                    if let Some(rect) = Rect::new([x, y], view.rect.size()) {
-                        self.start_view(desktop).rect = rect;
-                    }
+                let area = if self.window(id).fullscreen {
+                    view.rect
+                } else {
+                    geometry::usable(view.rect, desktop.work_area, self.grid).unwrap_or(view.rect)
+                };
+                let dest = area.centered_on(self.window(id).rect, self.grid);
+                let offset = [0, 1].map(|i| area.origin()[i] - view.rect.origin()[i]);
+                if let [Some(x), Some(y)] = [0, 1].map(|i| dest[i].checked_sub(offset[i]))
+                    && let Some(rect) = Rect::new([x, y], view.rect.size())
+                {
+                    self.start_view(desktop).rect = rect;
                 }
             }
             Event::WindowStateRequested {

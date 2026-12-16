@@ -1,7 +1,7 @@
 use super::{ProtocolState, Serial, WlEvent};
 use smithay::{
     input::Seat,
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
     wayland::xdg_activation::{
         XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
     },
@@ -16,6 +16,49 @@ pub(super) struct Press {
     pub focus: WlSurface,
     pub at: Instant,
     pub issued: bool,
+}
+
+impl ProtocolState {
+    pub(super) fn shell_activation_seat(
+        &mut self,
+        client: &Client,
+        seat: Seat<Self>,
+    ) -> Seat<Self> {
+        // Some shells bind every wl_seat, but request input devices on only one
+        // and pass the last advertised seat to activate (which has no serial).
+        let has_pointer = |s: &Seat<Self>| {
+            s.get_pointer()
+                .unwrap()
+                .client_pointers(client)
+                .next()
+                .is_some()
+        };
+        if has_pointer(&seat)
+            || seat
+                .get_keyboard()
+                .unwrap()
+                .client_keyboards(client)
+                .next()
+                .is_some()
+        {
+            return seat;
+        }
+        let mut clicks = self.last_press.iter_mut().filter(|(source, press)| {
+            press.release.is_some()
+                && !press.issued
+                && press.at.elapsed() <= LIFETIME
+                && press.focus.client().as_ref() == Some(client)
+                && self.layer_surfaces.contains_key(&press.focus)
+                && has_pointer(source)
+        });
+        if let Some((source, press)) = clicks.next()
+            && clicks.next().is_none()
+        {
+            press.issued = true;
+            return source.clone();
+        }
+        seat
+    }
 }
 
 impl XdgActivationHandler for ProtocolState {
