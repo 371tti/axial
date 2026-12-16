@@ -69,7 +69,7 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
         };
         window.set_cursor_visible(self.input.is_none());
         // Win32 only exposes the HWND on the event loop thread.
-        let mut player = match Presenter::new(window.clone(), self.source) {
+        let mut player = match Presenter::new(window.clone(), self.source, self.stats.is_some()) {
             Ok(player) => player,
             Err(e) => return self.user_event(events, e),
         };

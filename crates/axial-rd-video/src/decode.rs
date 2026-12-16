@@ -86,7 +86,7 @@ impl Decoder {
         Codec::new(&mut g, false, [640, 480])?;
         Ok(())
     }
-    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<()> {
+    pub(crate) fn decode(&mut self, data: &[u8]) -> Result<vk::CommandBuffer> {
         let h = header(data)?;
         let g = &self.gpu;
         let v = &mut self.video;
@@ -176,6 +176,9 @@ impl Decoder {
                 family,
                 family,
             );
+        }
+        let cmd = g.begin(g.work)?;
+        unsafe {
             g.cmd_copy_image_to_buffer(
                 cmd,
                 v.image,
@@ -183,9 +186,13 @@ impl Decoder {
                 v.packed,
                 &v.planes(),
             );
+            g.work_barrier(
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::TRANSFER_READ,
+            );
         }
         v.first = false;
-        Ok(())
+        Ok(cmd)
     }
 }
 
@@ -203,7 +210,6 @@ impl Decoder {
         let mut d = Self { gpu, video };
         d.decode(data)?;
         let g = &d.gpu;
-        g.begin(g.work)?;
         g.convert(d.video.size, d.video.size);
         g.execute(g.codec, g.work, None, None)
     }

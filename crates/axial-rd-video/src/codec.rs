@@ -150,7 +150,10 @@ impl Codec {
                 vk::ImageUsageFlags::TRANSFER_SRC,
             )
         };
-        let info = vk::ImageCreateInfo::default()
+        // Only the work queue is guaranteed to support copies. Share the NV12
+        // image across queues; the packed buffer stays on the work queue.
+        let families = [g.work.family, g.codec.family];
+        let mut info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(NV12)
             .extent(vk::Extent3D {
@@ -163,6 +166,11 @@ impl Codec {
             .samples(vk::SampleCountFlags::TYPE_1)
             .usage(picture_use | copy_use)
             .push(&mut list);
+        if families[0] != families[1] {
+            info = info
+                .sharing_mode(vk::SharingMode::CONCURRENT)
+                .queue_family_indices(&families);
+        }
         let image = g.image(&info)?;
         let mem = g.alloc(
             unsafe { g.get_image_memory_requirements(image) },
@@ -177,19 +185,13 @@ impl Codec {
             .coded_extent(size)
             .image_view_binding(view);
         let pitch = width.next_multiple_of(4);
-        let families = [g.work.family, g.codec.family];
-        let mut buffer = vk::BufferCreateInfo::default()
+        let buffer = vk::BufferCreateInfo::default()
             .size((pitch * height * 3 / 2) as u64)
             .usage(
                 vk::BufferUsageFlags::STORAGE_BUFFER
                     | vk::BufferUsageFlags::TRANSFER_DST
                     | vk::BufferUsageFlags::TRANSFER_SRC,
             );
-        if families[0] != families[1] {
-            buffer = buffer
-                .sharing_mode(vk::SharingMode::CONCURRENT)
-                .queue_family_indices(&families);
-        }
         let (packed, _) = g.buffer(buffer, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
         Ok(Self {
             size,

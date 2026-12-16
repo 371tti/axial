@@ -12,7 +12,7 @@
 
 ## 情報待ち
 
-- [ ] **#28 P0**　Windows での RD 入力。対話接続時の `the underlying handle is not available` を修正し、実機確認待ち。[`--stats` 付きで接続](docs/remote-desktop.md#入力の到達確認)し、ウィンドウが開くことと、旧 RD で映像更新中も入力が時々しか届かなかった症状の有無を確認する。再発時は操作内容と `queued`・`acknowledged` のログで切り分ける。
+- [ ] **#28 P0**　Windows / Core Ultra 7 Gen 2、1920×1080 の RD 対話接続で、ウィンドウが開き最初の入力応答後に `0xc0000005` で終了する。コピー先キュー変更後の実機結果待ち。`--probe` の成否と [`--stats`](GUIDE.md#リモートデスクトップ) の `video GPU`・最後の `video first frame` を確認する。表示が続くようになったら、旧 RD で映像更新中も入力が時々しか届かなかった症状を `queued`・`acknowledged` で確認する。
 
 ## 新規報告
 

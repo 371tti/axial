@@ -343,6 +343,21 @@ impl Gpu {
         }
         Ok(q.cmd)
     }
+    pub fn work_barrier(&self, src: vk::AccessFlags2, dst: vk::AccessFlags2) {
+        let stages =
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::ALL_TRANSFER;
+        let barrier = vk::MemoryBarrier2::default()
+            .src_stage_mask(stages)
+            .src_access_mask(src)
+            .dst_stage_mask(stages)
+            .dst_access_mask(dst);
+        unsafe {
+            self.cmd_pipeline_barrier2(
+                self.work.cmd,
+                &vk::DependencyInfo::default().memory_barriers(&[barrier]),
+            );
+        }
+    }
     pub fn execute(
         &self,
         first: Queue,

@@ -20,11 +20,12 @@ pub struct Presenter<W> {
     rgb: vk::Buffer,
     image: vk::Image,
     extent: vk::Extent2D,
+    trace_first_frame: bool,
     // Drop the window after the decoder has destroyed its Vulkan surface.
     _window: W,
 }
 impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
-    pub fn new(window: W, size: [u32; 2]) -> Result<Self> {
+    pub fn new(window: W, size: [u32; 2], stats: bool) -> Result<Self> {
         let mut g = Gpu::new(
             false,
             Some((
@@ -39,6 +40,19 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             )),
             None,
         )?;
+        if stats {
+            let api = &g.instance.api;
+            let props = unsafe { api.get_physical_device_properties(g.physical) };
+            let queues = unsafe { api.get_physical_device_queue_family_properties(g.physical) };
+            let flags = queues[g.codec.family as usize].queue_flags;
+            eprintln!(
+                "video GPU={} driver={:#x} decode={} ({flags:?}) graphics={}",
+                props.device_name_as_c_str()?.to_string_lossy(),
+                props.driver_version,
+                g.codec.family,
+                g.work.family
+            );
+        }
         let video = Codec::new(&mut g, false, size)?;
         let formats = unsafe {
             g.instance
@@ -92,6 +106,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             rgb,
             image,
             extent: Default::default(),
+            trace_first_frame: stats,
             _window: window,
         })
     }
@@ -157,6 +172,13 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             return Ok(());
         }
         let requested = vk::Extent2D { width, height };
+        let first = self.trace_first_frame;
+        let trace = |step: &str| {
+            if first {
+                eprintln!("video first frame: {step}");
+            }
+        };
+        trace("acquiring swapchain image");
         if requested != self.extent {
             self.resize(requested)?;
         }
@@ -175,9 +197,10 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             }
             Err(e) => return Err(e).context("acquire video surface"),
         };
-        self.decoder.decode(frame)?;
+        trace("recording AV1 decode");
+        let cmd = self.decoder.decode(frame)?;
+        trace("recording color conversion and blit");
         let g = &self.decoder.gpu;
-        let cmd = g.begin(g.work)?;
         let size = self.decoder.video.size;
         g.convert(size, size);
         let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
@@ -198,14 +221,9 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             ]
         };
         unsafe {
-            let ready = vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_READ);
-            g.cmd_pipeline_barrier2(
-                cmd,
-                &vk::DependencyInfo::default().memory_barriers(&[ready]),
+            g.work_barrier(
+                vk::AccessFlags2::SHADER_WRITE,
+                vk::AccessFlags2::TRANSFER_READ,
             );
             barrier(self.image, vk::ImageLayout::UNDEFINED, dst);
             let copy = vk::BufferImageCopy::default()
@@ -226,7 +244,9 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             g.cmd_blit_image(cmd, self.image, src, swap, dst, &[blit], vk::Filter::LINEAR);
             barrier(swap, dst, vk::ImageLayout::PRESENT_SRC_KHR);
             let done = self.finished[i as usize];
+            trace("submitting GPU work");
             g.execute(g.codec, g.work, Some(self.acquire), Some(done))?;
+            trace("GPU complete, presenting");
             let result = self.api.queue_present(
                 g.work.handle,
                 &vk::PresentInfoKHR::default()
@@ -241,6 +261,8 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 }
                 Err(e) => return Err(e.into()),
             }
+            trace("present returned");
+            self.trace_first_frame = false;
         }
         Ok(())
     }

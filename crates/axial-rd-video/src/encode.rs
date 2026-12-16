@@ -133,7 +133,11 @@ impl Encoder {
     fn encode(&mut self) -> Result<Vec<u8>> {
         let g = &self.gpu;
         let v = &mut self.video;
-        let cmd = g.begin(g.codec)?;
+        let cmd = g.work.cmd;
+        g.work_barrier(
+            vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
+            vk::AccessFlags2::TRANSFER_READ,
+        );
         let family = vk::QUEUE_FAMILY_IGNORED;
         let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
         transition(
@@ -147,7 +151,6 @@ impl Encoder {
         );
         unsafe {
             g.cmd_copy_buffer_to_image(cmd, v.packed, v.image, dst, &v.planes());
-            g.cmd_reset_query_pool(cmd, g.query, 0, 1);
         }
         transition(
             g,
@@ -158,6 +161,10 @@ impl Encoder {
             family,
             family,
         );
+        let cmd = g.begin(g.codec)?;
+        unsafe {
+            g.cmd_reset_query_pool(cmd, g.query, 0, 1);
+        }
         let rate = || {
             vk::VideoEncodeRateControlInfoKHR::default()
                 .rate_control_mode(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
@@ -273,9 +280,8 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
             );
         }
         let data = enc.encode()?;
-        dec.decode(&data)?;
+        let cmd = dec.decode(&data)?;
         let g = &dec.gpu;
-        let cmd = g.begin(g.work)?;
         unsafe {
             g.cmd_copy_buffer(
                 cmd,
