@@ -1,259 +1,157 @@
-//! One pool connection per TCP session. Closing it releases keys, seat and viewport.
-use axial_rd_protocol::HELLO;
 mod account;
-mod convert;
-mod lan;
-mod shared;
-mod video;
-use std::{
-    env,
-    io::{self, BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
-    os::unix::net::UnixStream,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    sync::mpsc,
-    time::{Duration, Instant},
-};
-use video::Video;
+mod desktop;
 
-fn line(reader: &mut impl BufRead) -> io::Result<String> {
-    let mut text = String::new();
-    reader.take(256).read_line(&mut text)?;
-    if !text.ends_with('\n') {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    text.pop();
-    Ok(text)
+use anyhow::{Context, Result, bail, ensure};
+use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, receive, send};
+use quinn::{Connection, Endpoint};
+use serde::Deserialize;
+use std::{env, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{sync::Semaphore, time::timeout};
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    port: u16,
+    fps: u32,
+    bitrate: u32,
 }
-
-struct Session(BufReader<UnixStream>);
-
-impl Session {
-    fn open(resolution: &str) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let dir = env::var_os("XDG_RUNTIME_DIR")
-            .ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?;
-        let socket = UnixStream::connect(PathBuf::from(dir).join("axial-pool.sock"))?;
-        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let mut seat = Self(BufReader::new(socket));
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        seat.command(&format!(
-            "session rd-{}-{id}{resolution}",
-            std::process::id()
-        ))?;
-        Ok(seat)
-    }
-
-    fn command(&mut self, command: &str) -> io::Result<String> {
-        writeln!(self.0.get_mut(), "{command}")?;
-        let reply = line(&mut self.0)?;
-        reply
-            .strip_prefix("OK ")
-            .map(str::to_owned)
-            .ok_or_else(|| io::Error::other(reply))
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            port: rd::PORT,
+            fps: 60,
+            bitrate: 12_000_000,
+        }
     }
 }
 
-fn serve(
-    socket: TcpStream,
-    lan: std::sync::Arc<lan::Lan>,
-    handshake: std::sync::Arc<()>,
-) -> io::Result<()> {
-    socket.set_nodelay(true)?;
-    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut peer = BufReader::new(socket);
-    let hello = line(&mut peer)?;
-    let Some(resolution) = hello.strip_prefix(HELLO) else {
-        writeln!(peer.get_mut(), "ERR expected {HELLO}")?;
-        return Err(io::ErrorKind::InvalidData.into());
-    };
-    if !resolution.is_empty()
-        && !resolution
-            .strip_prefix(' ')
-            .is_some_and(|s| axial_rd_protocol::resolution(s).is_ok())
-    {
-        writeln!(peer.get_mut(), "ERR invalid resolution")?;
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let destination = lan.negotiate(&mut peer)?;
-    let mut seat = match Session::open(resolution) {
-        Ok(s) => s,
-        Err(e) => {
-            writeln!(
-                peer.get_mut(),
-                "ERR session unavailable; check Axial and free preallocated_seats"
-            )?;
-            return Err(e);
-        }
-    };
-    drop(handshake);
-    let info = seat.command("info")?;
-    let mut fields = info.split_ascii_whitespace();
-    let (Some(w), Some(h)) = (fields.next(), fields.next()) else {
-        return Err(io::ErrorKind::InvalidData.into());
-    };
-    let (width, height) = match axial_rd_protocol::dimensions(w, h) {
-        Ok(size) => size,
-        Err(e) => {
-            writeln!(peer.get_mut(), "ERR {e}")?;
-            return Err(io::Error::new(io::ErrorKind::InvalidData, e));
-        }
-    };
-    let mut control = peer.get_ref().try_clone()?;
-    eprintln!("axial-rd: connected {destination} · {w}x{h}");
-    writeln!(control, "OK {w} {h}")?;
-    let (tx, rx) = mpsc::sync_channel(32);
-    std::thread::Builder::new().spawn(move || {
-        while let Ok(request) = line(&mut peer) {
-            if tx.send(request).is_err() {
-                break;
-            }
-        }
-    })?;
-    let result = run(
-        &mut control,
-        &mut seat,
-        rx,
-        &lan.socket,
-        destination,
-        [width as usize, height as usize],
-    );
-    let _ = control.shutdown(std::net::Shutdown::Both);
-    result
-}
-
-fn run(
-    control: &mut TcpStream,
-    seat: &mut Session,
-    rx: mpsc::Receiver<String>,
-    udp: &std::net::UdpSocket,
-    destination: std::net::SocketAddr,
-    size: [usize; 2],
-) -> io::Result<()> {
-    let mut stream: Option<Video> = None;
-    let mut generation = 0u32;
-    loop {
-        let timeout = if let Some(video) = &mut stream {
-            if Instant::now() >= video.next {
-                video.capture(seat)?;
-            }
-            video.next.saturating_duration_since(Instant::now())
-        } else {
-            Duration::from_secs(15)
+impl Config {
+    fn load() -> Result<Self> {
+        let path = account::config_dir()?.join("rd.yaml");
+        let config: Self = match fs::read_to_string(path) {
+            Ok(text) => serde_saphyr::from_str(&text)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e.into()),
         };
-        let request = match rx.recv_timeout(timeout) {
-            Ok(request) => request,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-        };
-        // A capture can take a full refresh interval. Drain a bounded batch of
-        // queued input before starting another one, preserving key/button order.
-        for request in std::iter::once(request).chain(rx.try_iter()).take(32) {
-            if let Some(settings) = request.strip_prefix("video ") {
-                generation += 1;
-                stream = None;
-                match Video::start(
-                    seat,
-                    udp.try_clone()?,
-                    destination,
-                    size,
-                    generation,
-                    settings,
-                ) {
-                    Ok(video) => {
-                        stream = Some(video);
-                        writeln!(control, "OK {generation}")?;
-                    }
-                    Err(e) => writeln!(control, "ERR {e}")?,
-                }
-                continue;
-            }
-            match request.as_str() {
-                "quit" => return Ok(()),
-                "ping" => (),
-                "stop" => stream = None,
-                _ => {
-                    // Never expose the local management or capture commands to the network.
-                    let mut args = request.split_ascii_whitespace();
-                    match (args.next(), args.next(), args.next(), args.next()) {
-                        (
-                            Some(op @ ("move" | "key" | "button" | "scroll")),
-                            Some(a),
-                            Some(b),
-                            None,
-                        ) => {
-                            seat.command(&format!("{op} {a} {b}"))?;
-                        }
-                        _ => return Err(io::ErrorKind::InvalidData.into()),
-                    }
-                }
-            }
-            writeln!(control, "OK")?;
-        }
-    }
-}
-
-fn main() -> io::Result<()> {
-    let mut args = env::args().skip(1);
-    let addr = args.next().unwrap_or_else(|| "127.0.0.1".into());
-    if addr == "passwd" {
-        let user = args
-            .next()
-            .filter(|_| args.next().is_none())
-            .ok_or_else(|| io::Error::other("usage: axial-rd-server passwd USER"))?;
-        return account::save(&user);
-    }
-    if matches!(addr.as_str(), "--help" | "-h") {
-        println!(
-            "Usage: axial-rd-server [IP[:PORT]]\n       axial-rd-server passwd USER\nLocal: 127.0.0.1:7410 (default)\nLAN:   axial-rd-server 0.0.0.0  (TCP + UDP, unencrypted)"
+        ensure!(
+            config.port != 0
+                && (1..=240).contains(&config.fps)
+                && (500_000..=500_000_000).contains(&config.bitrate),
+            "invalid port, fps or bitrate in rd.yaml"
         );
-        return Ok(());
+        Ok(config)
     }
-    if args.next().is_some() {
-        return Err(io::Error::other("usage: axial-rd-server [IP[:PORT]]"));
-    }
-    let addr = addr
-        .parse::<std::net::IpAddr>()
-        .map(|ip| std::net::SocketAddr::new(ip, 7410).to_string())
-        .unwrap_or(addr);
-    let listener = TcpListener::bind(addr)?;
-    let bound = listener.local_addr()?;
-    let lan = std::sync::Arc::new(lan::Lan::bind(bound)?);
-    eprintln!("axial-rd-server TCP + UDP {bound} (unencrypted, trusted networks only)");
-    if bound.ip().is_unspecified() {
-        for interface in if_addrs::get_if_addrs()? {
-            let ip = interface.ip();
-            if ip.is_ipv4() == bound.is_ipv4() && !ip.is_loopback() {
-                eprintln!(
-                    "  {}  →  axial-rd-client {}",
-                    interface.name,
-                    std::net::SocketAddr::new(ip, bound.port())
-                );
+}
+
+struct Server {
+    dir: PathBuf,
+    auth: Arc<Semaphore>,
+    config: Config,
+}
+
+impl Server {
+    async fn session(&self, connection: Connection) -> Result<()> {
+        let (mut tx, mut rx) = timeout(Duration::from_secs(90), connection.accept_bi()).await??;
+        let login: Login = timeout(Duration::from_secs(10), receive(&mut rx)).await??;
+        let dir = self.dir.clone();
+        let permit = self
+            .auth
+            .clone()
+            .try_acquire_owned()
+            .context("login rate limit")?;
+        let (valid, permit) = tokio::task::spawn_blocking(move || {
+            let valid = rd::valid_name(&login.user)
+                && login.password.len() <= 1024
+                && account::verify(&dir, login)?;
+            Ok::<_, anyhow::Error>((valid, permit))
+        })
+        .await??;
+        if !valid {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            send(&mut tx, &Reply::Error("authentication failed".into())).await?;
+            tx.finish()?;
+            let _ = timeout(Duration::from_secs(2), tx.stopped()).await;
+            return Ok(());
+        }
+        drop(permit);
+        let views = tokio::task::spawn_blocking(desktop::list).await??;
+        send(&mut tx, &Reply::Views(views)).await?;
+        let request: Option<Open> = timeout(Duration::from_secs(60), receive(&mut rx)).await??;
+        let Some(request) = request else {
+            return Ok(());
+        };
+        let (view, mut seat) = match desktop::open(request).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                send(&mut tx, &Reply::Error(e.to_string())).await?;
+                tx.finish()?;
+                let _ = timeout(Duration::from_secs(2), tx.stopped()).await;
+                return Ok(());
+            }
+        };
+        let [width, height] = view.extent;
+        send(
+            &mut tx,
+            &Reply::Opened {
+                name: view.name.clone(),
+                width,
+                height,
+            },
+        )
+        .await?;
+        let _video = (&self.config, &view.display);
+        loop {
+            match receive(&mut rx).await? {
+                Control::Ping(token) => send(&mut tx, &Reply::Pong(token)).await?,
+                Control::Close => return Ok(()),
+                Control::Refresh => {}
+                input => {
+                    seat.as_mut()
+                        .context("read-only connection")?
+                        .input(input)
+                        .await?
+                }
             }
         }
     }
-    if env::var_os("XDG_RUNTIME_DIR")
-        .is_none_or(|dir| !PathBuf::from(dir).join("axial-pool.sock").exists())
-    {
-        eprintln!("Axial pool unavailable. Start Axial as this user with preallocated_seats >= 1.");
-    }
-    // Established sessions are bounded by the compositor's seat pool.
-    let handshakes = std::sync::Arc::new(());
-    for socket in listener.incoming() {
-        let socket = socket?;
-        if std::sync::Arc::strong_count(&handshakes) > 16 {
-            continue;
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let address: IpAddr = match args.as_slice() {
+        [cmd, user] if cmd == "passwd" => return account::passwd(&account::private_dir()?, user),
+        [host] if host == "--help" || host == "-h" => {
+            println!("axial-rd-server [IP]\naxial-rd-server passwd USER");
+            return Ok(());
         }
-        let handshake = handshakes.clone();
-        let lan = lan.clone();
-        std::thread::Builder::new().spawn(move || {
-            if let Err(e) = serve(socket, lan, handshake) {
-                eprintln!("axial-rd: {e}");
+        [] => "127.0.0.1".parse()?,
+        [host] => host.parse().context("expected a bind IP address")?,
+        _ => bail!("usage: axial-rd-server [IP] | passwd USER"),
+    };
+    let dir = account::private_dir()?;
+    ensure!(
+        dir.join("account").try_exists()?,
+        "first run axial-rd-server passwd USER"
+    );
+    let config = Config::load()?;
+    desktop::list()?;
+    let endpoint = Endpoint::server(account::tls(&dir)?, (address, config.port).into())?;
+    println!("Axial RD listening on {}", endpoint.local_addr()?);
+    let server = Arc::new(Server {
+        dir,
+        auth: Arc::new(Semaphore::new(2)),
+        config,
+    });
+    while let Some(incoming) = endpoint.accept().await {
+        let server = server.clone();
+        tokio::spawn(async move {
+            let peer = incoming.remote_address();
+            let result = async { server.session(incoming.await?).await }.await;
+            if let Err(e) = result {
+                eprintln!("RD {peer}: {e:#}");
             }
-        })?;
+        });
     }
     Ok(())
 }

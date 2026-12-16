@@ -4,18 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axial-rd-protocol = { path = "../axial-rd-protocol", features = ["login"] }
+axial-rd-protocol = { path = "../axial-rd-protocol" }
+anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rpassword = "7"
-rustyline = { version = "17", default-features = false }
-socket2 = "0.6"
-
-[target.'cfg(not(windows))'.dependencies]
-dav1d = "0.12"
-sdl2 = "0.38"
-
-[target.'cfg(windows)'.dependencies]
-sdl2 = { version = "0.38", features = ["bundled", "static-link"] }
-vidr = { path = "../../vendor/vidr", features = ["vulkan-video"] }
-numr = { version = "1.0", features = ["wgpu", "wgpu-raw-interop"] }
-wgpu = "30.0"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+tokio = { version = "1", features = ["rt-multi-thread","macros","sync","net","time"] }

@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-exclude = ["vendor/vidr"]
 members = [
     "crates/axial-management",
     "crates/axial-wmc",

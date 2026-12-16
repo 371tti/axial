@@ -4,12 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-axial-rd-protocol = { path = "../axial-rd-protocol", features = ["login"] }
-vidr = { path = "../../vendor/vidr", features = ["vulkan-video"] }
-numr = { version = "1.0", features = ["wgpu", "wgpu-raw-interop"] }
-wgpu = "30.0"
-getrandom = "0.3"
+axial-rd-protocol = { path = "../axial-rd-protocol" }
+anyhow = "1"
+argon2 = "0.5"
+dirs = "6"
+nix = { version = "0.31", features = ["user","socket","uio"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rpassword = "7"
-if-addrs = "0.14"
-ash = "0.38"
-nix = { version = "0.31", features = ["socket", "uio"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread","macros","sync","net","io-util","time","signal"] }

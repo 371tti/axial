@@ -258,7 +258,24 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 ## リモートデスクトップ
 
-[RD の新仕様](docs/remote-desktop.md)は決定済みです。専用アカウントによるログインと QUIC 接続はまだ利用できません。[実装タスク](todo.md#リモートデスクトップ)を参照してください。
+[RD](docs/remote-desktop.md) のログインと制御経路を試せます。映像転送は実装中です。
+
+1. ホストでは Axial を `--capture` 付きで起動し、同じユーザーで次を実行します。初回登録とパスワード変更には同じコマンドを使います。
+
+   ```sh
+   cargo run -p axial-rd-server -- passwd alice
+   cargo run -p axial-rd-server -- 0.0.0.0
+   ```
+
+2. クライアントからサーバーのアドレスを指定します。初回は双方の SHA-256 が一致することを確認してから `yes` を入力します。
+
+   ```sh
+   cargo run -p axial-rd-client -- alice@192.168.1.10 --list
+   cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
+   cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --viewport Axial-1 --view-only
+   ```
+
+`--probe` は画面選択と制御の往復時間を確認して切断します。`--view-only` を付けると Seat を消費しません。サーバーは待受 IP 省略時に 127.0.0.1 を使用し、0.0.0.0 では全 IPv4 インターフェイスで待ち受けます。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
 
 ## Viewport と Seat
 
@@ -340,7 +357,7 @@ with socket.socket(socket.AF_UNIX) as sock:
 
 ## 画面を切り替えない検証
 
-ワークスペース全体をビルドする場合は、クライアント用の SDL2 と dav1d の開発ライブラリも必要です。以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
+以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
 ```bash
 cargo build --workspace --locked
