@@ -124,3 +124,28 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a working Vulkan device"]
+fn shared_viewport_keeps_each_seats_modifiers_and_pointer_independent() -> io::Result<()> {
+    let mut session = Session::start()?;
+    let mut alice = session.connect("alice")?;
+    let mut bob = session.connect("bob")?;
+    let mut primary = session.connect("seat0")?;
+    let primary_state = primary.request("info")?;
+    assert_eq!(bob.request("attach alice")?, "OK");
+    for cmd in ["key 125 down", "key 106 down", "key 106 up"] {
+        assert_eq!(alice.request(cmd)?, "OK");
+    }
+    assert_eq!(bob.request("move 24 24")?, "OK");
+    assert_eq!(bob.request("info")?, "OK 96 64 24 24 16 0 0.9 0");
+    for cmd in ["key 125 down", "key 103 down", "key 103 up"] {
+        assert_eq!(bob.request(cmd)?, "OK");
+    }
+    assert_eq!(alice.request("key 125 up")?, "OK");
+    assert_eq!(alice.request("info")?, "OK 96 64 48 32 16 16 0.9 0");
+    assert_eq!(bob.request("key 125 up")?, "OK");
+    assert_eq!(bob.request("info")?, "OK 96 64 24 24 16 16 1 0");
+    assert_eq!(primary.request("info")?, primary_state);
+    Ok(())
+}

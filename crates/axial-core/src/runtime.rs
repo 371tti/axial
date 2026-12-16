@@ -259,7 +259,7 @@ pub(super) struct Runtime<W> {
     pub wm: W,
     pub desktop: Desktop,
     pub control: WaylandControl,
-    pub input: Input,
+    pub inputs: Vec<Input>,
     clients: Clients,
     pub(super) management: management::Management,
     renderer: Renderer,
@@ -294,7 +294,7 @@ impl<W: WindowManager> Runtime<W> {
             wm,
             desktop: Desktop::new(size, &renderer)?,
             control,
-            input,
+            inputs: vec![input],
             clients,
             management: Default::default(),
             renderer,
@@ -866,7 +866,7 @@ impl<W: WindowManager> Runtime<W> {
                 poll,
                 screens.iter().filter_map(|s| s.retry.after).min(),
                 end,
-                self.input.repeat_at(),
+                self.inputs.iter().filter_map(Input::repeat_at).min(),
                 preview_wake,
                 wake,
             ]
@@ -884,6 +884,17 @@ impl<W: WindowManager> Runtime<W> {
         // Apply those before passing any of this batch to the WM.
         while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
+            let seat = match &event {
+                WlEvent::ActivationRequested(name, _)
+                | WlEvent::MoveRequest(name, ..)
+                | WlEvent::ResizeRequest(name, ..) => {
+                    let Some(index) = self.assigned_seat(name) else {
+                        continue;
+                    };
+                    index
+                }
+                _ => 0,
+            };
             let update = match event {
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
                     Some(Event::WindowCreated(self.desktop.create(top)?))
@@ -925,14 +936,8 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
-                WlEvent::ActivationRequested(seat, surface) => {
-                    let Some(window) = id(&surface) else { continue };
-                    if seat == "seat0" {
-                        Some(Event::WindowActivateRequested(window))
-                    } else {
-                        self.activate_agent(&seat, surface);
-                        None
-                    }
+                WlEvent::ActivationRequested(_, surface) => {
+                    id(&surface).map(Event::WindowActivateRequested)
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
                     if let smithay::input::pointer::CursorImageStatus::Named(icon) = &image {
@@ -951,14 +956,14 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.dirty = true;
                     None
                 }
-                WlEvent::MoveRequest(top, button, pointer) => {
+                WlEvent::MoveRequest(_, top, button, pointer) => {
                     id(top.wl_surface()).map(|window| Event::WindowMoveRequest {
                         window,
                         button,
                         pointer,
                     })
                 }
-                WlEvent::ResizeRequest(top, button, pointer, edge) => {
+                WlEvent::ResizeRequest(_, top, button, pointer, edge) => {
                     let Some(window) = id(top.wl_surface()) else {
                         continue;
                     };
@@ -1001,7 +1006,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
             };
             if let Some(update) = update {
-                updates.push(update);
+                updates.push((seat, update));
             }
         }
         if layers_changed {
@@ -1018,11 +1023,17 @@ impl<W: WindowManager> Runtime<W> {
         }
         // The view passed to WM includes every applied member of a synchronized tree.
         let mut refresh_agents = layers_changed;
-        for event in updates {
+        for (seat, event) in updates {
+            if seat != 0 {
+                self.control.select_seat(seat);
+            }
             if self.current(event) {
                 refresh_agents |=
                     matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_));
                 self.update(event)?;
+            }
+            if seat != 0 {
+                self.control.select_seat(0);
             }
         }
         if layers_changed {
@@ -1051,7 +1062,9 @@ impl<W: WindowManager> Runtime<W> {
             Event::WindowActivateRequested(_)
                 if self.control.keyboard_is_grabbed()
                     || self.control.pointer_is_grabbed()
-                    || self.desktop.active_view().exclusive_layer().is_some() =>
+                    || self.desktop.views[&self.input_target().0]
+                        .exclusive_layer()
+                        .is_some() =>
             {
                 false
             }
@@ -1074,7 +1087,14 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
-        let response = self.wm.update(&self.desktop.view(&self.control), event);
+        let (id, pointer) = self.input_target();
+        let mut desktop = self.desktop.view_for(&self.control, id);
+        desktop.pointer_position = pointer;
+        if matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_)) {
+            // The surface may already be gone by the time the WM sees the event.
+            desktop.focused_window = self.wm_focus;
+        }
+        let response = self.wm.update(&desktop, event);
         self.actions(response.actions)?;
         Ok(response.input)
     }
@@ -1098,9 +1118,13 @@ impl<W: WindowManager> Runtime<W> {
                         eprintln!("axial: {error}");
                     }
                 }
-                Action::Minimized(id, minimized) => self
-                    .control
-                    .set_minimized(self.desktop.toplevel(id)?, minimized),
+                Action::Minimized(id, minimized) => {
+                    let top = self.desktop.toplevel(id)?;
+                    self.control.set_minimized(top, minimized);
+                    if minimized {
+                        self.clear_window_focus(id)?;
+                    }
+                }
                 Action::Focus(target) => self.focus(target)?,
                 Action::Configure(id, req) => self.control.configure(
                     self.desktop.toplevel(id)?,
@@ -1124,27 +1148,31 @@ impl<W: WindowManager> Runtime<W> {
         if self.control.keyboard_is_grabbed() {
             return Ok(());
         }
-        self.wm_focus = id;
+        let seat = self.control.selected_seat();
+        if seat == 0 {
+            self.wm_focus = id;
+        }
         let next = id.map(|id| self.desktop.toplevel(id)).transpose()?;
         if next.is_some_and(|top| !self.desktop.surfaces.contains_key(top.wl_surface())) {
             return Err("WM tried to focus an unmapped window".into());
         }
-        let target = self
-            .desktop
-            .active_view()
-            .exclusive_layer()
-            .or_else(|| next.map(|top| top.wl_surface().clone()));
-        self.primary_focus(target);
+        let target = next.map(|top| top.wl_surface().clone());
+        self.remember_focus(target.clone());
+        let layer = self.desktop.views[&self.input_target().0].exclusive_layer();
+        self.set_focus(layer.or(target));
         Ok(())
     }
 
-    pub(super) fn primary_focus(&mut self, target: Option<WlSurface>) {
+    pub(super) fn set_focus(&mut self, target: Option<WlSurface>) {
         let old = self.control.keyboard_focus();
         if old == target {
             return;
         }
         for (root, active) in [(old.as_ref(), false), (target.as_ref(), true)] {
-            if let Some(id) = root.and_then(|root| self.desktop.id(root)) {
+            if let Some(root) = root
+                && let Some(id) = self.desktop.id(root)
+                && (active || !self.control.focused_elsewhere(root))
+            {
                 self.control.activate(&self.desktop.windows[&id], active);
             }
         }

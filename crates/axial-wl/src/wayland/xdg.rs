@@ -220,18 +220,19 @@ impl ProtocolState {
         surface: &ToplevelSurface,
         seat: &wl_seat::WlSeat,
         serial: Serial,
-    ) -> Option<(u32, [f64; 2])> {
+    ) -> Option<(String, u32, [f64; 2])> {
         let seat = Seat::<Self>::from_resource(seat)?;
-        // XDG interactive drags are handled by the physical WM.
-        if seat.name() != "seat0" {
-            return None;
-        }
         let pointer = seat.get_pointer()?;
         let start = pointer.with_grab(|active, grab| {
             (active == serial && grab.is::<ClickGrab<Self>>()).then(|| grab.start_data().clone())
         })??;
-        (root_surface(start.focus?.0) == *surface.wl_surface())
-            .then_some((start.button, [start.location.x, start.location.y]))
+        (root_surface(start.focus?.0) == *surface.wl_surface()).then(|| {
+            (
+                seat.name().into(),
+                start.button,
+                [start.location.x, start.location.y],
+            )
+        })
     }
 }
 
@@ -326,9 +327,9 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        if let Some((button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
+        if let Some((name, button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
             self.events
-                .push_back(WlEvent::MoveRequest(surface, button, pointer));
+                .push_back(WlEvent::MoveRequest(name, surface, button, pointer));
         }
     }
 
@@ -339,9 +340,10 @@ impl XdgShellHandler for ProtocolState {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
-        if let Some((button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
-            self.events
-                .push_back(WlEvent::ResizeRequest(surface, button, pointer, edges));
+        if let Some((name, button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
+            self.events.push_back(WlEvent::ResizeRequest(
+                name, surface, button, pointer, edges,
+            ));
         }
     }
 

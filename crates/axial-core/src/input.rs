@@ -142,7 +142,7 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerAxis {
             horizontal: amount[0],
             vertical: amount[1],
-            grabbed: grabbed || self.management.active(),
+            grabbed: grabbed || (self.control.selected_seat() == 0 && self.management.active()),
         })?;
         if grabbed || disposition == InputDisposition::Forward {
             let target = self.hit()?;
@@ -155,15 +155,18 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn key(&mut self, key: Keycode, state: KeyState, time: u32) -> Result<()> {
+        let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
-        let held = |key| self.input.keys.contains_key(&key);
+        let held = |key| self.inputs[index].keys.contains_key(&key);
         // XKB keycodes are evdev + 8. Keep the exit chord available during grabs.
-        if pressed && code == 9 && (held(37) || held(105)) && (held(64) || held(108)) {
+        if index == 0 && pressed && code == 9 && (held(37) || held(105)) && (held(64) || held(108))
+        {
             self.stop = true;
             return Ok(());
         }
-        let grabbed = self.control.keyboard_is_grabbed() || self.management.active();
+        let grabbed = self.control.keyboard_is_grabbed()
+            || (self.control.selected_seat() == 0 && self.management.active());
         let disposition = self.update(Event::KeyboardKey {
             repeat: false,
             key: code,
@@ -171,32 +174,31 @@ impl<W: WindowManager> Runtime<W> {
             grabbed,
         })?;
         if pressed && disposition == InputDisposition::Repeat {
-            self.input.start_repeat(key);
+            self.inputs[index].start_repeat(key);
         } else if !pressed {
-            self.input.cancel_repeat(key);
+            self.inputs[index].cancel_repeat(key);
         }
         // Ordinary keys such as Home can start a shortcut, but a tap should
         // still reach the original client. Don't replay it into a new focus.
-        if self
-            .input
+        if self.inputs[index]
             .prefix
             .as_ref()
             .is_some_and(|(k, _, _)| pressed || *k == key)
-            && let Some((prefix, at, focus)) = self.input.prefix.take()
+            && let Some((prefix, at, focus)) = self.inputs[index].prefix.take()
         {
             let send = disposition != InputDisposition::ConsumeChord
                 && !grabbed
                 && focus == self.control.keyboard_focus();
-            self.input.keys.insert(prefix.raw(), send);
+            self.inputs[index].keys.insert(prefix.raw(), send);
             self.control
                 .keyboard_input(prefix, KeyState::Pressed, at, send);
         }
         if disposition == InputDisposition::DeferKey {
-            self.input.prefix = Some((key, time, self.control.keyboard_focus()));
+            self.inputs[index].prefix = Some((key, time, self.control.keyboard_focus()));
             return Ok(());
         }
         let send = forward(
-            &mut self.input.keys,
+            &mut self.inputs[index].keys,
             code,
             pressed,
             disposition == InputDisposition::Forward,
@@ -206,19 +208,23 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
-        let Some(key) = self.input.repeat_due(now) else {
-            return Ok(());
-        };
-        let disposition = self.update(Event::KeyboardKey {
-            repeat: true,
-            key: key.raw(),
-            pressed: true,
-            grabbed: self.control.keyboard_is_grabbed(),
-        })?;
-        if disposition == InputDisposition::Repeat {
-            self.input.advance_repeat(key, now);
-        } else {
-            self.input.cancel_repeat(key);
+        for index in 0..self.inputs.len() {
+            let Some(key) = self.inputs[index].repeat_due(now) else {
+                continue;
+            };
+            self.control.select_seat(index);
+            let result = self.update(Event::KeyboardKey {
+                repeat: true,
+                key: key.raw(),
+                pressed: true,
+                grabbed: self.control.keyboard_is_grabbed(),
+            });
+            self.control.select_seat(0);
+            if result? == InputDisposition::Repeat {
+                self.inputs[index].advance_repeat(key, now);
+            } else {
+                self.inputs[index].cancel_repeat(key);
+            }
         }
         Ok(())
     }
@@ -233,11 +239,13 @@ impl<W: WindowManager> Runtime<W> {
             return Err("nonfinite input coordinates".into());
         }
         let grabbed = self.control.pointer_is_grabbed();
+        let (viewport, _) = self.input_target();
+        let primary = self.control.selected_seat() == 0;
         let desktop = &mut self.desktop;
         let old_output = desktop.active;
         let mut position = position;
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if !grabbed && delta.is_some() && !self.management.active() {
+        if primary && !grabbed && delta.is_some() && !self.management.active() {
             let mut id = desktop.active_output();
             let mut x = position[0];
             while id > 0 && x < 0. {
@@ -265,7 +273,7 @@ impl<W: WindowManager> Runtime<W> {
                 position[0] = x;
             }
         }
-        let size = desktop.views[&desktop.active].size;
+        let size = desktop.views[&if primary { desktop.active } else { viewport }].size;
         let position = [0, 1].map(|i| position[i].clamp(0., f64::from(size[i]).next_down()));
         if old_output != desktop.active {
             self.switched_output()?;
@@ -273,14 +281,13 @@ impl<W: WindowManager> Runtime<W> {
         let disposition = self.update(Event::PointerMotion {
             position,
             delta,
-            grabbed: grabbed || self.management.active(),
+            grabbed: grabbed || (self.control.selected_seat() == 0 && self.management.active()),
         })?;
         if !grabbed && disposition == InputDisposition::Consume {
             return Ok(());
         }
-        self.desktop.dirty |= position != self.desktop.pointer;
-        self.desktop.pointer = position;
-        self.point(self.hit()?, time);
+        self.set_pointer(position);
+        self.repoint(time)?;
         if let Some(event) = relative {
             self.control.pointer_relative_motion(&event);
         }
@@ -288,6 +295,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
+        let index = self.control.selected_seat();
         let target = self.hit()?;
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerButton {
@@ -297,7 +305,7 @@ impl<W: WindowManager> Runtime<W> {
             grabbed,
         })?;
         let send = forward(
-            &mut self.input.buttons,
+            &mut self.inputs[index].buttons,
             button,
             pressed,
             grabbed || (disposition == InputDisposition::Forward && target.is_some()),
@@ -308,10 +316,13 @@ impl<W: WindowManager> Runtime<W> {
                 && !grabbed
                 && !self.control.keyboard_is_grabbed()
                 && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
-                && self.desktop.active_view().focusable_layer(root)
-                && self.desktop.active_view().exclusive_layer().is_none()
+                && self.desktop.views[&self.input_target().0].focusable_layer(root)
+                && self.desktop.views[&self.input_target().0]
+                    .exclusive_layer()
+                    .is_none()
             {
-                self.primary_focus(Some(root.clone()));
+                self.remember_focus(Some(root.clone()));
+                self.set_focus(Some(root.clone()));
             }
             self.control.pointer_button(button, pressed, time);
         }
@@ -322,35 +333,47 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn hit(&self) -> Result<Option<Hit>> {
+        let (id, pointer) = self.input_target();
         let layout = self
             .wm
-            .layout(&self.desktop.view(&self.control), Instant::now());
-        self.desktop
-            .hit(&layout, self.control.implicit_grab_surface().as_ref())
+            .layout(&self.desktop.view_for(&self.control, id), Instant::now());
+        self.desktop.hit_on(
+            &layout,
+            self.control.implicit_grab_surface().as_ref(),
+            pointer,
+            id,
+        )
+    }
+
+    pub(crate) fn repoint(&mut self, time: u32) -> Result<()> {
+        self.point(self.hit()?, time);
+        Ok(())
     }
 
     fn point(&mut self, hit: Option<Hit>, time: u32) {
-        self.input.time = time;
-        if hit == self.input.last_hit
+        let index = self.control.selected_seat();
+        self.inputs[index].time = time;
+        if hit == self.inputs[index].last_hit
             && self.control.pointer_focus().as_ref() == hit.as_ref().map(|h| &h.surface)
         {
             return;
         }
         let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.local));
         self.control
-            .pointer_motion(self.desktop.pointer, target, time);
-        self.input.last_hit = hit;
+            .pointer_motion(self.input_target().1, target, time);
+        self.inputs[index].last_hit = hit;
     }
 
     // A stationary pointer can cross a boundary while a client or the camera moves.
     pub fn refresh_pointer(&mut self, layout: &Layout) -> Result<()> {
-        if self.input.buttons.values().any(|forward| !forward) {
+        let index = self.control.selected_seat();
+        if self.inputs[index].buttons.values().any(|forward| !forward) {
             return Ok(());
         }
         let hit = self
             .desktop
             .hit(layout, self.control.implicit_grab_surface().as_ref())?;
-        self.point(hit, self.input.time);
+        self.point(hit, self.inputs[index].time);
         Ok(())
     }
 }

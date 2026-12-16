@@ -144,7 +144,15 @@ impl AxialWm {
             start: now,
             from,
             grid_from,
-            grid_to: if self.bindings.mod_held() { 1. } else { 0. },
+            grid_to: if self
+                .seats
+                .iter()
+                .any(|s| s.mod_view == Some(desktop.viewport))
+            {
+                1.
+            } else {
+                0.
+            },
         });
         view
     }

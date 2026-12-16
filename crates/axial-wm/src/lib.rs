@@ -26,7 +26,6 @@ pub use bindings::Shortcuts;
 struct Window {
     id: WindowId,
     rect: Rect,
-    key_edges: [i8; 2],
     minimized: bool,
     maximized: bool,
     fullscreen: bool,
@@ -40,7 +39,6 @@ impl Window {
             id,
             rect,
             // The first map and restoring from minimize share the same transition.
-            key_edges: [0; 2],
             minimized: true,
             maximized: false,
             fullscreen: false,
@@ -73,12 +71,37 @@ pub struct AxialWm {
     windows: Vec<Window>,
     views: BTreeMap<usize, Viewport>,
     animation: AnimationConfig,
-    bindings: Bindings,
+    seats: Vec<Interaction>,
     terminal: Vec<OsString>,
     media: media::MediaControls,
     grid: [u32; 2],
+}
+
+struct Interaction {
+    bindings: Bindings,
+    mod_view: Option<usize>,
     gesture: Gesture,
     drag: Option<ClientDrag>,
+    key_edges: std::collections::HashMap<WindowId, [i8; 2]>,
+}
+
+impl Interaction {
+    fn new(bindings: Bindings) -> Self {
+        Self {
+            bindings,
+            mod_view: None,
+            gesture: Gesture::default(),
+            drag: None,
+            key_edges: Default::default(),
+        }
+    }
+    fn forget_window(&mut self, id: WindowId) {
+        self.key_edges.remove(&id);
+        if self.gesture.target == Some(id) {
+            self.gesture = Gesture::default();
+            self.drag = None;
+        }
+    }
 }
 
 impl AxialWm {
@@ -101,12 +124,10 @@ impl AxialWm {
             windows: Vec::new(),
             views: BTreeMap::new(),
             animation,
-            bindings: Bindings::new(shortcuts)?,
+            seats: vec![Interaction::new(Bindings::new(shortcuts)?)],
             media: Default::default(),
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
-            gesture: Gesture::default(),
-            drag: None,
         })
     }
 
@@ -186,13 +207,20 @@ impl AxialWm {
     }
 
     fn hide(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        if self.gesture.target == Some(id) {
-            self.finish(desktop, actions);
+        let mut resizing = false;
+        for seat in &mut self.seats {
+            if seat.gesture.target == Some(id) {
+                resizing |= seat.gesture.resize.is_some();
+                seat.forget_window(id);
+            }
+        }
+        if resizing {
+            actions.push(resize(id, self.window(id).rect.size(), false));
         }
         self.start_window(id, actions);
         self.window(id).minimized = true;
         actions.push(Action::Minimized(id, true));
-        if desktop.focused_window.is_none_or(|focused| focused == id) {
+        if desktop.focused_window == Some(id) {
             actions.push(Action::Focus(self.top(desktop, false)));
         }
     }
@@ -220,7 +248,7 @@ impl AxialWm {
         edges: Option<[i8; 2]>,
         actions: &mut Vec<Action>,
     ) {
-        if self.drag.is_some() {
+        if self.seats[desktop.seat].drag.is_some() {
             return;
         }
         let window = self.window(id);
@@ -229,19 +257,26 @@ impl AxialWm {
         }
         self.finish(desktop, actions);
         if let Some([x, y]) = edges {
-            self.gesture.resize = Some(Resize::new([x, -y]));
+            self.seats[desktop.seat].gesture.resize = Some(Resize::new([x, -y]));
             actions.push(resize(id, self.window(id).rect.size(), true));
         }
-        self.gesture.target = Some(id);
-        self.drag = Some(drag);
+        self.seats[desktop.seat].gesture.target = Some(id);
+        self.seats[desktop.seat].drag = Some(drag);
         self.raise(id, desktop, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        let gesture = std::mem::take(&mut self.gesture);
-        let dragging = self.drag.take().is_some();
+        let gesture = std::mem::take(&mut self.seats[desktop.seat].gesture);
+        let dragging = self.seats[desktop.seat].drag.take().is_some();
         if let (Some(id), Some(r)) = (gesture.target, gesture.resize)
             && (dragging || r.active)
+            && !self.seats.iter().any(|s| {
+                s.gesture.target == Some(id)
+                    && s.gesture
+                        .resize
+                        .as_ref()
+                        .is_some_and(|r| r.active || s.drag.is_some())
+            })
             && desktop.window(id).is_some_and(|w| w.mapped)
         {
             actions.push(resize(id, self.window(id).rect.size(), false));
@@ -287,14 +322,15 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let rect = self.window(id).rect;
-        self.gesture.target = Some(id);
-        let state = self.gesture.resize.get_or_insert_default();
+        self.seats[desktop.seat].gesture.target = Some(id);
+        let seat = &mut self.seats[desktop.seat];
+        let state = seat.gesture.resize.get_or_insert_default();
         let next = state.motion(
             rect,
             delta,
             self.grid,
             desktop.size_limits(id).unwrap(),
-            self.drag.is_none(),
+            seat.drag.is_none(),
         );
         if next != rect {
             self.start_window(id, actions);
@@ -316,7 +352,10 @@ impl AxialWm {
         let delta = [delta[0], -delta[1]].map(|d| d / self.views[&desktop.viewport].scale);
         let focused = self.focused(desktop);
         if mode != Mode::Resize {
-            let movement = self.gesture.motion.advance(delta, self.grid);
+            let movement = self.seats[desktop.seat]
+                .gesture
+                .motion
+                .advance(delta, self.grid);
             self.move_view(
                 desktop,
                 movement,
@@ -353,7 +392,14 @@ impl WindowManager for AxialWm {
     }
 
     fn set_viewport(&mut self, id: usize, rect: Rect) {
-        self.views.insert(id, Viewport::new(rect, self.grid));
+        let view = Viewport::new(rect, self.grid);
+        self.views
+            .entry(id)
+            .and_modify(|v| {
+                v.rect = view.rect;
+                v.motion = None;
+            })
+            .or_insert(view);
     }
 
     fn remove_viewport(&mut self, id: usize) {
@@ -368,8 +414,13 @@ impl WindowManager for AxialWm {
         self.views[&id].camera()
     }
 
+    fn add_seat(&mut self) {
+        self.seats
+            .push(Interaction::new(self.seats[0].bindings.clone()));
+    }
+
     fn can_switch_viewport(&self) -> bool {
-        !self.bindings.mod_held() && self.drag.is_none()
+        !self.seats[0].bindings.mod_held() && self.seats[0].drag.is_none()
     }
 
     fn shaders(&self) -> &[ShaderSource] {
@@ -379,9 +430,9 @@ impl WindowManager for AxialWm {
     fn update(&mut self, desktop: &DesktopView<'_>, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
         let actions = &mut response.actions;
-        if self.drag.is_none()
-            && self.gesture.target.is_some()
-            && self.gesture.target != desktop.focused_window
+        if self.seats[desktop.seat].drag.is_none()
+            && self.seats[desktop.seat].gesture.target.is_some()
+            && self.seats[desktop.seat].gesture.target != desktop.focused_window
         {
             self.finish(desktop, actions);
         }
@@ -422,15 +473,17 @@ impl WindowManager for AxialWm {
                 self.show(id, desktop, actions);
             }
             Event::WindowUnmapped(id) | Event::WindowDestroyed(id) => {
-                if self.gesture.target == Some(id) {
-                    self.finish(desktop, actions);
+                for seat in &mut self.seats {
+                    seat.forget_window(id);
                 }
                 if matches!(event, Event::WindowDestroyed(_)) {
                     self.windows.retain(|w| w.id != id);
                 } else {
                     *self.window(id) = Window::new(id, view.rect);
                 }
-                actions.push(Action::Focus(self.top(desktop, false)));
+                if desktop.focused_window == Some(id) {
+                    actions.push(Action::Focus(self.top(desktop, false)));
+                }
             }
             Event::WindowCloseRequested(id) => actions.push(Action::Close(id)),
             Event::WindowMinimizeRequested(id) => {
@@ -466,7 +519,7 @@ impl WindowManager for AxialWm {
                 maximized,
                 fullscreen,
             } => {
-                if self.gesture.target == Some(id) {
+                if self.seats[desktop.seat].gesture.target == Some(id) {
                     self.finish(desktop, actions);
                 }
                 self.start_window(id, actions);
@@ -539,9 +592,9 @@ impl WindowManager for AxialWm {
                 pressed,
                 grabbed,
             } => {
-                let before = self.bindings.mode();
-                let mod_before = self.bindings.mod_held();
-                let (input, command) = self.bindings.key(key, pressed, grabbed);
+                let before = self.seats[desktop.seat].bindings.mode();
+                let mod_before = self.seats[desktop.seat].bindings.mod_held();
+                let (input, command) = self.seats[desktop.seat].bindings.key(key, pressed, grabbed);
                 response.input = if input == InputDisposition::Consume
                     && command.as_ref().is_some_and(Command::repeatable)
                 {
@@ -551,23 +604,29 @@ impl WindowManager for AxialWm {
                 } else {
                     input
                 };
-                let after = self.bindings.mode();
-                let held = self.bindings.mod_held();
+                let after = self.seats[desktop.seat].bindings.mode();
+                let held = self.seats[desktop.seat].bindings.mod_held();
                 if mod_before && !held {
-                    for w in &mut self.windows {
-                        w.key_edges = [0; 2];
-                    }
+                    self.seats[desktop.seat].key_edges.clear();
                 }
                 if held != mod_before {
-                    let scale = if held { self.animation.mod_zoom } else { 1. };
-                    self.start_view(desktop)
-                        .zoom_at(desktop.pointer_position, scale);
-                    actions.push(Action::Redraw);
+                    self.seats[desktop.seat].mod_view = held.then_some(desktop.viewport);
+                    if !self
+                        .seats
+                        .iter()
+                        .enumerate()
+                        .any(|(i, s)| i != desktop.seat && s.mod_view == Some(desktop.viewport))
+                    {
+                        let scale = if held { self.animation.mod_zoom } else { 1. };
+                        self.start_view(desktop)
+                            .zoom_at(desktop.pointer_position, scale);
+                        actions.push(Action::Redraw);
+                    }
                 }
                 // A modifier change ends the current grid gesture. Keeping a
                 // resize accumulator alive while the same keys switch to pan
                 // can otherwise resume it against a later focus/size.
-                if self.drag.is_none() && before != after {
+                if self.seats[desktop.seat].drag.is_none() && before != after {
                     self.finish(desktop, actions);
                 }
                 match command {
@@ -613,21 +672,24 @@ impl WindowManager for AxialWm {
                 delta,
                 grabbed,
             } => {
-                if let Some(drag) = self.drag {
+                if let Some(drag) = self.seats[desktop.seat].drag {
                     if grabbed {
                         let world = [
                             (position[0] - drag.last[0]) / view.scale,
                             (drag.last[1] - position[1]) / view.scale,
                         ];
-                        self.drag = Some(ClientDrag {
+                        self.seats[desktop.seat].drag = Some(ClientDrag {
                             last: position,
                             ..drag
                         });
-                        let id = self.gesture.target.unwrap();
-                        if self.gesture.resize.is_some() {
+                        let id = self.seats[desktop.seat].gesture.target.unwrap();
+                        if self.seats[desktop.seat].gesture.resize.is_some() {
                             self.resize_motion(desktop, id, world, actions);
                         } else {
-                            let movement = self.gesture.motion.advance(world, self.grid);
+                            let movement = self.seats[desktop.seat]
+                                .gesture
+                                .motion
+                                .advance(world, self.grid);
                             if movement != [0; 2] {
                                 self.move_window(id, movement, actions);
                             }
@@ -636,7 +698,7 @@ impl WindowManager for AxialWm {
                     } else {
                         self.finish(desktop, actions);
                     }
-                } else if !grabbed && let Some(mode) = self.bindings.mode() {
+                } else if !grabbed && let Some(mode) = self.seats[desktop.seat].bindings.mode() {
                     if let Some(delta) = delta {
                         self.relative_motion(mode, desktop, delta, actions);
                     }
@@ -649,16 +711,20 @@ impl WindowManager for AxialWm {
                 grabbed,
                 window,
             } => {
-                if !pressed && self.drag.is_some_and(|d| d.button == button) {
+                if !pressed
+                    && self.seats[desktop.seat]
+                        .drag
+                        .is_some_and(|d| d.button == button)
+                {
                     self.finish(desktop, actions);
                     response.input = InputDisposition::Consume;
                 } else if !grabbed
                     && pressed
-                    && let Some(action) = self.bindings.button(button)
+                    && let Some(action) = self.seats[desktop.seat].bindings.button(button)
                 {
                     self.custom(action, actions);
                     response.input = InputDisposition::Consume;
-                } else if !grabbed && self.bindings.mode().is_some() {
+                } else if !grabbed && self.seats[desktop.seat].bindings.mode().is_some() {
                     response.input = InputDisposition::Consume;
                 } else if !grabbed
                     && pressed
@@ -672,8 +738,8 @@ impl WindowManager for AxialWm {
                 vertical,
                 grabbed: false,
                 ..
-            } if self.bindings.zoom() => {
-                if self.drag.is_none() && vertical != 0. {
+            } if self.seats[desktop.seat].bindings.zoom() => {
+                if self.seats[desktop.seat].drag.is_none() && vertical != 0. {
                     let scale = (view.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
                     if scale != view.scale {
                         self.start_view(desktop)

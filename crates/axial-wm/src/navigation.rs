@@ -155,7 +155,11 @@ impl AxialWm {
         }
         let resize_id = focus.filter(|_| mode == Mode::Resize);
         let mut edges = resize_id.map_or([0; 2], |id| {
-            self.windows.iter().find(|w| w.id == id).unwrap().key_edges
+            self.seats[desktop.seat]
+                .key_edges
+                .get(&id)
+                .copied()
+                .unwrap_or_default()
         });
         if edges[axis] == 0 {
             edges[axis] = dir
@@ -200,7 +204,7 @@ impl AxialWm {
             self.start_window(id, actions);
             let w = self.window(id);
             w.rect = next;
-            w.key_edges = edges;
+            self.seats[desktop.seat].key_edges.insert(id, edges);
             actions.push(resize(id, next.size(), false));
             return;
         }

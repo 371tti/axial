@@ -265,6 +265,7 @@ pub trait WindowManager {
         unreachable!("only managers issuing Action::Management apply plans")
     }
 
+    fn add_seat(&mut self);
     fn set_viewport(&mut self, id: usize, rect: axial_management::Rect);
     fn remove_viewport(&mut self, id: usize);
     fn viewport(&self, id: usize) -> axial_management::Rect;

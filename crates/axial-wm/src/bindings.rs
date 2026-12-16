@@ -99,13 +99,18 @@ struct Chord {
     key: u32,
 }
 
-pub(super) struct Bindings {
+struct Keymap {
     main: ModKey,
     commands: HashMap<Chord, Command>,
     hardware: HashMap<u32, Media>,
     buttons: HashMap<(u8, u32), KeyAction>,
     modes: HashMap<u8, Mode>,
     zoom: u8,
+}
+
+#[derive(Clone)]
+pub(super) struct Bindings {
+    map: std::rc::Rc<Keymap>,
     held: HashSet<u32>,
     prefix: Option<u32>,
 }
@@ -262,12 +267,14 @@ impl Bindings {
             }
         }
         Ok(Self {
-            main,
-            commands,
-            hardware,
-            buttons,
-            modes,
-            zoom: parse_mode(&s.zoom, main)?,
+            map: std::rc::Rc::new(Keymap {
+                main,
+                commands,
+                hardware,
+                buttons,
+                modes,
+                zoom: parse_mode(&s.zoom, main)?,
+            }),
             held: HashSet::new(),
             prefix: None,
         })
@@ -276,15 +283,15 @@ impl Bindings {
     fn modifiers(&self) -> u8 {
         self.held
             .iter()
-            .fold(0, |flags, &key| flags | self.main.modifier(key))
+            .fold(0, |flags, &key| flags | self.map.main.modifier(key))
     }
 
     pub fn button(&self, button: u32) -> Option<KeyAction> {
-        self.buttons.get(&(self.modifiers(), button)).cloned()
+        self.map.buttons.get(&(self.modifiers(), button)).cloned()
     }
 
     pub fn mode(&self) -> Option<Mode> {
-        self.modes.get(&self.modifiers()).copied()
+        self.map.modes.get(&self.modifiers()).copied()
     }
 
     pub fn mod_held(&self) -> bool {
@@ -293,7 +300,7 @@ impl Bindings {
 
     pub fn zoom(&self) -> bool {
         let modifiers = self.modifiers();
-        self.zoom == modifiers || self.modes.contains_key(&modifiers)
+        self.map.zoom == modifiers || self.map.modes.contains_key(&modifiers)
     }
 
     pub fn key(
@@ -303,7 +310,7 @@ impl Bindings {
         grabbed: bool,
     ) -> (InputDisposition, Option<Command>) {
         use InputDisposition::{Consume, ConsumeChord, DeferKey, Forward};
-        let modifier = self.main.modifier(key);
+        let modifier = self.map.main.modifier(key);
         if modifier != 0 {
             if pressed && !(grabbed && modifier == MOD) {
                 self.held.insert(key);
@@ -318,9 +325,13 @@ impl Bindings {
         if !pressed {
             return (Forward, None);
         }
-        let hardware = self.hardware.get(&key).map_or((Forward, None), |&action| {
-            (Consume, Some(Command::Custom(KeyAction::Media(action))))
-        });
+        let hardware = self
+            .map
+            .hardware
+            .get(&key)
+            .map_or((Forward, None), |&action| {
+                (Consume, Some(Command::Custom(KeyAction::Media(action))))
+            });
         if grabbed {
             return hardware;
         }
@@ -333,7 +344,7 @@ impl Bindings {
             prefix: self.prefix,
             key,
         };
-        if let Some(command) = self.commands.get(&chord).cloned() {
+        if let Some(command) = self.map.commands.get(&chord).cloned() {
             return (
                 if chord.prefix.is_some() {
                     ConsumeChord
@@ -346,6 +357,7 @@ impl Bindings {
         self.prefix = None;
         if chord.prefix.is_some()
             && let Some(command) = self
+                .map
                 .commands
                 .get(&Chord {
                     prefix: None,
@@ -356,6 +368,7 @@ impl Bindings {
             return (Consume, Some(command));
         }
         if self
+            .map
             .commands
             .keys()
             .any(|chord| chord.modifiers == modifiers && chord.prefix == Some(key))

@@ -214,6 +214,11 @@ impl<W: WindowManager> Runtime<W> {
             });
             if index != 0 {
                 self.control.add_seat(&name, keyboard)?;
+                self.inputs.push(crate::input::Input::new(
+                    keyboard.repeat_delay_ms,
+                    keyboard.repeat_rate,
+                ));
+                self.wm.add_seat();
                 if index > pool_start {
                     continue;
                 }
@@ -256,21 +261,36 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    pub(super) fn activate_agent(&mut self, name: &str, surface: WlSurface) {
-        if let Some(agent) = self
-            .controls
-            .seats
-            .iter_mut()
-            .find(|a| a.name == name && a.viewport.is_some())
-            && self.desktop.surfaces.contains_key(&surface)
-        {
-            agent.focus = Some(surface);
-            self.refresh_agent_focus();
+    pub(super) fn assigned_seat(&self, name: &str) -> Option<usize> {
+        if name == "seat0" {
+            return Some(0);
         }
+        self.controls
+            .seats
+            .iter()
+            .position(|seat| seat.name == name && seat.viewport.is_some())
+    }
+
+    pub(super) fn clear_window_focus(&mut self, id: crate::WindowId) -> Result<()> {
+        let selected = self.control.selected_seat();
+        let root = self.desktop.toplevel(id)?.wl_surface();
+        for seat in &mut self.controls.seats {
+            if seat.focus.as_ref() == Some(root) {
+                seat.focus = None;
+            }
+        }
+        if self.wm_focus == Some(id) {
+            self.control.select_seat(0);
+            self.focus(None)?;
+        }
+        self.refresh_agent_focus();
+        self.control.select_seat(selected);
+        Ok(())
     }
 
     pub(super) fn refresh_agent_focus(&mut self) {
-        for (index, agent) in self.controls.seats.iter_mut().enumerate().skip(1) {
+        for index in 1..self.controls.seats.len() {
+            let agent = &mut self.controls.seats[index];
             let Some(id) = agent.viewport else { continue };
             let view = &self.desktop.views[&id];
             self.control.select_seat(index);
@@ -279,22 +299,47 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.surfaces.contains_key(root)
                         && (self.desktop.id(root).is_some() || view.focusable_layer(root))
                 });
-                self.control
-                    .focus(view.exclusive_layer().or_else(|| agent.focus.clone()));
+                let target = view.exclusive_layer().or_else(|| agent.focus.clone());
+                self.set_focus(target);
             }
         }
         self.control.select_seat(0);
     }
 
-    fn layout_for(&self, index: usize, now: Instant) -> Layout {
-        let agent = &self.controls.seats[index];
-        let id = agent
-            .viewport
-            .expect("layout requires an assigned viewport");
-        let mut desktop = self.desktop.view_for(&self.control, id);
-        if index != 0 {
-            desktop.pointer_position = agent.pointer;
+    pub(crate) fn input_target(&self) -> (usize, [f64; 2]) {
+        let index = self.control.selected_seat();
+        if index == 0 {
+            return (self.desktop.active, self.desktop.pointer);
         }
+        let seat = &self.controls.seats[index];
+        (
+            seat.viewport.expect("input requires an assigned viewport"),
+            seat.pointer,
+        )
+    }
+
+    pub(crate) fn remember_focus(&mut self, target: Option<WlSurface>) {
+        let index = self.control.selected_seat();
+        if index != 0 {
+            self.controls.seats[index].focus = target;
+        }
+    }
+
+    pub(crate) fn set_pointer(&mut self, position: [f64; 2]) {
+        let index = self.control.selected_seat();
+        let pointer = if index == 0 {
+            &mut self.desktop.pointer
+        } else {
+            &mut self.controls.seats[index].pointer
+        };
+        self.desktop.dirty |= *pointer != position;
+        *pointer = position;
+    }
+
+    fn layout_for(&self, now: Instant) -> Layout {
+        let (id, pointer) = self.input_target();
+        let mut desktop = self.desktop.view_for(&self.control, id);
+        desktop.pointer_position = pointer;
         self.wm.layout(&desktop, now)
     }
 
@@ -375,7 +420,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.controls.seats[index].pointer =
                         size.unwrap_or(self.desktop.size).map(|n| f64::from(n) / 2.);
                     self.control.select_seat(index);
-                    let result = self.repoint(index, Clock::<Monotonic>::new().now().as_millis());
+                    let result = self.repoint(Clock::<Monotonic>::new().now().as_millis());
                     self.control.select_seat(0);
                     result?;
                 }
@@ -420,6 +465,7 @@ impl<W: WindowManager> Runtime<W> {
         if line == "capture" || line.starts_with("capture ") {
             let id = match line.strip_prefix("capture ") {
                 Some(name) => self.desktop.viewport_id(name),
+                None if index == 0 => Some(self.desktop.active),
                 None => seat.viewport,
             };
             if let Some(id) = id {
@@ -527,34 +573,24 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 seat.viewport = target;
                 seat.focus = None;
-                self.control
-                    .focus(target.and_then(|id| self.desktop.views[&id].exclusive_layer()));
                 self.control.pointer_motion(seat.pointer, None, time);
                 self.desktop.dirty = true;
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
-                    self.repoint(index, time)?;
+                    self.repoint(time)?;
                 }
+                self.set_focus(target.and_then(|id| self.desktop.views[&id].exclusive_layer()));
             }
             ("", []) => {
                 for button in std::mem::take(&mut seat.buttons) {
-                    if primary {
-                        self.button(button, false, time)?;
-                    } else {
-                        self.control.pointer_button(button, false, time);
-                    }
+                    self.button(button, false, time)?;
                 }
                 for key in std::mem::take(&mut self.controls.seats[index].keys) {
-                    if primary {
-                        self.key(key.into(), KeyState::Released, time)?;
-                    } else {
-                        self.control
-                            .keyboard_input(key.into(), KeyState::Released, time, true);
-                    }
+                    self.key(key.into(), KeyState::Released, time)?;
                 }
                 if !primary {
                     self.controls.seats[index].focus = None;
-                    self.control.focus(None);
+                    self.set_focus(None);
                     let seat = &mut self.controls.seats[index];
                     if seat.owner.take().is_some() {
                         self.desktop.dirty |= seat.viewport.is_some();
@@ -567,14 +603,9 @@ impl<W: WindowManager> Runtime<W> {
             }
             _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
             ("info", []) => {
-                let id = seat.viewport.unwrap();
+                let (id, [x, y]) = self.input_target();
                 let [width, height] = self.desktop.views[&id].size;
-                let [x, y] = if primary {
-                    self.desktop.pointer
-                } else {
-                    seat.pointer
-                };
-                let camera = self.layout_for(index, Instant::now()).camera;
+                let camera = self.wm.camera(id);
                 let [left, bottom] = self.wm.viewport(id).origin();
                 let focus = self
                     .desktop
@@ -587,7 +618,7 @@ impl<W: WindowManager> Runtime<W> {
                 ));
             }
             ("windows", []) => {
-                let layout = self.layout_for(index, Instant::now());
+                let layout = self.layout_for(Instant::now());
                 let mut result = Vec::new();
                 let desktop = self.desktop.view(&self.control);
                 for item in layout.items {
@@ -634,13 +665,7 @@ impl<W: WindowManager> Runtime<W> {
                     delta_unaccel: delta,
                     utime: Duration::from(now).as_micros() as u64,
                 };
-                if primary {
-                    self.motion(pos, Some(event), time)?;
-                } else {
-                    seat.pointer = pos;
-                    self.repoint(index, time)?;
-                    self.control.pointer_relative_motion(&event);
-                }
+                self.motion(pos, Some(event), time)?;
             }
             ("button", [code, state]) => {
                 let code = code.parse()?;
@@ -648,35 +673,7 @@ impl<W: WindowManager> Runtime<W> {
                     return Err("expected an evdev mouse button".into());
                 }
                 let pressed = change(&mut seat.buttons, code, state)?;
-                if primary {
-                    self.button(code, pressed, time)?;
-                } else {
-                    let hit = self.repoint(index, time)?;
-                    let view = &self.desktop.views[&self.controls.seats[index].viewport.unwrap()];
-                    if pressed
-                        && !self.control.pointer_is_grabbed()
-                        && !self.control.keyboard_is_grabbed()
-                        && view.exclusive_layer().is_none()
-                    {
-                        let focus = if let Some(layer) = hit.as_ref().and_then(|h| h.layer.as_ref())
-                        {
-                            if view.focusable_layer(layer) {
-                                self.control.focus(Some(layer.clone()));
-                            }
-                            self.control.keyboard_focus()
-                        } else {
-                            let focus = hit
-                                .and_then(|h| h.window)
-                                .map(|id| self.desktop.toplevel(id))
-                                .transpose()?
-                                .map(|top| top.wl_surface().clone());
-                            self.control.focus(focus.clone());
-                            focus
-                        };
-                        self.controls.seats[index].focus = focus;
-                    }
-                    self.control.pointer_button(code, pressed, time);
-                }
+                self.button(code, pressed, time)?;
             }
             ("key", [code, state]) => {
                 let evdev: u32 = code.parse()?;
@@ -689,11 +686,7 @@ impl<W: WindowManager> Runtime<W> {
                 } else {
                     KeyState::Released
                 };
-                if primary {
-                    self.key(code.into(), state, time)?;
-                } else {
-                    self.control.keyboard_input(code.into(), state, time, true);
-                }
+                self.key(code.into(), state, time)?;
             }
             ("scroll", [x, y]) => {
                 let delta = [x.parse::<i32>()?, y.parse::<i32>()?];
@@ -706,12 +699,7 @@ impl<W: WindowManager> Runtime<W> {
                         frame = frame.value(axis, f64::from(d) * 15.).v120(axis, d * 120);
                     }
                 }
-                if primary {
-                    self.axis(delta.map(|n| f64::from(n) * 15.), frame, time)?;
-                } else {
-                    self.repoint(index, time)?;
-                    self.control.pointer_axis(frame);
-                }
+                self.axis(delta.map(|n| f64::from(n) * 15.), frame, time)?;
             }
             _ => return Err("invalid command or arguments".into()),
         }
@@ -725,32 +713,12 @@ impl<W: WindowManager> Runtime<W> {
             if seat.viewport == Some(viewport) {
                 seat.pointer = [0, 1].map(|i| seat.pointer[i].min(f64::from(size[i]).next_down()));
                 self.control.select_seat(index);
-                let result = self.repoint(index, time);
+                let result = self.repoint(time);
                 self.control.select_seat(0);
                 result?;
             }
         }
         Ok(())
-    }
-
-    fn repoint(&mut self, index: usize, time: u32) -> Result<Option<crate::draw::Hit>> {
-        let layout = self.layout_for(index, Instant::now());
-        let pointer = self.controls.seats[index].pointer;
-        let grab = self.control.implicit_grab_surface();
-        let viewport = self.controls.seats[index]
-            .viewport
-            .ok_or("seat has no viewport")?;
-        // A seat cursor can be visible on any overlapping physical viewport.
-        self.desktop.dirty = true;
-        let hit = self
-            .desktop
-            .hit_on(&layout, grab.as_ref(), pointer, viewport)?;
-        self.control.pointer_motion(
-            pointer,
-            hit.as_ref().map(|h| (h.surface.clone(), h.local)),
-            time,
-        );
-        Ok(hit)
     }
 }
 

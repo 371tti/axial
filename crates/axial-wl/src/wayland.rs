@@ -161,8 +161,14 @@ pub enum WlEvent {
     ConfigureAck(WlSurface),
     ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
-    MoveRequest(ToplevelSurface, u32, [f64; 2]),
-    ResizeRequest(ToplevelSurface, u32, [f64; 2], xdg_toplevel::ResizeEdge),
+    MoveRequest(String, ToplevelSurface, u32, [f64; 2]),
+    ResizeRequest(
+        String,
+        ToplevelSurface,
+        u32,
+        [f64; 2],
+        xdg_toplevel::ResizeEdge,
+    ),
     ToplevelRequest(ToplevelSurface, ToplevelRequest),
 }
 
@@ -618,6 +624,10 @@ impl WaylandControl {
         self.state.copies.stop_source(CaptureSource::Virtual(index));
     }
 
+    pub fn selected_seat(&self) -> usize {
+        self.selected
+    }
+
     pub fn select_seat(&mut self, index: usize) {
         let seat = &self.inputs[index];
         self.selected = index;
@@ -747,6 +757,13 @@ impl WaylandControl {
     pub fn focus(&mut self, surface: Option<WlSurface>) {
         self.keyboard
             .set_focus(&mut self.state, surface, SERIAL_COUNTER.next_serial());
+    }
+
+    pub fn focused_elsewhere(&self, surface: &WlSurface) -> bool {
+        self.inputs.iter().enumerate().any(|(i, seat)| {
+            i != self.selected
+                && seat.get_keyboard().unwrap().current_focus().as_ref() == Some(surface)
+        })
     }
 
     pub fn keyboard_focus(&self) -> Option<WlSurface> {
