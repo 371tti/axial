@@ -303,7 +303,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 `--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
 
-映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。`probe: decode status` にはドライバーの復号結果（未対応なら `unsupported`）と、NV12 コピー後の YUV・変換後の RGB の各成分の最小値と最大値が出ます。64×64 点の抜き取りで、画像は保存しません。次に `--probe` を `--stats` に替えて対話接続します。`video GPU` に使用中の GPU とキュー、`video first frame` に最初のフレームの処理段階が出ます。`present returned` は表示要求の呼び出しが戻ったことを示します。
+映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。`probe: decode status` にはドライバーの復号結果（未対応なら `unsupported`）と、復号先の NV12 画像から直接読んだ YUV・変換後の RGB の各成分の最小値と最大値が出ます。64×64 点の抜き取りで、画像は保存しません。次に `--probe` を `--stats` に替えて対話接続します。`video GPU` に使用中の GPU とキュー、`video first frame` に最初のフレームの処理段階が出ます。`present returned` は表示要求の呼び出しが戻ったことを示します。
 
 入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数` と同じ番号の `acknowledged` が出ます。後者はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
 

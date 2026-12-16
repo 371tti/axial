@@ -220,33 +220,17 @@ impl Decoder {
             trace("vkCmdEndVideoCodingKHR");
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
-        // The video family can be decode-only. Keep the layout transition
-        // with the copy, after the graphics queue waits for decode completion.
         let cmd = g.begin(g.work)?;
-        trace("transitioning decoded image for copy");
+        trace("sampling decoded NV12 planes on graphics queue");
         transition(
             g,
             cmd,
             v.image,
             dst,
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
             family,
             family,
         );
-        trace("copying NV12 on graphics queue");
-        unsafe {
-            g.cmd_copy_image_to_buffer(
-                cmd,
-                v.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                v.packed,
-                &v.planes(),
-            );
-            g.work_barrier(
-                vk::AccessFlags2::TRANSFER_WRITE,
-                vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::TRANSFER_READ,
-            );
-        }
         v.first = false;
         Ok(cmd)
     }
@@ -260,13 +244,6 @@ impl Decoder {
         );
         let mut gpu = Gpu::new(false, None, None)?;
         let video = Codec::new(&mut gpu, Mode::Probe, size)?;
-        let (rgb, _) = gpu.buffer(
-            vk::BufferCreateInfo::default()
-                .size(u64::from(size[0] * size[1]) * 4)
-                .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC),
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-        )?;
-        gpu.conversion(video.packed, crate::gpu::Color::Destination(rgb))?;
         gpu.probe_pipeline = gpu.compute_pipeline(
             include_bytes!(concat!(env!("OUT_DIR"), "/decode.spv")),
             c"summarize",
@@ -293,7 +270,12 @@ impl Decoder {
                 vk::AccessFlags2::SHADER_WRITE,
                 vk::AccessFlags2::TRANSFER_READ,
             );
-            g.cmd_copy_buffer(cmd, rgb, report, &[vk::BufferCopy::default().size(16)]);
+            g.cmd_copy_buffer(
+                cmd,
+                d.video.packed,
+                report,
+                &[vk::BufferCopy::default().size(16)],
+            );
         }
         g.execute(g.codec, g.work, None, None)?;
         let status = if g.query != vk::QueryPool::null() {

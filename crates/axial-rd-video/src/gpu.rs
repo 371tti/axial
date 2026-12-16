@@ -322,13 +322,14 @@ impl Gpu {
         image: vk::Image,
         format: vk::Format,
         usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
     ) -> Result<vk::ImageView> {
         let mut flags = vk::ImageViewUsageCreateInfo::default().usage(usage);
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(format)
-            .subresource_range(COLOR)
+            .subresource_range(COLOR.aspect_mask(aspect))
             .push(&mut flags);
         let view = unsafe { self.create_image_view(&info, None)? };
         self.views.push(view);
@@ -446,25 +447,16 @@ impl Drop for Gpu {
     }
 }
 
-pub enum Color {
-    #[cfg(target_os = "linux")]
-    Source(vk::ImageView),
-    Destination(vk::Buffer),
-}
 impl Gpu {
-    pub fn conversion(&mut self, nv12: vk::Buffer, rgb: Color) -> Result<()> {
+    // Both conversions read one or more image planes and write one packed buffer.
+    pub fn conversion(
+        &mut self,
+        output: vk::Buffer,
+        views: &[vk::ImageView],
+        shader: &[u8],
+    ) -> Result<()> {
         const STORAGE_BUFFER: vk::DescriptorType = vk::DescriptorType::STORAGE_BUFFER;
-        let (kind, shader): (_, &[u8]) = match rgb {
-            #[cfg(target_os = "linux")]
-            Color::Source(_) => (
-                vk::DescriptorType::SAMPLED_IMAGE,
-                include_bytes!(concat!(env!("OUT_DIR"), "/encode.spv")),
-            ),
-            Color::Destination(_) => (
-                STORAGE_BUFFER,
-                include_bytes!(concat!(env!("OUT_DIR"), "/decode.spv")),
-            ),
-        };
+        const SAMPLED: vk::DescriptorType = vk::DescriptorType::SAMPLED_IMAGE;
         let binding = |i, t| {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(i)
@@ -472,7 +464,8 @@ impl Gpu {
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
         };
-        let bindings = [binding(0, STORAGE_BUFFER), binding(1, kind)];
+        let mut bindings = vec![binding(0, STORAGE_BUFFER)];
+        bindings.extend((1..=views.len() as u32).map(|i| binding(i, SAMPLED)));
         let ranges = [vk::PushConstantRange::default()
             .size(16)
             .stage_flags(vk::ShaderStageFlags::COMPUTE)];
@@ -488,10 +481,16 @@ impl Gpu {
                     .push_constant_ranges(&ranges),
                 None,
             )?;
-            let sizes = [STORAGE_BUFFER, kind].map(|ty| vk::DescriptorPoolSize {
-                ty,
-                descriptor_count: 1,
-            });
+            let sizes = [
+                vk::DescriptorPoolSize {
+                    ty: STORAGE_BUFFER,
+                    descriptor_count: 1,
+                },
+                vk::DescriptorPoolSize {
+                    ty: SAMPLED,
+                    descriptor_count: views.len() as u32,
+                },
+            ];
             self.descriptors = self.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .max_sets(1)
@@ -503,38 +502,26 @@ impl Gpu {
                     .descriptor_pool(self.descriptors)
                     .set_layouts(&sets),
             )?[0];
-            let buffer = |b| {
-                [vk::DescriptorBufferInfo::default()
-                    .buffer(b)
-                    .range(vk::WHOLE_SIZE)]
-            };
-            let plane = buffer(nv12);
-            let write = |i, t| {
-                vk::WriteDescriptorSet::default()
-                    .dst_set(self.set)
-                    .dst_binding(i)
-                    .descriptor_type(t)
-            };
-            #[cfg(target_os = "linux")]
-            let info;
-            let dst;
-            let other = match rgb {
-                #[cfg(target_os = "linux")]
-                Color::Source(view) => {
-                    info = [vk::DescriptorImageInfo::default()
+            let buffer = [vk::DescriptorBufferInfo::default()
+                .buffer(output)
+                .range(vk::WHOLE_SIZE)];
+            let images: Vec<_> = views
+                .iter()
+                .map(|&view| {
+                    vk::DescriptorImageInfo::default()
                         .image_view(view)
-                        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                    write(1, kind).image_info(&info)
-                }
-                Color::Destination(b) => {
-                    dst = buffer(b);
-                    write(1, kind).buffer_info(&dst)
-                }
-            };
-            self.update_descriptor_sets(
-                &[write(0, STORAGE_BUFFER).buffer_info(&plane), other],
-                &[],
-            );
+                        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                })
+                .collect();
+            let write = vk::WriteDescriptorSet::default().dst_set(self.set);
+            let mut writes = vec![write.descriptor_type(STORAGE_BUFFER).buffer_info(&buffer)];
+            writes.extend(images.iter().enumerate().map(|(i, image)| {
+                write
+                    .dst_binding(i as u32 + 1)
+                    .descriptor_type(SAMPLED)
+                    .image_info(std::slice::from_ref(image))
+            }));
+            self.update_descriptor_sets(&writes, &[]);
         }
         self.pipeline = self.compute_pipeline(shader, c"main")?;
         Ok(())

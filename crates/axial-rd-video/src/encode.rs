@@ -76,8 +76,12 @@ impl Encoder {
         unsafe {
             g.bind_image_memory(source, mem, 0)?;
         }
-        let view = g.view(source, format, usage)?;
-        g.conversion(video.packed, crate::gpu::Color::Source(view))?;
+        let view = g.view(source, format, usage, vk::ImageAspectFlags::COLOR)?;
+        g.conversion(
+            video.packed,
+            &[view],
+            include_bytes!(concat!(env!("OUT_DIR"), "/encode.spv")),
+        )?;
         Ok(Self {
             gpu: g,
             video,
@@ -263,7 +267,7 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
     let mut dec = crate::Decoder { gpu, video };
     let (readback, memory) = dec.gpu.buffer(
         vk::BufferCreateInfo::default()
-            .size(640 * 480 * 3 / 2)
+            .size(640 * 480 * 4)
             .usage(vk::BufferUsageFlags::TRANSFER_DST),
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
@@ -275,26 +279,38 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
                 cmd,
                 enc.video.packed,
                 0,
-                vk::WHOLE_SIZE,
+                640 * 480,
                 u32::from_ne_bytes([gray; 4]),
             );
+            g.cmd_fill_buffer(cmd, enc.video.packed, 640 * 480, vk::WHOLE_SIZE, 0x80808080);
         }
         let data = enc.encode()?;
         let cmd = dec.decode(&data, |_| {})?;
         let g = &dec.gpu;
+        g.convert(dec.video.size, dec.video.size);
+        g.work_barrier(
+            vk::AccessFlags2::SHADER_WRITE,
+            vk::AccessFlags2::TRANSFER_READ,
+        );
         unsafe {
             g.cmd_copy_buffer(
                 cmd,
                 dec.video.packed,
                 readback,
-                &[vk::BufferCopy::default().size(640 * 480 * 3 / 2)],
+                &[vk::BufferCopy::default().size(640 * 480 * 4)],
             );
         }
         g.execute(g.codec, g.work, None, None)?;
         unsafe {
             let ptr = g.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?;
-            let samples = std::slice::from_raw_parts(ptr.cast::<u8>(), 640 * 480 * 3 / 2);
-            let max = samples.iter().map(|v| v.abs_diff(gray)).max().unwrap();
+            let samples = std::slice::from_raw_parts(ptr.cast::<u8>(), 640 * 480 * 4);
+            let expected = ((gray as u32 - 16) * 255 / 219) as u8;
+            let max = samples
+                .chunks_exact(4)
+                .flat_map(|p| &p[..3])
+                .map(|v| v.abs_diff(expected))
+                .max()
+                .unwrap();
             g.unmap_memory(memory);
             ensure!(max < 5, "decoded frame differs by {max}");
         }

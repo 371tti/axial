@@ -1,7 +1,7 @@
 use crate::{
     Decoder,
     codec::{Codec, Mode, transition},
-    gpu::{Color, Gpu},
+    gpu::Gpu,
 };
 use anyhow::{Context, Result, ensure};
 use ash::{khr, vk};
@@ -17,7 +17,6 @@ pub struct Presenter<W> {
     images: Vec<vk::Image>,
     finished: Vec<vk::Semaphore>,
     acquire: vk::Semaphore,
-    rgb: vk::Buffer,
     image: vk::Image,
     extent: vk::Extent2D,
     trace_first_frame: bool,
@@ -65,13 +64,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 .any(|f| f.format == BGRA && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR),
             "window needs BGRA8 UNORM sRGB"
         );
-        let (rgb, _) = g.buffer(
-            vk::BufferCreateInfo::default()
-                .size(u64::from(size[0] * size[1]) * 4)
-                .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC),
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-        )?;
-        g.conversion(video.packed, Color::Destination(rgb))?;
         let image = g.image(
             &vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
@@ -103,7 +95,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             images: vec![],
             finished: vec![],
             acquire,
-            rgb,
             image,
             extent: Default::default(),
             trace_first_frame: stats,
@@ -232,7 +223,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                     height: size.height,
                     depth: 1,
                 });
-            g.cmd_copy_buffer_to_image(cmd, self.rgb, self.image, dst, &[copy]);
+            g.cmd_copy_buffer_to_image(cmd, self.decoder.video.packed, self.image, dst, &[copy]);
             barrier(self.image, dst, src);
             barrier(swap, vk::ImageLayout::UNDEFINED, dst);
             let blit = vk::ImageBlit::default()
