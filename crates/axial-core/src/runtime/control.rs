@@ -154,11 +154,8 @@ impl<W: WindowManager> Runtime<W> {
             );
         }
         let primary_input = names.iter().any(|s| s == "seat0");
-        if primary_input && (!headless || capture) {
-            return Err(
-                "--agent seat0 requires --headless and already includes capture, omit --capture"
-                    .into(),
-            );
+        if primary_input && !headless {
+            return Err("--agent seat0 requires --headless".into());
         }
         let mut unique = HashSet::new();
         for name in names {

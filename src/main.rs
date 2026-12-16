@@ -6,7 +6,7 @@ use axial_core::Options;
 use config::Config;
 
 const HELP: &str =
-    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats] [--capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats] [--capture | --no-capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
        axial --check-config [--config FILE]
        axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
@@ -18,7 +18,8 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
 --screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
 --stats     Show per-viewport frame counters, timings and redraw reasons
---capture   Expose local primary capture and per-viewport Wayland capture sockets
+--capture   Expose local primary capture and per-viewport Wayland capture sockets (default)
+--no-capture   Disable these local capture sockets
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
 --secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
 --output    Select one connector, e.g. DP-5. With no output or rate options, use all available connectors on one card at their highest resolution and refresh
@@ -49,6 +50,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     let mut options = Options::default();
     let mut mod_key = env::var_os("AXIAL_MOD");
     let mut grid = env::var_os("AXIAL_GRID");
+    let mut capture = None;
     let mut probe = None;
     let mut config = None;
     let mut check = false;
@@ -76,7 +78,8 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             Some("--agent") => options.agents.push(string(value()?, "--agent")?),
             Some("--screencopy") => options.screencopy = true,
             Some("--stats") => options.stats = true,
-            Some("--capture") => options.capture = true,
+            Some("--capture") => capture = Some(true),
+            Some("--no-capture") => capture = Some(false),
             Some("--secondary") => {
                 let name = string(value()?, "--secondary")?;
                 let hz = positive(value()?, "--secondary")?;
@@ -112,7 +115,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     if (options.headless.is_some()
         || !options.secondary.is_empty()
         || options.stats
-        || options.capture
+        || capture.is_some()
         || options.screencopy
         || !options.agents.is_empty())
         && (check || probe.is_some())
@@ -137,6 +140,9 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--check-config cannot be combined with a session or client command".into());
     }
     let (mut config, label) = Config::load(config)?;
+    if let Some(enabled) = capture {
+        config.capture = enabled;
+    }
     if let Some(value) = grid {
         config.grid = parse_size(&string(value, "--grid / AXIAL_GRID")?)?;
     }

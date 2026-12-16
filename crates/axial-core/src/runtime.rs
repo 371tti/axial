@@ -58,6 +58,7 @@ pub struct Options {
     pub agents: Vec<String>,
     pub stats: bool,
     pub capture: bool,
+    pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
@@ -233,6 +234,11 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     }
     if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
         eprintln!("axial: cannot connect Fcitx5: {error}");
+    }
+    if let Some(bind) = options.rd_server
+        && let Err(error) = rt.clients.start_rd(bind)
+    {
+        eprintln!("axial: cannot start RD server: {error}");
     }
     if !options.shell.is_empty() {
         rt.clients.shell = Some(rt.clients.launch(&options.shell)?);

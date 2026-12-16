@@ -18,7 +18,7 @@
 Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、Cairo、pkg-config が必要です。
 
 ```bash
-cargo build --locked -p axial
+cargo build --locked -p axial -p axial-rd-server
 target/debug/axial --check-config --config ./config.yaml
 ```
 
@@ -42,7 +42,7 @@ target/debug/axial --headless 1280x720 --duration 30
 
 ```bash
 ./run.sh DP-5 60 30
-./run.sh DP-5 60 120 --capture --agent alice
+./run.sh DP-5 60 120 --agent alice
 ./run.sh --headless 1280x720 --duration 30 --agent seat0 -- alacritty
 ```
 
@@ -279,12 +279,16 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
 
 [RD](docs/remote-desktop.md) を使うには、ホストに Vulkan Video AV1 のハードウェア符号化、クライアントに同じ形式のハードウェア復号が必要です。Windows でのクライアントのビルドには Rust の MSVC ツールチェーンと Visual Studio の C++ ビルドツール、Windows SDK を使います。
 
-1. ホストでは Axial を `--capture` 付きで起動し、同じユーザーで次を実行します。初回登録とパスワード変更には同じコマンドを使います。
+1. ホストで初回登録またはパスワード変更時に `cargo run -p axial-rd-server -- passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
 
-   ```sh
-   cargo run -p axial-rd-server -- passwd alice
-   cargo run -p axial-rd-server -- 0.0.0.0
+   ```yaml
+   capture: true
+   rd_server: 192.168.1.10
    ```
+
+   ホストの待受 IP を指定します。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `cargo run -p axial-rd-server -- 192.168.1.10` を実行します。
+
+   `./run.sh` と `./install.sh` は本体とサーバーを一緒にビルドします。自動起動したサーバーは Axial と同時に終了します。
 
 2. クライアントからサーバーのアドレスを指定します。初回は双方の SHA-256 が一致することを確認してから `yes` を入力します。
 
@@ -295,7 +299,7 @@ busctl --address="$DBUS_SESSION_BUS_ADDRESS" get-property org.freedesktop.portal
    cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport Axial-1 --view-only
    ```
 
-`--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。サーバーは待受 IP 省略時に 127.0.0.1 を使用し、0.0.0.0 では全 IPv4 インターフェイスで待ち受けます。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
+`--probe` は制御の往復時間を表示し、最初のフレームを GPU で復号・色変換して切断します。通常接続ではウィンドウを閉じると切断します。既定では独立した一時 Viewport を作り、`--viewport` で既存のカメラを共有します。`--view-only` を付けると Seat を消費しません。手動起動で待受 IP を省略すると 127.0.0.1 を使用します。既定は UDP 4433 です。`~/.config/axial/rd.yaml` の `port` を変更した場合はクライアントにも `--port` を指定してください。サーバーの鍵を交換したときだけ、交換を確認したうえで同じ接続先に `--forget` を指定し、次回の接続で照合し直します。
 
 映像が出ない場合は、同じ解像度で `--probe` を実行し、ウィンドウを開かずに復号できるか確認します。`probe: decode status` にはドライバーの復号結果（未対応なら `unsupported`）と、NV12 コピー後の YUV・変換後の RGB の各成分の最小値と最大値が出ます。64×64 点の抜き取りで、画像は保存しません。次に `--probe` を `--stats` に替えて対話接続します。`video GPU` に使用中の GPU とキュー、`video first frame` に最初のフレームの処理段階が出ます。`present returned` は表示要求の呼び出しが戻ったことを示します。
 
@@ -318,7 +322,7 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 
 予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
 
-`--capture` で起動すると、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。コマンドは改行で区切ります。
+既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
 
 - `list` は `OK` に続けて Viewport 名を返します。
 - `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。どちらも成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ` の行を返します。失敗時は `ERR` で始まる行を返します。
@@ -344,11 +348,11 @@ python3 tools/viewport.py --claim bob
 TTY を切り替えずに試す例です。Vulkan と本人所有・非公開の `XDG_RUNTIME_DIR` が必要です。
 
 ```bash
-target/debug/axial --headless 1280x720 --duration 120 --capture --agent alice --agent bob -- \
+target/debug/axial --headless 1280x720 --duration 120 --agent alice --agent bob -- \
   zenity --text-info --filename=GUIDE.md --width=800 --height=500
 ```
 
-- 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。`--capture` は主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含むため `--capture` と併用できません。
+- 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。既定の `seat0` ソケットは主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含みます。
 - 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。アプリによっては最初の Seat しか認識しません。
 - `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
 - 1 行 1 要求、改行込み 256 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。

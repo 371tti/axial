@@ -16,8 +16,10 @@ case $action in
     install)
         command -v cargo >/dev/null || { echo 'cargo is required' >&2; exit 1; }
         sudo install -d -m 755 "$session_dir" /usr/local/bin
-        cargo build --release --locked --bin axial
-        sudo install -m 755 target/release/axial "$root/target/axial-session-bin"
+        cd "$root"
+        cargo build --release --locked -p axial -p axial-rd-server
+        install -d "$root/target/session"
+        install -m 755 "${CARGO_TARGET_DIR:-target}/release/"{axial,axial-rd-server} "$root/target/session/"
         sudo install -m 755 /dev/stdin "$launcher" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -28,7 +30,7 @@ export XDG_DATA_DIRS="\$PWD/session:\${XDG_DATA_DIRS:-/usr/local/share:/usr/shar
 export AXIAL_WLR_CONFIG="\$PWD/session/xdg-desktop-portal-wlr.ini"
 args=()
 if [[ -x /usr/lib/xdg-desktop-portal-wlr ]]; then args+=(--screencopy); fi
-exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "$root/target/axial-session-bin" "\${args[@]}"
+exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "$root/target/session/axial" "\${args[@]}"
 EOF
         sudo install -m 644 /dev/stdin "$session_file" <<'EOF'
 [Desktop Entry]

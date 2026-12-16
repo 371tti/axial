@@ -37,6 +37,25 @@ impl Clients {
         self.spawn(self.command(argv)?)
     }
 
+    pub fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<()> {
+        let server = std::env::current_exe()?.with_file_name("axial-rd-server");
+        let mut cmd = self.command(&[server.into(), bind.to_string().into()])?;
+        let parent = nix::unistd::getpid();
+        // SAFETY: only prctl and getppid run here. Check for parent exit
+        // between fork and installing the death signal.
+        unsafe {
+            cmd.pre_exec(move || {
+                nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGTERM)?;
+                if nix::unistd::getppid() != parent {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                Ok(())
+            });
+        }
+        self.spawn(cmd)?;
+        Ok(())
+    }
+
     fn command(&self, argv: &[OsString]) -> Result<Command> {
         let (program, args) = argv.split_first().ok_or("missing client command")?;
         let mut cmd = Command::new(program);

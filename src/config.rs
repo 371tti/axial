@@ -14,6 +14,8 @@ pub struct Config {
     ime: Ime,
     terminal: Vec<String>,
     shell: Vec<String>,
+    pub capture: bool,
+    rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
     thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
@@ -36,6 +38,8 @@ impl Default for Config {
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
+            capture: true,
+            rd_server: None,
             rotations: Default::default(),
             preallocated_seats: 1,
             thumbnail_fps: None,
@@ -103,6 +107,11 @@ impl Config {
             };
             options.rotations.insert(name, rotation);
         }
+        if self.rd_server.is_some() && !self.capture {
+            return Err("rd_server requires capture: true".into());
+        }
+        options.capture = self.capture;
+        options.rd_server = self.rd_server;
         options.thumbnail_fps = self.thumbnail_fps;
         options.preallocated_seats = self.preallocated_seats;
         options.shell = self.shell.into_iter().map(Into::into).collect();
@@ -165,6 +174,8 @@ mod tests {
             "animation: {easing: [0, 1, 1.1, 1]}",
             "animation: {easing: [0, .nan, 1, 1]}",
             "terminal: []",
+            "rd_server: localhost",
+            "capture: false\nrd_server: 127.0.0.1",
             "shortcuts: {terminal: Mod+Q}",
         ] {
             if let Ok(config) = serde_saphyr::from_str::<Config>(text) {

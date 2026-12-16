@@ -23,7 +23,8 @@ if [[ ${AXIAL_VALIDATION:-0} == 1 ]]; then
     export VK_LAYER_VALIDATE_SYNC=1
 fi
 
-launch=(cargo run --locked --bin axial --)
+cargo build --locked -p axial -p axial-rd-server
+launch=("${CARGO_TARGET_DIR:-target}/debug/axial")
 # Keep D-Bus activation local to Axial even if another desktop owns the user bus.
 for arg in "$@"; do
     case $arg in
