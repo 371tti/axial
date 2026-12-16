@@ -7,7 +7,6 @@ pub use axial_renderer::{
 };
 pub use desktop::DesktopView;
 pub use input::vt_number;
-pub use output::probe;
 pub use runtime::{Options, run};
 
 mod desktop;

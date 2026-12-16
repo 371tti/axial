@@ -144,7 +144,6 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         handle.insert_source(notifier, move |event, _, rt| {
             rt.process(|rt| match event {
                 SessionEvent::PauseSession => {
-                    eprintln!("axial: VT paused");
                     rt.pending_vt = None;
                     input.suspend();
                     rt.reset_input(0..1)
@@ -607,9 +606,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             if active && let Some(kms) = output.as_deref_mut() {
                 if std::mem::take(&mut self.resumed) {
-                    eprintln!("axial: VT resuming, reading KMS state");
                     kms.resume().map_err(|e| format!("VT resume failed: {e}"))?;
-                    eprintln!("axial: VT active, restoring {} outputs", screens.len());
                     self.desktop.dirty |= Damage::OUTPUT;
                     for screen in screens.iter_mut() {
                         screen.dirty = true;

@@ -1,11 +1,8 @@
 use std::{
     collections::HashMap,
     error::Error,
-    fs::File,
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
-    os::unix::fs::MetadataExt,
-    path::Path,
     time::Duration,
 };
 
@@ -200,22 +197,6 @@ impl KmsDevice {
     }
 }
 
-/// Exercise GBM allocation and AddFB2 without changing the display.
-/// The private DRM file owns every framebuffer and blob, including on early return.
-pub fn probe_scanout(
-    path: &Path,
-    name: Option<&str>,
-    hz: Option<u32>,
-    allocate: impl FnOnce(&OutputInfo) -> Result<[ScanoutTarget; 2]>,
-) -> Result<()> {
-    let fd = File::options().read(true).write(true).open(path)?;
-    let card = Card(fd.as_fd());
-    let config = Config::find(&card, fd.metadata()?.rdev(), name, hz)?;
-    let targets = allocate(&config.info)?;
-    config.prepare(&card, targets)?;
-    Ok(())
-}
-
 #[derive(Default)]
 struct Scanout {
     front: Option<usize>,
@@ -341,9 +322,7 @@ impl KmsOutput {
         if self.outputs.iter().any(|o| o.scanout.queued.is_some()) {
             return Err("cannot switch VT with outstanding KMS flips".into());
         }
-        eprintln!("axial: VT releasing outputs for tty{vt}");
         self.disable(0..self.outputs.len())?;
-        eprintln!("axial: VT released outputs, activating tty{vt}");
         self.kms.device.session.change_vt(vt)?;
         Ok(())
     }
@@ -538,13 +517,7 @@ impl KmsOutput {
                 flags |= Flags::ALLOW_MODESET;
             }
             let request = output.requests.flip(framebuffer, first);
-            card.atomic_commit(flags, request).inspect_err(|e| {
-                let config = &self.kms.configs[index];
-                eprintln!(
-                    "axial: KMS {} CRTC {:?} {flags:?}: {e}",
-                    config.info.name, config.crtc
-                );
-            })
+            card.atomic_commit(flags, request)
         })
     }
 

@@ -7,7 +7,7 @@ use smithay::reexports::input::Libinput;
 mod kms;
 mod wayland;
 
-pub use kms::{KmsDevice, KmsOutput, OutputInfo, ScanoutTarget, probe_scanout};
+pub use kms::{KmsDevice, KmsOutput, OutputInfo, ScanoutTarget};
 pub use wayland::{
     BufferUpdate, CaptureSource, DmabufContent, KeyboardConfig, OutputMode, ShmContent, ShmFormat,
     SurfaceCommit, ToplevelRequest, WaylandControl, WlEvent, surface_position,

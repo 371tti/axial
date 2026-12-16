@@ -405,17 +405,11 @@ export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
 cargo test --workspace --locked -- --ignored --nocapture
-grep -H '^connected$' /sys/class/drm/card*-*/status
-target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 ```
 
 `offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。`control` はヘッドレスで主画面の読み取り制限、Seat ごとの画像・操作の独立性、再接続時のキーとボタンの解放を確認します。
 
-`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
-
 ## TTY での表示確認
-
-TTY で `./run.sh` を直接実行すると、切り替えと KMS の診断を `$XDG_RUNTIME_DIR/axial-vt.log` に保存します。復帰に失敗した場合は、再起動する前に同じユーザーで別の TTY から `cat "$XDG_RUNTIME_DIR/axial-vt.log"` を実行してください。次の起動時に上書きされます。
 
 別の TTY にログインし、一般ユーザーでリポジトリのルートから起動します。ここではリポジトリの設定例を直接読み込み、120秒で自動終了します。
 

@@ -29,13 +29,9 @@ launch=("${CARGO_TARGET_DIR:-target}/debug/axial")
 for arg in "$@"; do
     case $arg in
         --) break ;;
-        --probe|--check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
+        --check-config|--print-config|--help|-h) exec "${launch[@]}" "$@" ;;
     esac
 done
-# Keep only display diagnostics, even if the VT cannot be restored.
-if [[ -t 2 && -n ${XDG_RUNTIME_DIR:-} && ${1:-} != --headless ]]; then
-    exec 2> >(tee >(grep --line-buffered -E '^axial: (VT |KMS |atomic KMS |cannot switch to tty)' >"$XDG_RUNTIME_DIR/axial-vt.log") >&2)
-fi
 if [[ -x /usr/bin/grim || -x /usr/lib/xdg-desktop-portal-wlr ]]; then set -- --screencopy "$@"; fi
 case ${AXIAL_PORTAL:-auto} in
     0) exec "${launch[@]}" "$@" ;;
