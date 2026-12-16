@@ -170,3 +170,4 @@
 - WMC で UpないしDownキーで履歴からコマンドを呼び出せる すでに閉じられたwindowが履歴にある場合は履歴からそのentryを削除するように
 - Window単位のキャプチャAPIの提供
 - Wayland APIのさらなる実装
+- viewportがgridからずれることがある 具体的には起動したwindowがgridに従ってない状態でそれにviewportを合わせてしまったとき リサイズできるアプリはできるかぎりgrid座標に丸め込み viewportの座標もgridに丸め込む
