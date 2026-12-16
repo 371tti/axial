@@ -100,8 +100,15 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
         "ERR command unavailable"
     );
     let initial = primary.request("info")?;
-    let pixels = primary.capture()?;
+    // At the shared origin the projected cursor labels identify the other
+    // seats. Alice leaving removes her label from both remaining views.
+    let with_alice = primary.capture()?;
+    assert!(with_alice != bob.capture()?);
     assert_eq!(alice.request("view 100 -50")?, "OK");
+    let primary_pixels = primary.capture()?;
+    let bob_pixels = bob.capture()?;
+    assert!(with_alice != primary_pixels);
+    let pixels = alice.capture()?;
     assert_eq!(alice.request("move 10 12")?, "OK");
     assert_eq!(alice.request("info")?, "OK 96 64 10 12 96 -48 1 0");
     assert!(alice.capture()? != pixels, "moved cursor was absent");
@@ -115,9 +122,9 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
         assert_eq!(alice.request(cmd)?, "OK");
     }
     assert_eq!(alice.request("info")?, "OK 96 64 5 12.5 -48 -48 1 0");
-    for other in [&mut primary, &mut bob] {
+    for (other, expected) in [(&mut primary, primary_pixels), (&mut bob, bob_pixels)] {
         assert_eq!(other.request("info")?, initial);
-        assert!(other.capture()? == pixels, "another seat's image changed");
+        assert!(other.capture()? == expected, "another seat's image changed");
     }
 
     assert_eq!(alice.request("key 30 down")?, "OK");
