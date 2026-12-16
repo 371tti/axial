@@ -644,6 +644,22 @@ GPU Completion と PageFlip は別の Event とする。PageFlip を継続描画
 
 描画需要も未完了の実行もない場合は EventLoop を休止させ、GPU を実行しない。
 
+### Viewport ごとの描画計測
+
+Viewport ID と Frame ID で描画要求・GPU 提出・完了・表示を対応付ける。異なる出力の結果は混ぜない。計測できない値は `N/A` とする。
+
+| 項目 | 計測内容 |
+|---|---|
+| 描画 FPS・件数 | 単位時間内の合成完了数。提出・GPU 完了・表示・破棄の件数を分ける |
+| CPU | Layout・DrawList 構築と描画コマンド記録にかかった時間 |
+| GPU | Vulkan Timestamp Query で測った合成時間。GPU 完了後に回収し、計測のために待機しない |
+| 表示 | 同じ出力の PageFlip 時刻の差と、同一時計で測った GPU 提出から PageFlip までの時間 |
+| 再描画理由 | Surface 更新、WM 操作、カーソル、アニメーション、Frame Callback、キャプチャなど。統合された要求の理由も残す |
+
+物理出力の表示時刻には §15 と同じ PageFlip イベントを使う。取得専用フレームは物理表示の集計から除く。仮想出力の合成完了とリモート端末での表示は別の計測点とする。
+
+オンスクリーン表示には対象 Viewport の解像度・リフレッシュレートと上記の統計を載せる。通常の描画時に直近の確定値を表示し、数値の更新だけで再描画やタイマー起床を要求しない。静止中は最後の表示値が残るため、無描画の確認には提出件数の差を使う。
+
 ## 15. Wayland / Input
 
 Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。xdg-decoration v1 と KDE server-decoration ではクライアント側の装飾を既定とし、Axial はタイトルバーや外枠を描画しない。
@@ -679,7 +695,13 @@ Frame Callback は次の描画内容の供給を促すための通知であり�
 - 非表示 Surface の Callback は抑制し、再表示時に処理を再開する。
 - 初期実装では Occlusion Culling を行わないため、完全遮蔽は判定しない。
 
-Buffer Release は Client Memory の利用終了に基づいて独立に処理する。Presentation Feedback は初期実装では公開しない。
+Buffer Release は Client Memory の利用終了に基づいて独立に処理する。
+
+### Presentation Feedback
+
+[presentation-time](https://wayland.app/protocols/presentation-time) の各 Feedback 要求を対象 Surface の次の Commit に結び付ける。対応する更新の表示が確定したら `presented`、表示されずに置き換えられた場合や表示前に Surface が破棄された場合は `discarded` で一度だけ完了する。
+
+物理出力では実際に更新を含む PageFlip の時刻を `clock_id` と整合する精度で保持する。複数出力に同じ更新が映る場合も、通知の基準は一つの出力に絞る。GPU 完了やキャプチャへのコピー完了を物理画面への表示として通知しない。統計表示を無効にしても通知は行う。
 
 ### Input
 
@@ -835,7 +857,7 @@ Linux のユーザーとは独立した RD 専用アカウントを 1 件だけ�
 
 - Explicit Sync Protocol
 - 複数 GPU にまたがる物理出力
-- Fractional Scaling Protocol / Presentation Feedback
+- Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - 矩形単位の Damage Tracking / Occlusion Culling
