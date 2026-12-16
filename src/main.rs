@@ -139,18 +139,31 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("--check-config cannot be combined with a session or client command".into());
     }
-    let (mut config, label) = Config::load(config)?;
-    if let Some(enabled) = capture {
-        config.capture = enabled;
-    }
-    if let Some(value) = grid {
-        config.grid = parse_size(&string(value, "--grid / AXIAL_GRID")?)?;
-    }
-    let mod_key = mod_key
-        .map(|value| string(value, "--mod / AXIAL_MOD"))
+    let explicit = config.is_some();
+    let path = config.or_else(config::user_path);
+    let grid = grid
+        .map(|v| parse_size(&string(v, "--grid / AXIAL_GRID")?))
         .transpose()?;
+    let mod_key = mod_key
+        .map(|v| string(v, "--mod / AXIAL_MOD"))
+        .transpose()?;
+    let load = |required| -> Result<_, Box<dyn std::error::Error>> {
+        let (mut config, label) = Config::load(path.as_deref(), required)?;
+        if let Some(enabled) = capture {
+            config.capture = enabled;
+        }
+        if let Some(size) = grid {
+            config.grid = size;
+        }
+        if let Some(key) = &mod_key {
+            config.shortcuts.modifier.clone_from(key);
+        }
+        Ok((config, label))
+    };
+    let (config, label) = load(explicit)?;
     let wm = config
-        .apply(&mut options, mod_key.as_deref())
+        .clone()
+        .apply(&mut options)
         .map_err(|e| format!("{label}: {e}"))?;
     if check {
         options
@@ -160,7 +173,10 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         println!("Configuration OK ({label})");
         return Ok(());
     }
-    axial_core::run(wm, options)
+    axial_core::run(wm, options, path.as_deref(), |wm| {
+        let (next, _) = load(true)?;
+        next.reload(&config, wm)
+    })
 }
 
 fn string(value: OsString, option: &str) -> Result<String, String> {

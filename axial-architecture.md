@@ -67,6 +67,14 @@ Core Surface Texture ───┘                            └─ 外部バッ
 3. クライアントのバッファ、GPU の処理、画面表示はそれぞれ利用終了を確認する。使用中のリソースは変更・破棄・再利用しない。
 4. Wayland と Vulkan の契約を守る。実際の要件がないコピー、待機、中間表現、汎用機構を追加しない。
 
+## 設定の再読み込み
+
+`config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Core がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
+
+- 実行中に変更できる項目は `shortcuts`、`terminal`、`animation`、`thumbnail_fps`。全 Seat の割り当てを一度に更新する。アニメーション設定を変えた場合は進行中の遷移を目標 Rect で完了する。
+- `keyboard`、`ime`、`grid`、`rotations`、`preallocated_seats`、`shell`、`capture`、`rd_server` は起動時に確定する。これらの変更や設定エラーがある場合はファイル全体の反映を見送り、理由を記録する。
+- Window、Viewport、フォーカス、接続中の Seat は維持する。WMC の UI 設定は引き続きパネル起動時に読む。
+
 ## 対象範囲
 
 コンポジタ本体は単一 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
@@ -83,7 +91,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 - 矩形単位の部分再描画（[計測](docs/frames.md#viewport-ごとの描画計測)後に再評価） / 描画の Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
-- 汎用 WM 操作 IPC / 本体設定の Hot Reload / GPU Device Recovery
+- 汎用 WM 操作 IPC / GPU Device Recovery
 - 永続 Scene / ECS / 汎用 SceneGraph / RenderGraph
 - 汎用 Transaction / Frame Queue / Resource Hazard Engine
 

@@ -111,6 +111,24 @@ impl AxialWm {
         terminal: Vec<String>,
         animation: AnimationConfig,
     ) -> Result<Self, String> {
+        let bindings = Self::validate(shortcuts, grid, &terminal, animation)?;
+        Ok(Self {
+            windows: Vec::new(),
+            views: BTreeMap::new(),
+            animation,
+            seats: vec![Interaction::new(bindings)],
+            media: Default::default(),
+            terminal: terminal.into_iter().map(Into::into).collect(),
+            grid,
+        })
+    }
+
+    fn validate(
+        shortcuts: Shortcuts,
+        grid: [u32; 2],
+        terminal: &[String],
+        animation: AnimationConfig,
+    ) -> Result<Bindings, String> {
         animation.validate()?;
         if !grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
             return Err("grid needs two positive dimensions no greater than 2147483647".into());
@@ -120,15 +138,32 @@ impl AxialWm {
         {
             return Err("terminal needs an executable followed by optional arguments".into());
         }
-        Ok(Self {
-            windows: Vec::new(),
-            views: BTreeMap::new(),
-            animation,
-            seats: vec![Interaction::new(Bindings::new(shortcuts)?)],
-            media: Default::default(),
-            terminal: terminal.into_iter().map(Into::into).collect(),
-            grid,
-        })
+        Bindings::new(shortcuts)
+    }
+
+    /// The runtime waits for all seats to release their keys and buttons.
+    pub fn reconfigure(
+        &mut self,
+        shortcuts: Shortcuts,
+        terminal: Vec<String>,
+        animation: AnimationConfig,
+    ) -> Result<(), String> {
+        let bindings = Self::validate(shortcuts, self.grid, &terminal, animation)?;
+        for seat in &mut self.seats {
+            seat.bindings = bindings.clone();
+        }
+        self.terminal = terminal.into_iter().map(Into::into).collect();
+        if self.animation != animation {
+            // Never reinterpret old transitions with a new duration or curve.
+            for window in &mut self.windows {
+                window.motion = None;
+            }
+            for view in self.views.values_mut() {
+                view.motion = None;
+            }
+            self.animation = animation;
+        }
+        Ok(())
     }
 
     fn custom(&mut self, action: KeyAction, actions: &mut Vec<Action>) {

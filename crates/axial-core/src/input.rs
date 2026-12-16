@@ -49,6 +49,10 @@ pub fn vt_number(code: u32) -> Option<i32> {
 }
 
 impl Input {
+    pub(super) fn idle(&self) -> bool {
+        self.keys.is_empty() && self.buttons.is_empty() && self.prefix.is_none()
+    }
+
     fn ctrl_alt(&self) -> bool {
         let held = |key| self.keys.contains_key(&key);
         (held(37) || held(105)) && (held(64) || held(108))

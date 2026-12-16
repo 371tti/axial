@@ -13,7 +13,7 @@ pub enum KeyAction {
     Launch(Vec<String>),
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shortcuts {
     #[serde(rename = "mod")]

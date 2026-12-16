@@ -11,7 +11,7 @@ axial-renderer = { path = "../axial-renderer" }
 axial-wl = { path = "../axial-wl" }
 calloop = { version = "0.14.5", features = ["signals"] }
 font8x8 = { version = "0.3.1", default-features = false, features = ["unicode"] }
-nix = { version = "0.31", default-features = false, features = ["signal", "user", "socket", "uio"] }
+nix = { version = "0.31", default-features = false, features = ["signal", "user", "socket", "uio", "inotify"] }
 smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend"] }
 
 [dev-dependencies]

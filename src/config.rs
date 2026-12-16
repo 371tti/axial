@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 pub const EXAMPLE: &str = include_str!("../config.yaml");
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     rotations: std::collections::BTreeMap<String, u16>,
@@ -19,11 +19,11 @@ pub struct Config {
     preallocated_seats: usize,
     thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
-    shortcuts: Shortcuts,
+    pub shortcuts: Shortcuts,
     animation: AnimationConfig,
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Ime {
     Fcitx5,
@@ -50,7 +50,7 @@ impl Default for Config {
     }
 }
 
-fn user_path() -> Option<PathBuf> {
+pub fn user_path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -64,13 +64,15 @@ fn user_path() -> Option<PathBuf> {
 }
 
 impl Config {
-    pub fn load(explicit: Option<PathBuf>) -> Result<(Self, String), Box<dyn Error>> {
-        let required = explicit.is_some();
-        let Some(path) = explicit.or_else(user_path) else {
+    pub fn load(
+        path: Option<&std::path::Path>,
+        required: bool,
+    ) -> Result<(Self, String), Box<dyn Error>> {
+        let Some(path) = path else {
             return Ok((Self::default(), "built-in defaults".into()));
         };
         let label = path.display().to_string();
-        match fs::read_to_string(&path) {
+        match fs::read_to_string(path) {
             Ok(text) => {
                 let config = serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
                 Ok((config, label))
@@ -83,14 +85,23 @@ impl Config {
         }
     }
 
-    pub fn apply(
-        mut self,
-        options: &mut Options,
-        mod_key: Option<&str>,
-    ) -> Result<AxialWm, Box<dyn Error>> {
-        if let Some(key) = mod_key {
-            self.shortcuts.modifier = key.into();
+    pub fn reload(self, original: &Self, wm: &mut AxialWm) -> Result<Option<u8>, Box<dyn Error>> {
+        if self.keyboard != original.keyboard
+            || self.ime != original.ime
+            || self.shell != original.shell
+            || self.rotations != original.rotations
+            || self.grid != original.grid
+            || self.preallocated_seats != original.preallocated_seats
+            || self.rd_server != original.rd_server
+            || self.capture != original.capture
+        {
+            return Err("startup settings changed; restart Axial to apply this file".into());
         }
+        wm.reconfigure(self.shortcuts, self.terminal, self.animation)?;
+        Ok(self.thumbnail_fps)
+    }
+
+    pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
         if self.shell.first().is_some_and(|s| s.trim().is_empty())
             || self.shell.iter().any(|s| s.contains('\0'))
         {
@@ -139,7 +150,7 @@ mod tests {
         let example: Config = serde_saphyr::from_str(EXAMPLE).unwrap();
         assert_eq!(example, Config::default());
         let mut options = Options::default();
-        example.apply(&mut options, None).unwrap();
+        example.apply(&mut options).unwrap();
         assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
         options.keyboard.check_keymap().unwrap();
     }
@@ -153,7 +164,7 @@ mod tests {
         assert_eq!(config.shortcuts.terminal, "Ctrl+Alt+T");
         assert_eq!(config.shortcuts.pan, "Mod");
         let mut options = Options::default();
-        config.apply(&mut options, None).unwrap();
+        config.apply(&mut options).unwrap();
         assert_eq!(options.keyboard.repeat_rate, 0);
         assert_eq!(options.keyboard.repeat_delay_ms, 600);
         assert!(options.im_module.is_none());
@@ -181,8 +192,7 @@ mod tests {
             if let Ok(config) = serde_saphyr::from_str::<Config>(text) {
                 let mut options = Options::default();
                 assert!(
-                    config.apply(&mut options, None).is_err()
-                        || options.keyboard.check_keymap().is_err(),
+                    config.apply(&mut options).is_err() || options.keyboard.check_keymap().is_err(),
                     "accepted {text}",
                 );
             }

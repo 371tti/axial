@@ -92,7 +92,12 @@ impl Screen {
     }
 }
 
-pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
+pub fn run<W: WindowManager + 'static>(
+    wm: W,
+    options: Options,
+    config_path: Option<&std::path::Path>,
+    reload: impl Fn(&mut W) -> Result<Option<u8>>,
+) -> Result<()> {
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
     let mask = SigSet::thread_get_mask()?;
     let signals = Signals::new(&[
@@ -270,16 +275,41 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
     }
-    handle.insert_source(signals, |event, _, rt| {
-        if event.signal() == Signal::SIGCHLD {
-            rt.process(|rt| {
-                rt.stop |= rt.clients.reap()?;
-                Ok(())
-            });
-        } else {
-            rt.stop = true;
-        }
+    handle.insert_source(signals, |event, _, rt| match event.signal() {
+        Signal::SIGCHLD => rt.process(|rt| {
+            rt.stop |= rt.clients.reap()?;
+            Ok(())
+        }),
+        Signal::SIGHUP => rt.reload = true,
+        _ => rt.stop = true,
     })?;
+    if let Some(path) = config_path {
+        // Watch the directory so editors can replace the file by rename.
+        use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
+        let path = std::path::absolute(path)?;
+        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        match watch.add_watch(
+            path.parent().unwrap(),
+            Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
+        ) {
+            Ok(_) => {
+                handle.insert_source(
+                    Generic::new(watch, Interest::READ, Mode::Level),
+                    move |_, fd, rt| {
+                        rt.reload |= fd.read_events()?.iter().any(|e| {
+                            e.name.as_deref() == path.file_name()
+                                || e.mask.contains(Watch::IN_Q_OVERFLOW)
+                        });
+                        Ok(PostAction::Continue)
+                    },
+                )?;
+            }
+            Err(e) => eprintln!(
+                "axial: cannot watch {}: {e} (use SIGHUP to reload)",
+                path.display()
+            ),
+        }
+    }
 
     let interval = Duration::from_secs_f64(1000. / f64::from(mode.refresh_millihz));
     let result = rt.drive(
@@ -288,6 +318,7 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         options.duration,
         interval,
         &mut screens,
+        reload,
     );
     let (Some(drm_token), Some(output)) = (drm_token, output) else {
         return result;
@@ -311,6 +342,7 @@ pub(super) struct Runtime<W> {
     pub(super) management: management::Management,
     renderer: Renderer,
     pub stop: bool,
+    reload: bool,
     error: Option<Box<dyn std::error::Error>>,
     drm_ready: bool,
     resumed: bool,
@@ -348,6 +380,7 @@ impl<W: WindowManager> Runtime<W> {
             management: Default::default(),
             renderer,
             stop: false,
+            reload: false,
             error: None,
             drm_ready: false,
             resumed: false,
@@ -573,6 +606,7 @@ impl<W: WindowManager> Runtime<W> {
         duration: Option<Duration>,
         interval: Duration,
         screens: &mut Vec<Screen>,
+        reload: impl Fn(&mut W) -> Result<Option<u8>>,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
@@ -585,12 +619,6 @@ impl<W: WindowManager> Runtime<W> {
         let mut pause_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
-        let preview_interval = self
-            .desktop
-            .thumbnail_fps
-            .filter(|&fps| fps > 0)
-            .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
-
         let mut last_virtual = false;
         let mut last_window = false;
         let mut copy_only = None;
@@ -601,6 +629,17 @@ impl<W: WindowManager> Runtime<W> {
             event_loop.dispatch(timeout, self)?;
             if let Some(error) = self.error.take() {
                 return Err(error);
+            }
+            if self.reload && self.inputs.iter().all(Input::idle) {
+                self.reload = false;
+                match reload(&mut self.wm) {
+                    Ok(fps) => {
+                        self.desktop.thumbnail_fps = fps;
+                        self.desktop.dirty |= Damage::WM;
+                        eprintln!("axial: configuration reloaded");
+                    }
+                    Err(e) => eprintln!("axial: keeping current configuration: {e}"),
+                }
             }
             self.repeat_key(Instant::now())?;
             let mut active = output.as_ref().is_none_or(|kms| kms.is_active());
@@ -882,6 +921,11 @@ impl<W: WindowManager> Runtime<W> {
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             self.damage_views(screens, now)?;
+            let preview_interval = self
+                .desktop
+                .thumbnail_fps
+                .filter(|&fps| fps > 0)
+                .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
             let callbacks = self.callbacks(screens, now, preview_interval, active);
             let capture_requested = |i: usize| {
                 self.controls.pending(self.desktop.outputs[i].viewport)
