@@ -36,7 +36,7 @@ A new connection uses the resolution of your primary monitor, or the first monit
 
 In a fullscreen interactive connection, relative mouse or trackpad movement is sent to the remote host. On Windows, while the client is foregrounded, the left and right Windows keys are sent as the corresponding Super keys, and Alt + Tab and Alt + F4 are also sent to the remote host. Some keys remain local when reserved by the OS or WM, or when the environment does not allow input capture. If the local machine is also running Axial, update the compositor as well.
 
-On Windows, run with `--stats` and wait for `keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)`. Hold a Windows key before trying other keys. With the default bindings the remote grid should appear, and releasing the key should leave the local Start menu closed. Check that `Home + Enter` opens a remote terminal. Keys without a remote equivalent are suppressed locally and reported as `unmapped key suppressed locally` with `--stats`. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
+On Windows, run with `--stats` and wait for `keyboard: foreground grab active (DirectInput buffered)`. Hold a Windows key before trying other keys. With the default bindings the remote grid should appear, and releasing the key should leave the local Start menu closed. Check that `Home + Enter` opens a remote terminal. Keys without a remote equivalent are suppressed locally and reported as `unmapped key suppressed locally` with `--stats`. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
 
 ## Image Quality and Bandwidth
 

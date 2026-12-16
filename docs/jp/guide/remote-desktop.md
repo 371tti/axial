@@ -36,7 +36,7 @@ cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Vie
 
 全画面の対話接続では、マウスやトラックパッドの相対移動量をリモートに送ります。Windows では前面にある間、左右の Windows キーをそれぞれ接続先の Super キーとして扱い、Alt + Tab や Alt + F4 も接続先に送ります。OS や WM が予約するキー、入力の専有を許可しない環境では一部の操作が手元に残ります。手元も Axial の場合は本体をあわせて更新してください。
 
-Windows では `--stats` に `keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)` が出たら、最初に Win キーを長押ししてください。既定の設定では接続先にグリッドが表示され、離しても手元のスタートメニューは開きません。`Home + Enter` で接続先のターミナルが開くことも確認してください。接続先のキーに変換できない場合は手元の動作も抑止し、`--stats` に `unmapped key suppressed locally` と表示します。専有の開始に失敗した場合はエラーで終了します。`Ctrl + Alt + Delete` は Windows が処理します。
+Windows では `--stats` に `keyboard: foreground grab active (DirectInput buffered)` が出たら、最初に Win キーを長押ししてください。既定の設定では接続先にグリッドが表示され、離しても手元のスタートメニューは開きません。`Home + Enter` で接続先のターミナルが開くことも確認してください。接続先のキーに変換できない場合は手元の動作も抑止し、`--stats` に `unmapped key suppressed locally` と表示します。専有の開始に失敗した場合はエラーで終了します。`Ctrl + Alt + Delete` は Windows が処理します。
 
 ## 画質と帯域
 

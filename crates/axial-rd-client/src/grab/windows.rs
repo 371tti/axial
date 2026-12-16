@@ -1,19 +1,20 @@
 use crate::{scancode, viewer::ViewerEvent};
-use anyhow::{Context, Result, bail};
-use std::{cell::OnceCell, ptr::null_mut, sync::mpsc, thread};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr,
+    sync::Arc,
+    thread,
+};
 use windows::{
     Win32::{
-        Devices::HumanInterfaceDevice::{
-            DIDATAFORMAT, DIRECTINPUT_VERSION, DISCL_FOREGROUND, DISCL_NONEXCLUSIVE,
-            DISCL_NOWINKEY, DirectInput8Create, GUID_SysKeyboard, IDirectInput8W,
-            IDirectInputDevice8W,
+        Devices::HumanInterfaceDevice::*,
+        Foundation::{HANDLE, HINSTANCE, HWND, WAIT_EVENT},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
         },
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
-        UI::{
-            Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW},
-            WindowsAndMessaging::*,
-        },
+        UI::WindowsAndMessaging::GetForegroundWindow,
     },
     core::Interface,
 };
@@ -23,173 +24,154 @@ use winit::{
     window::Window,
 };
 
-// The SDK keyboard format references the key GUID from dxguid.
 #[link(name = "dinput8", kind = "static")]
 #[link(name = "dxguid", kind = "static")]
 unsafe extern "C" {
     static c_dfDIKeyboard: DIDATAFORMAT;
 }
 
-struct Target {
-    window: HWND,
-    proxy: EventLoopProxy<ViewerEvent>,
+const CAPACITY: usize = 256;
+
+fn event() -> Result<OwnedHandle> {
+    unsafe {
+        Ok(OwnedHandle::from_raw_handle(
+            CreateEventW(None, false, false, None)?.0,
+        ))
+    }
 }
-thread_local! { static TARGET: OnceCell<Target> = const { OnceCell::new() }; }
+
+struct Signals {
+    stop: OwnedHandle,
+    input: OwnedHandle,
+}
 
 pub struct Grab {
-    owner: u32,
-    hook: HHOOK,
+    window: HWND,
     keyboard: IDirectInputDevice8W,
-}
-
-// DirectInput owns only the foreground shell policy. Never poll a second
-// keyboard state: the hook below delivers all transitions in order.
-fn inhibit_start(window: HWND) -> Result<IDirectInputDevice8W> {
-    unsafe {
-        let mut raw = null_mut();
-        let module = HINSTANCE(GetModuleHandleW(None)?.0);
-        DirectInput8Create(
-            module,
-            DIRECTINPUT_VERSION,
-            &IDirectInput8W::IID,
-            &mut raw,
-            None,
-        )?;
-        let input = IDirectInput8W::from_raw(raw);
-        let mut keyboard = None;
-        input.CreateDevice(&GUID_SysKeyboard, &mut keyboard, None)?;
-        let keyboard = keyboard.context("DirectInput keyboard unavailable")?;
-        let mut format = c_dfDIKeyboard;
-        keyboard.SetDataFormat(&mut format)?;
-        keyboard.SetCooperativeLevel(
-            window,
-            DISCL_FOREGROUND | DISCL_NONEXCLUSIVE | DISCL_NOWINKEY,
-        )?;
-        keyboard.Acquire()?;
-        Ok(keyboard)
-    }
+    signals: Arc<Signals>,
 }
 
 impl Grab {
-    pub fn owner(&self) -> u32 {
-        self.owner
-    }
-
     pub fn new(window: &Window, proxy: EventLoopProxy<ViewerEvent>) -> Result<Self> {
         let RawWindowHandle::Win32(win) = window.window_handle()?.as_raw() else {
             bail!("expected a Win32 window")
         };
-        let hwnd = win.hwnd.get();
-        let keyboard = inhibit_start(HWND(hwnd as _)).context("DirectInput NOWINKEY")?;
-        let (tx, rx) = mpsc::sync_channel(1);
-        // Install after acquisition so this hook sees both Windows keys.
-        // Its thread must keep pumping messages even while the UI is busy.
+        let window = HWND(win.hwnd.get() as _);
+        let signals = Arc::new(Signals {
+            stop: event()?,
+            input: event()?,
+        });
+        let keyboard = unsafe {
+            let mut raw = ptr::null_mut();
+            DirectInput8Create(
+                HINSTANCE(GetModuleHandleW(None)?.0),
+                DIRECTINPUT_VERSION,
+                &IDirectInput8W::IID,
+                &mut raw,
+                None,
+            )?;
+            let input = IDirectInput8W::from_raw(raw);
+            let mut keyboard = None;
+            input.CreateDevice(&GUID_SysKeyboard, &mut keyboard, None)?;
+            let keyboard = keyboard.context("DirectInput keyboard unavailable")?;
+            let mut format = c_dfDIKeyboard;
+            keyboard.SetDataFormat(&mut format)?;
+            keyboard
+                .SetCooperativeLevel(window, DISCL_FOREGROUND | DISCL_EXCLUSIVE | DISCL_NOWINKEY)?;
+            let mut buffer = DIPROPDWORD {
+                diph: DIPROPHEADER {
+                    dwSize: size_of::<DIPROPDWORD>() as u32,
+                    dwHeaderSize: size_of::<DIPROPHEADER>() as u32,
+                    dwHow: DIPH_DEVICE,
+                    dwObj: 0,
+                },
+                dwData: CAPACITY as u32,
+            };
+            // dinput.h defines DIPROP_BUFFERSIZE as MAKEDIPROP(1), a pointer tag.
+            keyboard.SetProperty(ptr::without_provenance(1), &mut buffer.diph)?;
+            keyboard.SetEventNotification(HANDLE(signals.input.as_raw_handle()))?;
+            keyboard.Acquire()?;
+            keyboard
+        };
+        let grab = Self {
+            window,
+            keyboard,
+            signals: signals.clone(),
+        };
+        // The UI thread owns and reads the device. Only the wait runs off-thread.
         thread::Builder::new()
             .name("rd-keyboard".into())
             .spawn(move || {
-                let mut msg = MSG::default();
-                TARGET.with(|cell| {
-                    cell.get_or_init(|| Target {
-                        window: HWND(hwnd as _),
-                        proxy: proxy.clone(),
-                    });
-                });
-                unsafe {
-                    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-                    let hook = GetModuleHandleW(None).and_then(|module| {
-                        SetWindowsHookExW(
-                            WH_KEYBOARD_LL,
-                            Some(shortcut),
-                            Some(HINSTANCE(module.0)),
-                            0,
-                        )
-                    });
-                    let hook = match hook {
-                        Ok(hook) => hook,
-                        Err(e) => {
-                            let _ = tx.send(Err(e));
-                            return;
-                        }
-                    };
-                    if tx
-                        .send(Ok((GetCurrentThreadId(), hook.0 as isize)))
-                        .is_err()
-                    {
-                        let _ = UnhookWindowsHookEx(hook);
-                        return;
-                    }
-                    // This thread owns no windows. The hook runs inside GetMessageW.
-                    loop {
-                        match GetMessageW(&mut msg, None, 0, 0).0 {
-                            0 => break,
-                            -1 => {
-                                let _ = proxy.send_event(ViewerEvent::Error(
-                                    std::io::Error::last_os_error().into(),
-                                ));
+                let waits = [
+                    HANDLE(signals.stop.as_raw_handle()),
+                    HANDLE(signals.input.as_raw_handle()),
+                ];
+                loop {
+                    match unsafe { WaitForMultipleObjects(&waits, false, INFINITE) } {
+                        WAIT_EVENT(0) => break,
+                        WAIT_EVENT(1) => {
+                            if proxy.send_event(ViewerEvent::KeyboardReady).is_err() {
                                 break;
                             }
-                            _ => {}
+                        }
+                        _ => {
+                            let _ = proxy.send_event(ViewerEvent::Error(
+                                std::io::Error::last_os_error().into(),
+                            ));
+                            break;
                         }
                     }
                 }
             })?;
-        let (owner, hook) = rx.recv()??;
-        Ok(Self {
-            owner,
-            hook: HHOOK(hook as _),
-            keyboard,
-        })
+        Ok(grab)
+    }
+
+    pub fn read(&self) -> Result<impl Iterator<Item = (Option<u16>, bool)> + use<>> {
+        let mut data = [DIDEVICEOBJECTDATA::default(); CAPACITY];
+        let mut count = 0;
+        if unsafe { GetForegroundWindow() } == self.window {
+            count = CAPACITY as u32;
+            // The generated wrapper erases the success code DI_BUFFEROVERFLOW.
+            let result = unsafe {
+                (self.keyboard.vtable().GetDeviceData)(
+                    self.keyboard.as_raw(),
+                    size_of::<DIDEVICEOBJECTDATA>() as u32,
+                    data.as_mut_ptr(),
+                    &mut count,
+                    0,
+                )
+            };
+            if matches!(result, DIERR_INPUTLOST | DIERR_NOTACQUIRED)
+                && unsafe { GetForegroundWindow() } != self.window
+            {
+                count = 0;
+            } else {
+                result.ok()?;
+                ensure!(
+                    result.0 != DI_BUFFEROVERFLOW,
+                    "DirectInput keyboard buffer overflow"
+                );
+            }
+        }
+        Ok(data
+            .into_iter()
+            .take(count as usize)
+            .map(|event| (scancode::evdev(event.dwOfs), event.dwData & 0x80 != 0)))
     }
 }
 
 impl Drop for Grab {
     fn drop(&mut self) {
         unsafe {
-            if let Err(e) = UnhookWindowsHookEx(self.hook) {
-                eprintln!("Cannot release keyboard hook: {e}");
-            }
-            if let Err(e) = PostThreadMessageW(self.owner, WM_QUIT, WPARAM(0), LPARAM(0)) {
-                eprintln!("Cannot stop keyboard thread: {e}");
-            }
             if let Err(e) = self.keyboard.Unacquire() {
-                eprintln!("Cannot release DirectInput keyboard: {e}");
+                eprintln!("Cannot release keyboard: {e}");
+            }
+            if let Err(e) = self.keyboard.SetEventNotification(HANDLE::default()) {
+                eprintln!("Cannot remove keyboard notification: {e}");
+            }
+            if let Err(e) = SetEvent(HANDLE(self.signals.stop.as_raw_handle())) {
+                eprintln!("Cannot stop keyboard waiter: {e}");
             }
         }
     }
-}
-
-unsafe extern "system" fn shortcut(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32
-        && TARGET.with(|cell| {
-            let Some(target) = cell.get() else {
-                return false;
-            };
-            if unsafe { GetForegroundWindow() } != target.window
-                || unsafe { IsIconic(target.window) }.as_bool()
-            {
-                return false;
-            }
-            let key = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
-            // A device-specific scan can be missing or outside Set 1.
-            // Use the OS mapping when available, but never let an unmapped
-            // shortcut escape to the local shell during foreground capture.
-            let code =
-                scancode::evdev(key.vkCode, key.scanCode, key.flags.contains(LLKHF_EXTENDED))
-                    .or_else(|| {
-                        let scan = unsafe { MapVirtualKeyW(key.vkCode, MAPVK_VK_TO_VSC_EX) };
-                        scancode::evdev(key.vkCode, scan, false)
-                    });
-            target
-                .proxy
-                .send_event(ViewerEvent::Key {
-                    owner: unsafe { GetCurrentThreadId() },
-                    code,
-                    pressed: !key.flags.contains(LLKHF_UP),
-                })
-                .is_ok()
-        })
-    {
-        return LRESULT(1);
-    }
-    unsafe { CallNextHookEx(None, code, w, l) }
 }

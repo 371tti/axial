@@ -8,7 +8,7 @@
 
 現行の構造が仕様の実現や正しさの確認を難しくしている箇所は、責務と状態の持ち方から積極的に作り直す。旧実装との互換性は維持しない。
 
-- [ ] **#42 P1 Windows 版 RD クライアントのキー専有（再発）**　全画面の対話接続で `Ctrl + Alt + Esc` は効くが、Win は手元の Windows が処理し、接続先の Mod と `Home + Enter` が効かない。前面時の専有とフォーカス喪失時の解除を [RD ガイド](docs/jp/guide/remote-desktop.md) の手順で実機確認する。
+- [ ] **#42 P1 Windows 版 RD クライアントのキー専有（再発）**　全画面の対話接続で `Ctrl + Alt + Esc` は効くが、接続先の Mod と `Home + Enter` が効かない。Win のローカル動作は抑止できたが `keyboard=0`。DirectInput のバッファ読み取りに変更済み。前面時の専有とフォーカス喪失時の解除を [RD ガイド](docs/jp/guide/remote-desktop.md) の手順で実機確認する。
 
 ## 情報待ち
 

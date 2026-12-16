@@ -27,11 +27,7 @@ struct Latest {
 pub(crate) enum ViewerEvent {
     Error(anyhow::Error),
     #[cfg(windows)]
-    Key {
-        owner: u32,
-        code: Option<u16>,
-        pressed: bool,
-    },
+    KeyboardReady,
 }
 
 pub struct Display {
@@ -159,9 +155,7 @@ impl Viewer {
             match Grab::new(window, self.proxy.clone()) {
                 Ok(grab) => {
                     if self.stats.is_some() {
-                        eprintln!(
-                            "keyboard: foreground grab active (DirectInput NOWINKEY + Win32 hook)"
-                        );
+                        eprintln!("keyboard: foreground grab active (DirectInput buffered)");
                     }
                     Some(grab)
                 }
@@ -251,18 +245,20 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
         match event {
             ViewerEvent::Error(e) => self.fail(events, e),
             #[cfg(windows)]
-            ViewerEvent::Key {
-                owner,
-                code,
-                pressed,
-            } => {
-                if self
-                    .keyboard
-                    .as_ref()
-                    .is_some_and(|grab| grab.owner() == owner)
-                {
+            ViewerEvent::KeyboardReady => {
+                let Some(grab) = &self.keyboard else { return };
+                let keys = match grab.read() {
+                    Ok(keys) => keys,
+                    Err(e) => {
+                        return self.fail(events, e.context("Cannot read DirectInput keyboard"));
+                    }
+                };
+                for (code, pressed) in keys {
                     if let Some(code) = code {
                         self.key(events, code, pressed);
+                        if !self.focused {
+                            break;
+                        }
                     } else if pressed && self.stats.is_some() {
                         eprintln!("keyboard: unmapped key suppressed locally");
                     }
