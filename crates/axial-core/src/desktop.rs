@@ -459,7 +459,9 @@ impl Desktop {
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };
-        let blur = blur.map_or_else(Vec::new, |region| super::draw::blur_rects(&region, size));
+        let blur = blur.map_or_else(Vec::new, |region| {
+            super::draw::normalized_region(&region, size)
+        });
         self.surfaces.insert(
             surface,
             Surface {

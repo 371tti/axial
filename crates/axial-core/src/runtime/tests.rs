@@ -147,6 +147,7 @@ struct Client {
     frames: Vec<(u32, u32)>,
     feedback: Vec<(u32, Option<(u32, u32)>)>,
     synced: bool,
+    idle_events: Vec<(bool, bool)>,
     key_serial: Option<u32>,
     repeat: Option<(i32, i32)>,
     keys: Vec<(u32, wl_keyboard::KeyState)>,
@@ -735,6 +736,19 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixels[0], [0, 0, 255, 255]);
     assert_eq!(pixels[4], [0, 255, 0, 255]);
     assert_eq!(pixels[7], [255, 0, 0, 255]);
+    // Two opaque areas together hide the entire tree. Leaving a strip visible
+    // must restore inhibition, independently of the render list.
+    for left in [0., 12.] {
+        layout.items.push(LayoutItem::Guide {
+            rect: [left, 0., 12., 48.],
+            color: [1.; 4],
+            effect: Default::default(),
+        });
+    }
+    assert!(!server.desktop.inhibitor_visible(&layout, 0, |_| true)?);
+    layout.items.pop();
+    assert!(server.desktop.inhibitor_visible(&layout, 0, |_| true)?);
+    layout.items.pop();
     // Surface effects on a synchronized child wait for its parent, including
     // commits without a new attachment. Destroying the region must not erase it.
     let alpha: WpAlphaModifierV1 =
@@ -1524,5 +1538,61 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     drop(acquire(&mut server)?);
     server.dispatch();
     assert!(server.locked());
+    Ok(())
+}
+
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self as idle, ExtIdleNotificationV1 as Notification},
+    ext_idle_notifier_v1::ExtIdleNotifierV1 as Notifier,
+};
+delegate_noop!(Client: ignore Notifier);
+impl Dispatch<Notification, bool> for Client {
+    fn event(
+        s: &mut Self,
+        _: &Notification,
+        e: idle::Event,
+        input_only: &bool,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.idle_events
+            .push((*input_only, matches!(e, idle::Event::Idled)));
+    }
+}
+
+#[test]
+fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new(MODE, &Default::default())?;
+    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 5, &qh, ());
+    let manager: Notifier = registry.bind(client.globals["ext_idle_notifier_v1"], 2, &qh, ());
+    let _regular = manager.get_idle_notification(100, &seat, &qh, false);
+    let _input = manager.get_input_idle_notification(100, &seat, &qh, true);
+    conn.flush()?;
+    server.dispatch();
+    let later = Instant::now() + Duration::from_secs(1);
+    assert_eq!(server.idle_deadline(later, true), None);
+    let deadline = server.idle_deadline(later, false).unwrap();
+    assert_eq!(deadline, later + Duration::from_millis(100));
+    server.idle_deadline(deadline, false);
+    let other = server.add_seat("other", &Default::default())?;
+    server.select_seat(other);
+    server.input_activity();
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+    queue.dispatch_pending(&mut client)?;
+    assert_eq!(client.idle_events, [(true, true), (false, true)]);
+    server.select_seat(0);
+    server.input_activity();
+    server.input_activity();
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+    queue.dispatch_pending(&mut client)?;
+    assert_eq!(&client.idle_events[2..], [(false, false), (true, false)]);
     Ok(())
 }

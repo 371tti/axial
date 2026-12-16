@@ -101,6 +101,30 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    pub(super) fn idle_inhibited(&self, now: Instant) -> Result<bool> {
+        if !self.control.check_inhibitors() {
+            return Ok(false);
+        }
+        for &id in self.desktop.views.keys() {
+            let visible = match self.desktop.output_for(id) {
+                Some(index) => self.desktop.outputs[index].connected,
+                None => self.control.capture_in_use(CaptureSource::Virtual(id)),
+            };
+            if visible {
+                let layout = self
+                    .wm
+                    .layout(&self.desktop.view_for(&self.control, id), now);
+                if self
+                    .desktop
+                    .inhibitor_visible(&layout, id, |s| self.control.inhibits_idle(s))?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn callbacks(
         &self,
         screens: &mut [Screen],

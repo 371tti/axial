@@ -503,6 +503,84 @@ impl Desktop {
         Ok(false)
     }
 
+    /// Inhibition depends on exposed pixels even when rendering does no occlusion culling.
+    pub fn inhibitor_visible(
+        &self,
+        layout: &Layout,
+        id: usize,
+        inhibits: impl Fn(&WlSurface) -> bool,
+    ) -> Result<bool> {
+        use smithay::utils::{Logical, Rectangle};
+        let extent = self.views[&id].size;
+        let bounds =
+            Rectangle::<i32, Logical>::from_size((extent[0] as i32, extent[1] as i32).into());
+        let mut covered = Vec::new();
+        let mut visible = false;
+        self.elements(layout, id, extent, true, |element| {
+            let [x, y, w, h] = element.current_rect();
+            // Clip before converting to pixels. World positions can be far outside i32.
+            let clip = |l: f64, t: f64, r: f64, b: f64| {
+                let pixel =
+                    |n: f64, limit: u32| (n - 0.5).ceil().clamp(0., f64::from(limit)) as i32;
+                let (x0, y0) = (pixel(l, extent[0]), pixel(t, extent[1]));
+                let (x1, y1) = (pixel(r, extent[0]), pixel(b, extent[1]));
+                Rectangle::<i32, Logical>::new((x0, y0).into(), (x1 - x0, y1 - y0).into())
+            };
+            let area = clip(x, y, x + w, y + h);
+            if area.is_empty() {
+                return Ok(false);
+            }
+            match element.source {
+                Source::Surface(_, surface, content, anchor, state)
+                | Source::Layer(_, surface, content, anchor, state) => {
+                    if content.opacity == 0. {
+                        return Ok(false);
+                    }
+                    if inhibits(surface) && !area.subtract_rects(covered.iter().copied()).is_empty()
+                    {
+                        visible = true;
+                        return Ok(true);
+                    }
+                    if content.opacity < 1.
+                        || element.effect.shader != axial_renderer::ShaderId::DEFAULT
+                    {
+                        return Ok(false);
+                    }
+                    if content.texture.is_opaque() {
+                        covered.push(area);
+                    } else if let Some(region) = &state
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .current()
+                        .opaque_region
+                    {
+                        let [left, top] = anchor.position;
+                        for [l, t, r, b] in normalized_region(region, content.size) {
+                            let part = clip(
+                                left + w * f64::from(l),
+                                top + h * f64::from(t),
+                                left + w * f64::from(l + r),
+                                top + h * f64::from(t + b),
+                            );
+                            if let Some(part) = area.intersection(part) {
+                                covered.push(part);
+                            }
+                        }
+                    }
+                }
+                Source::Solid(color) | Source::Guide(color)
+                    if color[3] == 1.
+                        && element.effect.shader == axial_renderer::ShaderId::DEFAULT =>
+                {
+                    covered.push(area)
+                }
+                _ => {}
+            }
+            Ok(covered.last() == Some(&bounds))
+        })?;
+        Ok(visible)
+    }
+
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
         self.hit_on(layout, grab, self.pointer, self.active)
     }
@@ -846,7 +924,7 @@ impl Desktop {
 }
 
 // Normalize once per commit. Bound the work for adversarial, highly fragmented regions.
-pub(super) fn blur_rects(
+pub(super) fn normalized_region(
     region: &smithay::wayland::compositor::RegionAttributes,
     size: [u32; 2],
 ) -> Vec<[f32; 4]> {

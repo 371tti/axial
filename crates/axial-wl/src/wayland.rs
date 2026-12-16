@@ -2,6 +2,7 @@ mod activation;
 mod decoration;
 mod dmabuf;
 mod foreign;
+mod idle;
 mod ime;
 mod layer;
 mod layout;
@@ -204,6 +205,7 @@ impl ClientData for ClientState {
 
 struct ProtocolState {
     lock: Option<surface::lock::Session>,
+    idle: idle::Idle,
     layout: layout::Layout,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
@@ -397,6 +399,7 @@ impl WaylandControl {
         let output = Self::make_output(0, mode, (0, 0))?;
         screencopy::desktop_outputs(&handle);
         foreign::register(&handle);
+        idle::register(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
@@ -450,6 +453,7 @@ impl WaylandControl {
         surface::lock::register(&handle);
         let state = ProtocolState {
             lock: None,
+            idle: Default::default(),
             layout: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],

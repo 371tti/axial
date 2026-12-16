@@ -218,6 +218,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn axis(&mut self, amount: [f64; 2], frame: AxisFrame, time: u32) -> Result<()> {
+        self.control.input_activity();
         if self.control.locked() {
             self.control.pointer_axis(frame);
             return Ok(());
@@ -239,6 +240,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn key(&mut self, key: Keycode, state: KeyState, time: u32) -> Result<()> {
+        self.control.input_activity();
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
@@ -325,7 +327,10 @@ impl<W: WindowManager> Runtime<W> {
             return Err("nonfinite input coordinates".into());
         }
         let grabbed = self.control.pointer_is_grabbed();
-        let (viewport, _) = self.input_target();
+        let (viewport, previous) = self.input_target();
+        if position != previous {
+            self.control.input_activity();
+        }
         let primary = self.control.selected_seat() == 0;
         let desktop = &mut self.desktop;
         let old_output = desktop.active;
@@ -371,6 +376,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
+        self.control.input_activity();
         let index = self.control.selected_seat();
         if self.control.locked() {
             if forward(&mut self.inputs[index].buttons, button, pressed, true) {

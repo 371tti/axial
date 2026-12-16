@@ -1022,6 +1022,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
             }
+            let idle = self.control.idle_deadline(now, self.idle_inhibited(now)?);
             self.control.flush()?;
             let now = Instant::now();
             let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
@@ -1048,6 +1049,7 @@ impl<W: WindowManager> Runtime<W> {
                 end,
                 self.inputs.iter().filter_map(Input::repeat_at).min(),
                 callbacks.wake,
+                idle,
                 wake,
             ]
             .into_iter()

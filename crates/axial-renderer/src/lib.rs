@@ -293,6 +293,10 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 }
 
 impl Texture {
+    pub fn is_opaque(&self) -> bool {
+        matches!(self.format, TextureFormat::Xrgb8888)
+    }
+
     fn new(
         vulkan: &Rc<Vulkan>,
         width: u32,

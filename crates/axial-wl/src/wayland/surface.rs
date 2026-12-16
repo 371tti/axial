@@ -119,6 +119,7 @@ struct Changes {
     callbacks: Vec<FrameCallback>,
     children: Vec<(ChildUpdate, Arc<()>)>,
     input: Option<Option<RegionAttributes>>,
+    opaque: Option<Option<RegionAttributes>>,
     scale: Option<i32>,
     transform: Option<wl_output::Transform>,
 }
@@ -317,6 +318,7 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.idle.forget(surface);
         self.foreign.remove_surface(surface);
         with_states(surface, |states| {
             if let Some(info) = states.data_map.get::<SurfaceInfo>() {
@@ -465,7 +467,13 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 });
                 return;
             }
-            Request::SetOpaqueRegion { .. } => return, // No occlusion culling.
+            Request::SetOpaqueRegion { region } => {
+                let opaque = region.as_ref().map(get_region_attributes);
+                with_states(surface, |states| {
+                    states.cached_state.get::<Changes>().pending().opaque = Some(opaque);
+                });
+                return;
+            }
             Request::SetBufferScale { scale } => {
                 if scale <= 0 {
                     surface
@@ -509,6 +517,9 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     if let Some(transform) = pending.transform.take() {
                         pending.changed |= attrs.buffer_transform != transform;
                         attrs.buffer_transform = transform;
+                    }
+                    if let Some(opaque) = pending.opaque.take() {
+                        attrs.opaque_region = opaque;
                     }
                     if let Some(input) = pending.input.take() {
                         attrs.input_region = input;

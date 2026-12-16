@@ -1,6 +1,6 @@
 # Wayland API 対応チェックリスト
 
-Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md) · [タスク一覧](todo.md#wayland-と-shell)
+Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](GUIDE.md) · [設計仕様](axial-architecture.md) · [タスク一覧](todo.md#対応順)
 
 - `[x]` Axial または委譲先が機能を提供する。公開条件や制限は各節に記載。全バージョン・全要求の適合試験を意味しない。
 - `[ ]` 未実装、非公開、または実用可能な処理を確認できない。旧仕様や対象外の機能も含む。
@@ -9,14 +9,14 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**97 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**101 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 29 / 76 |
-| [Unstable](#unstable) | 22 | 19 / 69 |
+| [Staging](#staging) | 31 | 31 / 76 |
+| [Unstable](#unstable) | 22 | 21 / 69 |
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
@@ -396,8 +396,8 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-idle-notify-v1
 
-- [ ] `ext_idle_notifier_v1` アイドル状態通知の登録機能を提供する。
-- [ ] `ext_idle_notification_v1` 指定条件でアイドル状態の変化を通知する。
+- [x] `ext_idle_notifier_v1` アイドル状態通知の登録機能を提供する。
+- [x] `ext_idle_notification_v1` 指定条件でアイドル状態の変化を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -746,8 +746,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### idle-inhibit-unstable-v1
 
-- [ ] `zwp_idle_inhibit_manager_v1` 画面のアイドル動作を抑止するオブジェクトを作成する。
-- [ ] `zwp_idle_inhibitor_v1` 関連サーフェス表示中の画面消灯やロックを抑止する。
+表示中の Surface だけが抑止する。遮蔽判定には XRGB とクライアントが通知した不透明領域を使う。
+
+- [x] `zwp_idle_inhibit_manager_v1` 画面のアイドル動作を抑止するオブジェクトを作成する。
+- [x] `zwp_idle_inhibitor_v1` 関連サーフェス表示中の画面消灯やロックを抑止する。
 
 <details>
 <summary>要求とイベント</summary>
