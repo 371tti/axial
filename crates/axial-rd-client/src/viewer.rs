@@ -2,7 +2,10 @@ use crate::input::Input;
 use anyhow::{Context, Result, bail};
 use axial_rd_protocol::{Control, Reply, receive, send, video};
 use axial_rd_video::Presenter;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::{mpsc, watch};
 use winit::{
     application::ApplicationHandler,
@@ -26,6 +29,29 @@ struct Viewer {
     video: watch::Sender<Latest>,
     errors: winit::event_loop::EventLoopProxy<anyhow::Error>,
     error: Option<anyhow::Error>,
+    stats: Option<InputStats>,
+}
+
+struct InputStats {
+    start: Instant,
+    next: Instant,
+    count: u64,
+}
+
+impl InputStats {
+    fn sample(&mut self, tx: &mpsc::Sender<Control>) {
+        self.count += 1;
+        let now = Instant::now();
+        if now >= self.next {
+            // The server processes each preceding input through the Seat before replying.
+            let token = now.duration_since(self.start).as_micros() as u64;
+            let queued = tx.max_capacity() - tx.capacity();
+            if tx.try_send(Control::Ping(token)).is_ok() {
+                eprintln!("input {token} queued={queued} total={}", self.count);
+                self.next = now + Duration::from_secs(1);
+            }
+        }
+    }
 }
 
 impl ApplicationHandler<anyhow::Error> for Viewer {
@@ -79,6 +105,8 @@ impl ApplicationHandler<anyhow::Error> for Viewer {
                     input.handle(other, self.source, self.video.borrow().size, |msg| {
                         if self.tx.try_send(msg).is_err() {
                             failed = true;
+                        } else if let Some(stats) = &mut self.stats {
+                            stats.sample(&self.tx);
                         }
                     });
                     if failed {
@@ -120,22 +148,38 @@ pub async fn run(
     mut rx: quinn::RecvStream,
     source: [u32; 2],
     interactive: bool,
+    stats: bool,
 ) -> Result<quinn::SendStream> {
     let events = EventLoop::<anyhow::Error>::with_user_event().build()?;
     let errors = events.create_proxy();
     let (sender, mut controls) = mpsc::channel(4096);
     let (video, _) = watch::channel(Latest::default());
+    let start = Instant::now();
     let reader = tokio::spawn({
         let errors = errors.clone();
         let frames = frames(conn, video.clone(), sender.clone());
         async move {
+            let responses = async {
+                loop {
+                    match receive::<Reply>(&mut rx).await? {
+                        Reply::Pong(token) if stats => {
+                            let elapsed = start
+                                .elapsed()
+                                .checked_sub(Duration::from_micros(token))
+                                .context("invalid input acknowledgement")?;
+                            eprintln!(
+                                "input {token} acknowledged {:.2} ms",
+                                elapsed.as_secs_f64() * 1000.
+                            );
+                        }
+                        Reply::Error(e) => break Err::<(), _>(anyhow::anyhow!("server: {e}")),
+                        other => bail!("unexpected message: {other:?}"),
+                    }
+                }
+            };
             let error = tokio::select! {
                 result=frames=>result.unwrap_err(),
-                result=receive::<Reply>(&mut rx)=>match result{
-                    Ok(Reply::Error(e))=>anyhow::anyhow!("server: {e}"),
-                    Ok(other)=>anyhow::anyhow!("unexpected message: {other:?}"),
-                    Err(e)=>e,
-                }
+                result=responses=>result.unwrap_err(),
             };
             let _ = errors.send_event(error);
         }
@@ -160,6 +204,11 @@ pub async fn run(
         video,
         errors,
         error: None,
+        stats: stats.then_some(InputStats {
+            start,
+            next: start,
+            count: 0,
+        }),
     };
     let result = events.run_app(&mut viewer);
     reader.abort();

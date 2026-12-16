@@ -33,6 +33,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-wmc-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
 | `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の符号化と復号 |
 | `axial-rd-protocol` | RD のサーバーとクライアントが共有する通信形式 |
+| `axial-rd-video` | Vulkan Video による AV1 の符号化・復号、色変換とクライアント側の表示 |
 
 Renderer と WL は互いに依存しない。Renderer は単独利用可能とし、Core は両者を統合する WM 開発用 Runtime Library とする。
 
@@ -58,6 +59,8 @@ Core Surface Texture ───┘                            └─ 外部バッ
 | Texture / Pipeline / RenderTarget / GPU Submission | Renderer |
 
 ## 設計上の不変条件
+
+既存の構造が正しさの確認を難しくする場合は、責務と状態の所有関係から積極的に作り直す。[RD](docs/remote-desktop.md) はサーバー・クライアント・通信プロトコルを全面刷新した。旧 RD との互換性は維持せず、Viewport 取得・Seat 入力・Shell は本体の共通機構を使う。
 
 1. 各状態の所有者は一つに決める。論理状態は一つのイベントループで更新し、共有可変状態や全体の世代管理、通知の連鎖を持ち込まない。
 2. 関連する変更をすべて確定してから、必要なときだけ DrawList を生成する。Scene 全体の永続スナップショットや描画待ちのフレームを蓄積しない。

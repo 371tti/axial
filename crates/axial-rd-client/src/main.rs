@@ -34,6 +34,9 @@ struct Args {
     /// Connect without reserving a keyboard or pointer
     #[arg(long)]
     view_only: bool,
+    /// Sample input acknowledgement times without logging keys or pointer coordinates
+    #[arg(long, conflicts_with_all = ["probe","list","view_only","forget"])]
+    stats: bool,
     /// Check login, control RTT and GPU decoding of the first frame, then exit
     #[arg(long)]
     probe: bool,
@@ -185,7 +188,15 @@ async fn main() -> Result<()> {
                 first.len()
             );
         } else {
-            tx = viewer::run(connection.clone(), tx, rx, [width, height], !args.view_only).await?;
+            tx = viewer::run(
+                connection.clone(),
+                tx,
+                rx,
+                [width, height],
+                !args.view_only,
+                args.stats,
+            )
+            .await?;
         }
         send(&mut tx, &Control::Close).await?;
     }
