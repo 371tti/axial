@@ -9,7 +9,7 @@ use std::{
 use ash::vk;
 
 use super::{
-    Buffer, Content, DrawItem, MAX_DRAW_ITEMS, PushConstants, RenderTarget, RenderTargetId,
+    Buffer, Content, CopyTo, DrawItem, MAX_DRAW_ITEMS, PushConstants, RenderTarget, RenderTargetId,
     Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
 };
 
@@ -37,7 +37,7 @@ impl Renderer {
         id: RenderTargetId,
         items: &[DrawItem],
         time: f32,
-        readback: Option<Buffer>,
+        copy: Option<CopyTo>,
     ) -> Result<u64> {
         if self.in_flight.is_some() {
             return Err("renderer has an unfinished submission".into());
@@ -89,6 +89,19 @@ impl Renderer {
             indices.push(*index);
         }
 
+        let destination = match &copy {
+            Some(CopyTo::Dmabuf(dst)) => {
+                if dst.image.extent != target.image.extent
+                    || !dst.image.belongs_to(&self.vulkan)
+                    || dst.dmabuf.is_none()
+                    || slots.contains_key(&dst.image.view)
+                {
+                    return Err("invalid or aliased DMA-BUF capture destination".into());
+                }
+                Some(dst)
+            }
+            _ => None,
+        };
         let foreign = self.vulkan.scanout.is_some() && id != RenderTargetId::VIRTUAL;
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
@@ -110,11 +123,13 @@ impl Renderer {
             }
             self.acquire(target, foreign);
             self.draw(target, items, &sets, indices, time);
-            if let Some(buffer) = &readback {
-                self.copy_readback(target, buffer);
+            match &copy {
+                Some(CopyTo::Host(buffer)) => self.copy_readback(target, buffer),
+                Some(CopyTo::Dmabuf(dst)) => self.copy_dmabuf(target, dst),
+                None => {}
             }
             if foreign {
-                self.release(target, readback.is_some());
+                self.release(target, copy.is_some());
             }
             for texture in &textures {
                 if texture.dmabuf.is_some() {
@@ -124,7 +139,7 @@ impl Renderer {
             device.end_command_buffer(cmd)?;
             device.reset_fences(&[self.fence])?;
         }
-        let (mut sync_semaphores, waits) = self.prepare_dmabuf_sync(&textures)?;
+        let (mut sync_semaphores, waits) = self.prepare_dmabuf_sync(&textures, destination)?;
         let command = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
         let submit = vk::SubmitInfo2::default()
             .command_buffer_infos(slice::from_ref(&command))
@@ -135,12 +150,20 @@ impl Renderer {
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
             self.targets[id.index()].layout = if foreign {
                 vk::ImageLayout::GENERAL
-            } else if readback.is_some() {
+            } else if copy.is_some() {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
             } else {
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
             };
             self.next_frame_id = self.next_frame_id.wrapping_add(1);
+            let readback = match copy {
+                Some(CopyTo::Host(buffer)) => Some(buffer),
+                Some(CopyTo::Dmabuf(dst)) => {
+                    textures.push(dst);
+                    None
+                }
+                None => None,
+            };
             self.in_flight = Some(Submission {
                 target: id,
                 frame_id,
@@ -365,6 +388,48 @@ impl Renderer {
                 )
                 .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
                 .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
+        );
+    }
+
+    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture) {
+        self.prepare_copy(target);
+        let image = dst.image.handle;
+        let queue = self.vulkan.queue_family;
+        let foreign = vk::QUEUE_FAMILY_FOREIGN_EXT;
+        let copy = vk::PipelineStageFlags2::COPY;
+        self.barrier(
+            image_barrier(image)
+                .src_queue_family_index(foreign)
+                .dst_queue_family_index(queue)
+                .old_layout(vk::ImageLayout::GENERAL)
+                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                .dst_stage_mask(copy)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
+        );
+        let extent = target.image.extent;
+        let layers = copy_region(extent).image_subresource;
+        // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
+        unsafe {
+            self.vulkan.device.cmd_copy_image(
+                self.command_buffer,
+                target.image.handle,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[vk::ImageCopy::default()
+                    .src_subresource(layers)
+                    .dst_subresource(layers)
+                    .extent(extent)],
+            );
+        }
+        self.barrier(
+            image_barrier(image)
+                .src_queue_family_index(queue)
+                .dst_queue_family_index(foreign)
+                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                .new_layout(vk::ImageLayout::GENERAL)
+                .src_stage_mask(copy)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
         );
     }
 
@@ -597,8 +662,9 @@ impl Renderer {
     fn prepare_dmabuf_sync(
         &self,
         textures: &[TextureRef],
+        destination: Option<&TextureRef>,
     ) -> Result<(Vec<vk::Semaphore>, Vec<vk::SemaphoreSubmitInfo<'static>>)> {
-        if !textures.iter().any(|texture| texture.dmabuf.is_some()) {
+        if destination.is_none() && !textures.iter().any(|texture| texture.dmabuf.is_some()) {
             return Ok((Vec::new(), Vec::new()));
         }
         let device = &self.vulkan.device;
@@ -606,11 +672,12 @@ impl Renderer {
         let mut semaphores = Vec::new();
         let mut waits = Vec::new();
         let build = (|| -> Result<()> {
-            for fd in textures
+            let reads = textures
                 .iter()
-                .filter_map(|texture| texture.dmabuf.as_ref())
-            {
-                let sync_fd = read_fence(fd.as_fd().as_raw_fd())?;
+                .filter_map(|texture| texture.dmabuf.as_ref().map(|fd| (fd, 1)));
+            let write = destination.map(|dst| (dst.dmabuf.as_ref().unwrap(), 2));
+            for (fd, flags) in reads.chain(write) {
+                let sync_fd = access_fence(fd.as_fd().as_raw_fd(), flags)?;
                 let semaphore =
                     unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)? };
                 let import = vk::ImportSemaphoreFdInfoKHR::default()
@@ -652,13 +719,9 @@ struct DmaBufSyncFile {
 
 nix::ioctl_readwrite!(export_sync_file, b'b', 2, DmaBufSyncFile);
 
-fn read_fence(dma_buf: i32) -> Result<OwnedFd> {
-    const DMA_BUF_SYNC_READ: u32 = 1;
-    let mut request = DmaBufSyncFile {
-        flags: DMA_BUF_SYNC_READ,
-        fd: -1,
-    };
-    // DMA_BUF_IOCTL_EXPORT_SYNC_FILE returns a new fd for prior writers on success.
+fn access_fence(dma_buf: i32, flags: u32) -> Result<OwnedFd> {
+    // DMA_BUF_SYNC_READ (1) waits for writers, WRITE (2) also waits for readers.
+    let mut request = DmaBufSyncFile { flags, fd: -1 };
     unsafe { export_sync_file(dma_buf, &mut request)? };
     if request.fd < 0 {
         return Err("invalid DMA-BUF sync file".into());

@@ -99,7 +99,7 @@ Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_
 
 Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
-現行の Wayland キャプチャは `wl_shm` の XRGB8888 に対応する。クライアントからの [DMA-BUF 取り込み](buffers.md#linux-dma-buf) と、キャプチャ先への DMA-BUF 書き出しは別々に対応状況を管理する。
+Wayland の取得先は XRGB8888 の `wl_shm` と単一 plane の DMA-BUF に対応する。DMA-BUF は [取り込み](buffers.md#linux-dma-buf) と GPU 転送先の両方に対応する modifier を通知する。実画面・仮想画面ともに正立した取得用 Target から GPU 内でコピーする。出力先の先行読み書きを待ち、外部への所有権返却と GPU 完了後にだけ `ready` を返す。次の要求は画面に変化があるまで保留できる。
 
 ## Initialization / Error Handling
 

@@ -36,6 +36,7 @@ pub(super) struct Vulkan {
     pub queue_family: u32,
     pub scanout: Option<Scanout>,
     pub import_formats: Vec<(u32, u64)>,
+    pub capture_modifiers: Vec<u64>,
     pub render_device: Option<(u32, u32)>,
     pub limits: vk::PhysicalDeviceLimits,
     pub memory: vk::PhysicalDeviceMemoryProperties,
@@ -63,6 +64,7 @@ impl Vulkan {
             queue_family,
             scanout,
             import_formats,
+            capture_modifiers,
             render_device,
         } = match selected {
             Ok(selected) => selected,
@@ -108,6 +110,7 @@ impl Vulkan {
             queue_family,
             scanout,
             import_formats,
+            capture_modifiers,
             render_device,
             limits: props.properties.limits,
             memory,
@@ -132,6 +135,7 @@ struct Selected {
     queue_family: u32,
     scanout: Option<Scanout>,
     import_formats: Vec<(u32, u64)>,
+    capture_modifiers: Vec<u64>,
     render_device: Option<(u32, u32)>,
 }
 
@@ -199,13 +203,14 @@ fn select(
         let scanout = if let Some(drm) = drm {
             // Only advertise blur if scanout permits a GPU-side snapshot. Preserve
             // every otherwise usable modifier when screen capture wasn't requested.
-            let modifiers = importable_modifiers(instance, gpu, Some((drm, extent)))?;
+            let modifiers = importable_modifiers(instance, gpu, Usage::Scanout(drm, extent))?;
             let capture = drm.capture || {
                 let transfer = DrmDevice {
                     capture: true,
                     ..*drm
                 };
-                let readable = importable_modifiers(instance, gpu, Some((&transfer, extent)))?;
+                let readable =
+                    importable_modifiers(instance, gpu, Usage::Scanout(&transfer, extent))?;
                 modifiers.iter().all(|m| readable.contains(m))
             };
             if modifiers.is_empty() {
@@ -229,12 +234,15 @@ fn select(
             None
         };
         let mut import_formats = Vec::new();
+        let mut capture_modifiers = Vec::new();
         if can_import && supported(EXTERNAL_SEMAPHORE_FD) && sync_fd_supported(instance, gpu) {
-            for modifier in importable_modifiers(instance, gpu, None)? {
+            capture_modifiers = importable_modifiers(instance, gpu, Usage::Capture)?;
+            for modifier in importable_modifiers(instance, gpu, Usage::Sample)? {
                 import_formats.push((DRM_FORMAT_ARGB8888, modifier));
                 import_formats.push((DRM_FORMAT_XRGB8888, modifier));
             }
         }
+        capture_modifiers.retain(|&m| import_formats.contains(&(DRM_FORMAT_XRGB8888, m)));
         let render_device = (node.has_render != vk::FALSE)
             .then_some((node.render_major as u32, node.render_minor as u32));
         return Ok(Selected {
@@ -242,6 +250,7 @@ fn select(
             queue_family: queue_family as u32,
             scanout,
             import_formats,
+            capture_modifiers,
             render_device,
         });
     }
@@ -264,25 +273,38 @@ fn sync_fd_supported(instance: &ash::Instance, gpu: vk::PhysicalDevice) -> bool 
         .contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE)
 }
 
+#[derive(Clone, Copy)]
+enum Usage<'a> {
+    Sample,
+    Capture,
+    Scanout(&'a DrmDevice<'a>, vk::Extent2D),
+}
+
 fn importable_modifiers(
     instance: &ash::Instance,
     gpu: vk::PhysicalDevice,
-    scanout: Option<(&DrmDevice<'_>, vk::Extent2D)>,
+    kind: Usage<'_>,
 ) -> Result<Vec<u64>> {
-    let (format, usage, features) = if let Some((drm, _)) = scanout {
-        let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-        let mut features = attachment_features();
-        if drm.capture {
-            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-            features |= vk::FormatFeatureFlags::TRANSFER_SRC;
+    let (format, usage, features) = match kind {
+        Usage::Scanout(drm, _) => {
+            let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+            let mut features = attachment_features();
+            if drm.capture {
+                usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+                features |= vk::FormatFeatureFlags::TRANSFER_SRC;
+            }
+            (COLOR_FORMAT, usage, features)
         }
-        (COLOR_FORMAT, usage, features)
-    } else {
-        (
+        Usage::Sample => (
             TEXTURE_FORMAT,
             vk::ImageUsageFlags::SAMPLED,
             vk::FormatFeatureFlags::SAMPLED_IMAGE,
-        )
+        ),
+        Usage::Capture => (
+            TEXTURE_FORMAT,
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::TRANSFER_DST,
+        ),
     };
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
@@ -301,8 +323,7 @@ fn importable_modifiers(
             || !modifier
                 .drm_format_modifier_tiling_features
                 .contains(features)
-            || scanout
-                .is_some_and(|(drm, _)| !drm.modifiers.contains(&modifier.drm_format_modifier))
+            || matches!(kind, Usage::Scanout(drm, _) if !drm.modifiers.contains(&modifier.drm_format_modifier))
         {
             continue;
         }
@@ -329,8 +350,7 @@ fn importable_modifiers(
         }
         let max = image.image_format_properties.max_extent;
         let memory = external_properties.external_memory_properties;
-        if scanout
-            .is_none_or(|(_, extent)| max.width >= extent.width && max.height >= extent.height)
+        if !matches!(kind, Usage::Scanout(_, extent) if max.width < extent.width || max.height < extent.height)
             && memory
                 .external_memory_features
                 .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)

@@ -165,6 +165,11 @@ struct PushConstants {
     rotation: u32,
 }
 
+enum CopyTo {
+    Host(Buffer),
+    Dmabuf(TextureRef),
+}
+
 struct Submission {
     target: RenderTargetId,
     frame_id: u64,
@@ -421,6 +426,10 @@ impl Renderer {
         &self.vulkan.import_formats
     }
 
+    pub fn capture_modifiers(&self) -> &[u64] {
+        &self.vulkan.capture_modifiers
+    }
+
     pub fn dmabuf_device(&self) -> Option<(u32, u32)> {
         self.vulkan.render_device
     }
@@ -667,6 +676,22 @@ impl Renderer {
         self.submit(id, items, time, None).map(|_| ())
     }
 
+    /// The destination is an imported XRGB8888 buffer negotiated for transfer.
+    pub fn render_to_dmabuf(
+        &mut self,
+        items: &[DrawItem],
+        time: f32,
+        destination: TextureRef,
+    ) -> Result<()> {
+        self.submit(
+            RenderTargetId::VIRTUAL,
+            items,
+            time,
+            Some(CopyTo::Dmabuf(destination)),
+        )
+        .map(|_| ())
+    }
+
     /// Render and request a single GPU-to-host readback for this frame.
     /// `poll_completion` returns the pixels once the submission fence signals.
     pub fn render_with_readback(
@@ -690,7 +715,7 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(id, items, time, Some(buffer))
+        self.submit(id, items, time, Some(CopyTo::Host(buffer)))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.

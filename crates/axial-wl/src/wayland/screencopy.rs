@@ -1,5 +1,6 @@
-//! The portal consumes the selected viewport's completed BGRA readback via wl_shm.
-use super::{ClientState, ProtocolState, WaylandControl};
+//! Authorized viewport capture into client-supplied SHM or DMA-BUF storage.
+use super::{ClientState, DmabufContent, ProtocolState, WaylandControl};
+use smithay::backend::allocator::{Buffer, Fourcc};
 use smithay::{
     reexports::{
         wayland_protocols::ext::{
@@ -35,6 +36,7 @@ use smithay::{
     },
     wayland::shm::with_buffer_contents_mut,
 };
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::{
     collections::HashMap,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -49,6 +51,9 @@ pub(super) struct Copies {
     trace: bool,
     pending: Vec<CopyRequest>,
     submitted: Vec<CopyRequest>,
+    gpu: Option<CopyRequest>,
+    modifiers: Vec<u64>,
+    device: Option<libc::dev_t>,
     outputs: HashMap<CaptureSource, CaptureOutput>,
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
@@ -130,14 +135,34 @@ impl CaptureSource {
     }
 }
 
+struct FrameData {
+    viewport: SourceBinding,
+    cursor: bool,
+    dirty: Arc<AtomicBool>,
+    attachment: Mutex<Attachment>,
+}
+
 struct CopyRequest {
+    dirty: Arc<AtomicBool>,
     cursor: bool,
     viewport: CaptureSource,
     frame: Frame,
     buffer: WlBuffer,
+    destination: Option<Arc<DmabufContent>>,
+    global: super::GlobalId,
+}
+
+impl CopyRequest {
+    fn needs_gpu_copy(&self, source: CaptureSource) -> bool {
+        self.viewport == source
+            && self.destination.is_some()
+            && self.frame.is_alive()
+            && self.dirty.load(Relaxed)
+    }
 }
 
 struct Capture {
+    dirty: Arc<AtomicBool>,
     cursor: bool,
     viewport: SourceBinding,
     current: Mutex<Option<Frame>>,
@@ -247,6 +272,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                         cursor: options.contains(manager::Options::PaintCursors),
                         viewport: viewport.clone(),
                         current: Mutex::default(),
+                        dirty: Arc::new(AtomicBool::new(true)),
                     },
                 );
                 let Some((viewport, _)) =
@@ -268,6 +294,18 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     .size;
                 session.buffer_size(size.w as u32, size.h as u32);
                 session.shm_format(Format::Xrgb8888);
+                if !state.copies.modifiers.is_empty() {
+                    if let Some(device) = state.copies.device {
+                        session.dmabuf_device(device.to_ne_bytes().to_vec());
+                    }
+                    let modifiers = state
+                        .copies
+                        .modifiers
+                        .iter()
+                        .flat_map(|m| m.to_ne_bytes())
+                        .collect();
+                    session.dmabuf_format(Fourcc::Xrgb8888 as u32, modifiers);
+                }
                 session.done();
             }
             manager::Request::CreatePointerCursorSession { session, .. } => {
@@ -294,6 +332,7 @@ impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
                     viewport: None,
                     cursor: false,
                     current: Mutex::default(),
+                    dirty: Arc::new(AtomicBool::new(true)),
                 },
             );
             if std::mem::replace(&mut *used.lock().unwrap(), true) {
@@ -334,22 +373,28 @@ impl Dispatch<Session, Capture> for ProtocolState {
             }
             *current = Some(init.init(
                 frame,
-                (
-                    data.viewport.clone(),
-                    data.cursor,
-                    Mutex::new(Attachment::default()),
-                ),
+                FrameData {
+                    viewport: data.viewport.clone(),
+                    cursor: data.cursor,
+                    dirty: data.dirty.clone(),
+                    attachment: Mutex::default(),
+                },
             ));
         }
     }
 }
-impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState {
+impl Dispatch<Frame, FrameData> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
         frame: &Frame,
         req: frame::Request,
-        (viewport, cursor, attachment): &(SourceBinding, bool, Mutex<Attachment>),
+        FrameData {
+            viewport,
+            cursor,
+            dirty,
+            attachment,
+        }: &FrameData,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -377,12 +422,31 @@ impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState
                     frame.post_error(frame::Error::NoBuffer, "missing buffer");
                     return;
                 };
-                let Some((viewport, _)) = viewport
+                let Some((viewport, global)) = viewport
                     .as_ref()
                     .filter(|(v, g)| state.source_global(*v) == Some(g))
                 else {
                     frame.failed(frame::FailureReason::Stopped);
                     return;
+                };
+                let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                    let format = dma.format();
+                    let size = state.copies.outputs[viewport]
+                        .output
+                        .current_mode()
+                        .unwrap()
+                        .size;
+                    if format.code != Fourcc::Xrgb8888
+                        || !state.copies.modifiers.contains(&format.modifier.into())
+                        || dma.size().w != size.w
+                        || dma.size().h != size.h
+                    {
+                        frame.failed(frame::FailureReason::BufferConstraints);
+                        return;
+                    }
+                    Some(state.dmabuf_leases.attach(buffer.clone(), dma.clone()))
+                } else {
+                    None
                 };
                 let pending = &mut state.copies.pending;
                 pending.retain(|r| r.frame.is_alive());
@@ -394,10 +458,13 @@ impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState
                     eprintln!("axial: screencopy request viewport={viewport:?}");
                 }
                 pending.push(CopyRequest {
+                    dirty: dirty.clone(),
                     viewport: *viewport,
                     cursor: *cursor,
                     frame: frame.clone(),
                     buffer,
+                    destination,
+                    global: global.clone(),
                 });
             }
             _ => {}
@@ -406,7 +473,14 @@ impl Dispatch<Frame, (SourceBinding, bool, Mutex<Attachment>)> for ProtocolState
 }
 
 impl WaylandControl {
-    pub fn enable_screencopy(&mut self, portal: bool) {
+    pub fn enable_screencopy(
+        &mut self,
+        portal: bool,
+        modifiers: &[u64],
+        device: Option<(u32, u32)>,
+    ) {
+        self.state.copies.modifiers = modifiers.to_vec();
+        self.state.copies.device = device.map(|(major, minor)| libc::makedev(major, minor));
         self.state.copies.portal = portal;
         self.state.copies.enabled = true;
         for (i, output) in self.state.outputs.iter().enumerate() {
@@ -455,6 +529,7 @@ impl WaylandControl {
                 .pending
                 .iter()
                 .chain(&copies.submitted)
+                .chain(&copies.gpu)
                 .any(|r| r.viewport == source && r.frame.is_alive())
     }
 
@@ -475,22 +550,77 @@ impl WaylandControl {
         Ok(peer.into())
     }
 
+    pub fn damage_captures(&self, source: Option<CaptureSource>) {
+        for (id, sessions) in &self.state.copies.sessions {
+            if source.is_none_or(|s| s == *id) {
+                for session in sessions {
+                    session
+                        .data::<Capture>()
+                        .unwrap()
+                        .dirty
+                        .store(true, Relaxed);
+                }
+            }
+        }
+    }
+
+    pub fn gpu_copy_pending(&self, source: CaptureSource) -> bool {
+        self.state
+            .copies
+            .pending
+            .iter()
+            .any(|r| r.needs_gpu_copy(source))
+    }
+
+    pub fn begin_gpu_copy(&mut self, source: CaptureSource) -> Option<(bool, Arc<DmabufContent>)> {
+        let copies = &mut self.state.copies;
+        let index = copies
+            .pending
+            .iter()
+            .position(|r| r.needs_gpu_copy(source))?;
+        let req = copies.pending.remove(index);
+        // Consume damage at submission. Changes while the GPU is busy remain pending.
+        req.dirty.store(false, Relaxed);
+        let destination = req.destination.as_ref().unwrap().clone();
+        let cursor = req.cursor;
+        copies.gpu = Some(req);
+        Some((cursor, destination))
+    }
+
+    pub fn finish_gpu_copy(&mut self, timestamp: Option<Duration>) {
+        let Some(req) = self.state.copies.gpu.take() else {
+            return;
+        };
+        if !req.frame.is_alive() {
+            req.dirty.store(true, Relaxed);
+            return;
+        }
+        if self.state.source_global(req.viewport) != Some(&req.global) {
+            req.frame.failed(frame::FailureReason::Stopped);
+        } else if let Some(now) = timestamp.filter(|_| req.buffer.is_alive()) {
+            let [w, h] = req.destination.unwrap().size();
+            ready(req.frame, w as i32, h as i32, now);
+        } else {
+            req.dirty.store(true, Relaxed);
+            req.frame.failed(frame::FailureReason::Unknown);
+        }
+    }
+
     pub fn screencopy_cursor(&self, viewport: CaptureSource) -> Option<bool> {
         self.state
             .copies
             .pending
             .iter()
-            .find(|r| r.viewport == viewport && r.frame.is_alive())
+            .find(|r| r.viewport == viewport && r.destination.is_none() && r.frame.is_alive())
             .map(|r| r.cursor)
     }
 
     pub fn begin_screencopy(&mut self, viewport: CaptureSource, cursor: bool) -> bool {
         let copies = &mut self.state.copies;
         let before = copies.submitted.len();
-        for req in copies
-            .pending
-            .extract_if(.., |r| r.viewport == viewport && r.cursor == cursor)
-        {
+        for req in copies.pending.extract_if(.., |r| {
+            r.viewport == viewport && r.destination.is_none() && r.cursor == cursor
+        }) {
             if req.frame.is_alive() {
                 copies.submitted.push(req);
             }
@@ -552,8 +682,6 @@ impl WaylandControl {
                 frame.failed(frame::FailureReason::BufferConstraints);
                 continue;
             }
-            frame.transform(wl_output::Transform::Normal);
-            frame.damage(0, 0, width, height);
             if self.state.copies.trace {
                 eprintln!(
                     "axial: screencopy ready viewport={:?} timestamp_ns={}",
@@ -561,14 +689,20 @@ impl WaylandControl {
                     now.as_nanos()
                 );
             }
-            frame.presentation_time(
-                (now.as_secs() >> 32) as u32,
-                now.as_secs() as u32,
-                now.subsec_nanos(),
-            );
-            frame.ready();
+            ready(frame, width, height, now);
         }
     }
+}
+
+fn ready(frame: Frame, width: i32, height: i32, now: Duration) {
+    frame.transform(wl_output::Transform::Normal);
+    frame.damage(0, 0, width, height);
+    frame.presentation_time(
+        (now.as_secs() >> 32) as u32,
+        now.as_secs() as u32,
+        now.subsec_nanos(),
+    );
+    frame.ready();
 }
 
 // Capture clients see only the permitted outputs, independent of the desktop layout.

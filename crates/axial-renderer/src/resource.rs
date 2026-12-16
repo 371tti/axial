@@ -245,11 +245,17 @@ impl Image {
         {
             return Err("invalid DMA-BUF texture extent or pitch".into());
         }
+        let mut usage = vk::ImageUsageFlags::SAMPLED;
+        if buffer.format == super::DRM_FORMAT_XRGB8888
+            && gpu.capture_modifiers.contains(&buffer.modifier)
+        {
+            usage |= vk::ImageUsageFlags::TRANSFER_DST;
+        }
         Self::new(
             gpu,
             vk::Extent2D { width, height },
             TEXTURE_FORMAT,
-            vk::ImageUsageFlags::SAMPLED,
+            usage,
             Some(buffer),
         )
     }

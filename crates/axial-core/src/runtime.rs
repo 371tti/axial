@@ -148,7 +148,11 @@ pub fn run<W: WindowManager + 'static>(wm: W, options: Options) -> Result<()> {
         control.enable_background_effect();
     }
     if options.screencopy || options.capture {
-        control.enable_screencopy(options.screencopy);
+        control.enable_screencopy(
+            options.screencopy,
+            renderer.capture_modifiers(),
+            renderer.dmabuf_device(),
+        );
     }
     let input = Input::new(
         options.keyboard.repeat_delay_ms,
@@ -348,6 +352,7 @@ impl<W: WindowManager> Runtime<W> {
         frame: Option<axial_renderer::Readback>,
     ) -> Result<()> {
         let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
+        self.control.finish_gpu_copy(Some(timestamp.into()));
         self.control
             .finish_frame(index, Some(timestamp.as_millis()));
         if let Some(result) = frame {
@@ -666,6 +671,7 @@ impl<W: WindowManager> Runtime<W> {
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             if std::mem::take(&mut self.desktop.dirty) {
+                self.control.damage_captures(None);
                 for screen in screens.iter_mut() {
                     screen.dirty = true;
                 }
@@ -699,23 +705,26 @@ impl<W: WindowManager> Runtime<W> {
                 });
             let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;
+            let source_for = |id| {
+                self.desktop
+                    .output_for(id)
+                    .map_or(CaptureSource::Virtual(id), CaptureSource::Physical)
+            };
             let pending_view = views
                 .range(last_view + 1..)
                 .chain(views.range(..=last_view))
                 .map(|(&id, _)| id)
                 .find(|&id| {
-                    self.desktop.output_for(id).is_none()
-                        && (self.controls.pending(id)
-                            || self
-                                .control
-                                .screencopy_cursor(CaptureSource::Virtual(id))
-                                .is_some())
+                    let source = source_for(id);
+                    self.control.gpu_copy_pending(source)
+                        || (matches!(source, CaptureSource::Virtual(_))
+                            && screens[0].readback.is_none()
+                            && (self.controls.pending(id)
+                                || self.control.screencopy_cursor(source).is_some()))
                 });
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
-            let virtual_due = screens[0].readback.is_none()
-                && pending_view.is_some()
-                && (due.is_none() || !last_virtual);
+            let virtual_due = pending_view.is_some() && (due.is_none() || !last_virtual);
             if !self.stop && gpu_deadline.is_none() && (due.is_some() || virtual_due) {
                 let viewport = if virtual_due {
                     pending_view.unwrap()
@@ -723,16 +732,22 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.outputs[screen_id].viewport
                 };
                 let output_id = if virtual_due { 0 } else { screen_id };
-                let source = if !virtual_due {
-                    CaptureSource::Physical(screen_id)
+                let source = source_for(viewport);
+                let gpu_copy = if virtual_due {
+                    self.control.begin_gpu_copy(source)
                 } else {
-                    CaptureSource::Virtual(viewport)
+                    None
                 };
-                let cursor = (!virtual_due && screens[screen_id].copied_without_cursor)
-                    || self.control.screencopy_cursor(source).unwrap_or(true);
+                let cursor = match &gpu_copy {
+                    Some((cursor, _)) => *cursor,
+                    None => {
+                        (!virtual_due && screens[screen_id].copied_without_cursor)
+                            || self.control.screencopy_cursor(source).unwrap_or(true)
+                    }
+                };
                 let target = if virtual_due {
-                    let size = self.desktop.views[&viewport].size;
-                    self.renderer.ensure_virtual_target(size)?
+                    self.renderer
+                        .ensure_virtual_target(self.desktop.views[&viewport].size)
                 } else {
                     let index = match output.as_ref() {
                         Some(kms) => kms
@@ -740,7 +755,7 @@ impl<W: WindowManager> Runtime<W> {
                             .ok_or("no free scanout after flip")?,
                         None => 0,
                     };
-                    screens[screen_id].targets[index]
+                    Ok(screens[screen_id].targets[index])
                 };
                 let layout = self
                     .wm
@@ -754,23 +769,37 @@ impl<W: WindowManager> Runtime<W> {
                     .desktop
                     .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?;
                 let time = start.elapsed().as_secs_f32();
-                let local = cursor
+                let local = gpu_copy.is_none()
+                    && cursor
                     && self.controls.begin_capture(
                         viewport,
                         output_id,
                         self.desktop.views[&viewport].size,
                     );
-                let capture = self.control.begin_screencopy(source, cursor) || local;
-                let submission = if capture {
-                    self.renderer
-                        .render_with_readback(target, &list.items, time)
-                        .map(|_| ())
-                } else {
-                    self.renderer.render(target, &list.items, time)
-                };
+                let capture =
+                    gpu_copy.is_none() && (self.control.begin_screencopy(source, cursor) || local);
+                let submission = target.and_then(|target| {
+                    if let Some((_, dst)) = &gpu_copy {
+                        let imported = &self.desktop.imports[&dst.dmabuf.weak()];
+                        self.renderer.render_to_dmabuf(
+                            &list.items,
+                            time,
+                            imported.attach(dst.clone()),
+                        )
+                    } else if capture {
+                        self.renderer
+                            .render_with_readback(target, &list.items, time)
+                            .map(|_| ())
+                    } else {
+                        self.renderer.render(target, &list.items, time)
+                    }
+                });
                 match submission {
                     Ok(()) => {
                         last_virtual = virtual_due;
+                        if layout.next_frame {
+                            self.control.damage_captures(Some(source));
+                        }
                         if !virtual_due && !cursor {
                             // Read the free target without replacing the scanout with a cursorless image.
                             copy_only = Some(screen_id);
@@ -801,6 +830,10 @@ impl<W: WindowManager> Runtime<W> {
                             next_frame = now + interval;
                         }
                         gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                    }
+                    Err(e) if gpu_copy.is_some() && !is_device_lost(e.as_ref()) => {
+                        eprintln!("axial: failed to copy into DMA-BUF: {e}");
+                        self.control.finish_gpu_copy(None);
                     }
                     Err(e) if capture => {
                         self.control
