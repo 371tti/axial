@@ -285,7 +285,7 @@ fn hardware_round_trip_preserves_successive_solid_frames() -> Result<()> {
             g.cmd_fill_buffer(cmd, enc.video.packed, 640 * 480, vk::WHOLE_SIZE, 0x80808080);
         }
         let data = enc.encode()?;
-        let cmd = dec.decode(&data, |_| {})?;
+        let cmd = dec.decode(&data)?;
         let g = &dec.gpu;
         g.convert(dec.video.size, dec.video.size);
         g.work_barrier(

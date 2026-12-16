@@ -5,10 +5,7 @@ mod viewer;
 use anyhow::{Context, Result, bail, ensure};
 use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, Selection, receive, send};
 use clap::Parser;
-use std::{
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
+use std::{net::SocketAddr, time::Duration};
 use tokio::{net::lookup_host, time::timeout};
 
 #[derive(Parser)]
@@ -35,11 +32,8 @@ struct Args {
     #[arg(long)]
     view_only: bool,
     /// Sample input acknowledgement times without logging keys or pointer coordinates
-    #[arg(long, conflicts_with_all = ["probe","list","view_only","forget"])]
+    #[arg(long, conflicts_with_all = ["list","view_only","forget"])]
     stats: bool,
-    /// Check login, control RTT and GPU decoding of the first frame, then exit
-    #[arg(long)]
-    probe: bool,
 }
 
 fn parse_size(text: &str) -> Result<[u32; 2], String> {
@@ -156,48 +150,15 @@ async fn main() -> Result<()> {
                 "interactive"
             }
         );
-        if args.probe {
-            let start = Instant::now();
-            send(&mut tx, &Control::Ping(0)).await?;
-            let Reply::Pong(0) = reply(&mut rx).await? else {
-                bail!("unexpected probe response")
-            };
-            println!(
-                "Control RTT  {:.2} ms",
-                start.elapsed().as_secs_f64() * 1000.
-            );
-            let mut video = rd::video::Receiver::default();
-            let first=timeout(Duration::from_secs(8),async{
-                let status=reply(&mut rx);
-                tokio::pin!(status);
-                let mut retry=tokio::time::interval(Duration::from_secs(1));
-                retry.tick().await;
-                loop{
-                    tokio::select!{
-                        _=retry.tick()=>send(&mut tx,&Control::Refresh(0)).await?,
-                        msg=&mut status=>bail!("unexpected message: {:?}",msg?),
-                        data=connection.read_datagram()=>{
-                            if let Some((_,unit))=video.push(&data?)?{return Ok::<_,anyhow::Error>(unit)}
-                        }
-                    }
-                }
-            }).await.context("no complete video frame")??;
-            axial_rd_video::Decoder::probe([width, height], &first)?;
-            println!(
-                "AV1  {} bytes  GPU decode + conversion complete",
-                first.len()
-            );
-        } else {
-            tx = viewer::run(
-                connection.clone(),
-                tx,
-                rx,
-                [width, height],
-                !args.view_only,
-                args.stats,
-            )
-            .await?;
-        }
+        tx = viewer::run(
+            connection.clone(),
+            tx,
+            rx,
+            [width, height],
+            !args.view_only,
+            args.stats,
+        )
+        .await?;
         send(&mut tx, &Control::Close).await?;
     }
     tx.finish()?;
