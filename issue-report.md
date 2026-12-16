@@ -48,6 +48,8 @@
   - [x] [サーバー認証](axial-architecture.md#rd-サーバーの認証)は初回に公開鍵のフィンガープリントを照合する。鍵が変わったらログイン前に拒否し、明示的な登録解除と再確認を求める。
   - [x] [RD アカウント管理](axial-architecture.md#rd-アカウント管理)はサーバーの `passwd` に登録・変更を統一する。ソルト付き Argon2id ハッシュを保存し、クライアントにはパスワードを保存しない。
 - [ ] **#29　描画負荷の評価と presentation-time**　GPU 利用率が高い。合成時間などの統計と Wayland の表示時刻通知を同時に設計する。#6 の異なる Hz と仮想出力を考慮する。
+  - 調査メモ　[Surface の commit](crates/axial-core/src/desktop.rs) で立てた `desktop.dirty` を [描画ループ](crates/axial-core/src/runtime.rs) が全画面に伝播する。片方だけを更新したときに、もう片方の合成回数と理由を計測する。負荷への寄与は未確認。
+  - 調査メモ　[KMS](crates/axial-wl/src/kms.rs) は出力別の PageFlip 時刻を取得済み。GPU 実行時間と表示時刻は分けて扱う。
 
 ## 合意後の反映
 
