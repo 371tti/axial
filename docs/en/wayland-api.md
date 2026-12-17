@@ -623,7 +623,7 @@ Convert 1×1 premultiplied RGBA to BGRA8. Use `wp_viewport` to enlarge it.
 
 ### xdg-activation-v1
 
-Request a serial associated with focused input. The token can be used only once within 5 seconds.
+Request a serial associated with focused input. The token can be used only once within 5 seconds. If the target already has keyboard focus on the initiating Seat, consume the token without moving the Viewport. Explicit taskbar activation and WMC `move` still center the target.
 
 - [x] `xdg_activation_v1` Manages surface activation requests.
 - [x] `xdg_activation_token_v1` Represents a token used to activate a surface.

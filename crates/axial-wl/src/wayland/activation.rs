@@ -109,6 +109,16 @@ impl XdgActivationHandler for ProtocolState {
         if data.timestamp.elapsed() <= LIFETIME
             && let Some(seat) = data.user_data.get::<Seat<Self>>()
         {
+            // XDG activation is already satisfied on this Seat. Only explicit
+            // navigation (taskbar or WMC) should recenter a focused window.
+            if seat
+                .get_keyboard()
+                .unwrap()
+                .current_focus()
+                .is_some_and(|focus| focus.0 == surface)
+            {
+                return;
+            }
             self.events
                 .push_back(WlEvent::ActivationRequested(seat.name().into(), surface));
         }

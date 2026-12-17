@@ -1421,20 +1421,6 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         11,
     );
     sync(&mut client, &mut server)?;
-    let activation: XdgActivationV1 =
-        registry.bind(client.globals["xdg_activation_v1"], 1, &qh, ());
-    for (serial, count) in [(0, 0), (client.key_serial.unwrap(), 1)] {
-        let token = activation.get_activation_token(&qh, ());
-        token.set_serial(serial, &seat);
-        token.set_surface(&root);
-        token.commit();
-        sync(&mut client, &mut server)?;
-        let value = client.token.take().unwrap();
-        activation.activate(value.clone(), &root);
-        activation.activate(value, &root);
-        sync(&mut client, &mut server)?;
-        assert_eq!(server.wm.activations, count);
-    }
     let positioner = xdg.create_positioner(&qh, ());
     positioner.set_size(1, 1);
     positioner.set_anchor_rect(0, 0, 1, 1);
@@ -1454,7 +1440,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     menu.destroy();
     sync(&mut client, &mut server)?;
     assert!(!server.control.pointer_is_grabbed() && !server.control.keyboard_is_grabbed());
-    assert_eq!(server.control.keyboard_focus(), Some(focus));
+    assert_eq!(server.control.keyboard_focus(), Some(focus.clone()));
     server.control.keyboard_input(
         38_u32.into(),
         smithay::backend::input::KeyState::Released,
@@ -1468,6 +1454,43 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             (30, wl_keyboard::KeyState::Released)
         ]
     );
+
+    let activation: XdgActivationV1 =
+        registry.bind(client.globals["xdg_activation_v1"], 1, &qh, ());
+    // A tab change can reactivate the focused toplevel. Only a genuine
+    // focus change should reach the WM and trigger viewport centering.
+    for (valid, focused, count) in [(false, false, 0), (true, true, 0), (true, false, 1)] {
+        server.control.keyboard_input(
+            38_u32.into(),
+            smithay::backend::input::KeyState::Pressed,
+            91,
+        );
+        sync(&mut client, &mut server)?;
+        let serial = if valid { client.key_serial.unwrap() } else { 0 };
+        server.control.keyboard_input(
+            38_u32.into(),
+            smithay::backend::input::KeyState::Released,
+            92,
+        );
+        let token = activation.get_activation_token(&qh, ());
+        token.set_serial(serial, &seat);
+        token.set_surface(&root);
+        token.commit();
+        sync(&mut client, &mut server)?;
+        let value = client.token.take().unwrap();
+        if !focused {
+            server.control.focus(None);
+        }
+        activation.activate(value.clone(), &root);
+        sync(&mut client, &mut server)?;
+        assert_eq!(server.wm.activations, count);
+        // Even a no-op consumes the token. Replaying after focus leaves must fail.
+        server.control.focus(None);
+        activation.activate(value, &root);
+        sync(&mut client, &mut server)?;
+        assert_eq!(server.wm.activations, count);
+        server.control.focus(Some(focus.clone()));
+    }
 
     // Repeated keyboard resizes must accumulate across both unacknowledged
     // configures and the gap between ack and buffer commit.
