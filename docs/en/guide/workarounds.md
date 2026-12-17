@@ -7,7 +7,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | Symptom | Status |
 |---|---|
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
-| [Electron windows are visible but ignore input over RD](#electron-seat) | Automatic handoff verified with Electron 43 |
+| [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
 | [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Fixed per Seat. Hardware check pending |
@@ -35,7 +35,7 @@ Before the fix, we launched Electron 43 on Wayland and alternated between `seat0
 
 **To switch control**, release keys and buttons, then click the window from the desired Seat. Other windows on the same connection switch with it. Hover alone does not switch control. No per-app configuration is required. See the [routing rules](../wayland.md#connections-using-one-seat-for-input).
 
-After the fix, we verified clicks, scrolling and typing from both Seats in headless Electron 43. A drag prevented handoff, and the original Seat could interact again after the reserve Seat was returned. After a lock request, Axial rejected input from `seat0` while `reserved-1` could still control the same window from an independent Viewport.
+On hardware, both the local and RD Seats could operate the same Chromium window. In headless Electron 43, we verified clicks, scrolling and typing from both Seats. A drag prevented handoff, and the original Seat could interact again after the reserve Seat was returned. After a lock request, Axial rejected input from `seat0` while `reserved-1` could still control the same window from an independent Viewport.
 
 <a id="ime"></a>
 ## The half-width/full-width key works only once over Windows RD
