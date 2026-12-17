@@ -51,6 +51,7 @@ Upload 完了後は Staging を解放する。GPU が使用中の Texture と St
 Buffer Extent、Client ごとの Surface / Buffer / Protocol Resource 数、未処理 Frame Callback 数、Staging Memory、GPU Memory に有限の上限を設ける。
 
 - 個々のサイズだけでなく、Current・Pending・InFlight を含む実際の総使用量を制限する。
+- Renderer 自身の割り当ては合計 1 GiB までとする。クライアントや出力がすでに確保した DMA-BUF は別に集計し、Vulkan の各メモリヒープ容量の半分まで取り込む。どちらも Vulkan の単一割り当てサイズと総割り当て数の上限に従う。
 - 計算時の整数 Overflow と割り当て失敗を処理する。
 - 上限超過時は未処理要求を無制限に保持せず、該当する Protocol のエラー処理、または Client の切断を行う。
 - 汎用 Backpressure / Admission Engine は導入しない。

@@ -44,7 +44,8 @@ pub(super) struct Vulkan {
     pub max_allocation_size: u64,
     // All dedicated allocations, including current, pending and in-flight textures.
     pub allocations: Cell<u32>,
-    pub allocated_bytes: Cell<u64>,
+    pub owned_bytes: Cell<u64>,
+    pub imported_bytes: [Cell<u64>; vk::MAX_MEMORY_HEAPS],
 }
 
 impl Vulkan {
@@ -119,7 +120,8 @@ impl Vulkan {
             memory,
             max_allocation_size: vk11.max_memory_allocation_size,
             allocations: Cell::new(0),
-            allocated_bytes: Cell::new(0),
+            owned_bytes: Cell::new(0),
+            imported_bytes: Default::default(),
         }))
     }
 }

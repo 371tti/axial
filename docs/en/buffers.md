@@ -50,6 +50,7 @@ Release Staging after Upload completes. The Submission retains Textures and Stag
 Set finite limits for Buffer Extents, per-client Surface / Buffer / Protocol Resource counts, pending Frame Callbacks, Staging Memory, and GPU Memory.
 
 - Limit actual aggregate usage, including Current, Pending, and InFlight, not only individual sizes.
+- Limit renderer-owned allocations to 1 GiB in total. Account for DMA-BUFs already allocated by clients or outputs separately, limiting imports to half of each Vulkan memory heap. Both categories respect the device limits on individual allocation size and total allocation count.
 - Handle integer overflow during calculations and allocation failure.
 - On limit exceeded, do not retain pending requests without bound. Use the relevant Protocol error handling or disconnect the Client.
 - Do not introduce a generic Backpressure / Admission Engine.

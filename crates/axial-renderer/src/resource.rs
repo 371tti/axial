@@ -9,13 +9,15 @@ use ash::{vk, vk::Handle};
 
 use super::{COLOR_FORMAT, DMA_BUF, DmabufInfo, Result, TEXTURE_FORMAT, device::Vulkan};
 
-// Includes padding, the two output images and all live staging/readback allocations.
-const MAX_ALLOCATED_BYTES: u64 = 1024 * 1024 * 1024;
+// Imported DMA-BUFs already have backing storage. Keep staging and readback
+// available even when clients retain many large swapchain images.
+const MAX_OWNED_BYTES: u64 = 1024 * 1024 * 1024;
 
 struct Allocation {
     gpu: Rc<Vulkan>,
     handle: vk::DeviceMemory,
     bytes: u64,
+    import_heap: Option<usize>,
     coherent: bool,
 }
 
@@ -25,7 +27,15 @@ impl Allocation {
             gpu: Rc::clone(gpu),
             handle: vk::DeviceMemory::null(),
             bytes: 0,
+            import_heap: None,
             coherent: false,
+        }
+    }
+
+    fn usage(&self) -> &std::cell::Cell<u64> {
+        match self.import_heap {
+            Some(heap) => &self.gpu.imported_bytes[heap],
+            None => &self.gpu.owned_bytes,
         }
     }
 
@@ -37,11 +47,19 @@ impl Allocation {
         import: Option<OwnedFd>,
     ) -> Result<u32> {
         let gpu = &self.gpu;
-        if req.size > gpu.max_allocation_size
-            || req.size > MAX_ALLOCATED_BYTES - gpu.allocated_bytes.get()
-            || gpu.allocations.get() >= gpu.limits.max_memory_allocation_count
-        {
-            return Err("renderer memory allocation limit exceeded".into());
+        if req.size > gpu.max_allocation_size {
+            return Err(format!(
+                "Vulkan allocation of {} bytes exceeds device limit {}",
+                req.size, gpu.max_allocation_size
+            )
+            .into());
+        }
+        if gpu.allocations.get() >= gpu.limits.max_memory_allocation_count {
+            return Err(format!(
+                "Vulkan allocation count limit reached ({})",
+                gpu.allocations.get()
+            )
+            .into());
         }
         let mut import_info = vk::ImportMemoryFdInfoKHR::default();
         if let Some(fd) = &import {
@@ -66,6 +84,19 @@ impl Allocation {
                         .contains(vk::MemoryPropertyFlags::HOST_CACHED)
             })
             .ok_or("no compatible Vulkan memory type")?;
+        self.import_heap = import.as_ref().map(|_| ty.heap_index as usize);
+        let (kind, limit) = match self.import_heap {
+            Some(heap) => ("DMA-BUF import", gpu.memory.memory_heaps[heap].size / 2),
+            None => ("renderer-owned memory", MAX_OWNED_BYTES),
+        };
+        let used = self.usage().get();
+        if req.size > limit - used {
+            return Err(format!(
+                "{kind} limit exceeded: heap={} used={used} requested={} limit={limit} bytes",
+                ty.heap_index, req.size
+            )
+            .into());
+        }
         let mut info = vk::MemoryAllocateInfo::default()
             .allocation_size(req.size)
             .memory_type_index(index as u32)
@@ -83,8 +114,7 @@ impl Allocation {
             .property_flags
             .contains(vk::MemoryPropertyFlags::HOST_COHERENT);
         gpu.allocations.set(gpu.allocations.get() + 1);
-        gpu.allocated_bytes
-            .set(gpu.allocated_bytes.get() + self.bytes);
+        self.usage().set(used + self.bytes);
         Ok(index as u32)
     }
 }
@@ -94,8 +124,7 @@ impl Drop for Allocation {
         if !self.handle.is_null() {
             let gpu = &self.gpu;
             unsafe { gpu.device.free_memory(self.handle, None) };
-            gpu.allocated_bytes
-                .set(gpu.allocated_bytes.get() - self.bytes);
+            self.usage().set(self.usage().get() - self.bytes);
             gpu.allocations.set(gpu.allocations.get() - 1);
         }
     }
