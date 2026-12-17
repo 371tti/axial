@@ -38,6 +38,8 @@ In a fullscreen interactive connection, relative mouse or trackpad movement is s
 
 On Windows, run with `--stats` and wait for `keyboard: foreground grab active (DirectInput buffered)`. Hold a Windows key before trying other keys. With the default bindings the remote grid should appear, and releasing the key should leave the local Start menu closed. Check that `Home + Enter` opens a remote terminal. Keys without a remote equivalent are suppressed locally and reported as `unmapped key suppressed locally` with `--stats`. If keyboard capture cannot start, the client exits with an error. Windows handles `Ctrl + Alt + Delete` locally.
 
+The Windows client detects physical key positions whenever it regains focus. It leaves the [remote keyboard settings](settings.md) unchanged. With Japanese layouts on both ends, check that the two keys to the right of P type `@` and `[` in a remote terminal and that the keys below type `:` and `]`. If Fcitx5 uses the half-width/full-width key as its trigger, check that it toggles Japanese input.
+
 ## Image Quality and Bandwidth
 
 The defaults target 5 Mbps of video at up to 30 fps on a roughly 6 Mbps connection. This leaves room for network headers and input. The encoder increases compression during motion. If frames are still too large, the update rate drops. If scrolling at 4K feels slow, try `--size 1920x1080`.

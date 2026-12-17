@@ -12,9 +12,11 @@
 
 - [ ] **#42 P1 Windows 版 RD クライアントのキー専有（再発）**　全画面の対話接続で `Ctrl + Alt + Esc` は効くが、接続先の Mod と `Home + Enter` が効かない。Win のローカル動作は抑止できたが `keyboard=0`。DirectInput のバッファ読み取りに変更済み。前面時の専有とフォーカス喪失時の解除を [RD ガイド](docs/jp/guide/remote-desktop.md) の手順で実機確認する。
 
+- [ ] **#44 P1 Windows 版 RD の日本語配列（実装済み・実機確認待ち）**　物理画面ロック中に ThinkPad E14（P の右が `@`）から接続し、DMS 再起動後に半角／全角と Enter 周辺の記号のずれを確認。#42 と同じ入力経路で物理スキャンコードを自動取得するよう変更済み。[RD ガイド](docs/jp/guide/remote-desktop.md) に沿って記号、Shift 併用、Fcitx5・Mozc の切り替えを確認する。
+
 ## 情報待ち
 
-- [ ] **#44 P1 Windows 版 RD で IME を切り替えられない**　ThinkPad E14 から物理画面ロック中の Axial に接続し、DMS 再起動後に発覚。接続先は `jp106` / `jp` と Fcitx5・Mozc。キーの刻印、対象アプリ、そのキー単独での `--stats` の `keyboard` 増分を確認し、#42 の入力経路とアプリ側の IME 処理を切り分ける。
+なし。
 
 ## 新規報告
 

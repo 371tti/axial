@@ -32,6 +32,43 @@ unsafe extern "C" {
 
 const CAPACITY: usize = 256;
 
+fn property(how: u32, object: u32, data: u32) -> DIPROPDWORD {
+    DIPROPDWORD {
+        diph: DIPROPHEADER {
+            dwSize: size_of::<DIPROPDWORD>() as u32,
+            dwHeaderSize: size_of::<DIPROPHEADER>() as u32,
+            dwObj: object,
+            dwHow: how,
+        },
+        dwData: data,
+    }
+}
+
+// c_dfDIKeyboard has 256 optional offsets. Their physical positions depend
+// on the keyboard, so resolve them once per grab, before reading any events.
+fn keymap(keyboard: &IDirectInputDevice8W) -> Result<[Option<u16>; 256]> {
+    let mut keys = [None; 256];
+    // dinput.h encodes standard property IDs as pointer tags (MAKEDIPROP).
+    let id = ptr::without_provenance(DIPROP_SCANCODE.to_u128() as usize);
+    for (offset, key) in keys.iter_mut().enumerate() {
+        let mut scan = property(DIPH_BYOFFSET, offset as u32, 0);
+        match unsafe { keyboard.GetProperty(id, &mut scan.diph) } {
+            Ok(()) => *key = scancode::evdev(scan.dwData),
+            Err(e) if e.code() == DIERR_OBJECTNOTFOUND => continue,
+            // Empty offsets and USB controls without a PS/2 make code.
+            Err(e) if matches!(e.code().0, DIERR_INVALIDPARAM | DIERR_GENERIC) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    ensure!(
+        keys.contains(&Some(1))
+            && (keys.contains(&Some(29)) || keys.contains(&Some(97)))
+            && (keys.contains(&Some(56)) || keys.contains(&Some(100))),
+        "DirectInput cannot map Ctrl + Alt + Esc"
+    );
+    Ok(keys)
+}
+
 fn event() -> Result<OwnedHandle> {
     unsafe {
         Ok(OwnedHandle::from_raw_handle(
@@ -48,6 +85,7 @@ struct Signals {
 pub struct Grab {
     window: HWND,
     keyboard: IDirectInputDevice8W,
+    keys: [Option<u16>; 256],
     signals: Arc<Signals>,
 }
 
@@ -61,7 +99,7 @@ impl Grab {
             stop: event()?,
             input: event()?,
         });
-        let keyboard = unsafe {
+        let (keyboard, keys) = unsafe {
             let mut raw = ptr::null_mut();
             DirectInput8Create(
                 HINSTANCE(GetModuleHandleW(None)?.0),
@@ -78,24 +116,18 @@ impl Grab {
             keyboard.SetDataFormat(&mut format)?;
             keyboard
                 .SetCooperativeLevel(window, DISCL_FOREGROUND | DISCL_EXCLUSIVE | DISCL_NOWINKEY)?;
-            let mut buffer = DIPROPDWORD {
-                diph: DIPROPHEADER {
-                    dwSize: size_of::<DIPROPDWORD>() as u32,
-                    dwHeaderSize: size_of::<DIPROPHEADER>() as u32,
-                    dwHow: DIPH_DEVICE,
-                    dwObj: 0,
-                },
-                dwData: CAPACITY as u32,
-            };
-            // dinput.h defines DIPROP_BUFFERSIZE as MAKEDIPROP(1), a pointer tag.
-            keyboard.SetProperty(ptr::without_provenance(1), &mut buffer.diph)?;
+            let keys = keymap(&keyboard)?;
+            let mut buffer = property(DIPH_DEVICE, 0, CAPACITY as u32);
+            let id = ptr::without_provenance(DIPROP_BUFFERSIZE.to_u128() as usize);
+            keyboard.SetProperty(id, &mut buffer.diph)?;
             keyboard.SetEventNotification(HANDLE(signals.input.as_raw_handle()))?;
             keyboard.Acquire()?;
-            keyboard
+            (keyboard, keys)
         };
         let grab = Self {
             window,
             keyboard,
+            keys,
             signals: signals.clone(),
         };
         // The UI thread owns and reads the device. Only the wait runs off-thread.
@@ -153,10 +185,11 @@ impl Grab {
                 );
             }
         }
-        Ok(data
-            .into_iter()
-            .take(count as usize)
-            .map(|event| (scancode::evdev(event.dwOfs), event.dwData & 0x80 != 0)))
+        let mut events = [(None, false); CAPACITY];
+        for (out, event) in events.iter_mut().zip(&data[..count as usize]) {
+            *out = (self.keys[event.dwOfs as usize], event.dwData & 0x80 != 0);
+        }
+        Ok(events.into_iter().take(count as usize))
     }
 }
 
