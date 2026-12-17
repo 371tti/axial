@@ -433,7 +433,7 @@ fn connect(
     Client,
 )> {
     let stream = UnixStream::connect(path)?;
-    server.accept(socket, None)?;
+    server.accept(socket, |_| false)?;
     registry_for(server, stream)
 }
 
@@ -1698,10 +1698,11 @@ fn clipboard_management_and_lock_indicators_are_only_advertised_to_the_shell() -
     let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
     let (_, _, _, app) = connect(&mut server, &socket, &path)?;
     let stream = UnixStream::connect(&path)?;
-    server.accept(&socket, Some(std::process::id()))?;
+    server.accept(&socket, |pid| pid == std::process::id())?;
     let (_, _, _, shell) = registry_for(&mut server, stream)?;
     for name in [
         "org_kde_kwin_keystate",
+        "zwlr_foreign_toplevel_manager_v1",
         "ext_data_control_manager_v1",
         "zwlr_data_control_manager_v1",
     ] {
@@ -1911,7 +1912,7 @@ fn only_primary_seat_drives_shell_lock_indicators() -> Result<()> {
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
     let stream = UnixStream::connect(&path)?;
-    server.accept(&socket, Some(std::process::id()))?;
+    server.accept(&socket, |pid| pid == std::process::id())?;
     let (conn, _, registry, mut client) = registry_for(&mut server, stream)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();

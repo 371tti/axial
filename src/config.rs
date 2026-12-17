@@ -14,6 +14,7 @@ pub struct Config {
     ime: Ime,
     terminal: Vec<String>,
     shell: Vec<String>,
+    shell_helpers: Vec<PathBuf>,
     pub capture: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
@@ -39,6 +40,7 @@ impl Default for Config {
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
             shell: Vec::new(),
+            shell_helpers: Vec::new(),
             capture: true,
             rd_server: None,
             rotations: Default::default(),
@@ -94,6 +96,7 @@ impl Config {
         if self.keyboard != original.keyboard
             || self.ime != original.ime
             || self.shell != original.shell
+            || self.shell_helpers != original.shell_helpers
             || self.rotations != original.rotations
             || self.grid != original.grid
             || self.shaders != original.shaders
@@ -112,6 +115,22 @@ impl Config {
             || self.shell.iter().any(|s| s.contains('\0'))
         {
             return Err("shell needs an executable followed by optional arguments".into());
+        }
+        if self.shell.is_empty() && !self.shell_helpers.is_empty() {
+            return Err("shell_helpers requires a shell command".into());
+        }
+        for path in self.shell_helpers {
+            use std::os::unix::fs::MetadataExt;
+            let file = fs::metadata(&path)
+                .map_err(|e| format!("shell_helpers: {}: {e}", path.display()))?;
+            if !path.is_absolute() || !file.is_file() || file.mode() & 0o111 == 0 {
+                return Err(format!(
+                    "shell_helpers requires absolute executable paths: {}",
+                    path.display()
+                )
+                .into());
+            }
+            options.shell_helpers.push(file);
         }
         for (name, degrees) in self.rotations {
             use axial_core::Rotation;
@@ -192,6 +211,8 @@ mod tests {
             "animation: {easing: [0, 1, 1.1, 1]}",
             "animation: {easing: [0, .nan, 1, 1]}",
             "terminal: []",
+            "shell_helpers: [/bin/sh]",
+            "shell: [dms, run]\nshell_helpers: [/]",
             "rd_server: localhost",
             "capture: false\nrd_server: 127.0.0.1",
             "shortcuts: {terminal: Mod+Q}",

@@ -151,6 +151,7 @@ To use [Dux Modular Shell (DMS)](https://duxlabs.dev/docs/dms/installation/), in
 
 ```yaml
 shell: [dms, run]
+shell_helpers: [/usr/bin/qs]
 shortcuts:
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
@@ -162,9 +163,9 @@ Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc cal
 
 Configure named cursors using `XCURSOR_THEME` (default `default`) and `XCURSOR_SIZE` (default 24) in the environment when Axial starts. Animated cursors show only their first frame.
 
-Expose ext-data-control and wlr-data-control for clipboard management only to the Shell launched from configuration.
+DMS runs its QuickShell UI (`qs`) in a separate process. List trusted executables that the Shell starts directly in `shell_helpers`, using absolute paths. The default `[]` grants management access only to the Shell itself. Restart Axial to apply changes.
 
-Use wlr-foreign-toplevel-management v1 for selecting, minimizing, maximizing, and closing Windows from the window list. Only the Shell launched from configuration can use it. When a shell such as DMS runs its UI in a separate process, the child process does not inherit these permissions. If using a startup script, replace it with the Shell using `exec`.
+Registered children can select, minimize, maximize, and close windows, read and write the clipboard and primary selection, and query lock key state. Listing a general-purpose interpreter grants these permissions to the code it runs. In a startup script, use `exec` to replace the script with the Shell.
 
 Pass Axial's Wayland connection to launched applications and inherit the user's profile settings. Do not automatically modify or delete legacy dedicated directories.
 

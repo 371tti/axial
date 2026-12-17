@@ -12,7 +12,7 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 要求・イベント・エラー・オブジェクトの寿命は各 Wayland プロトコルの仕様に従う。必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。
 
-前面化には Seat のフォーカスと入力シリアルを検証した有効期間 5 秒の単発トークンを使う。Seat の再割り当て時に失効させる。クリップボード管理 API は起動したシェル自身に限定する。
+前面化には Seat のフォーカスと入力シリアルを検証した有効期間 5 秒の単発トークンを使う。Seat の再割り当て時に失効させる。クリップボード管理 API は認可した Shell 接続に限定する。
 
 プロセスをまたぐ親子関係も同じ重なり順で扱う。親を持つ子は Viewport 中央に初期配置し、親の前面化時にはモーダルな子へのフォーカスを優先する。WM が消費した相対移動はアプリに送らない。
 
@@ -22,7 +22,7 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 `ext-workspace-v1` では、すべてのデスクトップ出力を一つのグループにまとめ、共有 World を常時アクティブな読み取り専用 Workspace として通知する。Seat や Viewport の追加で Workspace は増えない。出力を後から bind した場合にも所属を通知する。KDE の出力順は接続中の実画面の登録順、続いて公開中の仮想出力の ID 順とし、先頭を主画面とする。取得専用の接続にはこれらの一覧を公開しない。
 
-KDE idle は Seat ごとの無操作監視を共有する。疑似操作は要求元タイマーだけを更新する。Seat を指定できない KDE keystate は起動した Shell に限定し、主 Seat のロックキーの状態を返す。
+KDE idle は Seat ごとの無操作監視を共有する。疑似操作は要求元タイマーだけを更新する。Seat を指定できない KDE keystate は認可した Shell 接続に限定し、主 Seat のロックキーの状態を返す。
 
 ## Surface の状態確定
 
@@ -91,13 +91,14 @@ Output Position
 
 - アプリとシェルに同じ Wayland 接続先と IME 設定を渡す。親の X11、固定の Wayland FD、起動トークン、別ウィンドウの CLI 接続は継承しない。ホーム、アプリ設定、認証状態は利用者のものを使う。既存の別プロファイルは移動・削除しない。
 - YAML の `shell` はセッション開始時に実行する argv。通常ウィンドウ起動と同じ処理で子プロセスを管理する。シェル終了後もセッションを維持する。
+- 接続時の PID が Shell 本体と一致するか、Shell の直接の子で実行ファイルが起動時の `shell_helpers` のいずれかと一致すれば、Shell 接続として認可する。実行ファイルはデバイス番号と inode で照合する。孫プロセスや別途起動した同名のアプリには権限を付与しない。
 - `zwlr_layer_shell_v1` の Background、Bottom、通常ウィンドウ、Top、Overlay の順に合成する。Layer は出力の座標に固定し、WM カメラによる移動やズームを適用しない。ヒット判定は描画の逆順を用いる。
 - RD の接続時に追加した Viewport も Shell に `wl_output` として公開し、Shell がその出力に作成した Layer を合成する。実画面と同様、描画した Surface と Window の出入りを出力ごとに通知する。Shell が最初の描画後に出力をバインドした場合も、その時点で表示中の Window を通知する。
 - 通常配置と最大化にはパネルの予約領域を反映する。最大化・全画面の矩形は [Window の配置規則](wm.md#window) に従う。キーボードの対話指定と既存の Grab を尊重する。
 
 ## Shell からの Window 操作
 
-設定から起動した Shell と同じ PID の接続に `zwlr_foreign_toplevel_manager_v1` v1 を公開する。一般 Client の一覧取得は `ext_foreign_toplevel_list_v1` を使う。Handle はマップ期間に限り有効とする。
+認可した Shell 接続に `zwlr_foreign_toplevel_manager_v1` v1 を公開する。一般 Client の一覧取得は `ext_foreign_toplevel_list_v1` を使う。Handle はマップ期間に限り有効とする。
 
 Activate は要求した Seat の操作先に適用する。未割り当て、ロック対象、Grab 中、排他的 Layer の表示中は受理しない。対象が最小化中なら復元し、前面に出してフォーカスする。最大化・全画面を含めて Window の World 上の位置を保ち、作業領域（全画面時は Viewport）の中央に対象が来るよう、カメラを最寄りのグリッド位置へアニメーション移動する。最小化解除だけではフォーカスを変更しない。
 

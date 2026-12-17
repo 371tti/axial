@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    io,
-    os::unix::process::CommandExt,
+    fs, io,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     process::{Child, Command, Stdio},
 };
 
@@ -18,7 +18,8 @@ pub(super) struct Clients {
     mask: SigSet,
     im_module: Option<OsString>,
     running: Vec<Child>,
-    pub shell: Option<u32>,
+    shell: Option<u32>,
+    shell_helpers: Vec<fs::Metadata>,
     pub startup: Option<u32>,
 }
 
@@ -31,12 +32,46 @@ impl Clients {
             running: Vec::new(),
             bell: None,
             shell: None,
+            shell_helpers: Vec::new(),
             startup: None,
         }
     }
 
     pub fn launch(&mut self, argv: &[OsString]) -> Result<u32> {
         self.spawn(self.command(argv)?)
+    }
+
+    pub fn start_shell(&mut self, argv: &[OsString], helpers: Vec<fs::Metadata>) -> Result<()> {
+        self.shell = Some(self.launch(argv)?);
+        self.shell_helpers = helpers;
+        Ok(())
+    }
+
+    pub fn is_shell(&self, pid: u32) -> bool {
+        let Some(shell) = self.shell else {
+            return false;
+        };
+        if pid == shell {
+            return true;
+        }
+        // A launcher can also start ordinary apps. Trust only configured
+        // executables directly spawned by the live shell, never the whole tree.
+        if self.shell_helpers.is_empty() {
+            return false;
+        }
+        let Ok(exe) = fs::metadata(format!("/proc/{pid}/exe")) else {
+            return false;
+        };
+        self.shell_helpers
+            .iter()
+            .any(|file| file.dev() == exe.dev() && file.ino() == exe.ino())
+            && fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("PPid:"))
+                    .and_then(|value| value.trim().parse().ok())
+                    == Some(shell)
+            })
     }
 
     pub const BELL_PLAYER: &str = "/usr/bin/canberra-gtk-play";
@@ -198,6 +233,22 @@ impl Clients {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_helper_requires_both_the_executable_and_direct_parent() -> Result<()> {
+        let mut clients = Clients::new(OsString::new(), SigSet::thread_get_mask()?, None);
+        let pid = std::process::id();
+        clients.shell = Some(nix::unistd::getppid().as_raw() as u32);
+        clients.shell_helpers.push(fs::metadata("/bin/sh")?);
+        assert!(!clients.is_shell(pid));
+        clients.shell_helpers.push(fs::metadata("/proc/self/exe")?);
+        assert!(clients.is_shell(pid));
+        clients.shell = Some(0);
+        assert!(!clients.is_shell(pid));
+        clients.shell = None;
+        assert!(!clients.is_shell(pid));
+        Ok(())
+    }
 
     #[test]
     fn only_the_startup_command_owns_the_session_and_clients_get_the_input_environment()

@@ -374,7 +374,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-data-control-v1
 
-設定から起動したシェルの PID にのみ公開。Seat ごとの通常選択と主選択を扱う。
+[認可した Shell 接続](wayland.md#セッションとシェル) にのみ公開。Seat ごとの通常選択と主選択を扱う。
 
 - [x] `ext_data_control_manager_v1` データデバイスを制御する機能を提供する。
 - [x] `ext_data_control_device_v1` Seatのデータデバイスを管理する。
@@ -1159,7 +1159,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-data-control-unstable-v1
 
-設定から起動したシェルの PID にのみ公開。Seat ごとの通常選択と主選択を扱う。
+[認可した Shell 接続](wayland.md#セッションとシェル) にのみ公開。Seat ごとの通常選択と主選択を扱う。
 
 - [x] `zwlr_data_control_manager_v1` データ転送用デバイスの生成を管理する。
 - [x] `zwlr_data_control_device_v1` Seatのクリップボードや選択データを扱う。
@@ -1195,7 +1195,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-foreign-toplevel-management-unstable-v1
 
-設定から起動した Shell だけに v1 を公開。activate は[操作元の Seat](wayland.md#shell-からの-window-操作) に適用する。v2 の全画面要求と v3 の親子通知は未対応。
+[認可した Shell 接続](wayland.md#セッションとシェル) にのみ v1 を公開。activate は[操作元の Seat](wayland.md#shell-からの-window-操作) に適用する。v2 の全画面要求と v3 の親子通知は未対応。
 
 - [x] `zwlr_foreign_toplevel_manager_v1` 開いているトップレベルウィンドウを列挙・管理する。
 - [x] `zwlr_foreign_toplevel_handle_v1` 個別のトップレベルウィンドウの状態や操作を扱う。
@@ -1653,7 +1653,7 @@ ext-idle-notify の通常タイマーと同じ Seat と抑止規則を使う。s
 
 ### keystate
 
-v4。起動した Shell にだけ公開し、主 Seat の Caps Lock、Num Lock、Scroll Lock を通知する。
+v4。[認可した Shell 接続](wayland.md#セッションとシェル) にだけ公開し、主 Seat の Caps Lock、Num Lock、Scroll Lock を通知する。
 
 - [x] `org_kde_kwin_keystate` ロックキーの状態と変化を通知する。
 

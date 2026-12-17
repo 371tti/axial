@@ -151,6 +151,7 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ```yaml
 shell: [dms, run]
+shell_helpers: [/usr/bin/qs]
 shortcuts:
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
@@ -162,9 +163,9 @@ shortcuts:
 
 名前付きカーソルは Axial 起動時の環境変数 `XCURSOR_THEME`（既定は `default`）と `XCURSOR_SIZE`（既定は 24）で設定できます。アニメーションは先頭フレームのみ表示します。
 
-クリップボード管理用の ext-data-control と wlr-data-control は、設定から起動したシェル自身にだけ公開します。
+DMS は本体と UI の QuickShell（`qs`）が別プロセスです。`shell_helpers` には、Shell が直接起動する信頼済みの実行ファイルを絶対パスで指定します。既定の `[]` では Shell 本体だけに管理権限を与えます。変更は Axial の再起動で反映します。
 
-ウィンドウ一覧からの選択・最小化・最大化・終了には wlr-foreign-toplevel-management v1 を使います。操作できるのは設定から起動したシェル自身です。DMS のように別プロセスで UI を動かす構成では、子プロセスにこれらの権限は引き継がれません。起動スクリプトを挟む場合は `exec` でシェルに置き換えてください。
+登録した子プロセスも、ウィンドウの選択・最小化・最大化・終了、クリップボードと主選択の読み書き、ロックキー状態の取得ができます。汎用のコマンド実行環境を登録すると、その環境で実行するコードにも権限が及びます。起動スクリプトを使う場合は `exec` で Shell に置き換えてください。
 
 起動するアプリには Axial の Wayland 接続を渡し、ユーザーのプロファイル設定を引き継ぎます。従来の専用ディレクトリを自動変更・削除しません。
 

@@ -6,6 +6,7 @@
 # Session — restart to apply
 # Commands are arrays containing an executable followed by its arguments.
 shell: []               # Use [dms, run] to start Dux Modular Shell
+shell_helpers: []       # Trusted direct children with shell privileges, e.g. [/usr/bin/qs] for DMS
 preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
 
 # Displays and layout

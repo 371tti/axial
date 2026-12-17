@@ -374,7 +374,7 @@ Available headless and on physical outputs supporting GPU copies of the render t
 
 ### ext-data-control-v1
 
-Restricted to the configured shell PID. Handles clipboard and primary selection per seat.
+Restricted to [authorized Shell connections](wayland.md#session-and-shell). Handles clipboard and primary selection per seat.
 
 - [x] `ext_data_control_manager_v1` Create data device controls.
 - [x] `ext_data_control_device_v1` Manage the data device for a seat.
@@ -1159,7 +1159,7 @@ The legacy v5 is unsupported. It has a separate contract from the Stable protoco
 
 ### wlr-data-control-unstable-v1
 
-Exposed only to the shell launched from the configured command. Handles the regular selection and primary selection for each seat.
+Restricted to [authorized Shell connections](wayland.md#session-and-shell). Handles the regular selection and primary selection for each seat.
 
 - [x] `zwlr_data_control_manager_v1` Manages creation of data transfer devices.
 - [x] `zwlr_data_control_device_v1` Handles a seat’s clipboard and selection data.
@@ -1195,7 +1195,7 @@ Exposed only to the shell launched from the configured command. Handles the regu
 
 ### wlr-foreign-toplevel-management-unstable-v1
 
-Exposes v1 only to the Shell launched from the configured command. Activation uses the [initiating seat](wayland.md#window-operations-from-the-shell). The v2 fullscreen request and v3 parent-child notifications are unsupported.
+Exposes v1 only to [authorized Shell connections](wayland.md#session-and-shell). Activation uses the [initiating seat](wayland.md#window-operations-from-the-shell). The v2 fullscreen request and v3 parent-child notifications are unsupported.
 
 - [x] `zwlr_foreign_toplevel_manager_v1` Lists and manages open toplevel windows.
 - [x] `zwlr_foreign_toplevel_handle_v1` Handles the state and operations of an individual toplevel window.
@@ -1653,7 +1653,7 @@ Report the first wl_output name in desktop order, including changes on disconnec
 
 ### keystate
 
-Version 4, only for the launched shell. Reports Caps Lock, Num Lock and Scroll Lock for the primary Seat.
+Version 4, only for [authorized Shell connections](wayland.md#session-and-shell). Reports Caps Lock, Num Lock and Scroll Lock for the primary Seat.
 
 - [x] `org_kde_kwin_keystate` Reports lock key states and changes.
 

@@ -12,7 +12,7 @@ Handle `wp_viewporter` cropping and scaling in Surface coordinates after applyin
 
 Follow each Wayland protocol specification for request, event, error, and object lifetimes. Meet mandatory requirements for implemented Versions, including required related Interfaces. Do not expose unimplemented Extensions.
 
-Use a single-use token valid for 5 seconds for raising a Window, after validating the Seat focus and input Serial. Invalidate it when the Seat is reassigned. Limit clipboard management APIs to the Shell that was launched.
+Use a single-use token valid for 5 seconds for raising a Window, after validating the Seat focus and input Serial. Invalidate it when the Seat is reassigned. Limit clipboard management APIs to authorized Shell connections.
 
 Treat parent-child relationships across processes with the same stacking order. Initially place a child with a parent at the Viewport center, and prefer focus on modal children when raising their parent. Do not send relative motion consumed by the WM to the application.
 
@@ -22,7 +22,7 @@ Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors thr
 
 `ext-workspace-v1` places all desktop outputs in one group and reports the shared World as one active, read-only workspace. Adding a Seat or Viewport preserves this workspace. Clients also receive membership for outputs they bind later. KDE output order lists connected physical outputs in registration order, then published virtual outputs in ID order. The first is primary. Capture-only connections cannot enumerate these globals.
 
-KDE idle shares per-Seat idle monitoring. Simulated activity resets only the requesting timer. KDE keystate has no Seat argument, so only the launched Shell can use it and receives the primary Seat’s lock indicators.
+KDE idle shares per-Seat idle monitoring. Simulated activity resets only the requesting timer. KDE keystate has no Seat argument, so only authorized Shell connections receive the primary Seat’s lock indicators.
 
 ## Committing Surface State
 
@@ -91,13 +91,14 @@ Output Position
 
 - Give applications and Shell the same Wayland destination and IME settings. Do not inherit the parent's X11 connection, fixed Wayland FD, launch token, or CLI connection to another Window. Use the user's home directory, application settings, and authentication state. Do not move or delete an existing separate profile.
 - YAML `shell` is the argv executed at session startup. Manage its child process using the same path as normal Window startup. Keep the session running after the Shell exits.
+- Authorize a Shell connection when the peer PID matches the launched Shell or belongs to a direct child whose executable matches an entry in `shell_helpers` at startup. Compare device and inode numbers. Grandchildren and independently started instances receive no privileges.
 - Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.
 - Expose Viewports added when RD connects as `wl_output`s to the Shell and composite Layers created by the Shell on those outputs. As with physical displays, notify per output when drawn Surfaces and Windows enter or leave. If the Shell binds an output after its first draw, notify it of Windows currently visible then.
 - Account for reserved panel areas in normal and maximized placement. Maximized and fullscreen Rects follow [Window placement rules](wm.md#window). Respect keyboard-interactive requests and existing Grabs.
 
 ## Window Operations from the Shell
 
-Expose `zwlr_foreign_toplevel_manager_v1` v1 to the connection whose PID matches the Shell launched from configuration. General Clients use `ext_foreign_toplevel_list_v1` to list Windows. Handles are valid only while mapped.
+Expose `zwlr_foreign_toplevel_manager_v1` v1 to authorized Shell connections. General Clients use `ext_foreign_toplevel_list_v1` to list Windows. Handles are valid only while mapped.
 
 Apply Activate to the requested Seat's operation target. Reject it if that Seat is unassigned, the target is locked, a Grab is active, or an exclusive Layer is displayed. If the target is minimized, restore it, raise it, and focus it. Preserve the Window's World position, including when maximized or fullscreen, and animate the camera to the nearest grid position that centers the target in the work area (or Viewport when fullscreen). Unminimizing alone does not change focus.
 

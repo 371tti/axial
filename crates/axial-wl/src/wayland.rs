@@ -756,7 +756,11 @@ impl WaylandControl {
         self.display.as_fd().try_clone_to_owned()
     }
 
-    pub fn accept(&mut self, socket: &ListeningSocket, shell_pid: Option<u32>) -> io::Result<()> {
+    pub fn accept(
+        &mut self,
+        socket: &ListeningSocket,
+        is_shell: impl Fn(u32) -> bool,
+    ) -> io::Result<()> {
         for _ in 0..MAX_CLIENTS_PER_DISPATCH {
             let Some(stream) = socket.accept()? else {
                 break;
@@ -766,10 +770,9 @@ impl WaylandControl {
                     .state
                     .display
                     .insert_client(stream, Arc::new(ClientState::default()))?;
-                if let Some(pid) = shell_pid
-                    && client
-                        .get_credentials(&self.state.display)
-                        .is_ok_and(|c| c.pid as u32 == pid)
+                if client
+                    .get_credentials(&self.state.display)
+                    .is_ok_and(|c| is_shell(c.pid as u32))
                 {
                     client
                         .get_data::<ClientState>()

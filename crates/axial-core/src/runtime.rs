@@ -53,6 +53,7 @@ pub struct Options {
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
     pub shell: Vec<OsString>,
+    pub shell_helpers: Vec<std::fs::Metadata>,
     pub headless: Option<[u32; 2]>,
     pub preallocated_seats: usize,
     pub thumbnail_fps: Option<u8>,
@@ -283,7 +284,8 @@ pub fn run<W: WindowManager + 'static>(
         eprintln!("axial: cannot start RD server: {error}");
     }
     if !options.shell.is_empty() {
-        rt.clients.shell = Some(rt.clients.launch(&options.shell)?);
+        rt.clients
+            .start_shell(&options.shell, options.shell_helpers)?;
     }
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
@@ -434,7 +436,7 @@ impl<W: WindowManager> Runtime<W> {
         handle.insert_source(
             Generic::new(clients, Interest::READ, Mode::Level),
             |_, socket, rt| {
-                rt.process(|rt| Ok(rt.control.accept(socket, rt.clients.shell)?));
+                rt.process(|rt| Ok(rt.control.accept(socket, |pid| rt.clients.is_shell(pid))?));
                 Ok(PostAction::Continue)
             },
         )?;
