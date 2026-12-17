@@ -42,6 +42,30 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --a
   zenity --text-info --filename=docs/jp/guide.md --width=800 --height=500
 ```
 
+同じ `XDG_RUNTIME_DIR` の別端末で、リポジトリ直下から [Python API](../../../tools/axial_agent.py) を使えます。Python 3.10 以降の標準ライブラリだけで動きます。例では固定 Seat で画像を保存し、次に予備 Seat を借りて同じ Viewport の中央をクリックし、下矢印とスクロールを送ります。
+
+```python
+from pathlib import Path
+from tools.axial_agent import Seat
+
+with Seat("alice") as seat:
+    print(seat.info(), seat.windows())
+    Path("frame.png").write_bytes(seat.capture().png())
+
+with Seat.claim("robot") as seat:
+    print(seat.viewports())
+    seat.attach("alice")
+    seat.click(640, 360)
+    seat.press(108)  # Down
+    seat.scroll(0, 1)
+```
+
+`capture("bob")` は入力先を変えずに別の画面を取得します。画像は `.bgra` で直接読めます。`press(29, 30)` は Ctrl+A を送り、逆順にキーを解放します。ドラッグには `with seat.hold(272, button=True):` の中で `seat.motion(dx, dy)` を使います。接続を閉じると借りた Seat が返却されます。
+
+下表の要求は `seat.request("create", "work")` のように引数を分けて送れます。拒否された場合は `CommandError` が発生し、同じ接続で次の要求を送れます。
+
+### ソケット仕様
+
 - 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。既定の `seat0` ソケットは主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含みます。
 - 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。[入力に一つの Seat しか使わないアプリ](workarounds.md#electron-seat)は、操作したい Seat からウィンドウをクリックして切り替えます。
 - `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
@@ -63,22 +87,3 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --a
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
 | `key 30 down` / `key 30 up` | evdev キー。30 は A |
 | `scroll DX DY` | 水平・垂直のホイール刻み数。正は右・下 |
-
-別の端末から仮想画面を取得する最小例です。キーやボタンの押下と解放は同じ接続で送ります。
-
-```python
-import os, socket
-with socket.socket(socket.AF_UNIX) as sock:
-    sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "axial-alice.sock"))
-    with sock.makefile("rb") as stream:
-        for cmd in (b"view 0 0", b"windows", b"capture"):
-            sock.sendall(cmd + b"\n")
-            header = stream.readline().decode().split()
-            print(*header)
-            if header[0] == "BGRA8":
-                size = int(header[1]) * int(header[2]) * 4
-                pixels = stream.read(size)
-                assert len(pixels) == size
-                with open("frame.bgra", "wb") as out:
-                    out.write(pixels)
-```

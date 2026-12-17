@@ -42,6 +42,30 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --a
   zenity --text-info --filename=docs/en/guide.md --width=800 --height=500
 ```
 
+Use the [Python API](../../../tools/axial_agent.py) from the repository root in another terminal with the same `XDG_RUNTIME_DIR`. It requires only the Python 3.10+ standard library. This example saves an image from a fixed Seat, then borrows a spare Seat to click the center of the same viewport, press Down and scroll.
+
+```python
+from pathlib import Path
+from tools.axial_agent import Seat
+
+with Seat("alice") as seat:
+    print(seat.info(), seat.windows())
+    Path("frame.png").write_bytes(seat.capture().png())
+
+with Seat.claim("robot") as seat:
+    print(seat.viewports())
+    seat.attach("alice")
+    seat.click(640, 360)
+    seat.press(108)  # Down
+    seat.scroll(0, 1)
+```
+
+Use `capture("bob")` to capture another viewport without redirecting input. Read raw pixels via `.bgra`. A chord such as `press(29, 30)` sends Ctrl+A and releases the keys in reverse order. To drag, call `seat.motion(dx, dy)` inside `with seat.hold(272, button=True):`. Closing the connection returns a borrowed Seat.
+
+Pass requests from the table below as separate arguments, e.g. `seat.request("create", "work")`. A rejected request raises `CommandError` and leaves the connection usable.
+
+### Socket protocol
+
 - `preallocated_seats: 0` disables the pool socket. The default `seat0` socket grants read-only access to the primary viewport. `--agent NAME` creates an additional seat and attaches it to a new viewport of the same name. In headless mode only, `--agent seat0` enables input and capture on the primary viewport.
 - Seats share windows and application state. Enable these sockets only in a trusted environment because other processes running as your user can connect. For [applications using one Seat for input](workarounds.md#electron-seat), click the window from the Seat you want to use.
 - Connect via a Unix stream socket at `$XDG_RUNTIME_DIR/axial-NAME.sock`. The primary name is `seat0`. Other names consist of 1–32 alphanumeric characters, underscores or hyphens. Each seat accepts one connection at a time. Disconnecting releases held keys and buttons.
@@ -63,22 +87,3 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --a
 | `button 272 down` / `button 272 up` | Send an evdev mouse button (272 left, 273 right) |
 | `key 30 down` / `key 30 up` | Send an evdev key (30 is A) |
 | `scroll DX DY` | Send horizontal and vertical wheel steps. Right and down are positive. |
-
-Run the following in another terminal to capture a frame. Send key and button presses and releases on the same connection.
-
-```python
-import os, socket
-with socket.socket(socket.AF_UNIX) as sock:
-    sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "axial-alice.sock"))
-    with sock.makefile("rb") as stream:
-        for cmd in (b"view 0 0", b"windows", b"capture"):
-            sock.sendall(cmd + b"\n")
-            header = stream.readline().decode().split()
-            print(*header)
-            if header[0] == "BGRA8":
-                size = int(header[1]) * int(header[2]) * 4
-                pixels = stream.read(size)
-                assert len(pixels) == size
-                with open("frame.bgra", "wb") as out:
-                    out.write(pixels)
-```

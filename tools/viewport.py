@@ -3,9 +3,11 @@
 
 import argparse
 import os
+from pathlib import Path
 import queue
-import socket
 import threading
+
+from axial_agent import CommandError, Frame, Seat
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -81,31 +83,20 @@ class Controller(Gtk.ApplicationWindow):
 
     def io_loop(self, path, claim):
         try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.connect(path)
-            stream = sock.makefile("rb")
-            if claim:
-                sock.sendall((f"claim {claim}\n").encode())
-                reply = stream.readline().decode().strip()
-                if not reply.startswith("OK "):
-                    raise RuntimeError(reply or "Seat pool unavailable")
-            while not self.closed:
-                command = self.requests.get()
-                if command is None:
-                    break
-                sock.sendall((command + "\n").encode())
-                reply = stream.readline().decode().strip()
-                if not reply:
-                    raise RuntimeError("Socket closed")
-                if reply.startswith("BGRA8 "):
-                    _, w, h, frame = reply.split()
-                    w, h = int(w), int(h)
-                    data = stream.read(w * h * 4)
-                    if len(data) != w * h * 4:
-                        raise RuntimeError("short capture frame")
-                    self.replies.put(("frame", command, w, h, data))
-                else:
-                    self.replies.put(("line", command, reply))
+            with Seat(path) if path else Seat.claim(claim) as seat:
+                while not self.closed:
+                    command = self.requests.get()
+                    if command is None:
+                        break
+                    try:
+                        reply = seat.request(*command.split())
+                    except (CommandError, ValueError) as error:
+                        self.replies.put(("line", command, f"ERR {error}"))
+                        continue
+                    if isinstance(reply, Frame):
+                        self.replies.put(("frame", command, reply.width, reply.height, reply.bgra))
+                    else:
+                        self.replies.put(("line", command, "OK " + reply))
         except Exception as error:
             self.replies.put(("error", str(error)))
 
@@ -266,10 +257,9 @@ def main():
     args = parser.parse_args()
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime: parser.error("XDG_RUNTIME_DIR is not set")
-    path = args.socket or "axial-pool.sock"
-    if not os.path.isabs(path): path = os.path.join(runtime, path)
+    path = Path(runtime) / args.socket if args.socket else None
     app = Gtk.Application(application_id="org.axial.Viewport", flags=Gio.ApplicationFlags.NON_UNIQUE)
-    app.connect("activate", lambda a: Controller(a, path, None if args.socket else args.claim).present())
+    app.connect("activate", lambda a: Controller(a, path, args.claim).present())
     app.run([])
 
 

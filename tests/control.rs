@@ -166,3 +166,32 @@ fn shared_viewport_keeps_each_seats_modifiers_and_pointer_independent() -> io::R
     assert_eq!(primary.request("info")?, primary_state);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a working Vulkan device and Python 3.10+"]
+fn agent_can_resume_input_after_capture_and_rejected_chord() -> io::Result<()> {
+    let mut session = Session::start()?;
+    let _primary = session.connect("seat0")?;
+    let status = Command::new("python3")
+        .env("XDG_RUNTIME_DIR", session.1.path())
+        .args(["-B", "-c", r#"
+from tools.axial_agent import CommandError, Seat
+
+with Seat.claim("robot") as seat:
+    seat.attach("alice")
+    seat.move(20, 20)
+    frame = seat.capture("bob")
+    assert len(frame.bgra) == 96 * 64 * 4
+    try:
+        seat.press(125, 999999)
+    except CommandError:
+        pass
+    else:
+        raise AssertionError("invalid key accepted")
+    seat.motion(3, 4)
+    assert seat.info().pointer == (23, 24), "Mod was left pressed or capture changed the input target"
+"#])
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
