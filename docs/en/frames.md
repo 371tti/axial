@@ -36,7 +36,7 @@ When there is neither rendering demand nor unfinished work, let the EventLoop sl
 
 A Frame Callback prompts the client to supply the next frame. It is distinct from Buffer Release and Presentation Feedback.
 
-Call a Window visible only outside the 1:1 frame (`Viewport.rect`) when zoomed out, or when shown as a reduced item in the bottom list, a **thumbnail**. Apply this table in order across physical outputs and virtual outputs currently being captured. Do not include virtual outputs without an active capture request.
+A Window visible only outside the 1:1 frame (`Viewport.rect`) while zoomed out is a **thumbnail**. Apply this table in order across physical outputs and virtual outputs currently being captured. Do not include virtual outputs without an active capture request.
 
 | Window visibility | Notification frequency |
 |---|---|
@@ -44,7 +44,7 @@ Call a Window visible only outside the 1:1 frame (`Viewport.rect`) when zoomed o
 | Visible only as a thumbnail | Limited by `thumbnail_fps` |
 | Not visible anywhere | Defer notification |
 
-If `thumbnail_fps` is positive, limit notifications to each Surface to that many per second. If it is `0`, defer them. If it is `null`, hide the bottom list and update Windows visible through zooming out at normal frequency.
+If `thumbnail_fps` is positive, limit notifications to each Surface to that many per second. If it is `0`, defer them. If it is `null`, send notifications at the normal rate for thumbnails as well.
 
 Panning also moves the 1:1 frame. A Window entering the frame immediately returns to normal notification frequency. Throttle completion notifications (`wl_callback.done`) for visible Surfaces' `wl_surface.frame`. Keep pending requests until they can be notified. Do not wake periodically when there are no requests.
 

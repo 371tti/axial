@@ -36,7 +36,7 @@ GPU Completion と PageFlip は別の Event とする。物理出力では PageF
 
 Frame Callback は次の描画内容の供給を促すための通知であり、Buffer Release や Presentation Feedback と同一視しない。
 
-ズームアウトで等倍枠（`Viewport.rect`）の外に見える Window と、画面下の一覧に縮小表示する Window を **サムネイル（thumbnail）** と呼ぶ。実画面と取得中の仮想画面を通して次の表を上から順に適用する。取得要求のない仮想画面は判定に含めない。
+ズームアウトで等倍枠（`Viewport.rect`）の外にだけ見える Window を **サムネイル（thumbnail）** と呼ぶ。実画面と取得中の仮想画面を通して次の表を上から順に適用する。取得要求のない仮想画面は判定に含めない。
 
 | Window が映る領域 | 通知頻度 |
 |---|---|
@@ -44,7 +44,7 @@ Frame Callback は次の描画内容の供給を促すための通知であり�
 | サムネイルでのみ映る | `thumbnail_fps` で制限 |
 | どこにも映らない | 通知を保留 |
 
-`thumbnail_fps` が正数なら各 Surface への通知を毎秒その回数までに制限し、`0` なら通知を保留する。`null` では画面下の一覧を非表示とし、ズームアウトで見える Window は通常頻度で更新する。
+`thumbnail_fps` が正数なら各 Surface への通知を毎秒その回数までに制限し、`0` なら通知を保留する。`null` ではサムネイルにも通常頻度で通知する。
 
 パンに伴って等倍の枠も移動する。枠内に入った Window はすぐに通常の通知頻度に戻す。間引くのは可視 Surface の `wl_surface.frame` の完了通知（`wl_callback.done`）で、未通知の要求は次に通知可能になるまで保持する。要求がなければ定期的に起床しない。
 

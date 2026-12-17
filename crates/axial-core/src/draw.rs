@@ -866,37 +866,17 @@ impl Desktop {
         let mut list = DrawList::default();
         self.draw_cursors(&mut list, extent, cursors)?;
         if let Some(camera) = layout.overview {
-            if self.thumbnail_fps.is_some() {
-                self.thumbnails(&mut list, layout, id, camera, extent, &camera_for)?;
-            }
             self.overview(
                 &mut list,
                 id,
                 camera,
                 extent,
-                &camera_for,
+                camera_for,
                 layout.overview_border,
             )?;
         }
-        let mut thumbnails = HashSet::new();
-        if self.thumbnail_fps.is_some() && layout.overview.is_some() {
-            for item in &layout.items {
-                let LayoutItem::Window(w) = item else {
-                    continue;
-                };
-                let [x, y, width, height] = w.target_rect(layout.normal);
-                if x + width <= 0.
-                    || y + height <= 0.
-                    || x >= extent[0] as f64
-                    || y >= extent[1] as f64
-                {
-                    thumbnails.insert(w.window);
-                }
-            }
-        }
+        let limit_previews = self.thumbnail_fps.is_some() && layout.overview.is_some();
         self.elements(layout, id, extent, true, |element| {
-            let preview =
-                matches!(&element.source,Source::Surface(w,..) if thumbnails.contains(&w.window));
             let Some(current) = visible_rect(
                 element.current_rect(),
                 element.scale,
@@ -905,6 +885,13 @@ impl Desktop {
             )?
             else {
                 return Ok(false);
+            };
+            let preview = match &element.source {
+                Source::Surface(window, ..) if limit_previews => {
+                    let [x, y, w, h] = window.target_rect(layout.normal);
+                    x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64
+                }
+                _ => false,
             };
             let (rect, transition) = if let Some(t) = element.transition {
                 let (from, to) = render_rect(t.from)
@@ -1108,101 +1095,6 @@ impl Desktop {
                 [x + w - 2., y, 2., h],
             ] {
                 paint(rect, Content::Solid(border))?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Desktop {
-    // Preview the committed surface tree without adding it to output membership or hit testing.
-    fn thumbnails(
-        &self,
-        list: &mut DrawList,
-        layout: &Layout,
-        current: usize,
-        camera: crate::Camera,
-        extent: [u32; 2],
-        camera_for: impl Fn(usize) -> crate::Camera,
-    ) -> Result<()> {
-        let [width, height] = extent.map(f64::from);
-        let cell = (width / 5.).min(height / 4.).min(240.);
-        let mut x = 0.;
-        for item in layout.items.iter().rev() {
-            let LayoutItem::Window(window) = item else {
-                continue;
-            };
-            if !window.accepts_input {
-                continue;
-            }
-            let root = self.toplevel(window.window)?.wl_surface();
-            let Some(bounds) = self.geometry(root) else {
-                continue;
-            };
-            let size = bounds.size();
-            let visible = self.views.iter().any(|(&id, view)| {
-                let active = id == current;
-                let rect = window.target_rect(if active {
-                    layout.render_camera
-                } else {
-                    camera_for(id)
-                });
-                let [x, y, w, h] = if active {
-                    window
-                        .transition
-                        .map_or_else(|| window.target_rect(camera), |t| t.sample(rect))
-                } else {
-                    rect
-                };
-                x + w > 0.
-                    && y + h > 0.
-                    && x < f64::from(view.size[0])
-                    && y < f64::from(view.size[1])
-            });
-            if visible {
-                continue;
-            }
-            let [w, h] = size.map(f64::from);
-            let scale = (cell * 0.9 / w).min(cell * 0.58 / h).min(1.);
-            let projection = Projection {
-                position: [
-                    x + (cell - w * scale) / 2.,
-                    height - cell * 0.34 - h * scale / 2.,
-                ],
-                scale: [scale; 2],
-            };
-            let mut result = Ok(());
-            self.tree(
-                root,
-                [-bounds.x0, -bounds.y0],
-                |surface, content, local, _| {
-                    let rect = projection
-                        .offset(local)
-                        .offset(content.origin.map(i64::from))
-                        .rect(content.size.map(f64::from));
-                    let effect = Effect::default();
-                    match visible_rect(rect, scale, effect, extent) {
-                        Ok(Some(rect)) => {
-                            list.previews.insert(surface.clone());
-                            list.items.push(DrawItem {
-                                rect,
-                                transition: None,
-                                uv: content.uv,
-                                content: Content::Texture(content.texture.clone(), content.opacity),
-                                shader: effect.shader,
-                                parameters: effect.parameters,
-                            });
-                        }
-                        Ok(None) => (),
-                        Err(error) => result = Err(error),
-                    }
-                    result.is_err()
-                },
-            );
-            result?;
-            x += cell;
-            if x + cell > width {
-                break;
             }
         }
         Ok(())

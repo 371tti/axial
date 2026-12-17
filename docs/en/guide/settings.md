@@ -105,9 +105,9 @@ Specify `easing` in `cubic-bezier(x1, y1, x2, y2)` order. X represents time from
 
 `duration_ms` ranges from 0 to 2000 milliseconds. 0 switches immediately. `mod_zoom` is the scale factor while Mod is held (0.05–1). `grid_opacity` is the background grid opacity (0–1. 0 hides it).
 
-### Off-Screen Previews
+### Update Rate While Zoomed Out
 
-Set `thumbnail_fps: 5` to show reduced Windows along the bottom of the screen while Mod is held, when they are not visible in another Viewport. Display as many as fit in one row from the front. Composite the last committed Surface and limit Frame Callbacks to at most 5 per second for Windows visible only in the bottom list or beyond the 1:1 frame while zoomed out. This does not change composition rate or limit updates from applications that render on their own. `0` requests no additional updates. The default `null` hides the list and updates outside the frame at the normal rate.
+Set `thumbnail_fps: 5` to limit frame callbacks to five per second per Surface for Windows visible only outside the 1:1 frame while zoomed out. Normal updates resume as soon as any part of a Window enters any 1:1 frame. Use `0` to defer callbacks or the default `null` for no limit. This does not limit composition or applications that render on their own.
 
 ## Follow the Shell colors
 
