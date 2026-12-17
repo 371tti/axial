@@ -9,7 +9,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Automatic handoff verified with Electron 43 |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
-| [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Implementation limitation |
+| [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Fixed per Seat. Hardware check pending |
 | [DMS exits when a display disappears](#dms) | Fixed v3 release handling. Hardware check pending |
 | [VS Code or Edge opens on another desktop](#profile) | Application behavior with a workaround |
 | [A 4K display duplicates half the screen or shows bands](#scanout) | Check each symptom separately |
@@ -47,9 +47,7 @@ With Japanese layouts on both ends, test `@`, `[`, `:` and `]`. Check punctuatio
 <a id="lock"></a>
 ## An IME on an independent Seat cannot forward keys during screen lock
 
-Independent Viewports remain interactive while physical displays are locked. However, `wayland/ime.rs` currently blocks virtual keyboard requests from all Seats. A Wayland IME may therefore be unable to forward unhandled keys to an application.
-
-There is no confirmed workaround. Check which input path the application uses. The affected Konsole used Fcitx5 over D-Bus, so this limitation does not establish the cause of the half-width/full-width issue. See [screen locking](sharing.md#screen-locking).
+A Wayland IME can now return unhandled keys on Seats assigned to independent Viewports during physical lock. A protocol test verified that forwarding stops on physical and detached Seats. Konsole uses Fcitx5 over D-Bus, so diagnose the Windows input toggle separately. See [lock scope](sharing.md#screen-lock).
 
 <a id="dms"></a>
 ## DMS exits when a display disappears

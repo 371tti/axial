@@ -16,24 +16,57 @@ use smithay::{
     },
 };
 
-use super::{ClientState, ProtocolState, WaylandControl, WlEvent};
+use super::{ClientState, ProtocolState, Seat, WaylandControl, WlEvent};
 
 delegate_text_input_manager!(ProtocolState);
 delegate_input_method_manager!(ProtocolState);
 use smithay::{
     reexports::{
         wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
-            zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as Manager,
+            zwp_virtual_keyboard_manager_v1::{
+                self as manager, ZwpVirtualKeyboardManagerV1 as Manager,
+            },
             zwp_virtual_keyboard_v1::{self as vk, ZwpVirtualKeyboardV1 as VirtualKeyboard},
         },
         wayland_server::{
-            DataInit, Dispatch, DisplayHandle, delegate_dispatch, delegate_global_dispatch,
+            DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
+            delegate_global_dispatch,
         },
     },
     wayland::virtual_keyboard::{VirtualKeyboardManagerGlobalData, VirtualKeyboardUserData},
 };
 delegate_global_dispatch!(ProtocolState:[Manager:VirtualKeyboardManagerGlobalData]=>VirtualKeyboardManagerState);
-delegate_dispatch!(ProtocolState:[Manager:()]=>VirtualKeyboardManagerState);
+impl Dispatch<Manager, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        manager: &Manager,
+        req: manager::Request,
+        data: &(),
+        display: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let manager::Request::CreateVirtualKeyboard { ref seat, .. } = req else {
+            unreachable!()
+        };
+        let seat = Seat::from_resource(seat).unwrap();
+        // Smithay keeps the Seat private. During this request the new keyboard
+        // is the only one on the trusted connection not yet in our map.
+        let keyboards = &mut state.virtual_keyboards;
+        display
+            .backend_handle()
+            .with_all_objects_for(client.id(), |id| {
+                if id.interface().name == VirtualKeyboard::interface().name {
+                    keyboards.entry(id).or_insert_with(|| seat.clone());
+                }
+            })
+            .expect("dispatching a live input method");
+        <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
+            state, client, manager, req, data, display, init,
+        );
+    }
+}
+
 impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -44,15 +77,38 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        if state.lock.is_none() {
+        if state.lock.is_none()
+            || matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy)
+            || state
+                .virtual_keyboards
+                .get(&keyboard.id())
+                .is_some_and(|seat| state.independent_seats.contains(seat))
+        {
             <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
                 state, client, keyboard, req, data, display, init,
             );
         }
     }
+    fn destroyed(
+        state: &mut Self,
+        _: ClientId,
+        keyboard: &VirtualKeyboard,
+        _: &VirtualKeyboardUserData<Self>,
+    ) {
+        state.virtual_keyboards.remove(&keyboard.id());
+    }
 }
 
 impl WaylandControl {
+    pub fn set_independent_seat(&mut self, index: usize, independent: bool) {
+        let seat = &self.inputs[index];
+        if independent {
+            self.state.independent_seats.insert(seat.clone());
+        } else {
+            self.state.independent_seats.remove(seat);
+        }
+    }
+
     /// Only the peer of this socket may intercept physical input or send virtual keys.
     /// Applications on the listening socket only see text-input-v3.
     pub fn input_method_socket(&mut self) -> io::Result<OwnedFd> {

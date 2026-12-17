@@ -141,6 +141,7 @@ impl WindowManager for FixedLayout {
 
 #[derive(Default)]
 struct Client {
+    keymap: Option<(std::os::fd::OwnedFd, u32)>,
     finished_modes: usize,
     finished_heads: usize,
     globals: HashMap<String, u32>,
@@ -274,6 +275,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
         _: &QueueHandle<Self>,
     ) {
         match e {
+            wl_keyboard::Event::Keymap { fd, size, .. } => s.keymap = Some((fd, size)),
             wl_keyboard::Event::RepeatInfo { rate, delay } => s.repeat = Some((rate, delay)),
             wl_keyboard::Event::Key {
                 serial, key, state, ..
@@ -1886,4 +1888,74 @@ mod output_management {
         }
         Ok(())
     }
+}
+
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 as VirtualKeys,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+};
+delegate_noop!(Client: ignore VirtualKeys);
+delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
+
+#[test]
+fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
+    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    server.add_seat("other", &Default::default())?;
+    server.set_independent_seat(1, true);
+    let peer = server.input_method_socket()?;
+    let (conn, _, registry, mut client) = registry_for(&mut server, peer.into())?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let mut sync = |server: &mut WaylandControl, client: &mut Client| -> Result<()> {
+        conn.display().sync(&qh, 0);
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        conn.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(client)?;
+        Ok(())
+    };
+    let manager: VirtualKeys = registry.bind(
+        client.globals["zwp_virtual_keyboard_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let locks: Manager = registry.bind(client.globals["ext_session_lock_manager_v1"], 1, &qh, ());
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let window = comp.create_surface(&qh, ());
+    window.offset(1, 0);
+    window.commit();
+    let keyboards = [0, 1].map(|i| {
+        let seat: wl_seat::WlSeat = registry.bind(client.seats[i], 5, &qh, ());
+        (
+            seat.get_keyboard(&qh, ()),
+            manager.create_virtual_keyboard(&seat, &qh, ()),
+        )
+    });
+    sync(&mut server, &mut client)?;
+    let surface = std::iter::from_fn(|| server.next_event())
+        .find_map(|event| match event {
+            WlEvent::SurfaceCommitted(c) => Some(c.surface),
+            _ => None,
+        })
+        .unwrap();
+    let _lock = locks.lock(&qh, ());
+    let (fd, size) = client.keymap.take().unwrap();
+    for (i, (_, vk)) in keyboards.iter().enumerate() {
+        server.select_seat(i);
+        server.focus(Some(surface.clone()));
+        vk.keymap(1, fd.as_fd(), size);
+        vk.key(1, 30, 1);
+        vk.key(2, 30, 0);
+    }
+    sync(&mut server, &mut client)?;
+    assert!(server.locked());
+    assert_eq!(client.key_devices, [keyboards[1].0.id().protocol_id(); 2]);
+    server.set_independent_seat(1, false);
+    keyboards[1].1.key(3, 30, 1);
+    sync(&mut server, &mut client)?;
+    assert_eq!(client.key_devices.len(), 2);
+    Ok(())
 }

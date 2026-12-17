@@ -219,6 +219,7 @@ impl<W: WindowManager> Runtime<W> {
             });
             if index != 0 {
                 self.control.add_seat(&name, keyboard)?;
+                self.control.set_independent_seat(index, !pooled);
                 self.inputs.push(crate::input::Input::new(
                     keyboard.repeat_delay_ms,
                     keyboard.repeat_rate,
@@ -638,6 +639,10 @@ impl<W: WindowManager> Runtime<W> {
                 if target == seat.viewport {
                     return Ok(String::new());
                 }
+                self.control.set_independent_seat(
+                    index,
+                    target.is_some_and(|id| self.desktop.output_for(id).is_none()),
+                );
                 seat.viewport = target;
                 seat.focus = None;
                 self.control.pointer_motion(seat.pointer, None, time);
@@ -666,6 +671,7 @@ impl<W: WindowManager> Runtime<W> {
                             self.desktop.dirty |= Damage::CURSOR;
                         }
                         seat.label = None;
+                        self.control.set_independent_seat(index, false);
                         seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();

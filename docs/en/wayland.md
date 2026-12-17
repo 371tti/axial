@@ -103,6 +103,8 @@ In Noctalia 5.7.0, set `show_all_outputs = true` in taskbar widget settings to l
 
 Use [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1), leaving authentication and lock-screen UI to an external Client. Axial's lock scope is limited to Viewports associated with physical displays and their Seats. World is not separated.
 
+Each trusted IME virtual keyboard belongs to its creation Seat. While locked, only a Seat currently assigned to an independent Viewport may forward keys and modifiers. Detaching revokes that permission.
+
 - Stop normal input and external capture for physical displays, and terminate existing streams. Cover every physical output, including additional outputs, with an opaque solid color if it has no lock Surface. Notify `locked` only after all physical displays confirm the transition.
 - While locked, exclude physical displays from external listings and reject named capture, Seat assignment, and external input for them.
 - Continue creating, capturing, and providing Shell and Seat input for independent Viewports. Continue individual Window capture for authorized Portals. Do not include the lock screen or local cursors while locked.
