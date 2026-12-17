@@ -1,4 +1,6 @@
 //! Authorized viewport and toplevel capture into client-supplied SHM or DMA-BUF storage.
+mod wlr;
+
 use super::{ClientState, DmabufContent, ProtocolState, WaylandControl};
 use smithay::backend::allocator::{Buffer, Fourcc};
 use smithay::{
@@ -38,7 +40,7 @@ use smithay::{
             },
         },
     },
-    wayland::shm::with_buffer_contents_mut,
+    wayland::shm::{with_buffer_contents, with_buffer_contents_mut},
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::{
@@ -95,8 +97,10 @@ impl Copies {
         output: &smithay::output::Output,
     ) {
         if self.enabled && !(self.outputs_locked && matches!(source, CaptureSource::Physical(_))) {
+            let viewers = Arc::new(());
             let view = Viewport {
                 source,
+                generation: Arc::downgrade(&viewers),
                 output: output.clone(),
             };
             let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
@@ -108,10 +112,40 @@ impl Copies {
                         let size = output.current_mode().unwrap().size;
                         [size.w as u32, size.h as u32]
                     },
-                    viewers: Arc::new(()),
+                    viewers,
                 },
             );
         }
+    }
+
+    fn enqueue(&mut self, request: CopyRequest) {
+        if request.destination.is_none() {
+            let size = request.region().size;
+            let valid = with_buffer_contents(&request.buffer, |_, _, data| {
+                data.format == Format::Xrgb8888
+                    && data.width == size.w
+                    && data.height == size.h
+                    && (matches!(request.frame, CopyFrame::Ext(..)) || data.stride == size.w * 4)
+            });
+            if !matches!(valid, Ok(true)) {
+                match &request.frame {
+                    CopyFrame::Ext(frame, _) => {
+                        frame.failed(frame::FailureReason::BufferConstraints)
+                    }
+                    CopyFrame::Wlr(frame, _) => wlr::invalid_buffer(frame),
+                }
+                return;
+            }
+        }
+        self.pending.retain(|r| r.frame.is_alive());
+        if self.pending.len() >= 8 {
+            request.frame.failed(frame::FailureReason::Unknown);
+            return;
+        }
+        if self.trace {
+            eprintln!("axial: screencopy request viewport={:?}", request.viewport);
+        }
+        self.pending.push(request);
     }
 
     pub fn stop_source(&mut self, display: &DisplayHandle, source: CaptureSource) {
@@ -165,6 +199,12 @@ impl ProtocolState {
         Some((id, Arc::downgrade(&target.viewers)))
     }
 
+    fn output_source(&self, output: &WlOutput) -> SourceBinding {
+        let view = output.data::<Viewport>()?;
+        self.current_source(view.source, &view.generation)
+            .then(|| (view.source, view.generation.clone()))
+    }
+
     fn current_source(&self, id: CaptureSource, key: &std::sync::Weak<()>) -> bool {
         self.copies
             .targets
@@ -189,11 +229,65 @@ struct FrameData {
     attachment: Mutex<Attachment>,
 }
 
+type Region = smithay::utils::Rectangle<i32, smithay::utils::Buffer>;
+
+fn full_region([w, h]: [u32; 2]) -> Region {
+    Region::from_size((w as i32, h as i32).into())
+}
+
+enum CopyFrame {
+    Ext(Frame, Arc<AtomicBool>),
+    Wlr(wlr::Frame, Region),
+}
+
+impl CopyFrame {
+    fn is_alive(&self) -> bool {
+        match self {
+            Self::Ext(frame, _) => frame.is_alive(),
+            Self::Wlr(frame, _) => frame.is_alive(),
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        match self {
+            Self::Ext(_, dirty) => dirty.load(Relaxed),
+            Self::Wlr(..) => true,
+        }
+    }
+
+    fn set_dirty(&self, value: bool) {
+        if let Self::Ext(_, dirty) = self {
+            dirty.store(value, Relaxed);
+        }
+    }
+
+    fn failed(&self, reason: frame::FailureReason) {
+        match self {
+            Self::Ext(frame, _) => frame.failed(reason),
+            Self::Wlr(frame, _) => frame.failed(),
+        }
+    }
+
+    fn ready(self, [w, h]: [u32; 2], now: Duration) {
+        let hi = (now.as_secs() >> 32) as u32;
+        let lo = now.as_secs() as u32;
+        let nsec = now.subsec_nanos();
+        match self {
+            Self::Ext(frame, _) => {
+                frame.transform(wl_output::Transform::Normal);
+                frame.damage(0, 0, w as i32, h as i32);
+                frame.presentation_time(hi, lo, nsec);
+                frame.ready();
+            }
+            Self::Wlr(frame, _) => wlr::ready(&frame, hi, lo, nsec),
+        }
+    }
+}
+
 struct CopyRequest {
-    dirty: Arc<AtomicBool>,
     cursor: bool,
     viewport: CaptureSource,
-    frame: Frame,
+    frame: CopyFrame,
     buffer: WlBuffer,
     destination: Option<Arc<DmabufContent>>,
     generation: std::sync::Weak<()>,
@@ -201,18 +295,25 @@ struct CopyRequest {
 }
 
 impl CopyRequest {
+    fn region(&self) -> Region {
+        match &self.frame {
+            CopyFrame::Ext(..) => full_region(self.size),
+            CopyFrame::Wlr(_, region) => *region,
+        }
+    }
+
     fn needs_shm_copy(&self, source: CaptureSource) -> bool {
         self.viewport == source
             && self.destination.is_none()
             && self.frame.is_alive()
-            && (!matches!(source, CaptureSource::Window(_)) || self.dirty.load(Relaxed))
+            && (!matches!(source, CaptureSource::Window(_)) || self.frame.dirty())
     }
 
     fn needs_gpu_copy(&self, source: CaptureSource) -> bool {
         self.viewport == source
             && self.destination.is_some()
             && self.frame.is_alive()
-            && self.dirty.load(Relaxed)
+            && self.frame.dirty()
     }
 }
 
@@ -268,6 +369,7 @@ macro_rules! capture_global {
 }
 capture_global!(Outputs);
 capture_global!(Manager);
+capture_global!(wlr::Manager);
 
 impl GlobalDispatch<Windows, ()> for ProtocolState {
     fn can_view(client: Client, _: &()) -> bool {
@@ -322,14 +424,7 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
-            let binding = output.data::<Viewport>().and_then(|v| {
-                let current = state.copies.targets.get(&v.source)?;
-                if current.output.as_ref()?.1 != v.output {
-                    return None;
-                }
-                state.bind_source(v.source)
-            });
-            init.init(source, binding);
+            init.init(source, state.output_source(&output));
         }
     }
 }
@@ -524,20 +619,10 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 } else {
                     None
                 };
-                let pending = &mut state.copies.pending;
-                pending.retain(|r| r.frame.is_alive());
-                if pending.len() >= 8 {
-                    frame.failed(frame::FailureReason::Unknown);
-                    return;
-                }
-                if state.copies.trace {
-                    eprintln!("axial: screencopy request viewport={viewport:?}");
-                }
-                pending.push(CopyRequest {
-                    dirty: dirty.clone(),
+                state.copies.enqueue(CopyRequest {
                     viewport: *viewport,
                     cursor: *cursor,
-                    frame: frame.clone(),
+                    frame: CopyFrame::Ext(frame.clone(), dirty.clone()),
                     buffer,
                     destination,
                     generation: generation.clone(),
@@ -578,6 +663,9 @@ impl WaylandControl {
         self.state
             .display
             .create_global::<ProtocolState, Manager, _>(1, ());
+        self.state
+            .display
+            .create_global::<ProtocolState, wlr::Manager, _>(1, ());
     }
 
     pub fn window_capture_enabled(&self) -> bool {
@@ -620,7 +708,7 @@ impl WaylandControl {
             .find_map(|r| match r.viewport {
                 CaptureSource::Window(id)
                     if r.frame.is_alive()
-                        && r.dirty.load(Relaxed)
+                        && r.frame.dirty()
                         && (r.destination.is_some() || shm_available) =>
                 {
                     Some(id)
@@ -641,10 +729,7 @@ impl WaylandControl {
             .as_ref()
             .ok_or_else(|| std::io::Error::other("not a viewport"))?;
         let name = output.name();
-        let access = Access::View {
-            output: output.clone(),
-            _lease: target.viewers.clone(),
-        };
+        let access = Access::View(target.viewers.clone());
         Ok((self.capture_socket(access)?, name))
     }
 
@@ -718,7 +803,7 @@ impl WaylandControl {
             .position(|r| r.needs_gpu_copy(source))?;
         let req = copies.pending.remove(index);
         // Consume damage at submission. Changes while the GPU is busy remain pending.
-        req.dirty.store(false, Relaxed);
+        req.frame.set_dirty(false);
         let destination = req.destination.as_ref().unwrap().clone();
         let cursor = req.cursor;
         copies.gpu = Some(req);
@@ -730,16 +815,15 @@ impl WaylandControl {
             return;
         };
         if !req.frame.is_alive() {
-            req.dirty.store(true, Relaxed);
+            req.frame.set_dirty(true);
             return;
         }
         if !self.state.current_source(req.viewport, &req.generation) {
             req.frame.failed(frame::FailureReason::Stopped);
         } else if let Some(now) = timestamp.filter(|_| req.buffer.is_alive()) {
-            let [w, h] = req.destination.unwrap().size();
-            ready(req.frame, w as i32, h as i32, now);
+            req.frame.ready(req.size, now);
         } else {
-            req.dirty.store(true, Relaxed);
+            req.frame.set_dirty(true);
             req.frame.failed(frame::FailureReason::Unknown);
         }
     }
@@ -760,95 +844,75 @@ impl WaylandControl {
             .pending
             .extract_if(.., |r| r.needs_shm_copy(viewport) && r.cursor == cursor)
         {
-            req.dirty.store(false, Relaxed);
+            req.frame.set_dirty(false);
             copies.submitted.push(req);
         }
         copies.submitted.len() > before
     }
 
     pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
-        for CopyRequest {
-            frame,
-            buffer,
-            size: [w, h],
-            dirty,
-            viewport,
-            ..
-        } in self
+        for req in self
             .state
             .copies
             .submitted
             .extract_if(.., |r| r.viewport.output() == output)
         {
-            if !frame.is_alive() {
-                dirty.store(true, Relaxed);
+            if !req.frame.is_alive() {
+                req.frame.set_dirty(true);
                 continue;
             }
-            let (width, height) = (w as i32, h as i32);
-            let row = width as usize * 4;
+            let [w, h] = req.size;
+            let pitch = w as usize * 4;
             let Some(src) =
-                pixels.filter(|src| buffer.is_alive() && src.len() == row * height as usize)
+                pixels.filter(|src| req.buffer.is_alive() && src.len() == pitch * h as usize)
             else {
-                frame.failed(frame::FailureReason::Unknown);
-                dirty.store(true, Relaxed);
+                req.frame.failed(frame::FailureReason::Unknown);
+                req.frame.set_dirty(true);
                 continue;
             };
-            let copied = with_buffer_contents_mut(&buffer, |dst, len, data| {
-                let offset = data.offset as usize;
-                let stride = data.stride as usize;
-                if data.format != Format::Xrgb8888
-                    || data.width != width
-                    || data.height != height
-                    || stride < row
-                    || offset > len
-                    || (height as usize - 1) * stride + row > len - offset
-                {
-                    return false;
-                }
-                for (y, line) in src.chunks_exact(row).take(height as usize).enumerate() {
-                    // SAFETY: validated SHM extent. The GPU readback is private.
+            let region = req.region();
+            let row = region.size.w as usize * 4;
+            let x = region.loc.x as usize * 4;
+            let copied = with_buffer_contents_mut(&req.buffer, |dst, _, data| {
+                let lines = src
+                    .chunks_exact(pitch)
+                    .skip(region.loc.y as usize)
+                    .take(region.size.h as usize);
+                for (y, line) in lines.enumerate() {
+                    let offset = data.offset as usize + y * data.stride as usize;
+                    // SAFETY: Smithay validates the pool extent at creation. Enqueue
+                    // matched immutable SHM dimensions to the clipped source region.
                     unsafe {
                         std::ptr::copy_nonoverlapping(
-                            line.as_ptr(),
-                            dst.add(offset + y * stride),
+                            line[x..x + row].as_ptr(),
+                            dst.add(offset),
                             row,
                         );
                     }
                 }
-                true
             });
-            if !matches!(copied, Ok(true)) {
-                frame.failed(frame::FailureReason::BufferConstraints);
-                dirty.store(true, Relaxed);
+            if copied.is_err() {
+                req.frame.failed(frame::FailureReason::Unknown);
+                req.frame.set_dirty(true);
                 continue;
             }
             if self.state.copies.trace {
                 eprintln!(
                     "axial: screencopy ready viewport={:?} timestamp_ns={}",
-                    viewport,
+                    req.viewport,
                     now.as_nanos()
                 );
             }
-            ready(frame, width, height, now);
+            req.frame.ready(req.size, now);
         }
     }
-}
-
-fn ready(frame: Frame, width: i32, height: i32, now: Duration) {
-    frame.transform(wl_output::Transform::Normal);
-    frame.damage(0, 0, width, height);
-    frame.presentation_time(
-        (now.as_secs() >> 32) as u32,
-        now.as_secs() as u32,
-        now.subsec_nanos(),
-    );
-    frame.ready();
 }
 
 // Capture clients see only the permitted outputs, independent of the desktop layout.
 #[derive(Clone)]
 struct Viewport {
     source: CaptureSource,
+    generation: std::sync::Weak<()>,
     output: smithay::output::Output,
 }
 
@@ -859,17 +923,14 @@ pub(super) fn access(client: &Client) -> Option<&Access> {
 #[derive(Debug)]
 pub(super) enum Access {
     Portal,
-    View {
-        output: smithay::output::Output,
-        _lease: Arc<()>,
-    },
+    View(Arc<()>),
 }
 
 impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     fn can_view(client: Client, view: &Viewport) -> bool {
         match access(&client) {
             Some(Access::Portal) => true,
-            Some(Access::View { output, .. }) => *output == view.output,
+            Some(Access::View(lease)) => Arc::as_ptr(lease) == view.generation.as_ptr(),
             None => false,
         }
     }

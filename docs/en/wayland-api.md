@@ -11,7 +11,7 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **113 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **115 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
@@ -19,7 +19,7 @@ Axial implements **113 of 277 distinct interfaces**. The XML-based counts below 
 | [Stable](#stable) | 5 | 12 / 21 |
 | [Staging](#staging) | 31 | 34 / 76 |
 | [Unstable](#unstable) | 22 | 26 / 69 |
-| [wlroots](#wlroots) | 10 | 13 / 25 |
+| [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
 | [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
@@ -1277,8 +1277,10 @@ Supports [physical output layout](outputs.md#physical-display-arrangement) in v1
 
 ### wlr-screencopy-unstable-v1
 
-- [ ] `zwlr_screencopy_manager_v1` Starts capturing frames from an output.
-- [ ] `zwlr_screencopy_frame_v1` Reports the contents and status of a captured screen frame.
+Version 1 for authorized portals and capture-only connections. Copy a viewport or a clipped region to XRGB8888 SHM with optional cursors. Locking a physical output or disconnecting it invalidates earlier capture requests.
+
+- [x] `zwlr_screencopy_manager_v1` Starts capturing frames from an output.
+- [x] `zwlr_screencopy_frame_v1` Reports the contents and status of a captured screen frame.
 
 <details>
 <summary>Requests and events</summary>

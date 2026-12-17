@@ -11,7 +11,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**113 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**115 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
@@ -19,7 +19,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | [Stable](#stable) | 5 | 12 / 21 |
 | [Staging](#staging) | 31 | 34 / 76 |
 | [Unstable](#unstable) | 22 | 26 / 69 |
-| [wlroots](#wlroots) | 10 | 13 / 25 |
+| [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
 | [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
@@ -1277,8 +1277,10 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-screencopy-unstable-v1
 
-- [ ] `zwlr_screencopy_manager_v1` 出力画面のフレーム取得を開始する。
-- [ ] `zwlr_screencopy_frame_v1` 取得した画面フレームの内容と状態を通知する。
+v1。許可された Portal と取得専用接続だけに公開。対象の Viewport 全体または指定矩形との交差部分を XRGB8888 の SHM に転送する。カーソルは選択可能。物理画面のロック、切断時に古い取得要求を無効化する。
+
+- [x] `zwlr_screencopy_manager_v1` 出力画面のフレーム取得を開始する。
+- [x] `zwlr_screencopy_frame_v1` 取得した画面フレームの内容と状態を通知する。
 
 <details>
 <summary>要求とイベント</summary>
