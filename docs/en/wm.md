@@ -112,7 +112,7 @@ These types illustrate design concepts. Exact public API signatures are determin
 - Input consumption and forwarding follow WL Grab, Serial, and Seat rules. Keep forwarded press/release events consistent.
 - Validate the target ID and state before applying Protocol requests.
 
-The WM is called directly within the same process. An external shell connects as a Wayland client. An Agent requests input and images through the local socket specified at startup. Both route state changes through the EventLoop.
+The WM is called directly within the same process. An external shell connects as a Wayland client. External processes control Seats through [local sockets](guide/viewport.md#socket-protocol). Both route state changes through the EventLoop.
 
 ## Configure
 

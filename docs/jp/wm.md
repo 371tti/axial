@@ -112,7 +112,7 @@ enum InputDisposition {
 - 入力の消費・転送は WL の Grab・Serial・Seat の規則に従う。転送済みの押下と解放の整合性を維持する。
 - Protocol 要求は対象 ID と状態を検証して適用する。
 
-WM は同一プロセスから直接呼び出す。外部シェルは Wayland クライアントとして接続し、Agent は起動時に指定されたローカルソケットから入力と画像を要求する。どちらも状態変更を EventLoop に集約する。
+WM は同一プロセスから直接呼び出す。外部シェルは Wayland クライアントとして接続し、外部プロセスは[ローカルソケット](guide/viewport.md#ソケット仕様)を通して Seat を操作する。どちらも状態変更を EventLoop に集約する。
 
 ## Configure
 

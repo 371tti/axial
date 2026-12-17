@@ -10,7 +10,7 @@
 | 環境を整える | [設定とショートカット](guide/settings.md) · [日本語入力](guide/settings.md#キーボードと日本語入力) · [Dux Modular Shell](guide/settings.md#シェルとアプリの起動) |
 | 画面を管理する | [複数モニターと回転](guide/settings.md#複数の物理出力) · [画面ロック](guide/sharing.md#画面ロック) |
 | 共有する | [Discord とスクリーンショット](guide/sharing.md) · [リモートデスクトップ](guide/remote-desktop.md) |
-| 自動化する | [Viewport と Seat](guide/viewport.md) · [操作 GUI](guide/viewport.md#viewport-操作-gui) · [Computer Use](guide/viewport.md#computer-use) |
+| Viewport を操作する | [Viewport と Seat](guide/viewport.md) · [操作 GUI](guide/viewport.md#viewport-操作-gui) · [ソケット仕様](guide/viewport.md#ソケット仕様) |
 | 動作を確認する | [描画テスト](guide/testing.md) · [TTY での確認](guide/testing.md#tty-での表示確認) · [4K の表示崩れ](guide/testing.md#4k-で画面が帯状に崩れる場合) |
 | 不具合を切り分ける | [既知の問題・回避策・環境固有の挙動](guide/workarounds.md) |
 
@@ -25,7 +25,7 @@ target/debug/axial --check-config --config ./config.yaml
 
 ## 画面を切り替えずに試す
 
-次の例はリポジトリの設定で 30 秒間起動します。モニターには表示されません。[操作用ソケット](guide/viewport.md#computer-use)から画面取得と入力を試せます。
+次の例はリポジトリの設定で 30 秒間起動します。モニターには表示されません。[操作用ソケット](guide/viewport.md#ソケット仕様)から画面取得と入力を試せます。
 
 ```bash
 target/debug/axial --config ./config.yaml --headless 1280x720 --duration 30 --agent seat0

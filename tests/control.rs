@@ -77,8 +77,8 @@ impl Client {
         Ok(reply.trim_end().to_owned())
     }
 
-    fn capture(&mut self) -> io::Result<Vec<u8>> {
-        let line = self.request("capture")?;
+    fn frame(&mut self, command: &str) -> io::Result<Vec<u8>> {
+        let line = self.request(command)?;
         let id = line.strip_prefix("BGRA8 96 64 ").expect("frame header");
         assert!(id.parse::<u64>().is_ok());
         let mut pixels = vec![0; 96 * 64 * 4];
@@ -102,16 +102,16 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     let initial = primary.request("info")?;
     // At the shared origin the projected cursor labels identify the other
     // seats. Alice leaving removes her label from both remaining views.
-    let with_alice = primary.capture()?;
-    assert!(with_alice != bob.capture()?);
+    let with_alice = primary.frame("capture")?;
+    assert!(with_alice != bob.frame("capture")?);
     assert_eq!(alice.request("view 100 -50")?, "OK");
-    let primary_pixels = primary.capture()?;
-    let bob_pixels = bob.capture()?;
+    let primary_pixels = primary.frame("capture")?;
+    let bob_pixels = bob.frame("capture")?;
     assert!(with_alice != primary_pixels);
-    let pixels = alice.capture()?;
+    let pixels = alice.frame("capture")?;
     assert_eq!(alice.request("move 10 12")?, "OK");
     assert_eq!(alice.request("info")?, "OK 96 64 10 12 96 -48 1 0");
-    assert!(alice.capture()? != pixels, "moved cursor was absent");
+    assert!(alice.frame("capture")? != pixels, "moved cursor was absent");
     for cmd in ["motion -2.5 0.25", "motion -2.5 0.25"] {
         assert_eq!(alice.request(cmd)?, "OK");
     }
@@ -124,7 +124,10 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     assert_eq!(alice.request("info")?, "OK 96 64 5 12.5 -48 -48 1 0");
     for (other, expected) in [(&mut primary, primary_pixels), (&mut bob, bob_pixels)] {
         assert_eq!(other.request("info")?, initial);
-        assert!(other.capture()? == expected, "another seat's image changed");
+        assert!(
+            other.frame("capture")? == expected,
+            "another seat's image changed"
+        );
     }
 
     assert_eq!(alice.request("key 30 down")?, "OK");
@@ -168,30 +171,22 @@ fn shared_viewport_keeps_each_seats_modifiers_and_pointer_independent() -> io::R
 }
 
 #[test]
-#[ignore = "requires a working Vulkan device and Python 3.10+"]
-fn agent_can_resume_input_after_capture_and_rejected_chord() -> io::Result<()> {
+#[ignore = "requires a working Vulkan device"]
+fn preview_does_not_retarget_a_borrowed_seat() -> io::Result<()> {
     let mut session = Session::start()?;
-    let _primary = session.connect("seat0")?;
-    let status = Command::new("python3")
-        .env("XDG_RUNTIME_DIR", session.1.path())
-        .args(["-B", "-c", r#"
-from tools.axial_agent import CommandError, Seat
-
-with Seat.claim("robot") as seat:
-    seat.attach("alice")
-    seat.move(20, 20)
-    frame = seat.capture("bob")
-    assert len(frame.bgra) == 96 * 64 * 4
-    try:
-        seat.press(125, 999999)
-    except CommandError:
-        pass
-    else:
-        raise AssertionError("invalid key accepted")
-    seat.motion(3, 4)
-    assert seat.info().pointer == (23, 24), "Mod was left pressed or capture changed the input target"
-"#])
-        .status()?;
-    assert!(status.success());
+    let mut alice = session.connect("alice")?;
+    let mut bob = session.connect("bob")?;
+    assert_eq!(alice.request("view 96 0")?, "OK");
+    let socket = session.1.path().join("axial-pool.sock");
+    let stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut seat = Client(BufReader::new(stream));
+    assert!(seat.request("claim preview")?.starts_with("OK "));
+    assert_eq!(seat.request("attach alice")?, "OK");
+    assert_eq!(seat.request("move 20 20")?, "OK");
+    assert_eq!(seat.frame("capture bob")?, bob.frame("capture")?);
+    assert!(seat.request("key 999999 down")?.starts_with("ERR "));
+    assert_eq!(seat.request("motion 3 4")?, "OK");
+    assert_eq!(seat.request("info")?, "OK 96 64 23 24 96 0 1 0");
     Ok(())
 }

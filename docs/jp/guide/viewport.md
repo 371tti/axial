@@ -33,38 +33,7 @@ python3 tools/viewport.py --claim bob
 
 固定 Seat を使う場合は `--agent alice` で起動した環境で `python3 tools/viewport.py --socket axial-alice.sock` を実行します。プレビューは確認用で、約 150 ms ごとに最新画像を要求します。
 
-## Computer Use
-
-TTY を切り替えずに試す例です。Vulkan と本人所有・非公開の `XDG_RUNTIME_DIR` が必要です。
-
-```bash
-target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --agent alice --agent bob -- \
-  zenity --text-info --filename=docs/jp/guide.md --width=800 --height=500
-```
-
-同じ `XDG_RUNTIME_DIR` の別端末で、リポジトリ直下から [Python API](../../../tools/axial_agent.py) を使えます。Python 3.10 以降の標準ライブラリだけで動きます。例では固定 Seat で画像を保存し、次に予備 Seat を借りて同じ Viewport の中央をクリックし、下矢印とスクロールを送ります。
-
-```python
-from pathlib import Path
-from tools.axial_agent import Seat
-
-with Seat("alice") as seat:
-    print(seat.info(), seat.windows())
-    Path("frame.png").write_bytes(seat.capture().png())
-
-with Seat.claim("robot") as seat:
-    print(seat.viewports())
-    seat.attach("alice")
-    seat.click(640, 360)
-    seat.press(108)  # Down
-    seat.scroll(0, 1)
-```
-
-`capture("bob")` は入力先を変えずに別の画面を取得します。画像は `.bgra` で直接読めます。`press(29, 30)` は Ctrl+A を送り、逆順にキーを解放します。ドラッグには `with seat.hold(272, button=True):` の中で `seat.motion(dx, dy)` を使います。接続を閉じると借りた Seat が返却されます。
-
-下表の要求は `seat.request("create", "work")` のように引数を分けて送れます。拒否された場合は `CommandError` が発生し、同じ接続で次の要求を送れます。
-
-### ソケット仕様
+## ソケット仕様
 
 - 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。既定の `seat0` ソケットは主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含みます。
 - 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。[入力に一つの Seat しか使わないアプリ](workarounds.md#electron-seat)は、操作したい Seat からウィンドウをクリックして切り替えます。
@@ -79,7 +48,6 @@ with Seat.claim("robot") as seat:
 | `attach NAME` | 追加 Seat の入力先を選択。物理画面は `DP-5-Viewport` など |
 | `detach` | 入力先を外し、Seat と Viewport は残す |
 | `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
-| `windows` | ウィンドウごとの `ID,X,Y,幅,高さ` を空白区切りで返す。座標は画面基準、画面外も含む |
 | `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
 | `view X Y` | 割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
 | `move X Y` | 画面内の絶対座標に移動 |

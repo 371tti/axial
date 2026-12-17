@@ -124,10 +124,10 @@ Each trusted IME virtual keyboard belongs to its creation Seat. While locked, on
 
 Use [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) for Shell auto-lock and display power-off. Determine input activity per target Seat. Use [idle-inhibit-unstable-v1](https://wayland.app/protocols/idle-inhibit-unstable-v1) to inhibit automatic actions such as display power-off during video playback, only while the target Surface is visible. Remove inhibition when fully occluded. Keep this visibility check independent of rendering-skipping optimizations. Do not apply inhibition to `get_input_idle_notification`, which observes input only, or to manual lock requests.
 
-## Computer Use Boundary
+## Local Seats and capture
 
 - Because some GUIs detect Seats only at startup, expose `preallocated_seats` reserve wl_seats before launching the Shell. Keep their Wayland IDs fixed. Assign user names and input destinations at runtime. Return them on disconnect. The reserved count controls only the number of input Seats that can be lent concurrently.
 - When at least one reserve Seat exists (default 1), open `$XDG_RUNTIME_DIR/axial-pool.sock`. Use a private, user-owned XDG_RUNTIME_DIR shared only within the same user.
 - Separate Wayland Keyboard, Pointer, Focus, Grab, Serial, pressed keys/buttons, and cursor for each Seat. Release pressed inputs on disconnect. Do not accept input from the physical Seat's capture connection.
 - Allow one connection and one outstanding request per Seat. Wait for I/O on the connection side and pass only commands and response destinations to the EventLoop. Give both continuous capture requests and normal rendering an opportunity to run.
-- The public contract is [operations and data format](guide/viewport.md#computer-use).
+- The public contract is [operations and data format](guide/viewport.md#socket-protocol).

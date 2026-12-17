@@ -23,7 +23,7 @@ use smithay::{
 use std::os::fd::{AsRawFd, OwnedFd};
 
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
-use crate::{Camera, Layout, LayoutItem, Result};
+use crate::{Camera, Layout, Result};
 
 enum Reply {
     Wayland(OwnedFd, String),
@@ -453,13 +453,6 @@ impl<W: WindowManager> Runtime<W> {
         *pointer = position;
     }
 
-    fn layout_for(&self, now: Instant) -> Layout {
-        let (id, pointer) = self.input_target();
-        let mut desktop = self.desktop.view_for(&self.control, id);
-        desktop.pointer_position = pointer;
-        self.wm.layout(&desktop, now)
-    }
-
     pub(super) fn render_layout(&self, id: usize, now: Instant) -> Layout {
         let mut view = self.desktop.view_for(&self.control, id);
         // The selected Seat belongs to the current input dispatch. A frame
@@ -701,20 +694,6 @@ impl<W: WindowManager> Runtime<W> {
                     camera.scale
                 ));
             }
-            ("windows", []) => {
-                let layout = self.layout_for(Instant::now());
-                let mut result = Vec::new();
-                for item in layout.items {
-                    if let LayoutItem::Window(w) = item
-                        && w.accepts_input
-                    {
-                        let rect = w.target_rect(layout.camera);
-                        let [x, y, width, height] = w.transition.map_or(rect, |t| t.sample(rect));
-                        result.push(format!("{},{x},{y},{width},{height}", w.window.get()));
-                    }
-                }
-                return Ok(result.join(" "));
-            }
             ("view", [x, y]) if !primary => {
                 let viewport = seat.viewport.ok_or("seat has no viewport")?;
                 let rect = axial_management::Rect::new(
@@ -839,7 +818,7 @@ fn serve(
             return Err(io::ErrorKind::InvalidData.into());
         }
         let line = line.trim();
-        if line.is_empty() || (readonly && !matches!(line, "capture" | "info" | "windows")) {
+        if line.is_empty() || (readonly && !matches!(line, "capture" | "info")) {
             writeln!(stream.get_mut(), "ERR command unavailable")?;
             continue;
         }
