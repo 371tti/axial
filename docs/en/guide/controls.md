@@ -33,15 +33,15 @@ The blue outline shows the area you will see on release. Orange outlines mark ot
 | Mod + Alt + arrow | Resize the focused window by one grid step |
 | Mod + Ctrl + Alt + arrow | Focus a window in that direction and pan just enough to reveal it |
 | Mod + Shift + arrow | Pan to the next boundary |
-| Mod + Ctrl + Shift + arrow | Carry the window to the next boundary |
+| Mod + Ctrl + Shift + arrow | Swap with the adjacent region or move to the end of the row or column |
 | Mod + Alt + Shift + arrow | Resize to the next boundary |
 | Mod + Ctrl + Alt + Shift + arrow | Focus in that direction, skipping fully obscured windows, and pan only as needed |
 
 Hold an arrow to repeat after a delay. If you hold opposing arrows, the last one pressed wins. On each axis, the first successful expansion selects the moving edge until you release Mod. For example, expand to the left and then press Right to shrink while the right edge stays fixed.
 
-Shift targets boundaries of windows and physical viewports in the direction of travel. When a carried window overlaps others, it swaps positions with the frontmost one. Without a swap, the viewport moves with the window.
+For example, **Mod + Ctrl + Shift + →** swaps the focused window with the first rectangle to its right whose four sides are fully covered by window edges. If two stacked windows form that rectangle, they move left together. If the focused window already overlaps another window or no such rectangle exists, only the focused window moves, clearing the rightmost edge of all windows that overlap its vertical span.
 
-After directional focus (with or without Shift) or a swap, the viewport stays still if the entire active window fits inside the blue outline. Otherwise, it moves by the fewest grid steps needed horizontally and vertically. See the [boundary and focus rules](../wm.md#arrow-key-operations) for windows that cannot fit.
+After directional focus (with or without Shift), a swap or a move to the outer edge, the viewport stays still if the entire active window fits inside the blue outline. Otherwise, it moves by the fewest grid steps needed horizontally and vertically. See the [boundary and focus rules](../wm.md#arrow-key-operations) for windows that cannot fit.
 
 Seats sharing a viewport also share its camera and window layout. Modifiers and key repeat are independent. Operations apply to the latest layout in arrival order.
 

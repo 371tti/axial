@@ -57,6 +57,112 @@ fn boundary(
         })
 }
 
+// A side can be formed by several touching or overlapping window edges.
+fn spans(lo: i64, hi: i64, edges: impl Iterator<Item = (i64, i64)>) -> bool {
+    let mut edges: Vec<_> = edges.collect();
+    edges.sort_unstable();
+    let mut end = lo;
+    for (a, b) in edges {
+        if a > end {
+            return false;
+        }
+        end = end.max(b);
+    }
+    end == hi
+}
+
+struct BoundaryCarry {
+    target: Rect,
+    group: Vec<(usize, Rect)>,
+}
+
+// Sweep the leading edge outwards. A cut is possible only when every
+// window we have entered has also ended, and the entire perimeter is lined.
+fn boundary_carry(
+    source: Rect,
+    windows: impl Iterator<Item = (usize, Rect)>,
+    axis: usize,
+    dir: i8,
+    grid: u32,
+) -> Option<BoundaryCarry> {
+    let cross = 1 - axis;
+    let lo = source.origin()[cross];
+    let hi = source.end()[cross];
+    let sign = i128::from(dir);
+    let start = edge(source, axis, dir);
+    let near = |r| (edge(r, axis, -dir) - start) * sign;
+    let far = |r| (edge(r, axis, dir) - start) * sign;
+    let width = source.size()[axis];
+    let mut strip: Vec<_> = windows
+        .filter(|&(_, r)| overlaps(source, r, cross) && far(r) > -i128::from(width))
+        .collect();
+    let outer = strip.iter().map(|&(_, r)| far(r)).max()?;
+    strip.sort_unstable_by_key(|&(_, r)| near(r));
+
+    // Track uninterrupted coverage of both sides parallel to travel.
+    let (mut lower, mut upper, mut end) = (0, 0, 0);
+    for (i, &(_, r)) in strip.iter().enumerate() {
+        let a = r.origin()[cross];
+        let b = r.end()[cross];
+        if near(r) < 0 || a < lo || b > hi || near(r) > lower.min(upper) {
+            break;
+        }
+        end = end.max(far(r));
+        if a == lo {
+            lower = lower.max(far(r));
+        }
+        if b == hi {
+            upper = upper.max(far(r));
+        }
+        if lower != end
+            || upper != end
+            || strip.get(i + 1).is_some_and(|&(_, next)| near(next) < end)
+        {
+            continue;
+        }
+        let region = &strip[..=i];
+        let lined = |side: i8, at: i128| {
+            spans(
+                lo,
+                hi,
+                region
+                    .iter()
+                    .filter(|&&(_, r)| edge(r, axis, side) == at)
+                    .map(|&(_, r)| (r.origin()[cross], r.end()[cross])),
+            )
+        };
+        if !lined(-dir, start) {
+            break;
+        }
+        if !lined(dir, start + sign * end) {
+            continue;
+        }
+        // Both translations must preserve the grid and every internal offset.
+        if !width.is_multiple_of(grid) || end % i128::from(grid) != 0 {
+            break;
+        }
+        let mut forward = [0; 2];
+        forward[axis] = i64::try_from(sign * end).ok()?;
+        let mut back = [0; 2];
+        back[axis] = -i64::from(dir) * i64::from(width);
+        let group = region
+            .iter()
+            .map(|&(index, r)| Some((index, r.translated(back)?)))
+            .collect::<Option<_>>()?;
+        return Some(BoundaryCarry {
+            target: source.translated(forward)?,
+            group,
+        });
+    }
+    // Clear the whole row or column, including windows underneath the source.
+    let mut delta = [0; 2];
+    delta[axis] = i64::try_from(outward(sign * (outer + i128::from(width)), grid)).ok()?;
+    Some(BoundaryCarry {
+        target: source.translated(delta)?,
+        group: Vec::new(),
+    })
+}
+
 fn focus_rank(from: Rect, to: Rect, axis: usize, dir: i8) -> Option<(bool, i128, i128)> {
     let sign = i128::from(dir);
     if (center(to, axis) - center(from, axis)) * sign <= 0 {
@@ -188,7 +294,8 @@ impl AxialWm {
         shift: bool,
         actions: &mut Vec<Action>,
     ) {
-        let focus = self.focused(desktop);
+        let selected = self.focused_index(desktop);
+        let focus = selected.map(|i| self.windows[i].id);
         let grid = self.grid[axis];
         let step = i64::from(dir) * i64::from(grid);
         if !shift && matches!(mode, Mode::Pan | Mode::Carry) {
@@ -202,18 +309,36 @@ impl AxialWm {
             );
             return;
         }
-        let view = self.viewport(desktop.viewport);
-        let windows = || {
-            self.windows
-                .iter()
-                .filter(|w| !w.minimized && !w.fills())
-                .map(|w| (w.id, w.rect))
-        };
-        let source = focus.map(|id| self.windows.iter().find(|w| w.id == id).unwrap().rect);
-        let carry = mode == Mode::Carry;
-        if mode == Mode::Resize && focus.is_none() {
+        let pan = mode == Mode::Pan;
+        let windows = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.minimized && !w.fills() && (pan || Some(w.id) != focus))
+            .map(|(index, w)| (index, w.rect));
+        if mode == Mode::Carry {
+            let Some(index) = selected else { return };
+            let Some(plan) = boundary_carry(self.windows[index].rect, windows, axis, dir, grid)
+            else {
+                return;
+            };
+            let now = Instant::now();
+            for (i, next) in std::iter::once((index, plan.target)).chain(plan.group) {
+                let window = &mut self.windows[i];
+                window.retarget(self.animation, now);
+                window.rect = next;
+            }
+            actions.push(Action::Redraw);
+            self.reveal_window(desktop, plan.target, axis, dir, actions);
             return;
         }
+        let view = self.viewport(desktop.viewport);
+        let source = if pan {
+            view
+        } else {
+            let Some(index) = selected else { return };
+            self.windows[index].rect
+        };
         let resize_id = focus.filter(|_| mode == Mode::Resize);
         let mut edges = resize_id.map_or([0; 2], |id| {
             self.seats[desktop.seat]
@@ -226,17 +351,12 @@ impl AxialWm {
             edges[axis] = dir
         }
         let distance = if shift {
-            let pan = mode == Mode::Pan;
-            let Some(reference) = (if pan { Some(view) } else { source }) else {
-                return;
-            };
-            let targets = windows()
-                .filter(|(id, _)| pan || Some(*id) != focus)
+            let targets = windows
                 .map(|(_, r)| r)
                 .chain((!pan).then_some(view))
                 .chain(desktop.other_viewports().map(|id| self.viewport(id)));
             let Some(d) = boundary(
-                reference,
+                source,
                 targets,
                 axis,
                 dir,
@@ -250,16 +370,15 @@ impl AxialWm {
             step
         };
         if let Some(id) = resize_id {
-            let rect = self.window(id).rect;
             let next = geometry::resized(
-                rect,
+                source,
                 axis,
                 edges[axis],
                 distance,
                 grid,
                 desktop.size_limits(id).unwrap()[axis],
             );
-            if next == rect {
+            if next == source {
                 return;
             }
             self.start_window(id, actions);
@@ -271,29 +390,7 @@ impl AxialWm {
         }
         let mut delta = [0; 2];
         delta[axis] = distance;
-        if carry && let (Some(id), Some(rect)) = (focus, source) {
-            let Some(moved) = rect.translated(delta) else {
-                return;
-            };
-            if let Some((other, target)) = windows()
-                .rev()
-                .find(|(other, t)| *other != id && overlaps(moved, *t, 0) && overlaps(moved, *t, 1))
-            {
-                let (Some(next), Some(back)) = (
-                    Rect::new(target.origin(), rect.size()),
-                    Rect::new(rect.origin(), target.size()),
-                ) else {
-                    return;
-                };
-                self.start_window(id, actions);
-                self.window(id).rect = next;
-                self.start_window(other, actions);
-                self.window(other).rect = back;
-                self.reveal_window(desktop, next, axis, dir, actions);
-                return;
-            }
-        }
-        self.move_view(desktop, delta, focus.filter(|_| carry), actions);
+        self.move_view(desktop, delta, None, actions);
     }
 }
 
@@ -314,6 +411,70 @@ mod tests {
             Some(100)
         );
         assert_eq!(boundary(a, targets.into_iter(), 1, -1, None, 50), None);
+    }
+
+    #[test]
+    fn swap_exchanges_the_first_complete_column_and_is_reversible() {
+        let source = rect(-60, 0, 60, 80);
+        let row = [rect(0, 0, 40, 30), rect(0, 30, 40, 50), rect(40, 0, 70, 80)];
+        let mut plan = boundary_carry(source, row.into_iter().enumerate(), 0, 1, 10).unwrap();
+        assert_eq!(plan.target, rect(-20, 0, 60, 80));
+        plan.group.sort_unstable_by_key(|&(i, _)| i);
+        assert_eq!(
+            plan.group,
+            [(0, rect(-60, 0, 40, 30)), (1, rect(-60, 30, 40, 50))]
+        );
+        let back = boundary_carry(plan.target, plan.group.into_iter(), 0, -1, 10).unwrap();
+        assert_eq!(back.target, source);
+        for (i, r) in back.group {
+            assert_eq!(r, row[i]);
+        }
+    }
+
+    #[test]
+    fn swap_skips_a_partial_seam_and_preserves_the_group_layout() {
+        let source = rect(0, -20, 60, 20);
+        let column = [rect(0, 0, 20, 10), rect(0, 10, 20, 20), rect(20, 0, 40, 30)];
+        let plan = boundary_carry(source, column.into_iter().enumerate(), 1, 1, 10).unwrap();
+        assert_eq!(plan.target, rect(0, 10, 60, 20));
+        assert_eq!(plan.group.len(), 3);
+        for (i, r) in plan.group {
+            assert_eq!(r, column[i].translated([0, -20]).unwrap());
+        }
+    }
+
+    #[test]
+    fn swap_requires_the_whole_perimeter_but_allows_an_interior_gap() {
+        let source = rect(0, 40, 60, 20);
+        let mut below = [
+            rect(0, 0, 10, 40),
+            rect(50, 0, 10, 40),
+            rect(10, 0, 40, 10),
+            rect(10, 30, 40, 10),
+        ];
+        let down = |windows: [Rect; 4]| {
+            boundary_carry(source, windows.into_iter().enumerate(), 1, -1, 10).unwrap()
+        };
+        assert_eq!(down(below).group.len(), 4);
+        below[0] = rect(0, 0, 10, 39);
+        let plan = down(below);
+        assert!(plan.group.is_empty());
+        assert_eq!(plan.target, rect(0, -20, 60, 20));
+    }
+
+    #[test]
+    fn overlapping_window_clears_the_entire_row_in_one_step() {
+        let source = rect(10, 10, 40, 40);
+        let row = [
+            rect(0, 0, 30, 60),
+            rect(30, 0, 63, 60),
+            rect(1000, 50, 10, 40),
+        ];
+        for (dir, x) in [(1, 100), (-1, -40)] {
+            let plan = boundary_carry(source, row.into_iter().enumerate(), 0, dir, 10).unwrap();
+            assert_eq!(plan.target, rect(x, 10, 40, 40));
+            assert!(plan.group.is_empty());
+        }
     }
 
     #[test]

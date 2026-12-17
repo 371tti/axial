@@ -83,7 +83,7 @@ shortcuts:
 
   # Hold these modifiers while moving the pointer or pressing arrows. No mouse button is needed.
   pan: Mod               # Pan. Add Shift to arrows to jump to a boundary.
-  carry: Mod+Ctrl        # Pan with the focused window. Shift + arrows snap to boundaries.
+  carry: Mod+Ctrl        # Pan with the focused window. Shift + arrows swap a region or move to the outer edge.
   resize: Mod+Alt        # Resize. Shift + arrows resize to a boundary.
   carry_resize: Mod+Ctrl+Alt  # Carry and resize with the mouse
   focus: Mod+Ctrl+Alt        # Focus in the arrow direction

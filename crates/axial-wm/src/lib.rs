@@ -329,12 +329,11 @@ impl AxialWm {
         self.show(id, desktop, actions);
     }
 
-    fn focused(&self, desktop: &DesktopView<'_>) -> Option<WindowId> {
+    fn focused_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
         let id = desktop.focused_window?;
         self.windows
             .iter()
-            .find(|w| w.id == id && !w.minimized && !w.fills())
-            .map(|w| w.id)
+            .position(|w| w.id == id && !w.minimized && !w.fills())
     }
 
     fn start_drag(
@@ -447,7 +446,7 @@ impl AxialWm {
             return;
         }
         let delta = [delta[0], -delta[1]].map(|d| d / self.views[&desktop.viewport].scale);
-        let focused = self.focused(desktop);
+        let focused = self.focused_index(desktop).map(|i| self.windows[i].id);
         if mode != Mode::Resize {
             let movement = self.seats[desktop.seat]
                 .gesture

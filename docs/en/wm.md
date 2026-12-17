@@ -143,7 +143,7 @@ The following are the default bindings. YAML `shortcuts` can change the physical
 | Operation | Default binding |
 |---|---|
 | Move Viewport / move to boundary | Mod + Arrow / Mod + Shift + Arrow |
-| Move Window with Viewport / move together to boundary | Mod + Ctrl + Arrow / Mod + Ctrl + Shift + Arrow |
+| Move Window with Viewport / swap a region or move to the outer edge | Mod + Ctrl + Arrow / Mod + Ctrl + Shift + Arrow |
 | Resize / resize to boundary | Mod + Alt + Arrow / Mod + Alt + Shift + Arrow |
 | Directional focus | Mod + Ctrl + Alt + Arrow |
 | Directional focus excluding fully hidden Windows | Mod + Ctrl + Alt + Shift + Arrow |
@@ -152,9 +152,14 @@ The following are the default bindings. YAML `shortcuts` can change the physical
 - Horizontal and vertical axes are independent, and diagonal movement is allowed. If both directions on one axis are held, the most recently pressed direction takes priority. Releasing it resumes the still-held opposite direction.
 - Releasing Mod stops operations and repeats on both axes. An arrow key consumed by the WM is not forwarded to the Client after Mod is released until that key is released. The WM also consumes its release event.
 
-Boundary-based panning and combined movement compare the edges on the side of travel. Resize searches for candidate edges on both sides starting from the edge being moved. Candidates are non-minimized normal Windows and visible Viewport boundaries with positive overlap on the perpendicular axis. Exclude the target itself. Combined movement and resize also consider the current Viewport. Choose the nearest candidate in the direction of travel, then round outward to a grid unit. If no candidate exists, leave state unchanged. Grid-unit panning and combined movement use one grid unit. Resize uses the next grid line.
+Boundary-based panning compares the edges on the side of travel. Resize searches both edges of each candidate from the moving edge. Candidates are non-minimized normal Windows and visible Viewports with positive overlap on the perpendicular axis. Exclude the target itself. Resize also considers the current Viewport. Choose the nearest boundary in the direction of travel and round outward to a grid unit. If no candidate exists, leave state unchanged. Grid-unit panning and combined movement use one grid unit. Resize uses the next grid line.
 
-Boundary-based combined movement selects only the frontmost normal Window with positive-area overlap after the move and swaps positions only. Do not change stacking order, size, or maximized state, and do not chain swaps. After a swap, apply the [directional focus](#directional-focus) visibility rules to the carried Window's new Rect. Without a swap, move the Viewport by the same amount as the Window.
+**Mod + Ctrl + Shift + Arrow** extends a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Only other non-minimized normal Windows with positive overlap on the perpendicular axis participate. Viewport boundaries do not participate.
+
+1. Swap with the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Interior gaps are allowed. The focused Window advances by the depth of the region. All Windows inside move back by the width of the focused Window (height for vertical moves). Preserve sizes, relative positions within the group, stacking order and focus.
+2. If the focused Window already overlaps another Window or no region permits a swap in whole grid steps, move only the focused Window past the end of the row or column. Align its trailing edge with the farthest outer edge in the requested direction, rounding the displacement outward to whole grid steps. Stay still if there are no candidates ahead or overlapping the focused Window.
+
+In both cases apply the [directional focus](#directional-focus) visibility rules to the new Rect of the focused Window.
 
 Arrow keys, mouse gestures and client-initiated interactive resizing keep each dimension at least one grid cell wide or high. Honor larger client minima and leave an axis unchanged if its client maximum is smaller than one cell.
 
