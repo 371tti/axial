@@ -382,19 +382,7 @@ impl Renderer {
         );
     }
 
-    fn snapshot(&self, target: &RenderTarget) {
-        let image = self.backdrop.as_ref().unwrap().image.handle;
-        self.prepare_copy(target);
-        let copy = vk::PipelineStageFlags2::COPY;
-        let shader = vk::PipelineStageFlags2::FRAGMENT_SHADER;
-        self.barrier(
-            image_barrier(image)
-                .src_stage_mask(shader)
-                .dst_stage_mask(copy)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .old_layout(vk::ImageLayout::UNDEFINED)
-                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
-        );
+    fn copy_image(&self, target: &RenderTarget, image: vk::Image) {
         let layers = copy_region(target.image.extent).image_subresource;
         unsafe {
             self.vulkan.device.cmd_copy_image(
@@ -409,6 +397,22 @@ impl Renderer {
                     .extent(target.image.extent)],
             );
         }
+    }
+
+    fn snapshot(&self, target: &RenderTarget) {
+        let image = self.backdrop.as_ref().unwrap().image.handle;
+        self.prepare_copy(target);
+        let copy = vk::PipelineStageFlags2::COPY;
+        let shader = vk::PipelineStageFlags2::FRAGMENT_SHADER;
+        self.barrier(
+            image_barrier(image)
+                .src_stage_mask(shader)
+                .dst_stage_mask(copy)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
+        );
+        self.copy_image(target, image);
         self.barrier(
             image_barrier(image)
                 .src_stage_mask(copy)
@@ -447,22 +451,8 @@ impl Renderer {
                 .dst_stage_mask(copy)
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
         );
-        let extent = target.image.extent;
-        let layers = copy_region(extent).image_subresource;
         // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
-        unsafe {
-            self.vulkan.device.cmd_copy_image(
-                self.command_buffer,
-                target.image.handle,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &[vk::ImageCopy::default()
-                    .src_subresource(layers)
-                    .dst_subresource(layers)
-                    .extent(extent)],
-            );
-        }
+        self.copy_image(target, image);
         self.barrier(
             image_barrier(image)
                 .src_queue_family_index(queue)

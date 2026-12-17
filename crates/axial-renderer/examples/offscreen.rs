@@ -4,21 +4,12 @@
 use std::{error::Error, rc::Rc};
 
 use axial_renderer::{
-    BezierSample, Content, DrawItem, FADE_SHADER, GRID_SHADER, RenderTargetId, Renderer, ShaderId,
-    ShaderSource, TextureFormat, TextureRef, Transition,
+    BezierSample, Content, DrawItem, FADE_SHADER, FULL_UV as UV, GRID_SHADER, RenderTargetId,
+    Renderer, ShaderId, ShaderSource, TextureFormat, TextureRef, Transition,
 };
 
-const UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-
 fn quad(texture: TextureRef, x: f32) -> DrawItem {
-    DrawItem {
-        rect: [x, 0., 1920., 2160.],
-        uv: UV,
-        content: Content::Texture(texture, 1.),
-        shader: ShaderId::DEFAULT,
-        parameters: [0.; 4],
-        transition: None,
-    }
+    DrawItem::new([x, 0., 1920., 2160.], Content::Texture(texture, 1.))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -196,11 +187,10 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.orient_scanout(ids, rotation);
         for i in 0..14 {
             let target = ids[i % 2];
-            let mut items = vec![DrawItem {
-                rect: [0., 0., 147., 147.],
-                content: Content::Solid([0.02, 0.04, 0.07, 1.]),
-                ..quad(texture.clone(), 0.)
-            }];
+            let mut items = vec![DrawItem::new(
+                [0., 0., 147., 147.],
+                Content::Solid([0.02, 0.04, 0.07, 1.]),
+            )];
             if i < 8 {
                 let mut window = quad(texture.clone(), 0.);
                 window.rect = [-3.25 + (i.min(4) * 9) as f32, 6.5, 45.75, 33.25];
@@ -220,11 +210,10 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                     ..quad(texture.clone(), 0.)
                 });
             }
-            items.push(DrawItem {
-                rect: [30., 25., 30., 40.],
-                content: Content::Solid([0.35, 0., 0., 0.5]),
-                ..quad(texture.clone(), 0.)
-            });
+            items.push(DrawItem::new(
+                [30., 25., 30., 40.],
+                Content::Solid([0.35, 0., 0., 0.5]),
+            ));
             if i < 10 {
                 let mut cursor = quad(texture.clone(), 0.);
                 cursor.rect = [18. + i as f32 * 7., 32., 5., 8.];

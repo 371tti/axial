@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use axial_renderer::{Content, DrawItem, Renderer, ShaderId, SubmissionTime};
+use axial_renderer::{Content, DrawItem, Renderer, SubmissionTime};
 
-use crate::{Result, desktop::label, draw::FULL_UV};
+use crate::{Result, desktop::label};
 
 bitflags::bitflags! {
     #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,13 +105,9 @@ impl Stats {
         let scale = (w as f32 / width as f32)
             .min(h as f32 / height as f32)
             .min(2.);
-        Ok(DrawItem {
-            rect: [0., 0., width as f32 * scale, height as f32 * scale],
-            content: Content::Texture(texture, 1.),
-            uv: FULL_UV,
-            transition: None,
-            shader: ShaderId::DEFAULT,
-            parameters: [0.; 4],
-        })
+        Ok(DrawItem::new(
+            [0., 0., width as f32 * scale, height as f32 * scale],
+            Content::Texture(texture, 1.),
+        ))
     }
 }

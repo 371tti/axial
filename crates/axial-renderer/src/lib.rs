@@ -141,6 +141,21 @@ pub struct DrawItem {
     pub parameters: [f32; 4],
 }
 
+pub const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+
+impl DrawItem {
+    pub fn new(rect: [f32; 4], content: Content) -> Self {
+        Self {
+            rect,
+            content,
+            uv: FULL_UV,
+            transition: None,
+            shader: ShaderId::DEFAULT,
+            parameters: [0.; 4],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RenderTargetId(u8);
 

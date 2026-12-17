@@ -154,6 +154,13 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// Project another viewport into this camera, including its subpixel origin.
+    pub fn viewport_rect(self, source: Self, size: [u32; 2]) -> [f64; 4] {
+        let [x, y] = self.screen_position(source.origin, source.fractional_offset);
+        let [w, h] = size.map(|n| f64::from(n) * self.scale / source.scale);
+        [x, y, w, h]
+    }
+
     pub fn screen_position(self, world: [i64; 2], fraction: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|i| {
             // Two valid world coordinates can be 2^64 - 1 apart.

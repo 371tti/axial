@@ -1,6 +1,6 @@
 use std::{cell::Cell, collections::HashSet};
 
-use axial_renderer::{Content, DrawItem, Transition};
+use axial_renderer::{Content, DrawItem, FULL_UV, Transition};
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -61,6 +61,19 @@ pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
     pub visible: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,
+}
+
+impl DrawList {
+    fn surface(&mut self, surface: &WlSurface, content: &Surface, rect: [f32; 4]) {
+        self.visible.insert(surface.clone());
+        self.items.push(DrawItem {
+            uv: content.uv,
+            ..DrawItem::new(
+                rect,
+                Content::Texture(content.texture.clone(), content.opacity),
+            )
+        });
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -718,24 +731,19 @@ impl Desktop {
         };
         let [w, h] = content.size;
         list.visible.insert(root);
-        let mut draw = |rect, uv, texture| {
-            list.items.push(DrawItem {
-                rect,
-                uv,
-                content: Content::Texture(texture, 1.),
-                transition: None,
-                shader: axial_renderer::ShaderId::DEFAULT,
-                parameters: [0.; 4],
-            });
-        };
-        draw(
-            [0., 0., w as f32, h as f32],
-            content.uv,
-            content.texture.clone(),
-        );
+        list.items.push(DrawItem {
+            uv: content.uv,
+            ..DrawItem::new(
+                [0., 0., w as f32, h as f32],
+                Content::Texture(content.texture.clone(), 1.),
+            )
+        });
         if self.active_output() == output {
             let [x, y] = self.pointer;
-            draw([x as f32, y as f32, 14., 22.], FULL_UV, self.arrow.clone());
+            list.items.push(DrawItem::new(
+                [x as f32, y as f32, 14., 22.],
+                Content::Texture(self.arrow.clone(), 1.),
+            ));
         }
         list
     }
@@ -760,19 +768,15 @@ impl Desktop {
                         .and_then(Option::as_ref)
                         .map(|c| (&c.texture, c.size, c.hotspot))
                         .unwrap_or((&self.arrow, [14, 22], [0, 0]));
-                    list.items.push(DrawItem {
-                        rect: [
+                    list.items.push(DrawItem::new(
+                        [
                             pointer[0] as f32 - x as f32,
                             pointer[1] as f32 - y as f32,
                             w as f32,
                             h as f32,
                         ],
-                        transition: None,
-                        uv: FULL_UV,
-                        content: Content::Texture(texture.clone(), 1.),
-                        shader: effect.shader,
-                        parameters: effect.parameters,
-                    })
+                        Content::Texture(texture.clone(), 1.),
+                    ));
                 }
                 CursorImageStatus::Surface(root) => {
                     let hotspot = with_states(root, |states| {
@@ -797,18 +801,7 @@ impl Desktop {
                             .rect(content.size.map(f64::from));
                             match visible_rect(rect, 1., effect, extent) {
                                 Ok(Some(rect)) => {
-                                    list.visible.insert(surface.clone());
-                                    list.items.push(DrawItem {
-                                        rect,
-                                        transition: None,
-                                        uv: content.uv,
-                                        content: Content::Texture(
-                                            content.texture.clone(),
-                                            content.opacity,
-                                        ),
-                                        shader: effect.shader,
-                                        parameters: effect.parameters,
-                                    });
+                                    list.surface(surface, content, rect);
                                 }
                                 Ok(None) => {}
                                 Err(e) => result = Err(e),
@@ -849,14 +842,10 @@ impl Desktop {
                     })
                     .unwrap_or(first);
                 labels.push([left, top, w]);
-                list.items.push(DrawItem {
-                    rect: [left, top, w, h],
-                    transition: None,
-                    uv: FULL_UV,
-                    content: Content::Texture(texture.clone(), 1.),
-                    shader: effect.shader,
-                    parameters: effect.parameters,
-                });
+                list.items.push(DrawItem::new(
+                    [left, top, w, h],
+                    Content::Texture(texture.clone(), 1.),
+                ));
             }
         }
         Ok(())
@@ -893,15 +882,7 @@ impl Desktop {
                     label: None,
                 });
             }
-            list.visible.insert(surface.clone());
-            list.items.push(DrawItem {
-                rect: rect.map(|v| v as f32),
-                transition: None,
-                uv: content.uv,
-                content: Content::Texture(content.texture.clone(), content.opacity),
-                shader: axial_renderer::ShaderId::DEFAULT,
-                parameters: [0.; 4],
-            });
+            list.surface(surface, content, rect.map(|v| v as f32));
             false
         });
         list.items.reverse();
@@ -999,14 +980,8 @@ impl Desktop {
                     .iter()
                     .map(|[l, t, r, b]| [x + l * w, y + t * h, r * w, b * h])
                     .collect();
-                list.items.push(DrawItem {
-                    rect: current,
-                    transition: None,
-                    uv: FULL_UV,
-                    content: Content::Blur(regions),
-                    shader: axial_renderer::ShaderId::DEFAULT,
-                    parameters: [0.; 4],
-                });
+                list.items
+                    .push(DrawItem::new(current, Content::Blur(regions)));
             }
             Ok(false)
         })?;
@@ -1096,8 +1071,6 @@ fn render_rect([x, y, w, h]: [f64; 4]) -> Option<[f32; 4]> {
         .then(|| [x, y, w, h].map(|v| v as f32))
 }
 
-pub(crate) const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-
 impl Desktop {
     fn overview(
         &self,
@@ -1112,14 +1085,7 @@ impl Desktop {
         let effect = Effect::default();
         let mut paint = |rect, content| -> Result<()> {
             if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
-                list.items.push(DrawItem {
-                    rect,
-                    content,
-                    uv: FULL_UV,
-                    transition: None,
-                    shader: effect.shader,
-                    parameters: effect.parameters,
-                });
+                list.items.push(DrawItem::new(rect, content));
             }
             Ok(())
         };
@@ -1127,11 +1093,7 @@ impl Desktop {
             if id == current {
                 continue;
             }
-            let source = camera_for(id);
-            let [x, y] = camera.screen_position(source.origin, source.fractional_offset);
-            let [w, h] = view
-                .size
-                .map(|n| f64::from(n) * camera.scale / source.scale);
+            let [x, y, w, h] = camera.viewport_rect(camera_for(id), view.size);
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }

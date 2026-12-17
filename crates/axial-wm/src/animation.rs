@@ -197,7 +197,7 @@ pub(super) fn viewport_frame(
     outline: Outline,
     items: &mut Vec<LayoutItem>,
 ) {
-    for rect in outline.rectangles(viewport_rect(normal, camera, output)) {
+    for rect in outline.rectangles(camera.viewport_rect(normal, output)) {
         items.push(LayoutItem::Guide {
             rect,
             color: outline.color,
@@ -207,12 +207,6 @@ pub(super) fn viewport_frame(
             },
         });
     }
-}
-
-fn viewport_rect(normal: Camera, camera: Camera, output: [u32; 2]) -> [f64; 4] {
-    let [x, y] = camera.screen_position(normal.origin, normal.fractional_offset);
-    let [w, h] = output.map(|n| f64::from(n) * camera.scale / normal.scale);
-    [x, y, w, h]
 }
 
 /// A sampled World rectangle. Keep subpixel offsets separate from large origins.
@@ -505,7 +499,7 @@ mod tests {
             shader: ShaderId::DEFAULT,
         };
         let outline: Vec<_> = border
-            .rectangles(viewport_rect(view.normal(), view.camera(), [960, 640]))
+            .rectangles(view.camera().viewport_rect(view.normal(), [960, 640]))
             .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
@@ -522,7 +516,7 @@ mod tests {
 
         view.rect = view.rect.translated([40, 24]).unwrap();
         let outline: Vec<_> = border
-            .rectangles(viewport_rect(view.normal(), view.camera(), [960, 640]))
+            .rectangles(view.camera().viewport_rect(view.normal(), [960, 640]))
             .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
