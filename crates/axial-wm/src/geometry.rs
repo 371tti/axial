@@ -309,4 +309,31 @@ mod tests {
         assert_eq!(resized(r, 0, 1, 384, 128, [200, 500]).size()[0], 500);
         assert_eq!(resized(r, 0, -1, -128, 128, [200, 500]).end(), r.end());
     }
+
+    #[test]
+    fn panning_keeps_subpixel_motion_even_far_from_zero() {
+        let mut camera = Camera {
+            origin: [1 << 60, -(1 << 60)],
+            fractional_offset: [0.25, 0.75],
+            scale: 1.,
+        };
+        for _ in 0..10_000 {
+            pan(&mut camera, [0.0001, -0.0001]);
+        }
+        assert_eq!(camera.origin, [(1 << 60) + 1, -(1 << 60) - 1]);
+        let point = [(1 << 60) + 400, -(1 << 60) + 200];
+        let cursor = camera.screen_position(point, [0.; 2]);
+        assert!((cursor[0] - 398.75).abs() < 1e-8);
+        assert!((cursor[1] + 200.25).abs() < 1e-8);
+    }
+
+    #[test]
+    fn panning_clamps_only_at_world_limits() {
+        let mut camera = Camera {
+            origin: [1, -1],
+            ..Camera::default()
+        };
+        pan(&mut camera, [i64::MAX as f64, i64::MIN as f64]);
+        assert_eq!(camera.origin, [i64::MAX, i64::MIN]);
+    }
 }
