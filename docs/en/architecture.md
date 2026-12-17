@@ -18,6 +18,7 @@ This document describes the agreed target design. See the [user guide](guide.md)
 | Physical display and external image capture | [Outputs and KMS](outputs.md) · [Physical display layout](outputs.md#physical-display-arrangement) · [Screen capture](outputs.md#capture-and-headless) |
 | When to render and notify apps | [Rendering demand](frames.md) · [Frame Callback](frames.md#frame-callback) · [Presentation time](frames.md#presentation-feedback) · [Metrics](frames.md#per-viewport-rendering-metrics) |
 | Remote login and control | [RD](remote-desktop.md) · [Viewport selection and disconnection](remote-desktop.md#rd-viewport-selection-and-disconnection) · [AV1 video](remote-desktop.md#rd-video-pipeline) |
+| Observe and control a Viewport from an AI host | [axial-mcp (design only)](axial-mcp.md) |
 | What to verify after changes | [Verification phases and acceptance criteria](validation.md) · [Real-device verification](guide/testing.md#display-verification-from-a-tty) |
 
 ## Responsibilities and Data Flow

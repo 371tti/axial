@@ -18,6 +18,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | 実画面に表示する、外部から画像を取得する | [出力と KMS](outputs.md) · [実画面の配置](outputs.md#実画面の配置) · [画面取得](outputs.md#capture-と-headless) |
 | いつ描画し、いつアプリに通知するか | [描画需要](frames.md) · [Frame Callback](frames.md#frame-callback) · [表示時刻](frames.md#presentation-feedback) · [計測](frames.md#viewport-ごとの描画計測) |
 | リモートからログインして操作する | [RD](remote-desktop.md) · [接続と切断](remote-desktop.md#rd-の-viewport-選択と切断) · [AV1 映像](remote-desktop.md#rd-の映像経路) |
+| AI から Viewport を観察・操作する | [axial-mcp（設計段階）](axial-mcp.md) |
 | 変更後に何を確認するか | [検証の段階と受け入れ条件](validation.md) · [実機確認の手順](guide/testing.md#tty-での表示確認) |
 
 ## 責務とデータの流れ
