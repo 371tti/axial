@@ -16,6 +16,24 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 - WMC takes each color from local settings, then `palette_file`, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
 - RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
 
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `axial [OPTIONS] [-- APP ARGS...]` | Start a session and pass everything after `--` to the application |
+| `axial wmc` | Inspect the panel configuration. Use a session shortcut to open the panel |
+| `axial-rd-server [IP]` | Start the server manually. Defaults to loopback only |
+| `axial-rd-server passwd USER` | Register an RD account or change its password |
+| `axial-rd-client USER@HOST [OPTIONS]` | [Connect, list views or check video](remote-desktop.md) |
+
+Use `--help` on each command for available arguments. The three commands that read settings accept `--print-config` to print default YAML and `--check-config` to validate it. `--config FILE` selects only that command's settings. A missing explicit file is an error. Validation does not open a display, bind a port or access credentials.
+
+```bash
+target/debug/axial --check-config --config ./config.yaml
+target/debug/axial wmc --check-config --config ./wmc.yaml
+target/debug/axial-rd-server --check-config --config ./rd.yaml
+```
+
 ## Session settings
 
 ```bash

@@ -2,12 +2,13 @@ mod account;
 mod capture;
 mod desktop;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, receive, send};
+use clap::{Parser, Subcommand};
 use quinn::{Connection, Endpoint};
 use serde::Deserialize;
 use std::{
-    env, fs, io,
+    fs, io,
     net::IpAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -281,25 +282,60 @@ async fn stream(
     }
 }
 
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Serve the current Axial session over QUIC",
+    args_conflicts_with_subcommands = true
+)]
+struct Args {
+    #[command(subcommand)]
+    operation: Option<Operation>,
+    /// Listen address (default: 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces
+    #[arg(value_name = "IP", conflicts_with = "check_config")]
+    address: Option<IpAddr>,
+    /// Override rd.yaml without moving credentials or keys
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+    /// Validate server settings without connecting to Axial or opening a port
+    #[arg(long)]
+    check_config: bool,
+    /// Print the annotated default YAML
+    #[arg(long, exclusive = true)]
+    print_config: bool,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Register the account or change its password
+    Passwd { user: String },
+}
+
+const EXAMPLE: &str = include_str!("../../../rd.yaml");
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let address: IpAddr = match args.as_slice() {
-        [cmd, user] if cmd == "passwd" => return account::passwd(&account::private_dir()?, user),
-        [host] if host == "--help" || host == "-h" => {
-            println!("axial-rd-server [IP]\naxial-rd-server passwd USER");
-            return Ok(());
-        }
-        [] => "127.0.0.1".parse()?,
-        [host] => host.parse().context("expected a bind IP address")?,
-        _ => bail!("usage: axial-rd-server [IP] | passwd USER"),
-    };
+    let args = Args::parse();
+    if let Some(Operation::Passwd { user }) = args.operation {
+        return account::passwd(&account::private_dir()?, &user);
+    }
+    if args.print_config {
+        print!("{EXAMPLE}");
+        return Ok(());
+    }
+    let config = Config::load(args.config.as_deref())?;
+    if args.check_config {
+        println!("RD configuration OK");
+        return Ok(());
+    }
+    let address = args
+        .address
+        .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     let dir = account::private_dir()?;
     ensure!(
         dir.join("account").try_exists()?,
         "first run axial-rd-server passwd USER"
     );
-    let config = Config::load(None)?;
     desktop::list()?;
     axial_rd_video::Encoder::check()?;
     let endpoint = Endpoint::server(account::tls(&dir)?, (address, config.port).into())?;
@@ -324,6 +360,6 @@ async fn main() -> Result<()> {
 
 #[test]
 fn documented_rd_defaults_match_the_server() {
-    let config: Config = serde_saphyr::from_str(include_str!("../../../rd.yaml")).unwrap();
+    let config: Config = serde_saphyr::from_str(EXAMPLE).unwrap();
     assert_eq!(config, Config::default());
 }

@@ -3,33 +3,121 @@ mod config;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 use axial_core::Options;
+use clap::{Parser, Subcommand};
 use config::Config;
 
-const HELP: &str =
-    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats | --stats-csv FILE] [--capture | --no-capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
-       axial --check-config [--config FILE]
-       axial --print-config
-       axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
+#[derive(Parser)]
+#[command(group = clap::ArgGroup::new("session").multiple(true), version, about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
+    after_help = "Home+Enter opens a terminal by default. Ctrl+Alt+F1..F12 switches VT. Ctrl+Alt+Esc exits.")]
+struct Args {
+    #[command(subcommand)]
+    operation: Option<Operation>,
+    /// Override config.yaml for this session
+    #[arg(long, value_name = "FILE", conflicts_with = "probe")]
+    config: Option<PathBuf>,
+    /// Validate the configuration without opening a display
+    #[arg(long, conflicts_with_all = ["probe", "session", "output", "hz"])]
+    check_config: bool,
+    /// Print the annotated default YAML
+    #[arg(long, exclusive = true)]
+    print_config: bool,
+    /// Override the WM modifier (AXIAL_MOD)
+    #[arg(long = "mod", value_name = "KEY", conflicts_with = "probe")]
+    modifier: Option<String>,
+    /// Override the snap grid (AXIAL_GRID)
+    #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size, conflicts_with = "probe")]
+    grid: Option<[u32; 2]>,
 
-Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+Alt+F1..F12 to switch TTY, Ctrl+Alt+Esc to exit.
---config FILE   Read this YAML file instead of $XDG_CONFIG_HOME/axial/config.yaml
---check-config  Validate the settings without taking over a display
---print-config  Print the annotated default configuration
---headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
---screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
---stats     Show per-viewport frame counters, timings and redraw reasons
---stats-csv FILE   Write per-frame timings to a new CSV file without the overlay
---capture   Expose local primary capture and per-viewport Wayland capture sockets (default)
---no-capture   Disable these local capture sockets
---agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
---secondary NAME HZ X Y   Additional connector, refresh and world origin (repeatable)
---output    Select one connector, e.g. DP-5. With no output or rate options, use all available connectors on one card at their highest resolution and refresh
---hz        Select the nearest advertised rate at the preferred resolution (within 0.5 Hz)
---duration  Exit automatically after this many seconds
---mod       Physical key used as Mod: super, leftsuper, rightsuper, home, capslock, or Linux evdev keycode
---grid      Fixed snap grid, e.g. 128x128
---probe     Render and register two DRM framebuffers without changing the display
---          Launch a Wayland client and exit when it finishes";
+    /// Check DRM framebuffer allocation without changing the display
+    #[arg(
+        long,
+        value_name = "DEVICE",
+        conflicts_with = "session",
+        help_heading = "Display"
+    )]
+    probe: Option<PathBuf>,
+    /// Select the main connector (default: automatic layout)
+    #[arg(
+        long,
+        value_name = "NAME",
+        conflicts_with = "headless",
+        help_heading = "Display"
+    )]
+    output: Option<String>,
+    /// Add a connector at a World origin (repeatable)
+    #[arg(long, value_names = ["NAME", "HZ", "X", "Y"], num_args = 4, allow_negative_numbers = true,
+        group = "session", conflicts_with = "headless", help_heading = "Display")]
+    secondary: Vec<String>,
+    /// Run offscreen without a TTY (default 60 Hz)
+    #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size, group = "session", help_heading = "Display")]
+    headless: Option<[u32; 2]>,
+    /// Refresh rate of the primary output
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), help_heading = "Display")]
+    hz: Option<u32>,
+
+    /// Enable local capture sockets
+    #[arg(long, conflicts_with_all = ["no_capture", "probe"], help_heading = "Access")]
+    capture: bool,
+    /// Disable local capture sockets
+    #[arg(long, conflicts_with = "probe", help_heading = "Access")]
+    no_capture: bool,
+    /// Enable Wayland output sharing for xdg-desktop-portal-wlr
+    #[arg(long, group = "session", help_heading = "Access")]
+    screencopy: bool,
+    /// Create a named Seat and Viewport (repeatable). seat0 input requires --headless
+    #[arg(long, value_name = "NAME", group = "session", help_heading = "Access")]
+    agent: Vec<String>,
+
+    /// Overlay per-Viewport timing and redraw counters
+    #[arg(
+        long,
+        conflicts_with = "stats_csv",
+        group = "session",
+        help_heading = "Diagnostics"
+    )]
+    stats: bool,
+    /// Write per-frame timings to a new file
+    #[arg(
+        long,
+        value_name = "FILE",
+        group = "session",
+        help_heading = "Diagnostics"
+    )]
+    stats_csv: Option<PathBuf>,
+    /// Exit after this many seconds
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..), group = "session", help_heading = "Diagnostics")]
+    duration: Option<u32>,
+    /// Launch a Wayland client and exit when it finishes
+    #[arg(last = true, group = "session", value_name = "COMMAND")]
+    command: Vec<OsString>,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Inspect the WMC command panel settings
+    #[command(arg_required_else_help = true)]
+    Wmc {
+        /// Validate wmc.yaml and its palette without launching the panel
+        #[arg(long, required_unless_present = "print_config")]
+        check_config: bool,
+        /// Print the annotated default YAML
+        #[arg(long, exclusive = true)]
+        print_config: bool,
+        /// Override wmc.yaml
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
+    // Only the compositor owns the stdin/stdout protocol for this panel.
+    #[command(hide = true)]
+    Panel {
+        #[arg(long, allow_hyphen_values = true)]
+        initial: String,
+        #[arg(long)]
+        output: String,
+        #[arg(long)]
+        seat: String,
+    },
+}
 
 fn main() -> ExitCode {
     match start() {
@@ -42,121 +130,80 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<(), Box<dyn std::error::Error>> {
-    if matches!(
-        env::args_os().nth(1).as_deref().and_then(|s| s.to_str()),
-        Some("--wmc")
-    ) {
-        return axial_wmc_ui::run();
+    let args = Args::parse();
+    match args.operation {
+        Some(Operation::Panel {
+            initial,
+            output,
+            seat,
+        }) => return axial_wmc_ui::run(initial, output, seat),
+        Some(Operation::Wmc {
+            print_config,
+            config,
+            ..
+        }) => {
+            if print_config {
+                print!("{}", axial_wmc_ui::EXAMPLE);
+            } else {
+                axial_wmc_ui::check_config(config.as_deref())?;
+                println!("WMC configuration OK");
+            }
+            return Ok(());
+        }
+        None => {}
     }
-    let mut options = Options::default();
-    let mut mod_key = env::var_os("AXIAL_MOD");
-    let mut grid = env::var_os("AXIAL_GRID");
-    let mut capture = None;
-    let mut probe = None;
-    let mut config = None;
-    let mut check = false;
-    let mut args = env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        let mut value = || {
-            args.next()
-                .ok_or_else(|| format!("missing value for {}", arg.to_string_lossy()))
+    if args.print_config {
+        print!("{}", config::EXAMPLE);
+        return Ok(());
+    }
+    if let Some(path) = args.probe {
+        return axial_core::probe(&path, args.output.as_deref(), args.hz);
+    }
+
+    let mut options = Options {
+        headless: args.headless,
+        hz: args.hz,
+        output: args.output,
+        agents: args.agent,
+        stats: args.stats,
+        stats_csv: args.stats_csv,
+        screencopy: args.screencopy,
+        duration: args.duration.map(|n| Duration::from_secs(n.into())),
+        command: args.command,
+        ..Default::default()
+    };
+    for output in args.secondary.chunks_exact(4) {
+        let hz = output[1]
+            .parse::<std::num::NonZeroU32>()
+            .map_err(|_| "--secondary needs a positive refresh rate")?;
+        let coordinate = |n: usize| {
+            output[n]
+                .parse()
+                .map_err(|_| "--secondary expects integer World coordinates")
         };
-        match arg.to_str() {
-            Some("-h" | "--help") => {
-                println!("{HELP}");
-                return Ok(());
-            }
-            Some("--print-config") => {
-                print!("{}", config::EXAMPLE);
-                return Ok(());
-            }
-            Some("--config") => config = Some(PathBuf::from(value()?)),
-            Some("--check-config") => check = true,
-            Some("--probe") => probe = Some(PathBuf::from(value()?)),
-            Some("--headless") => {
-                options.headless = Some(parse_size(&string(value()?, "--headless")?)?);
-            }
-            Some("--agent") => options.agents.push(string(value()?, "--agent")?),
-            Some("--screencopy") => options.screencopy = true,
-            Some("--stats") => options.stats = true,
-            Some("--stats-csv") => options.stats_csv = Some(value()?.into()),
-            Some("--capture") => capture = Some(true),
-            Some("--no-capture") => capture = Some(false),
-            Some("--secondary") => {
-                let name = string(value()?, "--secondary")?;
-                let hz = positive(value()?, "--secondary")?;
-                let x = string(value()?, "--secondary")?.parse()?;
-                let y = string(value()?, "--secondary")?.parse()?;
-                options.secondary.push((name, hz, [x, y]));
-            }
-            Some("--output") => {
-                options.output = Some(
-                    value()?
-                        .into_string()
-                        .map_err(|_| "invalid connector name")?,
-                );
-            }
-            Some("--hz") => options.hz = Some(positive(value()?, "--hz")?),
-            Some("--duration") => {
-                options.duration = Some(Duration::from_secs(
-                    positive(value()?, "--duration")?.into(),
-                ));
-            }
-            Some("--mod") => mod_key = Some(value()?),
-            Some("--grid") => grid = Some(value()?),
-            Some("--") => {
-                options.command = args.collect();
-                if options.command.is_empty() {
-                    return Err("expected a client command after --".into());
-                }
-                break;
-            }
-            _ => return Err(format!("unknown argument {arg:?}, use --help for usage").into()),
-        }
+        options.secondary.push((
+            output[0].clone(),
+            hz.get(),
+            [coordinate(2)?, coordinate(3)?],
+        ));
     }
-    if options.stats && options.stats_csv.is_some() {
-        return Err("choose either --stats or --stats-csv".into());
-    }
-    if (options.headless.is_some()
-        || !options.secondary.is_empty()
-        || options.stats
-        || options.stats_csv.is_some()
-        || capture.is_some()
-        || options.screencopy
-        || !options.agents.is_empty())
-        && (check || probe.is_some())
-    {
-        return Err("session options cannot be combined with --probe or --check-config".into());
-    }
-    if let Some(path) = probe {
-        if !options.command.is_empty() || options.duration.is_some() || check || config.is_some() {
-            return Err(
-                "--probe cannot be combined with --config, --check-config, --duration or a command"
-                    .into(),
-            );
-        }
-        return axial_core::probe(&path, options.output.as_deref(), options.hz);
-    }
-    if check
-        && (!options.command.is_empty()
-            || options.duration.is_some()
-            || options.output.is_some()
-            || options.hz.is_some())
-    {
-        return Err("--check-config cannot be combined with a session or client command".into());
-    }
-    let explicit = config.is_some();
-    let path = config.or_else(config::user_path);
-    let grid = grid
-        .map(|v| parse_size(&string(v, "--grid / AXIAL_GRID")?))
-        .transpose()?;
-    let mod_key = mod_key
-        .map(|v| string(v, "--mod / AXIAL_MOD"))
-        .transpose()?;
+    let explicit = args.config.is_some();
+    let path = args.config.or_else(config::user_path);
+    let grid = match args.grid {
+        Some(size) => Some(size),
+        None => environment("AXIAL_GRID")?
+            .as_deref()
+            .map(parse_size)
+            .transpose()?,
+    };
+    let mod_key = match args.modifier {
+        Some(key) => Some(key),
+        None => environment("AXIAL_MOD")?,
+    };
     let load = |required| -> Result<_, Box<dyn std::error::Error>> {
         let (mut config, label) = Config::load(path.as_deref(), required)?;
-        if let Some(enabled) = capture {
-            config.capture = enabled;
+        if args.capture || args.no_capture {
+            config.capture = args.capture;
         }
         if let Some(size) = grid {
             config.grid = size;
@@ -171,7 +218,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .apply(&mut options)
         .map_err(|e| format!("{label}: {e}"))?;
-    if check {
+    if args.check_config {
         options
             .keyboard
             .check_keymap()
@@ -185,10 +232,10 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-fn string(value: OsString, option: &str) -> Result<String, String> {
-    value
-        .into_string()
-        .map_err(|_| format!("{option} needs a UTF-8 value"))
+fn environment(name: &str) -> Result<Option<String>, String> {
+    env::var_os(name)
+        .map(|v| v.into_string().map_err(|_| format!("{name} must be UTF-8")))
+        .transpose()
 }
 
 fn parse_size(value: &str) -> Result<[u32; 2], String> {
@@ -206,17 +253,32 @@ fn parse_size(value: &str) -> Result<[u32; 2], String> {
     }
 }
 
-fn positive(value: OsString, option: &str) -> Result<u32, String> {
-    value
-        .to_str()
-        .and_then(|s| s.parse().ok())
-        .filter(|&n| n > 0)
-        .ok_or_else(|| format!("{option} needs a positive integer"))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::parse_size;
+    use super::*;
+
+    #[test]
+    fn session_flags_do_not_leak_into_other_modes_or_the_child_command() {
+        let args = Args::try_parse_from([
+            "axial",
+            "--secondary",
+            "DP-1",
+            "60",
+            "-120",
+            "0",
+            "--duration",
+            "5",
+            "--",
+            "app",
+            "--config",
+            "other",
+        ])
+        .unwrap();
+        assert_eq!(args.secondary, ["DP-1", "60", "-120", "0"]);
+        assert_eq!(args.command, ["app", "--config", "other"]);
+        assert!(Args::try_parse_from(["axial", "--probe", "card", "--agent", "alice"]).is_err());
+        assert!(Args::try_parse_from(["axial", "--check-config", "--", "app"]).is_err());
+    }
 
     #[test]
     fn parses_positive_fixed_grid_dimensions() {

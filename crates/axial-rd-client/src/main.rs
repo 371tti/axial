@@ -18,42 +18,47 @@ use std::{
 use tokio::{net::lookup_host, time::timeout};
 
 #[derive(Parser)]
-#[command(about = "Connect to an Axial session", version)]
+#[command(
+    about = "Connect to an Axial session",
+    version,
+    after_help = "Ctrl+Alt+Esc releases input in fullscreen."
+)]
 struct Args {
     /// RD account and server, e.g. alice@192.168.1.10
     #[arg(value_name = "USER@HOST")]
     target: String,
-    #[arg(short,long,default_value_t=rd::PORT)]
+    /// Server UDP port
+    #[arg(short,long,default_value_t=rd::PORT,value_parser = clap::value_parser!(u16).range(1..))]
     port: u16,
     /// Remove this host's saved key without connecting
-    #[arg(long)]
+    #[arg(long, conflicts_with = "list")]
     forget: bool,
     /// List accessible viewports and exit
     #[arg(short, long)]
     list: bool,
     /// Share the selected camera instead of creating a new viewport
-    #[arg(short, long, conflicts_with = "size")]
+    #[arg(short, long, conflicts_with_all = ["list","forget","size"], help_heading="Viewport")]
     viewport: Option<String>,
     /// Pixel dimensions of the new viewport (default: local display size, 1920x1080 for headless --probe)
-    #[arg(short,long,value_name="WIDTHxHEIGHT",value_parser=parse_size)]
+    #[arg(short,long,value_name="WIDTHxHEIGHT",value_parser=parse_size, conflicts_with_all = ["list","forget"], help_heading="Viewport")]
     size: Option<[u32; 2]>,
     /// Target bitrate in bits/s, e.g. 50M or 8000K (500K..500M)
-    #[arg(long, value_parser = parse_bitrate, conflicts_with_all = ["list", "forget"])]
+    #[arg(long, value_parser = parse_bitrate, conflicts_with_all = ["list", "forget"], help_heading="Video")]
     bitrate: Option<u32>,
     /// Maximum frames per second (1..240)
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240), conflicts_with_all = ["list", "forget"])]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240), conflicts_with_all = ["list", "forget"], help_heading="Video")]
     fps: Option<u32>,
     /// AV1 quantizer ceiling (1..220). Lower values preserve detail but need bandwidth
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=220), conflicts_with_all = ["list", "forget"])]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=220), conflicts_with_all = ["list", "forget"], help_heading="Video")]
     max_q_index: Option<u32>,
     /// Connect without reserving a keyboard or pointer
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["list", "forget"], help_heading="Viewport")]
     view_only: bool,
     /// Report received video rate and input acknowledgement times
     #[arg(long, conflicts_with_all = ["probe","list","forget"])]
     stats: bool,
     /// Check login, control RTT and GPU decoding of the first frame, then exit
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["list", "forget"])]
     probe: bool,
 }
 
@@ -122,6 +127,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let (user, host) = args.target.split_once('@').context("expected USER@HOST")?;
     ensure!(rd::valid_name(user), "invalid username");
+    ensure!(!host.is_empty(), "expected USER@HOST");
     let key = trust::HostKey::new(host, args.port)?;
     if args.forget {
         return key.forget();

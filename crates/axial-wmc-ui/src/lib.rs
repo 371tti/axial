@@ -41,14 +41,17 @@ use wayland_client::{
 const WIDTH: u32 = 1120;
 const HEIGHT: u32 = 680;
 
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1).peekable();
-    if args.peek().is_some_and(|s| s == "--wmc") {
-        args.next();
-    }
-    let initial = args.next().unwrap_or_default();
-    let requested_output = args.next();
-    let seat_name = args.next().unwrap_or_else(|| "seat0".into());
+pub use config::EXAMPLE;
+
+pub fn check_config(file: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::Error>> {
+    Config::load(file).map(drop)
+}
+
+pub fn run(
+    initial: String,
+    output_name: String,
+    seat_name: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(None)?;
     let mut editor = Editor::default();
     editor.line = Line::new(initial);
@@ -92,30 +95,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ipc_error: None,
     };
     queue.roundtrip(&mut app)?;
-    let output = requested_output
-        .as_deref()
-        .map(|name| {
-            app.outputs
-                .outputs()
-                .find(|out| {
-                    app.outputs.info(out).and_then(|info| info.name).as_deref() == Some(name)
-                })
-                .ok_or_else(|| format!("Wayland output {name:?} is unavailable"))
+    let output = app
+        .outputs
+        .outputs()
+        .find(|out| {
+            app.outputs.info(out).and_then(|info| info.name).as_deref() == Some(&output_name)
         })
-        .transpose()?;
+        .ok_or_else(|| format!("Wayland output {output_name:?} is unavailable"))?;
     let surface = compositor.create_surface(&qh);
     let layer = shell.create_layer_surface(
         &qh,
         surface,
         Layer::Overlay,
         Some("axial-wmc"),
-        output.as_ref(),
+        Some(&output),
     );
     // With no anchors the compositor centers this fixed-size overlay.
     layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-    let (w, h) = output
-        .as_ref()
-        .and_then(|o| app.outputs.info(o))
+    let (w, h) = app
+        .outputs
+        .info(&output)
         .and_then(|o| o.logical_size)
         .map_or((WIDTH, HEIGHT), |(w, h)| {
             (WIDTH.min(w as u32), HEIGHT.min(h as u32))

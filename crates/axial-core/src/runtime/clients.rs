@@ -84,9 +84,12 @@ impl Clients {
         // Exec the running build even if Cargo replaced its path during the session.
         let mut cmd = self.command(&[
             "/proc/self/exe".into(),
-            "--wmc".into(),
+            "panel".into(),
+            "--initial".into(),
             initial.into(),
+            "--output".into(),
             output.into(),
+            "--seat".into(),
             seat.into(),
         ])?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());

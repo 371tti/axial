@@ -16,6 +16,24 @@
 - WMC は個別指定色 → `palette_file` → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
 - RD はクライアントで指定した映像設定だけを接続ごとに上書きします。認証情報と鍵は専用の `rd/` に保存します。
 
+## コマンドの使い分け
+
+| コマンド | 用途 |
+|---|---|
+| `axial [オプション] [-- アプリ 引数...]` | セッションを開始する。`--` 以降は起動するアプリへ渡す |
+| `axial wmc` | WMC の設定を表示・検証する。パネル自体はセッション内のショートカットで開く |
+| `axial-rd-server [IP]` | サーバーを手動起動する。IP 省略時はループバックのみ |
+| `axial-rd-server passwd USER` | RD アカウントの登録またはパスワード変更 |
+| `axial-rd-client USER@HOST [オプション]` | [接続、一覧取得、映像診断](remote-desktop.md) |
+
+各コマンドの `--help` に利用可能な引数が表示されます。設定を読む 3 コマンドでは `--print-config` で既定の YAML を出力し、`--check-config` で設定を検証します。`--config FILE` はそのコマンドの設定ファイルだけを差し替えます。明示したファイルが存在しない場合はエラーです。検証時には画面、通信ポート、アカウントを開きません。
+
+```bash
+target/debug/axial --check-config --config ./config.yaml
+target/debug/axial wmc --check-config --config ./wmc.yaml
+target/debug/axial-rd-server --check-config --config ./rd.yaml
+```
+
 ## セッションの設定
 
 ```bash
