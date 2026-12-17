@@ -1,7 +1,4 @@
-use crate::{
-    grab::Grab,
-    input::{Input, KeyAction},
-};
+use crate::{grab::Grab, input::Input};
 use anyhow::{Context, Result, bail};
 use axial_rd_protocol::{Control, Reply, receive, send, video};
 use axial_rd_video::Presenter;
@@ -94,21 +91,23 @@ struct InputStats {
     count: u64,
     keyboard: u64,
     keyboard_received: u64,
+    keyboard_down: u64,
 }
 
 impl InputStats {
-    fn sample(&mut self, tx: &mpsc::Sender<Control>, key: bool) {
-        self.keyboard += u64::from(key);
+    fn sample(&mut self, tx: &mpsc::Sender<Control>, key: Option<bool>) {
+        self.keyboard += u64::from(key.is_some());
+        self.keyboard_down += u64::from(key == Some(true));
         self.count += 1;
         let now = Instant::now();
-        if now >= self.next || (key && self.keyboard == 1) {
+        if now >= self.next || (key.is_some() && self.keyboard == 1) {
             // The server processes each preceding input through the Seat before replying.
             let token = now.duration_since(self.start).as_micros() as u64;
             let queued = tx.max_capacity() - tx.capacity();
             if tx.try_send(Control::Ping(token)).is_ok() {
                 eprintln!(
-                    "input {token} queued={queued} total={} keyboard={} keyboard_received={}",
-                    self.count, self.keyboard, self.keyboard_received
+                    "input {token} queued={queued} total={} keyboard={} keyboard_received={} keyboard_down={}",
+                    self.count, self.keyboard, self.keyboard_received, self.keyboard_down
                 );
                 self.next = now + Duration::from_secs(1);
             }
@@ -121,7 +120,10 @@ impl Viewer {
         if !self.interactive {
             return;
         }
-        let key = matches!(msg, Control::Key { .. });
+        let key = match msg {
+            Control::Key { pressed, .. } => Some(pressed),
+            _ => None,
+        };
         if self.tx.try_send(msg).is_err() {
             self.fail(events, anyhow::anyhow!("input connection stalled"));
         } else if let Some(stats) = &mut self.stats {
@@ -134,17 +136,17 @@ impl Viewer {
         events.exit();
     }
 
-    fn key(&mut self, events: &ActiveEventLoop, code: Option<u16>, action: KeyAction) {
+    fn key(&mut self, events: &ActiveEventLoop, code: Option<u16>, transitions: &[bool]) {
         if let Some(stats) = &mut self.stats {
             stats.keyboard_received += 1;
         }
         let Some(code) = code else {
-            if self.stats.is_some() && !matches!(action, KeyAction::Button(false)) {
+            if self.stats.is_some() && transitions.first() == Some(&true) {
                 eprintln!("keyboard: unmapped key suppressed locally");
             }
             return;
         };
-        for &pressed in action.transitions() {
+        for &pressed in transitions {
             if self.input.escape(code, pressed) {
                 self.focus(events, false);
                 let window = self.window.as_ref().unwrap();
@@ -272,8 +274,8 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                         return self.fail(events, e.context("Cannot read DirectInput keyboard"));
                     }
                 };
-                for (code, action) in keys {
-                    self.key(events, code, action);
+                for (code, transitions) in keys {
+                    self.key(events, code, transitions);
                     if !self.focused {
                         break;
                     }
@@ -307,11 +309,7 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                     .physical_key
                     .to_scancode()
                     .filter(|c| (1..=767).contains(c));
-                self.key(
-                    events,
-                    code.map(|c| c as u16),
-                    KeyAction::Button(event.state.is_pressed()),
-                );
+                self.key(events, code.map(|c| c as u16), &[event.state.is_pressed()]);
             }
             event if self.focused && self.interactive => {
                 if let Some(msg) = self.input.handle(event) {
@@ -438,6 +436,7 @@ pub async fn run(
             count: 0,
             keyboard: 0,
             keyboard_received: 0,
+            keyboard_down: 0,
         }),
     };
     let result = events.run_app_on_demand(&mut viewer);

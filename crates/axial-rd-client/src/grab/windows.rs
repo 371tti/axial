@@ -1,4 +1,7 @@
-use crate::{input::KeyAction, scancode, viewer::ViewerEvent};
+use crate::{
+    scancode::{self, KeyKind},
+    viewer::ViewerEvent,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -25,10 +28,12 @@ use winit::{
 };
 
 #[link(name = "dinput8", kind = "static")]
-#[link(name = "dxguid", kind = "static")]
 unsafe extern "C" {
     static c_dfDIKeyboard: DIDATAFORMAT;
 }
+// c_dfDIKeyboard references GUID_Key from the SDK's dxguid library.
+#[link(name = "dxguid", kind = "static")]
+unsafe extern "C" {}
 
 const CAPACITY: usize = 256;
 
@@ -47,7 +52,7 @@ fn property(how: u32, object: u32, data: u32) -> DIPROPDWORD {
 #[derive(Clone, Copy, Default)]
 struct Key {
     code: Option<u16>,
-    toggle: bool,
+    kind: KeyKind,
 }
 
 // c_dfDIKeyboard has 256 optional offsets. Their physical positions depend
@@ -63,15 +68,30 @@ fn keymap(keyboard: &IDirectInputDevice8W) -> Result<[Key; 256]> {
             ..Default::default()
         };
         match unsafe { keyboard.GetObjectInfo(&mut object, offset, DIPH_BYOFFSET) } {
-            Ok(()) => key.toggle = object.dwType & DIDFT_BUTTON == DIDFT_TGLBUTTON,
+            Ok(()) => {}
             Err(e) if e.code() == DIERR_OBJECTNOTFOUND || e.code().0 == DIERR_INVALIDPARAM => {
                 continue;
             }
             Err(e) => return Err(e.into()),
         }
-        // DirectInput identifies the JIS key left of 1 even without a make code.
-        if offset == DIK_KANJI {
-            key.code = Some(41);
+        key.kind = if object.dwType & DIDFT_BUTTON == DIDFT_TGLBUTTON {
+            KeyKind::Toggle
+        } else if offset == DIK_KANJI {
+            KeyKind::Kanji
+        } else {
+            KeyKind::Button
+        };
+        // These named objects identify the physical keys even on devices
+        // that cannot supply a PS/2 make code. Keep keypad keys distinct.
+        key.code = match offset {
+            DIK_KANJI => Some(41),
+            DIK_LWIN => Some(125),
+            DIK_RWIN => Some(126),
+            DIK_HOME => Some(102),
+            DIK_RETURN => Some(28),
+            _ => None,
+        };
+        if key.code.is_some() {
             continue;
         }
         let mut scan = property(DIPH_BYOFFSET, offset, 0);
@@ -185,14 +205,15 @@ impl Grab {
     }
 
     pub fn kanji_mode(&self) -> &'static str {
-        match self.keys[DIK_KANJI as usize] {
-            Key { code: None, .. } => "absent",
-            Key { toggle: true, .. } => "toggle",
+        let key = self.keys[DIK_KANJI as usize];
+        match (key.code, key.kind) {
+            (None, _) => "absent",
+            (_, KeyKind::Toggle) => "toggle",
             _ => "button",
         }
     }
 
-    pub fn read(&self) -> Result<impl Iterator<Item = (Option<u16>, KeyAction)> + use<>> {
+    pub fn read(&self) -> Result<impl Iterator<Item = (Option<u16>, &'static [bool])> + use<>> {
         let mut data = [DIDEVICEOBJECTDATA::default(); CAPACITY];
         let mut count = 0;
         if unsafe { GetForegroundWindow() } == self.window {
@@ -219,15 +240,11 @@ impl Grab {
                 );
             }
         }
-        let mut events = [(None, KeyAction::Button(false)); CAPACITY];
-        for (out, event) in events.iter_mut().zip(&data[..count as usize]) {
-            let key = self.keys[event.dwOfs as usize];
-            *out = (
-                key.code,
-                KeyAction::from_directinput(key.toggle, event.dwData & 0x80 != 0),
-            );
-        }
-        Ok(events.into_iter().take(count as usize))
+        let keys = self.keys;
+        Ok(data.into_iter().take(count as usize).map(move |event| {
+            let key = keys[event.dwOfs as usize];
+            (key.code, key.kind.transitions(event.dwData & 0x80 != 0))
+        }))
     }
 }
 

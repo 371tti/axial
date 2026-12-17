@@ -1,3 +1,26 @@
+#[derive(Clone, Copy, Default)]
+pub enum KeyKind {
+    #[default]
+    Button,
+    Toggle,
+    Kanji,
+}
+
+impl KeyKind {
+    pub fn transitions(self, down: bool) -> &'static [bool] {
+        match self {
+            // Both edges of a toggle represent a physical press.
+            Self::Toggle => &[true, false],
+            // A JIS mode key may deliver a make without a matching break.
+            // Finish the tap on make, even if a break does arrive later.
+            Self::Kanji if down => &[true, false],
+            Self::Kanji => &[],
+            Self::Button if down => &[true],
+            Self::Button => &[false],
+        }
+    }
+}
+
 // DIPROP_SCANCODE returns Set 1 make bytes, first byte in the low octet.
 pub fn evdev(scan: u32) -> Option<u16> {
     Some(match scan {

@@ -77,17 +77,19 @@ If no video appears, run `--probe` at the same resolution to see whether decodin
 - On Windows, `probe: D3D11 AV1` reports the value ranges of decoded YUV and converted RGB from a maximum 64×64-pixel region at the center of the screen. If every YUV value is 0, diagnosis has failed.
 - On Linux, `probe: decode status` samples 64×64 points across the screen and reports YUV and RGB value ranges. It prints `unsupported` if the driver cannot provide decode status.
 
-If input is slow, add `--stats` to an interactive connection. For example, connect with `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count keyboard=count keyboard_received=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
+If input is slow, add `--stats` to an interactive connection. For example, connect with `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count keyboard=count keyboard_received=count keyboard_down=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
 
 The `keyboard` counter totals key presses and releases queued for the server. The `keyboard_received` counter counts events received by the client before translation. Neither records which keys were used.
 
 To diagnose the half-width/full-width key, move the pointer to establish a baseline. Press and release only that key, wait one second, then move the pointer again. On Windows, `kanji` in the capture startup log shows how DirectInput classifies the half-width/full-width key.
 
-| `kanji` | Change in `keyboard_received` per tap | Change in `keyboard` |
-|---|---:|---:|
-| `button` (regular) | +2 | +2 |
-| `toggle` (state changes only) | +1 | +2 |
-| `absent` (no dedicated key) | Depends on the physical mapping | Depends on the physical mapping |
+For a dedicated mode key, an increase of one in `keyboard_down` (presses queued) and two in `keyboard` indicates one press and one release. Check several taps in the same session.
+
+| `kanji` | Change in `keyboard_received` | `keyboard_down` | `keyboard` |
+|---|---:|---:|---:|
+| `button` (regular) | +1 or +2 | +1 | +2 |
+| `toggle` (state changes only) | +1 | +1 | +2 |
+| `absent` (no dedicated key) | Device dependent | Device dependent | Device dependent |
 
 If neither changes, check local input capture. If only the received count changes, check key translation. If both change, check the key mapping, remote IME and application.
 

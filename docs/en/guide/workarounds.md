@@ -33,9 +33,9 @@ After the fix, we verified clicks, scrolling and typing from both Seats in headl
 
 **Diagnosis** — [DirectInput on Japanese keyboards](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416757%28v%3Dvs.85%29) can report a key as a toggle. Each physical press alternates between on and off. Axial sends a press and release pair for each transition. Applying this to an ordinary button would double the input.
 
-The issue persists after the Windows client update for toggle keys. On headless Axial with no physical screen lock, sending five evdev 41 press and release pairs directly to a preallocated Seat switched Fcitx5 in Konsole five times. This test bypassed Windows input and did not cover a locked physical screen.
+For a dedicated Kanji key reported as a button, Axial sends a pair on press and consumes any subsequent release. A missing release cannot leave this key held. The cause of the first double toggle on the ThinkPad remains unconfirmed. On headless Axial with no physical screen lock, sending five evdev 41 press and release pairs directly to a preallocated Seat switched Fcitx5 in Konsole five times. This test bypassed Windows input and did not cover a locked physical screen.
 
-Check `kanji`, `keyboard_received` and `keyboard` in [RD input diagnostics](remote-desktop.md#diagnosing-video-and-input). One log line can cover several events. Compare cumulative counts before and after a full key press and release.
+Check `kanji`, `keyboard_received`, `keyboard_down` and `keyboard` in [RD input diagnostics](remote-desktop.md#diagnosing-video-and-input). One log line can cover several events. Compare cumulative counts before and after a full key press and release.
 
 <a id="jis"></a>
 ## Punctuation near Enter is wrong over Windows RD

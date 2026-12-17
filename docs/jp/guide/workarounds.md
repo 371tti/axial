@@ -33,9 +33,9 @@
 
 **判別**　[DirectInput の日本語キーボード仕様](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416757%28v%3Dvs.85%29)では、機器によってキーがトグル型として通知されます。1 回押すごとにオンとオフが交互に届くため、1 件の状態変化を 1 組の押下・解放として送ります。通常キーに同じ処理をすると二重入力になります。
 
-Windows クライアントのトグル対応後も未解決です。物理ロックのないヘッドレス環境で予備 Seat に evdev 41 の押下・解放を直接 5 組送ると、Konsole で Fcitx5 が 5 回とも切り替わりました。Windows からの入力と物理ロック中の動作はこの試験の対象外です。
+専用の半角／全角キーが通常ボタンとして通知された場合も、押下時に 1 組を送り、後続の解放通知は消費します。解放が欠けても押しっぱなしになりません。ThinkPad での初回の二重切り替えは原因未確定です。物理ロックのないヘッドレス環境で予備 Seat に evdev 41 の押下・解放を直接 5 組送ると、Konsole で Fcitx5 が 5 回とも切り替わりました。Windows からの入力と物理ロック中の動作はこの試験の対象外です。
 
-[RD の入力診断](remote-desktop.md#映像と入力の診断)で `kanji`、`keyboard_received`、`keyboard` を確認します。ログ 1 行は 1 キーに対応しません。押して離す前後の累積値の差を比較します。
+[RD の入力診断](remote-desktop.md#映像と入力の診断)で `kanji`、`keyboard_received`、`keyboard_down`、`keyboard` を確認します。ログ 1 行は 1 キーに対応しません。押して離す前後の累積値の差を比較します。
 
 <a id="jis"></a>
 ## Windows RD で Enter 周辺の記号がずれる
