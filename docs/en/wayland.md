@@ -90,6 +90,9 @@ Output Position
 ## Session and Shell
 
 - Give applications and Shell the same Wayland destination and IME settings. Do not inherit the parent's X11 connection, fixed Wayland FD, launch token, or CLI connection to another Window. Use the user's home directory, application settings, and authentication state. Do not move or delete an existing separate profile.
+- Shortcut launches get a fresh `XDG_ACTIVATION_TOKEN` for the invoking Seat. A valid token received before the first map identifies the Seat for initial placement and focus. Activating an already mapped Window navigates the camera.
+- Prefer the input Seat of a parent Window when present. Identify the launcher using recent input to the Wayland client PID or its ancestors and live child processes started by the WM. Process ancestry grants no Shell privileges.
+- If the launcher is unknown, use input to a trusted Shell Layer within the last five seconds only if it identifies a single Seat. Consume that hint once. When ambiguous or unknown, use the primary Seat. Clear launch associations when the Seat is detached.
 - YAML `shell` is the argv executed at session startup. Manage its child process using the same path as normal Window startup. Keep the session running after the Shell exits.
 - Authorize a Shell connection when the peer PID matches the launched Shell or belongs to a direct child whose executable matches an entry in `shell_helpers` at startup. Compare device and inode numbers. Grandchildren and independently started instances receive no privileges.
 - Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.

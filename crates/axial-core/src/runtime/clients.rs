@@ -18,9 +18,20 @@ pub(super) struct Clients {
     mask: SigSet,
     im_module: Option<OsString>,
     running: Vec<Child>,
+    launches: std::collections::HashMap<u32, usize>,
     shell: Option<u32>,
     shell_helpers: Vec<fs::Metadata>,
     pub startup: Option<u32>,
+}
+
+fn parent_pid(pid: u32) -> Option<u32> {
+    fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 impl Clients {
@@ -30,6 +41,7 @@ impl Clients {
             mask,
             im_module,
             running: Vec::new(),
+            launches: Default::default(),
             bell: None,
             shell: None,
             shell_helpers: Vec::new(),
@@ -39,6 +51,33 @@ impl Clients {
 
     pub fn launch(&mut self, argv: &[OsString]) -> Result<u32> {
         self.spawn(self.command(argv)?)
+    }
+
+    pub fn launch_for(&mut self, argv: &[OsString], control: &mut WaylandControl) -> Result<()> {
+        let mut cmd = self.command(argv)?;
+        cmd.env("XDG_ACTIVATION_TOKEN", control.launch_token());
+        let pid = self.spawn(cmd)?;
+        self.launches.insert(pid, control.selected_seat());
+        Ok(())
+    }
+
+    pub fn forget_seat(&mut self, seat: usize) {
+        self.launches.retain(|_, source| *source != seat);
+    }
+
+    pub fn launch_seat(&self, mut pid: u32, control: &WaylandControl) -> Option<usize> {
+        // Stop at the compositor. Only live shortcuts and input delivered
+        // to the client or its launcher are evidence of a launch destination.
+        while pid > 1 && pid != std::process::id() {
+            if let Some(index) = control.recent_input_seat(pid) {
+                return Some(index);
+            }
+            if let Some(&index) = self.launches.get(&pid) {
+                return Some(index);
+            }
+            pid = parent_pid(pid)?;
+        }
+        None
     }
 
     pub fn start_shell(&mut self, argv: &[OsString], helpers: Vec<fs::Metadata>) -> Result<()> {
@@ -65,13 +104,7 @@ impl Clients {
         self.shell_helpers
             .iter()
             .any(|file| file.dev() == exe.dev() && file.ino() == exe.ino())
-            && fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
-                status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("PPid:"))
-                    .and_then(|value| value.trim().parse().ok())
-                    == Some(shell)
-            })
+            && parent_pid(pid) == Some(shell)
     }
 
     pub const BELL_PLAYER: &str = "/usr/bin/canberra-gtk-play";
@@ -210,6 +243,7 @@ impl Clients {
         for i in (0..self.running.len()).rev() {
             if let Some(status) = self.running[i].try_wait()? {
                 let pid = self.running.swap_remove(i).id();
+                self.launches.remove(&pid);
                 if Some(pid) == self.bell {
                     self.bell = None;
                 }

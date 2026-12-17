@@ -34,17 +34,7 @@ impl AxialWm {
                 self.focus_at(id, origin, desktop, &mut actions);
                 return actions;
             }
-            self.place(
-                id,
-                tile.rect,
-                ConfigureRequest {
-                    maximized: Some(false),
-                    fullscreen: Some(false),
-                    resizing: Some(false),
-                    ..Default::default()
-                },
-                &mut actions,
-            );
+            self.place(id, tile.rect, normal_state(), &mut actions);
             let w = self.window(id);
             if w.minimized {
                 w.minimized = false;

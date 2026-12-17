@@ -571,6 +571,8 @@ impl<W: WindowManager> Runtime<W> {
                 index,
                 index >= self.controls.pool_start.unwrap_or(usize::MAX),
             );
+            self.clients.forget_seat(index);
+            self.opening.retain(|_, seat| *seat != index);
             self.control.reset_activation();
             self.control.release_routes();
         }

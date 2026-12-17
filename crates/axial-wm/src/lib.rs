@@ -50,6 +50,19 @@ impl Window {
         }
     }
 
+    fn configure(&mut self, rect: Rect, mut request: ConfigureRequest) -> Action {
+        self.maximized = request.maximized.unwrap_or(self.maximized);
+        self.fullscreen = request.fullscreen.unwrap_or(self.fullscreen);
+        if self.fills() {
+            self.restore.get_or_insert(self.rect);
+        } else {
+            self.restore = None;
+        }
+        self.rect = rect;
+        request.size = Some(rect.size());
+        Action::Configure(self.id, request)
+    }
+
     fn fills(&self) -> bool {
         self.maximized || self.fullscreen
     }
@@ -385,21 +398,11 @@ impl AxialWm {
         &mut self,
         id: WindowId,
         rect: Rect,
-        mut request: ConfigureRequest,
+        request: ConfigureRequest,
         actions: &mut Vec<Action>,
     ) {
         self.start_window(id, actions);
-        let w = self.window(id);
-        w.maximized = request.maximized.unwrap_or(w.maximized);
-        w.fullscreen = request.fullscreen.unwrap_or(w.fullscreen);
-        if w.fills() {
-            w.restore.get_or_insert(w.rect);
-        } else {
-            w.restore = None;
-        }
-        w.rect = rect;
-        request.size = Some(rect.size());
-        actions.push(Action::Configure(id, request));
+        actions.push(self.window(id).configure(rect, request));
     }
 
     fn move_window(&mut self, id: WindowId, delta: [i64; 2], actions: &mut Vec<Action>) -> bool {
@@ -485,6 +488,14 @@ impl AxialWm {
         {
             self.resize_motion(desktop, id, delta, actions);
         }
+    }
+}
+
+fn normal_state() -> ConfigureRequest {
+    ConfigureRequest {
+        maximized: Some(false),
+        fullscreen: Some(false),
+        ..resizing(false)
     }
 }
 
@@ -584,27 +595,22 @@ impl WindowManager for AxialWm {
                 };
                 let area =
                     geometry::usable(view.rect, desktop.work_area, self.grid).unwrap_or(view.rect);
-                let normal = geometry::initial_rect(
-                    area,
-                    size,
-                    desktop.size_limits(id).unwrap(),
-                    self.grid,
-                    cascade,
-                );
+                let grid = self.grid;
+                let limits = desktop.size_limits(id).unwrap();
+                let normal = geometry::initial_rect(area, size, limits, grid, cascade);
                 let window = self.window(id);
-                if window.fills() {
+                // The launch token and final size limits can arrive after
+                // an initial maximize request but before the first buffer.
+                let target = if window.fills() {
                     window.restore = Some(normal);
+                    view.full(grid, limits)
                 } else {
-                    window.rect = normal;
-                    if size != normal.size() {
-                        actions.push(Action::Configure(
-                            id,
-                            ConfigureRequest {
-                                size: Some(normal.size()),
-                                ..Default::default()
-                            },
-                        ));
-                    }
+                    Some(normal)
+                };
+                match target {
+                    Some(rect) if size == rect.size() => window.rect = rect,
+                    Some(rect) => actions.push(window.configure(rect, ConfigureRequest::default())),
+                    None => actions.push(window.configure(normal, normal_state())),
                 }
                 self.show(id, desktop, actions);
             }
@@ -668,13 +674,7 @@ impl WindowManager for AxialWm {
                 } else if window.fills() && window.fullscreen == next_fullscreen {
                     window.rect
                 } else {
-                    let limits = desktop.size_limits(id).unwrap();
-                    let min = axial_management::minimum_cells(limits.map(|[lo, _]| lo), grid);
-                    let Some(target) = view
-                        .rect
-                        .grid_area(grid, min)
-                        .filter(|r| (0..2).all(|i| r.size()[i] <= limits[i][1]))
-                    else {
+                    let Some(target) = view.full(grid, desktop.size_limits(id).unwrap()) else {
                         // Decline an impossible request without changing the current state.
                         actions.push(Action::Configure(
                             id,

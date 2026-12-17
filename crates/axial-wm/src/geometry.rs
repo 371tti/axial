@@ -40,6 +40,13 @@ impl Viewport {
         }
     }
 
+    pub fn full(self, grid: [u32; 2], limits: [[u32; 2]; 2]) -> Option<Rect> {
+        let min = axial_management::minimum_cells(limits.map(|[lo, _]| lo), grid);
+        self.rect
+            .grid_area(grid, min)
+            .filter(|rect| (0..2).all(|i| rect.size()[i] <= limits[i][1]))
+    }
+
     pub fn normal(self) -> Camera {
         Camera {
             origin: [self.rect.origin()[0], self.rect.end()[1]],

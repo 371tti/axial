@@ -92,6 +92,7 @@ impl XdgActivationHandler for ProtocolState {
             return false;
         }
         press.issued = true;
+        self.shell_input.remove(&seat);
         // The token may be redeemed by another client after the next handoff.
         data.user_data.insert_if_missing(|| seat);
         self.activation
@@ -127,9 +128,52 @@ impl XdgActivationHandler for ProtocolState {
 smithay::delegate_xdg_activation!(ProtocolState);
 
 impl super::WaylandControl {
+    pub fn launch_token(&mut self) -> String {
+        let activation = &mut self.state.activation;
+        activation.retain_tokens(|_, t| t.timestamp.elapsed() <= LIFETIME);
+        let (token, data) = activation.create_external_token(None);
+        data.user_data
+            .insert_if_missing(|| self.inputs[self.selected].clone());
+        token.as_str().to_owned()
+    }
+
+    /// An application may open another window or spawn a client without
+    /// passing an activation token. Only consider input sent to that process.
+    pub fn recent_input_seat(&self, pid: u32) -> Option<usize> {
+        self.state
+            .last_press
+            .iter()
+            .filter(|(_, press)| {
+                press.at.elapsed() <= LIFETIME
+                    && press
+                        .focus
+                        .client()
+                        .and_then(|c| c.get_credentials(&self.state.display).ok())
+                        .is_some_and(|c| c.pid as u32 == pid)
+            })
+            .max_by_key(|(_, press)| press.at)
+            .and_then(|(seat, _)| self.inputs.iter().position(|s| s == seat))
+    }
+
+    /// Detached launchers lose their process ancestry when they close the
+    /// menu. A single recent trusted layer input is a one-shot placement hint.
+    pub fn take_shell_launch_seat(&mut self) -> Option<usize> {
+        let mut candidates = self
+            .state
+            .shell_input
+            .drain()
+            .filter(|(_, at)| at.elapsed() <= LIFETIME);
+        let (seat, _) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        self.inputs.iter().position(|s| *s == seat)
+    }
+
     pub fn reset_activation(&mut self) {
         let seat = &self.inputs[self.selected];
         self.state.last_press.remove(seat);
+        self.state.shell_input.remove(seat);
         self.state
             .activation
             .retain_tokens(|_, data| data.user_data.get::<Seat<ProtocolState>>() != Some(seat));

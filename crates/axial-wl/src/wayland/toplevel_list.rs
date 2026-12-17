@@ -285,6 +285,7 @@ impl Dispatch<Handle, ObjectId> for ProtocolState {
                 };
                 let surface = mapped.surface.wl_surface().clone();
                 let source = state.shell_activation_seat(client, seat);
+                state.shell_input.remove(&source);
                 state
                     .events
                     .push_back(WlEvent::ActivationRequested(source.name().into(), surface));

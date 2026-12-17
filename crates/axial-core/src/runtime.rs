@@ -362,6 +362,7 @@ pub(super) struct Runtime<W> {
     pub control: WaylandControl,
     pub inputs: Vec<Input>,
     clients: Clients,
+    opening: std::collections::HashMap<WindowId, usize>,
     pub(super) management: management::Management,
     renderer: Renderer,
     pub stop: bool,
@@ -401,6 +402,7 @@ impl<W: WindowManager> Runtime<W> {
             control,
             inputs: vec![input],
             clients,
+            opening: Default::default(),
             management: Default::default(),
             renderer,
             stop: false,
@@ -1247,13 +1249,6 @@ impl<W: WindowManager> Runtime<W> {
         while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
             let source = match &event {
-                WlEvent::ToplevelRequest(
-                    top,
-                    ToplevelRequest::Maximize
-                    | ToplevelRequest::Unmaximize
-                    | ToplevelRequest::Fullscreen(_)
-                    | ToplevelRequest::Unfullscreen,
-                ) => self.control.toplevel_seat(top.wl_surface()),
                 WlEvent::ActivationRequested(name, _)
                 | WlEvent::MoveRequest(name, ..)
                 | WlEvent::ResizeRequest(name, ..) => Some(name.as_str()),
@@ -1273,13 +1268,23 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
-                    Some(Event::WindowCreated(self.desktop.create(top)?))
+                    let seat = top
+                        .wl_surface()
+                        .client()
+                        .and_then(|c| c.get_credentials(&self.control.display_handle()).ok())
+                        .and_then(|c| self.clients.launch_seat(c.pid as u32, &self.control))
+                        .or_else(|| self.control.take_shell_launch_seat())
+                        .unwrap_or(0);
+                    let window = self.desktop.create(top)?;
+                    self.opening.insert(window, seat);
+                    Some(Event::WindowCreated(window))
                 }
                 WlEvent::ToplevelCreated(_) => None,
                 WlEvent::ToplevelDestroyed(top) => {
                     let Some(window) = id(top.wl_surface()) else {
                         continue;
                     };
+                    self.opening.remove(&window);
                     self.management.forget(window.get());
                     self.desktop.windows.remove(&window);
                     self.desktop.dirty |= Damage::WM;
@@ -1314,7 +1319,17 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
                 WlEvent::ActivationRequested(_, surface) => {
-                    id(&surface).map(Event::WindowActivateRequested)
+                    let Some(window) = id(&surface) else { continue };
+                    // Before first map, an activation identifies the launch seat.
+                    // Do not move that seat's camera to an unplaced window.
+                    if self.opening.contains_key(&window)
+                        || !self.desktop.surfaces.contains_key(&surface)
+                    {
+                        self.opening.insert(window, seat);
+                        None
+                    } else {
+                        Some(Event::WindowActivateRequested(window))
+                    }
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
                     if let smithay::input::pointer::CursorImageStatus::Named(icon) = &image {
@@ -1406,7 +1421,26 @@ impl<W: WindowManager> Runtime<W> {
         }
         // The view passed to WM includes every applied member of a synchronized tree.
         let mut refresh_agents = layers_changed;
-        for (seat, event) in updates {
+        for (mut seat, event) in updates {
+            if let Event::WindowCreated(id)
+            | Event::WindowMapped(id)
+            | Event::WindowStateRequested { window: id, .. } = event
+            {
+                let Some(top) = self.desktop.windows.get(&id) else {
+                    continue;
+                };
+                let source = self
+                    .control
+                    .toplevel_seat(top.wl_surface())
+                    .or_else(|| top.parent().and_then(|p| self.control.toplevel_seat(&p)));
+                seat = source
+                    .and_then(|name| self.assigned_seat(name))
+                    .or_else(|| self.opening.get(&id).copied())
+                    .unwrap_or(0);
+                if matches!(event, Event::WindowMapped(_)) {
+                    self.opening.remove(&id);
+                }
+            }
             if seat != 0 {
                 self.control.select_seat(seat);
             }
@@ -1512,7 +1546,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 Action::Launch(argv) => {
-                    if let Err(error) = self.clients.launch(&argv) {
+                    if let Err(error) = self.clients.launch_for(&argv, &mut self.control) {
                         eprintln!("axial: {error}");
                     }
                 }
