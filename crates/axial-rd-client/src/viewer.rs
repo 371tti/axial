@@ -327,32 +327,53 @@ async fn frames(
     control: mpsc::Sender<Control>,
     stats: bool,
 ) -> Result<()> {
-    let mut report = Instant::now();
+    let period = Duration::from_secs(1);
+    let first = tokio::time::Instant::now() + period;
+    let mut report = tokio::time::interval_at(first, period);
+    report.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = Instant::now();
+    let mut udp = conn.stats().udp_rx.bytes;
     let mut received = 0u64;
     let mut count = 0u64;
+    let mut q_sum = 0u64;
     let mut decoder = video::Receiver::default();
     let mut latest = 0;
-    let mut check = tokio::time::interval(Duration::from_secs(1));
-    check.tick().await;
+    let mut check = tokio::time::interval_at(first, period);
     loop {
         tokio::select! {
             data=conn.read_datagram()=>{
                 check.reset();
                 if let Some((id,bytes))=decoder.push(&data?)?{
                     if stats {
+                        q_sum += u64::from(axial_rd_video::q_index(&bytes)?);
                         received += bytes.len() as u64;
                         count += 1;
-                        let elapsed = report.elapsed().as_secs_f64();
-                        if elapsed >= 1. {
-                            eprintln!("video received {:.1} fps  {:.2} Mbps", count as f64 / elapsed, received as f64 * 8e-6 / elapsed);
-                            report = Instant::now();
-                            received = 0;
-                            count = 0;
-                        }
                     }
                     latest=id;
                     output.send_modify(|f| { f.id=id; f.frame=bytes.into(); });
                 }
+            }
+            // Keep measuring during idle periods and incomplete frames. The
+            // refresh timer, unlike the reporting interval, resets on traffic.
+            _ = report.tick(), if stats => {
+                let snapshot = conn.stats();
+                let now = Instant::now();
+                let elapsed = now.duration_since(last).as_secs_f64();
+                let mbps = 8e-6 / elapsed;
+                let q = if count == 0 { "-".into() } else { format!("{:.1}", q_sum as f64 / count as f64) };
+                eprintln!(
+                    "video received {:.1} fps  AV1={:.2} Mbps  UDP={:.2} Mbps  incomplete={}  Qavg={q}  RTT={:.1} ms",
+                    count as f64 / elapsed,
+                    received as f64 * mbps,
+                    (snapshot.udp_rx.bytes - udp) as f64 * mbps,
+                    decoder.take_incomplete(),
+                    snapshot.path.rtt.as_secs_f64() * 1000.,
+                );
+                last = now;
+                udp = snapshot.udp_rx.bytes;
+                received = 0;
+                count = 0;
+                q_sum = 0;
             }
             // The final update may have been lost in its entirety.
             _=check.tick()=>control.send(Control::Refresh(latest)).await?,

@@ -2,6 +2,11 @@
 mod av1;
 pub use av1::validate_extent;
 
+/// Base Q-index actually written by the encoder, including driver adjustments.
+pub fn q_index(frame: &[u8]) -> anyhow::Result<u8> {
+    Ok(av1::header(frame)?.q)
+}
+
 #[cfg(windows)]
 mod d3d11;
 #[cfg(windows)]

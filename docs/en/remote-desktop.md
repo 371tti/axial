@@ -2,7 +2,7 @@
 
 [日本語](../jp/remote-desktop.md)
 
-[Architecture](architecture.md) · [Viewport capture](outputs.md#internal-viewport-capture-interface) · [Seat input](wayland.md#input) · [Screen lock](wayland.md#screen-lock)
+[Architecture](architecture.md) · [Viewport capture](outputs.md#internal-viewport-capture-interface) · [Seat input](wayland.md#input) · [Screen lock](wayland.md#screen-lock) · [RD performance study](rd-performance.md)
 
 RD is being rebuilt from scratch, including its server, client, and communication protocol. It does not preserve compatibility with the previous RD architecture, connection procedure, or wire format. The full rewrite is limited to RD-specific processing. Axial's common Viewport capture, Seat input, and Shell mechanisms are used.
 

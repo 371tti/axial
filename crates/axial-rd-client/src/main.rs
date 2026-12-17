@@ -42,7 +42,7 @@ struct Args {
     /// Pixel dimensions of the new viewport (default: local display size, 1920x1080 for headless --probe)
     #[arg(short,long,value_name="WIDTHxHEIGHT",value_parser=parse_size, conflicts_with_all = ["list","forget"], help_heading="Viewport")]
     size: Option<[u32; 2]>,
-    /// Target bitrate in bits/s, e.g. 50M or 8000K (500K..500M)
+    /// Video target ceiling in bits/s, e.g. 50M or 8000K (500K..500M)
     #[arg(long, value_parser = parse_bitrate, conflicts_with_all = ["list", "forget"], help_heading="Video")]
     bitrate: Option<u32>,
     /// Maximum frames per second (1..240)
@@ -54,7 +54,7 @@ struct Args {
     /// Connect without reserving a keyboard or pointer
     #[arg(long, conflicts_with_all = ["list", "forget"], help_heading="Viewport")]
     view_only: bool,
-    /// Report received video rate and input acknowledgement times
+    /// Report UDP and completed AV1 rates, incomplete frames, Q-index, RTT and input timing
     #[arg(long, conflicts_with_all = ["probe","list","forget"])]
     stats: bool,
     /// Check login, control RTT and GPU decoding of the first frame, then exit
@@ -203,7 +203,7 @@ async fn main() -> Result<()> {
             }
         );
         println!(
-            "AV1  target {} Mbps  up to {fps} fps  Q-index ≤ {max_q_index}",
+            "AV1  target ceiling {} Mbps  up to {fps} fps  Q-index ≤ {max_q_index}",
             bitrate as f64 / 1_000_000.
         );
         if args.probe {

@@ -64,7 +64,16 @@ cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fp
 
 AV1 encodes differences from the latest keyframe. Even at highest quality, it uses 8-bit 4:2:0, so fine colored text may look blurred.
 
-Options apply only to this connection. Unspecified values inherit the server's `rd.yaml` settings. `video received` in `--stats` reports FPS and Mbps for completed video reception. The display also stops updating while the screen is static because no new video arrives.
+Options apply only to this connection. Unspecified values inherit the server's `rd.yaml` settings. The opening `target ceiling` limits the video target. It does not measure available bandwidth.
+
+### When throughput falls short
+
+Connect with e.g. `--bitrate 80M --stats` and scroll the same screen for several seconds. Reports appear about once per second.
+
+- `UDP` counts all incoming UDP payloads for this connection. `AV1` and fps count video frames assembled during the interval. Compare several seconds because frames can span intervals.
+- `incomplete` counts partially received frames superseded by a newer frame before assembly finished. It excludes frames with no received fragments. High UDP with low AV1 and many incomplete frames suggests missing or late fragments.
+- `Qavg` is the mean Q-index of completed frames. Higher values indicate stronger compression. A dash means no frames completed. `RTT` is the smoothed QUIC round-trip time.
+- Zero video traffic is normal on a static screen. If UDP is also low during continuous motion, see the [server statistics](#server-defaults) and [simulated path comparison](../rd-performance.md).
 
 ## Connection and Disconnection
 

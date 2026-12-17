@@ -118,9 +118,16 @@ pub struct Receiver {
     data: Vec<u8>,
     received: Vec<bool>,
     remaining: usize,
+    incomplete: u64,
 }
 
 impl Receiver {
+    /// Partial frames abandoned for a newer ID. A retry with the same ID can
+    /// still complete the frame. Entirely unseen IDs cannot be counted here.
+    pub fn take_incomplete(&mut self) -> u64 {
+        std::mem::take(&mut self.incomplete)
+    }
+
     pub fn push(&mut self, packet: &[u8]) -> Result<Option<(u64, Vec<u8>)>> {
         ensure!(packet.len() > HEADER, "truncated video datagram");
         let id = u64::from_be_bytes(packet[..8].try_into()?);
@@ -143,6 +150,7 @@ impl Receiver {
             "invalid fragment"
         );
         if self.id != Some(id) {
+            self.incomplete += u64::from(self.remaining != 0);
             self.id = Some(id);
             self.chunk = chunk;
             self.data.resize(size, 0);
@@ -180,6 +188,11 @@ fn missing_duplicates_and_late_fragments_cannot_mix_frames() {
     }
     assert_eq!(rx.push(&part(2, 0)).unwrap(), Some((2, vec![2; 1024])));
     assert!(rx.push(&part(2, 0)).unwrap().is_none());
+    assert_eq!(rx.take_incomplete(), 1);
+    assert!(rx.push(&part(3, 1)).unwrap().is_none());
+    assert_eq!(rx.take_incomplete(), 0);
+    assert_eq!(rx.push(&part(3, 0)).unwrap(), Some((3, vec![3; 1024])));
+    assert_eq!(rx.take_incomplete(), 0);
 }
 
 #[test]
