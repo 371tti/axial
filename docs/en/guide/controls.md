@@ -56,6 +56,8 @@ Hold keys to repeat. Use Shift with Left, Right, Home or End to select text, Ctr
 
 **Ctrl + /** opens an empty prompt. All shortcuts let you edit the entire command. **Up / Down** browse the seat's history and **Tab / Shift + Tab** cycle through matches. Press **Enter** to apply the preview or **Esc** to cancel. Even with one match, complete your query before applying.
 
+Press **Tab** on an empty line to cycle through commands. Type `c`, `m` or `r` followed by **Tab** to complete `call `, `move ` or `resize ` respectively. Typing `(` or `"` inserts the closing delimiter and places the cursor inside.
+
 To arrange a browser and terminal side by side, type **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Titles and IDs distinguish identical names. Filter by `name:`, `title:`, `proc:`, `app:`, `type:dialog`, `pid:`, `tag:` or `#12`. Combine filters with spaces and quote values containing spaces, as in `name:"Visual Studio Code"`.
 
 | Example after `call` | Layout |

@@ -55,6 +55,7 @@ pub fn run(
     let config = Config::load(None)?;
     let mut editor = Editor::default();
     editor.line = Line::new(initial);
+    editor.auto_pairs = config.completion;
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
@@ -226,7 +227,9 @@ impl App {
             .and_then(|cmd| plan(&cmd, state))
             .map_err(|e| {
                 if self.diagnostic.is_none()
-                    && !matches!(line.text.trim(), "" | "move" | "call" | "resize")
+                    && !axial_wmc::COMMANDS
+                        .iter()
+                        .any(|name| name.starts_with(line.text.trim()))
                 {
                     self.diagnostic = Some(e)
                 }
@@ -277,7 +280,7 @@ impl App {
                     self.editor.line = original.clone();
                 } else {
                     self.selected = if backwards { n - 1 } else { 0 };
-                    self.cycling = Some(self.editor.line.clone());
+                    self.cycling = (n > 1).then(|| self.editor.line.clone());
                 }
                 let c = &self.candidates[self.selected];
                 self.editor.replace(c.range.clone(), &c.reference);

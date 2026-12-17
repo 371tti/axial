@@ -2,27 +2,41 @@ use super::Candidate;
 use axial_management::Window;
 use std::ops::Range;
 
+pub const COMMANDS: [&str; 3] = ["call", "move", "resize"];
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
 
 pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate> {
     complete_ranked(input, cursor, windows, &[])
 }
 
-/// Complete only the target, preserving any resize dimensions after it.
+/// Complete the verb or the current target without replacing other arguments.
 pub fn complete_command(
     input: &str,
     cursor: usize,
     windows: &[Window],
     recent: &[u64],
 ) -> Vec<Candidate> {
+    if !input.is_char_boundary(cursor) {
+        return Vec::new();
+    }
     let line = input.trim_start();
-    let Some((command, args)) = line.split_once(char::is_whitespace) else {
-        return Vec::new();
-    };
+    let start = input.len() - line.len();
+    let (command, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let offset = input.len() - args.len();
-    let Some(cursor) = cursor.checked_sub(offset) else {
-        return Vec::new();
-    };
+    if cursor <= start + command.len() {
+        let prefix = input[start..cursor.max(start)].to_ascii_lowercase();
+        return COMMANDS
+            .into_iter()
+            .filter(|name| name.starts_with(&prefix))
+            .map(|name| Candidate {
+                range: start..offset,
+                label: name.into(),
+                reference: format!("{name} "),
+                id: 0,
+            })
+            .collect();
+    }
+    let cursor = cursor - offset;
     let mut target = args;
     if command == "resize" {
         let mut parser = super::Parser::new(args);
@@ -343,6 +357,26 @@ fn format_ref(name: &str, id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_completion_replaces_only_the_verb_and_advances_to_arguments() {
+        let all = complete_command("", 0, &[], &[]);
+        assert_eq!(
+            all.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["call", "move", "resize"]
+        );
+        for (prefix, expected) in [("c", "call "), ("mo", "move "), ("res", "resize ")] {
+            let candidates = complete_command(prefix, prefix.len(), &[], &[]);
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].reference, expected);
+        }
+        let mut line = "  re #12 50vw 100vh".to_string();
+        let c = complete_command(&line, 4, &[], &[]).remove(0);
+        line.replace_range(c.range, &c.reference);
+        assert_eq!(line, "  resize #12 50vw 100vh");
+        let inside = complete_command("call ()", 6, &windows(), &[]);
+        assert!(inside.iter().any(|c| c.id == 12 && c.range == (6..6)));
+    }
+
     fn windows() -> Vec<Window> {
         vec![
             Window {

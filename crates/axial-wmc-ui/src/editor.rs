@@ -25,10 +25,26 @@ impl Line {
 #[derive(Default)]
 pub struct Editor {
     pub line: Line,
+    pub auto_pairs: bool,
     pub history: Vec<String>,
     browsing: Option<(usize, Line)>,
     undo: Vec<Line>,
     redo: Vec<Line>,
+}
+
+fn quote_state(before: &str) -> (bool, bool) {
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in before.chars() {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        }
+    }
+    (quoted, escaped)
 }
 
 impl Editor {
@@ -42,6 +58,32 @@ impl Editor {
         self.line.text.replace_range(range.clone(), text);
         self.line.cursor = range.start + text.len();
         self.line.anchor = self.line.cursor;
+    }
+
+    fn type_text(&mut self, text: &str) {
+        let range = self.line.selection();
+        if self.auto_pairs && matches!(text, "(" | ")" | "\"") {
+            let (before, rest) = self.line.text.split_at(range.start);
+            let (quoted, escaped) = quote_state(before);
+            if range.is_empty()
+                && rest.starts_with(text)
+                && ((!quoted && text == ")") || (quoted && !escaped && text == "\""))
+            {
+                self.line.cursor += 1;
+                self.line.anchor = self.line.cursor;
+                return;
+            }
+            if !quoted && matches!(text, "(" | "\"") {
+                let close = if text == "(" { ")" } else { text };
+                let wrapped = format!("{text}{}{close}", &self.line.text[range.clone()]);
+                let (cursor, anchor) = (self.line.cursor, self.line.anchor);
+                self.replace(range, &wrapped);
+                self.line.cursor = cursor + 1;
+                self.line.anchor = anchor + 1;
+                return;
+            }
+        }
+        self.replace(range, text);
     }
 
     fn recall(&mut self, older: bool) {
@@ -121,7 +163,16 @@ impl Editor {
                 let range = if !selected.is_empty() {
                     selected
                 } else if action == Some(Backspace) {
-                    prev..line.cursor
+                    if self.auto_pairs
+                        && !ctrl
+                        && ((left.ends_with('(') && right.starts_with(')'))
+                            || (left.ends_with('"') && right.starts_with('"')))
+                        && !quote_state(&line.text[..prev]).0
+                    {
+                        prev..next
+                    } else {
+                        prev..line.cursor
+                    }
                 } else {
                     line.cursor..next
                 };
@@ -130,7 +181,7 @@ impl Editor {
             None if !ctrl => {
                 if let Some(text) = utf8.filter(|s| !s.is_empty() && !s.contains(char::is_control))
                 {
-                    self.replace(selected, text);
+                    self.type_text(text);
                 }
             }
             _ => {}
@@ -141,6 +192,44 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paired_input_keeps_nested_groups_and_literal_names_intact() {
+        let mut e = Editor {
+            line: Line::new("call ".into()),
+            auto_pairs: true,
+            ..Default::default()
+        };
+        for ch in r##"(("日本語 (版)"#12) / #13)"##.chars() {
+            e.edit(None, Some(&ch.to_string()), false, false);
+        }
+        assert_eq!(
+            e.line,
+            Line::new("call ((\"日本語 (版)\"#12) / #13)".into())
+        );
+        e.type_text("(");
+        e.edit(Some(Action::Backspace), None, false, false);
+        assert_eq!(e.line.text, "call ((\"日本語 (版)\"#12) / #13)");
+        e.edit(Some(Action::Undo), None, false, false);
+        assert!(e.line.text.ends_with("()"));
+        assert_eq!(e.line.cursor, e.line.text.len() - 1);
+    }
+
+    #[test]
+    fn wrapping_preserves_selection_and_undo_restores_it() {
+        let mut e = Editor {
+            line: Line::new("call #12 | #13".into()),
+            auto_pairs: true,
+            ..Default::default()
+        };
+        e.line.cursor = 5;
+        let original = e.line.clone();
+        e.type_text("(");
+        assert_eq!(e.line.text, "call (#12 | #13)");
+        assert_eq!(&e.line.text[e.line.selection()], "#12 | #13");
+        e.edit(Some(Action::Undo), None, false, false);
+        assert_eq!(e.line, original);
+    }
+
     #[test]
     fn reverse_selection_survives_delete_undo_and_history() {
         let mut e = Editor {

@@ -42,6 +42,10 @@ Repeated completion cycles through candidates for the original search string. Ea
 
 ## WMC Search and Completion
 
+Complete the first word by prefix from `call`, `move` and `resize`. An empty line offers all three. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
+
+Typing `(` or `"` inserts the matching delimiter and places the cursor inside. Wrap selected text if present. Typing the closing delimiter just before it moves past it. Backspace inside an empty pair removes both characters. Leave parentheses inside quotes and pasted text unchanged. Set `completion: false` in `wmc.yaml` to disable suggestions and automatic pairing.
+
 Normal input searches across application name, title, and executable name. Matching is case-insensitive and prioritized as exact, prefix, then substring. On ties, prefer the Window most recently focused by the operating Seat.
 
 - Complete both field names and values. Supported fields are `name:` (display name), `app:` (App ID), `title:`, `proc:` (executable name), `pid:`, `tag:`, `type:` (kind), and `#` (Window ID). Filter to entries matching every space-separated condition. Quote values containing spaces.

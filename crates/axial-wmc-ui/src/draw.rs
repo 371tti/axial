@@ -74,7 +74,7 @@ impl App {
         c.fill()?;
         c.restore()?;
         rgba(c, colors.text, 0.74);
-        text(c, 32., 172., 15., "WINDOWS")?;
+        text(c, 32., 172., 15., "COMPLETIONS")?;
         text(c, 538., 172., 15., "PREVIEW")?;
         if let Some(state) = &self.state {
             let skip = self.selected.saturating_sub(5);
