@@ -10,7 +10,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
 | [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Implementation limitation |
-| [DMS exits when a display disappears](#dms) | Open |
+| [DMS exits when a display disappears](#dms) | Fixed v3 release handling. Hardware check pending |
 | [VS Code or Edge opens on another desktop](#profile) | Application behavior with a workaround |
 | [A 4K display duplicates half the screen or shows bands](#scanout) | Check each symptom separately |
 | [Windows RD shows a solid green image](#av1) | Workaround confirmed on Intel Arc |
@@ -55,6 +55,8 @@ There is no confirmed workaround. Check which input path the application uses. T
 ## DMS exits when a display disappears
 
 When DP-5 disappeared from the output list during physical screen lock, DMS sent a `release` request requiring v3 or later on a v1 `zwlr_output_mode_v1` object advertised by Axial. The connection closed. Look for `invalid method 0 (since 1 < 3)` before the `EOF` messages. The cause of the display disappearing remains unknown.
+
+Axial now supports output management v3. A Wayland test client can release heads and modes across repeated disconnects and reconnects. The physical DMS setup still needs verification.
 
 **Temporary recovery** — If DMS has exited, run `dms run` in a terminal in the same Axial session. Restarting the Shell does not unlock the physical displays. Recovery of the lock screen UI remains unverified.
 

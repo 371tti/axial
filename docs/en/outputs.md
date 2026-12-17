@@ -46,6 +46,8 @@ If `--output`, `--secondary`, and `--hz` are all omitted, detect connected displ
 
 Use [wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) to read and change the arrangement of physical displays managed by Axial. Do not include RD-only virtual displays or Headless. Sharing an existing physical display through RD does not change its treatment.
 
+Advertise output management up to v3 and create heads and modes at the version negotiated by each client. On unplug, send `finished` for the mode and then the head. Accept both `release` requests at v3.
+
 - Represent arrangement by each physical display's top-left position and logical dimensions after rotation and scale. Use Wayland's rightward, downward-positive coordinates and allow negative positions. `wl_output`, `xdg-output`, and pointer transitions between displays all use the same arrangement.
 - `set_position` changes only the relative positions of physical displays. Preserve World `Viewport.rect`s, Windows, and Seat assignments. Camera panning and zoom do not affect physical display arrangement.
 - Initially support position changes only. `test` validates without changing arrangement. `apply` applies all displays together. Return `cancelled` if the configuration is stale, or `failed` if it contains unsupported changes, and preserve the existing arrangement.

@@ -141,6 +141,8 @@ impl WindowManager for FixedLayout {
 
 #[derive(Default)]
 struct Client {
+    finished_modes: usize,
+    finished_heads: usize,
     globals: HashMap<String, u32>,
     configured: bool,
     decoration: Option<deco::Mode>,
@@ -1794,4 +1796,94 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     queue.dispatch_pending(&mut client)?;
     assert_eq!(&client.idle_events[2..], [(false, false), (true, false)]);
     Ok(())
+}
+
+mod output_management {
+    use super::*;
+    use wayland_protocols_wlr::output_management::v1::client::{
+        zwlr_output_head_v1::{self as head, ZwlrOutputHeadV1 as Head},
+        zwlr_output_manager_v1::{self as manager, ZwlrOutputManagerV1 as Manager},
+        zwlr_output_mode_v1::{self as mode, ZwlrOutputModeV1 as Mode},
+    };
+
+    impl Dispatch<Manager, ()> for Client {
+        wayland_client::event_created_child!(Client, Manager, [manager::EVT_HEAD_OPCODE => (Head, ())]);
+        fn event(
+            _: &mut Self,
+            _: &Manager,
+            _: manager::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<Head, ()> for Client {
+        wayland_client::event_created_child!(Client, Head, [head::EVT_MODE_OPCODE => (Mode, ())]);
+        fn event(
+            s: &mut Self,
+            h: &Head,
+            event: head::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let head::Event::Finished = event {
+                s.finished_heads += 1;
+                h.release();
+            }
+        }
+    }
+
+    impl Dispatch<Mode, ()> for Client {
+        fn event(
+            s: &mut Self,
+            mode: &Mode,
+            event: mode::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let mode::Event::Finished = event {
+                s.finished_modes += 1;
+                mode.release();
+            }
+        }
+    }
+
+    #[test]
+    fn shell_can_release_finished_modes_and_heads_on_each_disconnect() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        server.enable_output_management();
+        let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let _manager: Manager = registry.bind(client.globals["zwlr_output_manager_v1"], 3, &qh, ());
+        for count in 1..=2 {
+            conn.flush()?;
+            server.dispatch();
+            server.disconnect_output(0);
+            server.flush()?;
+            conn.prepare_read().unwrap().read()?;
+            queue.dispatch_pending(&mut client)?;
+            assert_eq!(
+                (client.finished_modes, client.finished_heads),
+                (count, count)
+            );
+            client.synced = false;
+            conn.display().sync(&qh, 0);
+            conn.flush()?;
+            server.dispatch();
+            server.flush()?;
+            conn.prepare_read().unwrap().read()?;
+            queue.dispatch_pending(&mut client)?;
+            assert!(client.synced);
+            server.reconnect_output(0, MODE)?;
+        }
+        Ok(())
+    }
 }

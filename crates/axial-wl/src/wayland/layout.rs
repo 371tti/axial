@@ -36,12 +36,14 @@ impl Binding {
         let Some(client) = self.manager.client() else {
             return;
         };
+        let version = self.manager.version();
         let Ok(head) =
-            client.create_resource::<Head, _, ProtocolState>(display, 1, (i, output.clone()))
+            client.create_resource::<Head, _, ProtocolState>(display, version, (i, output.clone()))
         else {
             return;
         };
-        let Ok(mode) = client.create_resource::<Mode, _, ProtocolState>(display, 1, output.clone())
+        let Ok(mode) =
+            client.create_resource::<Mode, _, ProtocolState>(display, version, output.clone())
         else {
             return;
         };
@@ -73,7 +75,10 @@ impl ProtocolState {
                 h.output
                     .change_current_state(None, None, None, Some((x, y).into()));
                 for b in &self.layout.clients {
-                    b.heads[&i].0.position(x, y);
+                    let head = &b.heads[&i].0;
+                    if head.is_alive() {
+                        head.position(x, y);
+                    }
                 }
                 changed = true;
             }
@@ -91,8 +96,20 @@ impl ProtocolState {
             if self.output_globals[i].is_some() {
                 binding.add(&self.display, i, &self.outputs[i]);
             } else if let Some((head, mode)) = binding.heads.remove(&i) {
-                mode.finished();
-                head.finished();
+                // v3 clients may release either resource before removal.
+                if mode.is_alive() {
+                    mode.finished();
+                }
+                if head.is_alive() {
+                    head.finished();
+                }
+                if binding.manager.version() < 3 {
+                    // Legacy clients have no release request.
+                    let backend = self.display.backend_handle();
+                    for id in [mode.id(), head.id()] {
+                        let _ = backend.destroy_object::<Self>(&id);
+                    }
+                }
             }
             binding.manager.done(self.layout.serial);
         }
@@ -103,7 +120,7 @@ impl WaylandControl {
     pub fn enable_output_management(&self) {
         self.state
             .display
-            .create_global::<ProtocolState, Manager, _>(1, ());
+            .create_global::<ProtocolState, Manager, _>(3, ());
     }
 
     // Trace the motion across touching edges only. A large delta cannot jump a gap.
