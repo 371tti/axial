@@ -6,6 +6,7 @@
 
 | 症状 | 状況 |
 |---|---|
+| [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | Electron 43 で再現。未解決 |
 | [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。修正の実機確認待ち |
 | [Windows RD で Enter 周辺の記号がずれる](#jis) | ThinkPad E14 で改善確認 |
 | [画面ロック中に独立 Seat の IME がキーを返せない](#lock) | 実装上の制限 |
@@ -13,6 +14,15 @@
 | [VS Code や Edge が別のデスクトップに開く](#profile) | アプリの挙動。回避策あり |
 | [4K で左右が複製される、帯状に崩れる](#scanout) | 症状ごとに切り分け |
 | [Windows RD で映像が緑一色になる](#av1) | Intel Arc で回避確認 |
+
+<a id="electron-seat"></a>
+## RD で Electron のウィンドウが見えても操作できない
+
+Axial のヘッドレス環境で Electron 43 を Wayland で起動し、同じウィンドウを `seat0` と [予備 Seat](viewport.md#seat-の割り当て) の `reserved-1` から交互に操作しました。両方とも WM 上のフォーカスは移りましたが、アプリにクリック・スクロール・文字キーが届いたのは `seat0` だけでした。画面ロックや Windows クライアントがなくても再現します。
+
+[Chromium の Wayland 実装](https://github.com/chromium/chromium/blob/main/ui/ozone/platform/wayland/host/wayland_seat.cc#L23-L41)は、接続ごとに最初に取得した Seat だけを使います。調査時はウィンドウを作った接続の `wl_seat` を確認します。別の接続が全 Seat を取得している場合もあります。
+
+予備 Seat を増やしても解消しません。既存のウィンドウを RD から操作する回避策は未確認です。
 
 <a id="ime"></a>
 ## Windows RD で半角／全角が初回しか効かない
