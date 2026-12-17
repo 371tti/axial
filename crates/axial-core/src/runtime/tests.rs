@@ -1165,7 +1165,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .desktop
             .view(&server.control)
             .size_limits(hit.window.unwrap()),
-        Some([[2, i32::MAX as u32], [1, 3]])
+        Some(axial_management::SizeLimits {
+            min: [2, 1],
+            max: [i32::MAX as u32, 3]
+        })
     );
 
     // Surface-local coordinates on a magnified subsurface. A button grab

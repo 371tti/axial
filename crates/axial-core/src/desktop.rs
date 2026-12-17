@@ -141,8 +141,7 @@ impl DesktopView<'_> {
             .into(),
             tag,
             rect: Default::default(),
-            min: [limits[0][0], limits[1][0]],
-            max: [limits[0][1], limits[1][1]],
+            limits,
             minimized: false,
         })
     }
@@ -188,19 +187,16 @@ impl DesktopView<'_> {
     }
 
     /// Committed XDG size hints, in window geometry coordinates.
-    pub fn size_limits(&self, id: WindowId) -> Option<[[u32; 2]; 2]> {
+    pub fn size_limits(&self, id: WindowId) -> Option<axial_management::SizeLimits> {
         let root = self.desktop.windows.get(&id)?.wl_surface();
         Some(with_states(root, |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             let attrs = cached.current();
-            [
-                (attrs.min_size.w, attrs.max_size.w),
-                (attrs.min_size.h, attrs.max_size.h),
-            ]
-            .map(|(min, max)| {
-                let max = if max == 0 { i32::MAX } else { max };
-                [min.max(1) as u32, max as u32]
-            })
+            axial_management::SizeLimits {
+                min: [attrs.min_size.w, attrs.min_size.h].map(|n| n.max(1) as u32),
+                max: [attrs.max_size.w, attrs.max_size.h]
+                    .map(|n| if n == 0 { i32::MAX as u32 } else { n as u32 }),
+            }
         }))
     }
 

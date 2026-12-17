@@ -73,6 +73,6 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 
 ## Preview and Commit Consistency
 
-Interprocess communication uses a private pipe inherited as standard input/output, with one JSON object per line. When state changes during input, Core increments the revision and sends Windows in back-to-front order, Viewport, and Grid. The UI renders the same Plan produced by `complete`, `parse`, and `plan`, then passes it to `execute`. Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID, and camera movement is represented by a destination.
+Interprocess communication uses a private pipe inherited as standard input/output, with one JSON object per line. When state changes during input, Core increments the revision and sends Windows in back-to-front order, Viewport, and Grid. The UI renders the same Plan produced by `complete`, `parse`, and `plan`, then passes it to `execute`. Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` holds the resulting Viewport Rect. Preview and execution share this Rect and preserve the Viewport size.
 
 Immediately before applying, Core fetches current state and validates revision, targets, duplicates, coordinate range, grid, and size constraints. If the plan has expired, return the latest state and rejection reason and wait for a new confirmation. On success, WM updates everything in one event handling step and receives Configure responses asynchronously. Do not retain a layout tree.

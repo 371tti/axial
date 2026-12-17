@@ -171,10 +171,7 @@ fn text(c: &Context, x: f64, y: f64, size: f64, s: &str) -> Result<(), cairo::Er
 }
 
 fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(), cairo::Error> {
-    let mut view = plan.view;
-    if let Some(destination) = plan.destination {
-        view = axial_wmc::Rect::new(destination, view.size()).unwrap();
-    }
+    let view = plan.destination.unwrap_or(plan.view);
     // Subtract in world integers first so distant windows retain cell precision.
     let mut lo = view.origin().map(i128::from);
     let view_end = view.end();
@@ -219,7 +216,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
     let mut rows = std::collections::HashMap::new();
     for t in &plan.tiles {
         let (x, y, w, h) = project(t.rect);
-        let row = rows.entry((t.rect.origin(), t.rect.size())).or_insert(0);
+        let row = rows.entry(t.rect).or_insert(0);
         c.save()?;
         c.rectangle(x, y, w, h);
         c.clip();
@@ -228,7 +225,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
         let [a, b] = [0, 1].map(|i| t.rect.size()[i] / state.grid[i]);
         if let Some(id) = t.id {
             z += 1;
-            let win = state.windows.iter().find(|w| w.id == id).unwrap();
+            let win = state.window(id).unwrap();
             rgb(c, colors.text);
             text(c, x + 9., y + 24., 15., &format!("{z}  {}#{id}", win.name))?;
             if plan.destination.is_none() {

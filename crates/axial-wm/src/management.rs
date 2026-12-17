@@ -30,8 +30,8 @@ impl AxialWm {
         for tile in &plan.tiles {
             let Some(raw) = tile.id else { continue };
             let id = self.windows.iter().find(|w| w.id.get() == raw).unwrap().id;
-            if let Some(origin) = plan.destination {
-                self.focus_at(id, origin, desktop, &mut actions);
+            if let Some(target) = plan.destination {
+                self.focus_at(id, target, desktop, &mut actions);
                 return actions;
             }
             self.place(id, tile.rect, normal_state(), &mut actions);

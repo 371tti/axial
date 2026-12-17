@@ -333,12 +333,11 @@ impl AxialWm {
     fn focus_at(
         &mut self,
         id: WindowId,
-        origin: [i64; 2],
+        target: Rect,
         desktop: &DesktopView<'_>,
         actions: &mut Vec<Action>,
     ) {
-        let view = self.start_view(desktop);
-        view.rect = Rect::new(origin, view.rect.size()).unwrap();
+        self.start_view(desktop).rect = target;
         self.show(id, desktop, actions);
     }
 
@@ -603,7 +602,7 @@ impl WindowManager for AxialWm {
                 // an initial maximize request but before the first buffer.
                 let target = if window.fills() {
                     window.restore = Some(normal);
-                    view.full(grid, limits)
+                    limits.full(view.rect, grid)
                 } else {
                     Some(normal)
                 };
@@ -674,7 +673,8 @@ impl WindowManager for AxialWm {
                 } else if window.fills() && window.fullscreen == next_fullscreen {
                     window.rect
                 } else {
-                    let Some(target) = view.full(grid, desktop.size_limits(id).unwrap()) else {
+                    let Some(target) = desktop.size_limits(id).unwrap().full(view.rect, grid)
+                    else {
                         // Decline an impossible request without changing the current state.
                         actions.push(Action::Configure(
                             id,

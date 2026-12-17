@@ -73,6 +73,6 @@ Axial 本体が Seat ごとにセッション中の履歴をメモリに保持�
 
 ## プレビューと確定の整合性
 
-プロセス間通信は継承した標準入出力の非公開パイプで、1 行 1 JSON とする。Core は入力中に状態が変わると revision を進め、背面から順に並ぶ Window、Viewport、Grid を送る。UI は `complete`、`parse`、`plan` で得た同一の Plan を描画し、実行操作で `execute` に渡す。配置には [World 座標と Rect](wm.md#world-と-rect) を用い、空白は ID なし、カメラ移動は destination ありで表す。
+プロセス間通信は継承した標準入出力の非公開パイプで、1 行 1 JSON とする。Core は入力中に状態が変わると revision を進め、背面から順に並ぶ Window、Viewport、Grid を送る。UI は `complete`、`parse`、`plan` で得た同一の Plan を描画し、実行操作で `execute` に渡す。配置には [World 座標と Rect](wm.md#world-と-rect) を用い、空白は ID なし、カメラ移動は移動後の Viewport の Rect を `destination` に入れる。プレビューと実行はこの Rect を共有し、移動で Viewport の寸法は変えない。
 
 Core は適用直前に状態を再取得し、revision、対象、重複、座標範囲、グリッド、サイズ制約を検証する。失効時には最新状態と拒否理由を返し、再確定を待つ。成功時は同一イベント処理内で WM が一括更新し、Configure の応答は非同期に受ける。レイアウト木は残さない。

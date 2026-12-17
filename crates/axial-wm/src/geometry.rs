@@ -1,6 +1,6 @@
 use crate::animation::ViewMotion;
 use axial_core::Camera;
-use axial_management::Rect;
+use axial_management::{Rect, SizeLimits};
 
 /// Keep the integral part separate even at world positions outside f64's exact range.
 pub(super) fn translate(origin: &mut [i64; 2], fraction: &mut [f64; 2], delta: [f64; 2]) {
@@ -31,20 +31,13 @@ pub(super) struct Viewport {
 
 impl Viewport {
     pub fn new(rect: Rect, grid: [u32; 2]) -> Self {
-        let rect = Rect::new(rect.centered_on(rect, grid), rect.size()).unwrap();
+        let rect = rect.centered_on(rect, grid);
         Self {
             rect,
             scale: 1.,
             zoom_offset: [0.; 2],
             motion: None,
         }
-    }
-
-    pub fn full(self, grid: [u32; 2], limits: [[u32; 2]; 2]) -> Option<Rect> {
-        let min = axial_management::minimum_cells(limits.map(|[lo, _]| lo), grid);
-        self.rect
-            .grid_area(grid, min)
-            .filter(|rect| (0..2).all(|i| rect.size()[i] <= limits[i][1]))
     }
 
     pub fn normal(self) -> Camera {
@@ -98,12 +91,12 @@ pub(super) fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Opti
 pub(super) fn initial_rect(
     area: Rect,
     size: [u32; 2],
-    limits: [[u32; 2]; 2],
+    limits: SizeLimits,
     grid: [u32; 2],
     cascade: usize,
 ) -> Rect {
     let size = [0, 1].map(|i| {
-        let [min, max] = limits[i];
+        let [min, max] = limits.axis(i);
         let g = grid[i];
         let first = min.div_ceil(g);
         let last = max / g;
@@ -164,7 +157,7 @@ impl Resize {
         mut rect: Rect,
         delta: [f64; 2],
         grid: [u32; 2],
-        limits: [[u32; 2]; 2],
+        limits: SizeLimits,
         choose_edges: bool,
     ) -> Rect {
         if choose_edges {
@@ -177,7 +170,7 @@ impl Resize {
         let movement = self.motion.advance(delta, grid);
         for i in 0..2 {
             if movement[i] != 0 && self.edges[i] != 0 {
-                let next = resized(rect, i, self.edges[i], movement[i], grid[i], limits[i]);
+                let next = resized(rect, i, self.edges[i], movement[i], grid[i], limits.axis(i));
                 self.active |= next != rect;
                 rect = next;
             }
@@ -265,7 +258,10 @@ mod tests {
     #[test]
     fn resizing_after_another_seat_moves_the_window_keeps_the_new_fixed_edge() {
         let mut drag = Resize::default();
-        let limits = [[1, 2000]; 2];
+        let limits = SizeLimits {
+            min: [1; 2],
+            max: [2000; 2],
+        };
         let r = Rect::new([128, 240], [512, 384]).unwrap();
         let r = drag.motion(r, [-65., 0.], [128, 48], limits, true);
         assert_eq!(r.origin(), [0, 240]);

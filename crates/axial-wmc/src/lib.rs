@@ -279,7 +279,9 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
         destination: None,
         tiles: vec![],
     };
-    validate_grid(state)?;
+    if state.grid.contains(&0) {
+        return Err("grid dimensions must be positive".into());
+    }
     match command {
         Command::Move(id) => {
             let w = window(state, *id)?;
@@ -302,31 +304,19 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
                 .view
                 .grid_area(state.grid, measured.min)
                 .ok_or("Layout coordinate overflow")?;
-            let cells = [0, 1].map(|i| area.size()[i] / state.grid[i]);
-            measured.emit(state.grid, area.origin(), cells, &mut plan.tiles)?;
+            measured.emit(state.grid, area, &mut plan.tiles);
         }
     }
     state.validate(&plan)?;
     Ok(plan)
 }
-fn validate_grid(s: &State) -> Result<(), String> {
-    if s.grid.contains(&0) {
-        Err("grid dimensions must be positive".into())
-    } else {
-        Ok(())
-    }
-}
 fn window(s: &State, id: u64) -> Result<&Window, String> {
-    s.windows
-        .iter()
-        .find(|w| w.id == id)
-        .ok_or_else(|| format!("unknown window #{id}"))
+    s.window(id).ok_or_else(|| format!("unknown window #{id}"))
 }
-/// Measure once from the leaves up. Fixed spans count towards their parent's
-/// minimum, even when an enclosing group has a different split axis.
+
 struct Measured {
     min: [u32; 2],
-    fixed: Option<u32>,
+    fixed: bool,
     content: Content,
 }
 
@@ -340,10 +330,7 @@ impl Measured {
         let (min, content) = match layout {
             Layout::Window(id) => {
                 let w = window(state, *id)?;
-                (
-                    axial_management::minimum_cells(w.min, state.grid),
-                    Content::Leaf(Some(*id)),
-                )
+                (w.limits.minimum_cells(state.grid), Content::Leaf(Some(*id)))
             }
             Layout::Empty => ([1; 2], Content::Leaf(None)),
             Layout::Horizontal(items) | Layout::Vertical(items) | Layout::Overlay(items) => {
@@ -352,6 +339,9 @@ impl Measured {
                     Layout::Vertical(_) => Some(1),
                     _ => None,
                 };
+                if items.is_empty() {
+                    return Err("Empty layout group".into());
+                }
                 let mut min = [0u32; 2];
                 let mut children = Vec::with_capacity(items.len());
                 for item in items {
@@ -364,7 +354,7 @@ impl Measured {
                                 child.min[i]
                             ));
                         }
-                        child.fixed = Some(span);
+                        child.fixed = true;
                         child.min[i] = span;
                     }
                     for (i, extent) in min.iter_mut().enumerate() {
@@ -381,63 +371,47 @@ impl Measured {
         };
         Ok(Self {
             min,
-            fixed: None,
+            fixed: false,
             content,
         })
     }
 
-    fn emit(
-        &self,
-        grid: [u32; 2],
-        mut origin: [i64; 2],
-        mut cells: [u32; 2],
-        out: &mut Vec<Tile>,
-    ) -> Result<(), String> {
+    // The checked root contains every child. Only a split changes its axis.
+    fn emit(&self, grid: [u32; 2], rect: Rect, out: &mut Vec<Tile>) {
         match &self.content {
-            Content::Leaf(id) => {
-                let size = [pixels(cells[0], grid[0])?, pixels(cells[1], grid[1])?];
-                out.push(Tile {
-                    id: *id,
-                    rect: Rect::new(origin, size).ok_or("Layout coordinate overflow")?,
-                });
-            }
+            Content::Leaf(id) => out.push(Tile { id: *id, rect }),
             Content::Group(None, children) => {
                 for child in children {
-                    child.emit(grid, origin, cells, out)?;
+                    child.emit(grid, rect, out);
                 }
             }
             Content::Group(Some(axis), children) => {
                 let i = *axis;
-                let sizes = distribute(children, i, cells[i]);
-                for (child, span) in children.iter().zip(sizes) {
-                    cells[i] = span;
-                    child.emit(grid, origin, cells, out)?;
-                    origin[i] = origin[i]
-                        .checked_add(pixels(span, grid[i])?.into())
-                        .ok_or("Layout coordinate overflow")?;
+                let mut origin = rect.origin();
+                let mut size = rect.size();
+                let spans = distribute(children, i, size[i] / grid[i]);
+                for (child, cells) in children.iter().zip(spans) {
+                    size[i] = cells * grid[i];
+                    let part = Rect::new(origin, size).unwrap();
+                    child.emit(grid, part, out);
+                    origin[i] = part.end()[i];
                 }
             }
         }
-        Ok(())
     }
-}
-
-fn pixels(cells: u32, step: u32) -> Result<u32, String> {
-    cells
-        .checked_mul(step)
-        .ok_or_else(|| "Layout pixel size overflow".into())
 }
 
 fn distribute(children: &[Measured], axis: usize, mut remaining: u32) -> Vec<u32> {
     let mut sizes = Vec::with_capacity(children.len());
     let mut free = Vec::new();
     for (i, child) in children.iter().enumerate() {
-        if let Some(n) = child.fixed {
-            remaining -= n
+        let min = child.min[axis];
+        if child.fixed {
+            remaining -= min;
         } else {
-            free.push(i)
+            free.push(i);
         }
-        sizes.push(child.min[axis]);
+        sizes.push(min);
     }
     // Reserve large minima first, then distribute the remainder in source order.
     while !free.is_empty() {
@@ -495,14 +469,20 @@ mod tests {
                     title: "Vulkan Documentation".into(),
                     process: "firefox".into(),
                     tag: "dev".into(),
-                    min: [20, 10],
+                    limits: SizeLimits {
+                        min: [20, 10],
+                        ..Default::default()
+                    },
                     rect: Rect::new([0, 0], [30, 20]).unwrap(),
                     ..Window::default()
                 },
                 Window {
                     id: 24,
                     name: "Alacritty".into(),
-                    min: [10, 20],
+                    limits: SizeLimits {
+                        min: [10, 20],
+                        ..Default::default()
+                    },
                     rect: Rect::new([0, 0], [20, 20]).unwrap(),
                     ..Window::default()
                 },
@@ -542,7 +522,7 @@ mod tests {
     fn resize_snaps_client_edges_and_rejects_impossible_sizes() {
         let mut s = state();
         s.windows[0].rect = Rect::new([-13, 5], [33, 22]).unwrap();
-        s.windows[0].max = [40, 0];
+        s.windows[0].limits.max[0] = 40;
         let resize = |args: &str| plan(&parse(&format!("resize Firefox#12 {args}"))?, &s);
         assert_eq!(
             resize("4").unwrap().tiles[0].rect,
@@ -611,19 +591,22 @@ mod tests {
         assert!(plan(&parse("call Firefox#12:1 | Alacritty#24").unwrap(), &s).is_err());
 
         let mut overflow = s.clone();
-        overflow.windows[0].min[1] = 100;
-        overflow.windows[1].min[1] = 120;
+        overflow.windows[0].limits.min[1] = 100;
+        overflow.windows[1].limits.min[1] = 120;
         let p = plan(&parse("call Firefox#12 | Alacritty#24").unwrap(), &overflow).unwrap();
         assert_eq!(p.tiles[0].rect.origin()[1], 0);
         assert_eq!(p.tiles[1].rect.origin()[1], 0);
 
         let moved = plan(&parse("move Firefox#12").unwrap(), &s).unwrap();
-        assert_eq!(moved.destination, Some([-40, -30]));
+        assert_eq!(moved.destination, Rect::new([-40, -30], s.view.size()));
     }
 
     #[test]
     fn stale_or_modified_transaction_is_rejected_as_a_whole() {
         let mut s = state();
+        let mut moved = plan(&Command::Move(12), &s).unwrap();
+        moved.destination = Rect::new(moved.destination.unwrap().origin(), [1, 1]);
+        assert!(s.validate(&moved).is_err());
         let mut p = plan(&parse("call A#12 | B#24").unwrap(), &s).unwrap();
         s.revision += 1;
         assert!(s.validate(&p).is_err());
@@ -633,14 +616,14 @@ mod tests {
         assert!(s.validate(&p).is_err());
         let origin = p.tiles[1].rect.origin();
         p.tiles[1].rect = Rect::new([origin[0] - 1, origin[1]], p.tiles[1].rect.size()).unwrap();
-        s.windows[1].min[0] = 70;
+        s.windows[1].limits.min[0] = 70;
         assert!(s.validate(&p).is_err());
     }
 
     #[test]
     fn minimums_remainder_and_fixed_groups_preserve_order() {
         let mut s = state();
-        s.windows[0].min[0] = 51;
+        s.windows[0].limits.min[0] = 51;
         let p = plan(&parse("call A#12 | _ | B#24").unwrap(), &s).unwrap();
         assert_eq!(
             p.tiles.iter().map(|t| t.rect.size()[0]).collect::<Vec<_>>(),

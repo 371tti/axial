@@ -376,7 +376,7 @@ impl AxialWm {
                 edges[axis],
                 distance,
                 grid,
-                desktop.size_limits(id).unwrap()[axis],
+                desktop.size_limits(id).unwrap().axis(axis),
             );
             if next == source {
                 return;

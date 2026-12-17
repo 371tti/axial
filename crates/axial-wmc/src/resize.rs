@@ -46,7 +46,7 @@ pub(super) fn rect(
     dimensions: [Option<Length>; 2],
 ) -> Result<Rect, String> {
     let view = state.view.size();
-    let min = axial_management::minimum_cells(window.min, state.grid);
+    let min = window.limits.minimum_cells(state.grid);
     let full = state.view.grid_area(state.grid, min);
     let mut origin = window.rect.origin();
     let mut size = window.rect.size();

@@ -34,20 +34,34 @@ impl Rect {
         )
     }
 
+    pub fn aligned(self, grid: [u32; 2]) -> bool {
+        (0..2).all(|i| {
+            self.lo[i].rem_euclid(grid[i].into()) == 0 && self.size()[i].is_multiple_of(grid[i])
+        })
+    }
+
+    fn margin(self, grid: [u32; 2]) -> [u32; 2] {
+        [0, 1].map(|i| self.size()[i] % grid[i] / 2)
+    }
+
     /// Center whole cells in this viewport. Client minima can extend the
     /// layout past the top or right edge, without moving its grid origin.
     pub fn grid_area(self, grid: [u32; 2], min_cells: [u32; 2]) -> Option<Self> {
         let size = self.size();
-        let origin = [0, 1].map(|i| self.lo[i] + i64::from(size[i] % grid[i] / 2));
+        let margin = self.margin(grid);
+        let origin = [0, 1].map(|i| self.lo[i] + i64::from(margin[i]));
         let [w, h] = [0, 1].map(|i| (size[i] / grid[i]).max(min_cells[i]).checked_mul(grid[i]));
         Self::new(origin, [w?, h?])
     }
 
     /// Nearest legal viewport origin, with ties toward positive coordinates.
     /// Work in doubled coordinates to preserve half pixels at either World limit.
-    pub fn centered_on(self, target: Rect, grid: [u32; 2]) -> [i64; 2] {
-        let margin = [0, 1].map(|i| self.size()[i] % grid[i] / 2);
-        self.centered_origin(target, grid, margin)
+    pub fn centered_on(self, target: Rect, grid: [u32; 2]) -> Self {
+        Self::new(
+            self.centered_origin(target, grid, self.margin(grid)),
+            self.size(),
+        )
+        .unwrap()
     }
 
     /// Align the grid intersection at the lower-left inset of this rectangle.
@@ -97,8 +111,8 @@ mod tests {
         let view = Rect::new([0, 0], [2161, 3841]).unwrap();
         for limit in [i64::MIN, i64::MAX - 1] {
             let target = Rect::new([limit; 2], [1; 2]).unwrap();
-            let aligned = Rect::new(view.centered_on(target, grid), view.size()).unwrap();
-            assert_eq!(aligned.centered_on(aligned, grid), aligned.origin());
+            let aligned = view.centered_on(target, grid);
+            assert_eq!(aligned.centered_on(aligned, grid), aligned);
             let [x, y] = aligned.grid_area(grid, [1, 1]).unwrap().origin();
             assert_eq!([x % 120, y % 135], [0, 0]);
         }
