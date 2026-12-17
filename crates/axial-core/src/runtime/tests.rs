@@ -125,6 +125,7 @@ impl WindowManager for FixedLayout {
                     LayoutItem::Window(WindowPlacement {
                         window: w.id,
                         accepts_input: true,
+                        outline: None,
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
                         size: w.size.unwrap().map(|n| f64::from(n) * 2.),
@@ -770,6 +771,25 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    // The focus ring follows XDG geometry, including its offset from the
+    // buffer. The covered edge still belongs to the same input surface.
+    let edge = [8., 7.];
+    let hit = server.desktop.hit_on(&layout, None, edge, 0)?.unwrap();
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.outline = Some([1.; 4]);
+    let framed = server.desktop.draw(&layout)?;
+    let frame = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &framed.items, 0.)?;
+    assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 8], [255; 4]);
+    assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 6], *pixel(6, 7));
+    assert!(server.desktop.hit_on(&layout, None, edge, 0)? == Some(hit));
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.outline = None;
     // A window copy is clipped to its own geometry, independent of the camera.
     let id = server.desktop.windows.keys().copied().next().unwrap();
     let (window, size) = server.desktop.draw_window(id, None)?;

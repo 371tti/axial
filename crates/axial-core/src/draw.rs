@@ -148,6 +148,16 @@ struct Element<'a> {
 }
 
 impl Element<'_> {
+    fn guide(rect: [f64; 4], color: [f32; 4], effect: Effect) -> Self {
+        Self {
+            rect,
+            transition: None,
+            effect,
+            scale: 1.,
+            source: Source::Guide(color),
+        }
+    }
+
     fn current_rect(&self) -> [f64; 4] {
         self.transition.map_or(self.rect, |t| t.sample(self.rect))
     }
@@ -286,13 +296,7 @@ impl Desktop {
                     color,
                     effect,
                 } => {
-                    if visit(Element {
-                        rect: *rect,
-                        transition: None,
-                        effect: *effect,
-                        scale: 1.,
-                        source: Source::Guide(*color),
-                    })? {
+                    if visit(Element::guide(*rect, *color, *effect))? {
                         return Ok(());
                     }
                 }
@@ -353,6 +357,20 @@ impl Desktop {
                         axial_wl::WaylandControl::set_popup_bounds(window, origin, size);
                     }
                     let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
+                        // Traversal is front to back. Keep menus and IME popups
+                        // above the ring, and leave all input geometry intact.
+                        if drawing
+                            && root == window
+                            && let Some(color) = w.outline
+                        {
+                            for rect in crate::outline(projection.rect(size.map(f64::from))) {
+                                if rect[3] > 0.
+                                    && visit(Element::guide(rect, color, Effect::default()))?
+                                {
+                                    return Ok(true);
+                                }
+                            }
+                        }
                         let mut result = Ok(false);
                         self.tree(root, origin, |surface, content, local, state| {
                             let anchor = projection.offset(local);

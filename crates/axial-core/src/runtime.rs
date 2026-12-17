@@ -1048,9 +1048,7 @@ impl<W: WindowManager> Runtime<W> {
                     Ok(screens[screen_id].targets[index])
                 };
                 let layout_start = self.renderer.timing().map(|_| Instant::now());
-                let layout = self
-                    .wm
-                    .layout(&self.desktop.view_for(&self.control, viewport), now);
+                let layout = self.render_layout(viewport, now);
                 let layout_time = layout_start.map(|start| start.elapsed());
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
                 if !locked && viewport == self.desktop.active && !virtual_due {
@@ -1550,6 +1548,7 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         self.control.focus(target);
+        self.desktop.dirty |= Damage::WM;
     }
 }
 

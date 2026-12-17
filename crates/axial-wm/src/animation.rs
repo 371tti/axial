@@ -207,13 +207,7 @@ pub(super) fn viewport_frame(
 fn viewport_outline(normal: Camera, camera: Camera, output: [u32; 2]) -> [[f64; 4]; 4] {
     let [x, y] = camera.screen_position(normal.origin, normal.fractional_offset);
     let [w, h] = output.map(|n| f64::from(n) * camera.scale / normal.scale);
-    let line = 2_f64.min(w / 2.).min(h / 2.);
-    [
-        [x, y, w, line],
-        [x, y + h - line, w, line],
-        [x, y + line, line, h - 2. * line],
-        [x + w - line, y + line, line, h - 2. * line],
-    ]
+    axial_core::outline([x, y, w, h])
 }
 
 /// A sampled World rectangle. Keep subpixel offsets separate from large origins.
@@ -314,6 +308,10 @@ impl Window {
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,
+            outline: (!self.fullscreen
+                && !self.minimized
+                && desktop.viewport_focus.contains(&self.id))
+            .then_some([0.035, 0.52, 1., 1.]),
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),

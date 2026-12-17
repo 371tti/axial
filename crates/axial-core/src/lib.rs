@@ -217,10 +217,23 @@ pub enum LayoutItem {
     Rectangle(RectanglePlacement),
 }
 
+/// Two-pixel inner edges, with no overlap at the corners.
+pub fn outline([x, y, w, h]: [f64; 4]) -> [[f64; 4]; 4] {
+    let line = 2_f64.min(w / 2.).min(h / 2.);
+    [
+        [x, y, w, line],
+        [x, y + h - line, w, line],
+        [x, y + line, line, h - 2. * line],
+        [x + w - line, y + line, line, h - 2. * line],
+    ]
+}
+
 pub struct WindowPlacement {
     pub window: WindowId,
     /// A fading window may remain visible after it stops accepting new input.
     pub accepts_input: bool,
+    /// Screen-space outline below popups, in linear premultiplied RGBA.
+    pub outline: Option<[f32; 4]>,
     pub origin: [i64; 2],
     /// Subpixel translation in world units while moving with a fractional camera.
     pub fractional_offset: [f64; 2],

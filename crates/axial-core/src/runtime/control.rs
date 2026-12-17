@@ -456,6 +456,28 @@ impl<W: WindowManager> Runtime<W> {
         self.wm.layout(&desktop, now)
     }
 
+    pub(super) fn render_layout(&self, id: usize, now: Instant) -> Layout {
+        let mut view = self.desktop.view_for(&self.control, id);
+        // The selected Seat belongs to the current input dispatch. A frame
+        // can be scheduled later, after that selection has been restored.
+        let others = self
+            .controls
+            .seats
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter_map(|(index, seat)| seat.viewport.map(|v| (index, v)));
+        for (index, viewport) in std::iter::once((0, self.desktop.active)).chain(others) {
+            if viewport == id
+                && let Some(root) = self.control.keyboard_focus_for(index)
+                && let Some(window) = self.desktop.id(&root)
+            {
+                view.viewport_focus.push(window);
+            }
+        }
+        self.wm.layout(&view, now)
+    }
+
     pub(super) fn cursors(&self, id: usize, camera: Camera) -> impl Iterator<Item = Cursor<'_>> {
         let desktop = &self.desktop;
         let size = desktop.views[&id].size;

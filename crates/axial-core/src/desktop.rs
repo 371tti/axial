@@ -31,6 +31,8 @@ pub struct DesktopView<'a> {
     pub seat: usize,
     pub pointer_position: [f64; 2],
     pub focused_window: Option<WindowId>,
+    /// Keyboard focus of the Seats assigned to this Viewport, for rendering only.
+    pub viewport_focus: Vec<WindowId>,
     display: DisplayHandle,
 }
 
@@ -343,6 +345,7 @@ impl Desktop {
             seat: control.selected_seat(),
             pointer_position: self.pointer,
             focused_window,
+            viewport_focus: Vec::new(),
             display: control.display_handle(),
         }
     }

@@ -73,9 +73,7 @@ impl<W: WindowManager> Runtime<W> {
                 && !view.scene.affected(&self.desktop.changed)
                 && !output.is_some_and(|i| screens[i].dirty)
             {
-                let layout = self
-                    .wm
-                    .layout(&self.desktop.view_for(&self.control, id), now);
+                let layout = self.render_layout(id, now);
                 if !layout.next_frame {
                     let cursors = self
                         .cursors(id, layout.camera)
@@ -111,9 +109,7 @@ impl<W: WindowManager> Runtime<W> {
                 None => self.control.capture_in_use(CaptureSource::Virtual(id)),
             };
             if visible {
-                let layout = self
-                    .wm
-                    .layout(&self.desktop.view_for(&self.control, id), now);
+                let layout = self.render_layout(id, now);
                 if self
                     .desktop
                     .inhibitor_visible(&layout, id, |s| self.control.inhibits_idle(s))?

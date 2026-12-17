@@ -818,11 +818,13 @@ impl WaylandControl {
             .set_focus(&mut self.state, surface, SERIAL_COUNTER.next_serial());
     }
 
+    pub fn keyboard_focus_for(&self, index: usize) -> Option<WlSurface> {
+        self.inputs[index].get_keyboard().unwrap().current_focus()
+    }
+
     pub fn focused_elsewhere(&self, surface: &WlSurface) -> bool {
-        self.inputs.iter().enumerate().any(|(i, seat)| {
-            i != self.selected
-                && seat.get_keyboard().unwrap().current_focus().as_ref() == Some(surface)
-        })
+        (0..self.inputs.len())
+            .any(|i| i != self.selected && self.keyboard_focus_for(i).as_ref() == Some(surface))
     }
 
     pub fn shortcuts_inhibited(&self) -> bool {
