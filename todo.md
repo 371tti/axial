@@ -32,9 +32,9 @@
   - [ ] 手元・RD・MCP の表示範囲を離す。ショートカット・端末・DMS 経由の起動、ダイアログ、サブメニューが操作側に開き、他のカメラとフォーカスが変わらないことを確認する。
 
 - [ ] **#66 P1 grim と PrintScreen**
-  - [x] 単体の grim に物理出力の取得を許可。PrintScreen は操作中の Viewport だけを撮り、設定した編集アプリに渡す。
+  - [x] 単体の grim に物理出力の取得を許可。PrintScreen は操作中の Viewport だけを grim で撮影し、PNG を直接保存する。
   - [ ] 縦横 2 画面で `grim all.png`、`grim -o DP-5-Viewport one.png`（名前は実機に合わせる）、`grim -g "40,60 320x240" crop.png` の位置・向き・サイズを確認。ロック中は物理画面を撮れないこと。
-  - [ ] 手元と RD で PrintScreen を押し、操作側の画像だけを Spectacle で編集・保存・コピーできること。
+  - [ ] 手元と RD で PrintScreen を押し、編集アプリが開かず、操作側の画像だけが PNG で保存されること。
 
 - [ ] **#67 P1 DMS のクリップボード履歴**
   - [x] 履歴用のプロセスに data-control を許可し、Mod + V に DMS の履歴を割り当て。

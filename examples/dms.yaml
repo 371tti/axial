@@ -4,10 +4,8 @@ shell_helpers: [/usr/bin/qs]
 clipboard_helpers: [/usr/bin/dms]
 theme: relative
 
-# Optional: edit Print Screen captures in Spectacle via Xwayland.
-xwayland: true
 shortcuts:
-  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
+  screenshot_editor: []  # Print Screen saves a PNG directly with grim.
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
     Mod+V: [dms, ipc, call, clipboard, toggle]

@@ -4,7 +4,7 @@
 # Validate with target/debug/axial --check-config --config ./config.yaml
 
 # Session — restart to apply
-# See examples/dms.yaml for DMS, clipboard history and Print Screen editing.
+# See examples/dms.yaml for DMS, clipboard history and grim screenshots.
 # Commands are arrays containing an executable followed by its arguments.
 xwayland: false         # Start xwayland-satellite on demand for X11 applications
 shell: []               # Use [dms, run] to start Dux Modular Shell

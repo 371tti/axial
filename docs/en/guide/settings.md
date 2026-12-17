@@ -170,7 +170,7 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ### Dux Modular Shell (DMS) example
 
-On Arch Linux / CachyOS, run `sudo pacman -S dux-shell grim` to install [DMS](https://duxlabs.dev/docs/dms/installation/) and the capture tool. This example also uses `spectacle`, `xwayland-satellite`, and `xorg-xwayland` to edit Print Screen captures.
+On Arch Linux / CachyOS, run `sudo pacman -S dux-shell grim` to install [DMS](https://duxlabs.dev/docs/dms/installation/) and the capture tool.
 
 [Download the example](../../../examples/dms.yaml) and merge it into `~/.config/axial/config.yaml`. Add entries under your existing `shortcuts` and `commands` keys to avoid duplicate keys. Disable any separate DMS systemd autostart, then log in again.
 
@@ -180,10 +180,8 @@ shell_helpers: [/usr/bin/qs]
 clipboard_helpers: [/usr/bin/dms]
 theme: relative
 
-# Optional: edit Print Screen captures in Spectacle via Xwayland.
-xwayland: true
 shortcuts:
-  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
+  screenshot_editor: []  # Print Screen saves a PNG directly with grim.
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
     Mod+V: [dms, ipc, call, clipboard, toggle]
@@ -193,7 +191,7 @@ Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc cal
 
 Open DMS history with **Mod + V**, select an item, then press **Ctrl + V** in the destination app. DMS collects and stores history.
 
-**Print Screen** captures the active Viewport with grim and opens it in Spectacle. To save PNGs automatically, use `screenshot_editor: []`. Omit `xwayland: true` if you have no other X11 apps. See [terminal captures and output selection](sharing.md#screenshots).
+**Print Screen** uses grim to capture the active Viewport and save it directly as a PNG. See [terminal captures and output selection](sharing.md#screenshots).
 
 `theme: relative` follows the colors published by the XDG Settings portal.
 
