@@ -56,14 +56,7 @@ pub struct View {
 
 impl View {
     pub fn open(name: String, create: Option<[u32; 2]>) -> Result<Self> {
-        ensure!(
-            !name.is_empty()
-                && name.len() <= 32
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
-            "invalid viewport name"
-        );
+        check_name(&name)?;
         let mut socket = views()?;
         if let Some([width, height]) = create {
             writeln!(socket, "create {name} {width}x{height}")?;
@@ -83,6 +76,9 @@ impl View {
             Some(ControlMessageOwned::ScmRights(fds)) if fds.len() == 1 => {
                 // SCM_RIGHTS transfers a fresh descriptor owned by this process.
                 unsafe { UnixStream::from_raw_fd(fds[0]) }
+            }
+            _ if create.is_some() => {
+                bail!("could not create viewport; choose a unique name and a supported size")
             }
             _ => bail!("viewport was rejected or disappeared"),
         };
@@ -109,6 +105,17 @@ impl View {
     }
 }
 
+pub fn check_name(name: &str) -> Result<()> {
+    ensure!(
+        (1..=32).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+        "names must contain 1–32 ASCII letters, digits, '-' or '_'"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum Input {
     Move(u32, u32),
@@ -119,14 +126,29 @@ pub enum Input {
 }
 
 pub struct Seat {
+    pub name: String,
     stream: BufStream<tokio::net::UnixStream>,
     target: String,
 }
 
+pub struct SeatInfo {
+    pub origin: [i64; 2],
+    pub pointer: [f64; 2],
+    pub scale: f64,
+    pub focus: Option<u64>,
+}
+
+pub enum CameraCommand {
+    View([i64; 2]),
+    Pan([i64; 2]),
+    Zoom(f64),
+}
+
 impl Seat {
     pub async fn claim(owner: &str, view: &View) -> Result<Self> {
-        ensure!(!owner.chars().any(char::is_whitespace), "invalid seat name");
+        check_name(owner)?;
         let mut seat = Self {
+            name: owner.to_owned(),
             stream: BufStream::new(
                 tokio::net::UnixStream::connect(socket("pool")?)
                     .await
@@ -136,27 +158,69 @@ impl Seat {
         };
         seat.command(format!("claim {owner}"))
             .await
-            .context("no spare seat")?;
+            .context("cannot claim seat; check the name and spare seat availability")?;
         seat.command(format!("{} attach {}", seat.target, view.name))
             .await?;
         Ok(seat)
     }
 
-    async fn command(&mut self, mut cmd: String) -> Result<()> {
+    async fn command(&mut self, mut cmd: String) -> Result<String> {
+        ensure!(
+            cmd.len() < 256 && !cmd.contains(['\n', '\r']),
+            "expected a single short command"
+        );
         cmd.push('\n');
         self.stream.write_all(cmd.as_bytes()).await?;
         self.stream.flush().await?;
         let mut reply = String::new();
-        ensure!(
-            self.stream.read_line(&mut reply).await? != 0,
-            "seat connection closed"
-        );
-        ensure!(
-            reply.starts_with("OK"),
-            "input rejected: {}",
-            reply.trim_end()
-        );
-        Ok(())
+        if self.stream.read_line(&mut reply).await? == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "seat connection closed",
+            )
+            .into());
+        }
+        let body = reply
+            .strip_prefix("OK ")
+            .with_context(|| format!("seat command rejected: {}", reply.trim_end()))?;
+        Ok(body.trim_end().to_owned())
+    }
+
+    pub async fn info(&mut self) -> Result<SeatInfo> {
+        let reply = self.command(format!("{} info", self.target)).await?;
+        let fields: Vec<_> = reply.split_ascii_whitespace().collect();
+        let [_, _, x, y, left, bottom, scale, focus] = fields.as_slice() else {
+            bail!("invalid seat info");
+        };
+        let focus = focus.parse()?;
+        Ok(SeatInfo {
+            origin: [left.parse()?, bottom.parse()?],
+            pointer: [x.parse()?, y.parse()?],
+            scale: scale.parse()?,
+            focus: (focus != 0).then_some(focus),
+        })
+    }
+
+    pub async fn camera(&mut self, command: CameraCommand) -> Result<SeatInfo> {
+        let cmd = match command {
+            CameraCommand::View([x, y]) => format!("view {x} {y}"),
+            CameraCommand::Pan([x, y]) => format!("pan {x} {y}"),
+            CameraCommand::Zoom(scale) => format!("zoom {scale}"),
+        };
+        self.command(format!("{} {cmd}", self.target)).await?;
+        self.info().await
+    }
+
+    pub async fn windows(&mut self) -> Result<axial_management::State> {
+        let reply = self.command(format!("{} windows", self.target)).await?;
+        Ok(serde_json::from_str(&reply)?)
+    }
+
+    pub async fn wmc(&mut self, command: &str) -> Result<axial_management::Plan> {
+        let reply = self
+            .command(format!("{} wmc {command}", self.target))
+            .await?;
+        Ok(serde_json::from_str(&reply)?)
     }
 
     pub async fn input(&mut self, event: Input) -> Result<()> {
@@ -168,6 +232,7 @@ impl Seat {
             Input::Key(code, pressed) => format!("key {code} {}", state(pressed)),
             Input::Scroll(x, y) => format!("scroll {x} {y}"),
         };
-        self.command(format!("{} {cmd}", self.target)).await
+        self.command(format!("{} {cmd}", self.target)).await?;
+        Ok(())
     }
 }

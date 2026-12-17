@@ -35,7 +35,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-wmc` | UI 非依存の検索・補完、構文解析、配置計算、実行要求 |
 | `axial-wmc-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
 | `axial-desktop` | RD と MCP が共有するローカルの Viewport 取得、Wayland 転送、Seat 入力 |
-| `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画像の観察と入力 |
+| `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画面の観察、入力、カメラとウィンドウの操作 |
 | `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の符号化と復号 |
 | `axial-rd-protocol` | RD のサーバーとクライアントが共有する通信形式 |
 | `axial-rd-video` | AV1 の符号化・復号、色変換と表示。Linux は Vulkan Video、Windows クライアントは D3D11 Video と DXGI |

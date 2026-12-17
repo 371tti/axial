@@ -54,7 +54,7 @@ impl Viewport {
         camera
     }
 
-    pub fn mod_zoom(&mut self, scale: f64) {
+    pub fn zoom_centered(&mut self, scale: f64) {
         self.zoom_offset = [0.; 2];
         self.scale = 1.;
         self.zoom_at(self.rect.size().map(|n| f64::from(n) / 2.), scale);
@@ -230,7 +230,7 @@ mod tests {
         let rect = Rect::new([1 << 60, -(1 << 60)], [801, 601]).expect("valid distant rectangle");
         let mut view = Viewport::new(rect, [1; 2]);
         let center = [rect.origin()[0] + 400, rect.origin()[1] + 300];
-        view.mod_zoom(0.5);
+        view.zoom_centered(0.5);
         assert_eq!(
             view.camera().screen_position(center, [0.5; 2]),
             [400.5, 300.5]
@@ -247,7 +247,7 @@ mod tests {
                 assert!((after[i] - cursor[i]).abs() < 1e-8);
             }
         }
-        view.mod_zoom(1.);
+        view.zoom_centered(1.);
         assert_eq!(view.camera().origin, view.normal().origin);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
     }

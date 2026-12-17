@@ -35,7 +35,7 @@ Axis-aligned rectangles are the basic unit, composited with the GPU Graphics Pip
 | `axial-wmc` | UI-independent search and completion, parsing, placement calculation, execution requests |
 | `axial-wmc-ui` | Separate-process Wayland input panel and placement preview |
 | `axial-desktop` | Local Viewport access, Wayland transfer and Seat input shared by RD and MCP |
-| `axial-mcp` | Separate stdio server launched by an MCP host for screen observation and input |
+| `axial-mcp` | Separate stdio server launched by an MCP host for screen observation, input, camera control and window management |
 | `axial-rd-server` / `axial-rd-client` | Remote connections, input transport, video encoding and decoding |
 | `axial-rd-protocol` | Communication format shared by RD server and client |
 | `axial-rd-video` | AV1 encoding and decoding, color conversion and presentation. Vulkan Video on Linux. D3D11 Video and DXGI on the Windows client |

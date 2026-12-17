@@ -147,6 +147,30 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
 
 #[test]
 #[ignore = "requires a working Vulkan device"]
+fn camera_commands_share_a_view_but_never_retarget_a_seat() -> io::Result<()> {
+    let mut session = Session::start()?;
+    let mut alice = session.connect("alice")?;
+    let mut bob = session.connect("bob")?;
+    assert_eq!(bob.request("attach alice")?, "OK");
+    assert_eq!(alice.request("view -160 0")?, "OK");
+    assert_eq!(bob.request("pan 16 -32")?, "OK");
+    assert_eq!(alice.request("zoom 1.5")?, "OK");
+    let state = "OK 96 64 48 32 -144 -32 1.5 0";
+    assert_eq!(bob.request("info")?, state);
+    for command in [
+        "target 0 0 view 0 0",
+        "target 0 0 windows",
+        "zoom NaN",
+        "pan -9223372036854775808 0",
+    ] {
+        assert!(bob.request(command)?.starts_with("ERR "), "{command}");
+    }
+    assert_eq!(alice.request("info")?, state);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working Vulkan device"]
 fn shared_viewport_keeps_each_seats_modifiers_and_pointer_independent() -> io::Result<()> {
     let mut session = Session::start()?;
     let mut alice = session.connect("alice")?;

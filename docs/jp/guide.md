@@ -56,6 +56,6 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 30 --ag
 
 リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。起動時に画面とモードを自動選択します。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。[MCP サーバー](guide/viewport.md#axial-mcp) も `/usr/local/bin/axial-mcp` にインストールします。`./install.sh uninstall` でログイン項目、ランチャー、MCP サーバーを削除します。
 
-ChatGPT Desktop または Codex を検出すると、未登録の場合に限り MCP の登録を確認します。画面の閲覧とキーボード・マウス操作を許可する場合は `y` を入力します。Enter で見送れます。アンインストール時には、このスクリプトが登録し、その後変更されていない設定だけを解除します。
+ChatGPT Desktop または Codex を検出すると、未登録の場合に限り MCP の登録を確認します。画面の閲覧、共有ウィンドウの一覧取得・配置、カメラとキーボード・マウスの操作を許可する場合は `y` を入力します。Enter で見送れます。アンインストール時には、このスクリプトが登録し、その後変更されていない設定だけを解除します。
 
 登録後はリポジトリ内の `target/session/` のコピーを使います。開発用にビルドし直しただけでは更新されません。更新時は `./install.sh` で再登録してからログインし直してください。ランチャーの編集内容は再登録時に上書きされます。

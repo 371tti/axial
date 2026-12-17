@@ -41,7 +41,8 @@ For manual registration, use the following settings. If the host does not pass t
 
 - Enable `capture: true`. For read-only access to an existing display, use e.g. `"args": ["--viewport", "DP-5-Viewport"]`. Check names with `list` above.
 - `--input` uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
-- Use [the tools](../axial-mcp.md) in sequence. Capture the screen with `observe`, send input with `act`, then check for changes with `wait`. Input coordinates start at the top left of the full viewport even when observing a crop.
+- The agent chooses names with `start` first. With the settings above, try `{"viewport":"docs-review","seat":"Editor"}`. Omit `viewport` for an existing camera and `seat` for read-only access.
+- Use [the tools](../axial-mcp.md) to capture the screen with `observe` and find IDs with `windows`. Pan or zoom with `viewport`, position or resize with `wmc`, and use `act` for absolute pointer coordinates from the full image's top left. After each action use `wait` or `observe` to verify the result and get a fresh observation ID.
 - Temporary viewports share existing windows. Use only where you can share the screen with your host. Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
 ## Viewport control GUI

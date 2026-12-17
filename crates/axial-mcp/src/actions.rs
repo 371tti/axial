@@ -137,19 +137,25 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Vec<Input>> {
 }
 
 impl Act {
-    pub fn plan(self, size: [u32; 2], failed_index: &mut usize) -> Result<Vec<Vec<Input>>> {
+    pub fn plan(
+        self,
+        size: [u32; 2],
+        failed_index: &mut usize,
+    ) -> Result<(String, Vec<Vec<Input>>)> {
         ensure!(
             (1..=16).contains(&self.actions.len()),
             "expected 1 to 16 actions"
         );
-        self.actions
+        let events = self
+            .actions
             .into_iter()
             .enumerate()
             .map(|(i, action)| {
                 *failed_index = i;
                 compile(action, size)
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        Ok((self.observation_id, events))
     }
 }
 

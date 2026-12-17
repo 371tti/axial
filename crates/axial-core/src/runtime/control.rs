@@ -607,9 +607,8 @@ impl<W: WindowManager> Runtime<W> {
                     .clone()
                     .next()
                     .and_then(|name| self.desktop.viewport_id(name)),
-                "key" | "button" | "move" | "motion" | "scroll" => {
-                    self.controls.seats[index].viewport
-                }
+                "key" | "button" | "move" | "motion" | "scroll" | "info" | "view" | "pan"
+                | "zoom" | "windows" | "wmc" => self.controls.seats[index].viewport,
                 _ => return Err("expected attach or input".into()),
             };
             if index == 0
@@ -722,16 +721,47 @@ impl<W: WindowManager> Runtime<W> {
                     camera.scale
                 ));
             }
-            ("view", [x, y]) if !primary => {
+            ("windows", []) | ("wmc", _) if !primary => {
+                let id = self.input_target().0;
+                let view = self.desktop.view_for(&self.control, id);
+                let mut state = self.wm.management_state(&view);
+                state.viewport = id;
+                if op == "windows" {
+                    return Ok(serde_json::to_string(&state)?);
+                }
+                // Resolve and validate against this turn's live state, with no UI session.
+                let cmd = axial_wmc::parse(&args.join(" "))?;
+                let plan = axial_wmc::plan(&cmd, &state)?;
+                let actions = self.wm.apply_plan(&view, &plan);
+                self.actions(actions)?;
+                return Ok(serde_json::to_string(&plan)?);
+            }
+            ("view" | "pan", [_, _]) | ("zoom", [_]) if !primary => {
                 let viewport = seat.viewport.ok_or("seat has no viewport")?;
-                let rect = axial_management::Rect::new(
-                    [x.parse()?, y.parse()?],
-                    self.desktop.views[&viewport].size,
-                )
-                .ok_or("viewport outside World")?;
-                self.wm.set_viewport(viewport, rect);
+                if op == "zoom" {
+                    let scale = args[0].parse()?;
+                    if !(0.05..=20.).contains(&scale) {
+                        return Err("zoom must be between 0.05 and 20".into());
+                    }
+                    self.wm.zoom_viewport(viewport, scale);
+                } else {
+                    let xy = [args[0].parse()?, args[1].parse()?];
+                    let current = self.wm.viewport(viewport);
+                    let rect = if op == "pan" {
+                        current.translated(xy)
+                    } else {
+                        axial_management::Rect::new(xy, current.size())
+                    }
+                    .ok_or("viewport outside World")?;
+                    self.wm.set_viewport(viewport, rect);
+                    self.management.changed = true;
+                }
                 self.desktop.dirty |= Damage::WM;
                 // A shared camera moves the scene under every attached pointer.
+                if self.desktop.active == viewport {
+                    self.control.select_seat(0);
+                    self.repoint(time)?;
+                }
                 self.repoint_agents(viewport, time)?;
             }
             ("move" | "motion", [x, y]) => {

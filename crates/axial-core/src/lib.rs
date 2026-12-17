@@ -290,6 +290,7 @@ pub trait WindowManager {
 
     fn add_seat(&mut self);
     fn set_viewport(&mut self, id: usize, rect: axial_management::Rect);
+    fn zoom_viewport(&mut self, id: usize, scale: f64);
     fn remove_viewport(&mut self, id: usize);
     fn viewport(&self, id: usize) -> axial_management::Rect;
     fn camera(&self, id: usize) -> Camera;

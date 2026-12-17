@@ -88,6 +88,9 @@ struct FixedLayout {
 impl WindowManager for FixedLayout {
     fn add_seat(&mut self) {}
     fn set_viewport(&mut self, _: usize, _: axial_management::Rect) {}
+    fn zoom_viewport(&mut self, _: usize, _: f64) {
+        unreachable!()
+    }
     fn remove_viewport(&mut self, _: usize) {
         unreachable!()
     }

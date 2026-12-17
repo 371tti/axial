@@ -50,7 +50,7 @@ configure_mcp() {
     existing=$("$cli" mcp list --json | jq -r --arg mcp "$mcp" \
         '.[] | select(.name == "axial" or .transport.command == $mcp) | .name')
     if [[ -z $existing ]]; then
-        echo 'ChatGPT Desktop / Codex can view and control existing windows through a temporary 1280x720 viewport.'
+        echo 'ChatGPT Desktop / Codex can list, view and control shared windows through a temporary 1280x720 viewport.'
         read -r -p 'Register axial-mcp with keyboard and mouse access? [y/N] ' answer || return 0
         [[ $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
     elif [[ $existing == axial && -f $registration ]]; then

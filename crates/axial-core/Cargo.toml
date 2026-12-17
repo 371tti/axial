@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axial-wmc = { path = "../axial-wmc" }
+serde_json = "1"
 bitflags = "2"
 dbus = "0.9"
 axial-management = { path = "../axial-management" }

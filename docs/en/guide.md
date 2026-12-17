@@ -54,6 +54,6 @@ If the first argument is an option, the script forwards the arguments directly. 
 
 This builds a release and installs `/usr/share/wayland-sessions/axial.desktop` and `/usr/local/bin/axial-session`. The session selects outputs and modes automatically. To specify them, edit `args` in the launcher. It also installs the [MCP server](guide/viewport.md#axial-mcp) at `/usr/local/bin/axial-mcp`. Run `./install.sh uninstall` to remove the login entry, launcher and MCP server.
 
-If the installer detects ChatGPT Desktop or Codex and finds no existing registration, it asks whether to register the MCP server. Type `y` to allow screen access and keyboard and mouse control, or press Enter to skip. Uninstalling removes only the registration created by the installer, provided it has not changed.
+If the installer detects ChatGPT Desktop or Codex and finds no existing registration, it asks whether to register the MCP server. Type `y` to allow screen access, shared window listing and placement, camera control, and keyboard and mouse input, or press Enter to skip. Uninstalling removes only the registration created by the installer, provided it has not changed.
 
 The launcher runs a copy in `target/session/`. After a development build, run `./install.sh` again and log back in to use the new version. Reinstalling overwrites local launcher edits.

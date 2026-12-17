@@ -41,7 +41,8 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 
 - `capture: true` が必要です。既存画面を閲覧するだけなら `"args": ["--viewport", "DP-5-Viewport"]` のように指定します。画面名は上の `list` で確認できます。
 - `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
-- [ツール](../axial-mcp.md)は `observe` で画面を取得し、`act` で操作してから `wait` で変化を確認します。切り出した画像でも入力座標の原点は画面全体の左上です。
+- AI は最初に `start` で名前を選びます。上の設定なら `{"viewport":"docs-review","seat":"Editor"}` が一例です。既存画面の場合は `viewport`、閲覧専用の場合は `seat` を省きます。
+- [ツール](../axial-mcp.md)の `observe` で画像を取得し、`windows` で対象 ID を調べます。`viewport` で移動・ズーム、`wmc` で配置・リサイズ、`act` で画面左上を原点とする絶対座標の操作ができます。操作ごとに `wait` または `observe` で結果と次の観察 ID を取得します。
 - 一時 Viewport も既存の Window を共有します。ホストに画面を渡せる環境でのみ使い、外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
 
 ## Viewport 操作 GUI

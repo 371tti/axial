@@ -491,7 +491,7 @@ mod tests {
         let point = [(1 << 60) + 256, -(1 << 60) + 512];
         let cursor = [1919.75, 1080.25];
         let normal = view.camera();
-        view.mod_zoom(0.9);
+        view.zoom_centered(0.9);
         let middle = camera_at(normal, view.camera(), 0.7);
         view.rect = view
             .rect
@@ -508,7 +508,7 @@ mod tests {
                 assert!((pos[i] - (a[i] + t * (b[i] - a[i]))).abs() < 1e-8);
             }
         }
-        view.mod_zoom(1.);
+        view.zoom_centered(1.);
         assert_eq!(view.camera().origin, [(1 << 60) + 128, -(1 << 60)]);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
     }

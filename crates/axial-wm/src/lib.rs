@@ -338,6 +338,12 @@ impl WindowManager for AxialWm {
             .or_insert(view);
     }
 
+    fn zoom_viewport(&mut self, id: usize, scale: f64) {
+        let view = self.views.get_mut(&id).expect("live viewport");
+        view.motion = None;
+        view.zoom_centered(scale);
+    }
+
     fn remove_viewport(&mut self, id: usize) {
         self.views.remove(&id);
     }
@@ -430,7 +436,7 @@ impl WindowManager for AxialWm {
                         .any(|(i, s)| i != desktop.seat && s.mod_view == Some(desktop.viewport))
                     {
                         let scale = if held { self.animation.mod_zoom } else { 1. };
-                        self.start_view(desktop).mod_zoom(scale);
+                        self.start_view(desktop).zoom_centered(scale);
                         actions.push(Action::Redraw);
                     }
                 }
