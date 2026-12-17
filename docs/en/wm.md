@@ -154,16 +154,21 @@ The following are the default bindings. YAML `shortcuts` can change the physical
 
 Boundary-based panning compares the edges on the side of travel. Resize searches both edges of each candidate from the moving edge. Candidates are non-minimized normal Windows and visible Viewports with positive overlap on the perpendicular axis. Exclude the target itself. Resize also considers the current Viewport. Choose the nearest boundary in the direction of travel and round outward to a grid unit. If no candidate exists, leave state unchanged. Grid-unit panning and combined movement use one grid unit. Resize uses the next grid line.
 
-**Mod + Ctrl + Shift + Arrow** extends a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Only other non-minimized normal Windows with positive overlap on the perpendicular axis participate. Viewport boundaries do not participate.
-
-1. Swap with the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Interior gaps are allowed. The focused Window advances by the depth of the region. All Windows inside move back by the width of the focused Window (height for vertical moves). Preserve sizes, relative positions within the group, stacking order and focus.
-2. If the focused Window already overlaps another Window or no region permits a swap in whole grid steps, move only the focused Window past the end of the row or column. Align its trailing edge with the farthest outer edge in the requested direction, rounding the displacement outward to whole grid steps. Stay still if there are no candidates ahead or overlapping the focused Window.
-
-In both cases apply the [directional focus](#directional-focus) visibility rules to the new Rect of the focused Window.
-
 Arrow keys, mouse gestures and client-initiated interactive resizing keep each dimension at least one grid cell wide or high. Honor larger client minima and leave an axis unchanged if its client maximum is smaller than one cell.
 
 Keyboard resize treats horizontal and vertical axes independently and fixes the opposite edge on each axis. Pressing down while holding up shrinks with the lower edge fixed. Pressing up after down shrinks with the upper edge fixed. Left and right work the same way. On each axis, the first successful expansion chooses the moving edge, which remains selected until Mod is released. Switching Alt or Shift does not clear it. The reverse direction shrinks that same edge. Size-constraint clamping does not change the held edge. An expansion rejected by size constraints neither selects an edge nor changes geometry. There is no Esc cancellation for resize.
+
+### Swap
+
+**Mod + Ctrl + Shift + Arrow** exchanges the focused normal Window with an adjacent region. Each press or repeat uses the target Rects in the World. Exclude minimized, maximized and fullscreen Windows. Ignore Viewport boundaries.
+
+1. **Select candidates.** For horizontal moves, require positive overlap with the focused Window's vertical span. For vertical moves, require positive horizontal overlap. Exclude rows or columns that only touch this span at an endpoint. Include Windows outside the Viewport.
+2. **Find the region.** Extend a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Choose the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Several Windows may form one side. Interior gaps are allowed.
+3. **Swap.** Advance the focused Window by the depth of the region. Move all Windows inside back by the width of the focused Window (height for vertical moves). Both distances must be whole grid steps. Preserve sizes, relative positions within the group, stacking order and focus.
+
+**Moving to the outer edge.** If the focused Window already overlaps a candidate or the swap conditions fail, move only the focused Window. Align its trailing edge with the farthest outer edge in the requested direction, rounding the displacement outward to whole grid steps. Skip any intervening gaps. Stay still if there are no candidates ahead or overlapping the focused Window.
+
+In both cases apply the [directional focus](#directional-focus) visibility rules to the new Rect of the focused Window.
 
 ### Directional Focus
 

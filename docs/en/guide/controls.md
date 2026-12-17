@@ -39,11 +39,23 @@ The blue outline shows the area you will see on release. Orange outlines mark ot
 
 Hold an arrow to repeat after a delay. If you hold opposing arrows, the last one pressed wins. On each axis, the first successful expansion selects the moving edge until you release Mod. For example, expand to the left and then press Right to shrink while the right edge stays fixed.
 
-For example, **Mod + Ctrl + Shift + →** swaps the focused window with the first rectangle to its right whose four sides are fully covered by window edges. If two stacked windows form that rectangle, they move left together. If the focused window already overlaps another window or no such rectangle exists, only the focused window moves, clearing the rightmost edge of all windows that overlap its vertical span.
-
 After directional focus (with or without Shift), a swap or a move to the outer edge, the viewport stays still if the entire active window fits inside the blue outline. Otherwise, it moves by the fewest grid steps needed horizontally and vertically. See the [boundary and focus rules](../wm.md#arrow-key-operations) for windows that cannot fit.
 
 Seats sharing a viewport also share its camera and window layout. Modifiers and key repeat are independent. Operations apply to the latest layout in arrival order.
+
+### Swap
+
+Focus A and press **Mod + Ctrl + Shift + →** once. B and C move left together. Their edges already form a complete rectangle, so D stays in place.
+
+```text
+┌─────┬───┬───┐       ┌───┬─────┬───┐
+│     │ B │   │       │ B │     │   │
+│  A  ├───┤ D │   →   ├───┤  A  │ D │
+│     │ C │   │       │ C │     │   │
+└─────┴───┴───┘       └───┴─────┴───┘
+```
+
+**To move an overlapping window out of the row**, press the same keys while it overlaps another window. For example, if A overlaps B, only A moves, landing to the right of D. The same rule applies to left, up and down. See [how Swap selects a region](../wm.md#swap).
 
 ## WMC
 

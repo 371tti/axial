@@ -10,7 +10,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 
 | 調べたいこと | 参照先 |
 |---|---|
-| Window の配置、グリッド、同時操作 | [World と Rect](wm.md) · [Seat](wm.md#seat-と-layout) · [方向キー](wm.md#方向キーの操作) |
+| Window の配置、グリッド、同時操作 | [World と Rect](wm.md) · [Seat](wm.md#seat-と-layout) · [方向キー](wm.md#方向キーの操作) · [Swap](wm.md#swap) |
 | コマンドで探す、移動する、呼び出す | [WMC](wmc.md) · [補完](wmc.md#wmc-の検索と補完) · [実行](wmc.md#wmc-の配置と実行) |
 | アプリ・Shell と入力をやり取りする | [Wayland と入力](wayland.md) · [入力位置の判定](wayland.md#入力位置の判定) · [画面ロック](wayland.md#画面ロック) |
 | クライアントの画像を取り込み、安全に再利用する | [DMA-BUF](buffers.md#linux-dma-buf) · [SHM](buffers.md#shm) · [GPU 同期](buffers.md#gpu-synchronization--lifetime) |
