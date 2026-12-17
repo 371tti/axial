@@ -704,7 +704,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-toplevel-icon-v1
 
-Smithay がアイコン名と正方形の SHM バッファを Surface の commit 時に確定する。アイコンの指定と解除を扱う。Shell のタスクバーが表示に使うアイコンは Shell 側が選択する。
+Axial はアイコンの指定と解除を Surface の commit 時に反映する。指定後にアイコンを破棄しても、名前と正方形の SHM バッファの参照は保持する。バッファを使うアイコンがまだ生きている間にバッファを破棄した場合のみ `no_buffer` を返す。Shell のタスクバーが表示に使うアイコンは Shell 側が選択する。
 
 - [x] `xdg_toplevel_icon_manager_v1` トップレベルウィンドウ用アイコンの管理機能を提供する。
 - [x] `xdg_toplevel_icon_v1` トップレベルウィンドウに設定するアイコンを表す。

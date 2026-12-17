@@ -166,6 +166,7 @@ impl ShmContent {
 
 impl BufferHandler for ProtocolState {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        self.icons.buffer_destroyed(buffer);
         self.shm_leases.buffers.remove(&buffer.id());
         self.dmabuf_leases.destroyed(buffer);
     }

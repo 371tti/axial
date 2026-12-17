@@ -1,3 +1,5 @@
+//! The buffer lifetime check belongs to the live icon, not the committed copy.
+//! Smithay 0.7.0 leaves a stale SHM destruction hook after icon.destroy.
 use super::ProtocolState;
 use smithay::{
     reexports::{
@@ -6,62 +8,181 @@ use smithay::{
             xdg_toplevel_icon_v1::{self as icon, XdgToplevelIconV1 as Icon},
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
-            delegate_global_dispatch,
+            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+            backend::{ClientId, ObjectId},
+            protocol::wl_buffer::WlBuffer,
         },
     },
-    wayland::xdg_toplevel_icon::{
-        XdgToplevelIconHandler, XdgToplevelIconManager as Icons, XdgToplevelIconManagerUserData,
-        XdgToplevelIconUserData as Data,
+    wayland::{
+        compositor::{Cacheable, with_states},
+        shm::with_buffer_contents,
     },
 };
+use std::{collections::HashMap, sync::Arc};
 
-impl XdgToplevelIconHandler for ProtocolState {}
-delegate_global_dispatch!(ProtocolState: [Manager: XdgToplevelIconManagerUserData] => Icons);
+#[derive(Default)]
+struct Image {
+    name: Option<String>,
+    buffers: HashMap<(i32, i32), WlBuffer>,
+}
+
+#[derive(Clone, Default)]
+pub struct ToplevelIcon(Arc<Image>);
+
+impl ToplevelIcon {
+    pub fn name(&self) -> Option<&str> {
+        self.0.name.as_deref()
+    }
+
+    pub fn buffers(&self) -> &HashMap<(i32, i32), WlBuffer> {
+        &self.0.buffers
+    }
+}
+
+impl Cacheable for ToplevelIcon {
+    fn commit(&mut self, _: &DisplayHandle) -> Self {
+        self.clone()
+    }
+
+    fn merge_into(self, current: &mut Self, _: &DisplayHandle) {
+        *current = self;
+    }
+}
+
+#[derive(Default)]
+struct LiveIcon {
+    image: ToplevelIcon,
+    assigned: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Icons {
+    live: HashMap<ObjectId, LiveIcon>,
+    // One entry per (size, scale). A buffer can belong to several icons.
+    users: HashMap<ObjectId, Vec<Icon>>,
+}
+
+impl Icons {
+    fn unlink(&mut self, icon: &Icon, buffer: &WlBuffer) {
+        let Some(users) = self.users.get_mut(&buffer.id()) else {
+            return; // Already destroyed during client teardown.
+        };
+        users.swap_remove(users.iter().position(|i| i == icon).unwrap());
+        if users.is_empty() {
+            self.users.remove(&buffer.id());
+        }
+    }
+
+    pub(crate) fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        if let Some(users) = self.users.remove(&buffer.id()) {
+            users[0].post_error(icon::Error::NoBuffer, "buffer destroyed before its icon");
+        }
+    }
+}
+
+pub(crate) fn register(display: &DisplayHandle) {
+    display.create_global::<ProtocolState, Manager, _>(1, ());
+}
+
+impl GlobalDispatch<Manager, ()> for ProtocolState {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<Manager>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ()).done();
+    }
+}
 
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
-        client: &Client,
-        manager: &Manager,
+        _: &Client,
+        _: &Manager,
         req: manager::Request,
-        data: &(),
-        display: &DisplayHandle,
+        _: &(),
+        _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        if let manager::Request::SetIcon {
-            icon: Some(icon), ..
-        } = &req
-        {
-            state.assigned_icons.insert(icon.id());
+        match req {
+            manager::Request::CreateIcon { id } => {
+                let icon = init.init(id, ());
+                state.icons.live.insert(icon.id(), LiveIcon::default());
+            }
+            manager::Request::SetIcon { toplevel, icon } => {
+                let image = icon
+                    .map(|icon| {
+                        let live = state.icons.live.get_mut(&icon.id()).unwrap();
+                        live.assigned = true;
+                        live.image.clone()
+                    })
+                    .unwrap_or_default();
+                let top = state.shell.get_toplevel(&toplevel).unwrap();
+                with_states(top.wl_surface(), |states| {
+                    *states.cached_state.get::<ToplevelIcon>().pending() = image;
+                });
+            }
+            manager::Request::Destroy => (),
+            _ => unreachable!(),
         }
-        <Icons as Dispatch<_, _, Self>>::request(state, client, manager, req, data, display, init);
     }
 }
 
-impl Dispatch<Icon, Data> for ProtocolState {
+impl Dispatch<Icon, ()> for ProtocolState {
     fn request(
         state: &mut Self,
-        client: &Client,
+        _: &Client,
         icon: &Icon,
         req: icon::Request,
-        data: &Data,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
     ) {
-        // Smithay 0.7 reports Immutable but continues into a debug assertion.
-        if !matches!(req, icon::Request::Destroy) && state.assigned_icons.contains(&icon.id()) {
+        if matches!(req, icon::Request::Destroy) {
+            return;
+        }
+        let live = state.icons.live.get_mut(&icon.id()).unwrap();
+        if live.assigned {
             icon.post_error(
                 icon::Error::Immutable,
                 "icon already assigned to a toplevel",
             );
             return;
         }
-        <Icons as Dispatch<_, _, Self>>::request(state, client, icon, req, data, display, init);
+        let image = Arc::get_mut(&mut live.image.0).unwrap();
+        match req {
+            icon::Request::SetName { icon_name } => image.name = Some(icon_name),
+            icon::Request::AddBuffer { buffer, scale } => {
+                let Ok((w, h)) =
+                    with_buffer_contents(&buffer, |_, _, data| (data.width, data.height))
+                else {
+                    return icon.post_error(icon::Error::InvalidBuffer, "expected a wl_shm buffer");
+                };
+                if w != h {
+                    return icon.post_error(icon::Error::InvalidBuffer, "expected a square buffer");
+                }
+                let old = image.buffers.insert((w, scale), buffer.clone());
+                if let Some(old) = old {
+                    state.icons.unlink(icon, &old);
+                }
+                state
+                    .icons
+                    .users
+                    .entry(buffer.id())
+                    .or_default()
+                    .push(icon.clone());
+            }
+            _ => unreachable!(),
+        }
     }
 
-    fn destroyed(state: &mut Self, client: ClientId, icon: &Icon, data: &Data) {
-        state.assigned_icons.remove(&icon.id());
-        <Icons as Dispatch<_, _, Self>>::destroyed(state, client, icon, data);
+    fn destroyed(state: &mut Self, _: ClientId, icon: &Icon, _: &()) {
+        let live = state.icons.live.remove(&icon.id()).unwrap();
+        for buffer in live.image.buffers().values() {
+            state.icons.unlink(icon, buffer);
+        }
     }
 }

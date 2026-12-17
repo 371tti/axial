@@ -1,5 +1,5 @@
 mod dispatch;
-mod icon;
+pub(super) mod icon;
 
 use std::{cell::Cell, error::Error};
 

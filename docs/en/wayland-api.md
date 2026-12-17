@@ -704,7 +704,7 @@ Exposed when `/usr/bin/canberra-gtk-play` is installed at startup. Playback is l
 
 ### xdg-toplevel-icon-v1
 
-Smithay applies icon names and square SHM buffers on surface commit. Clients can assign and reset icons. The shell decides which icon its taskbar displays.
+Axial applies icon assignments and resets on surface commit. Destroying an assigned icon preserves its name and square SHM buffer references. Destroying a buffer raises `no_buffer` only if a live icon still uses it. The shell decides which icon its taskbar displays.
 
 - [x] `xdg_toplevel_icon_manager_v1` Provides icon management for toplevel windows.
 - [x] `xdg_toplevel_icon_v1` Represents an icon set on a toplevel window.

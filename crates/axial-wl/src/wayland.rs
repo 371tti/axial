@@ -17,6 +17,7 @@ mod toplevel_list;
 mod warp;
 mod workspace;
 mod xdg;
+pub use xdg::icon::ToplevelIcon;
 
 pub use dmabuf::DmabufContent;
 use routing::Target;
@@ -228,7 +229,7 @@ struct ProtocolState {
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
-    assigned_icons: HashSet<ObjectId>,
+    icons: xdg::icon::Icons,
     last_bell: Option<std::time::Instant>,
     activation: smithay::wayland::xdg_activation::XdgActivationState,
     kde_decoration: KdeDecorationState,
@@ -497,7 +498,7 @@ impl WaylandControl {
             Some(&primary_selection),
             is_shell,
         );
-        smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager::new::<ProtocolState>(&handle);
+        xdg::icon::register(&handle);
         smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<ProtocolState>(&handle);
         smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<ProtocolState>(&handle);
         surface::lock::register(&handle);
@@ -515,7 +516,7 @@ impl WaylandControl {
             display: handle.clone(),
             compositor,
             shell,
-            assigned_icons: HashSet::new(),
+            icons: Default::default(),
             last_bell: None,
             activation: smithay::wayland::xdg_activation::XdgActivationState::new::<ProtocolState>(
                 &handle,
