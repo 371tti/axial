@@ -12,6 +12,7 @@ Run commands from the repository root. To try Axial alongside your current deskt
 | Share a view | [Discord and screenshots](guide/sharing.md) · [Remote desktop](guide/remote-desktop.md) |
 | Automate tasks | [Viewports and seats](guide/viewport.md) · [Control GUI](guide/viewport.md#viewport-control-gui) · [Computer use](guide/viewport.md#computer-use) |
 | Verify a build | [Rendering tests](guide/testing.md) · [TTY tests](guide/testing.md#display-verification-from-a-tty) · [4K banding](guide/testing.md#if-the-4k-display-appears-as-horizontal-bands) |
+| Troubleshoot | [Known issues, workarounds and platform behavior](guide/workarounds.md) |
 
 ## Build
 

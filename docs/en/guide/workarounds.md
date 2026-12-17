@@ -1,0 +1,65 @@
+# Known issues, workarounds and platform behavior
+
+[日本語](../../jp/guide/workarounds.md) · [User guide](../guide.md) · [Open tasks](../../../todo.md)
+
+Find a symptom below to see how to diagnose it and what has worked. Keep findings that help prevent regressions even after a fix ships.
+
+| Symptom | Status |
+|---|---|
+| [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Hardware check pending |
+| [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
+| [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Implementation limitation |
+| [DMS exits when a display disappears](#dms) | Open |
+| [VS Code or Edge opens on another desktop](#profile) | Application behavior with a workaround |
+| [A 4K display duplicates half the screen or shows bands](#scanout) | Check each symptom separately |
+| [Windows RD shows a solid green image](#av1) | Workaround confirmed on Intel Arc |
+
+<a id="ime"></a>
+## The half-width/full-width key works only once over Windows RD
+
+**Workaround** — Select Mozc or alphanumeric input from the Shell's input method menu. On a ThinkPad E14 connected to Konsole, the first press switched twice and later presses had no effect. Manual switching still worked.
+
+**Diagnosis** — [DirectInput on Japanese keyboards](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416757%28v%3Dvs.85%29) can report a key as a toggle. Each physical press alternates between on and off. Axial sends a press and release pair for each transition. Applying this to an ordinary button would double the input.
+
+Check `kanji`, `keyboard_received` and `keyboard` in [RD input diagnostics](remote-desktop.md#diagnosing-video-and-input). Toggle detection and repeated switching still need testing on the affected laptop. The issue appeared after a DMS restart. The cause remains unconfirmed.
+
+<a id="jis"></a>
+## Punctuation near Enter is wrong over Windows RD
+
+If the key marked `@` next to P types a bracket on a Japanese keyboard, update the client. DirectInput buffer offsets can differ from physical scan codes. Axial queries [DIPROP_SCANCODE](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee417908%28v%3Dvs.85%29) when it acquires the keyboard. The remote XKB layout determines the character.
+
+With Japanese layouts on both ends, test `@`, `[`, `:` and `]`. Check punctuation and IME switching separately. See [remote keyboard settings](settings.md#keyboard-and-japanese-input).
+
+<a id="lock"></a>
+## An IME on an independent Seat cannot forward keys during screen lock
+
+Independent Viewports remain interactive while physical displays are locked. However, `wayland/ime.rs` currently blocks virtual keyboard requests from all Seats. A Wayland IME may therefore be unable to forward unhandled keys to an application.
+
+There is no confirmed workaround. Check which input path the application uses. The affected Konsole used Fcitx5 over D-Bus, so this limitation does not establish the cause of the half-width/full-width issue. See [screen locking](sharing.md#screen-locking).
+
+<a id="dms"></a>
+## DMS exits when a display disappears
+
+When DP-5 disappeared from the output list during physical screen lock, DMS sent a `release` request requiring v3 or later on a v1 `zwlr_output_mode_v1` object advertised by Axial. The connection closed. Look for `invalid method 0 (since 1 < 3)` before the `EOF` messages. The cause of the display disappearing remains unknown.
+
+**Temporary recovery** — If DMS has exited, run `dms run` in a terminal in the same Axial session. Restarting the Shell does not unlock the physical displays. Recovery of the lock screen UI remains unverified.
+
+<a id="profile"></a>
+## VS Code or Edge opens on another desktop
+
+A running process using the same profile may receive the new window request. Check which Wayland server that process uses. Try [launching with a separate profile](settings.md#when-vs-code-or-edge-opens-on-another-desktop) from an Axial terminal.
+
+<a id="scanout"></a>
+## A 4K display duplicates half the screen or shows bands
+
+- **The left half repeats on the right.** With NVIDIA 620.73.04 and two 4K displays, lowering the refresh rate to 30 Hz stopped the duplication. Stripes remained at the bottom. Compare `--hz 30` and `--hz 60` on the same output. Refresh rate alone cannot establish DSC status. Record `Unknown` if unavailable.
+- **Only the top left looks correct and fragments of earlier frames remain.** On an RTX 4070 SUPER, physical output was corrupt even when GPU readback matched. Allocating scanout memory with GBM and rendering into it with Vulkan resolved this symptom. Check the `GBM scanout` startup messages and [test the physical display](testing.md#if-the-4k-display-appears-as-horizontal-bands).
+
+<a id="av1"></a>
+## Windows RD shows a solid green image
+
+On Intel Arc, the earlier Vulkan Video path reported successful decode while every NV12 sample was zero before copying. Windows now uses D3D11 Video. Run [`--probe`](remote-desktop.md#diagnosing-video-and-input) at the same resolution with an updated client. Check the `D3D11 AV1` YUV and RGB ranges, then check the displayed image.
+
+---
+
+**Adding an entry** — Briefly describe the symptom, environment, reproduction steps, diagnostic checks, workaround, side effects and hardware verification status. Mark hypotheses as unconfirmed. Track pending work and priorities in the [TODO](../../../todo.md).

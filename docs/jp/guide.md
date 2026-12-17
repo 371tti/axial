@@ -12,6 +12,7 @@
 | 共有する | [Discord とスクリーンショット](guide/sharing.md) · [リモートデスクトップ](guide/remote-desktop.md) |
 | 自動化する | [Viewport と Seat](guide/viewport.md) · [操作 GUI](guide/viewport.md#viewport-操作-gui) · [Computer Use](guide/viewport.md#computer-use) |
 | 動作を確認する | [描画テスト](guide/testing.md) · [TTY での確認](guide/testing.md#tty-での表示確認) · [4K の表示崩れ](guide/testing.md#4k-で画面が帯状に崩れる場合) |
+| 不具合を切り分ける | [既知の問題・回避策・環境固有の挙動](guide/workarounds.md) |
 
 ## ビルド
 

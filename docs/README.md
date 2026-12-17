@@ -3,6 +3,7 @@
 | 日本語（正本） | English |
 |---|---|
 | [利用ガイド](jp/guide.md) | [User guide](en/guide.md) |
+| [既知の問題と回避策](jp/guide/workarounds.md) | [Known issues and workarounds](en/guide/workarounds.md) |
 | [設計仕様と分野別の目次](jp/architecture.md) | [Architecture and specifications](en/architecture.md) |
 | [Wayland API 対応表](jp/wayland-api.md) | [Wayland protocol support](en/wayland-api.md) |
 
