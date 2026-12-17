@@ -38,6 +38,7 @@ mod demand;
 mod management;
 #[cfg(test)]
 mod tests;
+mod xwayland;
 
 use clients::Clients;
 
@@ -63,6 +64,7 @@ pub struct Options {
     pub stats: bool,
     pub stats_csv: Option<std::path::PathBuf>,
     pub capture: bool,
+    pub xwayland: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
     pub keyboard: KeyboardConfig,
@@ -251,6 +253,26 @@ pub fn run<W: WindowManager + 'static>(
         options.capture,
         output.is_none(),
     )?;
+    if options.xwayland {
+        match xwayland::Satellite::bind() {
+            Ok(x11) => {
+                for socket in &x11.sockets {
+                    handle.insert_source(
+                        Generic::new(socket.clone(), Interest::READ, Mode::Edge),
+                        |_, _, rt| {
+                            if let Err(e) = rt.clients.activate_x11() {
+                                eprintln!("axial: starting xwayland-satellite: {e}");
+                            }
+                            Ok(PostAction::Continue)
+                        },
+                    )?;
+                }
+                eprintln!("Axial X11 display {} (on demand)", x11.display);
+                rt.clients.x11 = Some(x11);
+            }
+            Err(e) => eprintln!("axial: X11 disabled: {e}"),
+        }
+    }
     let drm_token = if let Some(kms) = &output {
         Some(handle.insert_source(
             Generic::new(kms.event_fd()?, Interest::READ, Mode::Level),
@@ -270,10 +292,14 @@ pub fn run<W: WindowManager + 'static>(
     // run.sh starts a private bus before bind_auto chooses the Wayland socket.
     // Publish it before the shell or IME can activate the portal backend.
     if std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
-        let status = std::process::Command::new("dbus-update-activation-environment")
+        let mut update = std::process::Command::new("dbus-update-activation-environment");
+        update
             .env("WAYLAND_DISPLAY", &rt.clients.display)
-            .arg("WAYLAND_DISPLAY")
-            .status()?;
+            .arg("WAYLAND_DISPLAY");
+        if let Some(x11) = &rt.clients.x11 {
+            update.env("DISPLAY", &x11.display).arg("DISPLAY");
+        }
+        let status = update.status()?;
         if !status.success() {
             return Err(
                 format!("updating D-Bus activation environment failed with {status}").into(),

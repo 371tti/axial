@@ -14,7 +14,9 @@ use crate::Result;
 /// shortcuts can come and go independently.
 pub(super) struct Clients {
     bell: Option<u32>,
+    satellite: Option<u32>,
     pub display: OsString,
+    pub x11: Option<super::xwayland::Satellite>,
     mask: SigSet,
     im_module: Option<OsString>,
     running: Vec<Child>,
@@ -38,11 +40,13 @@ impl Clients {
     pub fn new(display: OsString, mask: SigSet, im_module: Option<OsString>) -> Self {
         Self {
             display,
+            x11: None,
             mask,
             im_module,
             running: Vec::new(),
             launches: Default::default(),
             bell: None,
+            satellite: None,
             shell: None,
             shell_helpers: Vec::new(),
             startup: None,
@@ -120,7 +124,23 @@ impl Clients {
 
     pub fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<()> {
         let server = std::env::current_exe()?.with_file_name("axial-rd-server");
-        let mut cmd = self.command(&[server.into(), bind.to_string().into()])?;
+        let cmd = self.command(&[server.into(), bind.to_string().into()])?;
+        self.spawn_service(cmd)?;
+        Ok(())
+    }
+
+    pub fn activate_x11(&mut self) -> Result<()> {
+        if let Some(x11) = &self.x11
+            && self.satellite.is_none()
+        {
+            let mut cmd = self.command(&["xwayland-satellite".into()])?;
+            x11.configure(&mut cmd);
+            self.satellite = Some(self.spawn_service(cmd)?);
+        }
+        Ok(())
+    }
+
+    fn spawn_service(&mut self, mut cmd: Command) -> Result<u32> {
         let parent = nix::unistd::getpid();
         // SAFETY: only prctl and getppid run here. Check for parent exit
         // between fork and installing the death signal.
@@ -133,8 +153,7 @@ impl Clients {
                 Ok(())
             });
         }
-        self.spawn(cmd)?;
-        Ok(())
+        self.spawn(cmd)
     }
 
     fn command(&self, argv: &[OsString]) -> Result<Command> {
@@ -150,6 +169,9 @@ impl Clients {
             .env_remove("VSCODE_IPC_HOOK_CLI")
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY");
+        if let Some(x11) = &self.x11 {
+            cmd.env("DISPLAY", &x11.display);
+        }
         if let Some(module) = &self.im_module {
             cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
         }
@@ -252,6 +274,9 @@ impl Clients {
                 self.launches.remove(&pid);
                 if Some(pid) == self.bell {
                     self.bell = None;
+                }
+                if Some(pid) == self.satellite {
+                    self.satellite = None;
                 }
                 if Some(pid) == self.shell {
                     self.shell = None;

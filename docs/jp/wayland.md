@@ -90,6 +90,7 @@ Output Position
 ## セッションとシェル
 
 - アプリとシェルに同じ Wayland 接続先と IME 設定を渡す。親の X11、固定の Wayland FD、起動トークン、別ウィンドウの CLI 接続は継承しない。ホーム、アプリ設定、認証状態は利用者のものを使う。既存の別プロファイルは移動・削除しない。
+- `xwayland: true` のときだけセッション専用の X11 ソケットを確保し、起動するクライアントと専用 D-Bus の起動環境に `DISPLAY` を渡す。初回接続時に [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite#compositor-integration) へ `-listenfd` でソケットを渡す。実行ファイルがない場合やソケット確保に失敗した場合は理由を記録し、Wayland のみで続行する。
 - ショートカット起動には操作した Seat の新しい `XDG_ACTIVATION_TOKEN` を渡す。初回表示までに有効なトークンを受け取った場合は、その Seat の Viewport に初期配置してフォーカスする。表示済みの Window の Activate はカメラ操作として扱う。
 - 親 Window があればその入力先を優先する。起動元の判定には Wayland 接続の PID とその祖先に届いた直近の入力、WM が起動した存命の子プロセスを使う。プロセスの親子関係から Shell 権限を与えない。
 - 起動元が不明な場合、直近 5 秒に信頼済み Shell の Layer を操作した Seat が一つなら、次の新規 Window に一度だけ使う。候補が複数または不明なら主 Seat に配置する。割り当ての解除時には起動元の記録を破棄する。

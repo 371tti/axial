@@ -49,6 +49,16 @@ Files specified with `--config` are also watched. If the configuration directory
 
 Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays.
 
+### Run X11 applications
+
+Install `xwayland-satellite` with `-listenfd` support and `Xwayland`. Enable the following top-level setting in `config.yaml`, then log back into Axial.
+
+```yaml
+xwayland: true
+```
+
+The default is `false`. When enabled, Axial reserves a free `DISPLAY` and starts Satellite on the first X11 connection. No separate service is needed. Run `echo "$DISPLAY"` in an Axial terminal to see the assigned display. If installed, `xdpyinfo` can test the connection.
+
 ## Shortcuts
 
 You only need to include settings you want to change. This example binds the terminal to **Mod + Shift + Enter** and uses **J / L / I / K** for movement.

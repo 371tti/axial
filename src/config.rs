@@ -25,6 +25,7 @@ pub struct Config {
     shell_helpers: Vec<PathBuf>,
     theme: Theme,
     pub capture: bool,
+    xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
     thumbnail_fps: Option<u8>,
@@ -52,6 +53,7 @@ impl Default for Config {
             shell_helpers: Vec::new(),
             theme: Theme::Fixed,
             capture: true,
+            xwayland: false,
             rd_server: None,
             rotations: Default::default(),
             preallocated_seats: 1,
@@ -115,6 +117,7 @@ impl Config {
             || self.shaders != original.shaders
             || self.preallocated_seats != original.preallocated_seats
             || self.rd_server != original.rd_server
+            || self.xwayland != original.xwayland
             || self.capture != original.capture
         {
             return Err("startup settings changed; restart Axial to apply this file".into());
@@ -161,6 +164,7 @@ impl Config {
             return Err("rd_server requires capture: true".into());
         }
         options.capture = self.capture;
+        options.xwayland = self.xwayland;
         options.rd_server = self.rd_server;
         options.thumbnail_fps = self.thumbnail_fps;
         options.preallocated_seats = self.preallocated_seats;

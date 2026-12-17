@@ -49,6 +49,16 @@ target/debug/axial --check-config
 
 ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。
 
+### X11 アプリを使う
+
+`xwayland-satellite`（`-listenfd` 対応版）と `Xwayland` をインストールし、`config.yaml` の最上位で有効にしてから Axial に再ログインします。
+
+```yaml
+xwayland: true
+```
+
+既定は `false` です。有効にすると Axial が空いている `DISPLAY` を確保し、最初の X11 接続で Satellite を起動します。サービスを別途起動する必要はありません。Axial 内の端末で `echo "$DISPLAY"` を実行すると接続先を確認できます。`xdpyinfo` があれば接続も試せます。
+
 ## ショートカット
 
 変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Shift + Enter**、方向キーを **J / L / I / K** に変更できます。

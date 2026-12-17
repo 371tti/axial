@@ -85,6 +85,7 @@ case $action in
 #!/usr/bin/env bash
 set -euo pipefail
 cd '$root'
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 export XDG_CURRENT_DESKTOP=Axial XDG_SESSION_TYPE=wayland
 export XDG_CONFIG_DIRS="\$PWD/session:\${XDG_CONFIG_DIRS:-/etc/xdg}"
 export XDG_DATA_DIRS="\$PWD/session:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"

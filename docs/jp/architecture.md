@@ -77,7 +77,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 `config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Core がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
 
 - 実行中に変更できる項目は `shortcuts`、`terminal`、`animation`、`thumbnail_fps`。全 Seat の割り当てを一度に更新する。アニメーション設定を変えた場合は進行中の遷移を目標 Rect で完了する。
-- `keyboard`、`ime`、`grid`、`rotations`、`preallocated_seats`、`shell`、`capture`、`rd_server` は起動時に確定する。これらの変更や設定エラーがある場合はファイル全体の反映を見送り、理由を記録する。
+- `keyboard`、`ime`、`grid`、`rotations`、`preallocated_seats`、`shell`、`xwayland`、`capture`、`rd_server` は起動時に確定する。これらの変更や設定エラーがある場合はファイル全体の反映を見送り、理由を記録する。
 - Window、Viewport、フォーカス、接続中の Seat は維持する。WMC の UI 設定は引き続きパネル起動時に読む。
 
 ## 対象範囲
@@ -91,7 +91,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 - Explicit Sync Protocol
 - 複数 GPU にまたがる物理出力
 - Fractional Scaling Protocol
-- FIFO / Commit Timing Protocol / XWayland
+- FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - Surface 内の Damage による部分転送 / 描画の Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
