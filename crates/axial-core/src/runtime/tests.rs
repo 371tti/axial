@@ -153,6 +153,8 @@ struct Client {
     frames: Vec<(u32, u32)>,
     feedback: Vec<(u32, Option<(u32, u32)>)>,
     synced: bool,
+    kde_idle: Vec<bool>,
+    num_lock: Vec<bool>,
     idle_events: Vec<(bool, bool)>,
     key_serial: Option<u32>,
     repeat: Option<(i32, i32)>,
@@ -1604,7 +1606,7 @@ fn client_decorations_are_configured_before_surface_even_after_recreation() -> R
 }
 
 #[test]
-fn clipboard_management_is_only_advertised_to_the_shell() -> Result<()> {
+fn clipboard_management_and_lock_indicators_are_only_advertised_to_the_shell() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
@@ -1614,6 +1616,7 @@ fn clipboard_management_is_only_advertised_to_the_shell() -> Result<()> {
     server.accept(&socket, Some(std::process::id()))?;
     let (_, _, _, shell) = registry_for(&mut server, stream)?;
     for name in [
+        "org_kde_kwin_keystate",
         "ext_data_control_manager_v1",
         "zwlr_data_control_manager_v1",
     ] {
@@ -1778,6 +1781,73 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     Ok(())
 }
 
+use wayland_protocols_plasma::{
+    idle::client::{
+        org_kde_kwin_idle::OrgKdeKwinIdle,
+        org_kde_kwin_idle_timeout::{self as timer, OrgKdeKwinIdleTimeout},
+    },
+    keystate::client::org_kde_kwin_keystate::{self as keys, OrgKdeKwinKeystate},
+};
+delegate_noop!(Client: ignore OrgKdeKwinIdle);
+impl Dispatch<OrgKdeKwinIdleTimeout, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &OrgKdeKwinIdleTimeout,
+        e: timer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.kde_idle.push(matches!(e, timer::Event::Idle));
+    }
+}
+impl Dispatch<OrgKdeKwinKeystate, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &OrgKdeKwinKeystate,
+        e: keys::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let keys::Event::StateChanged { key, state } = e
+            && key == keys::Key::Numlock as u32
+        {
+            s.num_lock.push(state == keys::State::Locked as u32);
+        }
+    }
+}
+
+#[test]
+fn only_primary_seat_drives_shell_lock_indicators() -> Result<()> {
+    use smithay::backend::input::KeyState;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let stream = UnixStream::connect(&path)?;
+    server.accept(&socket, Some(std::process::id()))?;
+    let (conn, _, registry, mut client) = registry_for(&mut server, stream)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let keys: OrgKdeKwinKeystate =
+        registry.bind(client.globals["org_kde_kwin_keystate"], 4, &qh, ());
+    keys.fetchStates();
+    conn.flush()?;
+    server.dispatch();
+    let other = server.add_seat("other", &Default::default())?;
+    for seat in [other, 0] {
+        server.select_seat(seat);
+        server.keyboard_input(77u32.into(), KeyState::Pressed, 1);
+        server.keyboard_input(77u32.into(), KeyState::Released, 2);
+    }
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+    queue.dispatch_pending(&mut client)?;
+    assert_eq!(client.num_lock, [false, true]);
+    Ok(())
+}
+
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self as idle, ExtIdleNotificationV1 as Notification},
     ext_idle_notifier_v1::ExtIdleNotifierV1 as Notifier,
@@ -1808,6 +1878,8 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = registry.bind(client.globals["wl_seat"], 5, &qh, ());
     let manager: Notifier = registry.bind(client.globals["ext_idle_notifier_v1"], 2, &qh, ());
+    let kde: OrgKdeKwinIdle = registry.bind(client.globals["org_kde_kwin_idle"], 1, &qh, ());
+    let timer = kde.get_idle_timeout(&seat, 100, &qh, ());
     let _regular = manager.get_idle_notification(100, &seat, &qh, false);
     let _input = manager.get_input_idle_notification(100, &seat, &qh, true);
     conn.flush()?;
@@ -1824,6 +1896,15 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     conn.prepare_read().unwrap().read()?;
     queue.dispatch_pending(&mut client)?;
     assert_eq!(client.idle_events, [(true, true), (false, true)]);
+    assert_eq!(client.kde_idle, [true]);
+    timer.simulate_user_activity();
+    conn.flush()?;
+    server.dispatch();
+    server.flush()?;
+    conn.prepare_read().unwrap().read()?;
+    queue.dispatch_pending(&mut client)?;
+    assert_eq!(client.kde_idle, [true, false]);
+    assert_eq!(client.idle_events.len(), 2);
     server.select_seat(0);
     server.input_activity();
     server.input_activity();

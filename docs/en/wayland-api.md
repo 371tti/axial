@@ -11,7 +11,7 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **115 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **118 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
@@ -22,7 +22,7 @@ Axial implements **115 of 277 distinct interfaces**. The XML-based counts below 
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 9 / 56 |
 | [DRM and EGLStream](#drm-and-eglstream) | 3 | 0 / 4 |
 
 ## Scope and evidence
@@ -1513,8 +1513,10 @@ Available under the same GPU conditions as ext-background-effect. Both protocols
 
 ### idle
 
-- [ ] `org_kde_kwin_idle` Manages idle time monitoring.
-- [ ] `org_kde_kwin_idle_timeout` Reports when the system has been idle for the specified time.
+Uses the same Seat and inhibition rules as regular ext-idle-notify timers. Simulated activity resets only the requesting timer.
+
+- [x] `org_kde_kwin_idle` Manages idle time monitoring.
+- [x] `org_kde_kwin_idle_timeout` Reports when the system has been idle for the specified time.
 
 <details>
 <summary>Requests and events</summary>
@@ -1631,7 +1633,9 @@ Report the first wl_output name in desktop order, including changes on disconnec
 
 ### keystate
 
-- [ ] `org_kde_kwin_keystate` Reports the current pressed state of modifier keys and other keys.
+Version 4, only for the launched shell. Reports Caps Lock, Num Lock and Scroll Lock for the primary Seat.
+
+- [x] `org_kde_kwin_keystate` Reports lock key states and changes.
 
 <details>
 <summary>Requests and events</summary>

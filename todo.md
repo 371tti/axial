@@ -12,8 +12,6 @@
 
 [対応表](docs/jp/wayland-api.md) と同じくインターフェース単位で数える。10件のプロトコル群、計20個。Shell の表示・出力管理を先に進め、独立した入力処理は並行する。
 
-- [ ] **#57 P2 KDE idle（2）** Shell の Seat 別無操作監視を既存の通知・抑止処理に統合する。
-- [ ] **#58 P2 KDE keystate（1）** Shell のロックキー表示に主 Seat の LED 状態と変更を通知する。
 - [ ] **#59 P2 xdg-toplevel-icon-v1（2）** ウィンドウのアイコン名と画像を受け付け、Surface の状態確定に合わせる。
 - [ ] **#60 P2 xdg-system-bell-v1（1）** 端末のベル要求を通知し、連打時の負荷を制限する。
 - [ ] **#61 P2 pointer-gestures v3（4）** タッチパッドの swipe・pinch・hold を入力先へ配送し、フォーカス変更とキャンセルを扱う。

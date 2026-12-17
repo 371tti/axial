@@ -5,6 +5,7 @@ mod dmabuf;
 mod foreign;
 mod idle;
 mod ime;
+mod keystate;
 mod layer;
 mod layout;
 mod routing;
@@ -213,6 +214,7 @@ impl ClientData for ClientState {
 struct ProtocolState {
     lock: Option<surface::lock::Session>,
     idle: idle::Idle,
+    keys: keystate::Keys,
     shortcuts: KeyboardShortcutsInhibitState,
     layout: layout::Layout,
     outputs: Vec<Output>,
@@ -310,6 +312,12 @@ impl SeatHandler for ProtocolState {
             .and_then(|t| t.0.client());
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
+    }
+
+    fn led_state_changed(&mut self, seat: &Seat<Self>, leds: smithay::input::keyboard::LedState) {
+        if seat.name() == "seat0" {
+            self.keys.changed(leds);
+        }
     }
 
     fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
@@ -429,6 +437,7 @@ impl WaylandControl {
         workspace::register(&handle);
         foreign::register(&handle);
         idle::register(&handle);
+        keystate::register(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
@@ -486,6 +495,7 @@ impl WaylandControl {
         let state = ProtocolState {
             lock: None,
             idle: Default::default(),
+            keys: Default::default(),
             shortcuts: KeyboardShortcutsInhibitState::new::<ProtocolState>(&handle),
             layout: Default::default(),
             outputs: vec![output],

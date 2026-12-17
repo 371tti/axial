@@ -11,7 +11,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**115 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**118 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
@@ -22,7 +22,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 9 / 56 |
 | [DRM と EGLStream](#drm-と-eglstream) | 3 | 0 / 4 |
 
 ## 対象と判定根拠
@@ -1513,8 +1513,10 @@ ext-background-effect と同じ GPU 条件で公開し、同じ合成処理を�
 
 ### idle
 
-- [ ] `org_kde_kwin_idle` アイドル時間監視を管理する。
-- [ ] `org_kde_kwin_idle_timeout` 指定時間のアイドル状態を通知する。
+ext-idle-notify の通常タイマーと同じ Seat と抑止規則を使う。simulate_user_activity の効果は呼び出したタイマーに限定する。
+
+- [x] `org_kde_kwin_idle` アイドル時間監視を管理する。
+- [x] `org_kde_kwin_idle_timeout` 指定時間のアイドル状態を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1631,7 +1633,9 @@ ext-background-effect と同じ GPU 条件で公開し、同じ合成処理を�
 
 ### keystate
 
-- [ ] `org_kde_kwin_keystate` 修飾キーなどの現在の押下状態を通知する。
+v4。起動した Shell にだけ公開し、主 Seat の Caps Lock、Num Lock、Scroll Lock を通知する。
+
+- [x] `org_kde_kwin_keystate` ロックキーの状態と変化を通知する。
 
 <details>
 <summary>要求とイベント</summary>

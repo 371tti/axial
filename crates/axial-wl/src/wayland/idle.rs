@@ -16,9 +16,14 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
+use wayland_protocols_plasma::idle::server::{
+    org_kde_kwin_idle::{self as kde, OrgKdeKwinIdle as KdeIdle},
+    org_kde_kwin_idle_timeout::{self as timer, OrgKdeKwinIdleTimeout as Timer},
+};
 
 pub(super) fn register(display: &DisplayHandle) {
     display.create_global::<ProtocolState, Notifier, _>(2, ());
+    display.create_global::<ProtocolState, KdeIdle, _>(1, ());
     IdleInhibitManagerState::new::<ProtocolState>(display);
 }
 
@@ -29,8 +34,13 @@ pub(super) struct Idle {
     inhibited: bool,
 }
 
+enum Listener {
+    Ext(Notification),
+    Kde(Timer),
+}
+
 struct Watch {
-    resource: Notification,
+    resource: Listener,
     seat: Seat<ProtocolState>,
     input_only: bool,
     timeout: Duration,
@@ -82,14 +92,80 @@ impl Dispatch<Notifier, ()> for ProtocolState {
             Request::GetInputIdleNotification { id, timeout, seat } => (id, timeout, seat, true),
             _ => return,
         };
-        let timeout = Duration::from_millis(timeout.into());
-        state.idle.watches.push(Watch {
-            resource: init.init(id, ()),
-            seat: Seat::from_resource(&seat).unwrap(),
-            input_only,
-            timeout,
-            deadline: Some(Instant::now() + timeout),
-        });
+        state
+            .idle
+            .watch(Listener::Ext(init.init(id, ())), &seat, timeout, input_only);
+    }
+}
+
+impl GlobalDispatch<KdeIdle, ()> for ProtocolState {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<KdeIdle>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ());
+    }
+}
+
+impl Dispatch<KdeIdle, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &KdeIdle,
+        req: kde::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let kde::Request::GetIdleTimeout { id, seat, timeout } = req {
+            state
+                .idle
+                .watch(Listener::Kde(init.init(id, ())), &seat, timeout, false);
+        }
+    }
+}
+
+impl Dispatch<Timer, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        timer: &Timer,
+        req: timer::Request,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        // Simulated activity affects this timer alone, never the lock timer of another client.
+        if let timer::Request::SimulateUserActivity = req
+            && let Some(watch) = state
+                .idle
+                .watches
+                .iter_mut()
+                .find(|w| matches!(&w.resource, Listener::Kde(t) if t == timer))
+        {
+            watch.activity(Instant::now());
+        }
+    }
+    fn destroyed(state: &mut Self, _: ClientId, timer: &Timer, _: &()) {
+        state
+            .idle
+            .watches
+            .retain(|w| !matches!(&w.resource, Listener::Kde(t) if t == timer));
+    }
+}
+
+impl Watch {
+    fn activity(&mut self, now: Instant) {
+        if self.deadline.replace(now + self.timeout).is_none() {
+            match &self.resource {
+                Listener::Ext(n) => n.resumed(),
+                Listener::Kde(t) => t.resumed(),
+            }
+        }
     }
 }
 
@@ -105,7 +181,10 @@ impl Dispatch<Notification, ()> for ProtocolState {
     ) {
     }
     fn destroyed(state: &mut Self, _: ClientId, object: &Notification, _: &()) {
-        state.idle.watches.retain(|w| &w.resource != object);
+        state
+            .idle
+            .watches
+            .retain(|w| !matches!(&w.resource, Listener::Ext(n) if n == object));
     }
 }
 
@@ -113,10 +192,8 @@ impl WaylandControl {
     pub fn input_activity(&mut self) {
         let now = Instant::now();
         for watch in &mut self.state.idle.watches {
-            if watch.seat == self.inputs[self.selected]
-                && watch.deadline.replace(now + watch.timeout).is_none()
-            {
-                watch.resource.resumed();
+            if watch.seat == self.inputs[self.selected] {
+                watch.activity(now);
             }
         }
     }
@@ -153,7 +230,10 @@ impl WaylandControl {
                 if now < *deadline {
                     return Some(*deadline);
                 }
-                watch.resource.idled();
+                match &watch.resource {
+                    Listener::Ext(n) => n.idled(),
+                    Listener::Kde(t) => t.idle(),
+                }
                 watch.deadline = None;
                 None
             })
@@ -162,6 +242,23 @@ impl WaylandControl {
 }
 
 impl Idle {
+    fn watch(
+        &mut self,
+        resource: Listener,
+        seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        timeout: u32,
+        input_only: bool,
+    ) {
+        let timeout = Duration::from_millis(timeout.into());
+        self.watches.push(Watch {
+            resource,
+            seat: Seat::from_resource(seat).unwrap(),
+            input_only,
+            timeout,
+            deadline: Some(Instant::now() + timeout),
+        });
+    }
+
     pub(super) fn forget(&mut self, surface: &WlSurface) {
         self.inhibitors.remove(surface);
     }
