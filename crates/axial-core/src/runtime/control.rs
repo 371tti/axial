@@ -350,10 +350,14 @@ impl<W: WindowManager> Runtime<W> {
         };
         let source = self.desktop.capture_source(id);
         let (fd, output) = self.control.viewport_socket(source)?;
+        let generation = self
+            .control
+            .capture_generation(source)
+            .expect("open capture target");
         let [width, height] = self.desktop.views[&id].size;
         Ok(Reply::Wayland(
             fd,
-            format!("{id} {output} {width}x{height}"),
+            format!("{id} {output} {width}x{height} {generation}"),
         ))
     }
 
@@ -593,7 +597,31 @@ impl<W: WindowManager> Runtime<W> {
         let now = Clock::<Monotonic>::new().now();
         let time = now.as_millis();
         let mut args = line.split_ascii_whitespace();
-        let op = args.next().unwrap_or("");
+        let mut op = args.next().unwrap_or("");
+        if op == "target" {
+            let id = args.next().ok_or("missing viewport ID")?.parse()?;
+            let generation = args.next().ok_or("missing capture generation")?.parse()?;
+            op = args.next().ok_or("missing input command")?;
+            let assigned = match op {
+                "attach" => args
+                    .clone()
+                    .next()
+                    .and_then(|name| self.desktop.viewport_id(name)),
+                "key" | "button" | "move" | "motion" | "scroll" => {
+                    self.controls.seats[index].viewport
+                }
+                _ => return Err("expected attach or input".into()),
+            };
+            if index == 0
+                || assigned != Some(id)
+                || self
+                    .control
+                    .capture_generation(self.desktop.capture_source(id))
+                    != Some(generation)
+            {
+                return Err("viewport changed or unavailable".into());
+            }
+        }
         let args: Vec<_> = args.collect();
         let primary = index == 0;
         let locked = self.input_locked();

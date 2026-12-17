@@ -1,0 +1,15 @@
+[package]
+name = "axial-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+nix = { version = "0.31", features = ["socket","uio","fs"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+tokio = { version = "1", features = ["net","io-util"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client","staging"] }
+
+[lints]
+workspace = true

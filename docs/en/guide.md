@@ -10,6 +10,7 @@ Run commands from the repository root. To try Axial alongside your current deskt
 | Customize the desktop | [Settings and shortcuts](guide/settings.md) · [Japanese input](guide/settings.md#keyboard-and-japanese-input) · [Dux Modular Shell](guide/settings.md#launching-the-shell-and-applications) |
 | Manage displays | [Multiple monitors and rotation](guide/settings.md#multiple-physical-outputs) · [Screen locking](guide/sharing.md#screen-locking) |
 | Share a view | [Discord and screenshots](guide/sharing.md) · [Remote desktop](guide/remote-desktop.md) |
+| Give an AI host access to a viewport | [Register axial-mcp](guide/viewport.md#axial-mcp) · [Tool specification](axial-mcp.md) |
 | Control viewports | [Viewports and seats](guide/viewport.md) · [Control GUI](guide/viewport.md#viewport-control-gui) · [Socket protocol](guide/viewport.md#socket-protocol) |
 | Verify a build | [Rendering tests](guide/testing.md) · [TTY tests](guide/testing.md#display-verification-from-a-tty) · [4K banding](guide/testing.md#if-the-4k-display-appears-as-horizontal-bands) |
 | Troubleshoot | [Known issues, workarounds and platform behavior](guide/workarounds.md) |
@@ -19,7 +20,7 @@ Run commands from the repository root. To try Axial alongside your current deskt
 Install Rust, Slang's `slangc`, a Vulkan 1.3 driver, libgbm with `gbm_bo_create_with_modifiers2`, libseat, libinput, libevdev, libudev, libdbus-1, xkbcommon, Cairo and pkg-config.
 
 ```bash
-cargo build --locked -p axial -p axial-rd-server
+cargo build --locked -p axial -p axial-rd-server -p axial-mcp
 target/debug/axial --check-config --config ./config.yaml
 ```
 

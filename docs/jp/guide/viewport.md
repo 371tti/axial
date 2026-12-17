@@ -15,8 +15,35 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
 
 - `list` は `OK` に続けて Viewport 名を返します。
-- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。どちらも成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ` の行を返します。失敗時は `ERR` で始まる行を返します。
-- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力が必要な場合だけ別途 Seat を借りて `attach work` します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
+- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。どちらも成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION` の行を返します。失敗時は `ERR` で始まる行を返します。
+- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
+
+## axial-mcp
+
+Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホストに、次のコマンドと引数を登録します。ホストが必要なときに別プロセスとして起動し、標準入出力で通信します。Axial の起動設定に常駐コマンドを追加する必要はありません。
+
+```bash
+cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
+realpath target/release/axial-mcp
+```
+
+`command` には上で確認した絶対パスを指定します。`./install.sh` を使った場合は `target/session/axial-mcp` も使えます。取得用ソケットの応答が変更されたため、Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始してください。
+
+```json
+{
+  "mcpServers": {
+    "axial": {
+      "command": "/absolute/path/to/axial-mcp",
+      "args": ["--create", "1280x720", "--input"]
+    }
+  }
+}
+```
+
+- `capture: true` が必要です。既存画面を閲覧するだけなら `"args": ["--viewport", "DP-5-Viewport"]` のように指定します。画面名は上の `list` で確認できます。
+- `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
+- [ツール](../axial-mcp.md)は `observe` で画面を取得し、`act` で操作してから `wait` で変化を確認します。切り出した画像でも入力座標の原点は画面全体の左上です。
+- 一時 Viewport も既存の Window を共有します。ホストに画面を渡せる環境でのみ使い、外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
 
 ## Viewport 操作 GUI
 

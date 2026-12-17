@@ -162,7 +162,7 @@ impl Server {
                     input => {
                         seat.as_mut()
                             .context("read-only connection")?
-                            .input(input)
+                            .input(desktop::input(input)?)
                             .await?
                     }
                 }
@@ -189,7 +189,7 @@ async fn stream(
     mut requests: tokio::sync::mpsc::Receiver<Control>,
 ) -> Result<()> {
     let (mut capture, mut encoder) =
-        tokio::task::spawn_blocking(move || capture::Capture::new(view)).await??;
+        tokio::task::spawn_blocking(move || capture::open(view)).await??;
     let mut sender = rd::video::Sender::new(conn.datagram_send_buffer_space(), config.bitrate);
     let mut id = 0;
     let mut pending_key = None;

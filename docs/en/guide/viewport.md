@@ -15,8 +15,35 @@ Connect to `$XDG_RUNTIME_DIR/axial-pool.sock` and send `claim alice` followed by
 The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for processes of the same user. Set `capture: false` to disable it. `--capture` and `--no-capture` override this at startup. Terminate each command with a newline.
 
 - `list` returns `OK` followed by viewport names.
-- `create work 1920x1080` creates a temporary viewport. `open work` shares an existing camera and resolution. Both send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT`. Errors begin with `ERR`.
-- Only the selected output is visible on this connection. Capture it with `ext-image-copy-capture-v1` and close the connection when done. For input, claim a seat separately and `attach work`. A temporary viewport disappears once its last viewer, recorder and seat have left. Its windows remain.
+- `create work 1920x1080` creates a temporary viewport. `open work` shares an existing camera and resolution. Both send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT GENERATION`. Errors begin with `ERR`.
+- Only the selected output is visible on this connection. Capture it with `ext-image-copy-capture-v1` and close the connection when done. For input, claim a seat separately and send `target ID GENERATION attach work`. Prefix each subsequent input with `target ID GENERATION` so Core rejects it when the capture source changes. A temporary viewport disappears once its last viewer, recorder and seat have left. Its windows remain.
+
+## axial-mcp
+
+Register the following command and arguments with an MCP host running as the same user and with the same `XDG_RUNTIME_DIR` as Axial. The host starts a separate process on demand and communicates over stdio. No startup entry in Axial is needed.
+
+```bash
+cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
+realpath target/release/axial-mcp
+```
+
+Set `command` to the absolute path printed above. If you use `./install.sh`, you can also use `target/session/axial-mcp`. The capture socket response has changed. Update Axial and the RD server to the same build before starting the session.
+
+```json
+{
+  "mcpServers": {
+    "axial": {
+      "command": "/absolute/path/to/axial-mcp",
+      "args": ["--create", "1280x720", "--input"]
+    }
+  }
+}
+```
+
+- Enable `capture: true`. For read-only access to an existing display, use e.g. `"args": ["--viewport", "DP-5-Viewport"]`. Check names with `list` above.
+- `--input` uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
+- Use [the tools](../axial-mcp.md) in sequence. Capture the screen with `observe`, send input with `act`, then check for changes with `wait`. Input coordinates start at the top left of the full viewport even when observing a crop.
+- Temporary viewports share existing windows. Use only where you can share the screen with your host. Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
 ## Viewport control GUI
 

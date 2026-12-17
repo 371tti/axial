@@ -236,6 +236,7 @@ struct ProtocolState {
     layout: layout::Layout,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
+    retired_outputs: VecDeque<(std::time::Instant, GlobalId)>,
     desktop: workspace::Desktop,
     viewport_outputs: std::collections::BTreeMap<usize, (Output, GlobalId)>,
     copies: screencopy::Copies,
@@ -409,6 +410,18 @@ pub struct WaylandControl {
     visible: HashMap<Output, HashSet<WlSurface>>,
 }
 
+impl ProtocolState {
+    fn retire_output(&mut self, global: GlobalId) {
+        // A client may have already sent wl_registry.bind before receiving
+        // global_remove. Keep that bind valid while the notification travels.
+        self.display.disable_global::<Self>(global.clone());
+        self.retired_outputs.push_back((
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            global,
+        ));
+    }
+}
+
 impl WaylandControl {
     pub fn display_handle(&self) -> DisplayHandle {
         self.display.handle()
@@ -524,6 +537,7 @@ impl WaylandControl {
             layout: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
+            retired_outputs: VecDeque::new(),
             desktop: Default::default(),
             viewport_outputs: Default::default(),
             copies: Default::default(),
@@ -650,14 +664,12 @@ impl WaylandControl {
         }
         self.update_membership(self.state.outputs[index].clone(), Default::default());
         let state = &mut self.state;
-        state
-            .copies
-            .stop_source(&state.display, CaptureSource::Physical(index));
+        state.stop_source(CaptureSource::Physical(index));
         state.workspace_leave_output(&state.outputs[index]);
         let global = state.output_globals[index]
             .take()
             .expect("output global is registered before removal");
-        state.display.remove_global::<ProtocolState>(global);
+        state.retire_output(global);
         state.close_layers(&state.outputs[index].clone());
         state.layout_changed(index);
     }
@@ -736,12 +748,10 @@ impl WaylandControl {
             self.update_membership(output.clone(), Default::default());
             self.state.workspace_leave_output(&output);
             self.state.close_layers(&output);
-            self.state.display.remove_global::<ProtocolState>(global);
+            self.state.retire_output(global);
             self.state.desktop_changed();
         }
-        self.state
-            .copies
-            .stop_source(&self.state.display, CaptureSource::Virtual(index));
+        self.state.stop_source(CaptureSource::Virtual(index));
     }
 
     pub fn seat_name(&self) -> &str {
@@ -823,6 +833,14 @@ impl WaylandControl {
     }
 
     pub fn dispatch(&mut self) {
+        let now = std::time::Instant::now();
+        while let Some((_, global)) = self
+            .state
+            .retired_outputs
+            .pop_front_if(|(deadline, _)| *deadline <= now)
+        {
+            self.state.display.remove_global::<ProtocolState>(global);
+        }
         let handle = self.state.display.backend_handle();
         for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
             let client = self

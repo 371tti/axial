@@ -1,0 +1,208 @@
+use anyhow::{Result, bail, ensure};
+use axial_desktop::Input::{self, Button, Key, Move, Scroll};
+use axial_desktop::Seat;
+use axial_management::keys::named_key;
+use rmcp::model::CallToolResult;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use tokio::sync::oneshot;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Act {
+    pub observation_id: String,
+    // Decode separately so a malformed action can be reported by index.
+    #[schemars(with = "Vec<Action>", length(min = 1, max = 16))]
+    actions: Vec<serde_json::Value>,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Mouse {
+    #[default]
+    Left = 272,
+    Right,
+    Middle,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+enum Action {
+    Move {
+        x: u32,
+        y: u32,
+    },
+    Click {
+        x: u32,
+        y: u32,
+        #[serde(default)]
+        button: Mouse,
+        #[serde(default = "one")]
+        #[schemars(range(min = 1, max = 2))]
+        count: u8,
+    },
+    Drag {
+        #[schemars(length(min = 2, max = 100))]
+        path: Vec<[u32; 2]>,
+    },
+    Scroll {
+        x: u32,
+        y: u32,
+        #[schemars(range(min=-1000,max=1000))]
+        dx: i16,
+        #[schemars(range(min=-1000,max=1000))]
+        dy: i16,
+    },
+    /// One ordinary key (A, Enter, Left, F1, etc.) plus optional Ctrl, Alt, Shift or Super.
+    Key {
+        #[schemars(length(min = 1, max = 5))]
+        keys: Vec<String>,
+    },
+}
+fn one() -> u8 {
+    1
+}
+
+fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Vec<Input>> {
+    let position = |x, y| {
+        ensure!(x < w && y < h, "point outside viewport");
+        Ok::<_, anyhow::Error>(Move(x, y))
+    };
+    let mut events = Vec::new();
+    match serde_json::from_value::<Action>(value)? {
+        Action::Move { x, y } => events.push(position(x, y)?),
+        Action::Click {
+            x,
+            y,
+            button,
+            count,
+        } => {
+            ensure!((1..=2).contains(&count), "count must be 1 or 2");
+            let code = button as u16;
+            events.push(position(x, y)?);
+            if count == 2 {
+                events.extend([Button(code, true), Button(code, false)]);
+            }
+            events.push(Button(code, true));
+        }
+        Action::Drag { path } => {
+            ensure!(
+                (2..=100).contains(&path.len()),
+                "drag requires 2 to 100 points"
+            );
+            let [x, y] = path[0];
+            events.extend([position(x, y)?, Button(272, true)]);
+            for &[x, y] in &path[1..] {
+                events.push(position(x, y)?);
+            }
+        }
+        Action::Scroll { x, y, dx, dy } => {
+            ensure!(
+                dx.unsigned_abs() <= 1000 && dy.unsigned_abs() <= 1000,
+                "scroll exceeds 1000 steps"
+            );
+            events.extend([position(x, y)?, Scroll(dx, dy)]);
+        }
+        Action::Key { keys } => {
+            ensure!((1..=5).contains(&keys.len()), "expected a key chord");
+            let mut codes = Vec::new();
+            let mut ordinary = false;
+            for key in keys {
+                let code = match key.to_ascii_lowercase().as_str() {
+                    "ctrl" => 29,
+                    "alt" => 56,
+                    "shift" => 42,
+                    "super" => 125,
+                    _ => {
+                        let code =
+                            named_key(&key).map_err(|_| anyhow::anyhow!("unknown Axial key"))?;
+                        if code >= 767
+                            || matches!(code, 29 | 97 | 56 | 100 | 42 | 54 | 125 | 126)
+                            || ordinary
+                        {
+                            bail!("use Ctrl, Alt, Shift or Super and one ordinary key");
+                        }
+                        ordinary = true;
+                        code
+                    }
+                };
+                ensure!(!codes.contains(&code), "duplicate key");
+                codes.push(code);
+            }
+            ensure!(ordinary, "missing ordinary key");
+            events.extend(codes.iter().map(|&k| Key(k, true)));
+        }
+    }
+    Ok(events)
+}
+
+impl Act {
+    pub fn plan(self, size: [u32; 2], failed_index: &mut usize) -> Result<Vec<Vec<Input>>> {
+        ensure!(
+            (1..=16).contains(&self.actions.len()),
+            "expected 1 to 16 actions"
+        );
+        self.actions
+            .into_iter()
+            .enumerate()
+            .map(|(i, action)| {
+                *failed_index = i;
+                compile(action, size)
+            })
+            .collect()
+    }
+}
+
+// Finish an action and a cancellation through the same release path.
+// On any I/O failure the owner closes the Seat, letting Core release it.
+pub async fn send(
+    seat: &mut Seat,
+    events: Vec<Input>,
+    reply: &oneshot::Sender<CallToolResult>,
+) -> Result<()> {
+    let mut releases = Vec::new();
+    for event in events {
+        if reply.is_closed() {
+            break;
+        }
+        seat.input(event).await?;
+        match event {
+            Key(k, true) => releases.push(Key(k, false)),
+            Button(b, true) => releases.push(Button(b, false)),
+            Button(_, false) => {
+                releases.pop();
+            }
+            _ => {}
+        }
+    }
+    for release in releases.into_iter().rev() {
+        seat.input(release).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_the_entire_batch_before_a_bad_drag_or_chord() {
+        for bad in [
+            json!({"op":"drag","path":[[0,0],[19,9],[20,9]]}),
+            json!({"op":"key","keys":["Ctrl","LeftCtrl","A"]}),
+            json!({"op":"key","keys":["Shift","Shift","A"]}),
+            json!({"op":"key","keys":["A","B"]}),
+            json!({"op":"move","x":0,"y":0,"command":"detach"}),
+            json!({"op":"scroll","x":0,"y":0,"dx":-32768,"dy":0}),
+        ] {
+            let batch = Act {
+                observation_id: "1".into(),
+                actions: vec![json!({"op":"click","x":19,"y":9}), bad],
+            };
+            let mut at = 0;
+            assert!(batch.plan([20, 10], &mut at).is_err());
+            assert_eq!(at, 1);
+        }
+    }
+}

@@ -1,18 +1,11 @@
-use std::ffi::{CString, c_char, c_int};
-
+pub(super) use axial_management::keys::event_code;
 pub(super) const MOD: u8 = 1;
 pub(super) const CTRL: u8 = 2;
 pub(super) const ALT: u8 = 4;
 pub(super) const SHIFT: u8 = 8;
 pub(super) const SUPER: u8 = 16;
 
-const EV_KEY: c_int = 1;
 const XKB_OFFSET: u32 = 8;
-
-#[link(name = "evdev")]
-unsafe extern "C" {
-    fn libevdev_event_code_from_name(event_type: c_int, name: *const c_char) -> c_int;
-}
 
 /// None selects both Super keys. When a single modifier key is remapped,
 /// its counterpart remains available for the original modifier.
@@ -69,23 +62,5 @@ pub(super) fn keycode(value: &str) -> Result<u32, String> {
     {
         return evdev(code);
     }
-    let name = value.to_ascii_uppercase();
-    let name = match name.strip_prefix("KEY_").unwrap_or(&name) {
-        "RETURN" => "ENTER",
-        "LEFTSUPER" => "LEFTMETA",
-        "RIGHTSUPER" => "RIGHTMETA",
-        "ESCAPE" => "ESC",
-        name => name,
-    };
-    evdev(event_code(&format!("KEY_{name}"))?)
-}
-
-pub(super) fn event_code(value: &str) -> Result<u32, String> {
-    let name = CString::new(value).map_err(|_| "a key name cannot contain NUL")?;
-    // SAFETY: the NUL-terminated name is valid throughout the lookup.
-    let code = unsafe { libevdev_event_code_from_name(EV_KEY, name.as_ptr()) };
-    if code <= 0 {
-        return Err(format!("unknown key name {value:?}"));
-    }
-    Ok(code as u32)
+    evdev(axial_management::keys::named_key(value)?)
 }

@@ -4,12 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axial-desktop = { path = "../axial-desktop" }
 clap = { version = "4", features = ["derive"] }
 axial-rd-protocol = { path = "../axial-rd-protocol" }
 anyhow = "1"
 argon2 = "0.5"
 dirs = "6"
-nix = { version = "0.31", features = ["user","socket","uio","fs","resource"] }
+nix = { version = "0.31", features = ["user","fs","resource"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
@@ -20,8 +21,6 @@ serde-saphyr = { version = "2.2", default-features = false, features = ["deseria
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread","macros","sync","net","io-util","time","signal"] }
 axial-rd-video = { path = "../axial-rd-video" }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client","staging"] }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
 
 [lints]

@@ -17,9 +17,9 @@ case $action in
         command -v cargo >/dev/null || { echo 'cargo is required' >&2; exit 1; }
         sudo install -d -m 755 "$session_dir" /usr/local/bin
         cd "$root"
-        cargo build --release --locked -p axial -p axial-rd-server
+        cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
         install -d "$root/target/session"
-        install -m 755 "${CARGO_TARGET_DIR:-target}/release/"{axial,axial-rd-server} "$root/target/session/"
+        install -m 755 "${CARGO_TARGET_DIR:-target}/release/"{axial,axial-rd-server,axial-mcp} "$root/target/session/"
         sudo install -m 755 /dev/stdin "$launcher" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail

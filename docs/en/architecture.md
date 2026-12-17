@@ -18,7 +18,7 @@ This document describes the agreed target design. See the [user guide](guide.md)
 | Physical display and external image capture | [Outputs and KMS](outputs.md) · [Physical display layout](outputs.md#physical-display-arrangement) · [Screen capture](outputs.md#capture-and-headless) |
 | When to render and notify apps | [Rendering demand](frames.md) · [Frame Callback](frames.md#frame-callback) · [Presentation time](frames.md#presentation-feedback) · [Metrics](frames.md#per-viewport-rendering-metrics) |
 | Remote login and control | [RD](remote-desktop.md) · [Viewport selection and disconnection](remote-desktop.md#rd-viewport-selection-and-disconnection) · [AV1 video](remote-desktop.md#rd-video-pipeline) |
-| Observe and control a Viewport from an AI host | [axial-mcp (design only)](axial-mcp.md) |
+| Observe and control a Viewport from an AI host | [axial-mcp](axial-mcp.md) |
 | What to verify after changes | [Verification phases and acceptance criteria](validation.md) · [Real-device verification](guide/testing.md#display-verification-from-a-tty) |
 
 ## Responsibilities and Data Flow
@@ -34,6 +34,8 @@ Axis-aligned rectangles are the basic unit, composited with the GPU Graphics Pip
 | `axial-management` | World snapshots, placement requests, IPC format and validation |
 | `axial-wmc` | UI-independent search and completion, parsing, placement calculation, execution requests |
 | `axial-wmc-ui` | Separate-process Wayland input panel and placement preview |
+| `axial-desktop` | Local Viewport access, Wayland transfer and Seat input shared by RD and MCP |
+| `axial-mcp` | Separate stdio server launched by an MCP host for screen observation and input |
 | `axial-rd-server` / `axial-rd-client` | Remote connections, input transport, video encoding and decoding |
 | `axial-rd-protocol` | Communication format shared by RD server and client |
 | `axial-rd-video` | AV1 encoding and decoding, color conversion and presentation. Vulkan Video on Linux. D3D11 Video and DXGI on the Windows client |

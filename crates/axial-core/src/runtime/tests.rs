@@ -1945,6 +1945,13 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     let independent = CaptureSource::Virtual(2);
     server.publish_viewport(2, "remote", [800, 600]);
     let _viewer = server.viewport_socket(independent)?;
+    let physical = CaptureSource::Physical(0);
+    let old = server
+        .capture_generation(physical)
+        .expect("published output");
+    let remote = server
+        .capture_generation(independent)
+        .expect("published viewport");
     let acquire = |server: &mut WaylandControl| -> Result<_> {
         let (conn, qh, registry, client) = connect(server, &socket, &path)?;
         let manager: Manager =
@@ -1978,7 +1985,9 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     assert!(!server.locked());
     assert!(server.capture_in_use(independent));
     assert!(server.capture_in_use(CaptureSource::Virtual(3)));
-    assert!(server.viewport_socket(CaptureSource::Physical(0)).is_ok());
+    assert!(server.viewport_socket(physical).is_ok());
+    assert_ne!(server.capture_generation(physical), Some(old));
+    assert_eq!(server.capture_generation(independent), Some(remote));
     drop(acquire(&mut server)?);
     server.dispatch();
     assert!(server.locked());
@@ -2342,6 +2351,24 @@ mod workspace {
                 s.primary_outputs.push(output_name);
             }
         }
+    }
+
+    #[test]
+    fn binding_a_just_removed_temporary_viewport_keeps_the_client_alive() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+        server.publish_viewport(2, "temporary", [320, 200]);
+        let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
+        let _output: WlOutput = registry.bind(client.globals["wl_output"], 4, &qh, ());
+        server.unpublish_viewport(2);
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        read_events(&conn)?;
+        assert!(conn.protocol_error().is_none());
+        Ok(())
     }
 
     #[test]

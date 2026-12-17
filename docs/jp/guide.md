@@ -10,6 +10,7 @@
 | 環境を整える | [設定とショートカット](guide/settings.md) · [日本語入力](guide/settings.md#キーボードと日本語入力) · [Dux Modular Shell](guide/settings.md#シェルとアプリの起動) |
 | 画面を管理する | [複数モニターと回転](guide/settings.md#複数の物理出力) · [画面ロック](guide/sharing.md#画面ロック) |
 | 共有する | [Discord とスクリーンショット](guide/sharing.md) · [リモートデスクトップ](guide/remote-desktop.md) |
+| AI から画面を操作する | [axial-mcp の登録](guide/viewport.md#axial-mcp) · [ツール仕様](axial-mcp.md) |
 | Viewport を操作する | [Viewport と Seat](guide/viewport.md) · [操作 GUI](guide/viewport.md#viewport-操作-gui) · [ソケット仕様](guide/viewport.md#ソケット仕様) |
 | 動作を確認する | [描画テスト](guide/testing.md) · [TTY での確認](guide/testing.md#tty-での表示確認) · [4K の表示崩れ](guide/testing.md#4k-で画面が帯状に崩れる場合) |
 | 不具合を切り分ける | [既知の問題・回避策・環境固有の挙動](guide/workarounds.md) |
@@ -19,7 +20,7 @@
 Rust、Slang の `slangc`、Vulkan 1.3 対応ドライバ、libgbm（`gbm_bo_create_with_modifiers2` 対応）、libseat、libinput、libevdev、libudev、libdbus-1、xkbcommon、Cairo、pkg-config が必要です。
 
 ```bash
-cargo build --locked -p axial -p axial-rd-server
+cargo build --locked -p axial -p axial-rd-server -p axial-mcp
 target/debug/axial --check-config --config ./config.yaml
 ```
 

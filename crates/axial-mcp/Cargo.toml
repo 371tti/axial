@@ -1,0 +1,20 @@
+[package]
+name = "axial-mcp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+axial-desktop = { path = "../axial-desktop" }
+axial-management = { path = "../axial-management" }
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+png = "0.18"
+rmcp = { version = "3.15", default-features = false, features = ["server","transport-io"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros","rt","sync","time","io-util"] }
+
+[lints]
+workspace = true

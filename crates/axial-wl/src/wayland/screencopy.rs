@@ -61,11 +61,13 @@ pub(super) struct Copies {
     gpu: Option<CopyRequest>,
     modifiers: Vec<u64>,
     device: Option<libc::dev_t>,
+    next_generation: u64,
     targets: HashMap<CaptureSource, CaptureTarget>,
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
 struct CaptureTarget {
+    generation: u64,
     output: Option<(super::GlobalId, smithay::output::Output)>,
     size: [u32; 2],
     viewers: Arc<()>,
@@ -104,9 +106,11 @@ impl Copies {
                 output: output.clone(),
             };
             let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
+            self.next_generation += 1;
             self.targets.insert(
                 source,
                 CaptureTarget {
+                    generation: self.next_generation,
                     output: Some((global, output.clone())),
                     size: {
                         let size = output
@@ -150,29 +154,6 @@ impl Copies {
         }
         self.pending.push(request);
     }
-
-    pub fn stop_source(&mut self, display: &DisplayHandle, source: CaptureSource) {
-        if let Some((global, _)) = self.targets.remove(&source).and_then(|s| s.output) {
-            display.remove_global::<ProtocolState>(global);
-        }
-        if let Some(sessions) = self.sessions.remove(&source) {
-            for session in sessions.into_iter().filter(|session| session.is_alive()) {
-                session.stopped();
-            }
-        }
-        for requests in [&mut self.pending, &mut self.submitted] {
-            requests.retain(|request| {
-                if request.viewport == source {
-                    if request.frame.is_alive() {
-                        request.frame.failed(frame::FailureReason::Stopped);
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -185,14 +166,37 @@ pub enum CaptureSource {
 type SourceBinding = Option<(CaptureSource, std::sync::Weak<()>)>;
 
 impl ProtocolState {
+    pub(super) fn stop_source(&mut self, source: CaptureSource) {
+        if let Some((global, _)) = self.copies.targets.remove(&source).and_then(|s| s.output) {
+            self.retire_output(global);
+        }
+        if let Some(sessions) = self.copies.sessions.remove(&source) {
+            for session in sessions.into_iter().filter(|session| session.is_alive()) {
+                session.stopped();
+            }
+        }
+        for requests in [&mut self.copies.pending, &mut self.copies.submitted] {
+            requests.retain(|request| {
+                if request.viewport == source {
+                    if request.frame.is_alive() {
+                        request.frame.failed(frame::FailureReason::Stopped);
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
+
     pub(super) fn lock_outputs(&mut self, locked: bool) {
         self.copies.outputs_locked = locked;
-        for (i, output) in self.outputs.iter().enumerate() {
+        for i in 0..self.outputs.len() {
             let source = CaptureSource::Physical(i);
             if locked {
-                self.copies.stop_source(&self.display, source);
+                self.stop_source(source);
             } else if self.output_globals[i].is_some() {
-                self.copies.publish(&self.display, source, output);
+                self.copies.publish(&self.display, source, &self.outputs[i]);
             }
         }
     }
@@ -669,6 +673,7 @@ impl WaylandControl {
             .entry(source)
             .or_insert_with(|| CaptureTarget {
                 size,
+                generation: 0,
                 output: None,
                 viewers: Arc::new(()),
             });
@@ -700,6 +705,11 @@ impl WaylandControl {
                 }
                 _ => None,
             })
+    }
+
+    /// A new publication (including unlock or reconnect) invalidates prior input.
+    pub fn capture_generation(&self, source: CaptureSource) -> Option<u64> {
+        self.state.copies.targets.get(&source).map(|t| t.generation)
     }
 
     pub fn viewport_socket(&mut self, source: CaptureSource) -> std::io::Result<(OwnedFd, String)> {

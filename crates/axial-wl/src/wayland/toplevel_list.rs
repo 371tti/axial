@@ -53,8 +53,7 @@ impl ProtocolState {
             .remove(&surface.wl_surface().id())
         {
             if let Some(&id) = handle.list.user_data().get::<u64>() {
-                self.copies
-                    .stop_source(&self.display, super::CaptureSource::Window(id));
+                self.stop_source(super::CaptureSource::Window(id));
             }
             self.foreign_toplevel_list.remove_toplevel(&handle.list);
             for resource in handle.handles {

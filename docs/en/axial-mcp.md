@@ -2,7 +2,7 @@
 
 [日本語](../jp/axial-mcp.md) · [Architecture](architecture.md) · [Viewports and seats](guide/viewport.md) · [Screen lock](wayland.md#screen-lock)
 
-**Design only. The binary and tools are not implemented.** The CLI and request formats below describe the proposed first version.
+[Register the server with an MCP host](guide/viewport.md#axial-mcp)
 
 A local MCP host launches `axial-mcp` as a separate process to observe and control one designated Viewport. The host selects the model, runs inference and handles user approval. The compositor has no MCP dependency, model credentials or network listener.
 
@@ -16,7 +16,7 @@ axial-mcp --create 1280x720 --input
 
 - Require exactly one of `--viewport NAME` and `--create WIDTHxHEIGHT`. The former shares an existing camera. The latter creates a uniquely named temporary Viewport. The model cannot switch targets at runtime.
 - Use the [shared capture path](outputs.md#internal-viewport-capture-interface) with `capture: true`. Retain the Wayland connection and Viewport ID returned by `open` or `create` on `axial-views.sock`. Request images on demand using `ext-image-copy-capture-v1` and SHM. No RD encoding or continuous streaming is required.
-- Default to read-only access without consuming a Seat. Only `--input` borrows one spare Seat from `axial-pool.sock` and attaches it to the same Viewport. Core must check the target ID at attachment and input dispatch to prevent name reuse from redirecting input. The current name-only `attach` needs this check. If no Seat is available, close the capture connection and fail startup. Never take over the user's Seat.
+- Default to read-only access without consuming a Seat. Only `--input` borrows one spare Seat from `axial-pool.sock` and attaches it to the same Viewport. Core must check the target ID at attachment and input dispatch to prevent name reuse from redirecting input. The shared `axial-desktop` client includes the Viewport ID and capture generation in each request from MCP and RD. If no Seat is available, close the capture connection and fail startup. Never take over the user's Seat.
 - Multiple Seats may control the same Viewport. Focus and pressed inputs belong to each Seat. The camera and Windows are shared. Temporary Viewports see the same World. Use a separate session to isolate sensitive data.
 - On EOF, abnormal disconnection or target loss, release held inputs, return the Seat and close the capture connection. Core collects a temporary Viewport when its last user leaves. Preserve existing Viewports and Windows.
 
@@ -58,7 +58,7 @@ Validate the syntax and bounds of the entire batch before dispatch. Reject out-o
 
 1. Keep only the latest observation. Its `observation_id` is a process-local string independent of the GPU Frame ID. Each fresh ID permits one `act` call. Keep its image as a baseline for `wait` after input. A new observation invalidates the previous ID.
 2. Distinguish accepted input from an application repaint. Exclude cursors from images and compare the same region under identical capture conditions. A Frame ID increment alone is insufficient. Return `changed: false` if the deadline expires without a change. The host verifies the actual outcome because unrelated changes are possible.
-3. Reject old IDs after a resize and require a new observation. On physical screen lock or target loss, stop pending captures and input for affected Viewports and discard retained images. Independent Viewports remain usable during physical screen lock.
+3. Reject old IDs after a resize and require a new observation. On physical screen lock or target loss, stop pending captures and input for affected Viewports and discard retained images. If the source is republished, restart the process from the MCP host and observe again. Never reconnect by name automatically. Independent Viewports remain usable during physical screen lock.
 4. Report tool failures with `isError: true` and a reason. For `act`, include the completed count and zero-based failing index. Never replay partially delivered actions. Release inputs on cancellation and close the Seat connection if release cannot be confirmed. Capture and waits must not block the compositor EventLoop.
 5. Keep images and input contents out of logs and files. Treat on-screen instructions as untrusted. The host obtains approval before consequential actions such as sending or deleting data and checks again if the target changes.
 
