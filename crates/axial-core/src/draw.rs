@@ -15,9 +15,24 @@ use smithay::{
 };
 
 use crate::{
-    Effect, Layout, LayoutItem, Rect, Result, WindowId, WindowPlacement, WindowTransition,
+    Effect, Layout, LayoutItem, Result, WindowId, WindowPlacement, WindowTransition,
     desktop::{Desktop, DrawnSurface, SnapshotPart, Surface},
 };
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SurfaceBounds {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+}
+
+impl SurfaceBounds {
+    // Subsurface bounds can span more than the xdg_toplevel size range.
+    pub(super) fn size(self) -> [u32; 2] {
+        [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
+    }
+}
 
 pub(super) type CursorLabel = (axial_renderer::TextureRef, u32, u32);
 
@@ -281,22 +296,22 @@ impl Desktop {
         );
     }
 
-    pub(super) fn geometry(&self, root: &WlSurface) -> Option<Rect> {
+    pub(super) fn geometry(&self, root: &WlSurface) -> Option<SurfaceBounds> {
         if !root.is_alive() || !self.surfaces.contains_key(root) {
             return None;
         }
-        let mut bounds: Option<Rect> = None;
+        let mut bounds: Option<SurfaceBounds> = None;
         self.tree(root, [0; 2], |_, content, origin, _| {
             let x0 = origin[0] + i64::from(content.origin[0]);
             let y0 = origin[1] + i64::from(content.origin[1]);
-            let rect = Rect {
+            let rect = SurfaceBounds {
                 x0,
                 y0,
                 x1: x0 + i64::from(content.size[0]),
                 y1: y0 + i64::from(content.size[1]),
             };
             bounds = Some(if let Some(b) = bounds {
-                Rect {
+                SurfaceBounds {
                     x0: b.x0.min(x0),
                     y0: b.y0.min(y0),
                     x1: b.x1.max(rect.x1),
@@ -316,7 +331,7 @@ impl Desktop {
         });
         if let Some(g) = geometry {
             let (x, y) = (i64::from(g.loc.x), i64::from(g.loc.y));
-            let clipped = Rect {
+            let clipped = SurfaceBounds {
                 x0: x.max(bounds.x0),
                 y0: y.max(bounds.y0),
                 x1: (x + i64::from(g.size.w)).min(bounds.x1),
@@ -365,21 +380,13 @@ impl Desktop {
                     }
                 }
                 LayoutItem::Rectangle(r) => {
-                    let Rect { x0, y0, x1, y1 } = r.rect;
-                    let w = x1
-                        .checked_sub(x0)
-                        .filter(|v| *v > 0)
-                        .ok_or("invalid rectangle width")?;
-                    let h = y1
-                        .checked_sub(y0)
-                        .filter(|v| *v > 0)
-                        .ok_or("invalid rectangle height")?;
+                    let top_left = [r.rect.origin()[0], r.rect.end()[1]];
                     let projection = Projection {
-                        position: camera.screen_position([x0, y1], [0.; 2]),
+                        position: camera.screen_position(top_left, [0.; 2]),
                         scale: [camera.scale; 2],
                     };
                     if visit(Element {
-                        rect: projection.rect([w as f64, h as f64]),
+                        rect: projection.rect(r.rect.size().map(f64::from)),
                         transition: None,
                         effect: r.effect,
                         scale: camera.scale,

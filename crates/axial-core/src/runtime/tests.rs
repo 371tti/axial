@@ -75,7 +75,7 @@ use wayland_protocols::{
 
 use super::*;
 use crate::{
-    Camera, DesktopView, Layout, LayoutItem, Rect, RectanglePlacement, WindowPlacement, WmResponse,
+    Camera, DesktopView, Layout, LayoutItem, RectanglePlacement, WindowPlacement, WmResponse,
 };
 
 #[derive(Default)]
@@ -1261,12 +1261,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // A WM decoration blocks new clicks but must not steal an implicit grab.
     let [x, y] = layout.camera.origin;
     layout.items.push(LayoutItem::Rectangle(RectanglePlacement {
-        rect: Rect {
-            x0: x + 6,
-            y0: y - 8,
-            x1: x + 8,
-            y1: y - 6,
-        },
+        rect: axial_management::Rect::new([x + 6, y - 8], [2, 2]).unwrap(),
         color: [1.; 4],
         effect: Default::default(),
     }));

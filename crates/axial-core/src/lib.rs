@@ -120,21 +120,6 @@ pub enum InputDisposition {
     EndDirections,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Rect {
-    pub x0: i64,
-    pub y0: i64,
-    pub x1: i64,
-    pub y1: i64,
-}
-
-impl Rect {
-    // Subsurface bounds can span more than the xdg_toplevel size range.
-    fn size(self) -> [u32; 2] {
-        [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     /// Top-left World coordinate of the projection. World +Y points up.
@@ -286,7 +271,7 @@ impl WindowTransition {
 }
 
 pub struct RectanglePlacement {
-    pub rect: Rect,
+    pub rect: axial_management::Rect,
     pub color: [f32; 4],
     pub effect: Effect,
 }

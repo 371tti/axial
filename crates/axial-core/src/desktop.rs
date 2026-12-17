@@ -169,7 +169,7 @@ impl DesktopView<'_> {
         Some(WindowView {
             id,
             mapped: geometry.is_some(),
-            size: geometry.map(crate::Rect::size),
+            size: geometry.map(|g| g.size()),
         })
     }
 
