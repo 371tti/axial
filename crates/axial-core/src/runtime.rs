@@ -1249,9 +1249,9 @@ impl<W: WindowManager> Runtime<W> {
         while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
             let source = match &event {
-                WlEvent::ActivationRequested(name, _)
-                | WlEvent::MoveRequest(name, ..)
-                | WlEvent::ResizeRequest(name, ..) => Some(name.as_str()),
+                WlEvent::ActivationRequested(name, _) | WlEvent::DragRequest(name, ..) => {
+                    Some(name.as_str())
+                }
                 _ => None,
             };
             let Some(seat) = self.assigned_seat(source.unwrap_or("seat0")) else {
@@ -1348,23 +1348,8 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.dirty |= Damage::SURFACE;
                     None
                 }
-                WlEvent::MoveRequest(_, top, button, pointer) => {
-                    id(top.wl_surface()).map(|window| Event::WindowMoveRequest {
-                        window,
-                        button,
-                        pointer,
-                    })
-                }
-                WlEvent::ResizeRequest(_, top, button, pointer, edge) => {
-                    let Some(window) = id(top.wl_surface()) else {
-                        continue;
-                    };
-                    let edge = edge as i8;
-                    let edges = [
-                        ((edge >> 3) & 1) - ((edge >> 2) & 1),
-                        ((edge >> 1) & 1) - (edge & 1),
-                    ];
-                    Some(Event::WindowResizeRequest {
+                WlEvent::DragRequest(_, top, button, pointer, edges) => {
+                    id(top.wl_surface()).map(|window| Event::WindowDragRequest {
                         window,
                         button,
                         pointer,
@@ -1372,28 +1357,7 @@ impl<W: WindowManager> Runtime<W> {
                     })
                 }
                 WlEvent::ToplevelRequest(top, request) => {
-                    let Some(window) = id(top.wl_surface()) else {
-                        continue;
-                    };
-                    Some(match request {
-                        ToplevelRequest::Restore => Event::WindowRestoreRequested(window),
-                        ToplevelRequest::Close => Event::WindowCloseRequested(window),
-                        ToplevelRequest::Minimize => Event::WindowMinimizeRequested(window),
-                        ToplevelRequest::Maximize | ToplevelRequest::Unmaximize => {
-                            Event::WindowStateRequested {
-                                window,
-                                maximized: Some(matches!(request, ToplevelRequest::Maximize)),
-                                fullscreen: None,
-                            }
-                        }
-                        ToplevelRequest::Fullscreen(_) | ToplevelRequest::Unfullscreen => {
-                            Event::WindowStateRequested {
-                                window,
-                                maximized: None,
-                                fullscreen: Some(matches!(request, ToplevelRequest::Fullscreen(_))),
-                            }
-                        }
-                    })
+                    id(top.wl_surface()).map(|window| Event::WindowRequest(window, request))
                 }
             };
             if let Some(update) = update {
@@ -1424,7 +1388,10 @@ impl<W: WindowManager> Runtime<W> {
         for (mut seat, event) in updates {
             if let Event::WindowCreated(id)
             | Event::WindowMapped(id)
-            | Event::WindowStateRequested { window: id, .. } = event
+            | Event::WindowRequest(
+                id,
+                ToplevelRequest::Maximized(_) | ToplevelRequest::Fullscreen(_),
+            ) = event
             {
                 let Some(top) = self.desktop.windows.get(&id) else {
                     continue;
@@ -1486,9 +1453,11 @@ impl<W: WindowManager> Runtime<W> {
         match event {
             Event::WindowCreated(w)
             | Event::ConfigureAck(w)
-            | Event::WindowStateRequested { window: w, .. }
-            | Event::WindowMoveRequest { window: w, .. }
-            | Event::WindowResizeRequest { window: w, .. } => self.desktop.windows.contains_key(&w),
+            | Event::WindowRequest(
+                w,
+                ToplevelRequest::Maximized(_) | ToplevelRequest::Fullscreen(_),
+            )
+            | Event::WindowDragRequest { window: w, .. } => self.desktop.windows.contains_key(&w),
             Event::WindowActivateRequested(_)
                 if self.input_locked()
                     || self.control.keyboard_is_grabbed()
@@ -1500,9 +1469,7 @@ impl<W: WindowManager> Runtime<W> {
                 false
             }
             Event::WindowActivateRequested(w)
-            | Event::WindowCloseRequested(w)
-            | Event::WindowRestoreRequested(w)
-            | Event::WindowMinimizeRequested(w)
+            | Event::WindowRequest(w, _)
             | Event::WindowMapped(w) => self
                 .desktop
                 .view(&self.control)

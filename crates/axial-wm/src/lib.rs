@@ -15,8 +15,8 @@ use std::{ffi::OsString, time::Instant};
 
 use axial_core::{
     Action, Camera, ConfigureRequest, DesktopView, Event, FADE_SHADER, GRID_SHADER,
-    InputDisposition, Layout, LayoutItem, ShaderId, ShaderSource, WindowId, WindowManager,
-    WmResponse,
+    InputDisposition, Layout, LayoutItem, ShaderId, ShaderSource, ToplevelRequest, WindowId,
+    WindowManager, WmResponse,
 };
 
 pub const DEFAULT_GRID: [u32; 2] = [120, 135];
@@ -30,10 +30,51 @@ struct Window {
     id: WindowId,
     rect: Rect,
     minimized: bool,
+    fill: Option<Fill>,
+    motion: Option<animation::WindowMotion>,
+}
+
+/// Maximize and fullscreen share one restore rectangle until both are cleared.
+#[derive(Clone, Copy)]
+struct Fill {
+    restore: Rect,
     maximized: bool,
     fullscreen: bool,
-    restore: Option<Rect>,
-    motion: Option<animation::WindowMotion>,
+}
+
+impl Fill {
+    /// Resolve the entire transition before changing the window. A repeated
+    /// request keeps its World position even when another seat moved the view.
+    fn resolve(
+        current: Option<Self>,
+        rect: Rect,
+        change: &ConfigureRequest,
+        full: impl FnOnce() -> Option<Rect>,
+    ) -> Option<(Rect, Option<Self>)> {
+        let maximized = change
+            .maximized
+            .unwrap_or_else(|| current.is_some_and(|f| f.maximized));
+        let fullscreen = change
+            .fullscreen
+            .unwrap_or_else(|| current.is_some_and(|f| f.fullscreen));
+        let restore = current.map_or(rect, |f| f.restore);
+        if !maximized && !fullscreen {
+            return Some((restore, None));
+        }
+        let target = if current.is_some_and(|f| f.fullscreen == fullscreen) {
+            rect
+        } else {
+            full()?
+        };
+        Some((
+            target,
+            Some(Self {
+                restore,
+                maximized,
+                fullscreen,
+            }),
+        ))
+    }
 }
 
 impl Window {
@@ -43,32 +84,35 @@ impl Window {
             rect,
             // The first map and restoring from minimize share the same transition.
             minimized: true,
-            maximized: false,
-            fullscreen: false,
-            restore: None,
+            fill: None,
             motion: None,
         }
     }
 
-    fn configure(&mut self, rect: Rect, mut request: ConfigureRequest) -> Action {
-        self.maximized = request.maximized.unwrap_or(self.maximized);
-        self.fullscreen = request.fullscreen.unwrap_or(self.fullscreen);
-        if self.fills() {
-            self.restore.get_or_insert(self.rect);
-        } else {
-            self.restore = None;
-        }
+    fn place(
+        &mut self,
+        rect: Rect,
+        request: ConfigureRequest,
+        animation: AnimationConfig,
+        now: Instant,
+    ) -> Action {
+        self.retarget(animation, now);
         self.rect = rect;
-        request.size = Some(rect.size());
+        self.configure(request)
+    }
+
+    fn configure(&self, mut request: ConfigureRequest) -> Action {
+        request.size = Some(self.rect.size());
         Action::Configure(self.id, request)
     }
 
     fn movable(&self) -> bool {
-        !self.minimized && !self.fills()
+        !self.minimized && self.fill.is_none()
     }
 
-    fn fills(&self) -> bool {
-        self.maximized || self.fullscreen
+    fn set_minimized(&mut self, minimized: bool, actions: &mut Vec<Action>) {
+        self.minimized = minimized;
+        actions.push(Action::Minimized(self.id, minimized));
     }
 }
 
@@ -81,9 +125,17 @@ struct ClientDrag {
 
 #[derive(Default)]
 struct Gesture {
+    drag: Option<ClientDrag>,
     motion: GridMotion,
     target: Option<WindowId>,
     resize: Option<Resize>,
+}
+
+impl Gesture {
+    fn resizing(&self) -> Option<WindowId> {
+        let resize = self.resize.as_ref()?;
+        (self.drag.is_some() || resize.active).then_some(self.target?)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
@@ -115,7 +167,6 @@ struct Interaction {
     bindings: Bindings,
     mod_view: Option<usize>,
     gesture: Gesture,
-    drag: Option<ClientDrag>,
     key_edges: std::collections::HashMap<WindowId, [i8; 2]>,
 }
 
@@ -125,7 +176,6 @@ impl Interaction {
             bindings,
             mod_view: None,
             gesture: Gesture::default(),
-            drag: None,
             key_edges: Default::default(),
         }
     }
@@ -133,7 +183,6 @@ impl Interaction {
         self.key_edges.remove(&id);
         if self.gesture.target == Some(id) {
             self.gesture = Gesture::default();
-            self.drag = None;
         }
     }
 }
@@ -249,10 +298,12 @@ impl AxialWm {
             .expect("live WM window")
     }
 
-    fn start_window(&mut self, id: WindowId, actions: &mut Vec<Action>) {
+    fn start_window(&mut self, id: WindowId, actions: &mut Vec<Action>) -> &mut Window {
         let config = self.animation;
-        self.window(id).retarget(config, Instant::now());
+        let window = self.window(id);
+        window.retarget(config, Instant::now());
         actions.push(Action::Redraw);
+        window
     }
 
     fn raise(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
@@ -290,6 +341,10 @@ impl AxialWm {
             }
             i += 1;
         }
+        self.raise_group(group, focus, actions);
+    }
+
+    fn raise_group(&mut self, group: Vec<WindowId>, focus: WindowId, actions: &mut Vec<Action>) {
         let rank: std::collections::HashMap<_, _> = group
             .into_iter()
             .enumerate()
@@ -309,28 +364,24 @@ impl AxialWm {
     }
 
     fn hide(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        let mut resizing = false;
+        let mut was_resizing = false;
         for seat in &mut self.seats {
             if seat.gesture.target == Some(id) {
-                resizing |= seat.gesture.resize.is_some();
+                was_resizing |= seat.gesture.resize.is_some();
                 seat.forget_window(id);
             }
         }
-        if resizing {
-            actions.push(resize(id, self.window(id).rect.size(), false));
+        if was_resizing {
+            actions.push(self.window(id).configure(resizing(false)));
         }
-        self.start_window(id, actions);
-        self.window(id).minimized = true;
-        actions.push(Action::Minimized(id, true));
+        self.start_window(id, actions).set_minimized(true, actions);
         if desktop.focused_window == Some(id) {
             actions.push(Action::Focus(self.top(desktop, false)));
         }
     }
 
     fn show(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
-        self.start_window(id, actions);
-        self.window(id).minimized = false;
-        actions.push(Action::Minimized(id, false));
+        self.start_window(id, actions).set_minimized(false, actions);
         self.raise(id, desktop, actions);
     }
 
@@ -354,11 +405,12 @@ impl AxialWm {
         &mut self,
         desktop: &DesktopView<'_>,
         id: WindowId,
-        drag: ClientDrag,
+        button: u32,
+        pointer: [f64; 2],
         edges: Option<[i8; 2]>,
         actions: &mut Vec<Action>,
     ) {
-        if self.seats[desktop.seat].drag.is_some() {
+        if self.seats[desktop.seat].gesture.drag.is_some() {
             return;
         }
         let window = self.window(id);
@@ -366,35 +418,62 @@ impl AxialWm {
             return;
         }
         self.finish(desktop, actions);
-        if let Some([x, y]) = edges {
-            self.seats[desktop.seat].gesture.resize = Some(Resize::new([x, -y]));
-            actions.push(resize(id, self.window(id).rect.size(), true));
+        let gesture = &mut self.seats[desktop.seat].gesture;
+        gesture.target = Some(id);
+        gesture.drag = Some(ClientDrag {
+            button,
+            last: pointer,
+        });
+        gesture.resize = edges.map(Resize::new);
+        if edges.is_some() {
+            actions.push(self.window(id).configure(resizing(true)));
         }
-        self.seats[desktop.seat].gesture.target = Some(id);
-        self.seats[desktop.seat].drag = Some(drag);
         self.raise(id, desktop, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
         let gesture = std::mem::take(&mut self.seats[desktop.seat].gesture);
-        let dragging = self.seats[desktop.seat].drag.take().is_some();
-        if let (Some(id), Some(r)) = (gesture.target, gesture.resize)
-            && (dragging || r.active)
-            && !self.seats.iter().any(|s| {
-                s.gesture.target == Some(id)
-                    && s.gesture
-                        .resize
-                        .as_ref()
-                        .is_some_and(|r| r.active || s.drag.is_some())
-            })
+        if let Some(id) = gesture.resizing()
+            && !self.seats.iter().any(|s| s.gesture.resizing() == Some(id))
             && desktop.window(id).is_some_and(|w| w.mapped)
         {
-            actions.push(resize(id, self.window(id).rect.size(), false));
+            actions.push(self.window(id).configure(resizing(false)));
         }
     }
 
-    // WM requests and WMC plans commit the same target before configuring
-    // the client. Restore is captured once, including maximize -> fullscreen.
+    fn request(
+        &mut self,
+        id: WindowId,
+        request: ToplevelRequest,
+        desktop: &DesktopView,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut change = ConfigureRequest::default();
+        match request {
+            ToplevelRequest::Close => return actions.push(Action::Close(id)),
+            ToplevelRequest::Minimized(value) if self.window(id).minimized == value => return,
+            ToplevelRequest::Minimized(true) => return self.hide(id, desktop, actions),
+            ToplevelRequest::Minimized(false) => {
+                return self.start_window(id, actions).set_minimized(false, actions);
+            }
+            ToplevelRequest::Maximized(value) => change.maximized = Some(value),
+            ToplevelRequest::Fullscreen(value) => change.fullscreen = Some(value),
+        }
+        if self.seats[desktop.seat].gesture.target == Some(id) {
+            self.finish(desktop, actions);
+        }
+        let view = self.viewport(desktop.viewport);
+        let grid = self.grid;
+        let window = self.window(id);
+        let Some((target, fill)) = Fill::resolve(window.fill, window.rect, &change, || {
+            desktop.size_limits(id).unwrap().full(view, grid)
+        }) else {
+            return actions.push(window.configure(ConfigureRequest::default()));
+        };
+        window.fill = fill;
+        self.place(id, target, change, actions);
+    }
+
     fn place(
         &mut self,
         id: WindowId,
@@ -402,14 +481,17 @@ impl AxialWm {
         request: ConfigureRequest,
         actions: &mut Vec<Action>,
     ) {
-        self.start_window(id, actions);
-        actions.push(self.window(id).configure(rect, request));
+        let animation = self.animation;
+        actions.push(
+            self.window(id)
+                .place(rect, request, animation, Instant::now()),
+        );
+        actions.push(Action::Redraw);
     }
 
     fn move_window(&mut self, id: WindowId, delta: [i64; 2], actions: &mut Vec<Action>) -> bool {
         if let Some(rect) = self.window(id).rect.translated(delta) {
-            self.start_window(id, actions);
-            self.window(id).rect = rect;
+            self.start_window(id, actions).rect = rect;
             return true;
         }
         false
@@ -445,15 +527,15 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let rect = self.window(id).rect;
-        self.seats[desktop.seat].gesture.target = Some(id);
-        let seat = &mut self.seats[desktop.seat];
-        let state = seat.gesture.resize.get_or_insert_default();
+        let gesture = &mut self.seats[desktop.seat].gesture;
+        gesture.target = Some(id);
+        let state = gesture.resize.get_or_insert_default();
         let next = state.motion(
             rect,
             delta,
             self.grid,
             desktop.size_limits(id).unwrap(),
-            seat.drag.is_none(),
+            gesture.drag.is_none(),
         );
         if next != rect {
             self.place(id, next, resizing(true), actions);
@@ -507,16 +589,6 @@ fn resizing(active: bool) -> ConfigureRequest {
     }
 }
 
-fn resize(id: WindowId, size: [u32; 2], active: bool) -> Action {
-    Action::Configure(
-        id,
-        ConfigureRequest {
-            size: Some(size),
-            ..resizing(active)
-        },
-    )
-}
-
 impl WindowManager for AxialWm {
     fn follows_appearance(&self) -> bool {
         self.relative
@@ -567,7 +639,7 @@ impl WindowManager for AxialWm {
     }
 
     fn can_switch_viewport(&self) -> bool {
-        !self.seats[0].bindings.mod_held() && self.seats[0].drag.is_none()
+        !self.seats[0].bindings.mod_held() && self.seats[0].gesture.drag.is_none()
     }
 
     fn shaders(&self) -> &[ShaderSource] {
@@ -577,7 +649,7 @@ impl WindowManager for AxialWm {
     fn update(&mut self, desktop: &DesktopView<'_>, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
         let actions = &mut response.actions;
-        if self.seats[desktop.seat].drag.is_none()
+        if self.seats[desktop.seat].gesture.drag.is_none()
             && self.seats[desktop.seat].gesture.target.is_some()
             && self.seats[desktop.seat].gesture.target != desktop.focused_window
         {
@@ -602,16 +674,18 @@ impl WindowManager for AxialWm {
                 let window = self.window(id);
                 // The launch token and final size limits can arrive after
                 // an initial maximize request but before the first buffer.
-                let target = if window.fills() {
-                    window.restore = Some(normal);
+                let target = if let Some(fill) = &mut window.fill {
+                    fill.restore = normal;
                     limits.full(view.rect, grid)
                 } else {
                     Some(normal)
                 };
-                match target {
-                    Some(rect) if size == rect.size() => window.rect = rect,
-                    Some(rect) => actions.push(window.configure(rect, ConfigureRequest::default())),
-                    None => actions.push(window.configure(normal, normal_state())),
+                window.rect = target.unwrap_or(normal);
+                if target.is_none() {
+                    window.fill = None;
+                    actions.push(window.configure(normal_state()));
+                } else if size != window.rect.size() {
+                    actions.push(window.configure(ConfigureRequest::default()));
                 }
                 self.show(id, desktop, actions);
             }
@@ -640,108 +714,28 @@ impl WindowManager for AxialWm {
                     actions.push(Action::Focus(self.top(desktop, false)));
                 }
             }
-            Event::WindowCloseRequested(id) => actions.push(Action::Close(id)),
-            Event::WindowMinimizeRequested(id) => {
-                if !self.window(id).minimized {
-                    self.hide(id, desktop, actions);
-                }
-            }
-            Event::WindowRestoreRequested(id) => {
-                if self.window(id).minimized {
-                    self.start_window(id, actions);
-                    self.window(id).minimized = false;
-                    actions.push(Action::Minimized(id, false));
-                }
-            }
+            Event::WindowRequest(id, request) => self.request(id, request, desktop, actions),
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, actions);
-                let origin = view.rect.centered_on(self.window(id).rect, self.grid);
-                self.focus_at(id, origin, desktop, actions);
+                let target = view.rect.centered_on(self.window(id).rect, self.grid);
+                self.focus_at(id, target, desktop, actions);
             }
-            Event::WindowStateRequested {
-                window: id,
-                maximized,
-                fullscreen,
-            } => {
-                if self.seats[desktop.seat].gesture.target == Some(id) {
-                    self.finish(desktop, actions);
-                }
-                let grid = self.grid;
-                let window = self.window(id);
-                let next_maximized = maximized.unwrap_or(window.maximized);
-                let next_fullscreen = fullscreen.unwrap_or(window.fullscreen);
-                let rect = if !next_maximized && !next_fullscreen {
-                    window.restore.unwrap_or(window.rect)
-                } else if window.fills() && window.fullscreen == next_fullscreen {
-                    window.rect
-                } else {
-                    let Some(target) = desktop.size_limits(id).unwrap().full(view.rect, grid)
-                    else {
-                        // Decline an impossible request without changing the current state.
-                        actions.push(Action::Configure(
-                            id,
-                            ConfigureRequest {
-                                size: Some(window.rect.size()),
-                                ..Default::default()
-                            },
-                        ));
-                        return response;
-                    };
-                    target
-                };
-                self.place(
-                    id,
-                    rect,
-                    ConfigureRequest {
-                        maximized,
-                        fullscreen,
-                        ..Default::default()
-                    },
-                    actions,
-                );
-            }
-            Event::WindowMoveRequest {
-                window,
-                button,
-                pointer,
-            } => {
-                self.start_drag(
-                    desktop,
-                    window,
-                    ClientDrag {
-                        button,
-                        last: pointer,
-                    },
-                    None,
-                    actions,
-                );
-            }
-            Event::WindowResizeRequest {
+            Event::WindowDragRequest {
                 window,
                 button,
                 pointer,
                 edges,
-            } => {
-                self.start_drag(
-                    desktop,
-                    window,
-                    ClientDrag {
-                        button,
-                        last: pointer,
-                    },
-                    Some(edges),
-                    actions,
-                );
-            }
+            } => self.start_drag(desktop, window, button, pointer, edges, actions),
             Event::KeyboardKey {
                 repeat,
                 key,
                 pressed,
                 grabbed,
             } => {
-                let before = self.seats[desktop.seat].bindings.mode();
-                let mod_before = self.seats[desktop.seat].bindings.mod_held();
-                let (input, command) = self.seats[desktop.seat].bindings.key(key, pressed, grabbed);
+                let seat = &mut self.seats[desktop.seat];
+                let before = seat.bindings.mode();
+                let mod_before = seat.bindings.mod_held();
+                let (input, command) = seat.bindings.key(key, pressed, grabbed);
                 let repeat_action = command.as_ref().and_then(Command::repeat);
                 if repeat && repeat_action.is_none() {
                     return response;
@@ -751,14 +745,14 @@ impl WindowManager for AxialWm {
                 } else {
                     input
                 };
-                let after = self.seats[desktop.seat].bindings.mode();
-                let held = self.seats[desktop.seat].bindings.mod_held();
+                let after = seat.bindings.mode();
+                let held = seat.bindings.mod_held();
                 if mod_before && !held {
                     response.input = InputDisposition::EndDirections;
-                    self.seats[desktop.seat].key_edges.clear();
+                    seat.key_edges.clear();
                 }
                 if held != mod_before {
-                    self.seats[desktop.seat].mod_view = held.then_some(desktop.viewport);
+                    seat.mod_view = held.then_some(desktop.viewport);
                     if !self
                         .seats
                         .iter()
@@ -773,7 +767,7 @@ impl WindowManager for AxialWm {
                 // A modifier change ends the current grid gesture. Keeping a
                 // resize accumulator alive while the same keys switch to pan
                 // can otherwise resume it against a later focus/size.
-                if self.seats[desktop.seat].drag.is_none() && before != after {
+                if self.seats[desktop.seat].gesture.drag.is_none() && before != after {
                     self.finish(desktop, actions);
                 }
                 match command {
@@ -819,32 +813,27 @@ impl WindowManager for AxialWm {
                 delta,
                 grabbed,
             } => {
-                if let Some(drag) = self.seats[desktop.seat].drag {
-                    if grabbed {
-                        let world = [
-                            (position[0] - drag.last[0]) / view.scale,
-                            (drag.last[1] - position[1]) / view.scale,
-                        ];
-                        self.seats[desktop.seat].drag = Some(ClientDrag {
-                            last: position,
-                            ..drag
-                        });
-                        let id = self.seats[desktop.seat].gesture.target.unwrap();
-                        if self.seats[desktop.seat].gesture.resize.is_some() {
-                            self.resize_motion(desktop, id, world, actions);
-                        } else {
-                            let movement = self.seats[desktop.seat]
-                                .gesture
-                                .motion
-                                .advance(world, self.grid);
-                            if movement != [0; 2] {
-                                self.move_window(id, movement, actions);
-                            }
-                        }
-                        response.input = InputDisposition::Consume;
-                    } else {
+                let gesture = &mut self.seats[desktop.seat].gesture;
+                if let Some(drag) = &mut gesture.drag {
+                    if !grabbed {
                         self.finish(desktop, actions);
+                        return response;
                     }
+                    let last = std::mem::replace(&mut drag.last, position);
+                    let world = [
+                        (position[0] - last[0]) / view.scale,
+                        (last[1] - position[1]) / view.scale,
+                    ];
+                    let id = gesture.target.unwrap();
+                    if gesture.resize.is_some() {
+                        self.resize_motion(desktop, id, world, actions);
+                    } else {
+                        let movement = gesture.motion.advance(world, self.grid);
+                        if movement != [0; 2] {
+                            self.move_window(id, movement, actions);
+                        }
+                    }
+                    response.input = InputDisposition::Consume;
                 } else if !grabbed && let Some(mode) = self.seats[desktop.seat].bindings.mode() {
                     if let Some(delta) = delta {
                         self.relative_motion(mode, desktop, delta, actions);
@@ -860,6 +849,7 @@ impl WindowManager for AxialWm {
             } => {
                 if !pressed
                     && self.seats[desktop.seat]
+                        .gesture
                         .drag
                         .is_some_and(|d| d.button == button)
                 {
@@ -886,7 +876,7 @@ impl WindowManager for AxialWm {
                 grabbed: false,
                 ..
             } if self.seats[desktop.seat].bindings.zoom() => {
-                if self.seats[desktop.seat].drag.is_none() && vertical != 0. {
+                if self.seats[desktop.seat].gesture.drag.is_none() && vertical != 0. {
                     let scale = (view.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
                     if scale != view.scale {
                         self.start_view(desktop)
@@ -972,6 +962,31 @@ impl WindowManager for AxialWm {
 mod tests {
     use super::*;
     use geometry::pan;
+
+    #[test]
+    fn fullscreen_preserves_maximize_and_restores_the_first_rect() {
+        let original = Rect::new([-120, 135], [360, 270]).unwrap();
+        let view = Rect::new([0; 2], [1920, 1080]).unwrap();
+        let max = |v| ConfigureRequest {
+            maximized: Some(v),
+            ..Default::default()
+        };
+        let full = |v| ConfigureRequest {
+            fullscreen: Some(v),
+            ..Default::default()
+        };
+        let (r, state) = Fill::resolve(None, original, &max(true), || Some(view)).unwrap();
+        assert_eq!(r, view);
+        assert!(Fill::resolve(state, r, &full(true), || None).is_none());
+        let (r, state) = Fill::resolve(state, r, &full(true), || Some(view)).unwrap();
+        let (r, state) =
+            Fill::resolve(state, r, &full(true), || panic!("already fullscreen")).unwrap();
+        let (r, state) = Fill::resolve(state, r, &full(false), || Some(view)).unwrap();
+        assert_eq!(r, view);
+        let (r, state) = Fill::resolve(state, r, &max(false), || None).unwrap();
+        assert_eq!(r, original);
+        assert!(state.is_none());
+    }
 
     #[test]
     fn panning_keeps_subpixel_motion_even_far_from_zero() {

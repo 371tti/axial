@@ -199,25 +199,16 @@ pub enum WlEvent {
     ConfigureAck(WlSurface),
     ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
-    MoveRequest(String, ToplevelSurface, u32, [f64; 2]),
-    ResizeRequest(
-        String,
-        ToplevelSurface,
-        u32,
-        [f64; 2],
-        xdg_toplevel::ResizeEdge,
-    ),
+    DragRequest(String, ToplevelSurface, u32, [f64; 2], Option<[i8; 2]>),
     ToplevelRequest(ToplevelSurface, ToplevelRequest),
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum ToplevelRequest {
-    Restore,
     Close,
-    Maximize,
-    Unmaximize,
-    Fullscreen(Option<wl_output::WlOutput>),
-    Unfullscreen,
-    Minimize,
+    Minimized(bool),
+    Maximized(bool),
+    Fullscreen(bool),
 }
 
 #[derive(Default)]

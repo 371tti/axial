@@ -24,27 +24,26 @@ impl AxialWm {
 
     // Runtime has validated the entire batch against this event-loop turn's state.
     pub(super) fn apply(&mut self, desktop: &DesktopView, plan: &Plan) -> Vec<Action> {
-        let mut actions = vec![Action::Redraw];
-        let mut order = std::collections::HashMap::new();
-        let mut last = None;
+        let mut actions = Vec::new();
+        let mut group = Vec::new();
+        let now = Instant::now();
         for tile in &plan.tiles {
             let Some(raw) = tile.id else { continue };
-            let id = self.windows.iter().find(|w| w.id.get() == raw).unwrap().id;
+            let window = self.windows.iter_mut().find(|w| w.id.get() == raw).unwrap();
+            let id = window.id;
             if let Some(target) = plan.destination {
                 self.focus_at(id, target, desktop, &mut actions);
                 return actions;
             }
-            self.place(id, tile.rect, normal_state(), &mut actions);
-            let w = self.window(id);
-            if w.minimized {
-                w.minimized = false;
-                actions.push(Action::Minimized(id, false));
+            window.fill = None;
+            actions.push(window.place(tile.rect, normal_state(), self.animation, now));
+            if window.minimized {
+                window.set_minimized(false, &mut actions);
             }
-            order.insert(id, order.len());
-            last = Some(id);
+            group.push(id);
         }
-        self.windows.sort_by_key(|w| order.get(&w.id).copied());
-        actions.push(Action::Focus(last));
+        let focus = *group.last().unwrap();
+        self.raise_group(group, focus, &mut actions);
         actions
     }
 }

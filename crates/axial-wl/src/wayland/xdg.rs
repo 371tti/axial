@@ -379,7 +379,7 @@ impl XdgShellHandler for ProtocolState {
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
         if let Some((name, button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
             self.events
-                .push_back(WlEvent::MoveRequest(name, surface, button, pointer));
+                .push_back(WlEvent::DragRequest(name, surface, button, pointer, None));
         }
     }
 
@@ -391,45 +391,61 @@ impl XdgShellHandler for ProtocolState {
         edges: xdg_toplevel::ResizeEdge,
     ) {
         if let Some((name, button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
-            self.events.push_back(WlEvent::ResizeRequest(
-                name, surface, button, pointer, edges,
+            // Translate XDG edges to World directions once (+X right, +Y up).
+            use xdg_toplevel::ResizeEdge::*;
+            let x = match edges {
+                Left | TopLeft | BottomLeft => -1,
+                Right | TopRight | BottomRight => 1,
+                _ => 0,
+            };
+            let y = match edges {
+                Top | TopLeft | TopRight => 1,
+                Bottom | BottomLeft | BottomRight => -1,
+                _ => 0,
+            };
+            self.events.push_back(WlEvent::DragRequest(
+                name,
+                surface,
+                button,
+                pointer,
+                Some([x, y]),
             ));
         }
     }
 
-    fn fullscreen_request(
-        &mut self,
-        surface: ToplevelSurface,
-        output: Option<wl_output::WlOutput>,
-    ) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<wl_output::WlOutput>) {
         self.events.push_back(WlEvent::ToplevelRequest(
             surface,
-            ToplevelRequest::Fullscreen(output),
+            ToplevelRequest::Fullscreen(true),
         ));
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        self.events
-            .push_back(WlEvent::ToplevelRequest(surface, ToplevelRequest::Maximize));
+        self.events.push_back(WlEvent::ToplevelRequest(
+            surface,
+            ToplevelRequest::Maximized(true),
+        ));
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
             surface,
-            ToplevelRequest::Unmaximize,
+            ToplevelRequest::Maximized(false),
         ));
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
             surface,
-            ToplevelRequest::Unfullscreen,
+            ToplevelRequest::Fullscreen(false),
         ));
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
-        self.events
-            .push_back(WlEvent::ToplevelRequest(surface, ToplevelRequest::Minimize));
+        self.events.push_back(WlEvent::ToplevelRequest(
+            surface,
+            ToplevelRequest::Minimized(true),
+        ));
     }
 
     fn ack_configure(&mut self, surface: WlSurface, _: Configure) {

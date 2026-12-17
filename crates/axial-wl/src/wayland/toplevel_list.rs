@@ -291,10 +291,10 @@ impl Dispatch<Handle, ObjectId> for ProtocolState {
                     .push_back(WlEvent::ActivationRequested(source.name().into(), surface));
                 return;
             }
-            SetMaximized => ToplevelRequest::Maximize,
-            UnsetMaximized => ToplevelRequest::Unmaximize,
-            SetMinimized => ToplevelRequest::Minimize,
-            UnsetMinimized => ToplevelRequest::Restore,
+            SetMaximized => ToplevelRequest::Maximized(true),
+            UnsetMaximized => ToplevelRequest::Maximized(false),
+            SetMinimized => ToplevelRequest::Minimized(true),
+            UnsetMinimized => ToplevelRequest::Minimized(false),
             Close => ToplevelRequest::Close,
             SetRectangle { width, height, .. } if width < 0 || height < 0 => {
                 resource.post_error(handle::Error::InvalidRectangle, "negative rectangle size");

@@ -1,6 +1,6 @@
 use std::{error::Error, ffi::OsString};
 
-pub use axial_wl::KeyboardConfig;
+pub use axial_wl::{KeyboardConfig, ToplevelRequest};
 
 pub use axial_renderer::{
     BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,
@@ -42,25 +42,14 @@ pub enum Event {
     WindowUnmapped(WindowId),
     WindowDestroyed(WindowId),
     ConfigureAck(WindowId),
-    WindowMinimizeRequested(WindowId),
     WindowActivateRequested(WindowId),
-    WindowRestoreRequested(WindowId),
-    WindowCloseRequested(WindowId),
-    WindowStateRequested {
-        window: WindowId,
-        maximized: Option<bool>,
-        fullscreen: Option<bool>,
-    },
-    WindowMoveRequest {
+    WindowRequest(WindowId, ToplevelRequest),
+    WindowDragRequest {
         window: WindowId,
         button: u32,
         pointer: [f64; 2],
-    },
-    WindowResizeRequest {
-        window: WindowId,
-        button: u32,
-        pointer: [f64; 2],
-        edges: [i8; 2],
+        /// None moves the window. Resize edges point along the World axes.
+        edges: Option<[i8; 2]>,
     },
     PointerMotion {
         /// Proposed screen position, clamped to the output.

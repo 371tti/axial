@@ -357,7 +357,7 @@ impl Window {
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,
-            outline: (!self.fullscreen
+            outline: (!self.fill.is_some_and(|f| f.fullscreen)
                 && !self.minimized
                 && desktop.viewport_focus.contains(&self.id))
             .then_some(focus_border),
