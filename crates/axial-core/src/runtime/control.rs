@@ -425,16 +425,24 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(0);
     }
 
+    pub(super) fn seat_viewport(&self, index: usize) -> usize {
+        if index == 0 {
+            self.desktop.active
+        } else {
+            self.controls.seats[index]
+                .viewport
+                .expect("input requires an assigned viewport")
+        }
+    }
+
     pub(crate) fn input_target(&self) -> (usize, [f64; 2]) {
         let index = self.control.selected_seat();
-        if index == 0 {
-            return (self.desktop.active, self.desktop.pointer);
-        }
-        let seat = &self.controls.seats[index];
-        (
-            seat.viewport.expect("input requires an assigned viewport"),
-            seat.pointer,
-        )
+        let pointer = if index == 0 {
+            self.desktop.pointer
+        } else {
+            self.controls.seats[index].pointer
+        };
+        (self.seat_viewport(index), pointer)
     }
 
     pub(crate) fn remember_focus(&mut self, target: Option<WlSurface>) {
@@ -572,7 +580,7 @@ impl<W: WindowManager> Runtime<W> {
                 index >= self.controls.pool_start.unwrap_or(usize::MAX),
             );
             self.clients.forget_seat(index);
-            self.opening.retain(|_, seat| *seat != index);
+            self.window_seats.retain(|_, seat| *seat != index);
             self.control.reset_activation();
             self.control.release_routes();
         }

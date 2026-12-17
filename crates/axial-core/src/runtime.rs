@@ -392,7 +392,7 @@ pub(super) struct Runtime<W> {
     pub control: WaylandControl,
     pub inputs: Vec<Input>,
     clients: Clients,
-    opening: std::collections::HashMap<WindowId, usize>,
+    window_seats: std::collections::HashMap<WindowId, usize>,
     pub(super) management: management::Management,
     renderer: Renderer,
     pub stop: bool,
@@ -432,7 +432,7 @@ impl<W: WindowManager> Runtime<W> {
             control,
             inputs: vec![input],
             clients,
-            opening: Default::default(),
+            window_seats: Default::default(),
             management: Default::default(),
             renderer,
             stop: false,
@@ -1293,7 +1293,25 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
+    fn window_seat(&self, id: WindowId) -> usize {
+        let top = &self.desktop.windows[&id];
+        let focused = |surface: &WlSurface| {
+            self.control
+                .toplevel_seat(surface)
+                .and_then(|name| self.assigned_seat(name))
+        };
+        focused(top.wl_surface())
+            .or_else(|| {
+                let parent = top.parent()?;
+                focused(&parent)
+                    .or_else(|| self.window_seats.get(&self.desktop.id(&parent)?).copied())
+            })
+            .or_else(|| self.window_seats.get(&id).copied())
+            .unwrap_or(0)
+    }
+
     pub fn drain_wayland(&mut self) -> Result<()> {
+        let mut popups = Vec::new();
         let mut updates = Vec::new();
         let mut layers_changed = false;
         // Rejecting an upload can enqueue the client's destruction events.
@@ -1324,11 +1342,10 @@ impl<W: WindowManager> Runtime<W> {
                         .wl_surface()
                         .client()
                         .and_then(|c| c.get_credentials(&self.control.display_handle()).ok())
-                        .and_then(|c| self.clients.launch_seat(c.pid as u32, &self.control))
-                        .or_else(|| self.control.take_shell_launch_seat())
-                        .unwrap_or(0);
+                        .and_then(|c| self.clients.process_seat(c.pid as u32, &self.control));
+                    let seat = self.control.launch_seat(seat).unwrap_or(0);
                     let window = self.desktop.create(top)?;
-                    self.opening.insert(window, seat);
+                    self.window_seats.insert(window, seat);
                     Some(Event::WindowCreated(window))
                 }
                 WlEvent::ToplevelCreated(_) => None,
@@ -1336,7 +1353,7 @@ impl<W: WindowManager> Runtime<W> {
                     let Some(window) = id(top.wl_surface()) else {
                         continue;
                     };
-                    self.opening.remove(&window);
+                    self.window_seats.remove(&window);
                     self.management.forget(window.get());
                     self.desktop.windows.remove(&window);
                     self.desktop.dirty |= Damage::WM;
@@ -1353,6 +1370,10 @@ impl<W: WindowManager> Runtime<W> {
                             eprintln!("axial: cannot import DMA-BUF: {error}");
                         }
                     }
+                    None
+                }
+                WlEvent::Popup(request) => {
+                    popups.push(request);
                     None
                 }
                 WlEvent::LayersChanged => {
@@ -1374,10 +1395,12 @@ impl<W: WindowManager> Runtime<W> {
                     let Some(window) = id(&surface) else { continue };
                     // Before first map, an activation identifies the launch seat.
                     // Do not move that seat's camera to an unplaced window.
-                    if self.opening.contains_key(&window)
-                        || !self.desktop.surfaces.contains_key(&surface)
+                    if !self.desktop.surfaces.contains_key(&surface)
+                        || updates
+                            .iter()
+                            .any(|(_, e)| matches!(e, Event::WindowMapped(id) if *id == window))
                     {
-                        self.opening.insert(window, seat);
+                        self.window_seats.insert(window, seat);
                         None
                     } else {
                         Some(Event::WindowActivateRequested(window))
@@ -1445,19 +1468,12 @@ impl<W: WindowManager> Runtime<W> {
                 ToplevelRequest::Maximized(_) | ToplevelRequest::Fullscreen(_),
             ) = event
             {
-                let Some(top) = self.desktop.windows.get(&id) else {
+                if !self.desktop.windows.contains_key(&id) {
                     continue;
-                };
-                let source = self
-                    .control
-                    .toplevel_seat(top.wl_surface())
-                    .or_else(|| top.parent().and_then(|p| self.control.toplevel_seat(&p)));
-                seat = source
-                    .and_then(|name| self.assigned_seat(name))
-                    .or_else(|| self.opening.get(&id).copied())
-                    .unwrap_or(0);
+                }
+                seat = self.window_seat(id);
                 if matches!(event, Event::WindowMapped(_)) {
-                    self.opening.remove(&id);
+                    self.window_seats.insert(id, seat);
                 }
             }
             if seat != 0 {
@@ -1471,6 +1487,21 @@ impl<W: WindowManager> Runtime<W> {
             if seat != 0 {
                 self.control.select_seat(0);
             }
+        }
+        // Configure after applying this batch, including a newly mapped parent.
+        for popup in popups {
+            let Some(id) = self.desktop.id(&popup.root) else {
+                continue;
+            };
+            let seat = self
+                .control
+                .popup_grab_seat(&popup)
+                .and_then(|name| self.assigned_seat(name))
+                .unwrap_or_else(|| self.window_seat(id));
+            let viewport = self.seat_viewport(seat);
+            let layout = self.render_layout(viewport, Instant::now());
+            let size = self.desktop.views[&viewport].size;
+            popup.configure(self.desktop.popup_bounds(&layout, id, size)?);
         }
         self.desktop.detached.clear();
         if layers_changed {
@@ -1610,6 +1641,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         let target = next.map(|top| top.wl_surface().clone());
         if let Some(id) = id {
+            self.window_seats.insert(id, seat);
             self.management.focused(seat, id.get());
         }
         self.remember_focus(target.clone());

@@ -1,11 +1,12 @@
 mod dispatch;
 pub(super) mod icon;
 
-use std::{cell::Cell, error::Error};
+use std::error::Error;
 
 use smithay::{
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, find_popup_root_surface,
+        get_popup_toplevel_coords,
     },
     input::{
         Seat,
@@ -66,9 +67,20 @@ fn root_surface(mut surface: WlSurface) -> WlSurface {
     surface
 }
 
-struct PopupBounds(Cell<Rectangle<i32, Logical>>);
+pub struct Popup {
+    pub root: WlSurface,
+    surface: PopupSurface,
+    positioner: PositionerState,
+    token: Option<u32>,
+}
 
 impl WaylandControl {
+    pub fn popup_grab_seat(&self, popup: &Popup) -> Option<&str> {
+        self.state.popup_grabs.iter().find_map(|(seat, grab)| {
+            (grab.current_grab()?.0 == *popup.surface.wl_surface()).then(|| seat.name())
+        })
+    }
+
     /// Maximize and fullscreen carry no wl_seat. Among seats focused on this
     /// toplevel, prefer the most recent input actually delivered to its tree.
     pub fn toplevel_seat(&self, root: &WlSurface) -> Option<&str> {
@@ -77,65 +89,46 @@ impl WaylandControl {
             .enumerate()
             .rev()
             .filter(|(i, seat)| {
-                self.keyboard_focus_for(*i).as_ref() == Some(root)
+                self.keyboard_focus_for(*i)
+                    .is_some_and(|focus| self.state.belongs_to(&focus, root))
                     && self.state.destination(root, seat).is_some()
             })
             .max_by_key(|(_, seat)| {
                 self.state
-                    .last_press
+                    .last_input
                     .get(seat)
-                    .filter(|press| root_surface(press.focus.clone()) == *root)
-                    .map(|press| press.at)
+                    .filter(|(focus, _)| self.state.belongs_to(focus, root))
+                    .map(|(_, at)| *at)
             })
             .map(|(_, seat)| seat.name())
     }
-
-    /// Last displayed viewport in this toplevel's window-geometry coordinates.
-    pub fn set_popup_bounds(surface: &WlSurface, origin: [i32; 2], size: [i32; 2]) {
-        let bounds = Rectangle::new((origin[0], origin[1]).into(), (size[0], size[1]).into());
-        with_states(surface, |states| {
-            states
-                .data_map
-                .get_or_insert(|| PopupBounds(Cell::new(bounds)))
-                .0
-                .set(bounds);
-        });
-    }
 }
 
-impl ProtocolState {
-    pub(super) fn position_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
-        let Some(parent) = popup.get_parent_surface() else {
+impl Popup {
+    pub fn configure(self, bounds: Option<Rectangle<i32, Logical>>) {
+        let Self {
+            surface,
+            positioner,
+            token,
+            ..
+        } = self;
+        if !surface.alive() || (token.is_none() && surface.is_initial_configure_sent()) {
             return;
-        };
-        let mut bounds = Rectangle::from_size(
-            self.outputs[0]
-                .current_mode()
-                .expect("output has a current mode")
-                .size
-                .to_logical(1),
-        );
-        if let Some((output, layer)) = self.layer_surfaces.get(&parent) {
-            bounds.size = output
-                .current_mode()
-                .expect("output has a current mode")
-                .size
-                .to_logical(1);
-            if let Some(rect) = smithay::desktop::layer_map_for_output(output).layer_geometry(layer)
-            {
-                bounds.loc = layer.bbox().loc - rect.loc;
-            }
-        } else if let Some(view) = with_states(&parent, |states| {
-            states.data_map.get::<PopupBounds>().map(|b| b.0.get())
-        }) {
-            bounds = view;
         }
-        popup.with_pending_state(|state| {
+        let popup = PopupKind::from(surface.clone());
+        let offset = get_popup_toplevel_coords(&popup);
+        let direct = surface.get_parent_surface().as_ref() == Some(&self.root);
+        surface.with_pending_state(|state| {
             state.positioner = positioner;
-            state.geometry = if positioner.anchor_edges == xdg_positioner::Anchor::None
+            let Some(mut bounds) = bounds else {
+                state.geometry = positioner.get_geometry();
+                return;
+            };
+            bounds.loc -= offset;
+            state.geometry = if direct
+                && positioner.anchor_edges == xdg_positioner::Anchor::None
                 && positioner.gravity == xdg_positioner::Gravity::None
                 && positioner.offset == Default::default()
-                && get_role(&parent) != Some(XDG_POPUP_ROLE)
             {
                 let size = positioner.rect_size;
                 Rectangle::new(
@@ -150,6 +143,46 @@ impl ProtocolState {
                 positioner.get_unconstrained_geometry(bounds)
             };
         });
+        if let Some(token) = token {
+            surface.send_repositioned(token);
+        } else if let Err(error) = surface.send_configure() {
+            surface
+                .xdg_popup()
+                .post_error(xdg_wm_base::Error::InvalidSurfaceState, error.to_string());
+        }
+    }
+}
+
+impl ProtocolState {
+    fn position_popup(
+        &mut self,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: Option<u32>,
+    ) {
+        let Ok(root) = find_popup_root_surface(&PopupKind::from(surface.clone())) else {
+            return;
+        };
+        let request = Popup {
+            root,
+            surface,
+            positioner,
+            token,
+        };
+        if let Some((output, layer)) = self.layer_surfaces.get(&request.root) {
+            let size = output
+                .current_mode()
+                .expect("layer output has a mode")
+                .size
+                .to_logical(1);
+            let origin = smithay::desktop::layer_map_for_output(output)
+                .layer_geometry(layer)
+                .map(|rect| layer.bbox().loc - rect.loc)
+                .unwrap_or_default();
+            request.configure(Some(Rectangle::new(origin, size)));
+        } else {
+            self.events.push_back(WlEvent::Popup(request));
+        }
     }
 
     fn belongs_to(&self, focus: &WlSurface, root: &WlSurface) -> bool {
@@ -255,13 +288,9 @@ impl ProtocolState {
                 if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
                     return popup.ensure_configured();
                 }
-                if !popup.is_initial_configure_sent()
-                    && let Err(error) = popup.send_configure()
-                {
-                    popup
-                        .xdg_popup()
-                        .post_error(xdg_wm_base::Error::InvalidSurfaceState, error.to_string());
-                    return false;
+                if !popup.is_initial_configure_sent() {
+                    let positioner = popup.with_pending_state(|state| state.positioner);
+                    self.position_popup(popup, positioner, None);
                 }
             }
             _ => {}
@@ -300,7 +329,7 @@ impl XdgShellHandler for ProtocolState {
         self.events.push_back(WlEvent::ToplevelCreated(surface));
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+    fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         let Some(parent_surface) = surface.get_parent_surface() else {
             // A layer-shell popup receives its parent through
             // zwlr_layer_surface_v1.get_popup immediately after this callback.
@@ -319,9 +348,7 @@ impl XdgShellHandler for ProtocolState {
                 xdg_wm_base::Error::InvalidPopupParent,
                 "popup requires a live toplevel or popup parent",
             );
-            return;
         }
-        self.position_popup(&surface, positioner);
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
@@ -381,8 +408,7 @@ impl XdgShellHandler for ProtocolState {
         positioner: PositionerState,
         token: u32,
     ) {
-        self.position_popup(&surface, positioner);
-        surface.send_repositioned(token);
+        self.position_popup(surface, positioner, Some(token));
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {

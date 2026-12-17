@@ -169,6 +169,7 @@ struct Client {
     finished_heads: usize,
     globals: HashMap<String, u32>,
     configured: bool,
+    popup_position: Option<[i32; 2]>,
     decoration: Option<deco::Mode>,
     releases: usize,
     frames: Vec<(u32, u32)>,
@@ -272,7 +273,20 @@ delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
-delegate_noop!(Client: ignore xdg_popup::XdgPopup);
+impl Dispatch<xdg_popup::XdgPopup, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &xdg_popup::XdgPopup,
+        e: xdg_popup::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_popup::Event::Configure { x, y, .. } = e {
+            s.popup_position = Some([x, y]);
+        }
+    }
+}
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
 
 delegate_noop!(Client: ignore ZwpPointerConstraintsV1);
@@ -623,6 +637,30 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     let a = first_keyboard.id().protocol_id();
     let b = second_keyboard.id().protocol_id();
     assert_eq!(&client.key_devices[2..], &[a, a, b, b]);
+    // Losing focus invalidates the input serial, not the launcher identity.
+    server.focus(None);
+    assert_eq!(server.recent_input_seat(std::process::id()), Some(1));
+    server.reset_activation();
+    assert_ne!(server.recent_input_seat(std::process::id()), Some(1));
+    Ok(())
+}
+
+#[test]
+fn detached_launch_requires_a_single_unused_seat_hint() -> Result<()> {
+    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    server.add_seat("other", &Default::default())?;
+    server.select_seat(1);
+    server.note_launch();
+    server.select_seat(0);
+    assert_eq!(server.launch_seat(None), Some(1));
+    assert_eq!(server.launch_seat(None), None);
+    server.note_launch();
+    server.select_seat(1);
+    server.note_launch();
+    assert_eq!(server.launch_seat(None), None);
+    server.note_launch();
+    assert_eq!(server.launch_seat(Some(1)), Some(1));
+    assert_eq!(server.launch_seat(None), None);
     Ok(())
 }
 
@@ -1461,6 +1499,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         11,
     );
     sync(&mut client, &mut server)?;
+    // An unrelated render before the request cannot change the menu constraints.
+    let mut other = server
+        .wm
+        .layout(&server.desktop.view(&server.control), Instant::now());
+    other.render_camera.origin[0] += 5000;
+    server.desktop.draw(&other)?;
     let positioner = xdg.create_positioner(&qh, ());
     positioner.set_size(1, 1);
     positioner.set_anchor_rect(0, 0, 1, 1);
@@ -1475,6 +1519,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     );
     menu.commit();
     sync(&mut client, &mut server)?;
+    assert_eq!(client.popup_position, Some([9, 5]));
     assert!(server.control.pointer_is_grabbed() && server.control.keyboard_is_grabbed());
     assert_eq!(
         server

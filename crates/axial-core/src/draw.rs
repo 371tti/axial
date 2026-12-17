@@ -5,6 +5,7 @@ use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::{Logical, Rectangle},
     wayland::{
         compositor::{
             SurfaceAttributes, SurfaceData, TraversalAction, with_states,
@@ -344,6 +345,39 @@ impl Desktop {
         Some(bounds)
     }
 
+    /// XDG constrains a popup in the parent's window geometry. Use the
+    /// requesting camera's input transform, independent of frame scheduling.
+    pub fn popup_bounds(
+        &self,
+        layout: &Layout,
+        id: WindowId,
+        extent: [u32; 2],
+    ) -> Result<Option<Rectangle<i32, Logical>>> {
+        let Some(w) = layout.items.iter().find_map(|item| match item {
+            LayoutItem::Window(w) if w.window == id => Some(w),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let Some(geometry) = self.geometry(self.toplevel(id)?.wl_surface()) else {
+            return Ok(None);
+        };
+        let projection = Projection::window(w.target_rect(layout.camera), geometry.size())?;
+        let limit = f64::from(i32::MAX / 8);
+        let origin = projection
+            .local([0.; 2])
+            .map(|n| n.clamp(-limit, limit).round() as i32);
+        let size = [0, 1].map(|i| {
+            (f64::from(extent[i]) / projection.scale[i])
+                .clamp(1., limit)
+                .round() as i32
+        });
+        Ok(Some(Rectangle::new(
+            (origin[0], origin[1]).into(),
+            (size[0], size[1]).into(),
+        )))
+    }
+
     /// Draw and hit-test stream over the same transforms. Input never allocates
     /// draw items, copies input regions or takes GPU references.
     fn elements(
@@ -418,19 +452,6 @@ impl Desktop {
                     let size = geometry.size();
                     let part = WindowProjection::new(w, camera, size, drawing)?;
                     let projection = part.current;
-                    if drawing && id == self.active {
-                        // Keep popup constraints inside Smithay's i32 arithmetic range.
-                        let limit = f64::from(i32::MAX / 8);
-                        let origin = projection
-                            .local([0.; 2])
-                            .map(|n| n.clamp(-limit, limit).round() as i32);
-                        let size = [0, 1].map(|i| {
-                            (f64::from(extent[i]) / projection.scale[i])
-                                .clamp(1., limit)
-                                .round() as i32
-                        });
-                        axial_wl::WaylandControl::set_popup_bounds(window, origin, size);
-                    }
                     let mut tree = |root: &WlSurface, origin: [i64; 2]| -> Result<bool> {
                         // Traversal is front to back. Keep menus and IME popups
                         // above the ring, and leave all input geometry intact.

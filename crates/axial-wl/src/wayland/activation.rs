@@ -92,7 +92,7 @@ impl XdgActivationHandler for ProtocolState {
             return false;
         }
         press.issued = true;
-        self.shell_input.remove(&seat);
+        self.launch_hints.remove(&seat);
         // The token may be redeemed by another client after the next handoff.
         data.user_data.insert_if_missing(|| seat);
         self.activation
@@ -110,6 +110,7 @@ impl XdgActivationHandler for ProtocolState {
         if data.timestamp.elapsed() <= LIFETIME
             && let Some(seat) = data.user_data.get::<Seat<Self>>()
         {
+            self.launch_hints.remove(seat);
             // XDG activation is already satisfied on this Seat. Only explicit
             // navigation (taskbar or WMC) should recenter a focused window.
             if seat
@@ -141,26 +142,35 @@ impl super::WaylandControl {
     /// passing an activation token. Only consider input sent to that process.
     pub fn recent_input_seat(&self, pid: u32) -> Option<usize> {
         self.state
-            .last_press
+            .last_input
             .iter()
-            .filter(|(_, press)| {
-                press.at.elapsed() <= LIFETIME
-                    && press
-                        .focus
+            .filter(|(_, (focus, at))| {
+                at.elapsed() <= LIFETIME
+                    && focus
                         .client()
                         .and_then(|c| c.get_credentials(&self.state.display).ok())
                         .is_some_and(|c| c.pid as u32 == pid)
             })
-            .max_by_key(|(_, press)| press.at)
+            .max_by_key(|(_, (_, at))| *at)
             .and_then(|(seat, _)| self.inputs.iter().position(|s| s == seat))
     }
 
-    /// Detached launchers lose their process ancestry when they close the
-    /// menu. A single recent trusted layer input is a one-shot placement hint.
-    pub fn take_shell_launch_seat(&mut self) -> Option<usize> {
+    pub fn note_launch(&mut self) {
+        self.state
+            .launch_hints
+            .insert(self.inputs[self.selected].clone(), Instant::now());
+    }
+
+    /// PID ancestry can vanish before a detached launcher maps its window.
+    /// A shortcut or trusted shell press is a one-shot hint, never a serial.
+    pub fn launch_seat(&mut self, known: Option<usize>) -> Option<usize> {
+        if let Some(index) = known {
+            self.state.launch_hints.remove(&self.inputs[index]);
+            return Some(index);
+        }
         let mut candidates = self
             .state
-            .shell_input
+            .launch_hints
             .drain()
             .filter(|(_, at)| at.elapsed() <= LIFETIME);
         let (seat, _) = candidates.next()?;
@@ -173,7 +183,8 @@ impl super::WaylandControl {
     pub fn reset_activation(&mut self) {
         let seat = &self.inputs[self.selected];
         self.state.last_press.remove(seat);
-        self.state.shell_input.remove(seat);
+        self.state.last_input.remove(seat);
+        self.state.launch_hints.remove(seat);
         self.state
             .activation
             .retain_tokens(|_, data| data.user_data.get::<Seat<ProtocolState>>() != Some(seat));

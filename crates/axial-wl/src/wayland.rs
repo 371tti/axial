@@ -196,6 +196,7 @@ pub enum WlEvent {
     ToplevelCreated(ToplevelSurface),
     ToplevelDestroyed(ToplevelSurface),
     LayersChanged,
+    Popup(xdg::Popup),
     ConfigureAck(WlSurface),
     ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
@@ -273,7 +274,8 @@ struct ProtocolState {
     surface_count: usize,
     surface_requests: usize,
     last_press: HashMap<Seat<Self>, activation::Press>,
-    shell_input: HashMap<Seat<Self>, std::time::Instant>,
+    last_input: HashMap<Seat<Self>, (WlSurface, std::time::Instant)>,
+    launch_hints: HashMap<Seat<Self>, std::time::Instant>,
     foreign_toplevel_list: ForeignToplevelListState,
     foreign_toplevel_handles: HashMap<ObjectId, toplevel_list::Mapped>,
     managers: Vec<toplevel_list::Manager>,
@@ -572,7 +574,8 @@ impl WaylandControl {
             shm_leases: Default::default(),
             surface_requests: 0,
             last_press: HashMap::new(),
-            shell_input: HashMap::new(),
+            last_input: HashMap::new(),
+            launch_hints: HashMap::new(),
             foreign_toplevel_list: ForeignToplevelListState::new::<ProtocolState>(&handle),
             foreign_toplevel_handles: HashMap::new(),
             managers: Vec::new(),
@@ -771,14 +774,19 @@ impl WaylandControl {
 
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
         let seat = &self.inputs[self.selected];
-        self.state.shell_input.remove(seat);
+        self.state.launch_hints.remove(seat);
         if let Some(surface) = focus.filter(|s| self.state.destination(s, seat).is_some()) {
             let at = std::time::Instant::now();
             if self.state.layer_surfaces.contains_key(&surface)
                 && surface.client().as_ref().is_some_and(is_shell)
             {
-                self.state.shell_input.insert(seat.clone(), at);
+                self.state.launch_hints.insert(seat.clone(), at);
             }
+            // A focus change invalidates the serial, but not the origin of
+            // an application launch or a popup triggered by this press.
+            self.state
+                .last_input
+                .insert(seat.clone(), (surface.clone(), at));
             self.state.last_press.insert(
                 seat.clone(),
                 activation::Press {

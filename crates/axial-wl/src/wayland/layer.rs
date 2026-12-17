@@ -74,8 +74,6 @@ impl WlrLayerShellHandler for ProtocolState {
             );
             return;
         }
-        let positioner = popup.with_pending_state(|state| state.positioner);
-        self.position_popup(&popup, positioner);
         self.events.push_back(WlEvent::TreeChanged);
     }
 

@@ -65,6 +65,7 @@ impl Clients {
         cmd.env("XDG_ACTIVATION_TOKEN", control.launch_token());
         let pid = self.spawn(cmd)?;
         self.launches.insert(pid, control.selected_seat());
+        control.note_launch();
         Ok(())
     }
 
@@ -72,7 +73,7 @@ impl Clients {
         self.launches.retain(|_, source| *source != seat);
     }
 
-    pub fn launch_seat(&self, mut pid: u32, control: &WaylandControl) -> Option<usize> {
+    pub fn process_seat(&self, mut pid: u32, control: &WaylandControl) -> Option<usize> {
         // Stop at the compositor. Only live shortcuts and input delivered
         // to the client or its launcher are evidence of a launch destination.
         while pid > 1 && pid != std::process::id() {

@@ -16,6 +16,8 @@ Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_
 
 プロセスをまたぐ親子関係も同じ重なり順で扱う。親を持つ子は Viewport 中央に初期配置し、親の前面化時にはモーダルな子へのフォーカスを優先する。WM が消費した相対移動はアプリに送らない。
 
+Window の Popup は Grab を取得した Seat、または親 Window を操作した Seat の Viewport を基準に、初期配置と再配置のたびに制約を計算する。入れ子のメニューでは親 Popup の位置も考慮する。Layer の Popup はその Layer の出力に従う。
+
 基本的な Toplevel・Popup・Subsurface・Cursor を扱う。Cursor は通常の描画経路で合成する。
 
 ### Shell と World
@@ -93,7 +95,8 @@ Output Position
 - `xwayland: true` のときだけセッション専用の X11 ソケットを確保し、起動するクライアントと専用 D-Bus の起動環境に `DISPLAY` を渡す。初回接続時に [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite#compositor-integration) へ `-listenfd` でソケットを渡す。実行ファイルがない場合やソケット確保に失敗した場合は理由を記録し、Wayland のみで続行する。
 - ショートカット起動には操作した Seat の新しい `XDG_ACTIVATION_TOKEN` を渡す。初回表示までに有効なトークンを受け取った場合は、その Seat の Viewport に初期配置してフォーカスする。表示済みの Window の Activate はカメラ操作として扱う。
 - 親 Window があればその入力先を優先する。起動元の判定には Wayland 接続の PID とその祖先に届いた直近の入力、WM が起動した存命の子プロセスを使う。プロセスの親子関係から Shell 権限を与えない。
-- 起動元が不明な場合、直近 5 秒に信頼済み Shell の Layer を操作した Seat が一つなら、次の新規 Window に一度だけ使う。候補が複数または不明なら主 Seat に配置する。割り当ての解除時には起動元の記録を破棄する。
+- フォーカスが変わっても、起動元の判定には直近 5 秒の入力を使える。失効した入力シリアルは再利用しない。
+- 起動元を追跡できない場合、直近 5 秒にショートカットからプロセスを起動したか、信頼済み Shell の Layer を操作した Seat が一つなら、その記録を新規 Window の配置に一度だけ使う。候補が複数または不明なら主 Seat に配置する。Seat の割り当て解除時に記録を破棄する。
 - YAML の `shell` はセッション開始時に実行する argv。通常ウィンドウ起動と同じ処理で子プロセスを管理する。シェル終了後もセッションを維持する。
 - 接続時の PID が Shell 本体と一致するか、Shell の直接の子で実行ファイルが起動時の `shell_helpers` のいずれかと一致すれば、Shell 接続として認可する。実行ファイルはデバイス番号と inode で照合する。孫プロセスや別途起動した同名のアプリには権限を付与しない。
 - `zwlr_layer_shell_v1` の Background、Bottom、通常ウィンドウ、Top、Overlay の順に合成する。Layer は出力の座標に固定し、WM カメラによる移動やズームを適用しない。ヒット判定は描画の逆順を用いる。
