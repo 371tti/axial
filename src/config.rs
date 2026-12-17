@@ -1,4 +1,4 @@
-use std::{env, error::Error, fs, io, path::PathBuf};
+use std::{error::Error, fs, io, path::PathBuf};
 
 use axial_core::{KeyboardConfig, Options};
 use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, ShaderConfig, Shortcuts};
@@ -53,16 +53,7 @@ impl Default for Config {
 }
 
 pub fn user_path() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".config"))
-        })
-        .map(|p| p.join("axial/config.yaml"))
+    dirs::config_dir().map(|dir| dir.join("axial/config.yaml"))
 }
 
 impl Config {

@@ -6,10 +6,16 @@ use anyhow::{Context, Result, bail, ensure};
 use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, receive, send};
 use quinn::{Connection, Endpoint};
 use serde::Deserialize;
-use std::{env, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env, fs, io,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::Semaphore, time::timeout};
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
     port: u16,
@@ -31,15 +37,26 @@ impl Default for Config {
 }
 
 impl Config {
-    fn load() -> Result<Self> {
-        let path = account::config_dir()?.join("rd.yaml");
-        let config: Self = match fs::read_to_string(path) {
-            Ok(text) => serde_saphyr::from_str(&text)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(e) => return Err(e.into()),
+    fn load(file: Option<&Path>) -> Result<Self> {
+        let path = match file {
+            Some(path) => path.to_owned(),
+            None => account::config_dir()?.join("rd.yaml"),
         };
-        ensure!(config.port != 0, "invalid port in rd.yaml");
-        config.validate_video().context("invalid rd.yaml")?;
+        let config: Self = match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_saphyr::from_str(&text).with_context(|| path.display().to_string())?
+            }
+            Err(e) if file.is_none() && e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e).with_context(|| path.display().to_string()),
+        };
+        ensure!(
+            config.port != 0,
+            "{}: port must be 1..65535",
+            path.display()
+        );
+        config
+            .validate_video()
+            .with_context(|| path.display().to_string())?;
         Ok(config)
     }
 
@@ -282,7 +299,7 @@ async fn main() -> Result<()> {
         dir.join("account").try_exists()?,
         "first run axial-rd-server passwd USER"
     );
-    let config = Config::load()?;
+    let config = Config::load(None)?;
     desktop::list()?;
     axial_rd_video::Encoder::check()?;
     let endpoint = Endpoint::server(account::tls(&dir)?, (address, config.port).into())?;
@@ -303,4 +320,10 @@ async fn main() -> Result<()> {
         });
     }
     Ok(())
+}
+
+#[test]
+fn documented_rd_defaults_match_the_server() {
+    let config: Config = serde_saphyr::from_str(include_str!("../../../rd.yaml")).unwrap();
+    assert_eq!(config, Config::default());
 }

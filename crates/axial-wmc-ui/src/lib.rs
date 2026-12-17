@@ -49,7 +49,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let initial = args.next().unwrap_or_default();
     let requested_output = args.next();
     let seat_name = args.next().unwrap_or_else(|| "seat0".into());
-    let config = Config::load()?;
+    let config = Config::load(None)?;
     let mut editor = Editor::default();
     editor.line = Line::new(initial);
     let conn = Connection::connect_to_env()?;

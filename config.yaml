@@ -3,6 +3,13 @@
 # If other settings change, restart Axial to apply the entire file.
 # Validate with target/debug/axial --check-config --config ./config.yaml
 
+# Session — restart to apply
+# Commands are arrays containing an executable followed by its arguments.
+shell: []               # Use [dms, run] to start Dux Modular Shell
+preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
+
+# Displays and layout
+grid: [120, 135]         # Width and height in logical pixels
 # Clockwise rotation per connector (0, 90, 180 or 270 degrees). Example {DP-2: 270}
 rotations: {}
 
@@ -20,14 +27,6 @@ keyboard:
 # Configure Mozc and input switching keys in Fcitx5.
 ime: fcitx5
 
-# Applications and layout
-# List the executable first, followed by its arguments. Quote arguments containing spaces.
-terminal: [konsole, --separate]
-shell: []               # Use [dms, run] to start Dux Modular Shell
-preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
-thumbnail_fps: null     # null hides thumbnails, 0 requests no updates, positive values cap updates per second
-grid: [120, 135]         # Width and height in logical pixels
-
 # Capture and remote desktop
 capture: true           # Expose capture sockets to the current user
 rd_server: null         # Set a listen IP to start the server, e.g. 127.0.0.1 or 0.0.0.0 (all IPv4 interfaces)
@@ -39,6 +38,10 @@ shaders:
   focus_border: null
   viewport_border: null
   grid: null
+
+# Live settings — reloaded after all keys and buttons are released
+terminal: [konsole, --separate]
+thumbnail_fps: null     # null hides thumbnails, 0 requests no updates, positive values cap updates per second
 
 # Animation
 animation:

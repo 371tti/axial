@@ -2,7 +2,21 @@
 
 [English](../../en/guide/settings.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
 
-英語コメント付きの [config.yaml](../../../config.yaml) を用意しています。標準の保存先は `~/.config/axial/config.yaml` です。`XDG_CONFIG_HOME` を指定している場合はその下の `axial/config.yaml` を読みます。初回は次のようにコピーできます。
+## 設定ファイルの選び方
+
+保存先は `$XDG_CONFIG_HOME/axial/` です。未設定または相対パスの場合は `~/.config/axial/` を使います。必要なファイルだけ作成してください。各ファイルは省略した項目を既定値で補います。
+
+| ファイル | 設定する内容 | 読み込むタイミング |
+|---|---|---|
+| [config.yaml](../../../config.yaml) | 出力、入力、Seat、Shell、画面取得、RD の自動起動、WM の操作と描画 | セッション開始時。一部は保存時にも反映 |
+| [wmc.yaml](../../../wmc.yaml) | コマンドパネル内のキー、フォント、配色、履歴 | パネルを開くたび |
+| [rd.yaml](../../../rd.yaml) | RD サーバーのポート、統計、映像の既定値 | RD サーバー起動時 |
+
+- Mod とグリッドは CLI → `AXIAL_MOD` / `AXIAL_GRID` → YAML → 既定値の順で優先します。画面取得の CLI 指定も YAML に優先します。
+- WMC は個別指定色 → `palette_file` → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
+- RD はクライアントで指定した映像設定だけを接続ごとに上書きします。認証情報と鍵は専用の `rd/` に保存します。
+
+## セッションの設定
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
@@ -15,7 +29,7 @@ target/debug/axial --check-config
 
 `--config` で指定したファイルも対象です。起動後に設定ディレクトリを作成した場合や、シンボリックリンクの参照先だけを更新した場合は、Axial 本体の PID に `kill -HUP <PID>` を送ると読み直せます。
 
-ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。グリッドと Mod はコマンドライン、環境変数、YAML の順で優先します。
+ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。
 
 ## ショートカット
 

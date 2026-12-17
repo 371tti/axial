@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+dirs = "6"
 axial-wmc = { path = "../axial-wmc" }
 axial-management = { path = "../axial-management" }
 cairo-rs = { version = "0.20", default-features = false }

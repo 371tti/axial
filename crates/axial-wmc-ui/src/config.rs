@@ -1,6 +1,10 @@
 use serde::Deserialize;
 use smithay_client_toolkit::seat::keyboard::{Keysym, Modifiers};
-use std::{collections::HashMap, env, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +46,17 @@ struct Settings {
     keys: HashMap<Action, String>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Palette {
+    background: Option<[f64; 3]>,
+    text: Option<[f64; 3]>,
+    accent: Option<[f64; 3]>,
+    selection: Option<[f64; 3]>,
+}
+
+pub const EXAMPLE: &str = include_str!("../../../wmc.yaml");
+
 pub struct Config {
     pub font: String,
     pub history_limit: usize,
@@ -57,29 +72,35 @@ pub struct Config {
 type Error = Box<dyn std::error::Error>;
 
 impl Config {
-    pub fn load() -> Result<Self, Error> {
-        let dir = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-            .ok_or("No configuration directory")?
-            .join("axial");
-        let user: Settings = match fs::read_to_string(dir.join("wmc.yaml")) {
-            Ok(s) if !s.trim().is_empty() => serde_saphyr::from_str(&s)?,
-            Ok(_) => Settings::default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => return Err(e.into()),
+    pub fn load(file: Option<&Path>) -> Result<Self, Error> {
+        let path = match file {
+            Some(path) => path.to_owned(),
+            None => dirs::config_dir()
+                .ok_or("no configuration directory")?
+                .join("axial/wmc.yaml"),
         };
-        let palette = if let Some(path) = &user.palette_file {
-            serde_saphyr::from_str(&fs::read_to_string(dir.join(path))?)?
+        let user: Settings = match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            Err(e) if file.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
+                Settings::default()
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+        };
+        let palette = if let Some(name) = &user.palette_file {
+            let palette = path.parent().unwrap().join(name);
+            let text =
+                fs::read_to_string(&palette).map_err(|e| format!("{}: {e}", palette.display()))?;
+            serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", palette.display()))?
         } else {
-            Settings::default()
+            Palette::default()
         };
-        Self::build(user, palette)
+        Self::build(user, palette).map_err(|e| format!("{}: {e}", path.display()).into())
     }
 
-    fn build(user: Settings, palette: Settings) -> Result<Self, Error> {
-        let mut defaults: Settings = serde_saphyr::from_str(include_str!("../../../wmc.yaml"))?;
+    fn build(user: Settings, palette: Palette) -> Result<Self, Error> {
+        let mut defaults: Settings = serde_saphyr::from_str(EXAMPLE)?;
         defaults.keys.extend(user.keys);
         let mut bindings = HashMap::new();
         for (action, chord) in defaults.keys {
@@ -155,7 +176,7 @@ mod tests {
     use super::*;
     #[test]
     fn shift_tab_and_modified_navigation_use_the_configured_actions() {
-        let c = Config::build(Settings::default(), Settings::default()).unwrap();
+        let c = Config::build(Settings::default(), Palette::default()).unwrap();
         let mut mods = Modifiers {
             shift: true,
             ..Default::default()

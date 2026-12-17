@@ -2,7 +2,21 @@
 
 [日本語](../../jp/guide/settings.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
 
-The [sample configuration](../../../config.yaml) includes comments in English. The default location is `~/.config/axial/config.yaml`. If `XDG_CONFIG_HOME` is set, Axial reads `axial/config.yaml` under that directory. To start with the sample, copy it to your configuration directory.
+## Choosing a configuration file
+
+Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or relative. Create only the files you need. Omitted fields use defaults.
+
+| File | Settings | Read at |
+|---|---|---|
+| [config.yaml](../../../config.yaml) | Outputs, input, Seats, Shell, capture, RD autostart, WM controls and drawing | Session startup, with selected settings reloaded on save |
+| [wmc.yaml](../../../wmc.yaml) | Command panel keys, font, colors and history | Each panel launch |
+| [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
+
+- Mod and grid use CLI options first, then `AXIAL_MOD` / `AXIAL_GRID`, then YAML, then defaults. Capture flags override YAML too.
+- WMC takes each color from local settings, then `palette_file`, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
+- RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
+
+## Session settings
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
@@ -15,7 +29,7 @@ The settings **applied automatically when saved** are `shortcuts`, `terminal`, `
 
 Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
-Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays. Command-line options take precedence over environment variables, which take precedence over YAML, for Grid and Mod.
+Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays.
 
 ## Shortcuts
 

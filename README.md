@@ -17,4 +17,4 @@ Axial is a Vulkan-based Wayland compositor. Put windows anywhere in an infinite(
 | Design | [設計仕様](docs/jp/architecture.md) | [Architecture](docs/en/architecture.md) |
 | Wayland | [API 対応表](docs/jp/wayland-api.md) | [Protocol support](docs/en/wayland-api.md) |
 
-[config.yaml](config.yaml) · [wmc.yaml](wmc.yaml) · [TODO](todo.md) · [Docs](docs/README.md)
+[config.yaml](config.yaml) · [wmc.yaml](wmc.yaml) · [rd.yaml](rd.yaml) · [TODO](todo.md) · [Docs](docs/README.md)

@@ -1,0 +1,10 @@
+# ~/.config/axial/rd.yaml — read when axial-rd-server starts.
+# Set rd_server in config.yaml to start the server with Axial.
+# Passwords, certificates and private keys do not belong in this file.
+port: 4433             # UDP port, 1..65535
+stats: false           # Log stream and transport statistics
+
+# Per-session defaults. The connecting client can override each one.
+fps: 30                # 1..240
+bitrate: 5000000       # Bits per second, 500000..500000000
+max_q_index: 200       # AV1 quantizer ceiling, 1..220 (lower preserves more detail)

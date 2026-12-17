@@ -20,6 +20,7 @@ members = [
 resolver = "3"
 
 [dependencies]
+dirs = "6"
 axial-wmc-ui = { path = "crates/axial-wmc-ui" }
 axial-core = { path = "crates/axial-core" }
 axial-wm = { path = "crates/axial-wm" }
