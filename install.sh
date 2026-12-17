@@ -11,6 +11,7 @@ fi
 session_dir=/usr/share/wayland-sessions
 session_file=$session_dir/axial.desktop
 launcher=/usr/local/bin/axial-session
+mcp=/usr/local/bin/axial-mcp
 
 case $action in
     install)
@@ -19,7 +20,9 @@ case $action in
         cd "$root"
         cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
         install -d "$root/target/session"
-        install -m 755 "${CARGO_TARGET_DIR:-target}/release/"{axial,axial-rd-server,axial-mcp} "$root/target/session/"
+        release=${CARGO_TARGET_DIR:-target}/release
+        install -m 755 "$release/"{axial,axial-rd-server} "$root/target/session/"
+        sudo install -m 755 "$release/axial-mcp" "$mcp"
         sudo install -m 755 /dev/stdin "$launcher" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -40,10 +43,10 @@ Exec=/usr/local/bin/axial-session
 Type=Application
 DesktopNames=Axial
 EOF
-        echo "Installed Axial session. Edit $launcher to change the default output and refresh rate."
+        echo "Installed Axial session and $mcp. Edit $launcher to change the default output and refresh rate."
         ;;
     uninstall)
-        sudo rm -f "$session_file" "$launcher"
-        echo 'Removed Axial session entry and launcher.'
+        sudo rm -f "$session_file" "$launcher" "$mcp"
+        echo 'Removed Axial session entry, launcher and axial-mcp.'
         ;;
 esac

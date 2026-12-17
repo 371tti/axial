@@ -22,18 +22,13 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 
 Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホストに、次のコマンドと引数を登録します。ホストが必要なときに別プロセスとして起動し、標準入出力で通信します。Axial の起動設定に常駐コマンドを追加する必要はありません。
 
-```bash
-cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
-realpath target/release/axial-mcp
-```
-
-`command` には上で確認した絶対パスを指定します。`./install.sh` を使った場合は `target/session/axial-mcp` も使えます。取得用ソケットの応答が変更されたため、Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始してください。
+`./install.sh` でインストールした場合は、次の設定を使えます。開発ビルドを使う場合は `command` を `target/release/axial-mcp` の絶対パスに変更してください。Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始します。
 
 ```json
 {
   "mcpServers": {
     "axial": {
-      "command": "/absolute/path/to/axial-mcp",
+      "command": "/usr/local/bin/axial-mcp",
       "args": ["--create", "1280x720", "--input"]
     }
   }

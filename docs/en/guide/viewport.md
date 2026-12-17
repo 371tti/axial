@@ -22,18 +22,13 @@ The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for proces
 
 Register the following command and arguments with an MCP host running as the same user and with the same `XDG_RUNTIME_DIR` as Axial. The host starts a separate process on demand and communicates over stdio. No startup entry in Axial is needed.
 
-```bash
-cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
-realpath target/release/axial-mcp
-```
-
-Set `command` to the absolute path printed above. If you use `./install.sh`, you can also use `target/session/axial-mcp`. The capture socket response has changed. Update Axial and the RD server to the same build before starting the session.
+Use the following settings after running `./install.sh`. For a local release build, set `command` to the absolute path of `target/release/axial-mcp`. Update Axial and the RD server to the same build before starting the session.
 
 ```json
 {
   "mcpServers": {
     "axial": {
-      "command": "/absolute/path/to/axial-mcp",
+      "command": "/usr/local/bin/axial-mcp",
       "args": ["--create", "1280x720", "--input"]
     }
   }

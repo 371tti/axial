@@ -52,6 +52,6 @@ If the first argument is an option, the script forwards the arguments directly. 
 ./install.sh
 ```
 
-This builds a release and installs `/usr/share/wayland-sessions/axial.desktop` and `/usr/local/bin/axial-session`. The session selects outputs and modes automatically. To specify them, edit `args` in the launcher. Run `./install.sh uninstall` to remove the login entry and launcher.
+This builds a release and installs `/usr/share/wayland-sessions/axial.desktop` and `/usr/local/bin/axial-session`. The session selects outputs and modes automatically. To specify them, edit `args` in the launcher. It also installs the [MCP server](guide/viewport.md#axial-mcp) at `/usr/local/bin/axial-mcp`. Run `./install.sh uninstall` to remove the login entry, launcher and MCP server.
 
 The launcher runs a copy in `target/session/`. After a development build, run `./install.sh` again and log back in to use the new version. Reinstalling overwrites local launcher edits.

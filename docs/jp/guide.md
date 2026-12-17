@@ -54,6 +54,6 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 30 --ag
 ./install.sh
 ```
 
-リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。起動時に画面とモードを自動選択します。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。登録を外すときは `./install.sh uninstall` を実行します。
+リリース版をビルドし、`/usr/share/wayland-sessions/axial.desktop` と `/usr/local/bin/axial-session` を登録します。起動時に画面とモードを自動選択します。出力名やリフレッシュレートを変える場合は `/usr/local/bin/axial-session` の `args` を編集してください。[MCP サーバー](guide/viewport.md#axial-mcp) も `/usr/local/bin/axial-mcp` にインストールします。`./install.sh uninstall` でログイン項目、ランチャー、MCP サーバーを削除します。
 
 登録後はリポジトリ内の `target/session/` のコピーを使います。開発用にビルドし直しただけでは更新されません。更新時は `./install.sh` で再登録してからログインし直してください。ランチャーの編集内容は再登録時に上書きされます。
