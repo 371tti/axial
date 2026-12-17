@@ -12,6 +12,52 @@ session_dir=/usr/share/wayland-sessions
 session_file=$session_dir/axial.desktop
 launcher=/usr/local/bin/axial-session
 mcp=/usr/local/bin/axial-mcp
+registration=${CODEX_HOME:-$HOME/.codex}/.axial-mcp
+
+configure_mcp() {
+    local cli chatgpt answer existing
+    cli=$(command -v codex || true)
+    if [[ -z $cli ]] && chatgpt=$(command -v chatgpt); then
+        cli="$(dirname "$(readlink -f "$chatgpt")")/resources/codex"
+    fi
+    if [[ ! -x $cli ]]; then
+        if [[ -n ${chatgpt:-} || -f $registration ]]; then
+            echo "Codex CLI unavailable. Manage axial in ChatGPT's MCP settings." >&2
+        fi
+        return 0
+    fi
+
+    if [[ $action == uninstall ]]; then
+        [[ -f $registration ]] || return 0
+        if "$cli" mcp get axial --json | sha256sum --check --status "$registration"; then
+            "$cli" mcp remove axial
+        else
+            echo "MCP registration missing or changed. Leaving settings untouched." >&2
+        fi
+        rm -f "$registration"
+        return 0
+    fi
+
+    [[ -t 0 ]] || return 0
+    if ! command -v jq >/dev/null; then
+        echo 'Install jq to enable automatic MCP registration.' >&2
+        return 0
+    fi
+    existing=$("$cli" mcp list --json | jq -r --arg mcp "$mcp" \
+        '.[] | select(.name == "axial" or .transport.command == $mcp) | .name')
+    if [[ -n $existing ]]; then
+        echo "Keeping existing MCP registration: $existing"
+        return 0
+    fi
+
+    echo 'ChatGPT Desktop / Codex can view and control existing windows through a temporary 1280x720 viewport.'
+    if read -r -p 'Register axial-mcp with keyboard and mouse access? [y/N] ' answer &&
+        [[ $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+        "$cli" mcp add axial -- "$mcp" --create 1280x720 --input
+        "$cli" mcp get axial --json | sha256sum > "$registration"
+        echo 'Log back into the updated Axial session before using MCP.'
+    fi
+}
 
 case $action in
     install)
@@ -44,8 +90,10 @@ Type=Application
 DesktopNames=Axial
 EOF
         echo "Installed Axial session and $mcp. Edit $launcher to change the default output and refresh rate."
+        configure_mcp
         ;;
     uninstall)
+        configure_mcp
         sudo rm -f "$session_file" "$launcher" "$mcp"
         echo 'Removed Axial session entry, launcher and axial-mcp.'
         ;;
