@@ -5,7 +5,7 @@ pub use axial_wl::KeyboardConfig;
 pub use axial_renderer::{
     BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,
 };
-pub use desktop::DesktopView;
+pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
 pub use output::probe;
 pub use runtime::{Appearance, Options, run};
@@ -217,6 +217,8 @@ pub enum LayoutItem {
         effect: Effect,
     },
     Window(WindowPlacement),
+    /// A detached surface tree. Never participates in input or frame callbacks.
+    Snapshot(WindowPlacement, WindowSnapshot),
     Rectangle(RectanglePlacement),
 }
 
@@ -315,6 +317,11 @@ pub trait WindowManager {
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;
+
+    /// Drop expired visuals even if no output is currently requesting frames.
+    fn expire_animations(&mut self, _now: std::time::Instant) -> Option<std::time::Instant> {
+        None
+    }
 
     fn follows_appearance(&self) -> bool {
         false

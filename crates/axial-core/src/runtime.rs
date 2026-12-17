@@ -964,6 +964,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.confirm_lock();
             }
             self.collect_temporary_views();
+            let animation_deadline = self.wm.expire_animations(now);
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             self.damage_views(screens, now)?;
@@ -1215,6 +1216,7 @@ impl<W: WindowManager> Runtime<W> {
                 return Ok(());
             }
             timeout = [
+                animation_deadline,
                 gpu_deadline,
                 flip_deadline,
                 pause_deadline,
@@ -1412,6 +1414,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.select_seat(0);
             }
         }
+        self.desktop.detached.clear();
         if layers_changed {
             let current = self.control.keyboard_focus();
             if self.desktop.active_view().exclusive_layer(0).is_some()

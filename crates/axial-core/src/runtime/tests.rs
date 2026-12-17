@@ -80,6 +80,7 @@ use crate::{
 
 #[derive(Default)]
 struct FixedLayout {
+    closed: Option<crate::WindowSnapshot>,
     activations: usize,
     relative_motion: Option<[f64; 2]>,
 }
@@ -100,7 +101,10 @@ impl WindowManager for FixedLayout {
         false
     }
 
-    fn update(&mut self, _: &DesktopView, event: Event) -> WmResponse {
+    fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse {
+        if let Event::WindowUnmapped(id) = event {
+            self.closed = desktop.take_window_snapshot(id);
+        }
         let mut response = WmResponse::default();
         if matches!(event, Event::WindowActivateRequested(_)) {
             self.activations += 1;
@@ -1621,10 +1625,32 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit(); // The reference surface still exists but is no longer a sibling.
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), root.id().protocol_id());
+    let before = server.desktop.draw(&layout)?;
+    let pixels = server
+        .renderer
+        .render_offscreen(RenderTargetId::FIRST, &before.items, 0.)?;
     root.attach(None, 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;
     assert!(server.desktop.draw(&layout)?.visible.is_empty());
+
+    // The detached tree still renders the same pixels but cannot receive
+    // input, frame callbacks or presentation feedback.
+    let LayoutItem::Window(w) = layout.items.remove(0) else {
+        unreachable!()
+    };
+    layout
+        .items
+        .push(LayoutItem::Snapshot(w, server.wm.closed.take().unwrap()));
+    let after = server.desktop.draw(&layout)?;
+    assert!(after.visible.is_empty() && after.previews.is_empty());
+    assert!(server.desktop.hit(&layout, None)?.is_none());
+    assert_eq!(
+        pixels,
+        server
+            .renderer
+            .render_offscreen(RenderTargetId::FIRST, &after.items, 0.)?
+    );
 
     // Remapping requires a fresh configure. Reject a synchronized child whose
     // legal SHM buffer is wider than the physical device can sample.

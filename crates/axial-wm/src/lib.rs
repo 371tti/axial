@@ -85,6 +85,7 @@ pub struct AxialWm {
     viewport_border: ShaderId,
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
+    closing: Vec<animation::Closing>,
     views: BTreeMap<usize, Viewport>,
     animation: AnimationConfig,
     seats: Vec<Interaction>,
@@ -149,6 +150,7 @@ impl AxialWm {
             viewport_border: border(config.viewport_border)?,
             shaders,
             windows: Vec::new(),
+            closing: Vec::new(),
             views: BTreeMap::new(),
             animation,
             seats: vec![Interaction::new(bindings)],
@@ -202,6 +204,7 @@ impl AxialWm {
         self.terminal = terminal.into_iter().map(Into::into).collect();
         if self.animation != animation {
             // Never reinterpret old transitions with a new duration or curve.
+            self.closing.clear();
             for window in &mut self.windows {
                 window.motion = None;
             }
@@ -546,6 +549,7 @@ impl WindowManager for AxialWm {
         match event {
             Event::WindowCreated(id) => self.windows.push(Window::new(id, view.rect)),
             Event::WindowMapped(id) => {
+                self.closing.retain(|c| c.window.id != id);
                 let size = desktop.window(id).unwrap().size.unwrap();
                 let cascade = if desktop.parent(id).is_some() {
                     0
@@ -582,10 +586,22 @@ impl WindowManager for AxialWm {
                 for seat in &mut self.seats {
                     seat.forget_window(id);
                 }
-                if matches!(event, Event::WindowDestroyed(_)) {
-                    self.windows.retain(|w| w.id != id);
-                } else {
-                    *self.window(id) = Window::new(id, view.rect);
+                if let Some(index) = self.windows.iter().position(|w| w.id == id) {
+                    let destroyed = matches!(event, Event::WindowDestroyed(_));
+                    let window = if destroyed {
+                        self.windows.remove(index)
+                    } else {
+                        std::mem::replace(&mut self.windows[index], Window::new(id, view.rect))
+                    };
+                    self.animate_close(window, index, desktop);
+                    // Each exit is drawn after this many live stacking entries.
+                    if destroyed {
+                        for c in &mut self.closing {
+                            if c.index > index {
+                                c.index -= 1;
+                            }
+                        }
+                    }
                 }
                 if desktop.focused_window == Some(id) {
                     actions.push(Action::Focus(self.top(desktop, false)));
@@ -852,6 +868,11 @@ impl WindowManager for AxialWm {
         response
     }
 
+    fn expire_animations(&mut self, now: Instant) -> Option<Instant> {
+        self.closing.retain(|c| c.until > now);
+        self.closing.iter().map(|c| c.until).min()
+    }
+
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
         let view = self.views[&desktop.viewport];
         let (camera, guides, mut next_frame) = view.at(self.animation, now);
@@ -863,9 +884,24 @@ impl WindowManager for AxialWm {
             color: animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.),
             shader: self.focus_border,
         };
-        for window in &self.windows {
-            if let Some((placement, active)) =
-                window.layout(desktop, camera, self.animation, focus, now)
+        let mut closing = self.closing.iter().peekable();
+        for index in 0..=self.windows.len() {
+            while let Some(c) = closing.next_if(|c| c.index == index) {
+                if let Some((placement, active)) = c.window.layout(
+                    desktop,
+                    camera,
+                    self.animation,
+                    focus,
+                    now,
+                    Some(&c.snapshot),
+                ) {
+                    items.push(LayoutItem::Snapshot(placement, c.snapshot.clone()));
+                    next_frame |= active;
+                }
+            }
+            if let Some(window) = self.windows.get(index)
+                && let Some((placement, active)) =
+                    window.layout(desktop, camera, self.animation, focus, now, None)
             {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;

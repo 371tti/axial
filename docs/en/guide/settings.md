@@ -87,7 +87,7 @@ Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pa
 
 ## Animation
 
-Use a shared curve for movement, zoom, resize, and showing or minimizing Windows. When animation settings change, finish in-progress animations at their target positions and use the new settings for the next operation.
+Use a shared curve for movement, zoom, resize, and showing, closing or minimizing windows. When animation settings change, finish in-progress animations at their target positions and use the new settings for the next operation.
 
 ```yaml
 animation:

@@ -110,6 +110,8 @@ Use the same rectangle interpolation for geometric changes to Windows and Viewpo
 
 While waiting for a [resize request](wm.md#configure) response, project the committed XDG Window Geometry separately into the WM start and target rectangles. ACK alone does not change the display. When new dimensions are committed, replace the content at the same interpolation time. If the post-response content is smaller than the target on an axis, leave [padding](wm.md#window).
 
+On first map, scale from 90% to full size around the center and fade from zero to full opacity. Reverse this on unmap or destruction. A close request alone does not start the transition. Keep only the last drawn toplevel and its subsurfaces in their stacking order, with no input, focus or frame callbacks. Release visual texture references on remap, animation settings changes or expiry. Submitted GPU work retains its own references until completion.
+
 Request rendering at the start. Keep `layout.next_frame` enabled for each Viewport only while visible change continues. Account for targets that enter the screen along the path. Redraw if display of the final state fails. Do not continuously render to external buffers without capture requests.
 
 Do not introduce an Animation Engine, TransitionTable, or Keyframe Registry.

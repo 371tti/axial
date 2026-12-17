@@ -1,5 +1,9 @@
 use crate::stats::Damage;
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use axial_renderer::{
     DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
@@ -37,6 +41,35 @@ pub struct DesktopView<'a> {
 }
 
 impl DesktopView<'_> {
+    /// Freeze only the last drawn toplevel and its subsurfaces, never popup or input state.
+    pub fn take_window_snapshot(&self, id: WindowId) -> Option<WindowSnapshot> {
+        let mut parts = Vec::new();
+        for surface in self
+            .desktop
+            .detached
+            .iter()
+            .chain(self.desktop.surfaces.values())
+        {
+            let Some(part) = surface.drawn.get().filter(|p| p.window == id) else {
+                continue;
+            };
+            surface.drawn.set(None);
+            parts.push(SnapshotPart {
+                placement: part,
+                texture: surface.texture.clone(),
+                opacity: surface.opacity,
+                uv: surface.uv,
+                size: surface.size,
+            });
+        }
+        parts.sort_unstable_by_key(|p| p.placement.order);
+        let size = parts.first()?.placement.geometry;
+        Some(WindowSnapshot {
+            size,
+            parts: parts.into(),
+        })
+    }
+
     /// Metadata exposed to window management clients.
     pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
         let top = self.desktop.windows.get(&id)?;
@@ -188,9 +221,30 @@ impl DesktopView<'_> {
     }
 }
 
-/// No texture retirement list. An outstanding Vulkan submission owns exactly the
-/// references it recorded, even if the client replaces or destroys a surface.
+#[derive(Clone, Copy)]
+pub(super) struct DrawnSurface {
+    pub window: WindowId,
+    pub geometry: [u32; 2],
+    pub offset: [i64; 2],
+    pub order: usize,
+}
+
+#[derive(Clone)]
+pub struct WindowSnapshot {
+    pub size: [u32; 2],
+    pub(super) parts: Rc<[SnapshotPart]>,
+}
+
+pub(super) struct SnapshotPart {
+    pub placement: DrawnSurface,
+    pub texture: TextureRef,
+    pub opacity: f32,
+    pub uv: [[f32; 2]; 4],
+    pub size: [u32; 2],
+}
+
 pub(super) struct Surface {
+    pub drawn: Cell<Option<DrawnSurface>>,
     pub texture: TextureRef,
     pub opacity: f32,
     pub blur: Vec<[f32; 4]>,
@@ -262,6 +316,8 @@ pub(super) struct Desktop {
     pub imports: HashMap<WeakDmabuf, ImportedTexture>,
     next_id: u64,
     pub surfaces: HashMap<WlSurface, Surface>,
+    // Destroy and detach can precede the WM notification in the same dispatch.
+    pub detached: Vec<Surface>,
     pub size: [u32; 2],
     pub pointer: [f64; 2],
     pub cursor: CursorImageStatus,
@@ -286,6 +342,7 @@ impl Desktop {
             imports: HashMap::new(),
             next_id: 0,
             surfaces: HashMap::new(),
+            detached: Vec::new(),
             size,
             pointer: size.map(|p| f64::from(p) / 2.0),
             cursor: CursorImageStatus::default_named(),
@@ -374,8 +431,15 @@ impl Desktop {
             self.cursor = CursorImageStatus::default_named();
             self.dirty |= Damage::CURSOR;
         }
-        if self.surfaces.remove(surface).is_some() {
+        self.detach(surface);
+    }
+
+    fn detach(&mut self, surface: &WlSurface) {
+        if let Some(content) = self.surfaces.remove(surface) {
             self.dirty |= Damage::SURFACE;
+            if content.drawn.get().is_some() {
+                self.detached.push(content);
+            }
         }
     }
 
@@ -437,7 +501,7 @@ impl Desktop {
             delta,
         } = commit;
         let Some(size) = size else {
-            self.surfaces.remove(&surface);
+            self.detach(&surface);
             return Ok(());
         };
         let current = self.surfaces.get_mut(&surface);
@@ -469,6 +533,7 @@ impl Desktop {
         self.surfaces.insert(
             surface,
             Surface {
+                drawn: Cell::default(),
                 opacity,
                 blur,
                 texture,

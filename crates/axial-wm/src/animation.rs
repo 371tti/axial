@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use axial_core::{
     BezierSample, Camera, DesktopView, Effect, LayoutItem, Outline, ShaderId, WindowPlacement,
-    WindowTransition,
+    WindowSnapshot, WindowTransition,
 };
 use serde::Deserialize;
 
@@ -248,6 +248,44 @@ impl Sample {
     }
 }
 
+pub(super) struct Closing {
+    pub window: Window,
+    pub snapshot: WindowSnapshot,
+    pub index: usize,
+    pub until: Instant,
+}
+
+impl AxialWm {
+    pub(super) fn animate_close(
+        &mut self,
+        mut window: Window,
+        index: usize,
+        desktop: &DesktopView,
+    ) {
+        if window.minimized || self.animation.duration_ms == 0 {
+            return;
+        }
+        let Some(snapshot) = desktop.take_window_snapshot(window.id) else {
+            return;
+        };
+        let now = Instant::now();
+        // Reverse the map transition from its current sample, even mid-open.
+        window.retarget(self.animation, now);
+        window.minimized = true;
+        let until = now + Duration::from_millis(self.animation.duration_ms.into());
+        let slot = self.closing.partition_point(|c| c.index <= index);
+        self.closing.insert(
+            slot,
+            Closing {
+                window,
+                snapshot,
+                index,
+                until,
+            },
+        );
+    }
+}
+
 pub(super) struct WindowMotion {
     start: Instant,
     from: Sample,
@@ -302,15 +340,20 @@ impl Window {
         config: AnimationConfig,
         focus_border: Outline,
         now: Instant,
+        snapshot: Option<&WindowSnapshot>,
     ) -> Option<(WindowPlacement, bool)> {
         let target = self.target();
         let transition = self.transition(config, now, target);
         if self.minimized && transition.is_none_or(|(from, _)| from.opacity == 0.) {
             return None;
         }
-        let committed = desktop.window(self.id)?.size?;
         let requested = self.rect.size();
-        let content = desktop.pending_size(self.id).unwrap_or(committed);
+        let content = if let Some(snapshot) = snapshot {
+            snapshot.size
+        } else {
+            let committed = desktop.window(self.id)?.size?;
+            desktop.pending_size(self.id).unwrap_or(committed)
+        };
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,

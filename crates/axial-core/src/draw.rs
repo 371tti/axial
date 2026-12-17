@@ -16,7 +16,7 @@ use smithay::{
 
 use crate::{
     Effect, Layout, LayoutItem, Rect, Result, WindowId, WindowPlacement, WindowTransition,
-    desktop::{Desktop, Surface},
+    desktop::{Desktop, DrawnSurface, SnapshotPart, Surface},
 };
 
 pub(super) type CursorLabel = (axial_renderer::TextureRef, u32, u32);
@@ -139,6 +139,56 @@ impl Projection {
     }
 }
 
+struct WindowProjection {
+    end: Projection,
+    start: Option<(Projection, crate::BezierSample)>,
+    current: Projection,
+    effect: Effect,
+}
+
+impl WindowProjection {
+    fn new(
+        w: &WindowPlacement,
+        camera: crate::Camera,
+        size: [u32; 2],
+        drawing: bool,
+    ) -> Result<Self> {
+        let target = w.target_rect(camera);
+        let end = Projection::window(target, size)?;
+        let (current, start) = if drawing && let Some(t) = w.transition {
+            if !t.easing.is_valid() {
+                return Err("invalid window easing".into());
+            }
+            (
+                Projection::window(t.sample(target), size)?,
+                Some((Projection::window(t.from, size)?, t.easing)),
+            )
+        } else {
+            (end, None)
+        };
+        Ok(Self {
+            end,
+            start,
+            current,
+            effect: w.effect,
+        })
+    }
+
+    fn element<'a>(&self, offset: [i64; 2], size: [u32; 2], source: Source<'a>) -> Element<'a> {
+        let rect = |p: Projection| p.offset(offset).rect(size.map(f64::from));
+        Element {
+            rect: rect(self.end),
+            transition: self.start.map(|(from, easing)| WindowTransition {
+                from: rect(from),
+                easing,
+            }),
+            effect: self.effect,
+            scale: self.current.scale[0].max(self.current.scale[1]),
+            source,
+        }
+    }
+}
+
 struct Element<'a> {
     rect: [f64; 4],
     transition: Option<WindowTransition>,
@@ -164,6 +214,7 @@ impl Element<'_> {
 }
 
 enum Source<'a> {
+    Snapshot(&'a SnapshotPart),
     Solid([f32; 4]),
     Guide([f32; 4]),
     Surface(
@@ -324,25 +375,29 @@ impl Desktop {
                         return Ok(());
                     }
                 }
+                LayoutItem::Snapshot(w, snapshot) => {
+                    if !drawing {
+                        continue;
+                    }
+                    let part = WindowProjection::new(w, camera, snapshot.size, true)?;
+                    for image in snapshot.parts.iter() {
+                        if visit(part.element(
+                            image.placement.offset,
+                            image.size,
+                            Source::Snapshot(image),
+                        ))? {
+                            return Ok(());
+                        }
+                    }
+                }
                 LayoutItem::Window(w) => {
                     let window = self.toplevel(w.window)?.wl_surface();
                     let Some(geometry) = self.geometry(window) else {
                         continue;
                     };
                     let size = geometry.size();
-                    let target = w.target_rect(camera);
-                    let end = Projection::window(target, size)?;
-                    let (projection, start) = if drawing && let Some(t) = w.transition {
-                        if !t.easing.is_valid() {
-                            return Err("invalid window easing".into());
-                        }
-                        (
-                            Projection::window(t.sample(target), size)?,
-                            Some((Projection::window(t.from, size)?, t.easing)),
-                        )
-                    } else {
-                        (end, None)
-                    };
+                    let part = WindowProjection::new(w, camera, size, drawing)?;
+                    let projection = part.current;
                     if drawing && id == self.active {
                         // Keep popup constraints inside Smithay's i32 arithmetic range.
                         let limit = f64::from(i32::MAX / 8);
@@ -374,23 +429,24 @@ impl Desktop {
                             }
                         }
                         let mut result = Ok(false);
+                        let mut order = 0;
                         self.tree(root, origin, |surface, content, local, state| {
                             let anchor = projection.offset(local);
-                            let surface_rect = |p: Projection| {
-                                p.offset(local)
-                                    .offset(content.origin.map(i64::from))
-                                    .rect(content.size.map(f64::from))
-                            };
-                            result = visit(Element {
-                                rect: surface_rect(end),
-                                transition: start.map(|(from, easing)| WindowTransition {
-                                    from: surface_rect(from),
-                                    easing,
-                                }),
-                                effect: w.effect,
-                                scale: projection.scale[0].max(projection.scale[1]),
-                                source: Source::Surface(w, surface, content, anchor, state),
-                            });
+                            let offset = [0, 1].map(|i| local[i] + i64::from(content.origin[i]));
+                            if drawing && root == window {
+                                content.drawn.set(Some(DrawnSurface {
+                                    window: w.window,
+                                    geometry: size,
+                                    offset,
+                                    order,
+                                }));
+                                order += 1;
+                            }
+                            result = visit(part.element(
+                                offset,
+                                content.size,
+                                Source::Surface(w, surface, content, anchor, state),
+                            ));
                             !matches!(result, Ok(false))
                         });
                         result
@@ -910,6 +966,10 @@ impl Desktop {
             let mut blur = &[][..];
             let (content, uv) = match element.source {
                 Source::Solid(color) | Source::Guide(color) => (Content::Solid(color), FULL_UV),
+                Source::Snapshot(image) => (
+                    Content::Texture(image.texture.clone(), image.opacity),
+                    image.uv,
+                ),
                 Source::Surface(_, surface, content, _, _)
                 | Source::Layer(_, surface, content, _, _) => {
                     if preview {
