@@ -24,7 +24,9 @@ Register the following command and arguments with an MCP host running as the sam
 
 If you opt in during `./install.sh`, the installer adds `axial` to the current user's shared ChatGPT Desktop and Codex settings with the arguments below. Automatic registration requires an interactive terminal, `jq` and the Codex CLI (standalone or bundled with ChatGPT). **The temporary viewport can see and control existing windows.** Log back into the updated Axial session before starting the host.
 
-For manual registration, use the following settings. For a local release build, set `command` to the absolute path of `target/release/axial-mcp`. Update Axial and the RD server to the same build before starting the session.
+Hosts that filter the environment can cause startup to fail with `missing XDG_RUNTIME_DIR`. The installer explicitly registers the login session's `XDG_RUNTIME_DIR`. Rerunning `./install.sh` refreshes this path only for an unchanged installer-managed entry. Restart the MCP server in the host after changing the registration.
+
+For manual registration, use the following settings. If the host does not pass through `XDG_RUNTIME_DIR`, set it in the server environment to the output of `printenv XDG_RUNTIME_DIR`. For a local release build, set `command` to the absolute path of `target/release/axial-mcp`. Update Axial and the RD server to the same build before starting the session.
 
 ```json
 {

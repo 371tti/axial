@@ -15,7 +15,7 @@ mcp=/usr/local/bin/axial-mcp
 registration=${CODEX_HOME:-$HOME/.codex}/.axial-mcp
 
 configure_mcp() {
-    local cli chatgpt answer existing
+    local cli chatgpt answer existing current
     cli=$(command -v codex || true)
     if [[ -z $cli ]] && chatgpt=$(command -v chatgpt); then
         cli="$(dirname "$(readlink -f "$chatgpt")")/resources/codex"
@@ -39,24 +39,36 @@ configure_mcp() {
     fi
 
     [[ -t 0 ]] || return 0
+    if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+        echo 'MCP registration skipped. Run ./install.sh in your login session with XDG_RUNTIME_DIR set.' >&2
+        return 0
+    fi
     if ! command -v jq >/dev/null; then
         echo 'Install jq to enable automatic MCP registration.' >&2
         return 0
     fi
     existing=$("$cli" mcp list --json | jq -r --arg mcp "$mcp" \
         '.[] | select(.name == "axial" or .transport.command == $mcp) | .name')
-    if [[ -n $existing ]]; then
+    if [[ -z $existing ]]; then
+        echo 'ChatGPT Desktop / Codex can view and control existing windows through a temporary 1280x720 viewport.'
+        read -r -p 'Register axial-mcp with keyboard and mouse access? [y/N] ' answer || return 0
+        [[ $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || return 0
+    elif [[ $existing == axial && -f $registration ]]; then
+        current=$("$cli" mcp get axial --json)
+        # Only refresh the runtime path for an unchanged installer-owned entry.
+        sha256sum --check --status "$registration" <<< "$current" || return 0
+        if jq -e '.transport.env.XDG_RUNTIME_DIR == env.XDG_RUNTIME_DIR' <<< "$current" >/dev/null; then
+            return 0
+        fi
+    else
         echo "Keeping existing MCP registration: $existing"
         return 0
     fi
 
-    echo 'ChatGPT Desktop / Codex can view and control existing windows through a temporary 1280x720 viewport.'
-    if read -r -p 'Register axial-mcp with keyboard and mouse access? [y/N] ' answer &&
-        [[ $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
-        "$cli" mcp add axial -- "$mcp" --create 1280x720 --input
-        "$cli" mcp get axial --json | sha256sum > "$registration"
-        echo 'Log back into the updated Axial session before using MCP.'
-    fi
+    # The MCP host filters the session environment before starting stdio servers.
+    "$cli" mcp add axial --env "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" -- "$mcp" --create 1280x720 --input
+    "$cli" mcp get axial --json | sha256sum > "$registration"
+    echo 'Log back into the updated Axial session before using MCP.'
 }
 
 case $action in

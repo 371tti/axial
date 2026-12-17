@@ -24,7 +24,9 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 
 `./install.sh` で登録に同意すると、実行ユーザーの ChatGPT Desktop と Codex の共有設定に、以下と同じ引数で `axial` が追加されます。自動登録には対話端末、`jq`、Codex CLI（ChatGPT 同梱版も可）が必要です。**一時 Viewport からも既存のウィンドウを閲覧・操作できます。** 更新した Axial にログインし直してからホストを起動してください。
 
-手動登録には以下の設定を使えます。開発ビルドを使う場合は `command` を `target/release/axial-mcp` の絶対パスに変更してください。Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始します。
+ホストが環境変数を制限すると、`missing XDG_RUNTIME_DIR` で起動に失敗します。`./install.sh` はログイン中の `XDG_RUNTIME_DIR` を明示的に登録します。再実行すると、インストーラーが登録したままの設定に限り、このパスを更新します。登録を変更したらホストで MCP サーバーを再起動してください。
+
+手動登録には以下の設定を使えます。ホストから `XDG_RUNTIME_DIR` が引き継がれない場合は、サーバーの環境変数に `printenv XDG_RUNTIME_DIR` の出力を設定してください。開発ビルドを使う場合は `command` を `target/release/axial-mcp` の絶対パスに変更してください。Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始します。
 
 ```json
 {
