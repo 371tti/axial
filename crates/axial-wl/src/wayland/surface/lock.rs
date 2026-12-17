@@ -11,7 +11,7 @@ use smithay::{
             ext_session_lock_v1::{self as lock, ExtSessionLockV1 as Lock},
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+            Client, DataInit, Dispatch, DisplayHandle, Resource,
             backend::{ClientId, ObjectId},
         },
     },
@@ -39,23 +39,9 @@ pub(in crate::wayland) fn register(handle: &DisplayHandle) {
     handle.create_global::<ProtocolState, Manager, _>(1, ());
 }
 
-impl GlobalDispatch<Manager, ()> for ProtocolState {
-    fn can_view(client: Client, _: &()) -> bool {
-        client
-            .get_data::<super::ClientState>()
-            .is_some_and(|s| s.capture.get().is_none())
-    }
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<Manager>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(Manager, |client| client
+    .get_data::<super::ClientState>()
+    .is_some_and(|s| s.capture.get().is_none()));
 
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(

@@ -1,3 +1,25 @@
+// Stateless globals only bind a resource. Keep visibility policy at each registration.
+macro_rules! bind_global {
+    ($ty:ty $(, |$client:ident| $visible:expr)?) => {
+        impl smithay::reexports::wayland_server::GlobalDispatch<$ty, ()> for ProtocolState {
+            $(fn can_view($client: Client, _: &()) -> bool {
+                $visible
+            })?
+
+            fn bind(
+                _: &mut Self,
+                _: &DisplayHandle,
+                _: &Client,
+                id: smithay::reexports::wayland_server::New<$ty>,
+                _: &(),
+                init: &mut DataInit<'_, Self>,
+            ) {
+                init.init(id, ());
+            }
+        }
+    };
+}
+
 mod activation;
 mod constraints;
 mod decoration;

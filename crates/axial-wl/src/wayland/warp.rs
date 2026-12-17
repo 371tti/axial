@@ -3,7 +3,7 @@ use smithay::reexports::{
     wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{
         Request, WpPointerWarpV1,
     },
-    wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource},
+    wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource},
 };
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 
@@ -20,18 +20,7 @@ pub(super) struct Enter {
     pub pending: Option<[f64; 2]>,
 }
 
-impl GlobalDispatch<WpPointerWarpV1, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<WpPointerWarpV1>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(WpPointerWarpV1);
 
 impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
     fn request(

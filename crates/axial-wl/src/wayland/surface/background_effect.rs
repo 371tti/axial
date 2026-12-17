@@ -123,18 +123,7 @@ struct KdeBlur {
     region: Mutex<Option<Arc<RegionAttributes>>>,
 }
 
-impl GlobalDispatch<KdeManager, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<KdeManager>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(KdeManager);
 
 impl Dispatch<KdeManager, ()> for ProtocolState {
     fn request(

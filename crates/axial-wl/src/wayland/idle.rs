@@ -6,9 +6,7 @@ use smithay::{
             ext_idle_notification_v1::ExtIdleNotificationV1 as Notification,
             ext_idle_notifier_v1::{ExtIdleNotifierV1 as Notifier, Request},
         },
-        wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::ClientId,
-        },
+        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId},
     },
     wayland::idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
 };
@@ -64,18 +62,7 @@ impl IdleInhibitHandler for ProtocolState {
     }
 }
 
-impl GlobalDispatch<Notifier, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<Notifier>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(Notifier);
 
 impl Dispatch<Notifier, ()> for ProtocolState {
     fn request(
@@ -98,18 +85,7 @@ impl Dispatch<Notifier, ()> for ProtocolState {
     }
 }
 
-impl GlobalDispatch<KdeIdle, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<KdeIdle>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(KdeIdle);
 
 impl Dispatch<KdeIdle, ()> for ProtocolState {
     fn request(

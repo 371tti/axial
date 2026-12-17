@@ -345,31 +345,18 @@ pub(super) fn identify(client: &Client, display: &DisplayHandle) {
     }
 }
 
-macro_rules! capture_global {
-    ($ty:ty, $access:pat) => {
-        impl GlobalDispatch<$ty, ()> for ProtocolState {
-            fn can_view(client: Client, _: &()) -> bool {
-                matches!(access(&client), Some($access))
-            }
-            fn bind(
-                _: &mut Self,
-                _: &DisplayHandle,
-                _: &Client,
-                id: New<$ty>,
-                _: &(),
-                init: &mut DataInit<'_, Self>,
-            ) {
-                init.init(id, ());
-            }
-        }
-    };
-}
-capture_global!(Outputs, _);
-capture_global!(Manager, _);
-capture_global!(Windows, Access::Portal);
+bind_global!(Outputs, |client| access(&client).is_some());
+bind_global!(Manager, |client| access(&client).is_some());
+bind_global!(Windows, |client| matches!(
+    access(&client),
+    Some(Access::Portal)
+));
 // The portal uses ext-image-copy-capture. Its wlr backend requires v2,
 // while the single-viewport screenshot connection only needs v1.
-capture_global!(wlr::Manager, Access::View(_));
+bind_global!(wlr::Manager, |client| matches!(
+    access(&client),
+    Some(Access::View(_))
+));
 
 impl Dispatch<Windows, ()> for ProtocolState {
     fn request(

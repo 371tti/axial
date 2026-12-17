@@ -8,10 +8,7 @@ use smithay::{
             zxdg_imported_v2::{self as imported, ZxdgImportedV2 as Imported},
             zxdg_importer_v2::{self as importer, ZxdgImporterV2 as Importer},
         },
-        wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            backend::ClientId,
-        },
+        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId},
     },
     wayland::{
         compositor::with_states,
@@ -87,30 +84,8 @@ pub(super) fn register(display: &DisplayHandle) {
     display.create_global::<ProtocolState, Importer, _>(1, ());
 }
 
-impl GlobalDispatch<Exporter, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<Exporter>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
-impl GlobalDispatch<Importer, ()> for ProtocolState {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        id: New<Importer>,
-        _: &(),
-        init: &mut DataInit<'_, Self>,
-    ) {
-        init.init(id, ());
-    }
-}
+bind_global!(Exporter);
+bind_global!(Importer);
 impl ProtocolState {
     fn has_toplevel(&self, surface: &WlSurface) -> bool {
         self.shell
