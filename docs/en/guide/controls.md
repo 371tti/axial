@@ -70,7 +70,7 @@ Hold keys to repeat. Use Shift with Left, Right, Home or End to select text, Ctr
 
 **Ctrl + /** opens an empty prompt. All shortcuts let you edit the entire command. **Up / Down** browse the seat's history and **Tab / Shift + Tab** cycle through matches. Press **Enter** to apply the preview or **Esc** to cancel. Even with one match, complete your query before applying.
 
-Press **Tab** on an empty line to cycle through commands. Type `c`, `m` or `r` followed by **Tab** to complete `call `, `move ` or `resize ` respectively. Typing `(` or `"` inserts the closing delimiter and places the cursor inside.
+Press **Tab** on an empty line to cycle through commands. Type `c`, `m`, `p` or `r` followed by **Tab** to complete `call `, `move `, `place ` or `resize ` respectively. Typing `(` or `"` inserts the closing delimiter and places the cursor inside.
 
 To arrange a browser and terminal side by side, type **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Titles and IDs distinguish identical names. Filter by `name:`, `title:`, `proc:`, `app:`, `type:dialog`, `pid:`, `tag:` or `#12`. Combine filters with spaces and quote values containing spaces, as in `name:"Visual Studio Code"`.
 
@@ -82,6 +82,8 @@ To arrange a browser and terminal side by side, type **Mod + C** → `fire` → 
 | `Firefox#12 + Alacritty#24` | Stack both in the same rectangle with the terminal in front |
 
 Use parentheses when mixing operators. The green outline marks the viewport. The preview shows overflow above or to the right when minimum sizes require it. If the target or constraints change, review the updated preview and press **Enter** again.
+
+Use `place #12 -240 0` to move the lower-left corner of window #12 to the grid point nearest (-240, 0) in the World while keeping the camera still.
 
 Press **Ctrl + /** and type `resize <target> width [height]`. Use **Tab** to complete the target. The window snaps to the grid from its top-left corner with a minimum of 1×1 cells. The camera stays still.
 

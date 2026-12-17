@@ -2,7 +2,7 @@ use super::Candidate;
 use axial_management::Window;
 use std::ops::Range;
 
-pub const COMMANDS: [&str; 3] = ["call", "move", "resize"];
+pub const COMMANDS: [&str; 4] = ["call", "move", "place", "resize"];
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
 
 pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate> {
@@ -38,7 +38,7 @@ pub fn complete_command(
     }
     let cursor = cursor - offset;
     let mut target = args;
-    if command == "resize" {
+    if matches!(command, "resize" | "place") {
         let mut parser = super::Parser::new(args);
         if parser.window().is_ok() {
             target = &args[..parser.i];
@@ -49,7 +49,12 @@ pub fn complete_command(
                 else {
                     break;
                 };
-                if prefix.trim().is_empty() || super::Length::parse(suffix).is_err() {
+                let dimension = if command == "place" {
+                    suffix.parse::<i64>().is_ok()
+                } else {
+                    super::Length::parse(suffix).is_ok()
+                };
+                if prefix.trim().is_empty() || !dimension {
                     break;
                 }
                 target = prefix.trim_end();
@@ -369,9 +374,14 @@ mod tests {
         let all = complete_command("", 0, &[], &[]);
         assert_eq!(
             all.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-            ["call", "move", "resize"]
+            ["call", "move", "place", "resize"]
         );
-        for (prefix, expected) in [("c", "call "), ("mo", "move "), ("res", "resize ")] {
+        for (prefix, expected) in [
+            ("c", "call "),
+            ("mo", "move "),
+            ("p", "place "),
+            ("res", "resize "),
+        ] {
             let candidates = complete_command(prefix, prefix.len(), &[], &[]);
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].reference, expected);

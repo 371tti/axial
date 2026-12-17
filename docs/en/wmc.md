@@ -42,7 +42,7 @@ Repeated completion cycles through candidates for the original search string. Ea
 
 ## WMC Search and Completion
 
-Complete the first word by prefix from `call`, `move` and `resize`. An empty line offers all three. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
+Complete the first word by prefix from `call`, `move`, `place` and `resize`. An empty line offers all four. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
 
 Typing `(` or `"` inserts the matching delimiter and places the cursor inside. Wrap selected text if present. Typing the closing delimiter just before it moves past it. Backspace inside an empty pair removes both characters. Leave parentheses inside quotes and pasted text unchanged. Set `completion: false` in `wmc.yaml` to disable suggestions and automatic pairing.
 
@@ -64,6 +64,7 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 ## WMC Placement and Execution
 
 - `move` centers the camera on the target's center, rounded to the nearest grid position. Preserve the target Rect, unminimize it, and raise it.
+- `place <target> x y` positions the lower-left corner at the grid point nearest the signed World pixel coordinates. Keep the camera still and snap the current size using the same constraints as `resize`.
 - `resize <target> w [h]` restores, raises and focuses a window such as `Firefox#12` or `#12` without moving the camera. Snap its position and dimensions to the nearest grid lines using the top-left corner as the anchor.
   - Nonnegative integers count grid cells. Use `px` for World pixels and `vw` / `vh` for percentages of the Viewport width / height at 1:1 scale. Round once after conversion, respecting a minimum of one cell and the client minimum on each axis. Reject sizes above the client maximum.
   - A single dimension changes only the width, except that `vh` alone changes only the height and `full` alone changes both. A width of `100vw`, a height of `100vh`, or `full` on either axis aligns that axis to both edges of the Viewport's central grid area.

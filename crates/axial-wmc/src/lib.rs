@@ -18,6 +18,7 @@ pub use axial_management::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Move(u64),
+    Place(u64, [i64; 2]),
     Resize(u64, [Option<Length>; 2]),
     Call(Layout),
 }
@@ -86,6 +87,18 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Command::Move(id))
             }
+            Some("place") => {
+                let id = self.window()?;
+                if !self.peek().is_some_and(char::is_whitespace) {
+                    return self.fail("expected World coordinates");
+                }
+                let mut coords = self.s[self.i..].split_whitespace();
+                let (Some(x), Some(y), None) = (coords.next(), coords.next(), coords.next()) else {
+                    return self.fail("expected place #id x y");
+                };
+                let parse = |s: &str| s.parse().map_err(|_| "expected a signed World coordinate");
+                Ok(Command::Place(id, [parse(x)?, parse(y)?]))
+            }
             Some("resize") => {
                 let id = self.window()?;
                 if !self.peek().is_some_and(char::is_whitespace) {
@@ -110,7 +123,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.i = start;
-                self.fail("expected move, call or resize")
+                self.fail("expected move, place, call or resize")
             }
         }
     }
@@ -289,6 +302,15 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
             plan.tiles.push(Tile {
                 id: Some(*id),
                 rect: w.rect,
+            });
+        }
+        Command::Place(id, origin) => {
+            let w = window(state, *id)?;
+            let size = resize::rect(state, w, [None; 2])?.size();
+            let target = Rect::new(*origin, size).ok_or("World overflow")?;
+            plan.tiles.push(Tile {
+                id: Some(*id),
+                rect: target.centered_on(target, state.grid),
             });
         }
         Command::Resize(id, dimensions) => {
@@ -497,6 +519,15 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn place_moves_the_window_in_world_coordinates_without_moving_the_camera() {
+        let state = state();
+        let plan = layout("place #12 -126 37", &state).expect("valid signed coordinates");
+        assert_eq!(plan.tiles[0].rect, rect([-130, 40], [30, 20]));
+        assert_eq!(plan.destination, None);
+        assert!(layout("place #12 9223372036854775807 0", &state).is_err());
     }
 
     #[test]

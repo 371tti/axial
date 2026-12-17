@@ -53,7 +53,7 @@ impl App {
                 Some("move") => "MOVE    /    Go to window",
                 Some("call") => "CALL    /    Arrange in this viewport",
                 Some("resize") => "RESIZE    /    Window  width  [height]",
-                _ => "Window command    /    move, call or resize",
+                _ => "Window command    /    move, place, call or resize",
             },
         )?;
         rgba(c, colors.text, 0.08);
