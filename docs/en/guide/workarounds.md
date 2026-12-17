@@ -6,6 +6,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 
 | Symptom | Status |
 |---|---|
+| [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Automatic handoff verified with Electron 43 |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
@@ -14,6 +15,16 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | [VS Code or Edge opens on another desktop](#profile) | Application behavior with a workaround |
 | [A 4K display duplicates half the screen or shows bands](#scanout) | Check each symptom separately |
 | [Windows RD shows a solid green image](#av1) | Workaround confirmed on Intel Arc |
+
+<a id="obs"></a>
+## OBS exits at startup or lists no capture sources
+
+Compare the OBS and Axial logs from the same time. These symptoms have separate causes.
+
+- **Exit at startup.** If OBS logs `eglCreateWindowSurface failed` while Axial reports `renderer memory allocation limit exceeded`, older builds counted imported DMA-BUFs against the renderer's 1 GiB budget. Updated builds [account for imports separately](../buffers.md#resource-limits).
+- **No capture sources.** An `Invalid binding of zwlr_screencopy_manager_v1 version 2` error means the portal disconnected after requesting v2 from a v1 interface. Updated builds expose ext-image-copy-capture to the portal. See the [screen sharing checks](sharing.md).
+
+Log back into Axial after updating. In a headless session holding 30 imported 4K DMA-BUFs, OBS 33.0.3 started and listed both monitor and window sources.
 
 <a id="electron-seat"></a>
 ## Electron windows are visible but ignore input over RD

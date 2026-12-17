@@ -1297,7 +1297,7 @@ Supports [physical output layout](outputs.md#physical-display-arrangement) in v1
 
 ### wlr-screencopy-unstable-v1
 
-Version 1 for authorized portals and capture-only connections. Copy a viewport or a clipped region to XRGB8888 SHM with optional cursors. Locking a physical output or disconnecting it invalidates earlier capture requests.
+Version 1 for single-viewport capture connections only. The portal uses ext-image-copy-capture. Copy a viewport or a clipped region to XRGB8888 SHM with optional cursors. Locking a physical output or disconnecting it invalidates earlier capture requests.
 
 - [x] `zwlr_screencopy_manager_v1` Starts capturing frames from an output.
 - [x] `zwlr_screencopy_frame_v1` Reports the contents and status of a captured screen frame.

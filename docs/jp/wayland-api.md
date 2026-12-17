@@ -1297,7 +1297,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-screencopy-unstable-v1
 
-v1。許可された Portal と取得専用接続だけに公開。対象の Viewport 全体または指定矩形との交差部分を XRGB8888 の SHM に転送する。カーソルは選択可能。物理画面のロック、切断時に古い取得要求を無効化する。
+v1。単一 Viewport の取得専用接続だけに公開。Portal は ext-image-copy-capture を使う。対象の Viewport 全体または指定矩形との交差部分を XRGB8888 の SHM に転送する。カーソルは選択可能。物理画面のロック、切断時に古い取得要求を無効化する。
 
 - [x] `zwlr_screencopy_manager_v1` 出力画面のフレーム取得を開始する。
 - [x] `zwlr_screencopy_frame_v1` 取得した画面フレームの内容と状態を通知する。

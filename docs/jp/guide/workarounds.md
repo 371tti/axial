@@ -6,6 +6,7 @@
 
 | 症状 | 状況 |
 |---|---|
+| [OBS が起動直後に終了する、画面取得の候補が出ない](#obs) | 4K ヘッドレス環境で修正確認 |
 | [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | 自動切り替えを実装。Electron 43 で確認 |
 | [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。未解決 |
 | [Windows RD で Enter 周辺の記号がずれる](#jis) | ThinkPad E14 で改善確認 |
@@ -14,6 +15,16 @@
 | [VS Code や Edge が別のデスクトップに開く](#profile) | アプリの挙動。回避策あり |
 | [4K で左右が複製される、帯状に崩れる](#scanout) | 症状ごとに切り分け |
 | [Windows RD で映像が緑一色になる](#av1) | Intel Arc で回避確認 |
+
+<a id="obs"></a>
+## OBS が起動直後に終了する、画面取得の候補が出ない
+
+OBS のログと同時刻の Axial のログを照合します。二つの症状は別々に発生します。
+
+- **起動直後に終了**　OBS の `eglCreateWindowSurface failed` と Axial の `renderer memory allocation limit exceeded` が重なる場合、旧版では取り込み済みの DMA-BUF が Renderer の 1 GiB 枠を消費していました。修正版では[別枠で集計](../buffers.md#resource-limits)します。
+- **画面取得の候補がない**　`Invalid binding of zwlr_screencopy_manager_v1 version 2` が出る場合、Portal が v1 の取得用接続に v2 を要求して切断されています。修正版では Portal が ext-image-copy-capture を使います。[画面共有の確認手順](sharing.md)も参照してください。
+
+更新後は Axial にログインし直します。4K の DMA-BUF を 30 枚保持したヘッドレス環境で、OBS 33.0.3 の起動とモニター・ウィンドウ両方の候補表示を確認しました。
 
 <a id="electron-seat"></a>
 ## RD で Electron のウィンドウが見えても操作できない
