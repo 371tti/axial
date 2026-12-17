@@ -73,6 +73,7 @@ Connect with e.g. `--bitrate 80M --stats` and scroll the same screen for several
 - `UDP` counts all incoming UDP payloads for this connection. `AV1` and fps count video frames assembled during the interval. Compare several seconds because frames can span intervals.
 - `incomplete` counts partially received frames superseded by a newer frame before assembly finished. It excludes frames with no received fragments. High UDP with low AV1 and many incomplete frames suggests missing or late fragments.
 - `Qavg` is the mean Q-index of completed frames. Higher values indicate stronger compression. A dash means no frames completed. `RTT` is the smoothed QUIC round-trip time.
+- `SCT=enabled/completed` and `IntraBC=enabled` count frames whose headers permit each tool. They do not count blocks that used the tool. Update both server and client for the new header format.
 - Zero video traffic is normal on a static screen. If UDP is also low during continuous motion, see the [server statistics](#server-defaults) and [simulated path comparison](../rd-performance.md).
 
 ## Connection and Disconnection

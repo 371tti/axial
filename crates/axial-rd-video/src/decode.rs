@@ -56,6 +56,8 @@ impl Decoder {
         let mut filter: StdVideoAV1LoopFilter = unsafe { std::mem::zeroed() };
         filter.loop_filter_level = h.levels;
         filter.loop_filter_sharpness = h.sharpness;
+        filter.flags.set_loop_filter_delta_enabled(h.filter_deltas);
+        filter.loop_filter_ref_deltas = crate::av1::REF_DELTAS;
         let mut pic: StdVideoDecodeAV1PictureInfo = unsafe { std::mem::zeroed() };
         pic.frame_type = target as u32;
         pic.interpolation_filter = h.filter;
@@ -64,7 +66,9 @@ impl Decoder {
         pic.flags.set_is_motion_mode_switchable(h.motion_switch);
         pic.flags.set_reference_select(h.reference_select);
         pic.flags.set_error_resilient_mode(1);
-        pic.flags.set_force_integer_mv(u32::from(!h.inter));
+        pic.flags.set_allow_screen_content_tools(h.screen);
+        pic.flags.set_force_integer_mv(h.integer_mv);
+        pic.flags.set_allow_intrabc(h.intrabc);
         pic.flags.set_reduced_tx_set(h.reduced);
         pic.primary_ref_frame = 7;
         pic.refresh_frame_flags = if h.inter { 0 } else { 255 };

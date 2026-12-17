@@ -265,6 +265,9 @@ impl Encoder {
         let filter: StdVideoAV1LoopFilter = unsafe { std::mem::zeroed() };
         let mut pic: StdVideoEncodeAV1PictureInfo = unsafe { std::mem::zeroed() };
         pic.flags.set_show_frame(1);
+        pic.flags.set_allow_screen_content_tools(1);
+        pic.flags.set_force_integer_mv(1);
+        pic.flags.set_allow_intrabc(u32::from(key));
         pic.flags.set_error_resilient_mode(1);
         pic.primary_ref_frame = 7;
         pic.frame_type = reconstructed.frame_type;

@@ -91,6 +91,10 @@ Linux は `ash` から Vulkan Video、Windows は D3D11 Video（DXVA）を使う
 
 AV1 Main、8 bit、4:2:0、BT.709 リミテッドレンジを使う。Vulkan に STREAMING、DESKTOP、HIGH_QUALITY を指定する。GPU が公開する最大の [qualityLevel](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoEncodeQualityLevelInfoKHR.html) をセッションパラメータ作成時と初回の符号化制御時に指定する。次の取得までの間隔は FPS 上限と直前の符号量から決める。設定したビットレートによる間隔は維持し、混雑による一時的な減速で次の回復判定が 250 ms を超えて遅れないようにする。待機中も入力と再送要求を処理する。1 フレームの圧縮データは 15 MiB まで受け付ける。画面サイズは偶数で、両端が対応する単一タイルに収まるものに限る。
 
+RD の ALPN は `axial-rd/5`。両端で [AV1 の画面向けツール](https://aomediacodec.github.io/av1-spec/av1-spec.pdf) と整数画素の動きベクトルをフレームごとに選択するシーケンスを使う。エンコーダーにはパレット符号化を許可し、整数画素の移動を要求する。キーフレームではさらに同一フレーム内のブロックコピー（IntraBC）を許可する。
+
+[ドライバーが要求を変更できる](https://docs.vulkan.org/spec/latest/chapters/videocoding.html)ため、Vulkan と D3D11 の復号パラメーターはフレームヘッダーから決める。整数移動の場合は高精度移動のビットがなく、IntraBC が許可された場合はループフィルターのパラメーターがない。
+
 先頭と以後 120 枚ごとにキーフレームを送る。AV1 の単一参照予測を使い、差分フレームは直近のキーフレームだけを参照する。参照画像用のスロット 0 は次のキーフレームまで保持し、スロット 1 に復号した差分は参照に使わない。中間の差分は通信中や表示待ちで破棄できる。
 
 Linux では DPB と復号先を共用できることを要求する。復号キューと描画キューのファミリーが異なる場合は画像を Concurrent Sharing で共有する。描画キューは復号完了を待ち、Slang シェーダーで NV12 の Y・UV 面をそれぞれ R8・RG8 として読み、BGRA に変換する。復号先の形式がサンプリングと可変フォーマットの両方に対応していれば直接参照する。直接参照できず画像転送に対応する場合は、GPU 内で通常の NV12 画像に両面をコピーして同じシェーダーに渡す。

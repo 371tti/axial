@@ -372,6 +372,9 @@ impl Codec {
         color.matrix_coefficients = 1;
         color.flags.set_color_description_present_flag(1);
         let mut sequence: StdVideoAV1SequenceHeader = unsafe { std::mem::zeroed() };
+        // SELECT lets each frame signal which desktop tools the driver kept.
+        sequence.seq_force_screen_content_tools = 2;
+        sequence.seq_force_integer_mv = 2;
         sequence.pColorConfig = &color;
         sequence.frame_width_bits_minus_1 = (size.width - 1).ilog2() as u8;
         sequence.frame_height_bits_minus_1 = (size.height - 1).ilog2() as u8;

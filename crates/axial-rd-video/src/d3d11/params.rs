@@ -76,7 +76,6 @@ const _: () = {
 };
 
 pub(super) fn parameters(size: [u32; 2], h: Header, bytes: u32) -> (Picture, Tile) {
-    const INTEGER_MV: u32 = 1 << 8;
     const UPDATE_REFS: u32 = 1 << 26;
     let mut pic = Picture {
         size,
@@ -85,12 +84,15 @@ pub(super) fn parameters(size: [u32; 2], h: Header, bytes: u32) -> (Picture, Til
         bit_depth: 8,
         columns: 1,
         rows: 1,
-        coding: (h.reduced << 20)
+        coding: (h.screen << 7)
+            | (h.integer_mv << 8)
+            | (h.intrabc << 12)
+            | (h.reduced << 20)
             | (h.tx << 22)
             | if h.inter {
                 (h.high_precision << 13) | (h.motion_switch << 14) | (h.reference_select << 18)
             } else {
-                INTEGER_MV | UPDATE_REFS
+                UPDATE_REFS
             },
         texture_index: u8::from(h.inter),
         interpolation_filter: h.filter as u8,
@@ -105,7 +107,8 @@ pub(super) fn parameters(size: [u32; 2], h: Header, bytes: u32) -> (Picture, Til
         reference_map: [0xff; 8],
         filter_levels: h.levels,
         sharpness: h.sharpness,
-        reference_deltas: [1, 0, 0, 0, -1, 0, -1, -1],
+        filter_control: h.filter_deltas as u8,
+        reference_deltas: crate::av1::REF_DELTAS,
         restoration_log2: [8; 3],
         base_qindex: h.q,
         matrices: [0xff; 3],

@@ -2,9 +2,10 @@
 mod av1;
 pub use av1::validate_extent;
 
-/// Base Q-index actually written by the encoder, including driver adjustments.
-pub fn q_index(frame: &[u8]) -> anyhow::Result<u8> {
-    Ok(av1::header(frame)?.q)
+/// Read the actual Q-index and screen-content permissions after driver overrides.
+pub fn frame_stats(frame: &[u8]) -> anyhow::Result<(u8, bool, bool)> {
+    let h = av1::header(frame)?;
+    Ok((h.q, h.screen != 0, h.intrabc != 0))
 }
 
 #[cfg(windows)]

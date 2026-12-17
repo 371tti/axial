@@ -336,6 +336,8 @@ async fn frames(
     let mut received = 0u64;
     let mut count = 0u64;
     let mut q_sum = 0u64;
+    let mut screen = 0u64;
+    let mut intrabc = 0u64;
     let mut decoder = video::Receiver::default();
     let mut latest = 0;
     let mut check = tokio::time::interval_at(first, period);
@@ -345,7 +347,10 @@ async fn frames(
                 check.reset();
                 if let Some((id,bytes))=decoder.push(&data?)?{
                     if stats {
-                        q_sum += u64::from(axial_rd_video::q_index(&bytes)?);
+                        let (q, sct, ibc) = axial_rd_video::frame_stats(&bytes)?;
+                        q_sum += u64::from(q);
+                        screen += u64::from(sct);
+                        intrabc += u64::from(ibc);
                         received += bytes.len() as u64;
                         count += 1;
                     }
@@ -362,7 +367,7 @@ async fn frames(
                 let mbps = 8e-6 / elapsed;
                 let q = if count == 0 { "-".into() } else { format!("{:.1}", q_sum as f64 / count as f64) };
                 eprintln!(
-                    "video received {:.1} fps  AV1={:.2} Mbps  UDP={:.2} Mbps  incomplete={}  Qavg={q}  RTT={:.1} ms",
+                    "video received {:.1} fps  AV1={:.2} Mbps  UDP={:.2} Mbps  incomplete={}  Qavg={q}  SCT={screen}/{count}  IntraBC={intrabc}  RTT={:.1} ms",
                     count as f64 / elapsed,
                     received as f64 * mbps,
                     (snapshot.udp_rx.bytes - udp) as f64 * mbps,
@@ -374,6 +379,8 @@ async fn frames(
                 received = 0;
                 count = 0;
                 q_sum = 0;
+                screen = 0;
+                intrabc = 0;
             }
             // The final update may have been lost in its entirety.
             _=check.tick()=>control.send(Control::Refresh(latest)).await?,

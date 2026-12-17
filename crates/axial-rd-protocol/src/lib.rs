@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
-pub const ALPN: &[u8] = b"axial-rd/4";
+pub const ALPN: &[u8] = b"axial-rd/5";
 pub const PORT: u16 = 4433;
 pub const TLS_NAME: &str = "axial.invalid";
 
