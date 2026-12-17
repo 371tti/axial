@@ -10,11 +10,11 @@
 
 - [ ] **#43 P1 実画面の取り外しで DMS が終了する**　物理画面のロック中に DP-5 が出力一覧から外れ、DMS の `zwlr_output_mode_v1.release` がバージョン不一致（v1、要求は v3 以降）で拒否された。出力管理のバージョン交渉と Head・Mode の解放処理を揃える。実機では画面の切断・再接続を経ても Shell が終了せず、物理画面のロックと解除、独立 RD の操作が維持されることを確認する。
 
-- [ ] **#46 P1 単一 Seat しか使わないアプリを追加 Seat から操作できない**　[Electron 43 で再現](docs/jp/guide/workarounds.md#electron-seat)。同じ Window にフォーカスしても `reserved-1` のクリック・スクロール・キーが届かない。既存 Window を物理 Seat と独立 RD から交互に操作できるようにする。押下・Grab を混ぜず、物理ロックと複数 Seat 対応アプリの独立入力を維持する。
+- [ ] **#46 P1 単一 Seat しか使わないアプリを追加 Seat から操作できない**　[Electron 43 で再現](docs/jp/guide/workarounds.md#electron-seat)。同じ Window にフォーカスしても `reserved-1` のクリック・スクロール・キーが届かない。アプリ名に依存せず、入力に使う Seat が一つの Wayland 接続に限り、最後にクリックした Seat がその接続を操作する。ホバーでは切り替えず、キー・ボタン押下中や Grab 中は引き継がない。物理ロックと複数 Seat 対応アプリの独立入力を維持する。
 
 - [ ] **#42 P1 Windows 版 RD クライアントのキー専有（再発）**　全画面の対話接続で `Ctrl + Alt + Esc` は効くが、接続先の Mod と `Home + Enter` が効かない。Win のローカル動作は抑止できたが `keyboard=0`。DirectInput のバッファ読み取りに変更済み。前面時の専有とフォーカス喪失時の解除を [RD ガイド](docs/jp/guide/remote-desktop.md) の手順で実機確認する。
 
-- [ ] **#44 P1 Windows 版 RD の半角／全角**　物理画面ロック中に ThinkPad E14 から接続。Enter 周辺の記号は復旧。半角／全角は初回だけ二重に切り替わり、その後は効かない。1 回につき送信は 1 件。Konsole でも再現し、Shell からの手動切り替えは可能。DirectInput のトグル型に対応済み。[RD ガイド](docs/jp/guide/remote-desktop.md) の `kanji` と受信・送信件数を確認し、実機で連続して切り替えられるか確認する。
+- [ ] **#44 P1 Windows 版 RD の半角／全角**　物理画面ロック中に ThinkPad E14 から接続。Enter 周辺の記号は復旧。半角／全角は初回だけ二重に切り替わり、その後は効かない。1 回につき送信は 1 件。Konsole でも再現し、Shell からの手動切り替えは可能。Windows クライアントのトグル対応後も未解決。[RD ガイド](docs/jp/guide/remote-desktop.md) の `kanji` と受信・送信件数から、毎回 evdev 41 の押下・解放が揃うかを切り分ける。
 
 - [ ] **#45 P1 物理ロック中の独立 Seat の IME**　`wayland/ime.rs` が全 Seat の仮想キーボード要求を破棄する。物理画面の入力保護を維持し、独立 Viewport の Seat では IME が未処理のキーをアプリに返せるようにする。#44 の Konsole は Fcitx5 の D-Bus 経路を使うため、別に検証する。
 

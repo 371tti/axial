@@ -7,7 +7,7 @@
 | 症状 | 状況 |
 |---|---|
 | [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | Electron 43 で再現。未解決 |
-| [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。修正の実機確認待ち |
+| [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。未解決 |
 | [Windows RD で Enter 周辺の記号がずれる](#jis) | ThinkPad E14 で改善確認 |
 | [画面ロック中に独立 Seat の IME がキーを返せない](#lock) | 実装上の制限 |
 | [画面を外すと DMS が終了する](#dms) | 未解決 |
@@ -31,7 +31,9 @@ Axial のヘッドレス環境で Electron 43 を Wayland で起動し、同じ�
 
 **判別**　[DirectInput の日本語キーボード仕様](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416757%28v%3Dvs.85%29)では、機器によってキーがトグル型として通知されます。1 回押すごとにオンとオフが交互に届くため、1 件の状態変化を 1 組の押下・解放として送ります。通常キーに同じ処理をすると二重入力になります。
 
-[RD の入力診断](remote-desktop.md#映像と入力の診断)で `kanji`、`keyboard_received`、`keyboard` を確認します。報告機でのトグル判定と連続切り替えは未確認です。DMS 再起動後に発覚しましたが、因果関係は不明です。
+Windows クライアントのトグル対応後も未解決です。物理ロックのないヘッドレス環境で予備 Seat に evdev 41 の押下・解放を直接 5 組送ると、Konsole で Fcitx5 が 5 回とも切り替わりました。Windows からの入力と物理ロック中の動作はこの試験の対象外です。
+
+[RD の入力診断](remote-desktop.md#映像と入力の診断)で `kanji`、`keyboard_received`、`keyboard` を確認します。ログ 1 行は 1 キーに対応しません。押して離す前後の累積値の差を比較します。
 
 <a id="jis"></a>
 ## Windows RD で Enter 周辺の記号がずれる

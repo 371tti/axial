@@ -7,7 +7,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | Symptom | Status |
 |---|---|
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Reproduced with Electron 43. Open |
-| [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Hardware check pending |
+| [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
 | [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Implementation limitation |
 | [DMS exits when a display disappears](#dms) | Open |
@@ -31,7 +31,9 @@ Increasing the number of preallocated Seats does not help. There is no verified 
 
 **Diagnosis** — [DirectInput on Japanese keyboards](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee416757%28v%3Dvs.85%29) can report a key as a toggle. Each physical press alternates between on and off. Axial sends a press and release pair for each transition. Applying this to an ordinary button would double the input.
 
-Check `kanji`, `keyboard_received` and `keyboard` in [RD input diagnostics](remote-desktop.md#diagnosing-video-and-input). Toggle detection and repeated switching still need testing on the affected laptop. The issue appeared after a DMS restart. The cause remains unconfirmed.
+The issue persists after the Windows client update for toggle keys. On headless Axial with no physical screen lock, sending five evdev 41 press and release pairs directly to a preallocated Seat switched Fcitx5 in Konsole five times. This test bypassed Windows input and did not cover a locked physical screen.
+
+Check `kanji`, `keyboard_received` and `keyboard` in [RD input diagnostics](remote-desktop.md#diagnosing-video-and-input). One log line can cover several events. Compare cumulative counts before and after a full key press and release.
 
 <a id="jis"></a>
 ## Punctuation near Enter is wrong over Windows RD
