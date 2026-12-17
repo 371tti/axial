@@ -93,6 +93,8 @@ Core provides common capture processing for physical and virtual displays. The p
 
 Prefer the existing [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) and [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) for external access. Select a capture source from permitted `wl_output`s and copy to a client-provided `wl_buffer`. For DMA-BUF, advertise only writable Format/Modifier pairs. Do not add a custom protocol for the same capability.
 
+With `--screencopy`, `/usr/bin/grim` on the regular socket sees `wlr-screencopy` v1 and unlocked physical outputs at their logical positions for combined screenshots. Exclude independent Viewports and individual Windows.
+
 Single-viewport capture connections also expose `wlr-screencopy` v1 for screenshots. Clip requested regions to the viewport and copy to XRGB8888 SHM with optional cursors. Check the source generation so earlier requests cannot survive a physical screen lock or disconnection. The portal uses the ext protocols for both output and window capture.
 
 Use `ext_foreign_toplevel_image_capture_source_manager_v1` for per-Window capture. Use the authorized Toplevel itself as the source and do not mix in overlapping Windows. Expose it only to authorized Portals. Composite the body and Subsurfaces within Window Geometry, and notify the capture destination of dimension changes. End capture on unmap. Share the transfer path with Viewport capture. Since an individual Window is not tied to a physical output, it remains capturable during [screen lock](wayland.md#screen-lock).

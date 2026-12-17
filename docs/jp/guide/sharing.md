@@ -19,6 +19,14 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 ## スクリーンショット
 
+`--screencopy` 有効時は端末からも `/usr/bin/grim` が使えます。単体起動ではロックされていない物理画面を対象とし、独立した RD・MCP の Viewport は含めません。出力名は実機に合わせてください。別のアプリが grim を起動した場合も同じ権限で撮影できます。
+
+```bash
+grim all.png
+grim -o DP-5-Viewport one.png
+grim -g "40,60 320x240" crop.png
+```
+
 **PrintScreen**（SysRq / Print）で `grim` が操作中の Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
 
 撮影後に Spectacle の編集画面を開くには、次の設定を既存の `config.yaml` に追加します。Spectacle は Xwayland で起動し、`grim` が撮影した PNG を標準入力から読み込みます。画像は編集画面で保存またはコピーしてください。`screenshot_editor: []` に戻すと従来どおり自動保存します。

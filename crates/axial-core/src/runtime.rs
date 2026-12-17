@@ -57,6 +57,7 @@ pub struct Options {
     pub command: Vec<OsString>,
     pub shell: Vec<OsString>,
     pub shell_helpers: Vec<std::fs::Metadata>,
+    pub clipboard_helpers: Vec<std::fs::Metadata>,
     pub headless: Option<[u32; 2]>,
     pub preallocated_seats: usize,
     pub thumbnail_fps: Option<u8>,
@@ -224,6 +225,7 @@ pub fn run<W: WindowManager + 'static>(
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
+    rt.clients.clipboard_helpers = options.clipboard_helpers;
     if let Some(path) = options.stats_csv {
         let mut csv = BufWriter::new(std::fs::File::create_new(path)?);
         writeln!(
@@ -470,7 +472,7 @@ impl<W: WindowManager> Runtime<W> {
         handle.insert_source(
             Generic::new(clients, Interest::READ, Mode::Level),
             |_, socket, rt| {
-                rt.process(|rt| Ok(rt.control.accept(socket, |pid| rt.clients.is_shell(pid))?));
+                rt.process(|rt| Ok(rt.control.accept(socket, |pid| rt.clients.role(pid))?));
                 Ok(PostAction::Continue)
             },
         )?;

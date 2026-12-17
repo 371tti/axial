@@ -173,12 +173,18 @@ To use [Dux Modular Shell (DMS)](https://duxlabs.dev/docs/dms/installation/), in
 ```yaml
 shell: [dms, run]
 shell_helpers: [/usr/bin/qs]
+clipboard_helpers: [/usr/bin/dms]
 shortcuts:
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
+    Mod+V: [dms, ipc, call, clipboard, toggle]
 ```
 
 Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher).
+
+Open DMS history with **Mod + V**, select an item, then press **Ctrl + V** in the destination app. DMS collects and stores history.
+
+Only list trusted absolute executable paths in `clipboard_helpers` (default `[]`). These programs can read and write the clipboard and primary selection even when launched independently. If a history tool uses `wl-paste --watch` or `wl-copy`, add only the executables it needs. Log in again after changes.
 
 `shell` is an array of an executable and its arguments. The default `[]` does not launch a Shell. Axial continues running if the Shell exits.
 

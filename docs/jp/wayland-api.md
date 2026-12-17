@@ -374,7 +374,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-data-control-v1
 
-[認可した Shell 接続](wayland.md#セッションとシェル) にのみ公開。Seat ごとの通常選択と主選択を扱う。
+認可した Shell と [clipboard_helpers](guide/settings.md) に公開。Seat ごとの通常選択と主選択を扱う。
 
 - [x] `ext_data_control_manager_v1` データデバイスを制御する機能を提供する。
 - [x] `ext_data_control_device_v1` Seatのデータデバイスを管理する。
@@ -1159,7 +1159,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-data-control-unstable-v1
 
-[認可した Shell 接続](wayland.md#セッションとシェル) にのみ公開。Seat ごとの通常選択と主選択を扱う。
+認可した Shell と [clipboard_helpers](guide/settings.md) に公開。Seat ごとの通常選択と主選択を扱う。
 
 - [x] `zwlr_data_control_manager_v1` データ転送用デバイスの生成を管理する。
 - [x] `zwlr_data_control_device_v1` Seatのクリップボードや選択データを扱う。
@@ -1297,7 +1297,7 @@ IME ソケット初期化時にアプリへ公開。
 
 ### wlr-screencopy-unstable-v1
 
-v1。単一 Viewport の取得専用接続だけに公開。Portal は ext-image-copy-capture を使う。対象の Viewport 全体または指定矩形との交差部分を XRGB8888 の SHM に転送する。カーソルは選択可能。物理画面のロック、切断時に古い取得要求を無効化する。
+v1。単一 Viewport の取得専用接続と、`--screencopy` 有効時の `/usr/bin/grim`（物理出力のみ）に公開。Portal は ext-image-copy-capture を使う。対象の Viewport 全体または指定矩形との交差部分を XRGB8888 の SHM に転送する。カーソルは選択可能。物理画面のロック、切断時に古い取得要求を無効化する。
 
 - [x] `zwlr_screencopy_manager_v1` 出力画面のフレーム取得を開始する。
 - [x] `zwlr_screencopy_frame_v1` 取得した画面フレームの内容と状態を通知する。

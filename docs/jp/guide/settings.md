@@ -173,12 +173,18 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 ```yaml
 shell: [dms, run]
 shell_helpers: [/usr/bin/qs]
+clipboard_helpers: [/usr/bin/dms]
 shortcuts:
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
+    Mod+V: [dms, ipc, call, clipboard, toggle]
 ```
 
 **Mod + Space** でランチャーを開閉します。端末からは [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher) を実行できます。
+
+**Mod + V** で DMS の履歴を開き、項目を選んで貼り付け先で **Ctrl + V** を押します。履歴の収集・保存は DMS が担当します。
+
+`clipboard_helpers`（既定 `[]`）には信頼できる実行ファイルだけを絶対パスで指定します。登録したプログラムは単独起動時もクリップボードと主選択の読み書きができます。履歴ツールで `wl-paste --watch` や `wl-copy` を使う場合は必要なものだけ追加します。変更後は再ログインしてください。
 
 `shell` は実行ファイルと引数の配列です。既定の `[]` ではシェルを起動しません。シェルが終了しても Axial は動作を続けます。
 

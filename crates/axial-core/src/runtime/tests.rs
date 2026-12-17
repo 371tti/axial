@@ -469,7 +469,7 @@ fn connect(
     Client,
 )> {
     let stream = UnixStream::connect(path)?;
-    server.accept(socket, |_| false)?;
+    server.accept(socket, |_| None)?;
     registry_for(server, stream)
 }
 
@@ -1851,23 +1851,36 @@ fn client_decorations_are_configured_before_surface_even_after_recreation() -> R
 }
 
 #[test]
-fn clipboard_management_and_lock_indicators_are_only_advertised_to_the_shell() -> Result<()> {
+fn clipboard_helpers_do_not_gain_shell_or_capture_access() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    server.enable_screencopy(true, &[], None);
     let (_, _, _, app) = connect(&mut server, &socket, &path)?;
-    let stream = UnixStream::connect(&path)?;
-    server.accept(&socket, |pid| pid == std::process::id())?;
-    let (_, _, _, shell) = registry_for(&mut server, stream)?;
+    let mut registry = |role| -> Result<_> {
+        let stream = UnixStream::connect(&path)?;
+        server.accept(&socket, |_| Some(role))?;
+        Ok(registry_for(&mut server, stream)?.3.globals)
+    };
+    let shell = registry(axial_wl::ClientRole::Shell)?;
+    let helper = registry(axial_wl::ClientRole::Clipboard)?;
     for name in [
-        "org_kde_kwin_keystate",
-        "zwlr_foreign_toplevel_manager_v1",
         "ext_data_control_manager_v1",
         "zwlr_data_control_manager_v1",
     ] {
         assert!(!app.globals.contains_key(name));
-        assert!(shell.globals.contains_key(name));
+        assert!(shell.contains_key(name));
+        assert!(helper.contains_key(name));
+    }
+    for name in ["org_kde_kwin_keystate", "zwlr_foreign_toplevel_manager_v1"] {
+        assert!(!app.globals.contains_key(name));
+        assert!(shell.contains_key(name));
+        assert!(!helper.contains_key(name));
+    }
+    for globals in [&app.globals, &shell, &helper] {
+        assert!(!globals.contains_key("zwlr_screencopy_manager_v1"));
+        assert!(!globals.contains_key("ext_image_copy_capture_manager_v1"));
     }
     Ok(())
 }
@@ -2087,7 +2100,9 @@ fn only_primary_seat_drives_shell_lock_indicators() -> Result<()> {
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
     let stream = UnixStream::connect(&path)?;
-    server.accept(&socket, |pid| pid == std::process::id())?;
+    server.accept(&socket, |pid| {
+        (pid == std::process::id()).then_some(axial_wl::ClientRole::Shell)
+    })?;
     let (conn, _, registry, mut client) = registry_for(&mut server, stream)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();

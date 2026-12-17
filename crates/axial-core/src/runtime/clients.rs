@@ -5,7 +5,7 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-use axial_wl::{CaptureSource, WaylandControl};
+use axial_wl::{CaptureSource, ClientRole, WaylandControl};
 use nix::sys::signal::SigSet;
 
 use crate::Result;
@@ -23,6 +23,7 @@ pub(super) struct Clients {
     launches: std::collections::HashMap<u32, usize>,
     shell: Option<u32>,
     shell_helpers: Vec<fs::Metadata>,
+    pub clipboard_helpers: Vec<fs::Metadata>,
     pub startup: Option<u32>,
 }
 
@@ -49,6 +50,7 @@ impl Clients {
             satellite: None,
             shell: None,
             shell_helpers: Vec::new(),
+            clipboard_helpers: Vec::new(),
             startup: None,
         }
     }
@@ -94,25 +96,28 @@ impl Clients {
         Ok(())
     }
 
-    pub fn is_shell(&self, pid: u32) -> bool {
-        let Some(shell) = self.shell else {
-            return false;
-        };
-        if pid == shell {
-            return true;
+    pub fn role(&self, pid: u32) -> Option<ClientRole> {
+        if self.shell == Some(pid) {
+            return Some(ClientRole::Shell);
         }
-        // A launcher can also start ordinary apps. Trust only configured
-        // executables directly spawned by the live shell, never the whole tree.
-        if self.shell_helpers.is_empty() {
-            return false;
+        if self.shell_helpers.is_empty() && self.clipboard_helpers.is_empty() {
+            return None;
         }
-        let Ok(exe) = fs::metadata(format!("/proc/{pid}/exe")) else {
-            return false;
-        };
-        self.shell_helpers
+        let exe = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+        let matches = |file: &fs::Metadata| file.dev() == exe.dev() && file.ino() == exe.ino();
+        // A shell can also launch ordinary applications. Never trust the whole tree.
+        if self.shell_helpers.iter().any(matches)
+            && self
+                .shell
+                .is_some_and(|shell| parent_pid(pid) == Some(shell))
+        {
+            return Some(ClientRole::Shell);
+        }
+        // Clipboard providers can fork and outlive their caller.
+        self.clipboard_helpers
             .iter()
-            .any(|file| file.dev() == exe.dev() && file.ino() == exe.ino())
-            && parent_pid(pid) == Some(shell)
+            .any(matches)
+            .then_some(ClientRole::Clipboard)
     }
 
     pub const BELL_PLAYER: &str = "/usr/bin/canberra-gtk-play";
@@ -319,13 +324,17 @@ mod tests {
         let pid = std::process::id();
         clients.shell = Some(nix::unistd::getppid().as_raw() as u32);
         clients.shell_helpers.push(fs::metadata("/bin/sh")?);
-        assert!(!clients.is_shell(pid));
+        assert_eq!(clients.role(pid), None);
         clients.shell_helpers.push(fs::metadata("/proc/self/exe")?);
-        assert!(clients.is_shell(pid));
+        assert_eq!(clients.role(pid), Some(ClientRole::Shell));
         clients.shell = Some(0);
-        assert!(!clients.is_shell(pid));
+        assert_eq!(clients.role(pid), None);
         clients.shell = None;
-        assert!(!clients.is_shell(pid));
+        assert_eq!(clients.role(pid), None);
+        clients
+            .clipboard_helpers
+            .push(fs::metadata("/proc/self/exe")?);
+        assert_eq!(clients.role(pid), Some(ClientRole::Clipboard));
         Ok(())
     }
 

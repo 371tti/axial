@@ -212,9 +212,15 @@ pub enum ToplevelRequest {
     Fullscreen(bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientRole {
+    Shell,
+    Clipboard,
+}
+
 #[derive(Default)]
 struct ClientState {
-    shell: std::sync::OnceLock<()>,
+    role: std::sync::OnceLock<ClientRole>,
     capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
@@ -284,7 +290,16 @@ struct ProtocolState {
 fn is_shell(client: &smithay::reexports::wayland_server::Client) -> bool {
     client
         .get_data::<ClientState>()
-        .is_some_and(|s| s.shell.get().is_some())
+        .is_some_and(|s| s.role.get() == Some(&ClientRole::Shell))
+}
+
+fn can_control_clipboard(client: &smithay::reexports::wayland_server::Client) -> bool {
+    client.get_data::<ClientState>().is_some_and(|s| {
+        matches!(
+            s.role.get(),
+            Some(ClientRole::Shell | ClientRole::Clipboard)
+        )
+    })
 }
 
 impl ext_data_control::DataControlHandler for ProtocolState {
@@ -520,12 +535,12 @@ impl WaylandControl {
         let ext_control = ext_data_control::DataControlState::new::<ProtocolState, _>(
             &handle,
             Some(&primary_selection),
-            is_shell,
+            can_control_clipboard,
         );
         let wlr_control = wlr_data_control::DataControlState::new::<ProtocolState, _>(
             &handle,
             Some(&primary_selection),
-            is_shell,
+            can_control_clipboard,
         );
         xdg::icon::register(&handle);
         smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<ProtocolState>(&handle);
@@ -809,7 +824,7 @@ impl WaylandControl {
     pub fn accept(
         &mut self,
         socket: &ListeningSocket,
-        is_shell: impl Fn(u32) -> bool,
+        role: impl Fn(u32) -> Option<ClientRole>,
     ) -> io::Result<()> {
         for _ in 0..MAX_CLIENTS_PER_DISPATCH {
             let Some(stream) = socket.accept()? else {
@@ -820,19 +835,19 @@ impl WaylandControl {
                     .state
                     .display
                     .insert_client(stream, Arc::new(ClientState::default()))?;
-                if client
-                    .get_credentials(&self.state.display)
-                    .is_ok_and(|c| is_shell(c.pid as u32))
-                {
-                    client
-                        .get_data::<ClientState>()
-                        .expect("client has initialized protocol state")
-                        .shell
-                        .set(())
-                        .expect("client shell state is initialized exactly once");
-                }
-                if self.state.copies.portal {
-                    screencopy::identify(&client, &self.state.display);
+                if let Ok(cred) = client.get_credentials(&self.state.display) {
+                    let pid = cred.pid as u32;
+                    if let Some(role) = role(pid) {
+                        client
+                            .get_data::<ClientState>()
+                            .expect("client has initialized protocol state")
+                            .role
+                            .set(role)
+                            .expect("assign client role once");
+                    }
+                    if self.state.copies.portal {
+                        screencopy::identify(&client, pid);
+                    }
                 }
                 self.clients.push_back(client.id());
             }

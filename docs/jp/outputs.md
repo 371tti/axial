@@ -93,6 +93,8 @@ Core に実画面・仮想画面で共通の取得処理を設ける。公開側
 
 外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
 
+`--screencopy` 有効時、通常のソケットに接続した `/usr/bin/grim` には `wlr-screencopy` v1 とロックされていない物理出力を公開する。結合時に重ならないよう各出力の論理位置を通知する。独立 Viewport と個別 Window は含めない。
+
 単一 Viewport の取得専用接続では、スクリーンショット用に `wlr-screencopy` v1 も公開する。カーソルの有無を指定でき、指定矩形を Viewport 内に切り詰めて XRGB8888 SHM に転送する。取得元の世代を検証し、物理画面のロックや切断をまたいで古い要求を再利用しない。Portal には出力・Window ともに上記の ext 系プロトコルを公開する。
 
 Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。許可された Portal にだけ公開する。Window Geometry 内の本体とサブサーフェスを合成し、サイズ変更時は取得先の寸法を再通知する。アンマップ時に取得を終了する。転送は Viewport 取得と共通にする。個別 Window は物理出力に紐づかないので[画面ロック](wayland.md#画面ロック)中も取得できる。

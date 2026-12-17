@@ -12,7 +12,7 @@ Handle `wp_viewporter` cropping and scaling in Surface coordinates after applyin
 
 Follow each Wayland protocol specification for request, event, error, and object lifetimes. Meet mandatory requirements for implemented Versions, including required related Interfaces. Do not expose unimplemented Extensions.
 
-Use a single-use token valid for 5 seconds for raising a Window, after validating the Seat focus and input Serial. Invalidate it when the Seat is reassigned. Limit clipboard management APIs to authorized Shell connections.
+Use a single-use token valid for 5 seconds for raising a Window, after validating the Seat focus and input Serial. Invalidate it when the Seat is reassigned. Limit clipboard management APIs to the authorized Shell and `clipboard_helpers`.
 
 Treat parent-child relationships across processes with the same stacking order. Initially place a child with a parent at the Viewport center, and prefer focus on modal children when raising their parent. Do not send relative motion consumed by the WM to the application.
 
@@ -99,6 +99,7 @@ Output Position
 - If the launcher cannot be traced, use a single Seat that launched a shortcut process or interacted with a trusted Shell Layer within the last five seconds. Consume that placement hint once. When ambiguous or unknown, use the primary Seat. Clear launch associations when the Seat is detached.
 - YAML `shell` is the argv executed at session startup. Manage its child process using the same path as normal Window startup. Keep the session running after the Shell exits.
 - Authorize a Shell connection when the peer PID matches the launched Shell or belongs to a direct child whose executable matches an entry in `shell_helpers` at startup. Compare device and inode numbers. Grandchildren and independently started instances receive no privileges.
+- Match `clipboard_helpers` by executable device and inode recorded at startup. Clipboard providers can outlive their caller, so their parent PID is irrelevant. Only grant the additional `ext-data-control-v1` and `wlr-data-control` interfaces. The Shell owns history.
 - Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.
 - Expose Viewports added when RD connects as `wl_output`s to the Shell and composite Layers created by the Shell on those outputs. As with physical displays, notify per output when drawn Surfaces and Windows enter or leave. If the Shell binds an output after its first draw, notify it of Windows currently visible then.
 - Honor panel reservations for initial normal placement. Maximize and fullscreen follow the [Window placement rules](wm.md#window). For requests without a Seat, prefer the focused Seat that most recently delivered input to the target. Respect keyboard-interactive requests and existing Grabs.

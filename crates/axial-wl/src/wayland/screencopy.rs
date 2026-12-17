@@ -336,24 +336,31 @@ struct Attachment {
     captured: bool,
 }
 
-pub(super) fn identify(client: &Client, display: &DisplayHandle) {
-    let portal = client
-        .get_credentials(display)
-        .ok()
-        .and_then(|cred| std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok())
-        .is_some_and(|exe| exe == std::path::Path::new("/usr/lib/xdg-desktop-portal-wlr"));
-    if portal {
-        client
-            .get_data::<ClientState>()
-            .expect("client has initialized protocol state")
-            .capture
-            .set(Access::Portal)
-            .expect("client capture access is assigned once");
-    }
+pub(super) fn identify(client: &Client, pid: u32) {
+    let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
+        return;
+    };
+    let access = match exe.to_str() {
+        Some("/usr/lib/xdg-desktop-portal-wlr") => Access::Portal,
+        Some("/usr/bin/grim") => Access::Grim,
+        _ => return,
+    };
+    client
+        .get_data::<ClientState>()
+        .expect("client has initialized protocol state")
+        .capture
+        .set(access)
+        .expect("client capture access is assigned once");
 }
 
-bind_global!(Outputs, |client| access(&client).is_some());
-bind_global!(Manager, |client| access(&client).is_some());
+bind_global!(Outputs, |client| matches!(
+    access(&client),
+    Some(Access::Portal | Access::View(_))
+));
+bind_global!(Manager, |client| matches!(
+    access(&client),
+    Some(Access::Portal | Access::View(_))
+));
 bind_global!(Windows, |client| matches!(
     access(&client),
     Some(Access::Portal)
@@ -362,7 +369,7 @@ bind_global!(Windows, |client| matches!(
 // while the single-viewport screenshot connection only needs v1.
 bind_global!(wlr::Manager, |client| matches!(
     access(&client),
-    Some(Access::View(_))
+    Some(Access::View(_) | Access::Grim)
 ));
 
 impl Dispatch<Windows, ()> for ProtocolState {
@@ -922,13 +929,24 @@ pub(super) fn access(client: &Client) -> Option<&Access> {
 #[derive(Debug)]
 pub(super) enum Access {
     Portal,
+    Grim,
     View(Arc<()>),
+}
+
+// Only standalone grim composes multiple physical outputs in one image.
+fn capture_position(client: &Client, output: &smithay::output::Output) -> (i32, i32) {
+    if matches!(access(client), Some(Access::Grim)) {
+        output.current_location().into()
+    } else {
+        (0, 0)
+    }
 }
 
 impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     fn can_view(client: Client, view: &Viewport) -> bool {
         match access(&client) {
             Some(Access::Portal) => true,
+            Some(Access::Grim) => matches!(view.source, CaptureSource::Physical(_)),
             Some(Access::View(lease)) => Arc::as_ptr(lease) == view.generation.as_ptr(),
             None => false,
         }
@@ -937,7 +955,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     fn bind(
         _: &mut Self,
         _: &DisplayHandle,
-        _: &Client,
+        client: &Client,
         id: New<WlOutput>,
         view: &Viewport,
         init: &mut DataInit<'_, Self>,
@@ -947,9 +965,10 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
             .output
             .current_mode()
             .expect("output has a current mode");
+        let (x, y) = capture_position(client, &view.output);
         output.geometry(
-            0,
-            0,
+            x,
+            y,
             0,
             0,
             wl_output::Subpixel::Unknown,
@@ -1021,7 +1040,7 @@ delegate_global_dispatch!(ProtocolState: [XdgOutputs: ()] => OutputManagerState)
 
 delegate_dispatch!(ProtocolState: [ZxdgOutputV1: XdgOutputUserData] => OutputManagerState);
 
-// Capture clients see an upright output at the origin. Normal desktop
+// Capture clients see upright outputs. Normal desktop
 // clients receive the live layout and subsequent changes from Smithay.
 impl Dispatch<XdgOutputs, ()> for ProtocolState {
     fn request(
@@ -1041,7 +1060,8 @@ impl Dispatch<XdgOutputs, ()> for ProtocolState {
                     .output;
                 let xdg = init.init(id, ());
                 let size = view.current_mode().expect("output has a current mode").size;
-                xdg.logical_position(0, 0);
+                let (x, y) = capture_position(client, view);
+                xdg.logical_position(x, y);
                 xdg.logical_size(size.w, size.h);
                 if xdg.version() >= 2 {
                     xdg.name(view.name());

@@ -61,7 +61,7 @@ struct Args {
     /// Disable local capture sockets
     #[arg(long, conflicts_with = "probe", help_heading = "Access")]
     no_capture: bool,
-    /// Enable Wayland output sharing for xdg-desktop-portal-wlr
+    /// Enable Wayland capture for grim and xdg-desktop-portal-wlr
     #[arg(long, group = "session", help_heading = "Access")]
     screencopy: bool,
     /// Create a named Seat and Viewport (repeatable). seat0 input requires --headless

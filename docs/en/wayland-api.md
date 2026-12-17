@@ -374,7 +374,7 @@ Available headless and on physical outputs supporting GPU copies of the render t
 
 ### ext-data-control-v1
 
-Restricted to [authorized Shell connections](wayland.md#session-and-shell). Handles clipboard and primary selection per seat.
+Available to the authorized Shell and [clipboard_helpers](guide/settings.md). Handles clipboard and primary selection per Seat.
 
 - [x] `ext_data_control_manager_v1` Create data device controls.
 - [x] `ext_data_control_device_v1` Manage the data device for a seat.
@@ -1159,7 +1159,7 @@ The legacy v5 is unsupported. It has a separate contract from the Stable protoco
 
 ### wlr-data-control-unstable-v1
 
-Restricted to [authorized Shell connections](wayland.md#session-and-shell). Handles the regular selection and primary selection for each seat.
+Available to the authorized Shell and [clipboard_helpers](guide/settings.md). Handles clipboard and primary selection per Seat.
 
 - [x] `zwlr_data_control_manager_v1` Manages creation of data transfer devices.
 - [x] `zwlr_data_control_device_v1` Handles a seat’s clipboard and selection data.
@@ -1297,7 +1297,7 @@ Supports [physical output layout](outputs.md#physical-display-arrangement) in v1
 
 ### wlr-screencopy-unstable-v1
 
-Version 1 for single-viewport capture connections only. The portal uses ext-image-copy-capture. Copy a viewport or a clipped region to XRGB8888 SHM with optional cursors. Locking a physical output or disconnecting it invalidates earlier capture requests.
+Version 1 for single-viewport capture connections and, with `--screencopy`, `/usr/bin/grim` (physical outputs only). The portal uses ext-image-copy-capture. Copy a viewport or a clipped region to XRGB8888 SHM with optional cursors. Locking a physical output or disconnecting it invalidates earlier capture requests.
 
 - [x] `zwlr_screencopy_manager_v1` Starts capturing frames from an output.
 - [x] `zwlr_screencopy_frame_v1` Reports the contents and status of a captured screen frame.

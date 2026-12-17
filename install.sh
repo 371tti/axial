@@ -91,7 +91,7 @@ export XDG_CONFIG_DIRS="\$PWD/session:\${XDG_CONFIG_DIRS:-/etc/xdg}"
 export XDG_DATA_DIRS="\$PWD/session:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export AXIAL_WLR_CONFIG="\$PWD/session/xdg-desktop-portal-wlr.ini"
 args=()
-if [[ -x /usr/lib/xdg-desktop-portal-wlr ]]; then args+=(--screencopy); fi
+if [[ -x /usr/bin/grim || -x /usr/lib/xdg-desktop-portal-wlr ]]; then args+=(--screencopy); fi
 exec dbus-run-session -- env AXIAL_PRIVATE_BUS=1 "$root/target/session/axial" "\${args[@]}"
 EOF
         sudo install -m 644 /dev/stdin "$session_file" <<'EOF'

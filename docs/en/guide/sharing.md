@@ -19,6 +19,14 @@ Axial updates the composited view as the portal requests frames. DMA-BUF copies 
 
 ## Screenshots
 
+With `--screencopy`, run `/usr/bin/grim` from a terminal to capture unlocked physical outputs. Standalone grim excludes independent RD and MCP Viewports. Substitute your output name below. Other applications can also invoke grim with this access.
+
+```bash
+grim all.png
+grim -o DP-5-Viewport one.png
+grim -g "40,60 320x240" crop.png
+```
+
 **PrintScreen** (SysRq / Print) launches `grim` to save the active viewport as a PNG. It uses `GRIM_DEFAULT_DIR`, the XDG pictures directory or the working directory, in that order. Only the instance of grim launched by Axial gets the private Wayland connection. `run.sh` adds `--screencopy` if grim or the wlr backend is installed. Include this flag when starting the binary directly.
 
 To open Spectacle after capture, merge these settings into your existing `config.yaml`. Spectacle runs under Xwayland and reads the PNG from `grim` on standard input. Save or copy the image in the editor. Set `screenshot_editor: []` to restore automatic saving.
