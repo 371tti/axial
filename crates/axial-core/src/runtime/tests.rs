@@ -125,6 +125,8 @@ impl WindowManager for FixedLayout {
         Layout {
             normal: camera,
             overview: None,
+            overview_border: [0.; 4],
+            background: None,
             camera,
             render_camera: camera,
             items: desktop

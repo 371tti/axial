@@ -135,6 +135,7 @@ pub fn run(
                 app.editor.history = history;
                 app.recent = recent;
             }
+            channel::Event::Msg(Reply::Palette(palette)) => app.config.shell = palette,
             channel::Event::Msg(Reply::State(state)) => {
                 app.cycling = None;
                 app.state = Some(state);

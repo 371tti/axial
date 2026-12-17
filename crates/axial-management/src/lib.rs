@@ -50,8 +50,19 @@ pub struct Execution {
     pub history_limit: usize,
 }
 
+/// sRGB colors shared by the shell, WM and command panel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palette {
+    pub background: [f64; 3],
+    pub text: [f64; 3],
+    pub accent: [f64; 3],
+    pub selection: [f64; 3],
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    Palette(Option<Palette>),
     Context {
         history: Vec<String>,
         recent: Vec<u64>,

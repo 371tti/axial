@@ -1,4 +1,5 @@
 use super::{App, HEIGHT, Plan, State, WIDTH};
+use axial_management::Palette;
 use cairo::{Context, Format, ImageSurface};
 use smithay_client_toolkit::shell::WaylandSurface;
 use wayland_client::protocol::wl_shm;
@@ -9,8 +10,8 @@ impl App {
         let mut image = ImageSurface::create(Format::ARgb32, w, h)?;
         {
             let ctx = Context::new(&image)?;
-            let [r, g, b] = self.config.background;
-            ctx.set_source_rgb(r, g, b);
+            let colors = self.config.colors();
+            rgb(&ctx, colors.background);
             ctx.select_font_face(
                 &self.config.font,
                 cairo::FontSlant::Normal,
@@ -23,7 +24,7 @@ impl App {
                 (h as f64 - HEIGHT as f64 * scale) / 2.,
             );
             ctx.scale(scale, scale);
-            self.panel(&ctx)?;
+            self.panel(&ctx, colors)?;
         }
         let (buffer, pixels) = self
             .pool
@@ -36,12 +37,11 @@ impl App {
         Ok(())
     }
 
-    fn panel(&self, c: &Context) -> Result<(), cairo::Error> {
+    fn panel(&self, c: &Context, colors: Palette) -> Result<(), cairo::Error> {
         let line = &self.editor.line;
         let command = line.text.split_whitespace().next();
         let moving = command == Some("move");
-        let [r, g, b] = self.config.accent;
-        c.set_source_rgb(r, g, b);
+        rgb(c, colors.accent);
         text(
             c,
             32.,
@@ -53,7 +53,7 @@ impl App {
                 _ => "Window command    /    move or call",
             },
         )?;
-        c.set_source_rgb(0.10, 0.14, 0.20);
+        rgba(c, colors.text, 0.08);
         c.rectangle(30., 66., 1060., 60.);
         c.fill()?;
         c.save()?;
@@ -64,18 +64,16 @@ impl App {
         let x = 47. - (advance - 1020.).max(0.);
         if line.anchor != line.cursor {
             let anchor = c.text_extents(&line.text[..line.anchor])?.x_advance();
-            let [r, g, b] = self.config.selection;
-            c.set_source_rgb(r, g, b);
+            rgb(c, colors.selection);
             c.rectangle(x + anchor.min(advance), 80., (advance - anchor).abs(), 34.);
             c.fill()?;
         }
-        let [r, g, b] = self.config.text;
-        c.set_source_rgb(r, g, b);
+        rgb(c, colors.text);
         text(c, x, 104., 22., &line.text)?;
         c.rectangle(x + advance, 83., 2., 27.);
         c.fill()?;
         c.restore()?;
-        c.set_source_rgb(0.56, 0.65, 0.76);
+        rgba(c, colors.text, 0.74);
         text(c, 32., 172., 15., "WINDOWS")?;
         text(c, 538., 172., 15., "PREVIEW")?;
         if let Some(state) = &self.state {
@@ -86,13 +84,13 @@ impl App {
                 c.rectangle(30., y, 475., 56.);
                 c.clip();
                 if row + skip == self.selected {
-                    c.set_source_rgb(0.11, 0.25, 0.36);
+                    rgb(c, colors.selection);
                     c.paint()?;
                 }
-                c.set_source_rgb(0.93, 0.96, 1.);
+                rgb(c, colors.text);
                 text(c, 44., y + 23., 17., &item.label)?;
                 if let Some(w) = state.windows.iter().find(|w| w.id == item.id) {
-                    c.set_source_rgb(0.66, 0.76, 0.87);
+                    rgba(c, colors.text, 0.74);
                     text(c, 44., y + 44., 14., &w.title)?;
                 }
                 c.restore()?;
@@ -100,9 +98,9 @@ impl App {
             if self.config.preview
                 && let Some(plan) = &self.plan
             {
-                minimap(c, state, plan)?;
+                minimap(c, state, plan, colors)?;
             } else {
-                c.set_source_rgb(0.65, 0.74, 0.85);
+                rgba(c, colors.text, 0.74);
                 text(
                     c,
                     538.,
@@ -129,10 +127,10 @@ impl App {
             }
         }
         if let Some(error) = &self.diagnostic {
-            c.set_source_rgb(1., 0.61, 0.48);
+            rgb(c, colors.accent);
             text(c, 32., 590., 16., error)?;
         }
-        c.set_source_rgb(0.66, 0.76, 0.87);
+        rgba(c, colors.text, 0.74);
         text(
             c,
             32.,
@@ -143,13 +141,21 @@ impl App {
     }
 }
 
+fn rgb(c: &Context, [r, g, b]: [f64; 3]) {
+    c.set_source_rgb(r, g, b);
+}
+
+fn rgba(c: &Context, [r, g, b]: [f64; 3], alpha: f64) {
+    c.set_source_rgba(r, g, b, alpha);
+}
+
 fn text(c: &Context, x: f64, y: f64, size: f64, s: &str) -> Result<(), cairo::Error> {
     c.set_font_size(size);
     c.move_to(x, y);
     c.show_text(s)
 }
 
-fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> {
+fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(), cairo::Error> {
     let mut view = plan.view;
     if let Some(destination) = plan.destination {
         view = axial_wmc::Rect::new(destination, view.size()).unwrap();
@@ -183,12 +189,12 @@ fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> 
         c.save()?;
         c.rectangle(x, y, w, h);
         if t.id.is_some() {
-            c.set_source_rgba(0.13, 0.40, 0.64, 0.76)
+            rgba(c, colors.selection, 0.9)
         } else {
-            c.set_source_rgb(0.16, 0.19, 0.24)
+            rgba(c, colors.text, 0.12)
         }
         c.fill_preserve()?;
-        c.set_source_rgb(0.72, 0.84, 0.97);
+        rgb(c, colors.accent);
         c.set_line_width(1.5);
         c.stroke()?;
         c.restore()?;
@@ -208,7 +214,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> 
         if let Some(id) = t.id {
             z += 1;
             let win = state.windows.iter().find(|w| w.id == id).unwrap();
-            c.set_source_rgb(1., 1., 1.);
+            rgb(c, colors.text);
             text(c, x + 9., y + 24., 15., &format!("{z}  {}#{id}", win.name))?;
             if plan.destination.is_none() {
                 text(c, x + 9., y + 47., 14., &format!("{a} × {b}"))?;
@@ -219,7 +225,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan) -> Result<(), cairo::Error> 
         c.restore()?;
     }
     let (x, y, w, h) = project(view);
-    c.set_source_rgb(0.38, 0.97, 0.81);
+    rgb(c, colors.accent);
     c.set_line_width(3.);
     c.rectangle(x, y, w, h);
     c.stroke()?;

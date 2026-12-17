@@ -38,6 +38,7 @@ struct Session {
     pid: u32,
     replies: mpsc::SyncSender<Reply>,
     state: State,
+    palette: Option<axial_management::Palette>,
 }
 
 impl Management {
@@ -153,6 +154,7 @@ impl<W: WindowManager> Runtime<W> {
             Session {
                 pid,
                 replies,
+                palette: None,
                 state: State {
                     viewport,
                     ..Default::default()
@@ -177,6 +179,14 @@ impl<W: WindowManager> Runtime<W> {
                     .is_some_and(|i| !self.desktop.outputs[i].connected)
             {
                 return false;
+            }
+            let palette = self.wm.palette();
+            if palette != session.palette {
+                if session.replies.try_send(Reply::Palette(palette)).is_err() {
+                    eprintln!("axial: management client disconnected or stalled");
+                    return false;
+                }
+                session.palette = palette;
             }
             self.control.select_seat(seat);
             let mut state = self

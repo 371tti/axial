@@ -198,6 +198,9 @@ pub struct Layout {
     pub normal: Camera,
     /// Animated camera used for screen-space overview guides.
     pub overview: Option<Camera>,
+    pub overview_border: [f32; 4],
+    /// Solid backing below all shell layers. None uses the renderer clear.
+    pub background: Option<[f32; 4]>,
     /// Destination projection for input.
     pub camera: Camera,
     /// Projection sampled at the frame timestamp.
@@ -312,6 +315,10 @@ pub trait WindowManager {
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;
+
+    fn palette(&self) -> Option<axial_management::Palette> {
+        None
+    }
 
     fn shaders(&self) -> &[ShaderSource] {
         &[]

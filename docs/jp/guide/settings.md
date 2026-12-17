@@ -13,7 +13,7 @@
 | [rd.yaml](../../../rd.yaml) | RD サーバーのポート、統計、映像の既定値 | RD サーバー起動時 |
 
 - Mod とグリッドは CLI → `AXIAL_MOD` / `AXIAL_GRID` → YAML → 既定値の順で優先します。画面取得の CLI 指定も YAML に優先します。
-- WMC は個別指定色 → `palette_file` → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
+- WMC は個別指定色 → `palette_file` → Shell の配色 → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
 - RD はクライアントで指定した映像設定だけを接続ごとに上書きします。認証情報と鍵は専用の `rd/` に保存します。
 
 ## コマンドの使い分け
@@ -43,7 +43,7 @@ cp -n config.yaml "$dir/config.yaml"
 target/debug/axial --check-config
 ```
 
-**保存すると自動で反映される項目** は `shortcuts`、`terminal`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。ほかの項目も変更した場合はファイル全体の反映に再起動が必要です。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
+**保存すると自動で反映される項目** は `theme`、`shortcuts`、`terminal`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。ほかの項目も変更した場合はファイル全体の反映に再起動が必要です。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
 
 `--config` で指定したファイルも対象です。起動後に設定ディレクトリを作成した場合や、シンボリックリンクの参照先だけを更新した場合は、Axial 本体の PID に `kill -HUP <PID>` を送ると読み直せます。
 
@@ -108,6 +108,27 @@ animation:
 ### 画面外のプレビュー
 
 `thumbnail_fps: 5` で Mod 中に他の Viewport にも映らない Window を画面下に縮小表示します。前面から横一列に収まる分を表示します。最後にコミットされた Surface を合成し、画面下の一覧やズームアウト時の等倍枠外にだけ見える Window のフレーム通知を毎秒最大5回に抑えます。合成速度は変わりません。自力で描画するアプリの更新は制限しません。`0` は追加の更新要求なし、既定の `null` は一覧を非表示にし、枠外も通常頻度で更新します。
+
+## Shell の配色に合わせる
+
+`config.yaml` で `theme: relative` を指定すると、同じディレクトリの `palette.yaml` を読み込みます。背景は壁紙の下に描き、アクセント色をフォーカス枠、Mod 中のグリッド、Viewport 枠に使います。カスタムシェーダーには標準色として渡します。WMC は開いたまま配色が変わります。既定の `theme: fixed` に戻すと連動を解除できます。
+
+DMS ではリポジトリのルートから次のコマンドで [Axial Palette](../../../integrations/dms/AxialPalette) を配置し、DMS のプラグイン画面で有効にします。初めてプラグイン用ディレクトリを作った場合は、DMS の再起動後に一覧を確認してください。
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+mkdir -p "$dir/axial" "$dir/dms/plugins"
+cp -R integrations/dms/AxialPalette "$dir/dms/plugins/"
+```
+
+DMS は `$dir/axial/palette.yaml` に出力します。他の Shell でも次の 4 色を sRGB の 0〜1 で書き出せます。初回の出力までは既定色を使います。更新時に値が不正なら直前の配色を維持します。
+
+```yaml
+background: [0.10, 0.07, 0.06]
+text: [0.95, 0.87, 0.86]
+accent: [1.00, 0.71, 0.67]
+selection: [0.37, 0.24, 0.23]
+```
 
 ## 枠とグリッドのシェーダー
 

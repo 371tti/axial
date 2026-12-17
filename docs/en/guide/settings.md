@@ -13,7 +13,7 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 | [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
 
 - Mod and grid use CLI options first, then `AXIAL_MOD` / `AXIAL_GRID`, then YAML, then defaults. Capture flags override YAML too.
-- WMC takes each color from local settings, then `palette_file`, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
+- WMC takes each color from local settings, then `palette_file`, then the Shell palette, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
 - RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
 
 ## Commands
@@ -43,7 +43,7 @@ cp -n config.yaml "$dir/config.yaml"
 target/debug/axial --check-config
 ```
 
-The settings **applied automatically when saved** are `shortcuts`, `terminal`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
+The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
 
 Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
@@ -108,6 +108,27 @@ Specify `easing` in `cubic-bezier(x1, y1, x2, y2)` order. X represents time from
 ### Off-Screen Previews
 
 Set `thumbnail_fps: 5` to show reduced Windows along the bottom of the screen while Mod is held, when they are not visible in another Viewport. Display as many as fit in one row from the front. Composite the last committed Surface and limit Frame Callbacks to at most 5 per second for Windows visible only in the bottom list or beyond the 1:1 frame while zoomed out. This does not change composition rate or limit updates from applications that render on their own. `0` requests no additional updates. The default `null` hides the list and updates outside the frame at the normal rate.
+
+## Follow the Shell colors
+
+Set `theme: relative` in `config.yaml` to follow `palette.yaml` in the same directory. Axial draws the background below the wallpaper and uses the accent for focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open WMC panels update in place. Set `theme: fixed` (the default) to stop following the Shell.
+
+For DMS, run these commands from the repository root and enable [Axial Palette](../../../integrations/dms/AxialPalette) in the DMS plugin settings. If you just created the plugins directory, restart DMS to refresh its plugin list.
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+mkdir -p "$dir/axial" "$dir/dms/plugins"
+cp -R integrations/dms/AxialPalette "$dir/dms/plugins/"
+```
+
+DMS writes to `$dir/axial/palette.yaml`. Other shells can publish the same four sRGB colors, with channels from 0 to 1. Axial uses its defaults until the first palette arrives and retains the last valid colors on an invalid update.
+
+```yaml
+background: [0.10, 0.07, 0.06]
+text: [0.95, 0.87, 0.86]
+accent: [1.00, 0.71, 0.67]
+selection: [0.37, 0.24, 0.23]
+```
 
 ## Border and grid shaders
 

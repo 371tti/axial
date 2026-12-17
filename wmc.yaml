@@ -8,12 +8,12 @@ completion: true
 
 # Optional shell palette. Relative paths resolve from this file.
 # RGB channels range from 0.0 to 1.0.
-# Local values take precedence. Comment out colors supplied by the palette.
+# Local overrides take precedence over palette_file and the relative shell theme.
 # palette_file: shell-palette.yaml
-background: [0.047, 0.063, 0.094]
-text: [0.95, 0.97, 1.0]
-accent: [0.43, 0.84, 0.98]
-selection: [0.18, 0.35, 0.62]
+# background: [0.047, 0.063, 0.094]
+# text: [0.95, 0.97, 1.0]
+# accent: [0.43, 0.84, 0.98]
+# selection: [0.18, 0.35, 0.62]
 
 # Use XKB key names without the XK_ prefix.
 keys:

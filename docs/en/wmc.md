@@ -19,7 +19,7 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 ## Colors
 
-To let the Shell and WMC share colors, `wmc.yaml` can set `palette_file` to a YAML palette generated from the Shell theme. Load background, text, accent, and selection colors at startup. Individual values in `wmc.yaml` take precedence. Use WMC's default colors when no palette is specified. Report an unreadable palette or invalid color as a configuration error. Do not add a resident watcher or Shell-specific IPC.
+With `theme: relative`, Axial sends the [Shell colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the Shell palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
 
 ## WMC Input
 

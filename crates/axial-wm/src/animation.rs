@@ -175,7 +175,7 @@ impl AxialWm {
         });
         LayoutItem::Guide {
             rect: [0., 0., f64::from(output[0]), f64::from(output[1])],
-            color: [0.28 * alpha, 0.55 * alpha, 0.92 * alpha, alpha],
+            color: tint(self.accent().unwrap_or([0.28, 0.55, 0.92]), alpha),
             effect: Effect {
                 shader: ShaderId::custom(1),
                 parameters: [phase[0], phase[1], pitch[0], pitch[1]].map(|n| n as f32),
@@ -185,25 +185,24 @@ impl AxialWm {
     }
 }
 
+pub(super) fn tint([r, g, b]: [f32; 3], alpha: f32) -> [f32; 4] {
+    [r * alpha, g * alpha, b * alpha, alpha]
+}
+
 /// Project the area that will be visible when Mod is released.
 pub(super) fn viewport_frame(
     normal: Camera,
     camera: Camera,
     output: [u32; 2],
-    opacity: f32,
-    shader: ShaderId,
+    outline: Outline,
     items: &mut Vec<LayoutItem>,
 ) {
-    let outline = Outline {
-        color: [0.35 * opacity, 0.68 * opacity, opacity, opacity],
-        shader,
-    };
     for rect in outline.rectangles(viewport_rect(normal, camera, output)) {
         items.push(LayoutItem::Guide {
             rect,
             color: outline.color,
             effect: Effect {
-                shader,
+                shader: outline.shader,
                 ..Effect::default()
             },
         });
@@ -301,7 +300,7 @@ impl Window {
         desktop: &DesktopView<'_>,
         camera: Camera,
         config: AnimationConfig,
-        focus_border: ShaderId,
+        focus_border: Outline,
         now: Instant,
     ) -> Option<(WindowPlacement, bool)> {
         let target = self.target();
@@ -318,10 +317,7 @@ impl Window {
             outline: (!self.fullscreen
                 && !self.minimized
                 && desktop.viewport_focus.contains(&self.id))
-            .then_some(Outline {
-                color: [0.035, 0.52, 1., 1.],
-                shader: focus_border,
-            }),
+            .then_some(focus_border),
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),

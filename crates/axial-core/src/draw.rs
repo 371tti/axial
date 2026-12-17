@@ -433,7 +433,16 @@ impl Desktop {
                 }
             }
         }
-        self.layer_elements(id, false, &mut visit)?;
+        if !self.layer_elements(id, false, &mut visit)?
+            && drawing
+            && let Some(color) = layout.background
+        {
+            visit(Element::guide(
+                [0., 0., f64::from(extent[0]), f64::from(extent[1])],
+                color,
+                Effect::default(),
+            ))?;
+        }
         Ok(())
     }
 
@@ -860,7 +869,14 @@ impl Desktop {
             if self.thumbnail_fps.is_some() {
                 self.thumbnails(&mut list, layout, id, camera, extent, &camera_for)?;
             }
-            self.overview(&mut list, id, camera, extent, &camera_for)?;
+            self.overview(
+                &mut list,
+                id,
+                camera,
+                extent,
+                &camera_for,
+                layout.overview_border,
+            )?;
         }
         let mut thumbnails = HashSet::new();
         if self.thumbnail_fps.is_some() && layout.overview.is_some() {
@@ -1043,6 +1059,7 @@ impl Desktop {
         camera: crate::Camera,
         extent: [u32; 2],
         camera_for: impl Fn(usize) -> crate::Camera,
+        border: [f32; 4],
     ) -> Result<()> {
         let mut labels: Vec<[f64; 3]> = Vec::new();
         let effect = Effect::default();
@@ -1090,7 +1107,7 @@ impl Desktop {
                 [x, y, 2., h],
                 [x + w - 2., y, 2., h],
             ] {
-                paint(rect, Content::Solid([0.8, 0.55, 0.18, 0.85]))?;
+                paint(rect, Content::Solid(border))?;
             }
         }
         Ok(())

@@ -1,5 +1,5 @@
 # Axial settings — ~/.config/axial/config.yaml
-# Saving reloads shortcuts, terminal, animation and thumbnail_fps.
+# Saving reloads theme, shortcuts, terminal, animation and thumbnail_fps.
 # If other settings change, restart Axial to apply the entire file.
 # Validate with target/debug/axial --check-config --config ./config.yaml
 
@@ -41,6 +41,7 @@ shaders:
   grid: null
 
 # Live settings — reloaded after all keys and buttons are released
+theme: fixed            # relative follows palette.yaml from the shell
 terminal: [konsole, --separate]
 thumbnail_fps: null     # null hides thumbnails, 0 requests no updates, positive values cap updates per second
 

@@ -62,10 +62,8 @@ pub struct Config {
     pub history_limit: usize,
     pub preview: bool,
     pub completion: bool,
-    pub background: [f64; 3],
-    pub text: [f64; 3],
-    pub accent: [f64; 3],
-    pub selection: [f64; 3],
+    pub shell: Option<axial_management::Palette>,
+    overrides: Palette,
     bindings: HashMap<(bool, bool, String), Action>,
 }
 
@@ -118,12 +116,11 @@ impl Config {
                 return Err(format!("empty or duplicate WMC key: {chord}").into());
             }
         }
-        let color = |local: Option<[f64; 3]>, shared: Option<[f64; 3]>, default| {
-            local
-                .or(shared)
-                .or(default)
-                .filter(|rgb| rgb.iter().all(|v| (0.0..=1.0).contains(v)))
-                .ok_or("WMC colors must contain RGB values in 0..=1")
+        let color = |rgb: Option<[f64; 3]>| {
+            if rgb.is_some_and(|rgb| rgb.iter().any(|v| !(0.0..=1.0).contains(v))) {
+                return Err("WMC colors must contain RGB values in 0..=1");
+            }
+            Ok(rgb)
         };
         let font = user.font.or(defaults.font).unwrap();
         if font.trim().is_empty() || font.contains(char::is_control) {
@@ -134,12 +131,30 @@ impl Config {
             history_limit: user.history_limit.or(defaults.history_limit).unwrap(),
             preview: user.preview.or(defaults.preview).unwrap(),
             completion: user.completion.or(defaults.completion).unwrap(),
-            background: color(user.background, palette.background, defaults.background)?,
-            text: color(user.text, palette.text, defaults.text)?,
-            accent: color(user.accent, palette.accent, defaults.accent)?,
-            selection: color(user.selection, palette.selection, defaults.selection)?,
+            shell: None,
+            overrides: Palette {
+                background: color(user.background.or(palette.background))?,
+                text: color(user.text.or(palette.text))?,
+                accent: color(user.accent.or(palette.accent))?,
+                selection: color(user.selection.or(palette.selection))?,
+            },
             bindings,
         })
+    }
+
+    pub fn colors(&self) -> axial_management::Palette {
+        let base = self.shell.unwrap_or(axial_management::Palette {
+            background: [0.047, 0.063, 0.094],
+            text: [0.95, 0.97, 1.0],
+            accent: [0.43, 0.84, 0.98],
+            selection: [0.18, 0.35, 0.62],
+        });
+        axial_management::Palette {
+            background: self.overrides.background.unwrap_or(base.background),
+            text: self.overrides.text.unwrap_or(base.text),
+            accent: self.overrides.accent.unwrap_or(base.accent),
+            selection: self.overrides.selection.unwrap_or(base.selection),
+        }
     }
 
     pub fn action(&self, key: Keysym, modifiers: Modifiers) -> Option<Action> {
@@ -174,6 +189,31 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_shell_colors_preserve_explicit_panel_overrides() {
+        let local = Settings {
+            accent: Some([1., 0., 0.]),
+            ..Default::default()
+        };
+        let file = Palette {
+            text: Some([0., 1., 0.]),
+            ..Default::default()
+        };
+        let mut config = Config::build(local, file).unwrap();
+        let fixed = config.colors();
+        config.shell = Some(axial_management::Palette {
+            background: [1.; 3],
+            text: [0.; 3],
+            accent: [0., 0., 1.],
+            selection: [0.5; 3],
+        });
+        assert_eq!(config.colors().accent, [1., 0., 0.]);
+        assert_eq!(config.colors().text, [0., 1., 0.]);
+        assert_eq!(config.colors().background, [1.; 3]);
+        config.shell = None;
+        assert_eq!(config.colors(), fixed);
+    }
+
     #[test]
     fn shift_tab_and_modified_navigation_use_the_configured_actions() {
         let c = Config::build(Settings::default(), Palette::default()).unwrap();

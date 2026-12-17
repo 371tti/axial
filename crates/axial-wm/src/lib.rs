@@ -22,6 +22,7 @@ pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
 pub use animation::AnimationConfig;
+pub use axial_management::Palette;
 pub use bindings::Shortcuts;
 
 struct Window {
@@ -75,9 +76,16 @@ pub struct ShaderConfig {
     pub grid: Option<std::path::PathBuf>,
 }
 
+struct ShellTheme {
+    palette: Palette,
+    accent: [f32; 3],
+    background: [f32; 4],
+}
+
 pub struct AxialWm {
     shaders: Vec<ShaderSource>,
     focus_border: ShaderId,
+    theme: Option<ShellTheme>,
     viewport_border: ShaderId,
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
@@ -140,6 +148,7 @@ impl AxialWm {
         };
         Ok(Self {
             focus_border: border(config.focus_border)?,
+            theme: None,
             viewport_border: border(config.viewport_border)?,
             shaders,
             windows: Vec::new(),
@@ -150,6 +159,25 @@ impl AxialWm {
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
         })
+    }
+
+    pub fn set_palette(&mut self, palette: Option<Palette>) {
+        fn linear(v: f64) -> f32 {
+            if v <= 0.04045 {
+                (v / 12.92) as f32
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4) as f32
+            }
+        }
+        self.theme = palette.map(|palette| ShellTheme {
+            palette,
+            accent: palette.accent.map(linear),
+            background: animation::tint(palette.background.map(linear), 1.),
+        });
+    }
+
+    fn accent(&self) -> Option<[f32; 3]> {
+        self.theme.as_ref().map(|theme| theme.accent)
     }
 
     fn validate(
@@ -447,6 +475,10 @@ fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
 }
 
 impl WindowManager for AxialWm {
+    fn palette(&self) -> Option<Palette> {
+        self.theme.as_ref().map(|theme| theme.palette)
+    }
+
     fn management_state(&self, desktop: &DesktopView) -> axial_management::State {
         self.snapshot(desktop)
     }
@@ -828,9 +860,13 @@ impl WindowManager for AxialWm {
         if guides > 0. && self.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
+        let focus = axial_core::Outline {
+            color: animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.),
+            shader: self.focus_border,
+        };
         for window in &self.windows {
             if let Some((placement, active)) =
-                window.layout(desktop, camera, self.animation, self.focus_border, now)
+                window.layout(desktop, camera, self.animation, focus, now)
             {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;
@@ -842,14 +878,20 @@ impl WindowManager for AxialWm {
                 view.normal(),
                 camera,
                 desktop.output_size,
-                opacity,
-                self.viewport_border,
+                axial_core::Outline {
+                    color: animation::tint(self.accent().unwrap_or([0.35, 0.68, 1.]), opacity),
+                    shader: self.viewport_border,
+                },
                 &mut items,
             );
         }
         Layout {
             normal: view.normal(),
+            background: self.theme.as_ref().map(|theme| theme.background),
             overview: (guides > 0.).then_some(camera),
+            overview_border: self
+                .accent()
+                .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),
             camera: view.camera(),
             render_camera: camera,
             items,
