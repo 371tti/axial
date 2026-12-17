@@ -143,6 +143,8 @@ impl WindowManager for FixedLayout {
 struct Client {
     keymap: Option<(std::os::fd::OwnedFd, u32)>,
     finished_modes: usize,
+    workspace_outputs: Vec<bool>,
+    primary_outputs: Vec<String>,
     finished_heads: usize,
     globals: HashMap<String, u32>,
     configured: bool,
@@ -1990,4 +1992,100 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     sync(&mut server, &mut client)?;
     assert_eq!(client.key_devices.len(), 2);
     Ok(())
+}
+
+mod workspace {
+    use super::*;
+    use wayland_client::protocol::wl_output::WlOutput;
+    use wayland_protocols::ext::workspace::v1::client::{
+        ext_workspace_group_handle_v1::{self as group, ExtWorkspaceGroupHandleV1 as Group},
+        ext_workspace_handle_v1::ExtWorkspaceHandleV1 as Workspace,
+        ext_workspace_manager_v1::{self as manager, ExtWorkspaceManagerV1 as Manager},
+    };
+    use wayland_protocols_plasma::primary_output::v1::client::kde_primary_output_v1::{
+        self as primary, KdePrimaryOutputV1 as Primary,
+    };
+
+    delegate_noop!(Client: ignore WlOutput);
+    delegate_noop!(Client: ignore Workspace);
+    impl Dispatch<Manager, ()> for Client {
+        wayland_client::event_created_child!(Client, Manager, [
+            manager::EVT_WORKSPACE_GROUP_OPCODE => (Group, ()),
+            manager::EVT_WORKSPACE_OPCODE => (Workspace, ())
+        ]);
+        fn event(
+            _: &mut Self,
+            _: &Manager,
+            _: manager::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+    impl Dispatch<Group, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &Group,
+            event: group::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                group::Event::OutputEnter { .. } => s.workspace_outputs.push(true),
+                group::Event::OutputLeave { .. } => s.workspace_outputs.push(false),
+                _ => {}
+            }
+        }
+    }
+    impl Dispatch<Primary, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &Primary,
+            event: primary::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let primary::Event::PrimaryOutput { output_name } = event {
+                s.primary_outputs.push(output_name);
+            }
+        }
+    }
+
+    #[test]
+    fn binding_order_and_hotplug_keep_world_membership_and_primary_in_sync() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        for output_first in [true, false] {
+            let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+            let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+            let mut queue = conn.new_event_queue::<Client>();
+            let qh = queue.handle();
+            let bind = || registry.bind::<WlOutput, _, _>(client.globals["wl_output"], 4, &qh, ());
+            if output_first {
+                bind();
+            }
+            let _manager: Manager =
+                registry.bind(client.globals["ext_workspace_manager_v1"], 1, &qh, ());
+            let _primary: Primary =
+                registry.bind(client.globals["kde_primary_output_v1"], 2, &qh, ());
+            if !output_first {
+                bind();
+            }
+            conn.flush()?;
+            server.dispatch();
+            server.add_output("DP-6-Viewport", MODE)?;
+            server.disconnect_output(0);
+            server.flush()?;
+            conn.prepare_read().unwrap().read()?;
+            queue.dispatch_pending(&mut client)?;
+            assert_eq!(client.workspace_outputs, [true, false]);
+            assert_eq!(client.primary_outputs.first().unwrap(), "DP-5-Viewport");
+            assert_eq!(client.primary_outputs.last().unwrap(), "DP-6-Viewport");
+        }
+        Ok(())
+    }
 }

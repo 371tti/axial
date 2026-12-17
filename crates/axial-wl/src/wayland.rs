@@ -12,6 +12,7 @@ mod screencopy;
 mod shm;
 mod surface;
 mod toplevel_list;
+mod workspace;
 mod xdg;
 
 pub use dmabuf::DmabufContent;
@@ -216,7 +217,8 @@ struct ProtocolState {
     layout: layout::Layout,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
-    viewport_outputs: HashMap<usize, (Output, GlobalId)>,
+    desktop: workspace::Desktop,
+    viewport_outputs: std::collections::BTreeMap<usize, (Output, GlobalId)>,
     copies: screencopy::Copies,
     display: DisplayHandle,
     compositor: CompositorState,
@@ -424,6 +426,7 @@ impl WaylandControl {
         let handle = display.handle();
         let output = Self::make_output(name, mode, (0, 0))?;
         screencopy::desktop_outputs(&handle);
+        workspace::register(&handle);
         foreign::register(&handle);
         idle::register(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
@@ -487,7 +490,8 @@ impl WaylandControl {
             layout: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
-            viewport_outputs: HashMap::new(),
+            desktop: Default::default(),
+            viewport_outputs: Default::default(),
             copies: Default::default(),
             display: handle.clone(),
             compositor,
@@ -610,6 +614,7 @@ impl WaylandControl {
         state
             .copies
             .stop_source(&state.display, CaptureSource::Physical(index));
+        state.workspace_leave_output(&state.outputs[index]);
         let global = state.output_globals[index].take().unwrap();
         state.display.remove_global::<ProtocolState>(global);
         state.close_layers(&state.outputs[index].clone());
@@ -676,13 +681,16 @@ impl WaylandControl {
             .copies
             .publish(&self.state.display, CaptureSource::Virtual(index), &output);
         self.state.viewport_outputs.insert(index, (output, global));
+        self.state.desktop_changed();
     }
 
     pub fn unpublish_viewport(&mut self, index: usize) {
         if let Some((output, global)) = self.state.viewport_outputs.remove(&index) {
             self.update_membership(output.clone(), Default::default());
+            self.state.workspace_leave_output(&output);
             self.state.close_layers(&output);
             self.state.display.remove_global::<ProtocolState>(global);
+            self.state.desktop_changed();
         }
         self.state
             .copies

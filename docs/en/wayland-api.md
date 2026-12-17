@@ -11,18 +11,18 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **108 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **113 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 31 / 76 |
+| [Staging](#staging) | 31 | 34 / 76 |
 | [Unstable](#unstable) | 22 | 26 / 69 |
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 4 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
 | [DRM and EGLStream](#drm-and-eglstream) | 3 | 0 / 4 |
 
 ## Scope and evidence
@@ -485,9 +485,11 @@ Available during sharing only. Transfers XRGB8888 into shared memory. Including 
 
 ### ext-workspace-v1
 
-- [ ] `ext_workspace_manager_v1` List and control workspaces.
-- [ ] `ext_workspace_group_handle_v1` Represent a group of workspaces assigned to outputs.
-- [ ] `ext_workspace_handle_v1` Report name, coordinates and state and request changes to a workspace.
+One active, read-only workspace represents the shared World. All desktop outputs belong to its group. Creation, removal and switching are unavailable.
+
+- [x] `ext_workspace_manager_v1` List and control workspaces.
+- [x] `ext_workspace_group_handle_v1` Represent a group of workspaces assigned to outputs.
+- [x] `ext_workspace_handle_v1` Report name, coordinates and state and request changes to a workspace.
 
 <details>
 <summary>Requests and events</summary>
@@ -1582,7 +1584,9 @@ Available under the same GPU conditions as ext-background-effect. Both protocols
 
 ### kde-output-order-v1
 
-- [ ] `kde_output_order_v1` Reports the output display order.
+List connected desktop outputs in registration order, followed by virtual outputs in ID order. Hidden on capture connections.
+
+- [x] `kde_output_order_v1` Reports the output display order.
 
 <details>
 <summary>Requests and events</summary>
@@ -1595,7 +1599,9 @@ Available under the same GPU conditions as ext-background-effect. Both protocols
 
 ### kde-primary-output-v1
 
-- [ ] `kde_primary_output_v1` Reports the primary output.
+Report the first wl_output name in desktop order, including changes on disconnect and reconnect.
+
+- [x] `kde_primary_output_v1` Reports the primary output.
 
 <details>
 <summary>Requests and events</summary>

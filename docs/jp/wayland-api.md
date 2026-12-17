@@ -11,18 +11,18 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**108 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**113 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 31 / 76 |
+| [Staging](#staging) | 31 | 34 / 76 |
 | [Unstable](#unstable) | 22 | 26 / 69 |
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 4 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 6 / 56 |
 | [DRM と EGLStream](#drm-と-eglstream) | 3 | 0 / 4 |
 
 ## 対象と判定根拠
@@ -485,9 +485,11 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-workspace-v1
 
-- [ ] `ext_workspace_manager_v1` ワークスペースの一覧取得と制御を提供する。
-- [ ] `ext_workspace_group_handle_v1` 複数出力に割り当てられたワークスペース群を表す。
-- [ ] `ext_workspace_handle_v1` 個々のワークスペースの名前・座標・状態を通知し、切り替えなどを要求する。
+共有 World は常に一つのアクティブな Workspace。すべてのデスクトップ出力を同じグループに所属させる。読み取り専用で、作成・削除・切り替えは提供しない。
+
+- [x] `ext_workspace_manager_v1` ワークスペースの一覧取得と制御を提供する。
+- [x] `ext_workspace_group_handle_v1` 複数出力に割り当てられたワークスペース群を表す。
+- [x] `ext_workspace_handle_v1` 個々のワークスペースの名前・座標・状態を通知し、切り替えなどを要求する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1582,7 +1584,9 @@ ext-background-effect と同じ GPU 条件で公開し、同じ合成処理を�
 
 ### kde-output-order-v1
 
-- [ ] `kde_output_order_v1` 出力の表示順序を通知する。
+デスクトップに公開中の出力を、接続中の実画面の登録順、続いて仮想出力の ID 順で通知する。取得専用の接続には公開しない。
+
+- [x] `kde_output_order_v1` 出力の表示順序を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -1595,7 +1599,9 @@ ext-background-effect と同じ GPU 条件で公開し、同じ合成処理を�
 
 ### kde-primary-output-v1
 
-- [ ] `kde_primary_output_v1` プライマリ出力を通知する。
+出力順の先頭の wl_output 名を通知する。取り外しと再接続に追従する。
+
+- [x] `kde_primary_output_v1` プライマリ出力を通知する。
 
 <details>
 <summary>要求とイベント</summary>

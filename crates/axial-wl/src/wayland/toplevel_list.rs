@@ -121,6 +121,7 @@ pub(super) struct Mapped {
 
 impl OutputHandler for ProtocolState {
     fn output_bound(&mut self, output: Output, resource: wl_output::WlOutput) {
+        self.workspace_enter_output(&output, &resource);
         // A viewport may have submitted a frame before the shell binds its output.
         for top in self.foreign_toplevel_handles.values() {
             if top.outputs.contains(&output) {

@@ -91,6 +91,7 @@ impl ProtocolState {
         }
     }
     pub(super) fn layout_changed(&mut self, i: usize) {
+        self.desktop_changed();
         self.layout.serial = self.layout.serial.wrapping_add(1);
         for binding in &mut self.layout.clients {
             if self.output_globals[i].is_some() {

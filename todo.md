@@ -12,8 +12,6 @@
 
 [対応表](docs/jp/wayland-api.md) と同じくインターフェース単位で数える。10件のプロトコル群、計20個。Shell の表示・出力管理を先に進め、独立した入力処理は並行する。
 
-- [ ] **#54 P1 KDE output order / primary output（2）** Shell に出力順と主画面を通知し、切断と復帰に追従する。
-- [ ] **#55 P1 ext-workspace-v1（3）** 共有 World を一つの読み取り専用 Workspace として通知し、#54 と同じ出力の所属を反映する。Viewport を仮想デスクトップ扱いしない。
 - [ ] **#56 P1 wlr-screencopy v1（2）** 許可済み接続から SHM へ全体・領域を取り込む。既存の取得範囲とロック制限を維持する。
 - [ ] **#57 P2 KDE idle（2）** Shell の Seat 別無操作監視を既存の通知・抑止処理に統合する。
 - [ ] **#58 P2 KDE keystate（1）** Shell のロックキー表示に主 Seat の LED 状態と変更を通知する。
