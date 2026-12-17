@@ -77,7 +77,7 @@ impl View {
             }
             _ => bail!("viewport was rejected or disappeared"),
         };
-        ensure!(marker == [b'F'], "invalid viewport response");
+        ensure!(marker == *b"F", "invalid viewport response");
         let mut metadata = String::new();
         BufReader::new(socket).read_line(&mut metadata)?;
         let (w, h) = metadata

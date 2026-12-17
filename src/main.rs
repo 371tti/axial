@@ -172,20 +172,17 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         command: args.command,
         ..Default::default()
     };
-    for output in args.secondary.chunks_exact(4) {
-        let hz = output[1]
+    for [name, hz, x, y] in args.secondary.as_chunks::<4>().0 {
+        let hz = hz
             .parse::<std::num::NonZeroU32>()
             .map_err(|_| "--secondary needs a positive refresh rate")?;
-        let coordinate = |n: usize| {
-            output[n]
-                .parse()
+        let coordinate = |s: &String| {
+            s.parse()
                 .map_err(|_| "--secondary expects integer World coordinates")
         };
-        options.secondary.push((
-            output[0].clone(),
-            hz.get(),
-            [coordinate(2)?, coordinate(3)?],
-        ));
+        options
+            .secondary
+            .push((name.clone(), hz.get(), [coordinate(x)?, coordinate(y)?]));
     }
     let explicit = args.config.is_some();
     let path = args.config.or_else(config::user_path);

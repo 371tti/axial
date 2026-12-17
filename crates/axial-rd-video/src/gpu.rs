@@ -136,10 +136,10 @@ impl Gpu {
             if basic.properties.api_version < vk::API_VERSION_1_3 {
                 continue;
             }
-            if let Some(node) = drm {
-                if props.has_render == 0 || node != (props.render_major, props.render_minor) {
-                    continue;
-                }
+            if let Some(node) = drm
+                && (props.has_render == 0 || node != (props.render_major, props.render_minor))
+            {
+                continue;
             }
             let mut features = vk::PhysicalDeviceVulkan13Features::default();
             let mut av1 = vk::PhysicalDeviceVideoEncodeAV1FeaturesKHR::default();

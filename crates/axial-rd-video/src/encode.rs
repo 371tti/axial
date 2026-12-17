@@ -421,9 +421,11 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
             let samples = std::slice::from_raw_parts(ptr.cast::<u8>(), 640 * 480 * 4);
             let expected = ((gray as u32 - 16) * 255 / 219) as u8;
             let max = samples
-                .chunks_exact(640 * 4)
+                .as_chunks::<{ 640 * 4 }>()
+                .0
+                .iter()
                 .take(60)
-                .flat_map(|row| row[..60 * 4].chunks_exact(4))
+                .flat_map(|row| &row.as_chunks::<4>().0[..60])
                 .flat_map(|p| &p[..3])
                 .map(|v| v.abs_diff(expected))
                 .max()
