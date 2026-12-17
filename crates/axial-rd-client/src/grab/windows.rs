@@ -51,6 +51,12 @@ fn keymap(keyboard: &IDirectInputDevice8W) -> Result<[Option<u16>; 256]> {
     // dinput.h encodes standard property IDs as pointer tags (MAKEDIPROP).
     let id = ptr::without_provenance(DIPROP_SCANCODE.to_u128() as usize);
     for (offset, key) in keys.iter_mut().enumerate() {
+        // DirectInput names the JIS key left of 1 explicitly. It occupies
+        // the same XKB position as Grave, even without a reported make code.
+        if offset as u32 == DIK_KANJI {
+            *key = Some(41);
+            continue;
+        }
         let mut scan = property(DIPH_BYOFFSET, offset as u32, 0);
         match unsafe { keyboard.GetProperty(id, &mut scan.diph) } {
             Ok(()) => *key = scancode::evdev(scan.dwData),

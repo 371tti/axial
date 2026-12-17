@@ -90,6 +90,7 @@ struct InputStats {
     next: Instant,
     count: u64,
     keyboard: u64,
+    keyboard_received: u64,
 }
 
 impl InputStats {
@@ -103,8 +104,8 @@ impl InputStats {
             let queued = tx.max_capacity() - tx.capacity();
             if tx.try_send(Control::Ping(token)).is_ok() {
                 eprintln!(
-                    "input {token} queued={queued} total={} keyboard={}",
-                    self.count, self.keyboard
+                    "input {token} queued={queued} total={} keyboard={} keyboard_received={}",
+                    self.count, self.keyboard, self.keyboard_received
                 );
                 self.next = now + Duration::from_secs(1);
             }
@@ -130,7 +131,16 @@ impl Viewer {
         events.exit();
     }
 
-    fn key(&mut self, events: &ActiveEventLoop, code: u16, pressed: bool) {
+    fn key(&mut self, events: &ActiveEventLoop, code: Option<u16>, pressed: bool) {
+        if let Some(stats) = &mut self.stats {
+            stats.keyboard_received += 1;
+        }
+        let Some(code) = code else {
+            if pressed && self.stats.is_some() {
+                eprintln!("keyboard: unmapped key suppressed locally");
+            }
+            return;
+        };
         if self.input.escape(code, pressed) {
             self.focus(events, false);
             let window = self.window.as_ref().unwrap();
@@ -254,13 +264,9 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                     }
                 };
                 for (code, pressed) in keys {
-                    if let Some(code) = code {
-                        self.key(events, code, pressed);
-                        if !self.focused {
-                            break;
-                        }
-                    } else if pressed && self.stats.is_some() {
-                        eprintln!("keyboard: unmapped key suppressed locally");
+                    self.key(events, code, pressed);
+                    if !self.focused {
+                        break;
                     }
                 }
             }
@@ -288,9 +294,11 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                 ..
             } if self.focused && self.interactive && !event.repeat => {
                 use winit::platform::scancode::PhysicalKeyExtScancode;
-                if let Some(code @ 1..=767) = event.physical_key.to_scancode() {
-                    self.key(events, code as u16, event.state.is_pressed());
-                }
+                let code = event
+                    .physical_key
+                    .to_scancode()
+                    .filter(|c| (1..=767).contains(c));
+                self.key(events, code.map(|c| c as u16), event.state.is_pressed());
             }
             event if self.focused && self.interactive => {
                 if let Some(msg) = self.input.handle(event) {
@@ -416,6 +424,7 @@ pub async fn run(
             next: start,
             count: 0,
             keyboard: 0,
+            keyboard_received: 0,
         }),
     };
     let result = events.run_app_on_demand(&mut viewer);
