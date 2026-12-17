@@ -11,7 +11,7 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **106 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **108 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
@@ -22,7 +22,7 @@ Axial implements **106 of 277 distinct interfaces**. The XML-based counts below 
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 2 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 4 / 56 |
 | [DRM and EGLStream](#drm-and-eglstream) | 3 | 0 / 4 |
 
 ## Scope and evidence
@@ -1434,8 +1434,10 @@ Limited to trusted IMEs on the dedicated socket.
 
 ### blur
 
-- [ ] `org_kde_kwin_blur_manager` Manages blur effect regions.
-- [ ] `org_kde_kwin_blur` Sets blur effect regions on a surface.
+Available under the same GPU conditions as ext-background-effect. Both protocols share the compositor blur pass. A null KDE region covers the entire surface. Commit the blur object, then the surface. Use unset to clear it.
+
+- [x] `org_kde_kwin_blur_manager` Manages blur effect regions.
+- [x] `org_kde_kwin_blur` Sets blur effect regions on a surface.
 
 <details>
 <summary>Requests and events</summary>

@@ -321,6 +321,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
+ "wayland-protocols-plasma",
  "wayland-protocols-wlr",
  "xcursor",
 ]
@@ -424,6 +425,7 @@ dependencies = [
  "libc",
  "serde",
  "smithay",
+ "wayland-protocols-plasma",
 ]
 
 [[package]]
@@ -3196,6 +3198,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

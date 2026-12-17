@@ -12,10 +12,23 @@ use smithay::reexports::{
     },
 };
 
+use smithay::{
+    utils::Rectangle,
+    wayland::compositor::{RectangleKind, RegionAttributes, SurfaceData},
+};
+use std::sync::{Arc, Mutex};
+use wayland_protocols_plasma::blur::server::{
+    org_kde_kwin_blur::{self as blur, OrgKdeKwinBlur as Blur},
+    org_kde_kwin_blur_manager::{self as kde, OrgKdeKwinBlurManager as KdeManager},
+};
+
 use super::{Changes, ProtocolState, SurfaceInfo, WlSurface, get_region_attributes, with_states};
 
 impl crate::WaylandControl {
     pub fn enable_background_effect(&mut self) {
+        self.state
+            .display
+            .create_global::<ProtocolState, KdeManager, _>(1, ());
         self.state
             .display
             .create_global::<ProtocolState, Manager, _>(1, ());
@@ -92,10 +105,96 @@ impl Dispatch<Effect, Weak<WlSurface>> for ProtocolState {
                 }
                 _ => return,
             };
-            let mut changes = s.cached_state.get::<Changes>();
-            let pending = changes.pending();
-            pending.blur = Some(region.unwrap_or_default().into());
-            pending.changed = true;
+            set_blur(s, region.unwrap_or_default().into());
         });
+    }
+}
+
+// Both protocols stage a region for the next wl_surface.commit.
+fn set_blur(data: &SurfaceData, region: Arc<RegionAttributes>) {
+    let mut changes = data.cached_state.get::<Changes>();
+    let pending = changes.pending();
+    pending.blur = Some(region);
+    pending.changed = true;
+}
+
+struct KdeBlur {
+    surface: Weak<WlSurface>,
+    region: Mutex<Option<Arc<RegionAttributes>>>,
+}
+
+impl GlobalDispatch<KdeManager, ()> for ProtocolState {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<KdeManager>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ());
+    }
+}
+
+impl Dispatch<KdeManager, ()> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &KdeManager,
+        req: kde::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match req {
+            kde::Request::Create { id, surface } => {
+                init.init(
+                    id,
+                    KdeBlur {
+                        surface: surface.downgrade(),
+                        region: Mutex::default(),
+                    },
+                );
+            }
+            kde::Request::Unset { surface } => {
+                with_states(&surface, |s| set_blur(s, Arc::default()))
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<Blur, KdeBlur> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &Blur,
+        req: blur::Request,
+        data: &KdeBlur,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        let Ok(surface) = data.surface.upgrade() else {
+            return;
+        };
+        match req {
+            blur::Request::SetRegion { region } => {
+                *data.region.lock().unwrap() =
+                    region.as_ref().map(|r| get_region_attributes(r).into());
+            }
+            blur::Request::Commit => {
+                // KDE null covers the entire surface, including future resizes.
+                let region = data.region.lock().unwrap().clone().unwrap_or_else(|| {
+                    Arc::new(RegionAttributes {
+                        rects: vec![(
+                            RectangleKind::Add,
+                            Rectangle::from_size((i32::MAX, i32::MAX).into()),
+                        )],
+                    })
+                });
+                with_states(&surface, |s| set_blur(s, region));
+            }
+            _ => {}
+        }
     }
 }

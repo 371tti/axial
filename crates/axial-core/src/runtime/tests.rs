@@ -224,6 +224,11 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Client {
 
 delegate_noop!(Client: ignore WpAlphaModifierV1);
 delegate_noop!(Client: ignore WpAlphaModifierSurfaceV1);
+use wayland_protocols_plasma::blur::client::{
+    org_kde_kwin_blur::OrgKdeKwinBlur, org_kde_kwin_blur_manager::OrgKdeKwinBlurManager,
+};
+delegate_noop!(Client: ignore OrgKdeKwinBlurManager);
+delegate_noop!(Client: ignore OrgKdeKwinBlur);
 delegate_noop!(Client: ignore ExtBackgroundEffectManagerV1);
 delegate_noop!(Client: ignore ExtBackgroundEffectSurfaceV1);
 delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
@@ -963,6 +968,33 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(image.as_chunks::<4>().0[11 * 96 + 12], [0, 0, 255, 255]);
     effect.destroy();
     opacity.destroy();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    assert!(
+        !server
+            .desktop
+            .draw(&layout)?
+            .items
+            .iter()
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+    );
+    // KDE snapshots the region at set_region, and release keeps the committed effect.
+    let kde: OrgKdeKwinBlurManager =
+        registry.bind(client.globals["org_kde_kwin_blur_manager"], 1, &qh, ());
+    let blur = kde.create(&child, &qh, ());
+    let region = comp.create_region(&qh, ());
+    region.add(0, 0, 1, 1);
+    blur.set_region(Some(&region));
+    region.destroy();
+    blur.commit();
+    blur.release();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let panel = server.desktop.draw(&layout)?;
+    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects == &[[11.,10.,4.,4.]])));
+    kde.unset(&child);
     child.commit();
     root.commit();
     sync(&mut client, &mut server)?;

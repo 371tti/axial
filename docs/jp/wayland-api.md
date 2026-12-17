@@ -11,7 +11,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**106 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**108 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
@@ -22,7 +22,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | [wlroots](#wlroots) | 10 | 13 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
-| [KDE Plasma](#kde-plasma) | 30 | 2 / 56 |
+| [KDE Plasma](#kde-plasma) | 30 | 4 / 56 |
 | [DRM と EGLStream](#drm-と-eglstream) | 3 | 0 / 4 |
 
 ## 対象と判定根拠
@@ -1434,8 +1434,10 @@ IME ソケット初期化時にアプリへ公開。
 
 ### blur
 
-- [ ] `org_kde_kwin_blur_manager` ぼかし効果の領域を管理する。
-- [ ] `org_kde_kwin_blur` サーフェスにぼかし効果の領域を設定する。
+ext-background-effect と同じ GPU 条件で公開し、同じ合成処理を使う。KDE の null 領域は全面。blur の commit 後に Surface を commit して反映し、解除には unset を使う。
+
+- [x] `org_kde_kwin_blur_manager` ぼかし効果の領域を管理する。
+- [x] `org_kde_kwin_blur` サーフェスにぼかし効果の領域を設定する。
 
 <details>
 <summary>要求とイベント</summary>
