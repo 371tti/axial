@@ -107,6 +107,8 @@ Use one [QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) connection per sessi
 
 Pace large frames in batches of about 5 ms of the configured bitrate, with a minimum of one packet per batch. Reset the refresh timer on each incoming fragment. Record available send capacity per connection and treat any decrease as queued data. In addition to QUIC's loss control, skip a frame if queued data exceeds 50 ms at the current target bitrate, or the entire frame cannot fit. Adjust the target every 250 ms: reduce it by 25% during congestion. When the queue clears, increase it by 10% of the requested value until it reaches that value. The receiver must not pass incomplete frames to the decoder. Make input latency, communication CPU use, and video send-queue time measurable.
 
+If the path MTU shrinks during a frame and QUIC rejects an oversized fragment, abandon that transmission and keep the connection open. Use the smaller fragment size only with a new frame ID.
+
 After sending a keyframe, wait for the client to decode it and return its number as `KeyReady` on the control stream before requesting the next video capture. Continue input processing while waiting. If acknowledgment is delayed beyond the longer of 100 ms and four times the RTT, retransmit the same number once, only if it fits using the same fragment size. If updates stop, the client reports the last frame number it received. If the server has newer content, send its latest retained image with a new number. Do not retransmit individual missing fragments or re-encode while the screen is static.
 
 ### Input Acknowledgment

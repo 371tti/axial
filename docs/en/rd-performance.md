@@ -36,3 +36,30 @@ The same 1080p text scrolled by 8 px per frame. Raising the 5 Mbps ceiling reduc
 - Linux, RTX 4070 SUPER, NVIDIA 620.85.02, Release, 30 fps, maximum Q of 200. We [encoded](../../crates/axial-rd-video/src/encode.rs) and decoded synthetic grayscale NV12 text and a moving rectangle. The table uses the median of three run means, discarding the first 12 of 120 frames in each run. Pixel error measures absolute differences between decoded blue and expected gray at every 31st pixel. Colored text and readability require separate checks.
 - A separate transport run replayed the remaining 108 frame sizes from the first run. No sends were skipped and QUIC detected no loss. Completed fps excludes decoding and display. Static or easily compressed scenes may leave bandwidth unused.
 - Next, compare UDP, AV1, incomplete frames, average Q and RTT with `--stats` during the same scrolling action on the real connection. If UDP itself is low, check the server's `target`, `lost` and `queue` as well.
+
+## Follow-up with live AV1 encoding, transport and decoding
+
+Using the transport at `b22e764`, the test scrolled synthetic 1080p text at 240 px/s and drew a moving cursor in the same video. The RTX 4070 SUPER encoded and decoded frames. Runs included keyframe acknowledgments and retries plus a control ping every 200 ms. They excluded display capture, presentation and Seat input. The same local relay carried the traffic. Values are medians of three 12-second runs excluding the first two seconds.
+
+| Downstream / video ceiling Mbps | Injected loss | Current CUBIC decoded fps | BBR decoded fps | BBR with receiver feedback decoded fps |
+|---|---:|---:|---:|---:|
+| 100 / 80 | 0% | 28.6 | 28.5 | 28.5 |
+| 100 / 80 | 0.1% | 13.2 | 22.7 | 22.6 |
+| 100 / 80 | 0.5% | 5.5 | 10.3 | 11.0 |
+| 6 / 5 | 0% | 7.0 | 6.9 | 6.9 |
+
+At 0.5% loss, the current implementation received 4.93 Mbps of UDP, decoded 3.55 Mbps of video, averaged Q 194 and recorded a p95 control ping of 313 ms. With receiver feedback these figures were 59.93 Mbps, 22.70 Mbps, 15 and 56 ms. More detailed frames require more fragments. Even with feedback the receiver abandoned 163 incomplete frames in ten seconds.
+
+### Bandwidth drop and recovery
+
+The video ceiling stayed at 80 Mbps. Downstream capacity was 100 Mbps for 5 seconds, 6 Mbps for 7 seconds, then 100 Mbps for 10 seconds, without injected loss. Recovery time ends when 20 frames decoded after restoration first fit within one second. Stall duration measures the longest gap without a decoded frame inside the slow interval.
+
+| Controller | Slow interval fps | Longest stall | Recovery time | Mean Q during 10 s after recovery |
+|---|---:|---:|---:|---:|
+| CUBIC (before fix, 2/3 completed) | 5.64 | 1.76 s | 0.99 s | 140 |
+| BBR | 1.14 | 3.53 s | 1.97 s | 18 |
+| BBR with receiver feedback | 7.71 | 0.69 s | 1.19 s | 60 |
+
+The prototype reported received UDP bytes every 200 ms. When RTT rose more than 20 ms above its minimum, the sender capped its target at 80% of the received rate. With less than 8 ms of inflation and an empty queue, the target grew by 25%. Fragment pacing followed the adjusted target. This experiment combined changes and did not isolate their individual effects. Neither BBR nor this controller has been deployed.
+
+One CUBIC run disconnected when the path MTU fell during transmission. All three runs with the same bandwidth changes completed after the fix. A separate test forced oversize errors midway through a keyframe and a prediction. Decoding resumed with a fresh keyframe ID and continued after the missing prediction.

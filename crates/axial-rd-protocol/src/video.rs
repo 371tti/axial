@@ -105,7 +105,16 @@ impl Sender {
             datagram.extend((chunk as u16).to_be_bytes());
             datagram.extend((i as u16).to_be_bytes());
             datagram.extend(payload);
-            connection.send_datagram(datagram.into())?;
+            match connection.send_datagram(datagram.into()) {
+                Ok(()) => {}
+                // The path MTU may shrink while pacing a frame. Only a new
+                // frame ID can safely use the smaller fragment size.
+                Err(quinn::SendDatagramError::TooLarge) => {
+                    self.dropped += 1;
+                    return Ok(false);
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         Ok(true)
     }
