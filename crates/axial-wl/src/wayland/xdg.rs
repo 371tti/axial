@@ -221,12 +221,13 @@ impl ProtocolState {
         seat: &wl_seat::WlSeat,
         serial: Serial,
     ) -> Option<(String, u32, [f64; 2])> {
-        let seat = Seat::<Self>::from_resource(seat)?;
+        let seat = self.input_seat(Seat::<Self>::from_resource(seat)?, &seat.client()?.id());
         let pointer = seat.get_pointer()?;
         let start = pointer.with_grab(|active, grab| {
             (active == serial && grab.is::<ClickGrab<Self>>()).then(|| grab.start_data().clone())
         })??;
-        (root_surface(start.focus?.0) == *surface.wl_surface()).then(|| {
+        let (target, _) = start.focus?;
+        (root_surface(target.0) == *surface.wl_surface()).then(|| {
             (
                 seat.name().into(),
                 start.button,
@@ -274,9 +275,10 @@ impl XdgShellHandler for ProtocolState {
         let Ok(root) = find_popup_root_surface(&popup) else {
             return;
         };
-        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+        let (Some(seat), Some(client)) = (Seat::<Self>::from_resource(&seat), seat.client()) else {
             return;
         };
+        let seat = self.input_seat(seat, &client.id());
         let (Some(keyboard), Some(pointer)) = (seat.get_keyboard(), seat.get_pointer()) else {
             return;
         };
@@ -299,12 +301,15 @@ impl XdgShellHandler for ProtocolState {
             && keyboard.has_grab(serial)
             && keyboard
                 .current_focus()
-                .is_some_and(|focus| self.belongs_to(&focus, &root));
+                .is_some_and(|focus| self.belongs_to(&focus.0, &root));
         if !authorized && !active_grab_authorized {
             let _ = PopupManager::dismiss_popup(&root, &popup);
             return;
         }
-        let Ok(grab) = self.popups.grab_popup(root, popup, &seat, serial) else {
+        let Ok(grab) = self
+            .popups
+            .grab_popup(super::Target(root), popup, &seat, serial)
+        else {
             return;
         };
         self.last_press.remove(&seat);

@@ -6,7 +6,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 
 | Symptom | Status |
 |---|---|
-| [Electron windows are visible but ignore input over RD](#electron-seat) | Reproduced with Electron 43. Open |
+| [Electron windows are visible but ignore input over RD](#electron-seat) | Automatic handoff verified with Electron 43 |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
 | [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Implementation limitation |
@@ -18,11 +18,13 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 <a id="electron-seat"></a>
 ## Electron windows are visible but ignore input over RD
 
-On headless Axial, we launched Electron 43 on Wayland and alternated between `seat0` and the [preallocated Seat](viewport.md#assign-a-seat) `reserved-1` on the same window. Both Seats could focus the window in the WM. Only clicks, scrolling and letter keys from `seat0` reached the app. This also reproduces without screen lock or a Windows client.
+Before the fix, we launched Electron 43 on Wayland and alternated between `seat0` and the [preallocated Seat](viewport.md#assign-a-seat) `reserved-1` on the same window. Both Seats could focus the window in the WM. Only clicks, scrolling and letter keys from `seat0` reached the app. This also reproduces without screen lock or a Windows client.
 
 [Chromium's Wayland implementation](https://github.com/chromium/chromium/blob/main/ui/ozone/platform/wayland/host/wayland_seat.cc#L23-L41) uses only the first Seat it binds on each connection. When tracing `wl_seat`, check the connection that created the window. A separate connection may bind every Seat.
 
-Increasing the number of preallocated Seats does not help. There is no verified workaround for controlling an existing window over RD.
+**To switch control**, release keys and buttons, then click the window from the desired Seat. Other windows on the same connection switch with it. Hover alone does not switch control. No per-app configuration is required. See the [routing rules](../wayland.md#connections-using-one-seat-for-input).
+
+After the fix, we verified clicks, scrolling and typing from both Seats in headless Electron 43. A drag prevented handoff, and the original Seat could interact again after the reserve Seat was returned. After a lock request, Axial rejected input from `seat0` while `reserved-1` could still control the same window from an independent Viewport.
 
 <a id="ime"></a>
 ## The half-width/full-width key works only once over Windows RD

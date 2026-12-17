@@ -152,6 +152,10 @@ struct Client {
     key_serial: Option<u32>,
     repeat: Option<(i32, i32)>,
     keys: Vec<(u32, wl_keyboard::KeyState)>,
+    seats: Vec<u32>,
+    key_devices: Vec<u32>,
+    button_states: Vec<bool>,
+    axis_times: Vec<u32>,
     pointer_enter: Option<u32>,
     token: Option<String>,
     foreign_handle: Option<String>,
@@ -249,6 +253,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         match e {
             wl_pointer::Event::Enter { serial, .. } => s.pointer_enter = Some(serial),
             wl_pointer::Event::Leave { .. } => s.pointer_enter = None,
+            wl_pointer::Event::Button { state, .. } => s
+                .button_states
+                .push(state.into_result().unwrap() == wl_pointer::ButtonState::Pressed),
+            wl_pointer::Event::Axis { time, .. } => s.axis_times.push(time),
             _ => {}
         }
     }
@@ -257,7 +265,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(
         s: &mut Self,
-        _: &wl_keyboard::WlKeyboard,
+        device: &wl_keyboard::WlKeyboard,
         e: wl_keyboard::Event,
         _: &(),
         _: &Connection,
@@ -269,6 +277,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 serial, key, state, ..
             } => {
                 s.key_serial = Some(serial);
+                s.key_devices.push(device.id().protocol_id());
                 s.keys.push((key, state.into_result().unwrap()));
             }
             _ => {}
@@ -289,6 +298,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             name, interface, ..
         } = e
         {
+            if interface == "wl_seat" {
+                s.seats.push(name);
+            }
             s.globals.insert(interface, name);
         }
     }
@@ -424,6 +436,97 @@ fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()
         assert!(ime.globals.contains_key(name));
         assert!(!app.globals.contains_key(name));
     }
+    Ok(())
+}
+
+#[test]
+fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
+    use smithay::backend::input::{Axis, KeyState};
+    use smithay::input::pointer::AxisFrame;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    server.add_seat("other", &Default::default())?;
+    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let mut sync = |server: &mut WaylandControl, client: &mut Client| -> Result<()> {
+        conn.display().sync(&qh, 0);
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        conn.prepare_read().unwrap().read()?;
+        queue.dispatch_pending(client)?;
+        Ok(())
+    };
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let window = comp.create_surface(&qh, ());
+    window.offset(1, 0);
+    window.commit();
+    // Bind both globals, but initially get devices only on the second.
+    let first: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
+    let second: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
+    let second_keyboard = second.get_keyboard(&qh, ());
+    let _pointer = second.get_pointer(&qh, ());
+    sync(&mut server, &mut client)?;
+    let surface = std::iter::from_fn(|| server.next_event())
+        .find_map(|event| match event {
+            WlEvent::SurfaceCommitted(c) => Some(c.surface),
+            _ => None,
+        })
+        .unwrap();
+    let point = |server: &mut WaylandControl| {
+        server.pointer_motion([5.; 2], Some((surface.clone(), [3.; 2])), 1);
+    };
+    let key = |server: &mut WaylandControl, code: u32| {
+        for state in [KeyState::Pressed, KeyState::Released] {
+            server.keyboard_input((code + 8).into(), state, 2);
+        }
+    };
+    server.select_seat(1);
+    server.focus(Some(surface.clone()));
+    point(&mut server);
+    server.pointer_button(272, true, 1);
+    server.select_seat(0);
+    server.focus(Some(surface.clone()));
+    point(&mut server);
+    assert!(!server.claim_input(&surface, 2, |_| true));
+    server.select_seat(1);
+    server.pointer_button(272, false, 2);
+    server.select_seat(0);
+    assert!(!server.claim_input(&surface, 3, |i| i != 1));
+    assert!(server.claim_input(&surface, 4, |_| true));
+    point(&mut server);
+    server.pointer_button(272, true, 4);
+    server.pointer_button(272, false, 5);
+    server.pointer_axis(AxisFrame::new(6).value(Axis::Vertical, 15.));
+    server.select_seat(1);
+    point(&mut server);
+    assert!(server.pointer_focus().is_none());
+    server.pointer_axis(AxisFrame::new(7).value(Axis::Vertical, 15.));
+    key(&mut server, 31);
+    server.select_seat(0);
+    key(&mut server, 30);
+    sync(&mut server, &mut client)?;
+    assert_eq!(client.button_states, [true, false, true, false]);
+    assert_eq!(client.axis_times, [6]);
+    assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 2]);
+    assert_eq!(client.keys[0].0, 30);
+
+    // A late second binding must immediately regain independent input.
+    let first_keyboard = first.get_keyboard(&qh, ());
+    sync(&mut server, &mut client)?;
+    assert!(client.pointer_enter.is_none());
+    key(&mut server, 32);
+    server.select_seat(1);
+    server.focus(Some(surface));
+    key(&mut server, 33);
+    sync(&mut server, &mut client)?;
+    let a = first_keyboard.id().protocol_id();
+    let b = second_keyboard.id().protocol_id();
+    assert_eq!(&client.key_devices[2..], &[a, a, b, b]);
     Ok(())
 }
 

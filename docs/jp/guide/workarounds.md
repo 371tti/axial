@@ -6,7 +6,7 @@
 
 | 症状 | 状況 |
 |---|---|
-| [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | Electron 43 で再現。未解決 |
+| [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | 自動切り替えを実装。Electron 43 で確認 |
 | [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。未解決 |
 | [Windows RD で Enter 周辺の記号がずれる](#jis) | ThinkPad E14 で改善確認 |
 | [画面ロック中に独立 Seat の IME がキーを返せない](#lock) | 実装上の制限 |
@@ -18,11 +18,13 @@
 <a id="electron-seat"></a>
 ## RD で Electron のウィンドウが見えても操作できない
 
-Axial のヘッドレス環境で Electron 43 を Wayland で起動し、同じウィンドウを `seat0` と [予備 Seat](viewport.md#seat-の割り当て) の `reserved-1` から交互に操作しました。両方とも WM 上のフォーカスは移りましたが、アプリにクリック・スクロール・文字キーが届いたのは `seat0` だけでした。画面ロックや Windows クライアントがなくても再現します。
+修正前に Axial のヘッドレス環境で Electron 43 を Wayland で起動し、同じウィンドウを `seat0` と [予備 Seat](viewport.md#seat-の割り当て) の `reserved-1` から交互に操作しました。両方とも WM 上のフォーカスは移りましたが、アプリにクリック・スクロール・文字キーが届いたのは `seat0` だけでした。画面ロックや Windows クライアントがなくても再現します。
 
 [Chromium の Wayland 実装](https://github.com/chromium/chromium/blob/main/ui/ozone/platform/wayland/host/wayland_seat.cc#L23-L41)は、接続ごとに最初に取得した Seat だけを使います。調査時はウィンドウを作った接続の `wl_seat` を確認します。別の接続が全 Seat を取得している場合もあります。
 
-予備 Seat を増やしても解消しません。既存のウィンドウを RD から操作する回避策は未確認です。
+**操作を切り替えるには**、キーとボタンを離してから、使いたい Seat でウィンドウをクリックします。同じ接続のほかのウィンドウも一緒に切り替わります。ホバーだけでは切り替わりません。アプリ別の設定は不要です。[判定条件](../wayland.md#入力に使う-seat-が一つの接続)を参照してください。
+
+修正後はヘッドレス環境の Electron 43 で両 Seat のクリック・スクロール・文字入力、ドラッグ中の切り替え拒否、予備 Seat 返却後の再操作を確認しました。ロック要求後は `seat0` の入力が拒否され、独立した Viewport の `reserved-1` からは同じウィンドウを操作できました。
 
 <a id="ime"></a>
 ## Windows RD で半角／全角が初回しか効かない

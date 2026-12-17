@@ -571,6 +571,7 @@ impl<W: WindowManager> Runtime<W> {
                 index >= self.controls.pool_start.unwrap_or(usize::MAX),
             );
             self.control.reset_activation();
+            self.control.release_routes();
         }
         self.control.select_seat(0);
         let reply = match result {

@@ -141,6 +141,7 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(seat);
         self.control.release_grabs(time);
         self.control.reset_activation();
+        self.control.release_routes();
         let input = &mut self.inputs[seat];
         input.prefix = None;
         input.last_hit = None;
@@ -448,12 +449,18 @@ impl<W: WindowManager> Runtime<W> {
             window: target.as_ref().and_then(|hit| hit.window),
             grabbed,
         })?;
-        let send = forward(
-            &mut self.inputs[index].buttons,
-            button,
-            pressed,
-            grabbed || (disposition == InputDisposition::Forward && target.is_some()),
-        );
+        let deliver = grabbed || (disposition == InputDisposition::Forward && target.is_some());
+        let allowed = if deliver
+            && pressed
+            && !grabbed
+            && let Some(hit) = target.as_ref().filter(|hit| hit.window.is_some())
+        {
+            self.control
+                .claim_input(&hit.surface, time, |i| self.inputs[i].idle())
+        } else {
+            deliver
+        };
+        let send = forward(&mut self.inputs[index].buttons, button, pressed, allowed);
         if send {
             self.point(target.clone(), time);
             if pressed

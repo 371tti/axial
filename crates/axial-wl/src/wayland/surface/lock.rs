@@ -75,6 +75,9 @@ impl Dispatch<Manager, ()> for ProtocolState {
             owner.finished();
             return;
         }
+        if let Some(client) = owner.client() {
+            state.routes.remove(&client.id());
+        }
         state.lock = Some(Session {
             owner,
             confirmed: false,

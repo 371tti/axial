@@ -43,7 +43,7 @@ target/debug/axial --config ./config.yaml --headless 1280x720 --duration 120 --a
 ```
 
 - `preallocated_seats: 0` disables the pool socket. The default `seat0` socket grants read-only access to the primary viewport. `--agent NAME` creates an additional seat and attaches it to a new viewport of the same name. In headless mode only, `--agent seat0` enables input and capture on the primary viewport.
-- Seats share windows and application state. Enable these sockets only in a trusted environment because other processes running as your user can connect. Some applications recognize only the first seat.
+- Seats share windows and application state. Enable these sockets only in a trusted environment because other processes running as your user can connect. For [applications using one Seat for input](workarounds.md#electron-seat), click the window from the Seat you want to use.
 - Connect via a Unix stream socket at `$XDG_RUNTIME_DIR/axial-NAME.sock`. The primary name is `seat0`. Other names consist of 1–32 alphanumeric characters, underscores or hyphens. Each seat accepts one connection at a time. Disconnecting releases held keys and buttons.
 - Send one request per line, up to 256 bytes including the newline. Replies are one line beginning with `OK` and values or `ERR` and a reason. A successful `capture` instead returns `BGRA8 WIDTH HEIGHT FRAME_ID` and then `width × height × 4` tightly packed bytes starting at the top left. This does not confirm presentation on a physical display.
 

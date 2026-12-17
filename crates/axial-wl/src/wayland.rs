@@ -7,6 +7,7 @@ mod idle;
 mod ime;
 mod layer;
 mod layout;
+mod routing;
 mod screencopy;
 mod shm;
 mod surface;
@@ -14,6 +15,7 @@ mod toplevel_list;
 mod xdg;
 
 pub use dmabuf::DmabufContent;
+use routing::Target;
 pub use screencopy::CaptureSource;
 pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
@@ -232,6 +234,7 @@ struct ProtocolState {
     wlr_control: wlr_data_control::DataControlState,
     foreign: foreign::Foreign,
     seats: SeatState<Self>,
+    routes: HashMap<ClientId, routing::Route>,
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
     layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
@@ -288,17 +291,19 @@ impl KeyboardShortcutsInhibitHandler for ProtocolState {
     }
 }
 impl SeatHandler for ProtocolState {
-    type KeyboardFocus = WlSurface;
-    type PointerFocus = WlSurface;
+    type KeyboardFocus = Target;
+    type PointerFocus = Target;
     type TouchFocus = WlSurface;
 
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seats
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Target>) {
         self.last_press.remove(seat);
-        let client = focused.and_then(Resource::client);
+        let client = focused
+            .filter(|t| self.destination(&t.0, seat).is_some())
+            .and_then(|t| t.0.client());
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
     }
@@ -500,6 +505,7 @@ impl WaylandControl {
             wlr_control,
             foreign: Default::default(),
             seats,
+            routes: HashMap::new(),
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
@@ -696,7 +702,7 @@ impl WaylandControl {
 
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
         let seat = &self.inputs[self.selected];
-        if let Some(surface) = focus {
+        if let Some(surface) = focus.filter(|s| self.state.destination(s, seat).is_some()) {
             self.state.last_press.insert(
                 seat.clone(),
                 activation::Press {
@@ -757,7 +763,10 @@ impl WaylandControl {
                 .backend()
                 .dispatch_single_client(&mut self.state, client.clone())
             {
-                Ok(_) => {
+                Ok(count) => {
+                    if count > 0 {
+                        self.refresh_route(&client);
+                    }
                     let mut objects = 0;
                     let mut callbacks = 0;
                     if handle
@@ -767,6 +776,7 @@ impl WaylandControl {
                         })
                         .is_err()
                     {
+                        self.state.routes.remove(&client);
                         continue;
                     }
                     if objects > MAX_PROTOCOL_OBJECTS_PER_CLIENT
@@ -778,7 +788,10 @@ impl WaylandControl {
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                 // The backend closes and cleans up a disconnected or invalid client.
-                Err(_) => continue,
+                Err(_) => {
+                    self.state.routes.remove(&client);
+                    continue;
+                }
             }
             self.clients.push_back(client);
         }
@@ -797,6 +810,7 @@ impl WaylandControl {
             .display
             .backend_handle()
             .kill_client(client.clone(), no_memory(message));
+        self.state.routes.remove(&client);
         // Outside request dispatch, kill_client only marks the connection dead.
         // Run the backend destructors now, even if the peer never writes again.
         let _ = self
@@ -814,12 +828,19 @@ impl WaylandControl {
     }
 
     pub fn focus(&mut self, surface: Option<WlSurface>) {
-        self.keyboard
-            .set_focus(&mut self.state, surface, SERIAL_COUNTER.next_serial());
+        self.keyboard.set_focus(
+            &mut self.state,
+            surface.map(Target),
+            SERIAL_COUNTER.next_serial(),
+        );
     }
 
     pub fn keyboard_focus_for(&self, index: usize) -> Option<WlSurface> {
-        self.inputs[index].get_keyboard().unwrap().current_focus()
+        self.inputs[index]
+            .get_keyboard()
+            .unwrap()
+            .current_focus()
+            .map(|t| t.0)
     }
 
     pub fn focused_elsewhere(&self, surface: &WlSurface) -> bool {
@@ -836,7 +857,7 @@ impl WaylandControl {
     }
 
     pub fn keyboard_focus(&self) -> Option<WlSurface> {
-        self.keyboard.current_focus()
+        self.keyboard.current_focus().map(|t| t.0)
     }
 
     pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32) {
@@ -846,7 +867,7 @@ impl WaylandControl {
                 FilterResult::<()>::Forward
             });
         if key_state == KeyState::Pressed {
-            self.record_press(serial, self.keyboard.current_focus());
+            self.record_press(serial, self.keyboard_focus());
         }
     }
 
@@ -854,7 +875,7 @@ impl WaylandControl {
         self.pointer
             .with_grab(|_, grab| {
                 if grab.is::<ClickGrab<ProtocolState>>() {
-                    grab.start_data().focus.clone()
+                    grab.start_data().focus.clone().map(|(t, p)| (t.0, p))
                 } else {
                     None
                 }
@@ -873,17 +894,25 @@ impl WaylandControl {
         time: u32,
     ) {
         let mut location = Point::<f64, Logical>::from((position[0], position[1]));
-        let focus = target.map(|(surface, [x, y])| {
-            let local = Point::from((x, y));
-            // ClickGrab reuses its original focus offset, even after a scale
-            // or placement change. Preserve the surface-local coordinates.
-            if let Some((grab, origin)) = self.implicit_grab()
-                && surface == grab
-            {
-                location = origin + local;
-            }
-            (surface, location - local)
-        });
+        // A muted hover must not become a cached enter. On handoff or
+        // detach the next hit must produce wl_pointer.enter before button.
+        let focus = target
+            .filter(|(surface, _)| {
+                self.state
+                    .destination(surface, &self.inputs[self.selected])
+                    .is_some()
+            })
+            .map(|(surface, [x, y])| {
+                let local = Point::from((x, y));
+                // ClickGrab reuses its original focus offset, even after a scale
+                // or placement change. Preserve the surface-local coordinates.
+                if let Some((grab, origin)) = self.implicit_grab()
+                    && surface == grab
+                {
+                    location = origin + local;
+                }
+                (Target(surface), location - local)
+            });
         self.pointer.motion(
             &mut self.state,
             focus,
@@ -906,7 +935,7 @@ impl WaylandControl {
 
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
-        let recipient = self.pointer.current_focus();
+        let recipient = self.pointer_focus();
         self.pointer.button(
             &mut self.state,
             &ButtonEvent {
@@ -942,7 +971,7 @@ impl WaylandControl {
     }
 
     pub fn pointer_focus(&self) -> Option<WlSurface> {
-        self.pointer.current_focus()
+        self.pointer.current_focus().map(|t| t.0)
     }
 }
 

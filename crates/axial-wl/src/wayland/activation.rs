@@ -70,9 +70,11 @@ impl XdgActivationHandler for ProtocolState {
         let Some((serial, resource)) = data.serial else {
             return false;
         };
-        let Some(seat) = Seat::from_resource(&resource) else {
+        let (Some(seat), Some(client)) = (Seat::from_resource(&resource), data.client_id.as_ref())
+        else {
             return false;
         };
+        let seat = self.input_seat(seat, client);
         let Some(press) = self.last_press.get_mut(&seat) else {
             return false;
         };
@@ -90,6 +92,8 @@ impl XdgActivationHandler for ProtocolState {
             return false;
         }
         press.issued = true;
+        // The token may be redeemed by another client after the next handoff.
+        data.user_data.insert_if_missing(|| seat);
         self.activation
             .retain_tokens(|_, t| t.timestamp.elapsed() <= LIFETIME);
         true
@@ -103,8 +107,7 @@ impl XdgActivationHandler for ProtocolState {
     ) {
         self.activation.remove_token(&token);
         if data.timestamp.elapsed() <= LIFETIME
-            && let Some((_, resource)) = data.serial
-            && let Some(seat) = Seat::<Self>::from_resource(&resource)
+            && let Some(seat) = data.user_data.get::<Seat<Self>>()
         {
             self.events
                 .push_back(WlEvent::ActivationRequested(seat.name().into(), surface));
@@ -117,12 +120,8 @@ impl super::WaylandControl {
     pub fn reset_activation(&mut self) {
         let seat = &self.inputs[self.selected];
         self.state.last_press.remove(seat);
-        self.state.activation.retain_tokens(|_, data| {
-            data.serial
-                .as_ref()
-                .and_then(|(_, resource)| Seat::from_resource(resource))
-                .as_ref()
-                .is_some_and(|source| source != seat)
-        });
+        self.state
+            .activation
+            .retain_tokens(|_, data| data.user_data.get::<Seat<ProtocolState>>() != Some(seat));
     }
 }

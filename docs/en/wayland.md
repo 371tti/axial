@@ -55,6 +55,14 @@ Axial manages preallocation of Seats, lending them to connections, and assigning
 
 For external exposure, prefer an existing Wayland protocol that guarantees delivery to the authorized Seat. Do not bring source-specific protocols or connection methods into common processing.
 
+### Connections using one Seat for input
+
+Count the distinct Seats with live `wl_pointer` or `wl_keyboard` objects on each Wayland connection. Binding `wl_seat` alone does not count. This rule is independent of application name, PID, Seat names and enumeration order.
+
+- When exactly one Seat has input devices, the Seat that last delivered a button press to a Window controls the connection. All Windows on that connection share the choice. Hover and scroll never change it. Do not transfer control while keys or buttons are held or a grab is active. Do not replay a blocked click later.
+- Deliver events only to that connection’s input resources. Keep focus, pressed state, grabs and serials on the source Seat. Other connections and the physical lock screen keep their own input. Exclude the connection holding the session lock.
+- End routing when the source Seat is released or reassigned, or the client starts using devices on multiple Seats. Multi-Seat connections receive independent input.
+
 ### Input Hit Testing
 
 Resolve movement between physical displays using [physical display arrangement](outputs.md#physical-display-arrangement). Within an output, Core hit-tests using the WM's logical Layout and WL's committed SurfaceTree.
