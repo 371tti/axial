@@ -40,7 +40,6 @@ impl App {
     fn panel(&self, c: &Context, colors: Palette) -> Result<(), cairo::Error> {
         let line = &self.editor.line;
         let command = line.text.split_whitespace().next();
-        let moving = command == Some("move");
         rgb(c, colors.accent);
         text(
             c,
@@ -50,7 +49,8 @@ impl App {
             match command {
                 Some("move") => "MOVE    /    Go to window",
                 Some("call") => "CALL    /    Arrange in this viewport",
-                _ => "Window command    /    move or call",
+                Some("resize") => "RESIZE    /    Window  width  [height]",
+                _ => "Window command    /    move, call or resize",
             },
         )?;
         rgba(c, colors.text, 0.08);
@@ -108,7 +108,22 @@ impl App {
                     17.,
                     "Search by name, app:, title:, proc:, type:, tag:, pid: or #ID",
                 )?;
-                if !moving {
+                if command == Some("resize") {
+                    text(
+                        c,
+                        538.,
+                        276.,
+                        16.,
+                        "Units:  8 (grid cells)    960px    50vw    100vh    full",
+                    )?;
+                    text(
+                        c,
+                        538.,
+                        307.,
+                        16.,
+                        "Example:  resize Terminal#12 50vw 100vh",
+                    )?;
+                } else if command == Some("call") {
                     text(
                         c,
                         538.,

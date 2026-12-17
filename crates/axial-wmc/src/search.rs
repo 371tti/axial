@@ -8,6 +8,48 @@ pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate
     complete_ranked(input, cursor, windows, &[])
 }
 
+/// Complete only the target, preserving any resize dimensions after it.
+pub fn complete_command(
+    input: &str,
+    cursor: usize,
+    windows: &[Window],
+    recent: &[u64],
+) -> Vec<Candidate> {
+    let line = input.trim_start();
+    let Some((command, args)) = line.split_once(char::is_whitespace) else {
+        return Vec::new();
+    };
+    let offset = input.len() - args.len();
+    let Some(cursor) = cursor.checked_sub(offset) else {
+        return Vec::new();
+    };
+    let mut target = args;
+    if command == "resize" {
+        let mut parser = super::Parser::new(args);
+        if parser.window().is_ok() {
+            target = &args[..parser.i];
+        } else {
+            // A partial search may still have dimensions to its right.
+            for _ in 0..2 {
+                let Some((prefix, suffix)) = target.trim_end().rsplit_once(char::is_whitespace)
+                else {
+                    break;
+                };
+                if prefix.trim().is_empty() || super::Length::parse(suffix).is_err() {
+                    break;
+                }
+                target = prefix.trim_end();
+            }
+        }
+    }
+    let mut candidates = complete_ranked(target, cursor, windows, recent);
+    for candidate in &mut candidates {
+        candidate.range.start += offset;
+        candidate.range.end += offset;
+    }
+    candidates
+}
+
 /// Complete one expression leaf. Recent IDs are ordered most-recent first.
 pub fn complete_ranked(
     input: &str,

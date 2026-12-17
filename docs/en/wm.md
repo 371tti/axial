@@ -156,6 +156,8 @@ Boundary-based panning and combined movement compare the edges on the side of tr
 
 Boundary-based combined movement selects only the frontmost normal Window with positive-area overlap after the move and swaps positions only. Do not change stacking order, size, or maximized state, and do not chain swaps. After a swap, apply the [directional focus](#directional-focus) visibility rules to the carried Window's new Rect. Without a swap, move the Viewport by the same amount as the Window.
 
+Arrow keys, mouse gestures and client-initiated interactive resizing keep each dimension at least one grid cell wide or high. Honor larger client minima and leave an axis unchanged if its client maximum is smaller than one cell.
+
 Keyboard resize treats horizontal and vertical axes independently and fixes the opposite edge on each axis. Pressing down while holding up shrinks with the lower edge fixed. Pressing up after down shrinks with the upper edge fixed. Left and right work the same way. On each axis, the first successful expansion chooses the moving edge, which remains selected until Mod is released. Switching Alt or Shift does not clear it. The reverse direction shrinks that same edge. Size-constraint clamping does not change the held edge. An expansion rejected by size constraints neither selects an edge nor changes geometry. There is no Esc cancellation for resize.
 
 ### Directional Focus

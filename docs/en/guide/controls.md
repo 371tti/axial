@@ -67,6 +67,16 @@ To arrange a browser and terminal side by side, type **Mod + C** → `fire` → 
 
 Use parentheses when mixing operators. The green outline marks the viewport. The preview shows overflow above or to the right when minimum sizes require it. If the target or constraints change, review the updated preview and press **Enter** again.
 
+Press **Ctrl + /** and type `resize <target> width [height]`. Use **Tab** to complete the target. The window snaps to the grid from its top-left corner with a minimum of 1×1 cells. The camera stays still.
+
+| Example | Result |
+|---|---|
+| `resize Firefox#12 8` | Set the width to 8 cells and keep the height |
+| `resize #12 960px 540px` | Snap to the grid size closest to 960×540 pixels |
+| `resize #12 50vw 100vh` | Use half the viewport width and align to the top and bottom grid edges |
+| `resize #12 100vh` | Keep the width and align to the top and bottom grid edges |
+| `resize #12 full` | Fill the viewport's grid area |
+
 Set launch keys and initial text in `shortcuts.wmc` in [config.yaml](../../../config.yaml). Put [wmc.yaml](../../../wmc.yaml) in `~/.config/axial/` to change editing keys, colors and history length the next time you open WMC. Remove overrides for colors you want to inherit from `palette_file`.
 
 See the [WMC specification](../wmc.md) for search and layout syntax.

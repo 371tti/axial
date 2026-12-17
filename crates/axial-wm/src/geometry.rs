@@ -188,6 +188,11 @@ pub(super) fn resized(
     grid: u32,
     [min, max]: [u32; 2],
 ) -> Rect {
+    // A client with a maximum below one cell cannot resize along this axis.
+    if max < grid {
+        return rect;
+    }
+    let min = min.max(grid);
     let mut origin = rect.origin();
     let mut size = rect.size();
     let (moving, fixed) = if edge > 0 {
@@ -276,6 +281,15 @@ mod tests {
             usable(view.rect, [0, 32, 2161, 3809], grid).unwrap().end(),
             [2160, 3645]
         );
+    }
+
+    #[test]
+    fn shrinking_past_the_fixed_edge_stops_at_one_cell() {
+        let r = Rect::new([-240, -270], [240, 270]).unwrap();
+        let r = resized(r, 0, -1, 480, 120, [1, 2000]);
+        let r = resized(r, 1, 1, -540, 135, [1, 2000]);
+        assert_eq!(r, Rect::new([-120, -270], [120, 135]).unwrap());
+        assert_eq!(resized(r, 0, -1, 120, 120, [1, 2000]), r);
     }
 
     #[test]

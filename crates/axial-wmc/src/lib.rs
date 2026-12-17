@@ -1,7 +1,9 @@
 use std::{io::Write, ops::Range};
 
+mod resize;
+pub use resize::Length;
 mod search;
-pub use search::{complete, complete_ranked};
+pub use search::{complete, complete_command, complete_ranked};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -16,6 +18,7 @@ pub use axial_management::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Move(u64),
+    Resize(u64, [Option<Length>; 2]),
     Call(Layout),
 }
 
@@ -83,6 +86,13 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Command::Move(id))
             }
+            Some("resize") => {
+                let id = self.window()?;
+                if !self.peek().is_some_and(char::is_whitespace) {
+                    return self.fail("expected width or full");
+                }
+                Ok(Command::Resize(id, resize::dimensions(&self.s[self.i..])?))
+            }
             Some("call") => {
                 let root = self.layout(0)?;
                 if root.size.is_some() {
@@ -100,7 +110,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.i = start;
-                self.fail("expected move or call")
+                self.fail("expected move, call or resize")
             }
         }
     }
@@ -231,7 +241,7 @@ impl<'a> Parser<'a> {
                 }
                 self.i += c.len_utf8()
             }
-            if b == self.i {
+            if b == self.i && self.peek() != Some('#') {
                 return self.fail("expected window reference");
             }
         };
@@ -277,6 +287,13 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
             plan.tiles.push(Tile {
                 id: Some(*id),
                 rect: w.rect,
+            });
+        }
+        Command::Resize(id, dimensions) => {
+            let w = window(state, *id)?;
+            plan.tiles.push(Tile {
+                id: Some(*id),
+                rect: resize::rect(state, w, *dimensions)?,
             });
         }
         Command::Call(layout) => {
@@ -493,6 +510,59 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn resize_uses_the_viewport_grid_and_keeps_the_camera_still() {
+        let mut s = state();
+        s.view = Rect::new([-123, -82], [126, 84]).unwrap();
+        s.windows[0].rect = Rect::new([-100, -40], [30, 20]).unwrap();
+        let resize = |args: &str| {
+            let cmd = parse(&format!("resize #12 {args}")).unwrap();
+            let p = plan(&cmd, &s).unwrap();
+            assert_eq!(p.destination, None);
+            p.tiles[0].rect
+        };
+        let full = Rect::new([-120, -80], [120, 80]).unwrap();
+        assert_eq!(resize("full"), full);
+        assert_eq!(resize("100vw 100vh"), full);
+        assert_eq!(
+            resize("50vw 100vh"),
+            Rect::new([-100, -80], [60, 80]).unwrap()
+        );
+        assert_eq!(resize("100vh"), Rect::new([-100, -80], [30, 80]).unwrap());
+        assert_eq!(resize("5"), Rect::new([-100, -40], [50, 20]).unwrap());
+        assert_eq!(resize("25px 0"), Rect::new([-100, -30], [30, 10]).unwrap());
+        assert_eq!(resize("0 0").size(), [20, 10]);
+    }
+
+    #[test]
+    fn resize_snaps_client_edges_and_rejects_impossible_sizes() {
+        let mut s = state();
+        s.windows[0].rect = Rect::new([-13, 5], [33, 22]).unwrap();
+        s.windows[0].max = [40, 0];
+        let resize = |args: &str| plan(&parse(&format!("resize Firefox#12 {args}"))?, &s);
+        assert_eq!(
+            resize("4").unwrap().tiles[0].rect,
+            Rect::new([-10, 10], [40, 20]).unwrap()
+        );
+        for args in ["", "1em", "-2", "2 3 4", "5", "4294967295"] {
+            assert!(resize(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn resize_completion_keeps_dimensions_out_of_the_window_search() {
+        let s = state();
+        let mut line = String::from("resize Fire 50vw 100vh");
+        let candidate = complete_command(&line, "resize Fire".len(), &s.windows, &[])
+            .into_iter()
+            .find(|c| c.id == 12)
+            .unwrap();
+        line.replace_range(candidate.range, &candidate.reference);
+        assert_eq!(line, "resize Firefox#12 50vw 100vh");
+        assert!(complete_command(&line, line.len(), &s.windows, &[]).is_empty());
+        assert_eq!(parse(&line), parse("resize #12 50vw 100vh"));
     }
 
     #[test]

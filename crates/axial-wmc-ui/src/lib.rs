@@ -1,5 +1,5 @@
 use axial_management::{Plan, Reply, State};
-use axial_wmc::{Candidate, complete_ranked, execute, parse, plan};
+use axial_wmc::{Candidate, complete_command, execute, parse, plan};
 use smithay_client_toolkit::reexports::{
     calloop::{EventLoop, channel},
     calloop_wayland_source::WaylandSource,
@@ -216,28 +216,18 @@ impl App {
         if self.cycling.is_none() {
             self.selected = 0;
             self.candidates.clear();
-            if self.config.completion
-                && let Some(start) = line.text.find(char::is_whitespace)
-                && line.cursor > start
-            {
-                let offset = start + line.text[start..].chars().next().unwrap().len_utf8();
-                self.candidates = complete_ranked(
-                    &line.text[offset..],
-                    line.cursor - offset,
-                    &state.windows,
-                    &self.recent,
-                );
-                for candidate in &mut self.candidates {
-                    candidate.range =
-                        (candidate.range.start + offset)..(candidate.range.end + offset);
-                }
+            if self.config.completion {
+                self.candidates =
+                    complete_command(&line.text, line.cursor, &state.windows, &self.recent);
             }
         }
         self.diagnostic = self.ipc_error.clone();
         self.plan = parse(&line.text)
             .and_then(|cmd| plan(&cmd, state))
             .map_err(|e| {
-                if self.diagnostic.is_none() && !matches!(line.text.trim(), "" | "move" | "call") {
+                if self.diagnostic.is_none()
+                    && !matches!(line.text.trim(), "" | "move" | "call" | "resize")
+                {
                     self.diagnostic = Some(e)
                 }
             })
