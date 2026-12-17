@@ -179,6 +179,13 @@ impl Resize {
     }
 }
 
+/// First grid line at or beyond a coordinate, in the requested direction.
+pub(super) fn grid_line(x: i128, dir: i8, grid: u32) -> i128 {
+    let sign = i128::from(dir);
+    let g = i128::from(grid);
+    sign * (sign * x + g - 1).div_euclid(g) * g
+}
+
 /// Always read the fixed edge from the latest target, even mid-gesture.
 pub(super) fn resized(
     rect: Rect,
@@ -200,9 +207,8 @@ pub(super) fn resized(
     } else {
         (origin[axis], rect.end()[axis])
     };
-    let sign = i128::from(movement.signum());
-    let g = i128::from(grid);
-    let next = sign * (sign * i128::from(moving)).div_euclid(g) * g + i128::from(movement);
+    let base = grid_line(moving.into(), -movement.signum() as i8, grid);
+    let next = base + i128::from(movement);
     let span = (i128::from(edge) * (next - i128::from(fixed))).clamp(min.into(), max.into());
     size[axis] = span as u32;
     if edge < 0 {

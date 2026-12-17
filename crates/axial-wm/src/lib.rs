@@ -63,6 +63,10 @@ impl Window {
         Action::Configure(self.id, request)
     }
 
+    fn movable(&self) -> bool {
+        !self.minimized && !self.fills()
+    }
+
     fn fills(&self) -> bool {
         self.maximized || self.fullscreen
     }
@@ -343,9 +347,7 @@ impl AxialWm {
 
     fn focused_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
         let id = desktop.focused_window?;
-        self.windows
-            .iter()
-            .position(|w| w.id == id && !w.minimized && !w.fills())
+        self.windows.iter().position(|w| w.id == id && w.movable())
     }
 
     fn start_drag(
@@ -360,7 +362,7 @@ impl AxialWm {
             return;
         }
         let window = self.window(id);
-        if window.minimized || window.fills() {
+        if !window.movable() {
             return;
         }
         self.finish(desktop, actions);
@@ -806,11 +808,8 @@ impl WindowManager for AxialWm {
                         self.start_view(desktop).rect = reset.rect;
                         actions.push(Action::Redraw);
                     }
-                    Some(Command::Focus(axis, direction, visible)) => {
-                        self.focus_direction(desktop, axis, direction, visible, actions);
-                    }
-                    Some(Command::Step(mode, axis, direction, shifted)) => {
-                        self.step(mode, desktop, axis, direction, shifted, actions);
+                    Some(Command::Step(step, axis, direction)) => {
+                        self.step(step, desktop, axis, direction, actions);
                     }
                     None => {}
                 }

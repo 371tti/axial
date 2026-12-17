@@ -1,5 +1,5 @@
 use super::*;
-use axial_management::Rect;
+use bindings::Step;
 use std::cmp::Reverse;
 
 // Use doubled centers and wide differences: the World can span the i64 range.
@@ -15,11 +15,6 @@ fn center(r: Rect, axis: usize) -> i128 {
 }
 fn overlaps(a: Rect, b: Rect, i: usize) -> bool {
     edge(a, i, -1) < edge(b, i, 1) && edge(b, i, -1) < edge(a, i, 1)
-}
-
-fn outward(distance: i128, grid: u32) -> i128 {
-    let g = i128::from(grid);
-    distance.signum() * ((distance.abs() + g - 1) / g) * g
 }
 
 fn boundary(
@@ -45,13 +40,9 @@ fn boundary(
             // Resize starts at the grid line behind the moving edge.
             // Measure to the outward target line even when the edge starts off grid.
             let distance = if moving.is_some() {
-                let g = i128::from(grid);
-                let sign = i128::from(dir);
-                let base = (sign * start).div_euclid(g);
-                let target = (sign * (start + d) + g - 1).div_euclid(g);
-                (target - base) * g * sign
+                geometry::grid_line(start + d, dir, grid) - geometry::grid_line(start, -dir, grid)
             } else {
-                outward(d, grid)
+                geometry::grid_line(d, dir, grid)
             };
             i64::try_from(distance).ok()
         })
@@ -156,7 +147,12 @@ fn boundary_carry(
     }
     // Clear the whole row or column, including windows underneath the source.
     let mut delta = [0; 2];
-    delta[axis] = i64::try_from(outward(sign * (outer + i128::from(width)), grid)).ok()?;
+    delta[axis] = i64::try_from(geometry::grid_line(
+        sign * (outer + i128::from(width)),
+        dir,
+        grid,
+    ))
+    .ok()?;
     Some(BoundaryCarry {
         target: source.translated(delta)?,
         group: Vec::new(),
@@ -246,148 +242,136 @@ impl AxialWm {
         }
     }
 
-    pub(super) fn focus_direction(
-        &mut self,
-        desktop: &DesktopView,
-        axis: usize,
-        dir: i8,
-        visible_only: bool,
-        actions: &mut Vec<Action>,
-    ) {
-        let view = self.viewport(desktop.viewport);
-        let from = desktop
-            .focused_window
-            .map_or(view, |id| self.window(id).rect);
-        let mut candidates: Vec<_> = self
-            .windows
+    fn neighbors(&self, exclude: Option<usize>) -> impl Iterator<Item = (usize, Rect)> {
+        self.windows
             .iter()
             .enumerate()
-            .filter(|(_, w)| !w.minimized && !w.fills())
-            .filter_map(|(z, w)| Some((focus_rank(from, w.rect, axis, dir)?, Reverse(z), w.id)))
-            .collect();
-        candidates.sort_unstable_by_key(|&(rank, z, id)| (rank, z, id.get()));
-        for (_, Reverse(z), id) in candidates {
-            let target = self.windows[z].rect;
-            if visible_only
-                && covered(
-                    target,
-                    self.windows[z + 1..]
-                        .iter()
-                        .filter(|w| !w.minimized)
-                        .map(|w| w.rect),
-                )
-            {
-                continue;
-            }
-            self.reveal_window(desktop, target, axis, dir, actions);
-            self.raise(id, desktop, actions);
-            break;
+            .filter(move |(i, w)| w.movable() && Some(*i) != exclude)
+            .map(|(i, w)| (i, w.rect))
+    }
+
+    fn focus_target(&self, from: Rect, axis: usize, dir: i8, visible_only: bool) -> Option<usize> {
+        // Stacking indices are unique, so an exact rank tie always goes to the front.
+        let ranked = self
+            .neighbors(None)
+            .filter_map(|(z, rect)| Some((focus_rank(from, rect, axis, dir)?, Reverse(z))));
+        if !visible_only {
+            return ranked.min().map(|(_, Reverse(z))| z);
         }
+        // Only compute occlusion for candidates closer than the first visible one.
+        let mut candidates: Vec<_> = ranked.collect();
+        candidates.sort_unstable();
+        candidates.into_iter().find_map(|(_, Reverse(z))| {
+            let front = self.windows[z + 1..]
+                .iter()
+                .filter(|w| !w.minimized)
+                .map(|w| w.rect);
+            (!covered(self.windows[z].rect, front)).then_some(z)
+        })
     }
 
     pub(super) fn step(
         &mut self,
-        mode: Mode,
+        step: Step,
         desktop: &DesktopView,
         axis: usize,
         dir: i8,
-        shift: bool,
         actions: &mut Vec<Action>,
     ) {
-        let selected = self.focused_index(desktop);
-        let focus = selected.map(|i| self.windows[i].id);
         let grid = self.grid[axis];
-        let step = i64::from(dir) * i64::from(grid);
-        if !shift && matches!(mode, Mode::Pan | Mode::Carry) {
-            let mut delta = [0; 2];
-            delta[axis] = step;
-            self.move_view(
-                desktop,
-                delta,
-                focus.filter(|_| mode == Mode::Carry),
-                actions,
-            );
-            return;
-        }
-        let pan = mode == Mode::Pan;
-        let windows = self
-            .windows
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| !w.minimized && !w.fills() && (pan || Some(w.id) != focus))
-            .map(|(index, w)| (index, w.rect));
-        if mode == Mode::Carry {
-            let Some(index) = selected else { return };
-            let Some(plan) = boundary_carry(self.windows[index].rect, windows, axis, dir, grid)
-            else {
-                return;
-            };
-            let now = Instant::now();
-            for (i, next) in std::iter::once((index, plan.target)).chain(plan.group) {
-                let window = &mut self.windows[i];
-                window.retarget(self.animation, now);
-                window.rect = next;
-            }
-            actions.push(Action::Redraw);
-            self.reveal_window(desktop, plan.target, axis, dir, actions);
-            return;
-        }
+        let unit = i64::from(dir) * i64::from(grid);
         let view = self.viewport(desktop.viewport);
-        let source = if pan {
-            view
-        } else {
-            let Some(index) = selected else { return };
-            self.windows[index].rect
-        };
-        let resize_id = focus.filter(|_| mode == Mode::Resize);
-        let mut edges = resize_id.map_or([0; 2], |id| {
-            self.seats[desktop.seat]
-                .key_edges
-                .get(&id)
-                .copied()
-                .unwrap_or_default()
-        });
-        if edges[axis] == 0 {
-            edges[axis] = dir
-        }
-        let distance = if shift {
-            let targets = windows
+        let distance = |resize: Option<(usize, i8)>| {
+            let targets = self
+                .neighbors(resize.map(|(i, _)| i))
                 .map(|(_, r)| r)
-                .chain((!pan).then_some(view))
+                .chain(resize.map(|_| view))
                 .chain(desktop.other_viewports().map(|id| self.viewport(id)));
-            let Some(d) = boundary(
+            let source = resize.map_or(view, |(i, _)| self.windows[i].rect);
+            boundary(
                 source,
                 targets,
                 axis,
                 dir,
-                resize_id.map(|_| edges[axis]),
+                resize.map(|(_, edge)| edge),
                 grid,
-            ) else {
-                return;
-            };
-            d
-        } else {
-            step
+            )
         };
-        if let Some(id) = resize_id {
-            let next = geometry::resized(
-                source,
-                axis,
-                edges[axis],
-                distance,
-                grid,
-                desktop.size_limits(id).unwrap().axis(axis),
-            );
-            if next == source {
-                return;
+        match step {
+            Step::Focus | Step::FocusVisible => {
+                let from = desktop
+                    .focused_window
+                    .map_or(view, |id| self.window(id).rect);
+                if let Some(i) = self.focus_target(from, axis, dir, step == Step::FocusVisible) {
+                    let Window { id, rect, .. } = self.windows[i];
+                    self.reveal_window(desktop, rect, axis, dir, actions);
+                    self.raise(id, desktop, actions);
+                }
             }
-            self.place(id, next, resizing(false), actions);
-            self.seats[desktop.seat].key_edges.insert(id, edges);
-            return;
+            Step::Pan | Step::Carry | Step::PanBoundary => {
+                let mut delta = [0; 2];
+                delta[axis] = if step == Step::PanBoundary {
+                    let Some(d) = distance(None) else {
+                        return;
+                    };
+                    d
+                } else {
+                    unit
+                };
+                let carry = self
+                    .focused_index(desktop)
+                    .filter(|_| step == Step::Carry)
+                    .map(|i| self.windows[i].id);
+                self.move_view(desktop, delta, carry, actions);
+            }
+            Step::Swap => {
+                let Some(i) = self.focused_index(desktop) else {
+                    return;
+                };
+                let Some(plan) = boundary_carry(
+                    self.windows[i].rect,
+                    self.neighbors(Some(i)),
+                    axis,
+                    dir,
+                    grid,
+                ) else {
+                    return;
+                };
+                let now = Instant::now();
+                for (index, next) in std::iter::once((i, plan.target)).chain(plan.group) {
+                    let window = &mut self.windows[index];
+                    window.retarget(self.animation, now);
+                    window.rect = next;
+                }
+                actions.push(Action::Redraw);
+                self.reveal_window(desktop, plan.target, axis, dir, actions);
+            }
+            Step::Resize | Step::ResizeBoundary => {
+                let Some(i) = self.focused_index(desktop) else {
+                    return;
+                };
+                let Window { id, rect, .. } = self.windows[i];
+                let held = self.seats[desktop.seat]
+                    .key_edges
+                    .get(&id)
+                    .map_or(0, |e| e[axis]);
+                let edge = if held == 0 { dir } else { held };
+                let delta = if step == Step::ResizeBoundary {
+                    let Some(d) = distance(Some((i, edge))) else {
+                        return;
+                    };
+                    d
+                } else {
+                    unit
+                };
+                let limits = desktop.size_limits(id).unwrap();
+                let next = geometry::resized(rect, axis, edge, delta, grid, limits.axis(axis));
+                if next != rect {
+                    self.place(id, next, resizing(false), actions);
+                    self.seats[desktop.seat].key_edges.entry(id).or_default()[axis] = edge;
+                }
+            }
         }
-        let mut delta = [0; 2];
-        delta[axis] = distance;
-        self.move_view(desktop, delta, None, actions);
     }
 }
 

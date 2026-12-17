@@ -79,6 +79,19 @@ pub(super) enum Mode {
     CarryResize,
 }
 
+/// Keyboard operations are resolved at binding time, independently of mouse modes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Step {
+    Pan,
+    PanBoundary,
+    Carry,
+    Swap,
+    Resize,
+    ResizeBoundary,
+    Focus,
+    FocusVisible,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     Terminal,
@@ -89,16 +102,13 @@ pub(super) enum Command {
     Restore,
     Management(String),
     ResetView,
-    Step(Mode, usize, i8, bool),
-    Focus(usize, i8, bool),
+    Step(Step, usize, i8),
 }
 
 impl Command {
     pub fn repeat(&self) -> Option<InputDisposition> {
         match self {
-            Self::Step(_, axis, ..) | Self::Focus(axis, ..) => {
-                Some(InputDisposition::RepeatDirection(*axis))
-            }
+            Self::Step(_, axis, _) => Some(InputDisposition::RepeatDirection(*axis)),
             Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown)) => {
                 Some(InputDisposition::Repeat)
             }
@@ -235,50 +245,35 @@ impl Bindings {
             }
         }
         let focus = [
-            parse_mode(&s.focus, main)?,
-            parse_mode(&s.focus_visible, main)?,
+            (parse_mode(&s.focus, main)?, Step::Focus),
+            (parse_mode(&s.focus_visible, main)?, Step::FocusVisible),
         ];
-        for (name, axis, direction) in directions {
-            let key = trigger(name, main)?;
-            for (index, modifiers) in focus.into_iter().enumerate() {
-                bind(
-                    Chord {
-                        modifiers,
-                        prefix: None,
-                        key,
-                    },
-                    Command::Focus(axis, direction, index == 1),
-                    name,
-                )?;
+        let mut steps = focus.to_vec();
+        for (&mods, &mode) in &modes {
+            let (single, boundary) = match mode {
+                Mode::Pan => (Step::Pan, Step::PanBoundary),
+                Mode::Carry => (Step::Carry, Step::Swap),
+                Mode::Resize => (Step::Resize, Step::ResizeBoundary),
+                Mode::CarryResize => continue,
+            };
+            steps.push((mods, single));
+            // Explicit bindings take precedence over implicit Shift shortcuts.
+            let shifted = mods | SHIFT;
+            if !focus.iter().any(|&(m, _)| m == shifted)
+                && modes.get(&shifted).is_none_or(|m| *m == Mode::CarryResize)
+            {
+                steps.push((shifted, boundary));
             }
         }
-        for (&modifiers, &mode) in &modes {
-            if mode == Mode::CarryResize {
-                continue;
-            }
-            for (name, axis, direction) in directions {
-                let key = trigger(name, main)?;
-                for shifted in [false, true] {
-                    // An explicitly assigned Shift chord owns its arrows.
-                    if shifted
-                        && (focus.contains(&(modifiers | SHIFT))
-                            || modes
-                                .get(&(modifiers | SHIFT))
-                                .is_some_and(|m| *m != Mode::CarryResize))
-                    {
-                        continue;
-                    }
-                    let chord = Chord {
-                        modifiers: modifiers | if shifted { SHIFT } else { 0 },
-                        prefix: None,
-                        key,
-                    };
-                    bind(
-                        chord,
-                        Command::Step(mode, axis, direction, shifted),
-                        &format!("{mode:?}+{}{name}", if shifted { "Shift+" } else { "" }),
-                    )?;
-                }
+        for (name, axis, direction) in directions {
+            let key = trigger(name, main)?;
+            for &(modifiers, step) in &steps {
+                let chord = Chord {
+                    modifiers,
+                    prefix: None,
+                    key,
+                };
+                bind(chord, Command::Step(step, axis, direction), name)?;
             }
         }
         // Dedicated hardware keys remain available during grabs and with modifiers.
@@ -543,13 +538,13 @@ mod tests {
         assert_eq!(b.key(114, true, false), (Forward, None));
         assert_eq!(
             b.key(46, true, false).1,
-            Some(Command::Step(Mode::Pan, 0, 1, false))
+            Some(Command::Step(Step::Pan, 0, 1))
         );
         b.key(62, true, false);
         assert_eq!(b.key(24, true, false).1, Some(Command::Terminal));
         assert_eq!(
             b.key(46, true, false).1,
-            Some(Command::Step(Mode::Resize, 0, 1, false))
+            Some(Command::Step(Step::Resize, 0, 1))
         );
         b.key(62, false, false);
         b.key(105, true, false);
@@ -558,7 +553,10 @@ mod tests {
         b.key(64, true, false);
         assert!(b.zoom());
         assert_eq!(b.mode(), Some(Mode::CarryResize));
-        assert_eq!(b.key(46, true, false).1, Some(Command::Focus(0, 1, false)));
+        assert_eq!(
+            b.key(46, true, false).1,
+            Some(Command::Step(Step::Focus, 0, 1))
+        );
         b.key(134, false, false);
         assert_eq!(b.mode(), None);
     }
@@ -576,13 +574,13 @@ mod tests {
         for (key, axis, direction) in [(113, 0, -1), (114, 0, 1), (111, 1, 1), (116, 1, -1)] {
             assert_eq!(
                 b.key(key, true, false).1,
-                Some(Command::Focus(axis, direction, false))
+                Some(Command::Step(Step::Focus, axis, direction))
             );
             b.key(key, false, false);
             b.key(62, true, false);
             assert_eq!(
                 b.key(key, true, false).1,
-                Some(Command::Focus(axis, direction, true))
+                Some(Command::Step(Step::FocusVisible, axis, direction))
             );
             b.key(key, false, false);
             b.key(62, false, false);
