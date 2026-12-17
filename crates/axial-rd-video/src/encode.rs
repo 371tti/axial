@@ -429,7 +429,7 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
                 .flat_map(|p| &p[..3])
                 .map(|v| v.abs_diff(expected))
                 .max()
-                .unwrap();
+                .expect("decoded test region contains RGB samples");
             g.unmap_memory(memory);
             ensure!(max < 5, "decoded frame differs by {max}");
         }

@@ -138,7 +138,10 @@ impl Viewport {
 impl AxialWm {
     pub(super) fn start_view(&mut self, desktop: &DesktopView<'_>) -> &mut Viewport {
         let now = Instant::now();
-        let view = self.views.get_mut(&desktop.viewport).unwrap();
+        let view = self
+            .views
+            .get_mut(&desktop.viewport)
+            .expect("active viewport is registered");
         let (from, grid_from, _) = view.at(self.animation, now);
         view.motion = Some(ViewMotion {
             start: now,
@@ -415,12 +418,32 @@ mod tests {
         // x(t) = t^3. At 125 ms t is 1/2 and y(t) = 7/8.
         config.easing = [0., 1., 0., 1.];
         let now = start + Duration::from_millis(125);
-        assert_eq!(config.sample(start, now).unwrap().value(), 0.875);
+        assert_eq!(
+            config
+                .sample(start, now)
+                .expect("curve is active at 125 ms")
+                .value(),
+            0.875
+        );
         config.easing = [0., 0., 1., 1.];
-        assert!((config.sample(start, now).unwrap().value() - 0.125).abs() < 1e-6);
+        assert!(
+            (config
+                .sample(start, now)
+                .expect("linear animation is active at 125 ms")
+                .value()
+                - 0.125)
+                .abs()
+                < 1e-6
+        );
         config.easing = [1., 0., 0., 1.];
         let mid = start + Duration::from_millis(500);
-        assert_eq!(config.sample(start, mid).unwrap().value(), 0.5);
+        assert_eq!(
+            config
+                .sample(start, mid)
+                .expect("animation is active at its midpoint")
+                .value(),
+            0.5
+        );
         assert!(
             config
                 .sample(start, start + Duration::from_secs(1))
@@ -461,7 +484,8 @@ mod tests {
     #[test]
     fn reanchored_camera_and_grid_follow_the_same_screen_path_as_vertices() {
         let mut view = Viewport::new(
-            axial_management::Rect::new([1 << 60, -(1 << 60) - 1080], [1920, 1080]).unwrap(),
+            axial_management::Rect::new([1 << 60, -(1 << 60) - 1080], [1920, 1080])
+                .expect("valid distant viewport"),
             [1; 2],
         );
         let point = [(1 << 60) + 256, -(1 << 60) + 512];
@@ -469,7 +493,10 @@ mod tests {
         let normal = view.camera();
         view.mod_zoom(0.9);
         let middle = camera_at(normal, view.camera(), 0.7);
-        view.rect = view.rect.translated([128, 0]).unwrap();
+        view.rect = view
+            .rect
+            .translated([128, 0])
+            .expect("pan stays within World bounds");
         view.zoom_at(cursor, 2.75);
         let end = view.camera();
         let project = |camera: Camera| camera.screen_position(point, [0.; 2]);
@@ -489,7 +516,7 @@ mod tests {
     #[test]
     fn viewport_outline_tracks_the_normal_view_under_zoom_and_pan() {
         let mut view = Viewport::new(
-            axial_management::Rect::new([100, -690], [960, 640]).unwrap(),
+            axial_management::Rect::new([100, -690], [960, 640]).expect("valid outline viewport"),
             [1; 2],
         );
         let cursor = [320., 240.];
@@ -514,7 +541,10 @@ mod tests {
         assert!((outline[3][1] - 26.).abs() < 1e-9);
         assert_eq!(&outline[3][2..], [2., 572.]);
 
-        view.rect = view.rect.translated([40, 24]).unwrap();
+        view.rect = view
+            .rect
+            .translated([40, 24])
+            .expect("pan stays within World bounds");
         let outline: Vec<_> = border
             .rectangles(view.camera().viewport_rect(view.normal(), [960, 640]))
             .collect();

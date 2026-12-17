@@ -9,3 +9,6 @@ ash = "0.38"
 nix = { version = "0.31", default-features = false, features = ["ioctl", "time"] }
 rspirv = "0.13"
 tempfile = "3"
+
+[lints]
+workspace = true

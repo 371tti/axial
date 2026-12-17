@@ -790,9 +790,9 @@ impl Desktop {
                         states
                             .data_map
                             .get::<CursorImageSurfaceData>()
-                            .unwrap()
+                            .expect("cursor surface has cursor image state")
                             .lock()
-                            .unwrap()
+                            .expect("Wayland surface state lock is not poisoned")
                             .hotspot
                     });
                     let mut result = Ok(());

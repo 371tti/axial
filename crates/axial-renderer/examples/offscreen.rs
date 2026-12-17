@@ -220,7 +220,10 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 items.push(cursor);
             }
             let actual = renderer.render_offscreen(target, &items, 0.)?;
-            let area = renderer.timing().unwrap().redraw_pixels;
+            let area = renderer
+                .timing()
+                .expect("timing enabled for the completed frame")
+                .redraw_pixels;
             match i {
                 0 | 1 => assert_eq!(area, 147 * 103),
                 12.. => assert_eq!(area, 0),

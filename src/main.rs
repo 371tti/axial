@@ -270,7 +270,7 @@ mod tests {
             "--config",
             "other",
         ])
-        .unwrap();
+        .expect("session options and child arguments should parse");
         assert_eq!(args.secondary, ["DP-1", "60", "-120", "0"]);
         assert_eq!(args.command, ["app", "--config", "other"]);
         assert!(Args::try_parse_from(["axial", "--probe", "card", "--agent", "alice"]).is_err());
@@ -279,8 +279,14 @@ mod tests {
 
     #[test]
     fn parses_positive_fixed_grid_dimensions() {
-        assert_eq!(parse_size("128x96").unwrap(), [128, 96]);
-        assert_eq!(parse_size("2147483647x1").unwrap(), [i32::MAX as u32, 1]);
+        assert_eq!(
+            parse_size("128x96").expect("valid grid dimensions"),
+            [128, 96]
+        );
+        assert_eq!(
+            parse_size("2147483647x1").expect("maximum grid width is valid"),
+            [i32::MAX as u32, 1]
+        );
         assert!(parse_size("0x1").is_err());
         assert!(parse_size("1x2147483648").is_err());
         assert!(parse_size("1X2").is_err());

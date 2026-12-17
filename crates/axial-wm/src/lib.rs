@@ -257,7 +257,9 @@ impl AxialWm {
             rect,
             delta,
             self.grid,
-            desktop.size_limits(id).unwrap(),
+            desktop
+                .size_limits(id)
+                .expect("resize target belongs to the desktop"),
             gesture.drag.is_none(),
         );
         if next != rect {
@@ -464,7 +466,8 @@ impl WindowManager for AxialWm {
                     Some(Command::ResetView) => {
                         self.finish(desktop, actions);
                         let reset = Viewport::new(
-                            Rect::new([0; 2], desktop.output_size).unwrap(),
+                            Rect::new([0; 2], desktop.output_size)
+                                .expect("active output has nonzero dimensions"),
                             self.grid,
                         );
                         self.start_view(desktop).rect = reset.rect;
@@ -492,7 +495,7 @@ impl WindowManager for AxialWm {
                         (position[0] - last[0]) / view.scale,
                         (last[1] - position[1]) / view.scale,
                     ];
-                    let id = gesture.target.unwrap();
+                    let id = gesture.target.expect("active drag has a target window");
                     if gesture.resize.is_some() {
                         self.resize_motion(desktop, id, world, actions);
                     } else {

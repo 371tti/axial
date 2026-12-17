@@ -106,7 +106,7 @@ pub(super) fn initial_rect(
         let cells = (size[i].min(area.size()[i]) + g / 2) / g;
         cells.clamp(first, last) * g
     });
-    let shape = Rect::new([0; 2], size).unwrap();
+    let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
     let center = shape.centered_origin(area, grid, [0; 2]);
     let offset = [0, 1].map(|i| {
         let space = if i == 0 {
@@ -117,7 +117,8 @@ pub(super) fn initial_rect(
         let step = i64::from(grid[i]);
         (space.max(0) / step).min(cascade as i64) * step
     });
-    Rect::new([center[0] + offset[0], center[1] - offset[1]], size).unwrap()
+    Rect::new([center[0] + offset[0], center[1] - offset[1]], size)
+        .expect("cascade offset stays within available space")
 }
 
 /// Quantize the total displacement, not each individual device sample.
@@ -226,7 +227,7 @@ mod tests {
 
     #[test]
     fn mod_keeps_the_center_fixed_then_the_wheel_keeps_the_pointer_fixed() {
-        let rect = Rect::new([1 << 60, -(1 << 60)], [801, 601]).unwrap();
+        let rect = Rect::new([1 << 60, -(1 << 60)], [801, 601]).expect("valid distant rectangle");
         let mut view = Viewport::new(rect, [1; 2]);
         let center = [rect.origin()[0] + 400, rect.origin()[1] + 300];
         view.mod_zoom(0.5);
@@ -234,7 +235,10 @@ mod tests {
             view.camera().screen_position(center, [0.5; 2]),
             [400.5, 300.5]
         );
-        let point = rect.translated([-400, -300]).unwrap().origin();
+        let point = rect
+            .translated([-400, -300])
+            .expect("translation stays within World bounds")
+            .origin();
         let cursor = view.camera().screen_position(point, [0.; 2]);
         for scale in [1., 2.75] {
             view.zoom_at(cursor, scale);
@@ -268,10 +272,12 @@ mod tests {
             min: [1; 2],
             max: [2000; 2],
         };
-        let r = Rect::new([128, 240], [512, 384]).unwrap();
+        let r = Rect::new([128, 240], [512, 384]).expect("valid resize target");
         let r = drag.motion(r, [-65., 0.], [128, 48], limits, true);
         assert_eq!(r.origin(), [0, 240]);
-        let moved = r.translated([256, -480]).unwrap();
+        let moved = r
+            .translated([256, -480])
+            .expect("carried window stays within World bounds");
         let smaller = drag.motion(moved, [128., 25.], [128, 48], limits, true);
         assert_eq!(smaller.origin(), [384, -240]);
         assert_eq!(smaller.end(), [896, 192]);
@@ -280,30 +286,39 @@ mod tests {
     #[test]
     fn odd_margins_and_panel_are_outside_usable_grid() {
         let grid = [120, 135];
-        let view = Viewport::new(Rect::new([0, 0], [2161, 3841]).unwrap(), grid);
+        let view = Viewport::new(
+            Rect::new([0, 0], [2161, 3841]).expect("valid portrait viewport"),
+            grid,
+        );
         assert_eq!(view.rect.origin(), [0, -30]);
         assert_eq!(
-            usable(view.rect, [0, 0, 2161, 3841], grid).unwrap(),
-            Rect::new([0, 0], [2160, 3780]).unwrap()
+            usable(view.rect, [0, 0, 2161, 3841], grid)
+                .expect("whole cells fit inside the viewport"),
+            Rect::new([0, 0], [2160, 3780]).expect("valid inset grid")
         );
         assert_eq!(
-            usable(view.rect, [0, 32, 2161, 3809], grid).unwrap().end(),
+            usable(view.rect, [0, 32, 2161, 3809], grid)
+                .expect("panel leaves room for the grid")
+                .end(),
             [2160, 3645]
         );
     }
 
     #[test]
     fn shrinking_past_the_fixed_edge_stops_at_one_cell() {
-        let r = Rect::new([-240, -270], [240, 270]).unwrap();
+        let r = Rect::new([-240, -270], [240, 270]).expect("valid two-cell window");
         let r = resized(r, 0, -1, 480, 120, [1, 2000]);
         let r = resized(r, 1, 1, -540, 135, [1, 2000]);
-        assert_eq!(r, Rect::new([-120, -270], [120, 135]).unwrap());
+        assert_eq!(
+            r,
+            Rect::new([-120, -270], [120, 135]).expect("valid one-cell window")
+        );
         assert_eq!(resized(r, 0, -1, 120, 120, [1, 2000]), r);
     }
 
     #[test]
     fn off_grid_resize_snaps_in_both_directions_and_respects_limits() {
-        let r = Rect::new([128, 256], [300, 223]).unwrap();
+        let r = Rect::new([128, 256], [300, 223]).expect("valid off-grid window");
         assert_eq!(resized(r, 0, 1, 128, 128, [200, 500]).size()[0], 384);
         assert_eq!(resized(r, 0, 1, -128, 128, [200, 500]).size()[0], 256);
         assert_eq!(resized(r, 0, 1, 384, 128, [200, 500]).size()[0], 500);

@@ -3,7 +3,8 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     let source = "src/shader.slang";
     println!("cargo:rerun-if-changed={source}");
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let output =
+        PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR for build scripts"));
 
     for (entry, stage, file, define) in [
         ("vertexMain", "vertex", "vertex.spv", None),

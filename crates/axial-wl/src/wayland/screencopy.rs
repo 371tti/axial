@@ -109,7 +109,10 @@ impl Copies {
                 CaptureTarget {
                     output: Some((global, output.clone())),
                     size: {
-                        let size = output.current_mode().unwrap().size;
+                        let size = output
+                            .current_mode()
+                            .expect("output has a current mode")
+                            .size;
                         [size.w as u32, size.h as u32]
                     },
                     viewers,
@@ -338,10 +341,10 @@ pub(super) fn identify(client: &Client, display: &DisplayHandle) {
     if portal {
         client
             .get_data::<ClientState>()
-            .unwrap()
+            .expect("client has initialized protocol state")
             .capture
             .set(Access::Portal)
-            .unwrap();
+            .expect("client capture access is assigned once");
     }
 }
 
@@ -431,7 +434,10 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
-                let viewport = source.data::<SourceBinding>().unwrap().clone();
+                let viewport = source
+                    .data::<SourceBinding>()
+                    .expect("capture source has a binding")
+                    .clone();
                 let session = init.init(
                     session,
                     Capture {
@@ -481,7 +487,10 @@ impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
                     dirty: Arc::new(AtomicBool::new(true)),
                 },
             );
-            if std::mem::replace(&mut *used.lock().unwrap(), true) {
+            if std::mem::replace(
+                &mut *used.lock().expect("shared state mutex is not poisoned"),
+                true,
+            ) {
                 cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
             }
             session.stopped();
@@ -512,7 +521,10 @@ impl Dispatch<Session, Capture> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let session::Request::CreateFrame { frame } = req {
-            let mut current = data.current.lock().unwrap();
+            let mut current = data
+                .current
+                .lock()
+                .expect("shared state mutex is not poisoned");
             if current.as_ref().is_some_and(Resource::is_alive) {
                 session.post_error(session::Error::DuplicateFrame, "previous frame still alive");
                 return;
@@ -544,7 +556,9 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        let mut data = attachment.lock().unwrap();
+        let mut data = attachment
+            .lock()
+            .expect("shared state mutex is not poisoned");
         if matches!(req, frame::Request::Destroy) {
             return;
         }
@@ -742,7 +756,7 @@ impl WaylandControl {
                 for session in sessions {
                     session
                         .data::<Capture>()
-                        .unwrap()
+                        .expect("capture session has capture state")
                         .dirty
                         .store(true, Relaxed);
                 }
@@ -775,7 +789,11 @@ impl WaylandControl {
         let req = copies.pending.remove(index);
         // Consume damage at submission. Changes while the GPU is busy remain pending.
         req.frame.set_dirty(false);
-        let destination = req.destination.as_ref().unwrap().clone();
+        let destination = req
+            .destination
+            .as_ref()
+            .expect("capture frame has a destination")
+            .clone();
         let cursor = req.cursor;
         copies.gpu = Some(req);
         Some((cursor, destination))
@@ -915,7 +933,10 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
-        let mode = view.output.current_mode().unwrap();
+        let mode = view
+            .output
+            .current_mode()
+            .expect("output has a current mode");
         output.geometry(
             0,
             0,
@@ -1004,9 +1025,12 @@ impl Dispatch<XdgOutputs, ()> for ProtocolState {
     ) {
         match request {
             xdg::Request::GetXdgOutput { id, output } if output.data::<Viewport>().is_some() => {
-                let view = &output.data::<Viewport>().unwrap().output;
+                let view = &output
+                    .data::<Viewport>()
+                    .expect("output has viewport metadata")
+                    .output;
                 let xdg = init.init(id, ());
-                let size = view.current_mode().unwrap().size;
+                let size = view.current_mode().expect("output has a current mode").size;
                 xdg.logical_position(0, 0);
                 xdg.logical_size(size.w, size.h);
                 if xdg.version() >= 2 {

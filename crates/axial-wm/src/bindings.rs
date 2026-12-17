@@ -439,7 +439,12 @@ fn trigger(name: &str, main: ModKey) -> Result<u32, String> {
 
 fn parse_chord(value: &str, main: ModKey) -> Result<Chord, String> {
     let mut parts = value.split('+').map(str::trim);
-    let key = trigger(parts.next_back().unwrap(), main)?;
+    let key = trigger(
+        parts
+            .next_back()
+            .expect("split always yields at least one field"),
+        main,
+    )?;
     let mut modifiers = 0;
     let mut prefix = None;
     for part in parts {
@@ -489,7 +494,7 @@ mod tests {
 
     #[test]
     fn home_alone_is_forwarded_but_home_enter_is_a_single_command() {
-        let mut bindings = Bindings::new(Shortcuts::default()).unwrap();
+        let mut bindings = Bindings::new(Shortcuts::default()).expect("valid default shortcuts");
         assert_eq!(bindings.key(110, true, false), (DeferKey, None));
         assert_eq!(bindings.key(110, false, false), (Forward, None));
         assert_eq!(bindings.key(36, true, false), (Forward, None));
@@ -513,7 +518,7 @@ mod tests {
                 commands: BTreeMap::new(), // Home+Enter is also Mod+Enter here.
                 ..Default::default()
             })
-            .unwrap();
+            .expect("Home is a valid Mod key");
             b.key(110, true, false);
             assert_eq!(b.mode(), Some(Mode::Pan));
             assert_eq!(b.key(36, true, false), (Consume, Some(Command::Terminal)));
@@ -529,7 +534,7 @@ mod tests {
             zoom: "Mod+Ctrl".into(),
             ..Default::default()
         })
-        .unwrap();
+        .expect("valid remapped shortcuts");
         b.key(133, true, false);
         b.key(134, true, false);
         b.key(133, false, false);
@@ -567,7 +572,7 @@ mod tests {
             carry_resize: "Mod+Alt+Shift".into(),
             ..Default::default()
         })
-        .unwrap();
+        .expect("valid carry-resize binding");
         for key in [133, 37, 64] {
             b.key(key, true, false);
         }

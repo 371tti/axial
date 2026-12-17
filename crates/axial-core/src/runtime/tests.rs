@@ -143,7 +143,10 @@ impl WindowManager for FixedLayout {
                         outline: None,
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
-                        size: w.size.unwrap().map(|n| f64::from(n) * 2.),
+                        size: w
+                            .size
+                            .expect("mapped test window has a layout size")
+                            .map(|n| f64::from(n) * 2.),
                         transition: None,
                         effect: Default::default(),
                     })
@@ -198,7 +201,7 @@ impl Dispatch<ZxdgToplevelDecorationV1, ()> for Client {
     ) {
         if let deco::Event::Configure { mode } = e {
             assert!(!s.configured);
-            s.decoration = Some(mode.into_result().unwrap());
+            s.decoration = Some(mode.into_result().expect("valid XDG decoration mode"));
         }
     }
 }
@@ -298,9 +301,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         match e {
             wl_pointer::Event::Enter { serial, .. } => s.pointer_enter = Some(serial),
             wl_pointer::Event::Leave { .. } => s.pointer_enter = None,
-            wl_pointer::Event::Button { state, .. } => s
-                .button_states
-                .push(state.into_result().unwrap() == wl_pointer::ButtonState::Pressed),
+            wl_pointer::Event::Button { state, .. } => s.button_states.push(
+                state.into_result().expect("valid pointer button state")
+                    == wl_pointer::ButtonState::Pressed,
+            ),
             wl_pointer::Event::Axis { time, .. } => s.axis_times.push(time),
             _ => {}
         }
@@ -324,7 +328,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             } => {
                 s.key_serial = Some(serial);
                 s.key_devices.push(device.id().protocol_id());
-                s.keys.push((key, state.into_result().unwrap()));
+                s.keys.push((
+                    key,
+                    state.into_result().expect("server sends a valid key state"),
+                ));
             }
             _ => {}
         }
@@ -428,6 +435,12 @@ const MODE: OutputMode = OutputMode {
     refresh_millihz: 60_000,
 };
 
+fn read_events(conn: &Connection) -> std::result::Result<usize, WaylandError> {
+    conn.prepare_read()
+        .expect("test client has dispatched pending events before reading")
+        .read()
+}
+
 fn connect(
     server: &mut WaylandControl,
     socket: &ListeningSocket,
@@ -459,7 +472,7 @@ fn registry_for(
     conn.flush()?;
     server.dispatch();
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
     let mut client = Client::default();
     queue.dispatch_pending(&mut client)?;
     Ok((conn, qh, registry, client))
@@ -502,7 +515,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        conn.prepare_read().unwrap().read()?;
+        read_events(&conn)?;
         queue.dispatch_pending(client)?;
         Ok(())
     };
@@ -526,7 +539,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
             WlEvent::SurfaceCommitted(c) => Some(c.surface),
             _ => None,
         })
-        .unwrap();
+        .expect("pointer warp test commits a surface");
     let point = |server: &mut WaylandControl| {
         server.pointer_motion([5.; 2], Some((surface.clone(), [3.; 2])), 1);
     };
@@ -567,7 +580,9 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 2]);
     assert_eq!(client.keys[0].0, 30);
 
-    let serial = client.pointer_enter.unwrap();
+    let serial = client
+        .pointer_enter
+        .expect("test client must have entered the pointer surface");
     warp.warp_pointer(&window, &pointer, 1.5, 2., serial);
     sync(&mut server, &mut client)?;
     assert_eq!(
@@ -632,7 +647,7 @@ fn keyboard_advertises_repeat_rate_and_delay_in_wire_order() -> Result<()> {
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        conn.prepare_read().unwrap().read()?;
+        read_events(&conn)?;
         queue.dispatch_pending(&mut client)?;
         assert_eq!(
             client.repeat,
@@ -670,15 +685,17 @@ fn layer_size_validation_ends_at_role_destruction_and_resumes_on_reuse() -> Resu
     conn.flush()?;
     server.dispatch();
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
 
     let fresh: ZwlrLayerSurfaceV1 = create();
     surface.commit();
     conn.flush()?;
     server.dispatch();
     server.flush()?;
-    assert!(conn.prepare_read().unwrap().read().is_err());
-    let err = conn.protocol_error().unwrap();
+    assert!(read_events(&conn).is_err());
+    let err = conn
+        .protocol_error()
+        .expect("invalid request produces a protocol error");
     assert_eq!(
         (err.object_id, err.code),
         (fresh.id().protocol_id(), Error::InvalidSize as u32)
@@ -724,8 +741,10 @@ fn invalid_geometry_and_size_hints_only_disconnect_the_offending_client() -> Res
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        assert!(conn.prepare_read().unwrap().read().is_err());
-        let err = conn.protocol_error().unwrap();
+        assert!(read_events(&conn).is_err());
+        let err = conn
+            .protocol_error()
+            .expect("invalid request produces a protocol error");
         assert_eq!((err.object_id, err.code), (id.protocol_id(), code));
     }
     Ok(())
@@ -955,7 +974,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // The focus ring follows XDG geometry, including its offset from the
     // buffer. The covered edge still belongs to the same input surface.
     let edge = [8., 7.];
-    let hit = server.desktop.hit_on(&layout, None, edge, 0)?.unwrap();
+    let hit = server
+        .desktop
+        .hit_on(&layout, None, edge, 0)?
+        .expect("test pointer position intersects a window");
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
@@ -975,7 +997,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     };
     w.outline = None;
     // A window copy is clipped to its own geometry, independent of the camera.
-    let id = server.desktop.windows.keys().copied().next().unwrap();
+    let id = server
+        .desktop
+        .windows
+        .keys()
+        .copied()
+        .next()
+        .expect("test server has a mapped window");
     let (window, size) = server.desktop.draw_window(id, None)?;
     assert_eq!(size, [3, 3]);
     let target = server.renderer.ensure_virtual_target(size)?;
@@ -1093,7 +1121,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .hit_at(&layout, None, [17., 15.])?
-            .unwrap()
+            .expect("test point lands within the rendered scene")
             .surface
             .id()
             .protocol_id()
@@ -1156,15 +1184,16 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(client.relative, [[1., 2., 3., 4.]]);
     assert_eq!(server.wm.relative_motion, Some(delta));
     assert_eq!(server.desktop.pointer, [12., 15.]);
-    let hit = server.desktop.hit(&layout, None)?.unwrap();
+    let hit = server
+        .desktop
+        .hit(&layout, None)?
+        .expect("test pointer position intersects a window");
+    let hit_window = hit.window.expect("subsurface hit belongs to the toplevel");
     assert_eq!(hit.surface.id().protocol_id(), child.id().protocol_id());
     assert_eq!(hit.local, [0.25, 1.25]);
     assert_eq!(server.control.pointer_focus().as_ref(), Some(&hit.surface));
     assert_eq!(
-        server
-            .desktop
-            .view(&server.control)
-            .size_limits(hit.window.unwrap()),
+        server.desktop.view(&server.control).size_limits(hit_window),
         Some(axial_management::SizeLimits {
             min: [2, 1],
             max: [i32::MAX as u32, 3]
@@ -1174,7 +1203,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // Surface-local coordinates on a magnified subsurface. A button grab
     // preserves focus, but must not authorize an out-of-bounds warp.
     let warp: WpPointerWarpV1 = registry.bind(client.globals["wp_pointer_warp_v1"], 1, &qh, ());
-    let serial = client.pointer_enter.unwrap();
+    let serial = client
+        .pointer_enter
+        .expect("test client must have entered the pointer surface");
     server.button(272, true, 3)?;
     warp.warp_pointer(&child, &pointer, 0.5, 0.5, serial);
     sync(&mut client, &mut server)?;
@@ -1261,7 +1292,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // A WM decoration blocks new clicks but must not steal an implicit grab.
     let [x, y] = layout.camera.origin;
     layout.items.push(LayoutItem::Rectangle(RectanglePlacement {
-        rect: axial_management::Rect::new([x + 6, y - 8], [2, 2]).unwrap(),
+        rect: axial_management::Rect::new([x + 6, y - 8], [2, 2])
+            .expect("test rectangle has valid dimensions"),
         color: [1.; 4],
         effect: Default::default(),
     }));
@@ -1275,8 +1307,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let target = |rt: &Runtime<FixedLayout>| {
         rt.desktop
             .hit(&layout, None)
-            .unwrap()
-            .unwrap()
+            .expect("test layout hit testing succeeds")
+            .expect("test point intersects a surface")
             .surface
             .id()
             .protocol_id()
@@ -1336,7 +1368,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert!(!server.desktop.dirty.is_empty());
     server.refresh_pointer(&layout)?;
-    let focus = server.control.pointer_focus().unwrap();
+    let focus = server
+        .control
+        .pointer_focus()
+        .expect("test pointer focus must be established");
     assert_eq!(focus.id().protocol_id(), root.id().protocol_id());
 
     // Desynchronizing publishes cached changes, but not later pending requests.
@@ -1352,7 +1387,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
 
     // Cursor offsets change the hotspot for the whole tree, independently
     // of the zoomed window beneath it and of the current cursor buffer.
-    let serial = client.pointer_enter.unwrap();
+    let serial = client
+        .pointer_enter
+        .expect("test client must have entered the pointer surface");
     let shapes: WpCursorShapeManagerV1 =
         registry.bind(client.globals["wp_cursor_shape_manager_v1"], 1, &qh, ());
     let device = shapes.get_pointer(&pointer, &qh, ());
@@ -1410,10 +1447,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(server.desktop.draw(&layout)?.items.len(), 3);
 
     // A key-triggered menu uses the serial actually delivered to this client.
-    server.focus(Some(hit.window.unwrap()))?;
+    server.focus(Some(hit_window))?;
     assert_eq!(
         server.desktop.view(&server.control).focused_window,
-        Some(hit.window.unwrap())
+        Some(hit_window)
     );
     server.control.keyboard_input(
         38_u32.into(),
@@ -1427,12 +1464,22 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let menu = comp.create_surface(&qh, ());
     let menu_shell = xdg.get_xdg_surface(&menu, &qh, ());
     let popup = menu_shell.get_popup(Some(&shell), &positioner, &qh, ());
-    popup.grab(&seat, client.key_serial.unwrap());
+    popup.grab(
+        &seat,
+        client
+            .key_serial
+            .expect("test client must have a valid keyboard serial"),
+    );
     menu.commit();
     sync(&mut client, &mut server)?;
     assert!(server.control.pointer_is_grabbed() && server.control.keyboard_is_grabbed());
     assert_eq!(
-        server.control.keyboard_focus().unwrap().id().protocol_id(),
+        server
+            .control
+            .keyboard_focus()
+            .expect("popup grab must focus the keyboard")
+            .id()
+            .protocol_id(),
         menu.id().protocol_id()
     );
     popup.destroy();
@@ -1466,7 +1513,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             91,
         );
         sync(&mut client, &mut server)?;
-        let serial = if valid { client.key_serial.unwrap() } else { 0 };
+        let serial = if valid {
+            client
+                .key_serial
+                .expect("test client must have a valid keyboard serial")
+        } else {
+            0
+        };
         server.control.keyboard_input(
             38_u32.into(),
             smithay::backend::input::KeyState::Released,
@@ -1477,7 +1530,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         token.set_surface(&root);
         token.commit();
         sync(&mut client, &mut server)?;
-        let value = client.token.take().unwrap();
+        let value = client
+            .token
+            .take()
+            .expect("accepted activation token is consumed exactly once");
         if !focused {
             server.control.focus(None);
         }
@@ -1495,14 +1551,14 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // Repeated keyboard resizes must accumulate across both unacknowledged
     // configures and the gap between ack and buffer commit.
     server.control.configure(
-        server.desktop.toplevel(hit.window.unwrap())?,
+        server.desktop.toplevel(hit_window)?,
         Some([5, 3]),
         None,
         None,
         Some(true),
     )?;
     server.control.configure(
-        server.desktop.toplevel(hit.window.unwrap())?,
+        server.desktop.toplevel(hit_window)?,
         Some([6, 3]),
         None,
         None,
@@ -1512,7 +1568,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window.unwrap()),
+            .pending_size(hit_window),
         Some([6, 3])
     );
     sync(&mut client, &mut server)?;
@@ -1521,7 +1577,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window.unwrap()),
+            .pending_size(hit_window),
         Some([6, 3])
     );
     server.control.begin_frame(0, list.visible.clone());
@@ -1534,7 +1590,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit.window.unwrap()),
+            .pending_size(hit_window),
         None
     );
     // Focus-only configures must not stretch the 3x3 client back to 6x3.
@@ -1592,7 +1648,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .visible
         .iter()
         .find(|s| server.desktop.id(s) == hit.window)
-        .unwrap()
+        .expect("hit window is visible in the preview")
         .clone()]);
     server.control.begin_frame(0, HashSet::new());
     server.control.begin_previews(0, &preview, &HashSet::new());
@@ -1662,9 +1718,14 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let LayoutItem::Window(w) = layout.items.remove(0) else {
         unreachable!()
     };
-    layout
-        .items
-        .push(LayoutItem::Snapshot(w, server.wm.closed.take().unwrap()));
+    layout.items.push(LayoutItem::Snapshot(
+        w,
+        server
+            .wm
+            .closed
+            .take()
+            .expect("closed window snapshot is available to the layout test"),
+    ));
     let after = server.desktop.draw(&layout)?;
     assert!(after.visible.is_empty() && after.previews.is_empty());
     assert!(server.desktop.hit(&layout, None)?.is_none());
@@ -1731,7 +1792,7 @@ fn client_decorations_are_configured_before_surface_even_after_recreation() -> R
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        conn.prepare_read().unwrap().read()?;
+        read_events(&conn)?;
         queue.dispatch_pending(&mut client)?;
         assert!(client.configured);
         assert_eq!(client.decoration.take(), Some(deco::Mode::ClientSide));
@@ -1820,7 +1881,7 @@ mod foreign {
         owner.flush()?;
         server.dispatch();
         server.flush()?;
-        owner.prepare_read().unwrap().read()?;
+        read_events(&owner)?;
         queue.dispatch_pending(&mut a)?;
         let (other, _, reg, mut b) = connect(&mut server, &socket, &path)?;
         let mut queue = other.new_event_queue::<Client>();
@@ -1828,7 +1889,13 @@ mod foreign {
         let comp: wl_compositor::WlCompositor = reg.bind(b.globals["wl_compositor"], 5, &qh, ());
         let xdg: xdg_wm_base::XdgWmBase = reg.bind(b.globals["xdg_wm_base"], 1, &qh, ());
         let importer: ZxdgImporterV2 = reg.bind(b.globals["zxdg_importer_v2"], 1, &qh, ());
-        let import = importer.import_toplevel(a.foreign_handle.take().unwrap(), &qh, ());
+        let import = importer.import_toplevel(
+            a.foreign_handle
+                .take()
+                .expect("exported toplevel handle must be available for import"),
+            &qh,
+            (),
+        );
         for _ in 0..2 {
             let child = comp.create_surface(&qh, ());
             xdg.get_xdg_surface(&child, &qh, ()).get_toplevel(&qh, ());
@@ -1852,7 +1919,7 @@ mod foreign {
         owner.flush()?;
         server.dispatch();
         server.flush()?;
-        other.prepare_read().unwrap().read()?;
+        read_events(&other)?;
         queue.dispatch_pending(&mut b)?;
         assert_eq!(b.revoked, 1);
         assert!(tops.iter().all(|t| t.parent().is_none()));
@@ -1979,7 +2046,7 @@ fn only_primary_seat_drives_shell_lock_indicators() -> Result<()> {
         server.keyboard_input(77u32.into(), KeyState::Released, 2);
     }
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
     queue.dispatch_pending(&mut client)?;
     assert_eq!(client.num_lock, [false, true]);
     Ok(())
@@ -2023,14 +2090,16 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     server.dispatch();
     let later = Instant::now() + Duration::from_secs(1);
     assert_eq!(server.idle_deadline(later, true), None);
-    let deadline = server.idle_deadline(later, false).unwrap();
+    let deadline = server
+        .idle_deadline(later, false)
+        .expect("later activity produces an idle deadline");
     assert_eq!(deadline, later + Duration::from_millis(100));
     server.idle_deadline(deadline, false);
     let other = server.add_seat("other", &Default::default())?;
     server.select_seat(other);
     server.input_activity();
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
     queue.dispatch_pending(&mut client)?;
     assert_eq!(client.idle_events, [(true, true), (false, true)]);
     assert_eq!(client.kde_idle, [true]);
@@ -2038,7 +2107,7 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     conn.flush()?;
     server.dispatch();
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
     queue.dispatch_pending(&mut client)?;
     assert_eq!(client.kde_idle, [true, false]);
     assert_eq!(client.idle_events.len(), 2);
@@ -2046,7 +2115,7 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     server.input_activity();
     server.input_activity();
     server.flush()?;
-    conn.prepare_read().unwrap().read()?;
+    read_events(&conn)?;
     queue.dispatch_pending(&mut client)?;
     assert_eq!(&client.idle_events[2..], [(false, false), (true, false)]);
     Ok(())
@@ -2122,7 +2191,7 @@ mod output_management {
             server.dispatch();
             server.disconnect_output(0);
             server.flush()?;
-            conn.prepare_read().unwrap().read()?;
+            read_events(&conn)?;
             queue.dispatch_pending(&mut client)?;
             assert_eq!(
                 (client.finished_modes, client.finished_heads),
@@ -2133,7 +2202,7 @@ mod output_management {
             conn.flush()?;
             server.dispatch();
             server.flush()?;
-            conn.prepare_read().unwrap().read()?;
+            read_events(&conn)?;
             queue.dispatch_pending(&mut client)?;
             assert!(client.synced);
             server.reconnect_output(0, MODE)?;
@@ -2163,7 +2232,7 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        conn.prepare_read().unwrap().read()?;
+        read_events(&conn)?;
         queue.dispatch_pending(client)?;
         Ok(())
     };
@@ -2192,9 +2261,12 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
             WlEvent::SurfaceCommitted(c) => Some(c.surface),
             _ => None,
         })
-        .unwrap();
+        .expect("virtual keyboard test commits a focus surface");
     let _lock = locks.lock(&qh, ());
-    let (fd, size) = client.keymap.take().unwrap();
+    let (fd, size) = client
+        .keymap
+        .take()
+        .expect("test client must receive its keymap");
     for (i, (_, vk)) in keyboards.iter().enumerate() {
         server.select_seat(i);
         server.focus(Some(surface.clone()));
@@ -2298,11 +2370,23 @@ mod workspace {
             server.add_output("DP-6-Viewport", MODE)?;
             server.disconnect_output(0);
             server.flush()?;
-            conn.prepare_read().unwrap().read()?;
+            read_events(&conn)?;
             queue.dispatch_pending(&mut client)?;
             assert_eq!(client.workspace_outputs, [true, false]);
-            assert_eq!(client.primary_outputs.first().unwrap(), "DP-5-Viewport");
-            assert_eq!(client.primary_outputs.last().unwrap(), "DP-6-Viewport");
+            assert_eq!(
+                client
+                    .primary_outputs
+                    .first()
+                    .expect("test client has at least one primary output"),
+                "DP-5-Viewport"
+            );
+            assert_eq!(
+                client
+                    .primary_outputs
+                    .last()
+                    .expect("test client has at least one primary output"),
+                "DP-6-Viewport"
+            );
         }
         Ok(())
     }
@@ -2357,7 +2441,7 @@ mod xdg_extras {
                 WlEvent::ToplevelCreated(t) => Some(t),
                 _ => None,
             })
-            .unwrap();
+            .expect("icon test creates an XDG toplevel");
         let current = || {
             with_states(surface.wl_surface(), |s| {
                 s.cached_state
@@ -2383,9 +2467,11 @@ mod xdg_extras {
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        assert!(conn.prepare_read().unwrap().read().is_err());
+        assert!(read_events(&conn).is_err());
         assert_eq!(
-            conn.protocol_error().unwrap().code,
+            conn.protocol_error()
+                .expect("invalid request produces a protocol error")
+                .code,
             icon::Error::Immutable as u32
         );
         Ok(())
@@ -2414,8 +2500,10 @@ mod xdg_extras {
         conn.flush()?;
         server.dispatch();
         server.flush()?;
-        assert!(conn.prepare_read().unwrap().read().is_err());
-        let error = conn.protocol_error().unwrap();
+        assert!(read_events(&conn).is_err());
+        let error = conn
+            .protocol_error()
+            .expect("invalid request produces a protocol error");
         assert_eq!(error.code, icon::Error::NoBuffer as u32);
         assert_eq!(error.object_id, second.id().protocol_id());
         Ok(())

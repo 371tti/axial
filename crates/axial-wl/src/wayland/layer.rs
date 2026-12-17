@@ -130,9 +130,9 @@ impl ProtocolState {
                 states
                     .data_map
                     .get::<LayerSurfaceData>()
-                    .unwrap()
+                    .expect("layer surface has compositor state")
                     .lock()
-                    .unwrap()
+                    .expect("layer surface has compositor state")
                     .initial_configure_sent = false;
             });
         } else if mapped {
@@ -148,9 +148,9 @@ impl ProtocolState {
                 states
                     .data_map
                     .get::<LayerSurfaceData>()
-                    .unwrap()
+                    .expect("layer surface has compositor state")
                     .lock()
-                    .unwrap()
+                    .expect("layer surface has compositor state")
                     .initial_configure_sent
             });
             if !sent {
@@ -180,7 +180,11 @@ impl super::WaylandControl {
         let mut result = Vec::new();
         for kind in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {
             for layer in map.layers_on(kind) {
-                let origin = map.layer_geometry(layer).unwrap().loc - layer.bbox().loc;
+                let origin = map
+                    .layer_geometry(layer)
+                    .expect("layer geometry is available")
+                    .loc
+                    - layer.bbox().loc;
                 result.push((layer.clone(), [origin.x, origin.y]));
             }
         }

@@ -31,7 +31,10 @@ impl DmabufContent {
 
 impl AsFd for DmabufContent {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.dmabuf.handles().next().unwrap()
+        self.dmabuf
+            .handles()
+            .next()
+            .expect("dmabuf has a file descriptor")
     }
 }
 

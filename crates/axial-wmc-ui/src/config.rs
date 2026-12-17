@@ -87,7 +87,10 @@ impl Config {
             Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         };
         let palette = if let Some(name) = &user.palette_file {
-            let palette = path.parent().unwrap().join(name);
+            let palette = path
+                .parent()
+                .expect("the configuration file path must have a parent directory")
+                .join(name);
             let text =
                 fs::read_to_string(&palette).map_err(|e| format!("{}: {e}", palette.display()))?;
             serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", palette.display()))?
@@ -103,7 +106,10 @@ impl Config {
         let mut bindings = HashMap::new();
         for (action, chord) in defaults.keys {
             let mut parts = chord.split('+').map(str::trim);
-            let key = parts.next_back().unwrap().to_ascii_lowercase();
+            let key = parts
+                .next_back()
+                .expect("split always yields at least one field")
+                .to_ascii_lowercase();
             let (mut ctrl, mut shift) = (false, false);
             for part in parts {
                 match part.to_ascii_lowercase().as_str() {
@@ -122,15 +128,27 @@ impl Config {
             }
             Ok(rgb)
         };
-        let font = user.font.or(defaults.font).unwrap();
+        let font = user
+            .font
+            .or(defaults.font)
+            .expect("bundled settings define font");
         if font.trim().is_empty() || font.contains(char::is_control) {
             return Err("invalid WMC font".into());
         }
         Ok(Self {
             font,
-            history_limit: user.history_limit.or(defaults.history_limit).unwrap(),
-            preview: user.preview.or(defaults.preview).unwrap(),
-            completion: user.completion.or(defaults.completion).unwrap(),
+            history_limit: user
+                .history_limit
+                .or(defaults.history_limit)
+                .expect("bundled settings define history_limit"),
+            preview: user
+                .preview
+                .or(defaults.preview)
+                .expect("bundled settings define preview"),
+            completion: user
+                .completion
+                .or(defaults.completion)
+                .expect("bundled settings define completion"),
             desktop: None,
             overrides: Palette {
                 background: color(user.background.or(palette.background))?,
@@ -199,7 +217,8 @@ mod tests {
             text: Some([0., 1., 0.]),
             ..Default::default()
         };
-        let mut config = Config::build(local, file).unwrap();
+        let mut config =
+            Config::build(local, file).expect("test configuration must build from valid settings");
         let fixed = config.colors();
         config.desktop = Some(axial_management::Palette {
             background: [1.; 3],
@@ -216,7 +235,8 @@ mod tests {
 
     #[test]
     fn shift_tab_and_modified_navigation_use_the_configured_actions() {
-        let c = Config::build(Settings::default(), Palette::default()).unwrap();
+        let c = Config::build(Settings::default(), Palette::default())
+            .expect("test configuration must build from valid settings");
         let mut mods = Modifiers {
             shift: true,
             ..Default::default()

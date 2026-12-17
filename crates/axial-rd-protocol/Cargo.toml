@@ -12,3 +12,6 @@ sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 tokio = { version = "1", features = ["time"] }
+
+[lints]
+workspace = true

@@ -83,7 +83,9 @@ impl ProtocolState {
                 ChildUpdate::Position(role, at) => {
                     if let Ok(sub) = role.upgrade() {
                         position(
-                            sub.data::<SubsurfaceUserData>().unwrap().surface(),
+                            sub.data::<SubsurfaceUserData>()
+                                .expect("subsurface has compositor state")
+                                .surface(),
                             Some(at),
                         );
                     }
@@ -96,7 +98,9 @@ impl ProtocolState {
                     let (Ok(sub), Ok(sibling)) = (role.upgrade(), sibling.upgrade()) else {
                         continue;
                     };
-                    let data = sub.data::<SubsurfaceUserData>().unwrap();
+                    let data = sub
+                        .data::<SubsurfaceUserData>()
+                        .expect("subsurface has compositor state");
                     // A valid sibling may have lost its role since the request.
                     if !get_parent(data.surface()).is_some_and(|p| in_stack(&p, &sibling)) {
                         continue;
@@ -165,7 +169,7 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
                 client,
                 surface,
                 wl_surface::Request::Commit,
-                surface.data().unwrap(),
+                surface.data().expect("surface has compositor state"),
                 display,
                 init,
             );

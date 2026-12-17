@@ -90,7 +90,10 @@ impl Config {
                 .into_iter()
                 .flatten()
                 {
-                    *file = path.parent().unwrap().join(&*file);
+                    *file = path
+                        .parent()
+                        .expect("a readable configuration file has a parent directory")
+                        .join(&*file);
                 }
                 Ok((config, label))
             }
@@ -186,12 +189,18 @@ mod tests {
 
     #[test]
     fn printed_configuration_matches_the_built_in_defaults() {
-        let example: Config = serde_saphyr::from_str(EXAMPLE).unwrap();
+        let example: Config =
+            serde_saphyr::from_str(EXAMPLE).expect("bundled configuration must parse");
         assert_eq!(example, Config::default());
         let mut options = Options::default();
-        example.apply(&mut options).unwrap();
+        example
+            .apply(&mut options)
+            .expect("default configuration must apply");
         assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
-        options.keyboard.check_keymap().unwrap();
+        options
+            .keyboard
+            .check_keymap()
+            .expect("valid default keymap");
     }
 
     #[test]
@@ -199,11 +208,13 @@ mod tests {
         let config: Config = serde_saphyr::from_str(
             "shortcuts: {terminal: Ctrl+Alt+T}\nkeyboard: {repeat_rate: 0}\nime: inherit",
         )
-        .unwrap();
+        .expect("valid partial configuration");
         assert_eq!(config.shortcuts.terminal, "Ctrl+Alt+T");
         assert_eq!(config.shortcuts.pan, "Mod");
         let mut options = Options::default();
-        config.apply(&mut options).unwrap();
+        config
+            .apply(&mut options)
+            .expect("partial configuration must apply");
         assert_eq!(options.keyboard.repeat_rate, 0);
         assert_eq!(options.keyboard.repeat_delay_ms, 600);
         assert!(options.im_module.is_none());

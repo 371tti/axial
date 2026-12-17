@@ -149,7 +149,10 @@ impl Viewer {
         for &pressed in transitions {
             if self.input.escape(code, pressed) {
                 self.focus(events, false);
-                let window = self.window.as_ref().unwrap();
+                let window = self
+                    .window
+                    .as_ref()
+                    .expect("keyboard capture requires a viewer window");
                 window.set_fullscreen(None);
                 window.set_minimized(true);
                 return;
@@ -164,7 +167,10 @@ impl Viewer {
             return;
         }
         self.focused = focused;
-        let window = self.window.as_ref().unwrap();
+        let window = self
+            .window
+            .as_ref()
+            .expect("focus events follow window creation");
         if focused && window.fullscreen().is_none() {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
@@ -428,8 +434,8 @@ pub async fn run(
                 }
             };
             let error = tokio::select! {
-                result=frames=>result.unwrap_err(),
-                result=responses=>result.unwrap_err(),
+                result=frames=>result.expect_err("video loop runs until an error"),
+                result=responses=>result.expect_err("reply loop runs until an error"),
             };
             let _ = proxy.send_event(ViewerEvent::Error(error));
         }

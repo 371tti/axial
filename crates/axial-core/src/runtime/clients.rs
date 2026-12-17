@@ -175,11 +175,17 @@ impl Clients {
         ])?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let pid = self.spawn(cmd)?;
-        let child = self.running.last_mut().unwrap();
+        let child = self
+            .running
+            .last_mut()
+            .expect("spawned panel process is retained by the client manager");
         Ok((
             pid,
-            child.stdin.take().unwrap(),
-            child.stdout.take().unwrap(),
+            child.stdin.take().expect("panel child stdin must be piped"),
+            child
+                .stdout
+                .take()
+                .expect("panel child stdout must be piped"),
         ))
     }
 

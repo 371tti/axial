@@ -37,9 +37,9 @@ impl XdgDecorationHandler for ProtocolState {
             states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .unwrap()
+                .expect("toplevel has compositor state")
                 .lock()
-                .unwrap()
+                .expect("XDG toplevel state lock is not poisoned")
                 .initial_decoration_configure_sent = false;
         });
         top.with_pending_state(|state| state.decoration_mode = Some(Mode::ClientSide));

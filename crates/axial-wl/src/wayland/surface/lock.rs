@@ -137,7 +137,9 @@ impl Dispatch<Lock, ()> for ProtocolState {
                     );
                     return;
                 }
-                let mode = state.outputs[index].current_mode().unwrap();
+                let mode = state.outputs[index]
+                    .current_mode()
+                    .expect("output has a current mode");
                 let size = [mode.size.w as u32, mode.size.h as u32];
                 let serial = SERIAL_COUNTER.next_serial().into();
                 role.configure(serial, size[0], size[1]);

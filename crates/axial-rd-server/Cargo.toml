@@ -23,3 +23,6 @@ axial-rd-video = { path = "../axial-rd-video" }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client","staging"] }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+
+[lints]
+workspace = true

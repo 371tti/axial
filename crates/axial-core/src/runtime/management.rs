@@ -108,7 +108,12 @@ impl<W: WindowManager> Runtime<W> {
         let (pid, input, output) =
             self.clients
                 .management(initial, &output, self.control.seat_name())?;
-        let tx = self.management.requests.as_ref().unwrap().clone();
+        let tx = self
+            .management
+            .requests
+            .as_ref()
+            .expect("management requests are initialized before serving clients")
+            .clone();
         let (replies, rx) = mpsc::sync_channel(8);
         thread::Builder::new()
             .name("management-replies".into())

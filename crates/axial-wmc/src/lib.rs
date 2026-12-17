@@ -152,10 +152,10 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(if parts.len() == 1 {
-            parts.pop().unwrap()
+            parts.pop().expect("a single layout part must remain")
         } else {
             Element {
-                layout: match op.unwrap() {
+                layout: match op.expect("multiple layout parts require an operator") {
                     '|' => Layout::Horizontal(parts),
                     '/' => Layout::Vertical(parts),
                     _ => Layout::Overlay(parts),
@@ -392,7 +392,8 @@ impl Measured {
                 let spans = distribute(children, i, size[i] / grid[i]);
                 for (child, cells) in children.iter().zip(spans) {
                     size[i] = cells * grid[i];
-                    let part = Rect::new(origin, size).unwrap();
+                    let part = Rect::new(origin, size)
+                        .expect("measured child spans fit their parent rectangle");
                     child.emit(grid, part, out);
                     origin[i] = part.end()[i];
                 }
@@ -456,11 +457,19 @@ mod tests {
     use super::*;
     use axial_management::{Rect, State, Window};
 
+    fn rect(origin: [i64; 2], size: [u32; 2]) -> Rect {
+        Rect::new(origin, size).expect("valid test rectangle")
+    }
+
+    fn layout(input: &str, state: &State) -> Result<Plan, String> {
+        plan(&parse(input).expect("valid command syntax"), state)
+    }
+
     fn state() -> State {
         State {
             revision: 7,
             viewport: 2,
-            view: Rect::new([0, 0], [120, 80]).unwrap(),
+            view: rect([0, 0], [120, 80]),
             grid: [10, 10],
             windows: vec![
                 Window {
@@ -473,7 +482,7 @@ mod tests {
                         min: [20, 10],
                         ..Default::default()
                     },
-                    rect: Rect::new([0, 0], [30, 20]).unwrap(),
+                    rect: rect([0, 0], [30, 20]),
                     ..Window::default()
                 },
                 Window {
@@ -483,7 +492,7 @@ mod tests {
                         min: [10, 20],
                         ..Default::default()
                     },
-                    rect: Rect::new([0, 0], [20, 20]).unwrap(),
+                    rect: rect([0, 0], [20, 20]),
                     ..Window::default()
                 },
             ],
@@ -493,40 +502,40 @@ mod tests {
     #[test]
     fn resize_uses_the_viewport_grid_and_keeps_the_camera_still() {
         let mut s = state();
-        s.view = Rect::new([-123, -82], [126, 84]).unwrap();
-        s.windows[0].rect = Rect::new([-100, -40], [30, 20]).unwrap();
+        s.view = rect([-123, -82], [126, 84]);
+        s.windows[0].rect = rect([-100, -40], [30, 20]);
         let resize = |args: &str| {
-            let cmd = parse(&format!("resize #12 {args}")).unwrap();
-            let p = plan(&cmd, &s).unwrap();
+            let cmd = parse(&format!("resize #12 {args}")).expect("test command must parse");
+            let p = plan(&cmd, &s).expect("valid resize command must produce a plan");
             assert_eq!(p.destination, None);
             p.tiles[0].rect
         };
-        let full = Rect::new([-120, -80], [120, 80]).unwrap();
+        let full = rect([-120, -80], [120, 80]);
         assert_eq!(resize("full"), full);
         assert_eq!(
-            plan(&parse("call #12").unwrap(), &s).unwrap().tiles[0].rect,
+            layout("call #12", &s).expect("valid layout").tiles[0].rect,
             full
         );
         assert_eq!(resize("100vw 100vh"), full);
-        assert_eq!(
-            resize("50vw 100vh"),
-            Rect::new([-100, -80], [60, 80]).unwrap()
-        );
-        assert_eq!(resize("100vh"), Rect::new([-100, -80], [30, 80]).unwrap());
-        assert_eq!(resize("5"), Rect::new([-100, -40], [50, 20]).unwrap());
-        assert_eq!(resize("25px 0"), Rect::new([-100, -30], [30, 10]).unwrap());
+        assert_eq!(resize("50vw 100vh"), rect([-100, -80], [60, 80]));
+        assert_eq!(resize("100vh"), rect([-100, -80], [30, 80]));
+        assert_eq!(resize("5"), rect([-100, -40], [50, 20]));
+        assert_eq!(resize("25px 0"), rect([-100, -30], [30, 10]));
         assert_eq!(resize("0 0").size(), [20, 10]);
     }
 
     #[test]
     fn resize_snaps_client_edges_and_rejects_impossible_sizes() {
         let mut s = state();
-        s.windows[0].rect = Rect::new([-13, 5], [33, 22]).unwrap();
+        s.windows[0].rect = rect([-13, 5], [33, 22]);
         s.windows[0].limits.max[0] = 40;
         let resize = |args: &str| plan(&parse(&format!("resize Firefox#12 {args}"))?, &s);
         assert_eq!(
-            resize("4").unwrap().tiles[0].rect,
-            Rect::new([-10, 10], [40, 20]).unwrap()
+            resize("4")
+                .expect("four cells fit the client maximum")
+                .tiles[0]
+                .rect,
+            rect([-10, 10], [40, 20])
         );
         for args in ["", "1em", "-2", "2 3 4", "5", "4294967295"] {
             assert!(resize(args).is_err(), "{args}");
@@ -540,7 +549,7 @@ mod tests {
         let candidate = complete_command(&line, "resize Fire".len(), &s.windows, &[])
             .into_iter()
             .find(|c| c.id == 12)
-            .unwrap();
+            .expect("resize completion must include the matching window");
         line.replace_range(candidate.range, &candidate.reference);
         assert_eq!(line, "resize Firefox#12 50vw 100vh");
         assert!(complete_command(&line, line.len(), &s.windows, &[]).is_empty());
@@ -579,43 +588,50 @@ mod tests {
     #[test]
     fn plans_viewport_grid_placement_and_overflow() {
         let s = state();
-        let command = parse("call Firefox#12 | Alacritty#24").unwrap();
-        let p = plan(&command, &s).unwrap();
+        let command = parse("call Firefox#12 | Alacritty#24").expect("test command must parse");
+        let p = plan(&command, &s).expect("valid call command must produce a plan");
         assert_eq!(p.revision, 7);
         assert_eq!(p.tiles[0].rect.origin(), [0, 0]);
         assert_eq!(p.tiles[0].rect.size(), [60, 80]);
         assert_eq!(p.tiles[1].rect.size(), [60, 80]);
-        let p = plan(&parse("call Firefox#12:4 | Alacritty#24").unwrap(), &s).unwrap();
+        let p = layout("call Firefox#12:4 | Alacritty#24", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect.size()[0], 40);
-        assert!(plan(&parse("call Firefox#12 | Firefox#12").unwrap(), &s).is_err());
-        assert!(plan(&parse("call Firefox#12:1 | Alacritty#24").unwrap(), &s).is_err());
+        assert!(layout("call Firefox#12 | Firefox#12", &s).is_err());
+        assert!(layout("call Firefox#12:1 | Alacritty#24", &s).is_err());
 
         let mut overflow = s.clone();
         overflow.windows[0].limits.min[1] = 100;
         overflow.windows[1].limits.min[1] = 120;
-        let p = plan(&parse("call Firefox#12 | Alacritty#24").unwrap(), &overflow).unwrap();
+        let p = layout("call Firefox#12 | Alacritty#24", &overflow).expect("valid layout");
         assert_eq!(p.tiles[0].rect.origin()[1], 0);
         assert_eq!(p.tiles[1].rect.origin()[1], 0);
 
-        let moved = plan(&parse("move Firefox#12").unwrap(), &s).unwrap();
+        let moved = layout("move Firefox#12", &s).expect("valid layout");
         assert_eq!(moved.destination, Rect::new([-40, -30], s.view.size()));
     }
 
     #[test]
     fn stale_or_modified_transaction_is_rejected_as_a_whole() {
         let mut s = state();
-        let mut moved = plan(&Command::Move(12), &s).unwrap();
-        moved.destination = Rect::new(moved.destination.unwrap().origin(), [1, 1]);
+        let mut moved =
+            plan(&Command::Move(12), &s).expect("test command must produce a layout plan");
+        moved.destination = Rect::new(
+            moved
+                .destination
+                .expect("move sets a camera destination")
+                .origin(),
+            [1, 1],
+        );
         assert!(s.validate(&moved).is_err());
-        let mut p = plan(&parse("call A#12 | B#24").unwrap(), &s).unwrap();
+        let mut p = layout("call A#12 | B#24", &s).expect("valid layout");
         s.revision += 1;
         assert!(s.validate(&p).is_err());
         p.revision = s.revision;
         let origin = p.tiles[1].rect.origin();
-        p.tiles[1].rect = Rect::new([origin[0] + 1, origin[1]], p.tiles[1].rect.size()).unwrap();
+        p.tiles[1].rect = rect([origin[0] + 1, origin[1]], p.tiles[1].rect.size());
         assert!(s.validate(&p).is_err());
         let origin = p.tiles[1].rect.origin();
-        p.tiles[1].rect = Rect::new([origin[0] - 1, origin[1]], p.tiles[1].rect.size()).unwrap();
+        p.tiles[1].rect = rect([origin[0] - 1, origin[1]], p.tiles[1].rect.size());
         s.windows[1].limits.min[0] = 70;
         assert!(s.validate(&p).is_err());
     }
@@ -624,17 +640,17 @@ mod tests {
     fn minimums_remainder_and_fixed_groups_preserve_order() {
         let mut s = state();
         s.windows[0].limits.min[0] = 51;
-        let p = plan(&parse("call A#12 | _ | B#24").unwrap(), &s).unwrap();
+        let p = layout("call A#12 | _ | B#24", &s).expect("valid layout");
         assert_eq!(
             p.tiles.iter().map(|t| t.rect.size()[0]).collect::<Vec<_>>(),
             [60, 30, 30]
         );
-        let p = plan(&parse("call (A#12 + B#24) | _:3 | _").unwrap(), &s).unwrap();
+        let p = layout("call (A#12 + B#24) | _:3 | _", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect, p.tiles[1].rect);
         assert_eq!(p.tiles[1].id, Some(24));
-        assert!(plan(&parse("call (A#12 | B#24):6 / _").unwrap(), &s).is_ok());
-        assert!(plan(&parse("call (A#12 / B#24):5 | _").unwrap(), &s).is_err());
-        let p = plan(&parse("call A#12:2 / B#24:3").unwrap(), &s).unwrap();
+        assert!(layout("call (A#12 | B#24):6 / _", &s).is_ok());
+        assert!(layout("call (A#12 / B#24):5 | _", &s).is_err());
+        let p = layout("call A#12:2 / B#24:3", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect.origin()[1], 0);
         assert_eq!(p.tiles[1].rect.origin()[1], 20);
     }

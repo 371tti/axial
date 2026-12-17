@@ -61,7 +61,7 @@ impl Rect {
             self.centered_origin(target, grid, self.margin(grid)),
             self.size(),
         )
-        .unwrap()
+        .expect("centered_origin clamps both edges to World bounds")
     }
 
     /// Align the grid intersection at the lower-left inset of this rectangle.
@@ -108,12 +108,15 @@ mod tests {
     #[test]
     fn viewport_alignment_at_both_world_limits_preserves_the_entire_extent() {
         let grid = [120, 135];
-        let view = Rect::new([0, 0], [2161, 3841]).unwrap();
+        let view = Rect::new([0, 0], [2161, 3841]).expect("valid portrait viewport");
         for limit in [i64::MIN, i64::MAX - 1] {
-            let target = Rect::new([limit; 2], [1; 2]).unwrap();
+            let target = Rect::new([limit; 2], [1; 2]).expect("one pixel at the World limit");
             let aligned = view.centered_on(target, grid);
             assert_eq!(aligned.centered_on(aligned, grid), aligned);
-            let [x, y] = aligned.grid_area(grid, [1, 1]).unwrap().origin();
+            let [x, y] = aligned
+                .grid_area(grid, [1, 1])
+                .expect("aligned viewport contains whole cells")
+                .origin();
             assert_eq!([x % 120, y % 135], [0, 0]);
         }
     }

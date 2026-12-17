@@ -94,7 +94,11 @@ impl<W: WindowManager> Runtime<W> {
         }
         self.desktop.changed.clear();
         for id in affected {
-            self.desktop.views.get_mut(&id).unwrap().reasons |= damage;
+            self.desktop
+                .views
+                .get_mut(&id)
+                .expect("damaged viewport remains registered during damage propagation")
+                .reasons |= damage;
         }
         Ok(())
     }

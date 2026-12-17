@@ -4,7 +4,8 @@ fn main() {
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
         return;
     }
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let output =
+        PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR for build scripts"));
     for (name, entry, file) in [
         ("encode", "main", "encode.spv"),
         ("decode", "main", "decode.spv"),

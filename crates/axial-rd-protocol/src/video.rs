@@ -193,14 +193,28 @@ fn missing_duplicates_and_late_fragments_cannot_mix_frames() {
     };
     let mut rx = Receiver::default();
     for packet in [part(1, 0), part(2, 1), part(1, 1), part(2, 1)] {
-        assert!(rx.push(&packet).unwrap().is_none());
+        assert!(rx.push(&packet).expect("valid frame fragment").is_none());
     }
-    assert_eq!(rx.push(&part(2, 0)).unwrap(), Some((2, vec![2; 1024])));
-    assert!(rx.push(&part(2, 0)).unwrap().is_none());
+    assert_eq!(
+        rx.push(&part(2, 0)).expect("valid frame fragment"),
+        Some((2, vec![2; 1024]))
+    );
+    assert!(
+        rx.push(&part(2, 0))
+            .expect("valid frame fragment")
+            .is_none()
+    );
     assert_eq!(rx.take_incomplete(), 1);
-    assert!(rx.push(&part(3, 1)).unwrap().is_none());
+    assert!(
+        rx.push(&part(3, 1))
+            .expect("valid frame fragment")
+            .is_none()
+    );
     assert_eq!(rx.take_incomplete(), 0);
-    assert_eq!(rx.push(&part(3, 0)).unwrap(), Some((3, vec![3; 1024])));
+    assert_eq!(
+        rx.push(&part(3, 0)).expect("valid frame fragment"),
+        Some((3, vec![3; 1024]))
+    );
     assert_eq!(rx.take_incomplete(), 0);
 }
 

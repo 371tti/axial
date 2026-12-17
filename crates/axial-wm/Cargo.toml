@@ -8,3 +8,6 @@ axial-management = { path = "../axial-management" }
 dbus = "0.9"
 axial-core = { path = "../axial-core" }
 serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

@@ -65,7 +65,10 @@ const MAX_REGION_RECTS: usize = 65536;
 // returns its slot even if the parent or the client has already disappeared.
 fn pending_slot(surface: &WlSurface) -> Option<Arc<()>> {
     let client = surface.client()?;
-    let slots = &client.get_data::<ClientState>().unwrap().pending_changes;
+    let slots = &client
+        .get_data::<ClientState>()
+        .expect("client has initialized protocol state")
+        .pending_changes;
     if Arc::strong_count(slots) > MAX_PENDING_CHANGES_PER_CLIENT {
         reject(surface, "too many unapplied surface updates");
         return None;
@@ -177,12 +180,18 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client.get_data::<ClientState>().unwrap().compositor
+        &client
+            .get_data::<ClientState>()
+            .expect("client has initialized protocol state")
+            .compositor
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
         let client = surface.client().expect("new surface has a client");
-        let count = &client.get_data::<ClientState>().unwrap().surfaces;
+        let count = &client
+            .get_data::<ClientState>()
+            .expect("client has initialized protocol state")
+            .surfaces;
         if self.surface_count >= MAX_SURFACES
             || count.load(Ordering::Relaxed) >= MAX_SURFACES_PER_CLIENT
         {
@@ -238,7 +247,7 @@ impl CompositorHandler for ProtocolState {
             if let Some(offset) = changes.delta
                 && let Some(cursor) = states.data_map.get::<CursorImageSurfaceData>()
             {
-                let mut cursor = cursor.lock().unwrap();
+                let mut cursor = cursor.lock().expect("shared state mutex is not poisoned");
                 let (Some(x), Some(y)) = (
                     cursor.hotspot.x.checked_sub(offset.x),
                     cursor.hotspot.y.checked_sub(offset.y),
@@ -748,7 +757,10 @@ impl WaylandControl {
 
     pub fn finish_flip(&mut self, output: usize, time: Duration, sequence: u32) {
         let monitor = &self.state.outputs[output];
-        let rate = monitor.current_mode().unwrap().refresh as u64;
+        let rate = monitor
+            .current_mode()
+            .expect("output has a current mode")
+            .refresh as u64;
         let refresh = Refresh::fixed(Duration::from_nanos(1_000_000_000_000 / rate));
         Self::resolve(
             &mut self.frames[output].flipping,

@@ -207,7 +207,10 @@ pub fn run<W: WindowManager + 'static>(
         options.keyboard.repeat_rate,
     );
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
-    let socket = clients.socket_name().unwrap().to_owned();
+    let socket = clients
+        .socket_name()
+        .expect("Wayland listening socket must have a display name")
+        .to_owned();
     if options.stats || options.stats_csv.is_some() {
         renderer.enable_timing()?;
     }
@@ -306,7 +309,8 @@ pub fn run<W: WindowManager + 'static>(
         let path = std::path::absolute(path)?;
         let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
         match watch.add_watch(
-            path.parent().unwrap(),
+            path.parent()
+                .ok_or("configuration path has no parent directory")?,
             Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
         ) {
             Ok(_) => {
@@ -486,7 +490,10 @@ impl<W: WindowManager> Runtime<W> {
         let cursor = match &gpu {
             Some((cursor, _)) => *cursor,
             None => {
-                let cursor = self.control.screencopy_cursor(source).unwrap();
+                let cursor = self
+                    .control
+                    .screencopy_cursor(source)
+                    .expect("window capture requires an available screencopy cursor");
                 self.control.begin_screencopy(source, cursor);
                 cursor
             }
@@ -723,10 +730,12 @@ impl<W: WindowManager> Runtime<W> {
                         self.desktop
                             .views
                             .get_mut(&id)
-                            .unwrap()
+                            .expect("output viewport remains registered while recording page flips")
                             .stats
                             .as_mut()
-                            .unwrap()
+                            .expect(
+                                "output statistics are enabled when a timed submission is pending",
+                            )
                             .flip(submission, timestamp);
                     }
                     self.control.covered(index, screens[index].flip_lock.take());
@@ -750,7 +759,10 @@ impl<W: WindowManager> Runtime<W> {
                         .get_mut(&view)
                         .and_then(|v| v.stats.as_mut())
                 {
-                    let timing = self.renderer.timing().unwrap();
+                    let timing = self
+                        .renderer
+                        .timing()
+                        .expect("renderer timing is enabled while frame statistics are collected");
                     if let Some(csv) = &mut self.stats_csv {
                         writeln!(
                             csv,
@@ -789,7 +801,9 @@ impl<W: WindowManager> Runtime<W> {
                         .desktop
                         .views
                         .get_mut(&self.desktop.outputs[index].viewport)
-                        .unwrap()
+                        .expect(
+                            "scanout viewport remains registered for the completed render target",
+                        )
                         .stats;
                     if !active || self.pending_vt.is_some() || !kms.connected(index) {
                         if let Some(stats) = stats {
@@ -882,7 +896,11 @@ impl<W: WindowManager> Runtime<W> {
                             Ok(Some(mode)) => {
                                 screen.mode = mode;
                                 let id = self.desktop.outputs[i].viewport;
-                                let view = self.desktop.views.get_mut(&id).unwrap();
+                                let view = self
+                                    .desktop
+                                    .views
+                                    .get_mut(&id)
+                                    .expect("output viewport exists while its mode is updated");
                                 view.size = [mode.width, mode.height];
                                 let origin = self.wm.viewport(id).origin();
                                 self.wm.set_viewport(
@@ -1033,7 +1051,7 @@ impl<W: WindowManager> Runtime<W> {
                 last_window = true;
             } else if can_submit && (due.is_some() || virtual_due) {
                 let viewport = if virtual_due {
-                    pending_view.unwrap()
+                    pending_view.expect("virtual output is due only when a pending viewport exists")
                 } else {
                     self.desktop.outputs[screen_id].viewport
                 };
@@ -1115,7 +1133,11 @@ impl<W: WindowManager> Runtime<W> {
                 match submission {
                     Ok(()) => {
                         submitted_lock = self.control.lock_id();
-                        let view = self.desktop.views.get_mut(&viewport).unwrap();
+                        let view = self
+                            .desktop
+                            .views
+                            .get_mut(&viewport)
+                            .expect("rendered viewport remains registered during submission");
                         let copy = matches!(source, CaptureSource::Physical(_))
                             && (virtual_due || !cursor);
                         let mut reasons = view.reasons;
@@ -1140,8 +1162,12 @@ impl<W: WindowManager> Runtime<W> {
                                 reasons |= Damage::CALLBACK;
                             }
                             stats.submitted += 1;
-                            measuring =
-                                Some((viewport, layout_time.unwrap(), draw_time.unwrap(), reasons));
+                            measuring = Some((
+                                viewport,
+                                layout_time.expect("frame statistics have a layout duration"),
+                                draw_time.expect("frame statistics have a draw duration"),
+                                reasons,
+                            ));
                         }
                         last_virtual = virtual_due;
                         if animate {

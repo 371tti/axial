@@ -30,7 +30,10 @@ impl App {
             .pool
             .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)?;
         pixels.copy_from_slice(&image.data()?);
-        let layer = self.layer.as_ref().unwrap();
+        let layer = self
+            .layer
+            .as_ref()
+            .expect("the overlay layer must exist while drawing");
         layer.wl_surface().damage_buffer(0, 0, w, h);
         buffer.attach_to(layer.wl_surface())?;
         layer.commit();
@@ -225,7 +228,9 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
         let [a, b] = [0, 1].map(|i| t.rect.size()[i] / state.grid[i]);
         if let Some(id) = t.id {
             z += 1;
-            let win = state.window(id).unwrap();
+            let win = state
+                .window(id)
+                .expect("every preview tile ID must reference a window in state");
             rgb(c, colors.text);
             text(c, x + 9., y + 24., 15., &format!("{z}  {}#{id}", win.name))?;
             if plan.destination.is_none() {

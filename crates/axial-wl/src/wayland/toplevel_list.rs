@@ -87,9 +87,9 @@ fn metadata(surface: &ToplevelSurface) -> (String, String) {
         let attributes = states
             .data_map
             .get::<XdgToplevelSurfaceData>()
-            .unwrap()
+            .expect("toplevel has compositor state")
             .lock()
-            .unwrap();
+            .expect("XDG toplevel state lock is not poisoned");
         (
             attributes.title.clone().unwrap_or_default(),
             attributes.app_id.clone().unwrap_or_default(),

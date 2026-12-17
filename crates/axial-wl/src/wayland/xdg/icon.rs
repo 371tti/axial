@@ -67,7 +67,12 @@ impl Icons {
         let Some(users) = self.users.get_mut(&buffer.id()) else {
             return; // Already destroyed during client teardown.
         };
-        users.swap_remove(users.iter().position(|i| i == icon).unwrap());
+        users.swap_remove(
+            users
+                .iter()
+                .position(|i| i == icon)
+                .expect("icon is registered among its users"),
+        );
         if users.is_empty() {
             self.users.remove(&buffer.id());
         }
@@ -115,12 +120,19 @@ impl Dispatch<Manager, ()> for ProtocolState {
             manager::Request::SetIcon { toplevel, icon } => {
                 let image = icon
                     .map(|icon| {
-                        let live = state.icons.live.get_mut(&icon.id()).unwrap();
+                        let live = state
+                            .icons
+                            .live
+                            .get_mut(&icon.id())
+                            .expect("icon is in the live icon map");
                         live.assigned = true;
                         live.image.clone()
                     })
                     .unwrap_or_default();
-                let top = state.shell.get_toplevel(&toplevel).unwrap();
+                let top = state
+                    .shell
+                    .get_toplevel(&toplevel)
+                    .expect("shell contains the requested toplevel");
                 with_states(top.wl_surface(), |states| {
                     *states.cached_state.get::<ToplevelIcon>().pending() = image;
                 });
@@ -144,7 +156,11 @@ impl Dispatch<Icon, ()> for ProtocolState {
         if matches!(req, icon::Request::Destroy) {
             return;
         }
-        let live = state.icons.live.get_mut(&icon.id()).unwrap();
+        let live = state
+            .icons
+            .live
+            .get_mut(&icon.id())
+            .expect("icon is in the live icon map");
         if live.assigned {
             icon.post_error(
                 icon::Error::Immutable,
@@ -152,7 +168,8 @@ impl Dispatch<Icon, ()> for ProtocolState {
             );
             return;
         }
-        let image = Arc::get_mut(&mut live.image.0).unwrap();
+        let image = Arc::get_mut(&mut live.image.0)
+            .expect("icon image has no outstanding shared references");
         match req {
             icon::Request::SetName { icon_name } => image.name = Some(icon_name),
             icon::Request::AddBuffer { buffer, scale } => {
@@ -180,7 +197,11 @@ impl Dispatch<Icon, ()> for ProtocolState {
     }
 
     fn destroyed(state: &mut Self, _: ClientId, icon: &Icon, _: &()) {
-        let live = state.icons.live.remove(&icon.id()).unwrap();
+        let live = state
+            .icons
+            .live
+            .remove(&icon.id())
+            .expect("destroyed icon is in the live icon map");
         for buffer in live.image.buffers().values() {
             state.icons.unlink(icon, buffer);
         }

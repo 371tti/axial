@@ -5,3 +5,6 @@ edition = "2024"
 
 [dependencies]
 axial-management = { path = "../axial-management" }
+
+[lints]
+workspace = true

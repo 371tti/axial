@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     mem::size_of,
-    os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
     slice,
 };
@@ -93,12 +93,15 @@ impl Renderer {
             Some(CopyTo::Dmabuf(dst)) => {
                 if dst.image.extent != target.image.extent
                     || !dst.image.belongs_to(&self.vulkan)
-                    || dst.dmabuf.is_none()
                     || slots.contains_key(&dst.image.view)
                 {
                     return Err("invalid or aliased DMA-BUF capture destination".into());
                 }
-                Some(dst)
+                Some(
+                    dst.dmabuf
+                        .as_deref()
+                        .ok_or("capture destination has no DMA-BUF")?,
+                )
             }
             _ => None,
         };
@@ -249,7 +252,10 @@ impl Renderer {
                 if regions.is_empty() || regions.iter().any(|r| !valid_rect(*r)) {
                     return Err("invalid blur region".into());
                 }
-                Ok(self.backdrop.as_ref().unwrap())
+                Ok(self
+                    .backdrop
+                    .as_ref()
+                    .expect("blur submission allocates a backdrop"))
             }
             Content::Texture(texture, opacity) if texture.image.belongs_to(&self.vulkan) => {
                 if !(0.0..=1.0).contains(opacity) {
@@ -400,7 +406,12 @@ impl Renderer {
     }
 
     fn snapshot(&self, target: &RenderTarget) {
-        let image = self.backdrop.as_ref().unwrap().image.handle;
+        let image = self
+            .backdrop
+            .as_ref()
+            .expect("blur snapshot requires a backdrop")
+            .image
+            .handle;
         self.prepare_copy(target);
         let copy = vk::PipelineStageFlags2::COPY;
         let shader = vk::PipelineStageFlags2::FRAGMENT_SHADER;
@@ -687,7 +698,7 @@ impl Renderer {
     fn prepare_dmabuf_sync(
         &self,
         textures: &[TextureRef],
-        destination: Option<&TextureRef>,
+        destination: Option<&dyn AsFd>,
     ) -> Result<(Vec<vk::Semaphore>, Vec<vk::SemaphoreSubmitInfo<'static>>)> {
         if destination.is_none() && !textures.iter().any(|texture| texture.dmabuf.is_some()) {
             return Ok((Vec::new(), Vec::new()));
@@ -699,8 +710,8 @@ impl Renderer {
         let build = (|| -> Result<()> {
             let reads = textures
                 .iter()
-                .filter_map(|texture| texture.dmabuf.as_ref().map(|fd| (fd, 1)));
-            let write = destination.map(|dst| (dst.dmabuf.as_ref().unwrap(), 2));
+                .filter_map(|texture| texture.dmabuf.as_deref().map(|fd| (fd, 1)));
+            let write = destination.map(|fd| (fd, 2));
             for (fd, flags) in reads.chain(write) {
                 let sync_fd = access_fence(fd.as_fd().as_raw_fd(), flags)?;
                 let semaphore =

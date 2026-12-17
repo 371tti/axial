@@ -160,7 +160,7 @@ fn screen_keyframes_locate_the_tile_with_and_without_intra_block_copy() {
         ([0x14, 0x50, 0x74, 0x08, 0x2e, 0xad, 0xf3, 0xdd], 1, 6),
     ] {
         let frame = [&[0x32, 8][..], &payload].concat();
-        let h = header(&frame).unwrap();
+        let h = header(&frame).expect("valid screen-content keyframe header");
         assert_eq!((h.screen, h.integer_mv, h.intrabc), (1, 1, ibc));
         assert_eq!((h.q, h.offset), (29, offset));
     }

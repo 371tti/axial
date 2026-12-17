@@ -48,13 +48,13 @@ impl WaylandControl {
     fn single_input(&self, client: &Client) -> Option<usize> {
         let mut seats = self.inputs.iter().enumerate().filter(|(_, seat)| {
             seat.get_pointer()
-                .unwrap()
+                .expect("seat provides a pointer")
                 .client_pointers(client)
                 .next()
                 .is_some()
                 || seat
                     .get_keyboard()
-                    .unwrap()
+                    .expect("seat provides a keyboard")
                     .client_keyboards(client)
                     .next()
                     .is_some()
@@ -83,7 +83,10 @@ impl WaylandControl {
             return true;
         };
         let old = self.state.routes.get(&client.id()).map_or(wire, |route| {
-            self.inputs.iter().position(|s| *s == route.source).unwrap()
+            self.inputs
+                .iter()
+                .position(|s| *s == route.source)
+                .expect("route source is registered")
         });
         let next = self.selected;
         if old == next {
@@ -92,8 +95,8 @@ impl WaylandControl {
         let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
         for i in [old, next] {
             let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().unwrap();
-            let pointer = seat.get_pointer().unwrap();
+            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
+            let pointer = seat.get_pointer().expect("seat provides a pointer");
             if (i == next
                 || keyboard.current_focus().as_ref().is_some_and(same)
                 || pointer.current_focus().as_ref().is_some_and(same))
@@ -108,11 +111,11 @@ impl WaylandControl {
         let focus = self.keyboard.current_focus().filter(same);
         for i in [old, next] {
             let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().unwrap();
+            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
             if keyboard.current_focus().as_ref().is_some_and(same) {
                 keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
             }
-            let pointer = seat.get_pointer().unwrap();
+            let pointer = seat.get_pointer().expect("seat provides a pointer");
             if pointer.current_focus().as_ref().is_some_and(same) {
                 let event = MotionEvent {
                     location: pointer.current_location(),
@@ -173,7 +176,7 @@ impl WaylandControl {
         if let Some(target) = route
             .source
             .get_keyboard()
-            .unwrap()
+            .expect("seat provides a keyboard")
             .current_focus()
             .filter(belongs)
         {
@@ -182,7 +185,7 @@ impl WaylandControl {
         if let Some(target) = route
             .source
             .get_pointer()
-            .unwrap()
+            .expect("seat provides a pointer")
             .current_focus()
             .filter(belongs)
         {
@@ -199,7 +202,7 @@ impl WaylandControl {
         }
         // A muted focus never received enter. Discard it before allowing
         // native keys, so the next focus change starts a fresh stream.
-        let keyboard = route.wire.get_keyboard().unwrap();
+        let keyboard = route.wire.get_keyboard().expect("seat provides a keyboard");
         if keyboard.current_focus().as_ref().is_some_and(belongs) {
             keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
         }
@@ -230,13 +233,21 @@ impl WaylandFocus for Target {
 
 impl Target {
     fn keyboard_leave(&self, wire: &Input, client: &Client, serial: Serial) {
-        for kbd in wire.get_keyboard().unwrap().client_keyboards(client) {
+        for kbd in wire
+            .get_keyboard()
+            .expect("seat provides a keyboard")
+            .client_keyboards(client)
+        {
             kbd.leave(serial.into(), &self.0);
         }
     }
 
     fn pointer_leave(&self, wire: &Input, client: &Client, serial: Serial) {
-        for ptr in wire.get_pointer().unwrap().client_pointers(client) {
+        for ptr in wire
+            .get_pointer()
+            .expect("seat provides a pointer")
+            .client_pointers(client)
+        {
             ptr.leave(serial.into(), &self.0);
             if ptr.version() >= 5 {
                 ptr.frame();
@@ -261,7 +272,11 @@ impl KeyboardTarget<ProtocolState> for Target {
         if wire != *seat
             && let Some(client) = self.0.client()
         {
-            for kbd in wire.get_keyboard().unwrap().client_keyboards(&client) {
+            for kbd in wire
+                .get_keyboard()
+                .expect("seat provides a keyboard")
+                .client_keyboards(&client)
+            {
                 let pressed = keys
                     .iter()
                     .flat_map(|k| (k.raw_code().raw() - 8).to_ne_bytes())
@@ -329,7 +344,7 @@ impl PointerTarget<ProtocolState> for Target {
         state.pointer_enters.insert(
             seat.clone(),
             super::warp::Enter {
-                wire: wire.get_pointer().unwrap(),
+                wire: wire.get_pointer().expect("seat provides a pointer"),
                 serial: event.serial,
                 surface: self.0.clone(),
                 pending: None,
@@ -341,11 +356,15 @@ impl PointerTarget<ProtocolState> for Target {
             // Preserve the wire Seat's cursor serial and focus.
             let scale = client
                 .get_data::<ClientState>()
-                .unwrap()
+                .expect("client has initialized protocol state")
                 .compositor
                 .client_scale();
             let p = event.location;
-            for ptr in wire.get_pointer().unwrap().client_pointers(&client) {
+            for ptr in wire
+                .get_pointer()
+                .expect("seat provides a pointer")
+                .client_pointers(&client)
+            {
                 ptr.enter(event.serial.into(), &self.0, p.x * scale, p.y * scale);
             }
         }

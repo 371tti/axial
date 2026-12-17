@@ -52,7 +52,7 @@ impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
         };
         let scale = client
             .get_data::<ClientState>()
-            .unwrap()
+            .expect("client has initialized protocol state")
             .compositor
             .client_scale();
         enter.pending = Some([x / scale, y / scale]);

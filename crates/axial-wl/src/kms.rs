@@ -89,13 +89,22 @@ struct SeatDevice {
 
 impl SeatDevice {
     fn card(&self) -> Card<'_> {
-        Card(self.fd.as_ref().unwrap().as_fd())
+        Card(
+            self.fd
+                .as_ref()
+                .expect("seat device retains its DRM file descriptor")
+                .as_fd(),
+        )
     }
 }
 
 impl Drop for SeatDevice {
     fn drop(&mut self) {
-        if let Err(error) = self.session.close(self.fd.take().unwrap()) {
+        if let Err(error) = self.session.close(
+            self.fd
+                .take()
+                .expect("seat device closes its DRM file descriptor once"),
+        ) {
             eprintln!("closing DRM device via libseat failed: {error}");
         }
     }
@@ -701,7 +710,7 @@ impl Config {
                         m.mode_type().contains(ModeTypeFlags::PREFERRED),
                     )
                 })
-                .unwrap(),
+                .expect("connector has at least one mode"),
             Some(hz) => *port
                 .modes()
                 .iter()
@@ -981,9 +990,11 @@ mod tests {
                 assert!(first);
                 Ok(())
             })
-            .unwrap();
+            .expect("available scanout buffer can be queued");
         assert_eq!(state.available(), None);
-        state.complete().unwrap();
+        state
+            .complete()
+            .expect("queued scanout completion succeeds");
         assert!(state.queue(1, busy).is_err());
         assert_eq!(state.available(), Some(1));
         assert!(
@@ -996,14 +1007,16 @@ mod tests {
                 assert!(!first);
                 Ok(())
             })
-            .unwrap();
+            .expect("available scanout buffer can be queued");
         assert_eq!(state.available(), None);
         assert!(
             state
                 .queue(1, |_| panic!("queued target was reused"))
                 .is_err()
         );
-        state.complete().unwrap();
+        state
+            .complete()
+            .expect("queued scanout completion succeeds");
         assert!(state.complete().is_err());
         assert_eq!(state.available(), Some(0));
     }
@@ -1011,10 +1024,14 @@ mod tests {
     #[test]
     fn resume_preserves_pending_flip_and_requires_modeset_until_commit_succeeds() {
         let mut state = Scanout::default();
-        state.queue(0, |_| Ok(())).unwrap();
+        state
+            .queue(0, |_| Ok(()))
+            .expect("scanout request is accepted");
         state.restore_mode = true;
         assert_eq!(state.available(), None);
-        state.complete().unwrap();
+        state
+            .complete()
+            .expect("queued scanout completion succeeds");
         assert_eq!(state.available(), Some(1));
         assert!(
             state
@@ -1026,7 +1043,7 @@ mod tests {
                 assert!(modeset);
                 Ok(())
             })
-            .unwrap();
+            .expect("available scanout buffer can be queued");
     }
 
     #[test]
@@ -1040,10 +1057,13 @@ mod tests {
         blob[288..296].copy_from_slice(&1u64.to_ne_bytes());
         blob[296..300].copy_from_slice(&64u32.to_ne_bytes());
         blob[304..].copy_from_slice(&0x0300_0000_0060_6014u64.to_ne_bytes());
-        assert_eq!(modifiers(&blob, xr).unwrap(), [0x0300_0000_0060_6014]);
+        assert_eq!(
+            modifiers(&blob, xr).expect("modifier blob is valid"),
+            [0x0300_0000_0060_6014]
+        );
         assert!(
             modifiers(&blob, DrmFourcc::Argb8888 as u32)
-                .unwrap()
+                .expect("modifier blob is valid")
                 .is_empty()
         );
         assert!(modifiers(&blob[..311], xr).is_err());

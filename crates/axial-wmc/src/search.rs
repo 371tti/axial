@@ -266,7 +266,11 @@ fn terms(input: &str, start: usize, end: usize) -> Vec<(Range<usize>, String)> {
     let mut i = start;
     while i < end {
         while i < end && input[i..].chars().next().is_some_and(char::is_whitespace) {
-            i += input[i..].chars().next().unwrap().len_utf8();
+            i += input[i..]
+                .chars()
+                .next()
+                .expect("a character boundary within the term must contain a character")
+                .len_utf8();
         }
         if i == end {
             break;
@@ -275,7 +279,10 @@ fn terms(input: &str, start: usize, end: usize) -> Vec<(Range<usize>, String)> {
         let mut quote = false;
         let mut escaped = false;
         while i < end {
-            let c = input[i..].chars().next().unwrap();
+            let c = input[i..]
+                .chars()
+                .next()
+                .expect("a character boundary within the term must contain a character");
             if escaped {
                 escaped = false;
                 i += c.len_utf8();
@@ -448,7 +455,10 @@ mod tests {
     fn replaces_utf8_leaf_but_preserves_size_suffix() {
         let windows = windows();
         let input = "call old#4 | Vulk:3 / tail#8";
-        let cursor = input.find("Vulk").unwrap() + "Vulk".len();
+        let cursor = input
+            .find("Vulk")
+            .expect("the test query contains the completion target")
+            + "Vulk".len();
         let c = &complete(input, cursor, &windows)[0];
         assert_eq!(&input[c.range.clone()], "Vulk");
         assert_eq!(&input[c.range.end..], ":3 / tail#8");
@@ -482,7 +492,7 @@ mod tests {
         let c = &complete(&input, input.len(), &ws)[0];
         input.replace_range(c.range.clone(), &c.reference);
         assert_eq!(
-            crate::parse(&format!("move {input}")).unwrap(),
+            crate::parse(&format!("move {input}")).expect("the completed move command must parse"),
             crate::Command::Move(12)
         );
         assert!(complete("tag:1", 5, &ws).iter().any(|c| c.id == 18));

@@ -627,7 +627,8 @@ impl WaylandControl {
             .zip(&self.state.output_globals)
             .filter(|(_, g)| g.is_some())
             .map(|(o, _)| {
-                i64::from(o.current_location().x) + i64::from(o.current_mode().unwrap().size.w)
+                i64::from(o.current_location().x)
+                    + i64::from(o.current_mode().expect("output has a current mode").size.w)
             })
             .max()
             .unwrap_or(0);
@@ -653,7 +654,9 @@ impl WaylandControl {
             .copies
             .stop_source(&state.display, CaptureSource::Physical(index));
         state.workspace_leave_output(&state.outputs[index]);
-        let global = state.output_globals[index].take().unwrap();
+        let global = state.output_globals[index]
+            .take()
+            .expect("output global is registered before removal");
         state.display.remove_global::<ProtocolState>(global);
         state.close_layers(&state.outputs[index].clone());
         state.layout_changed(index);
@@ -692,8 +695,14 @@ impl WaylandControl {
     }
 
     pub fn publish_viewport(&mut self, index: usize, name: &str, [w, h]: [u32; 2]) {
-        let refresh = self.state.outputs[0].current_mode().unwrap().refresh;
-        let size = (i32::try_from(w).unwrap(), i32::try_from(h).unwrap());
+        let refresh = self.state.outputs[0]
+            .current_mode()
+            .expect("output has a current mode")
+            .refresh;
+        let size = (
+            i32::try_from(w).expect("viewport width fits the output coordinate range"),
+            i32::try_from(h).expect("viewport height fits the output coordinate range"),
+        );
         let output = Output::new(
             format!("Axial-view-{name}"),
             PhysicalProperties {
@@ -746,8 +755,8 @@ impl WaylandControl {
     pub fn select_seat(&mut self, index: usize) {
         let seat = &self.inputs[index];
         self.selected = index;
-        self.pointer = seat.get_pointer().unwrap();
-        self.keyboard = seat.get_keyboard().unwrap();
+        self.pointer = seat.get_pointer().expect("seat provides a pointer");
+        self.keyboard = seat.get_keyboard().expect("seat provides a keyboard");
     }
 
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
@@ -799,10 +808,10 @@ impl WaylandControl {
                 {
                     client
                         .get_data::<ClientState>()
-                        .unwrap()
+                        .expect("client has initialized protocol state")
                         .shell
                         .set(())
-                        .unwrap();
+                        .expect("client shell state is initialized exactly once");
                 }
                 if self.state.copies.portal {
                     screencopy::identify(&client, &self.state.display);
@@ -816,7 +825,10 @@ impl WaylandControl {
     pub fn dispatch(&mut self) {
         let handle = self.state.display.backend_handle();
         for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
-            let client = self.clients.pop_front().unwrap();
+            let client = self
+                .clients
+                .pop_front()
+                .expect("dispatch queue contains the selected client");
             self.state.surface_requests = 0;
             match self
                 .display
@@ -898,7 +910,7 @@ impl WaylandControl {
     pub fn keyboard_focus_for(&self, index: usize) -> Option<WlSurface> {
         self.inputs[index]
             .get_keyboard()
-            .unwrap()
+            .expect("seat provides a keyboard")
             .current_focus()
             .map(|t| t.0)
     }

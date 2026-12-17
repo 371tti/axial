@@ -47,7 +47,7 @@ impl Binding {
         else {
             return;
         };
-        let current = output.current_mode().unwrap();
+        let current = output.current_mode().expect("output has a current mode");
         self.manager.head(&head);
         head.name(output.name());
         head.description(output.description());
@@ -134,7 +134,7 @@ impl WaylandControl {
         let bounds = |i: usize| {
             let o = &self.state.outputs[i];
             let p = o.current_location();
-            let s = o.current_mode().unwrap().size;
+            let s = o.current_mode().expect("output has a current mode").size;
             (
                 [f64::from(p.x), f64::from(p.y)],
                 [f64::from(s.w), f64::from(s.h)],
@@ -284,7 +284,7 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         use config::Request::*;
-        let mut p = data.lock().unwrap();
+        let mut p = data.lock().expect("shared state mutex is not poisoned");
         if matches!(request, Destroy) {
             for id in p.heads.values().filter_map(|h| h.id.as_ref()) {
                 let _ = dh.backend_handle().destroy_object::<Self>(id);
@@ -303,7 +303,10 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
         }
         match request {
             EnableHead { ref head, .. } | DisableHead { ref head } => {
-                let (i, output) = head.data::<OutputKey>().unwrap().clone();
+                let (i, output) = head
+                    .data::<OutputKey>()
+                    .expect("head carries its output key")
+                    .clone();
                 let id = if let EnableHead { id, .. } = request {
                     Some(init.init(id, (config.clone(), i)).id())
                 } else {
@@ -359,7 +362,11 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
         _: &mut DataInit<'_, Self>,
     ) {
         use prop::Request::*;
-        let mut p = config.data::<Mutex<Proposal>>().unwrap().lock().unwrap();
+        let mut p = config
+            .data::<Mutex<Proposal>>()
+            .expect("shared state mutex is not poisoned")
+            .lock()
+            .expect("shared state mutex is not poisoned");
         if p.used {
             config.post_error(
                 config::Error::AlreadyUsed,
@@ -367,7 +374,10 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
             );
             return;
         }
-        let h = p.heads.get_mut(i).unwrap();
+        let h = p
+            .heads
+            .get_mut(i)
+            .expect("proposal contains the requested head");
         let duplicate = match request {
             SetPosition { x, y } => h.position.replace((x, y)).is_some(),
             SetMode { mode } => {
@@ -387,7 +397,7 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
                         "invalid dimensions or refresh",
                     );
                 }
-                let m = h.output.current_mode().unwrap();
+                let m = h.output.current_mode().expect("output has a current mode");
                 h.supported &= (width, height) == (m.size.w, m.size.h)
                     && (refresh == 0 || refresh == m.refresh);
                 std::mem::replace(&mut h.mode, true)
@@ -426,8 +436,10 @@ mod tests {
             height: 80,
             refresh_millihz: 60000,
         };
-        let mut wl = WaylandControl::new("DP-5-Viewport", mode, &Default::default()).unwrap();
-        wl.add_output("DP-6-Viewport", mode).unwrap();
+        let mut wl = WaylandControl::new("DP-5-Viewport", mode, &Default::default())
+            .expect("test Wayland control initializes");
+        wl.add_output("DP-6-Viewport", mode)
+            .expect("test Wayland control initializes");
         wl.state.outputs[1].change_current_state(None, None, None, Some((-50, -80).into()));
         let above = |wl: &WaylandControl| wl.pointer_output(0, [10., 1.], [10., -5.]);
         assert_eq!(above(&wl), (1, [60., 75.]));
@@ -435,7 +447,8 @@ mod tests {
         assert_eq!(wl.pointer_output(1, [60., 79.], [60., 82.]), (0, [10., 2.]));
         wl.disconnect_output(1);
         assert_eq!(above(&wl).0, 0);
-        wl.reconnect_output(1, mode).unwrap();
+        wl.reconnect_output(1, mode)
+            .expect("test output reconnects");
         assert_eq!(above(&wl), (1, [60., 75.]));
     }
 }

@@ -151,8 +151,11 @@ impl Image {
         extent: vk::Extent2D,
         buffer: Option<DmabufInfo>,
     ) -> Result<Self> {
-        if let Some(target) = &buffer {
-            let scanout = gpu.scanout.as_ref().unwrap();
+        let capture = if let Some(target) = &buffer {
+            let scanout = gpu
+                .scanout
+                .as_ref()
+                .ok_or("DMA-BUF target requires scanout negotiation")?;
             if target.size != [extent.width, extent.height]
                 || target.format != scanout.format
                 || !scanout.modifiers.contains(&target.modifier)
@@ -160,9 +163,12 @@ impl Image {
             {
                 return Err("DMA-BUF does not match the negotiated render target".into());
             }
-        }
+            scanout.capture
+        } else {
+            true
+        };
         let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-        if buffer.is_none() || gpu.scanout.as_ref().unwrap().capture {
+        if capture {
             usage |= vk::ImageUsageFlags::TRANSFER_SRC;
         }
         Self::new(gpu, extent, COLOR_FORMAT, usage, buffer)

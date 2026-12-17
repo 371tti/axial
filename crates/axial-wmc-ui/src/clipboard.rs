@@ -71,7 +71,7 @@ impl Clipboard {
         }
         self.device
             .as_ref()
-            .unwrap()
+            .expect("the clipboard device must exist before copying a selection")
             .set_selection(Some(&source), self.serial);
     }
 
@@ -79,7 +79,11 @@ impl Clipboard {
         let Some(offer) = &self.offer else {
             return Ok(());
         };
-        let types = offer.data::<MimeTypes>().unwrap().lock().unwrap();
+        let types = offer
+            .data::<MimeTypes>()
+            .expect("clipboard offers must carry MIME type data")
+            .lock()
+            .expect("clipboard MIME type lock must not be poisoned");
         let Some(mime) = TEXT
             .iter()
             .find(|m| types.iter().any(|t| t.eq_ignore_ascii_case(m)))
@@ -144,7 +148,10 @@ impl Dispatch<WlDataOffer, MimeTypes> for App {
         _: &QueueHandle<Self>,
     ) {
         if let wl_data_offer::Event::Offer { mime_type } = event {
-            types.lock().unwrap().push(mime_type);
+            types
+                .lock()
+                .expect("clipboard MIME type lock must not be poisoned")
+                .push(mime_type);
         }
     }
 }

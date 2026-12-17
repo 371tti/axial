@@ -49,7 +49,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
         let manager::Request::CreateVirtualKeyboard { ref seat, .. } = req else {
             unreachable!()
         };
-        let seat = Seat::from_resource(seat).unwrap();
+        let seat = Seat::from_resource(seat).expect("request seat is live");
         // Smithay keeps the Seat private. During this request the new keyboard
         // is the only one on the trusted connection not yet in our map.
         let keyboards = &mut state.virtual_keyboards;

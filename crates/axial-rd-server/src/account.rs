@@ -50,7 +50,10 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    let mut file = tempfile::NamedTempFile::new_in(
+        path.parent()
+            .context("account file needs a parent directory")?,
+    )?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
     if replace {

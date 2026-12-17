@@ -76,7 +76,10 @@ impl Controls {
         let Some(at) = self.pending.iter().position(|(id, ..)| *id == viewport) else {
             return false;
         };
-        let (_, sender) = self.pending.remove(at).unwrap();
+        let (_, sender) = self
+            .pending
+            .remove(at)
+            .expect("pending capture remains present at its located index");
         self.submitted.insert(output, (viewport, size, sender));
         true
     }

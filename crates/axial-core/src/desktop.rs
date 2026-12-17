@@ -77,9 +77,9 @@ impl DesktopView<'_> {
             let attrs = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .unwrap()
+                .expect("Wayland surface has its XDG toplevel state")
                 .lock()
-                .unwrap();
+                .expect("Wayland surface state lock is not poisoned");
             (
                 attrs.title.clone().unwrap_or_default(),
                 attrs.app_id.clone().unwrap_or_default(),
@@ -181,7 +181,7 @@ impl DesktopView<'_> {
                 .data_map
                 .get::<XdgToplevelSurfaceData>()?
                 .lock()
-                .unwrap();
+                .expect("Wayland surface state lock is not poisoned");
             Some((self.desktop.id(role.parent.as_ref()?)?, role.modal))
         })
     }
@@ -208,9 +208,9 @@ impl DesktopView<'_> {
             let xdg = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .unwrap()
+                .expect("Wayland surface has its XDG toplevel state")
                 .lock()
-                .unwrap();
+                .expect("Wayland surface state lock is not poisoned");
             let size = xdg.current_server_state().size?;
             (Some(size) != xdg.current.size).then_some([size.w as u32, size.h as u32])
         })
@@ -359,7 +359,8 @@ impl Desktop {
     }
 
     pub fn active_output(&self) -> usize {
-        self.output_for(self.active).unwrap()
+        self.output_for(self.active)
+            .expect("active desktop viewport has an output")
     }
 
     pub fn active_view(&self) -> &Viewport {
@@ -446,9 +447,19 @@ impl Desktop {
             size: [size.w as u32, size.h as u32],
             format: format.code as u32,
             modifier: format.modifier.into(),
-            fd: buffer.handles().next().unwrap().try_clone_to_owned()?,
-            offset: buffer.offsets().next().unwrap(),
-            pitch: buffer.strides().next().unwrap(),
+            fd: buffer
+                .handles()
+                .next()
+                .expect("dmabuf import provides its first plane handle")
+                .try_clone_to_owned()?,
+            offset: buffer
+                .offsets()
+                .next()
+                .expect("dmabuf import provides its first plane offset"),
+            pitch: buffer
+                .strides()
+                .next()
+                .expect("dmabuf import provides its first plane stride"),
         })?;
         self.imports.insert(buffer.weak(), image);
         Ok(())
@@ -591,7 +602,12 @@ pub(crate) fn label(renderer: &Renderer, name: &str) -> Result<(TextureRef, u32,
     let mut pixels = [39, 27, 19, 255].repeat(width * height);
     for (line, text) in name.lines().enumerate() {
         for (i, c) in text.chars().enumerate() {
-            for (y, row) in BASIC_FONTS.get(c).unwrap().into_iter().enumerate() {
+            for (y, row) in BASIC_FONTS
+                .get(c)
+                .ok_or_else(|| format!("unsupported label character {c:?}"))?
+                .into_iter()
+                .enumerate()
+            {
                 for x in 0..8 {
                     if row & (1 << x) != 0 {
                         let at = ((line * 12 + y + 2) * width + 3 + i * 8 + x) * 4;

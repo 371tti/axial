@@ -113,7 +113,11 @@ impl AxialWm {
     ) {
         let view = self.viewport(desktop.viewport);
         self.closing.retain(|c| c.window.id != id);
-        let size = desktop.window(id).unwrap().size.unwrap();
+        let size = desktop
+            .window(id)
+            .expect("mapped window belongs to the desktop")
+            .size
+            .expect("mapped window has committed geometry");
         let cascade = if desktop.parent(id).is_some() {
             0
         } else {
@@ -121,7 +125,9 @@ impl AxialWm {
         };
         let area = geometry::usable(view, desktop.work_area, self.grid).unwrap_or(view);
         let grid = self.grid;
-        let limits = desktop.size_limits(id).unwrap();
+        let limits = desktop
+            .size_limits(id)
+            .expect("mapped window has size limits");
         let normal = geometry::initial_rect(area, size, limits, grid, cascade);
         let window = self.window(id);
         // The launch token and final size limits can arrive after
@@ -206,7 +212,11 @@ impl AxialWm {
             }
         }
         if !children.contains_key(&id) {
-            let index = self.windows.iter().position(|w| w.id == id).unwrap();
+            let index = self
+                .windows
+                .iter()
+                .position(|w| w.id == id)
+                .expect("raised window is in the stacking order");
             if index + 1 != self.windows.len() {
                 self.windows[index..].rotate_left(1);
                 actions.push(Action::Redraw);
@@ -324,7 +334,10 @@ impl AxialWm {
         let grid = self.grid;
         let window = self.window(id);
         let Some((target, fill)) = Fill::resolve(window.fill, window.rect, &change, || {
-            desktop.size_limits(id).unwrap().full(view, grid)
+            desktop
+                .size_limits(id)
+                .expect("configured window belongs to the desktop")
+                .full(view, grid)
         }) else {
             return actions.push(window.configure(ConfigureRequest::default()));
         };
@@ -409,7 +422,11 @@ impl AxialWm {
         let now = Instant::now();
         for tile in &plan.tiles {
             let Some(raw) = tile.id else { continue };
-            let window = self.windows.iter_mut().find(|w| w.id.get() == raw).unwrap();
+            let window = self
+                .windows
+                .iter_mut()
+                .find(|w| w.id.get() == raw)
+                .expect("validated tile names a live window");
             let id = window.id;
             if let Some(target) = plan.destination {
                 self.focus_at(id, target, desktop, &mut actions);
@@ -422,7 +439,7 @@ impl AxialWm {
             }
             group.push(id);
         }
-        let focus = *group.last().unwrap();
+        let focus = *group.last().expect("validated layout includes a window");
         self.raise_group(group, focus, &mut actions);
         actions
     }
@@ -433,8 +450,8 @@ mod tests {
     use super::*;
     #[test]
     fn fullscreen_preserves_maximize_and_restores_the_first_rect() {
-        let original = Rect::new([-120, 135], [360, 270]).unwrap();
-        let view = Rect::new([0; 2], [1920, 1080]).unwrap();
+        let original = Rect::new([-120, 135], [360, 270]).expect("valid restore rectangle");
+        let view = Rect::new([0; 2], [1920, 1080]).expect("valid fullscreen viewport");
         let max = |v| ConfigureRequest {
             maximized: Some(v),
             ..Default::default()
@@ -443,15 +460,19 @@ mod tests {
             fullscreen: Some(v),
             ..Default::default()
         };
-        let (r, state) = Fill::resolve(None, original, &max(true), || Some(view)).unwrap();
+        let (r, state) = Fill::resolve(None, original, &max(true), || Some(view))
+            .expect("maximize fits the viewport");
         assert_eq!(r, view);
         assert!(Fill::resolve(state, r, &full(true), || None).is_none());
-        let (r, state) = Fill::resolve(state, r, &full(true), || Some(view)).unwrap();
-        let (r, state) =
-            Fill::resolve(state, r, &full(true), || panic!("already fullscreen")).unwrap();
-        let (r, state) = Fill::resolve(state, r, &full(false), || Some(view)).unwrap();
+        let (r, state) = Fill::resolve(state, r, &full(true), || Some(view))
+            .expect("fullscreen fits the viewport");
+        let (r, state) = Fill::resolve(state, r, &full(true), || panic!("already fullscreen"))
+            .expect("repeated fullscreen keeps its target");
+        let (r, state) = Fill::resolve(state, r, &full(false), || Some(view))
+            .expect("leaving fullscreen restores maximization");
         assert_eq!(r, view);
-        let (r, state) = Fill::resolve(state, r, &max(false), || None).unwrap();
+        let (r, state) = Fill::resolve(state, r, &max(false), || None)
+            .expect("clearing maximization restores the original rectangle");
         assert_eq!(r, original);
         assert!(state.is_none());
     }

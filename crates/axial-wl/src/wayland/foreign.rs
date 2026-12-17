@@ -29,9 +29,9 @@ fn set_parent(child: &WlSurface, parent: Option<WlSurface>) {
     with_states(child, |s| {
         s.data_map
             .get::<XdgToplevelSurfaceData>()
-            .unwrap()
+            .expect("toplevel has compositor state")
             .lock()
-            .unwrap()
+            .expect("XDG toplevel state lock is not poisoned")
             .parent = parent;
     });
 }

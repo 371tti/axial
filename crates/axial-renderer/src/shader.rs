@@ -406,15 +406,18 @@ mod tests {
             &super::super::FADE_SHADER.fragment_spirv,
             ExecutionModel::Fragment,
         )?;
-        let module = rspirv::dr::load_words(&words).unwrap();
+        let module = rspirv::dr::load_words(&words).expect("valid built-in fade shader");
         for decoration in [D::Binding, D::Offset, D::Location] {
             let mut invalid = module.clone();
             let annotation = invalid
                 .annotations
                 .iter_mut()
                 .find(|a| a.operands.contains(&Operand::Decoration(decoration)))
-                .unwrap();
-            *annotation.operands.last_mut().unwrap() = Operand::LiteralBit32(7);
+                .expect("fade shader contains the tested decoration");
+            *annotation
+                .operands
+                .last_mut()
+                .expect("decoration has a value operand") = Operand::LiteralBit32(7);
             assert!(
                 Interface(&invalid)
                     .validate(ExecutionModel::Fragment)

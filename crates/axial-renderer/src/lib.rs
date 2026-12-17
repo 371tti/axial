@@ -383,7 +383,12 @@ impl DrmRenderer {
     }
 
     pub fn modifiers(&self) -> &[u64] {
-        &self.vulkan.scanout.as_ref().unwrap().modifiers
+        &self
+            .vulkan
+            .scanout
+            .as_ref()
+            .expect("scanout negotiation provides modifiers")
+            .modifiers
     }
 
     pub fn bind(self, [first, second]: [DmabufInfo; 2]) -> Result<Renderer> {
@@ -788,7 +793,10 @@ impl Renderer {
         }
         self.render_with_readback(id, items, time)?;
         self.wait_for_submission()?;
-        let readback = self.complete().readback.unwrap();
+        let readback = self
+            .complete()
+            .readback
+            .expect("offscreen submission requested readback");
         self.with_readback(readback, |_, pixels| pixels.to_vec())
     }
 
@@ -844,7 +852,10 @@ impl Renderer {
     }
 
     fn complete(&mut self) -> CompletedFrame {
-        let submission = self.in_flight.take().unwrap();
+        let submission = self
+            .in_flight
+            .take()
+            .expect("completion requires a pending submission");
         for texture in &submission.textures {
             texture.staging.take();
         }

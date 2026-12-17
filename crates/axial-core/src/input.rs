@@ -121,7 +121,10 @@ impl Input {
             if active.next > now {
                 return None;
             }
-            active.next = now + self.repeat_interval.unwrap();
+            active.next = now
+                + self
+                    .repeat_interval
+                    .expect("key repeat is active only when a repeat interval is configured");
             Some(active.key)
         })
     }

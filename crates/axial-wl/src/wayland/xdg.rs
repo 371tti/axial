@@ -108,10 +108,19 @@ impl ProtocolState {
         let Some(parent) = popup.get_parent_surface() else {
             return;
         };
-        let mut bounds =
-            Rectangle::from_size(self.outputs[0].current_mode().unwrap().size.to_logical(1));
+        let mut bounds = Rectangle::from_size(
+            self.outputs[0]
+                .current_mode()
+                .expect("output has a current mode")
+                .size
+                .to_logical(1),
+        );
         if let Some((output, layer)) = self.layer_surfaces.get(&parent) {
-            bounds.size = output.current_mode().unwrap().size.to_logical(1);
+            bounds.size = output
+                .current_mode()
+                .expect("output has a current mode")
+                .size
+                .to_logical(1);
             if let Some(rect) = smithay::desktop::layer_map_for_output(output).layer_geometry(layer)
             {
                 bounds.loc = layer.bbox().loc - rect.loc;
@@ -155,7 +164,7 @@ impl ProtocolState {
     pub(super) fn cleanup_popups(&mut self) {
         self.popups.cleanup();
         for (seat, grab) in std::mem::take(&mut self.popup_grabs) {
-            let pointer = seat.get_pointer().unwrap();
+            let pointer = seat.get_pointer().expect("seat provides a pointer");
             if !pointer.has_grab(grab.serial()) {
                 continue;
             }
@@ -166,7 +175,7 @@ impl ProtocolState {
                     Clock::<Monotonic>::new().now().as_millis(),
                 );
             } else {
-                let keyboard = seat.get_keyboard().unwrap();
+                let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
                 if keyboard.current_focus() != grab.current_grab() {
                     keyboard.set_focus(self, grab.current_grab(), SERIAL_COUNTER.next_serial());
                 }
@@ -222,9 +231,9 @@ impl ProtocolState {
                         let mut xdg = states
                             .data_map
                             .get::<XdgToplevelSurfaceData>()
-                            .unwrap()
+                            .expect("toplevel has compositor state")
                             .lock()
-                            .unwrap();
+                            .expect("XDG toplevel state lock is not poisoned");
                         let capabilities = xdg.current.capabilities.clone();
                         *xdg = Default::default();
                         xdg.current.capabilities = capabilities;

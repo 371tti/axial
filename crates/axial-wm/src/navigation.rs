@@ -237,7 +237,8 @@ impl AxialWm {
         let view = self.viewport(desktop.viewport);
         let origin = reveal(view, target, axis, dir, self.grid);
         if view.origin() != origin {
-            self.start_view(desktop).rect = Rect::new(origin, view.size()).unwrap();
+            self.start_view(desktop).rect =
+                Rect::new(origin, view.size()).expect("reveal clamps the viewport to World bounds");
             actions.push(Action::Redraw);
         }
     }
@@ -364,7 +365,9 @@ impl AxialWm {
                 } else {
                     unit
                 };
-                let limits = desktop.size_limits(id).unwrap();
+                let limits = desktop
+                    .size_limits(id)
+                    .expect("resize target belongs to the desktop");
                 let next = geometry::resized(rect, axis, edge, delta, grid, limits.axis(axis));
                 if next != rect {
                     self.place(id, next, resizing(false), actions);
@@ -379,7 +382,7 @@ impl AxialWm {
 mod tests {
     use super::*;
     fn rect(x: i64, y: i64, w: u32, h: u32) -> Rect {
-        Rect::new([x, y], [w, h]).unwrap()
+        Rect::new([x, y], [w, h]).expect("valid navigation test rectangle")
     }
 
     #[test]
@@ -398,14 +401,16 @@ mod tests {
     fn swap_exchanges_the_first_complete_column_and_is_reversible() {
         let source = rect(-60, 0, 60, 80);
         let row = [rect(0, 0, 40, 30), rect(0, 30, 40, 50), rect(40, 0, 70, 80)];
-        let mut plan = boundary_carry(source, row.into_iter().enumerate(), 0, 1, 10).unwrap();
+        let mut plan = boundary_carry(source, row.into_iter().enumerate(), 0, 1, 10)
+            .expect("complete adjacent column is swappable");
         assert_eq!(plan.target, rect(-20, 0, 60, 80));
         plan.group.sort_unstable_by_key(|&(i, _)| i);
         assert_eq!(
             plan.group,
             [(0, rect(-60, 0, 40, 30)), (1, rect(-60, 30, 40, 50))]
         );
-        let back = boundary_carry(plan.target, plan.group.into_iter(), 0, -1, 10).unwrap();
+        let back = boundary_carry(plan.target, plan.group.into_iter(), 0, -1, 10)
+            .expect("reverse swap is possible");
         assert_eq!(back.target, source);
         for (i, r) in back.group {
             assert_eq!(r, row[i]);
@@ -416,11 +421,17 @@ mod tests {
     fn swap_skips_a_partial_seam_and_preserves_the_group_layout() {
         let source = rect(0, -20, 60, 20);
         let column = [rect(0, 0, 20, 10), rect(0, 10, 20, 20), rect(20, 0, 40, 30)];
-        let plan = boundary_carry(source, column.into_iter().enumerate(), 1, 1, 10).unwrap();
+        let plan = boundary_carry(source, column.into_iter().enumerate(), 1, 1, 10)
+            .expect("full horizontal boundary is reachable");
         assert_eq!(plan.target, rect(0, 10, 60, 20));
         assert_eq!(plan.group.len(), 3);
         for (i, r) in plan.group {
-            assert_eq!(r, column[i].translated([0, -20]).unwrap());
+            assert_eq!(
+                r,
+                column[i]
+                    .translated([0, -20])
+                    .expect("swapped group fits below the source")
+            );
         }
     }
 
@@ -434,7 +445,8 @@ mod tests {
             rect(10, 30, 40, 10),
         ];
         let down = |windows: [Rect; 4]| {
-            boundary_carry(source, windows.into_iter().enumerate(), 1, -1, 10).unwrap()
+            boundary_carry(source, windows.into_iter().enumerate(), 1, -1, 10)
+                .expect("window can move down")
         };
         assert_eq!(down(below).group.len(), 4);
         below[0] = rect(0, 0, 10, 39);
@@ -452,7 +464,8 @@ mod tests {
             rect(1000, 50, 10, 40),
         ];
         for (dir, x) in [(1, 100), (-1, -40)] {
-            let plan = boundary_carry(source, row.into_iter().enumerate(), 0, dir, 10).unwrap();
+            let plan = boundary_carry(source, row.into_iter().enumerate(), 0, dir, 10)
+                .expect("overlapping window can leave the row");
             assert_eq!(plan.target, rect(x, 10, 40, 40));
             assert!(plan.group.is_empty());
         }

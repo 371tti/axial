@@ -29,3 +29,6 @@ windows = { version = "0.62", features = [
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11-dl = "2.21"
+
+[lints]
+workspace = true

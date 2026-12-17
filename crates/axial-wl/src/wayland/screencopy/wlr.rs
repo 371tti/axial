@@ -100,7 +100,11 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
         let frame::Request::Copy { buffer } = request else {
             return;
         };
-        let Some(offer) = offer.lock().unwrap().take() else {
+        let Some(offer) = offer
+            .lock()
+            .expect("shared state mutex is not poisoned")
+            .take()
+        else {
             frame.post_error(frame::Error::AlreadyUsed, "frame already used");
             return;
         };

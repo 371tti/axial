@@ -360,6 +360,7 @@ async fn main() -> Result<()> {
 
 #[test]
 fn documented_rd_defaults_match_the_server() {
-    let config: Config = serde_saphyr::from_str(EXAMPLE).unwrap();
+    let config: Config =
+        serde_saphyr::from_str(EXAMPLE).expect("bundled RD configuration must parse");
     assert_eq!(config, Config::default());
 }

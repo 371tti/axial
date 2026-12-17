@@ -168,19 +168,27 @@ impl Dispatch<Blur, KdeBlur> for ProtocolState {
         };
         match req {
             blur::Request::SetRegion { region } => {
-                *data.region.lock().unwrap() =
+                *data
+                    .region
+                    .lock()
+                    .expect("shared state mutex is not poisoned") =
                     region.as_ref().map(|r| get_region_attributes(r).into());
             }
             blur::Request::Commit => {
                 // KDE null covers the entire surface, including future resizes.
-                let region = data.region.lock().unwrap().clone().unwrap_or_else(|| {
-                    Arc::new(RegionAttributes {
-                        rects: vec![(
-                            RectangleKind::Add,
-                            Rectangle::from_size((i32::MAX, i32::MAX).into()),
-                        )],
-                    })
-                });
+                let region = data
+                    .region
+                    .lock()
+                    .expect("shared state mutex is not poisoned")
+                    .clone()
+                    .unwrap_or_else(|| {
+                        Arc::new(RegionAttributes {
+                            rects: vec![(
+                                RectangleKind::Add,
+                                Rectangle::from_size((i32::MAX, i32::MAX).into()),
+                            )],
+                        })
+                    });
                 with_states(&surface, |s| set_blur(s, region));
             }
             _ => {}
