@@ -186,6 +186,9 @@ pub fn run<W: WindowManager + 'static>(
     if output.is_some() {
         control.enable_output_management();
     }
+    if std::path::Path::new(Clients::BELL_PLAYER).is_file() {
+        control.enable_system_bell();
+    }
     if renderer.supports_backdrop() {
         control.enable_background_effect();
     }
@@ -1243,6 +1246,10 @@ impl<W: WindowManager> Runtime<W> {
                 _ => 0,
             };
             let update = match event {
+                WlEvent::SystemBell => {
+                    self.clients.ring();
+                    None
+                }
                 WlEvent::LockChanged => {
                     self.lock_changed()?;
                     layers_changed = true;

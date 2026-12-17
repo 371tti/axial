@@ -165,6 +165,7 @@ const WL_DISPLAY_NO_MEMORY: u32 = 2;
 
 pub enum WlEvent {
     LockChanged,
+    SystemBell,
     ImportDmabuf(smithay::backend::allocator::dmabuf::Dmabuf, ImportNotifier),
     SurfaceCommitted(SurfaceCommit),
     SurfaceDestroyed(WlSurface),
@@ -227,6 +228,8 @@ struct ProtocolState {
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
+    assigned_icons: HashSet<ObjectId>,
+    last_bell: Option<std::time::Instant>,
     activation: smithay::wayland::xdg_activation::XdgActivationState,
     kde_decoration: KdeDecorationState,
     layer_shell: WlrLayerShellState,
@@ -494,6 +497,7 @@ impl WaylandControl {
             Some(&primary_selection),
             is_shell,
         );
+        smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager::new::<ProtocolState>(&handle);
         smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<ProtocolState>(&handle);
         smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<ProtocolState>(&handle);
         surface::lock::register(&handle);
@@ -511,6 +515,8 @@ impl WaylandControl {
             display: handle.clone(),
             compositor,
             shell,
+            assigned_icons: HashSet::new(),
+            last_bell: None,
             activation: smithay::wayland::xdg_activation::XdgActivationState::new::<ProtocolState>(
                 &handle,
             ),

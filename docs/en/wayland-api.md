@@ -11,13 +11,13 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **123 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **126 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 35 / 76 |
+| [Staging](#staging) | 31 | 38 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -51,6 +51,18 @@ The first round considered impact on everyday work, reuse of existing seat and s
 | 15–18 | xdg-foreign-unstable-v2 | Use a window from another process as a parent |
 | 19–20 | xdg-dialog-v1 | Manage dialogs belonging to a parent window |
 | 21 | xdg-toplevel-tag-v1 | Store identification tags and descriptions for individual windows |
+
+### Second selection
+
+Panels, output selection, idle monitoring and everyday input took priority. This round adds 20 interfaces across 11 protocols.
+
+| Area | Protocols | Count |
+|---|---|---:|
+| Panels and outputs | KDE blur, KDE output order, KDE primary output, ext-workspace-v1 | 7 |
+| Capture | wlr-screencopy v1 | 2 |
+| Status | KDE idle, KDE keystate | 3 |
+| Applications | xdg-toplevel-icon-v1, xdg-system-bell-v1 | 3 |
+| Pointer | pointer-gestures v3, pointer-warp-v1 | 5 |
 
 ## Core
 
@@ -487,9 +499,9 @@ Available during sharing only. Transfers XRGB8888 into shared memory. Including 
 
 One active, read-only workspace represents the shared World. All desktop outputs belong to its group. Creation, removal and switching are unavailable.
 
-- [x] `ext_workspace_manager_v1` List and control workspaces.
+- [x] `ext_workspace_manager_v1` List the World and its output group.
 - [x] `ext_workspace_group_handle_v1` Represent a group of workspaces assigned to outputs.
-- [x] `ext_workspace_handle_v1` Report name, coordinates and state and request changes to a workspace.
+- [x] `ext_workspace_handle_v1` Report the identifier, name and active state of the shared World.
 
 <details>
 <summary>Requests and events</summary>
@@ -662,7 +674,9 @@ When raising a parent, prefer focusing its modal child. The application is respo
 
 ### xdg-system-bell-v1
 
-- [ ] `xdg_system_bell_v1` Requests playback of the system bell sound.
+Exposed when `/usr/bin/canberra-gtk-play` is installed at startup. Playback is limited to one process at a time with at least 250 ms between requests.
+
+- [x] `xdg_system_bell_v1` Requests playback of the system bell sound.
 
 <details>
 <summary>Requests and events</summary>
@@ -690,8 +704,10 @@ When raising a parent, prefer focusing its modal child. The application is respo
 
 ### xdg-toplevel-icon-v1
 
-- [ ] `xdg_toplevel_icon_manager_v1` Provides icon management for toplevel windows.
-- [ ] `xdg_toplevel_icon_v1` Represents an icon set on a toplevel window.
+Smithay applies icon names and square SHM buffers on surface commit. Clients can assign and reset icons. The shell decides which icon its taskbar displays.
+
+- [x] `xdg_toplevel_icon_manager_v1` Provides icon management for toplevel windows.
+- [x] `xdg_toplevel_icon_v1` Represents an icon set on a toplevel window.
 
 <details>
 <summary>Requests and events</summary>

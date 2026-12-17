@@ -2255,3 +2255,103 @@ mod workspace {
         Ok(())
     }
 }
+
+mod xdg_extras {
+    use super::*;
+    use smithay::wayland::{compositor::with_states, xdg_toplevel_icon::ToplevelIconCachedState};
+    use wayland_protocols::xdg::{
+        system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1 as Bell,
+        toplevel_icon::v1::client::{
+            xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1 as Manager,
+            xdg_toplevel_icon_v1::{self as icon, XdgToplevelIconV1 as Icon},
+        },
+    };
+    delegate_noop!(Client: ignore Bell);
+    delegate_noop!(Client: ignore Manager);
+    delegate_noop!(Client: ignore Icon);
+
+    #[test]
+    fn committed_icon_outlives_its_handle_and_rejects_mutation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 3, &qh, ());
+        let manager: Manager =
+            registry.bind(client.globals["xdg_toplevel_icon_manager_v1"], 1, &qh, ());
+        let root = comp.create_surface(&qh, ());
+        let shell = xdg.get_xdg_surface(&root, &qh, ());
+        let top = shell.get_toplevel(&qh, ());
+        let icon = manager.create_icon(&qh, ());
+        let shm: wl_shm::WlShm = registry.bind(client.globals["wl_shm"], 1, &qh, ());
+        let file = tempfile::tempfile()?;
+        file.set_len(16)?;
+        let pool = shm.create_pool(file.as_fd(), 16, &qh, ());
+        let buffer = pool.create_buffer(0, 2, 2, 8, wl_shm::Format::Argb8888, &qh, ());
+        icon.add_buffer(&buffer, 1);
+        icon.set_name("terminal".into());
+        manager.set_icon(&top, Some(&icon));
+        icon.destroy();
+        root.commit();
+        conn.flush()?;
+        server.dispatch();
+        let surface = std::iter::from_fn(|| server.next_event())
+            .find_map(|e| match e {
+                WlEvent::ToplevelCreated(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let current = || {
+            with_states(surface.wl_surface(), |s| {
+                s.cached_state
+                    .get::<ToplevelIconCachedState>()
+                    .current()
+                    .clone()
+            })
+        };
+        assert_eq!(current().icon_name(), Some("terminal"));
+        assert_eq!(current().buffers().len(), 1);
+        manager.set_icon(&top, None);
+        conn.flush()?;
+        server.dispatch();
+        assert_eq!(current().icon_name(), Some("terminal"));
+        root.commit();
+        conn.flush()?;
+        server.dispatch();
+        assert_eq!(current().icon_name(), None);
+
+        let frozen = manager.create_icon(&qh, ());
+        manager.set_icon(&top, Some(&frozen));
+        frozen.set_name("late".into());
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        assert!(conn.prepare_read().unwrap().read().is_err());
+        assert_eq!(
+            conn.protocol_error().unwrap().code,
+            icon::Error::Immutable as u32
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bell_burst_emits_one_playback_request() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        server.enable_system_bell();
+        let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
+        let bell: Bell = registry.bind(client.globals["xdg_system_bell_v1"], 1, &qh, ());
+        bell.ring(None);
+        bell.ring(None);
+        conn.flush()?;
+        server.dispatch();
+        assert!(matches!(server.next_event(), Some(WlEvent::SystemBell)));
+        assert!(server.next_event().is_none());
+        Ok(())
+    }
+}

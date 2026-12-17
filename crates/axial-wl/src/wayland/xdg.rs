@@ -1,4 +1,5 @@
 mod dispatch;
+mod icon;
 
 use std::{cell::Cell, error::Error};
 
@@ -29,6 +30,29 @@ use smithay::{
 };
 
 use super::{BufferUpdate, ProtocolState, ToplevelRequest, WaylandControl, WlEvent};
+
+impl WaylandControl {
+    pub fn enable_system_bell(&self) {
+        smithay::wayland::xdg_system_bell::XdgSystemBellState::new::<ProtocolState>(
+            &self.state.display,
+        );
+    }
+}
+
+impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for ProtocolState {
+    fn ring(&mut self, _: Option<WlSurface>) {
+        let now = std::time::Instant::now();
+        if self
+            .last_bell
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_millis(250))
+        {
+            return;
+        }
+        self.last_bell = Some(now);
+        self.events.push_back(WlEvent::SystemBell);
+    }
+}
+smithay::delegate_xdg_system_bell!(ProtocolState);
 
 impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {}
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}

@@ -13,6 +13,7 @@ use crate::Result;
 /// The startup command owns the session lifetime. Clients launched from
 /// shortcuts can come and go independently.
 pub(super) struct Clients {
+    bell: Option<u32>,
     pub display: OsString,
     mask: SigSet,
     im_module: Option<OsString>,
@@ -28,6 +29,7 @@ impl Clients {
             mask,
             im_module,
             running: Vec::new(),
+            bell: None,
             shell: None,
             startup: None,
         }
@@ -35,6 +37,17 @@ impl Clients {
 
     pub fn launch(&mut self, argv: &[OsString]) -> Result<u32> {
         self.spawn(self.command(argv)?)
+    }
+
+    pub const BELL_PLAYER: &str = "/usr/bin/canberra-gtk-play";
+
+    pub fn ring(&mut self) {
+        if self.bell.is_none() {
+            match self.launch(&[Self::BELL_PLAYER.into(), "--id=bell".into()]) {
+                Ok(pid) => self.bell = Some(pid),
+                Err(error) => eprintln!("system bell: {error}"),
+            }
+        }
     }
 
     pub fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<()> {
@@ -162,6 +175,9 @@ impl Clients {
         for i in (0..self.running.len()).rev() {
             if let Some(status) = self.running[i].try_wait()? {
                 let pid = self.running.swap_remove(i).id();
+                if Some(pid) == self.bell {
+                    self.bell = None;
+                }
                 if Some(pid) == self.shell {
                     self.shell = None;
                 }

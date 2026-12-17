@@ -18,6 +18,12 @@ Treat parent-child relationships across processes with the same stacking order. 
 
 Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors through the normal rendering path.
 
+### Shell and World
+
+`ext-workspace-v1` places all desktop outputs in one group and reports the shared World as one active, read-only workspace. Adding a Seat or Viewport preserves this workspace. Clients also receive membership for outputs they bind later. KDE output order lists connected physical outputs in registration order, then published virtual outputs in ID order. The first is primary. Capture-only connections cannot enumerate these globals.
+
+KDE idle shares per-Seat idle monitoring. Simulated activity resets only the requesting timer. KDE keystate has no Seat argument, so only the launched Shell can use it and receives the primary Seat’s lock indicators.
+
 ## Committing Surface State
 
 Do not introduce an independent Transaction System. Use Smithay's state-commit mechanism for Wayland Pending State and synchronized Subsurface atomicity.

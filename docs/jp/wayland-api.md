@@ -11,13 +11,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**123 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**126 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 35 / 76 |
+| [Staging](#staging) | 31 | 38 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -51,6 +51,18 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | 15–18 | xdg-foreign-unstable-v2 | 別プロセスのウィンドウを親として指定する |
 | 19–20 | xdg-dialog-v1 | 親ウィンドウに属するダイアログの表示を調整する |
 | 21 | xdg-toplevel-tag-v1 | ウィンドウ単位の識別タグと説明を保持する |
+
+### 第2回の選定
+
+Shell のパネル・画面選択・無操作監視と日常の入力を優先した。11 プロトコルの 20 インターフェースを追加した。
+
+| 分類 | プロトコル | 数 |
+|---|---|---:|
+| パネルと出力 | KDE blur、KDE output order、KDE primary output、ext-workspace-v1 | 7 |
+| 画面取得 | wlr-screencopy v1 | 2 |
+| 状態表示 | KDE idle、KDE keystate | 3 |
+| アプリ | xdg-toplevel-icon-v1、xdg-system-bell-v1 | 3 |
+| ポインター | pointer-gestures v3、pointer-warp-v1 | 5 |
 
 ## Core
 
@@ -487,9 +499,9 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 共有 World は常に一つのアクティブな Workspace。すべてのデスクトップ出力を同じグループに所属させる。読み取り専用で、作成・削除・切り替えは提供しない。
 
-- [x] `ext_workspace_manager_v1` ワークスペースの一覧取得と制御を提供する。
+- [x] `ext_workspace_manager_v1` 共有 World の情報と出力グループを列挙する。
 - [x] `ext_workspace_group_handle_v1` 複数出力に割り当てられたワークスペース群を表す。
-- [x] `ext_workspace_handle_v1` 個々のワークスペースの名前・座標・状態を通知し、切り替えなどを要求する。
+- [x] `ext_workspace_handle_v1` 共有 World の識別子、名前、アクティブ状態を通知する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -662,7 +674,9 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-system-bell-v1
 
-- [ ] `xdg_system_bell_v1` システムベル音の再生を要求する。
+起動時に `/usr/bin/canberra-gtk-play` があれば公開する。再生は同時に一つ、要求間隔は最短 250 ms。
+
+- [x] `xdg_system_bell_v1` システムベル音の再生を要求する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -690,8 +704,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-toplevel-icon-v1
 
-- [ ] `xdg_toplevel_icon_manager_v1` トップレベルウィンドウ用アイコンの管理機能を提供する。
-- [ ] `xdg_toplevel_icon_v1` トップレベルウィンドウに設定するアイコンを表す。
+Smithay がアイコン名と正方形の SHM バッファを Surface の commit 時に確定する。アイコンの指定と解除を扱う。Shell のタスクバーが表示に使うアイコンは Shell 側が選択する。
+
+- [x] `xdg_toplevel_icon_manager_v1` トップレベルウィンドウ用アイコンの管理機能を提供する。
+- [x] `xdg_toplevel_icon_v1` トップレベルウィンドウに設定するアイコンを表す。
 
 <details>
 <summary>要求とイベント</summary>
