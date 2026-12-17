@@ -100,7 +100,7 @@ Output Position
 
 Expose `zwlr_foreign_toplevel_manager_v1` v1 to authorized Shell connections. General Clients use `ext_foreign_toplevel_list_v1` to list Windows. Handles are valid only while mapped.
 
-Apply Activate to the requested Seat's operation target. Reject it if that Seat is unassigned, the target is locked, a Grab is active, or an exclusive Layer is displayed. If the target is minimized, restore it, raise it, and focus it. Preserve the Window's World position, including when maximized or fullscreen, and animate the camera to the nearest grid position that centers the target in the work area (or Viewport when fullscreen). Unminimizing alone does not change focus.
+Apply Activate to the requested Seat's operation target. Reject it if that Seat is unassigned, the target is locked, a Grab is active, or an exclusive Layer is displayed. If the target is minimized, restore it, raise it, and focus it. As with [WMC `move`](wmc.md), preserve the Window’s World rectangle, including when maximized or fullscreen. Animate the camera to the grid position that brings the target center closest to the center of the full Viewport, including space reserved for panels. Unminimizing alone does not change focus.
 
 Some Shells bind every Seat and may request Activate for a Seat that has received no input. If the specified Seat has neither pointer nor keyboard on that connection, use a click only when a click received by a Layer on the same connection within the last 5 seconds uniquely identifies a Seat. Do not forward input events to another Seat.
 

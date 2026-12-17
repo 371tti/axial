@@ -314,6 +314,18 @@ impl AxialWm {
         self.raise(id, desktop, actions);
     }
 
+    fn focus_at(
+        &mut self,
+        id: WindowId,
+        origin: [i64; 2],
+        desktop: &DesktopView<'_>,
+        actions: &mut Vec<Action>,
+    ) {
+        let view = self.start_view(desktop);
+        view.rect = Rect::new(origin, view.rect.size()).unwrap();
+        self.show(id, desktop, actions);
+    }
+
     fn focused(&self, desktop: &DesktopView<'_>) -> Option<WindowId> {
         let id = desktop.focused_window?;
         self.windows
@@ -594,19 +606,8 @@ impl WindowManager for AxialWm {
             }
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, actions);
-                self.show(id, desktop, actions);
-                let area = if self.window(id).fullscreen {
-                    view.rect
-                } else {
-                    geometry::usable(view.rect, desktop.work_area, self.grid).unwrap_or(view.rect)
-                };
-                let dest = area.centered_on(self.window(id).rect, self.grid);
-                let offset = [0, 1].map(|i| area.origin()[i] - view.rect.origin()[i]);
-                if let [Some(x), Some(y)] = [0, 1].map(|i| dest[i].checked_sub(offset[i]))
-                    && let Some(rect) = Rect::new([x, y], view.rect.size())
-                {
-                    self.start_view(desktop).rect = rect;
-                }
+                let origin = view.rect.centered_on(self.window(id).rect, self.grid);
+                self.focus_at(id, origin, desktop, actions);
             }
             Event::WindowStateRequested {
                 window: id,

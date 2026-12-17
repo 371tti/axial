@@ -1,5 +1,5 @@
 use super::*;
-use axial_management::{Plan, Rect, State};
+use axial_management::{Plan, State};
 
 impl AxialWm {
     pub(super) fn snapshot(&self, desktop: &DesktopView) -> State {
@@ -31,8 +31,7 @@ impl AxialWm {
             let Some(raw) = tile.id else { continue };
             let id = self.windows.iter().find(|w| w.id.get() == raw).unwrap().id;
             if let Some(origin) = plan.destination {
-                self.start_view(desktop).rect = Rect::new(origin, desktop.output_size).unwrap();
-                self.show(id, desktop, &mut actions);
+                self.focus_at(id, origin, desktop, &mut actions);
                 return actions;
             }
             self.start_window(id, &mut actions);
