@@ -1,4 +1,5 @@
 mod animation;
+mod appearance;
 mod bindings;
 mod geometry;
 mod keys;
@@ -22,7 +23,7 @@ pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
 pub use animation::AnimationConfig;
-pub use axial_management::Palette;
+use axial_management::Palette;
 pub use bindings::Shortcuts;
 
 struct Window {
@@ -76,16 +77,11 @@ pub struct ShaderConfig {
     pub grid: Option<std::path::PathBuf>,
 }
 
-struct ShellTheme {
-    palette: Palette,
-    accent: [f32; 3],
-    background: [f32; 4],
-}
-
 pub struct AxialWm {
     shaders: Vec<ShaderSource>,
     focus_border: ShaderId,
-    theme: Option<ShellTheme>,
+    relative: bool,
+    theme: Option<appearance::Theme>,
     viewport_border: ShaderId,
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
@@ -148,6 +144,7 @@ impl AxialWm {
         };
         Ok(Self {
             focus_border: border(config.focus_border)?,
+            relative: false,
             theme: None,
             viewport_border: border(config.viewport_border)?,
             shaders,
@@ -161,23 +158,16 @@ impl AxialWm {
         })
     }
 
-    pub fn set_palette(&mut self, palette: Option<Palette>) {
-        fn linear(v: f64) -> f32 {
-            if v <= 0.04045 {
-                (v / 12.92) as f32
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4) as f32
-            }
-        }
-        self.theme = palette.map(|palette| ShellTheme {
-            palette,
-            accent: palette.accent.map(linear),
-            background: animation::tint(palette.background.map(linear), 1.),
-        });
+    pub fn follow_appearance(&mut self, relative: bool) {
+        self.relative = relative;
+    }
+
+    fn theme(&self) -> Option<&appearance::Theme> {
+        self.theme.as_ref().filter(|_| self.relative)
     }
 
     fn accent(&self) -> Option<[f32; 3]> {
-        self.theme.as_ref().map(|theme| theme.accent)
+        self.theme().map(|theme| theme.accent)
     }
 
     fn validate(
@@ -475,8 +465,16 @@ fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
 }
 
 impl WindowManager for AxialWm {
+    fn follows_appearance(&self) -> bool {
+        self.relative
+    }
+
+    fn appearance_changed(&mut self, settings: axial_core::Appearance) {
+        self.theme = appearance::Theme::from_settings(settings);
+    }
+
     fn palette(&self) -> Option<Palette> {
-        self.theme.as_ref().map(|theme| theme.palette)
+        self.theme().map(|theme| theme.palette)
     }
 
     fn management_state(&self, desktop: &DesktopView) -> axial_management::State {
@@ -887,7 +885,7 @@ impl WindowManager for AxialWm {
         }
         Layout {
             normal: view.normal(),
-            background: self.theme.as_ref().map(|theme| theme.background),
+            background: self.theme().map(|theme| theme.background),
             overview: (guides > 0.).then_some(camera),
             overview_border: self
                 .accent()

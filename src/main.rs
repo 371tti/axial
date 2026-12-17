@@ -226,9 +226,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         println!("Configuration OK ({label})");
         return Ok(());
     }
-    let palette = path.as_ref().map(|p| p.with_file_name("palette.yaml"));
-    let watched: Vec<_> = path.iter().chain(&palette).map(PathBuf::as_path).collect();
-    axial_core::run(wm, options, &watched, |wm| {
+    axial_core::run(wm, options, path.as_deref(), |wm| {
         let (next, _) = load(true)?;
         next.reload(&config, wm)
     })

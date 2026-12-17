@@ -6,10 +6,10 @@ history_limit: 100
 preview: true
 completion: true
 
-# Optional shell palette. Relative paths resolve from this file.
+# Optional local palette. Relative paths resolve from this file.
 # RGB channels range from 0.0 to 1.0.
-# Local overrides take precedence over palette_file and the relative shell theme.
-# palette_file: shell-palette.yaml
+# Local overrides take precedence over palette_file and the desktop theme.
+# palette_file: colors.yaml
 # background: [0.047, 0.063, 0.094]
 # text: [0.95, 0.97, 1.0]
 # accent: [0.43, 0.84, 0.98]

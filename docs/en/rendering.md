@@ -116,7 +116,7 @@ Do not introduce an Animation Engine, TransitionTable, or Keyframe Registry.
 
 ## Color / Alpha
 
-With `theme: relative`, the WM converts the background and accent from the [Shell palette](guide/settings.md#follow-the-shell-colors) to linear RGB on update. Draw the background below all layers. Premultiply borders and the grid by their current opacity before passing them to the shader. Client content and the lock screen keep their own colors.
+With `theme: relative`, read `org.freedesktop.appearance` from the [XDG Settings portal](guide/settings.md#follow-the-shell-colors) outside the render loop at startup and on change notifications. The WM derives colors from `color-scheme`, `contrast` and `accent-color`, then converts the background and accent to linear RGB. Draw the background below all layers. Premultiply borders and the grid by their current opacity before passing them to the shader. Client content and the lock screen keep their own colors.
 
 The initial color space is sRGB. The compositing representation is Linear RGB + Premultiplied Alpha.
 

@@ -62,7 +62,7 @@ pub struct Config {
     pub history_limit: usize,
     pub preview: bool,
     pub completion: bool,
-    pub shell: Option<axial_management::Palette>,
+    pub desktop: Option<axial_management::Palette>,
     overrides: Palette,
     bindings: HashMap<(bool, bool, String), Action>,
 }
@@ -131,7 +131,7 @@ impl Config {
             history_limit: user.history_limit.or(defaults.history_limit).unwrap(),
             preview: user.preview.or(defaults.preview).unwrap(),
             completion: user.completion.or(defaults.completion).unwrap(),
-            shell: None,
+            desktop: None,
             overrides: Palette {
                 background: color(user.background.or(palette.background))?,
                 text: color(user.text.or(palette.text))?,
@@ -143,7 +143,7 @@ impl Config {
     }
 
     pub fn colors(&self) -> axial_management::Palette {
-        let base = self.shell.unwrap_or(axial_management::Palette {
+        let base = self.desktop.unwrap_or(axial_management::Palette {
             background: [0.047, 0.063, 0.094],
             text: [0.95, 0.97, 1.0],
             accent: [0.43, 0.84, 0.98],
@@ -190,7 +190,7 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
-    fn live_shell_colors_preserve_explicit_panel_overrides() {
+    fn live_desktop_colors_preserve_explicit_panel_overrides() {
         let local = Settings {
             accent: Some([1., 0., 0.]),
             ..Default::default()
@@ -201,7 +201,7 @@ mod tests {
         };
         let mut config = Config::build(local, file).unwrap();
         let fixed = config.colors();
-        config.shell = Some(axial_management::Palette {
+        config.desktop = Some(axial_management::Palette {
             background: [1.; 3],
             text: [0.; 3],
             accent: [0., 0., 1.],
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(config.colors().accent, [1., 0., 0.]);
         assert_eq!(config.colors().text, [0., 1., 0.]);
         assert_eq!(config.colors().background, [1.; 3]);
-        config.shell = None;
+        config.desktop = None;
         assert_eq!(config.colors(), fixed);
     }
 

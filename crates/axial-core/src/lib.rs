@@ -8,7 +8,7 @@ pub use axial_renderer::{
 pub use desktop::DesktopView;
 pub use input::vt_number;
 pub use output::probe;
-pub use runtime::{Options, run};
+pub use runtime::{Appearance, Options, run};
 
 mod desktop;
 mod draw;
@@ -315,6 +315,12 @@ pub trait WindowManager {
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;
+
+    fn follows_appearance(&self) -> bool {
+        false
+    }
+
+    fn appearance_changed(&mut self, _settings: Appearance) {}
 
     fn palette(&self) -> Option<axial_management::Palette> {
         None

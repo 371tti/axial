@@ -50,7 +50,7 @@ pub struct Execution {
     pub history_limit: usize,
 }
 
-/// sRGB colors shared by the shell, WM and command panel.
+/// sRGB colors shared by the WM and command panel.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Palette {

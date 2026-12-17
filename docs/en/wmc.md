@@ -19,7 +19,7 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 ## Colors
 
-With `theme: relative`, Axial sends the [Shell colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the Shell palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
+With `theme: relative`, Axial sends the [desktop colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the desktop palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
 
 ## WMC Input
 

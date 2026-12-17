@@ -13,7 +13,7 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 | [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
 
 - Mod and grid use CLI options first, then `AXIAL_MOD` / `AXIAL_GRID`, then YAML, then defaults. Capture flags override YAML too.
-- WMC takes each color from local settings, then `palette_file`, then the Shell palette, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
+- WMC takes each color from local settings, then `palette_file`, then the desktop palette, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
 - RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
 
 ## Commands
@@ -111,24 +111,11 @@ Set `thumbnail_fps: 5` to show reduced Windows along the bottom of the screen wh
 
 ## Follow the Shell colors
 
-Set `theme: relative` in `config.yaml` to follow `palette.yaml` in the same directory. Axial draws the background below the wallpaper and uses the accent for focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open WMC panels update in place. Set `theme: fixed` (the default) to stop following the Shell.
+Set `theme: relative` in `config.yaml` to follow the light or dark preference, accent color and high contrast setting published by the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html). No Shell plugin is required. Return to the default `theme: fixed` to disable this behavior.
 
-For DMS, run these commands from the repository root and enable [Axial Palette](../../../integrations/dms/AxialPalette) in the DMS plugin settings. If you just created the plugins directory, restart DMS to refresh its plugin list.
+Axial chooses background and text colors based on the color scheme and contrast. It draws the background below the wallpaper. The accent applies to focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open WMC panels update in place.
 
-```bash
-dir="${XDG_CONFIG_HOME:-$HOME/.config}"
-mkdir -p "$dir/axial" "$dir/dms/plugins"
-cp -R integrations/dms/AxialPalette "$dir/dms/plugins/"
-```
-
-DMS writes to `$dir/axial/palette.yaml`. Other shells can publish the same four sRGB colors, with channels from 0 to 1. Axial uses its defaults until the first palette arrives and retains the last valid colors on an invalid update.
-
-```yaml
-background: [0.10, 0.07, 0.06]
-text: [0.95, 0.87, 0.86]
-accent: [1.00, 0.71, 0.67]
-selection: [0.37, 0.24, 0.23]
-```
+Shell-specific colors may differ. If the accent is unset, Axial picks a default for the color scheme. If the portal cannot be read, Axial keeps its current colors.
 
 ## Border and grid shaders
 

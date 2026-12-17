@@ -19,7 +19,7 @@
 
 ## 配色
 
-`theme: relative` のとき、Axial は [Shell の配色](guide/settings.md#shell-の配色に合わせる) を既存の WMC 通信路で起動時と変更時に送る。配色だけの変更では配置プレビューのリビジョンを進めない。各色は `wmc.yaml` の個別指定、同ファイルの `palette_file`、Shell、既定値の順で選ぶ。明示的な `palette_file` の読み込み失敗や不正な色は設定エラーとして報告する。WMC 側のファイル監視や Shell 固有の IPC は設けない。
+`theme: relative` のとき、Axial は [デスクトップの配色](guide/settings.md#shell-の配色に合わせる) を既存の WMC 通信路で起動時と変更時に送る。配色だけの変更では配置プレビューのリビジョンを進めない。各色は `wmc.yaml` の個別指定、同ファイルの `palette_file`、デスクトップの配色、既定値の順で選ぶ。明示的な `palette_file` の読み込み失敗や不正な色は設定エラーとして報告する。WMC 側のファイル監視や Shell 固有の IPC は設けない。
 
 ## WMC の入力操作
 

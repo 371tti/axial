@@ -117,7 +117,7 @@ Animation Engine・TransitionTable・Keyframe Registry は導入しない。
 
 ## Color / Alpha
 
-`theme: relative` では、WM が [Shell のパレット](guide/settings.md#shell-の配色に合わせる) から背景色とアクセント色を更新時にリニア RGB に変換する。背景は全 Layer の下に描画する。枠とグリッドは既存の不透明度を乗算して Shader に渡す。クライアントの内容やロック画面の配色には適用しない。
+`theme: relative` では、[XDG Settings ポータル](guide/settings.md#shell-の配色に合わせる) の `org.freedesktop.appearance` を起動時と変更通知時に描画ループ外で取得する。WM は `color-scheme`、`contrast`、`accent-color` から配色を決め、背景色とアクセント色をリニア RGB に変換する。背景は全 Layer の下に描画する。枠とグリッドは既存の不透明度を乗算して Shader に渡す。クライアントの内容やロック画面の配色には適用しない。
 
 初期色域は sRGB とし、合成表現は Linear RGB + Premultiplied Alpha とする。
 

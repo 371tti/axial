@@ -41,7 +41,7 @@ shaders:
   grid: null
 
 # Live settings — reloaded after all keys and buttons are released
-theme: fixed            # relative follows palette.yaml from the shell
+theme: fixed            # relative follows the XDG Settings portal
 terminal: [konsole, --separate]
 thumbnail_fps: null     # null hides thumbnails, 0 requests no updates, positive values cap updates per second
 

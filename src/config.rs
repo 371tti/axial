@@ -1,7 +1,7 @@
 use std::{error::Error, fs, io, path::PathBuf};
 
 use axial_core::{KeyboardConfig, Options};
-use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Palette, ShaderConfig, Shortcuts};
+use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
 pub const EXAMPLE: &str = include_str!("../config.yaml");
@@ -24,8 +24,6 @@ pub struct Config {
     shell: Vec<String>,
     shell_helpers: Vec<PathBuf>,
     theme: Theme,
-    #[serde(skip)]
-    palette: Option<Palette>,
     pub capture: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
@@ -53,7 +51,6 @@ impl Default for Config {
             shell: Vec::new(),
             shell_helpers: Vec::new(),
             theme: Theme::Fixed,
-            palette: None,
             capture: true,
             rd_server: None,
             rotations: Default::default(),
@@ -84,11 +81,6 @@ impl Config {
             Ok(text) => {
                 let mut config: Self =
                     serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
-                if config.theme == Theme::Relative {
-                    let palette = path.with_file_name("palette.yaml");
-                    config.palette = read_palette(&palette)
-                        .map_err(|e| format!("{}: {e}", palette.display()))?;
-                }
                 let shaders = &mut config.shaders;
                 for file in [
                     &mut shaders.focus_border,
@@ -125,7 +117,7 @@ impl Config {
             return Err("startup settings changed; restart Axial to apply this file".into());
         }
         wm.reconfigure(self.shortcuts, self.terminal, self.animation)?;
-        wm.set_palette(self.palette);
+        wm.follow_appearance(self.theme == Theme::Relative);
         Ok(self.thumbnail_fps)
     }
 
@@ -183,26 +175,9 @@ impl Config {
             self.animation,
             self.shaders,
         )?;
-        wm.set_palette(self.palette);
+        wm.follow_appearance(self.theme == Theme::Relative);
         Ok(wm)
     }
-}
-
-fn read_palette(path: &std::path::Path) -> Result<Option<Palette>, Box<dyn Error>> {
-    // The compositor starts before the shell can publish its first palette.
-    let text = match fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        result => result?,
-    };
-    let p: Palette = serde_saphyr::from_str(&text)?;
-    if ![p.background, p.text, p.accent, p.selection]
-        .into_iter()
-        .flatten()
-        .all(|channel| (0.0..=1.0).contains(&channel))
-    {
-        return Err("palette colors must contain sRGB values in 0..=1".into());
-    }
-    Ok(Some(p))
 }
 
 #[cfg(test)]
@@ -232,23 +207,6 @@ mod tests {
         assert_eq!(options.keyboard.repeat_rate, 0);
         assert_eq!(options.keyboard.repeat_delay_ms, 600);
         assert!(options.im_module.is_none());
-    }
-
-    #[test]
-    fn relative_theme_can_start_before_the_shell_and_rejects_invalid_updates() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("config.yaml");
-        let palette = dir.path().join("palette.yaml");
-        fs::write(&config, "theme: relative").unwrap();
-        let load = || Config::load(Some(&config), true).map(|(c, _)| c.palette);
-        assert!(load().unwrap().is_none());
-        let colors = "background: [0,0,0]\ntext: [1,1,1]\naccent: [0.5,0,1]\nselection: [0,0,1]";
-        fs::write(&palette, colors).unwrap();
-        assert_eq!(load().unwrap().unwrap().accent, [0.5, 0., 1.]);
-        fs::write(&palette, colors.replace("0.5", "1.5")).unwrap();
-        assert!(load().is_err());
-        fs::write(&config, "theme: fixed").unwrap();
-        assert!(load().unwrap().is_none());
     }
 
     #[test]

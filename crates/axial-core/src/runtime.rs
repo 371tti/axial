@@ -30,6 +30,8 @@ use crate::{
     output::{TARGETS, allocate},
 };
 
+mod appearance;
+pub use appearance::Appearance;
 mod clients;
 mod control;
 mod demand;
@@ -98,7 +100,7 @@ impl Screen {
 pub fn run<W: WindowManager + 'static>(
     wm: W,
     options: Options,
-    config_files: &[&std::path::Path],
+    config_path: Option<&std::path::Path>,
     reload: impl Fn(&mut W) -> Result<Option<u8>>,
 ) -> Result<()> {
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
@@ -298,26 +300,21 @@ pub fn run<W: WindowManager + 'static>(
         Signal::SIGHUP => rt.reload = true,
         _ => rt.stop = true,
     })?;
-    if let Some(path) = config_files.first() {
-        // Settings share one directory. Qt also publishes the first version
-        // by linking a complete O_TMPFILE into the directory (IN_CREATE).
+    if let Some(path) = config_path {
+        // Watch the directory so editors can replace the file by rename.
         use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
-        let names: Vec<_> = config_files
-            .iter()
-            .filter_map(|file| file.file_name().map(OsString::from))
-            .collect();
         let path = std::path::absolute(path)?;
         let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
         match watch.add_watch(
             path.parent().unwrap(),
-            Watch::IN_CREATE | Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
+            Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
         ) {
             Ok(_) => {
                 handle.insert_source(
                     Generic::new(watch, Interest::READ, Mode::Level),
                     move |_, fd, rt| {
                         rt.reload |= fd.read_events()?.iter().any(|e| {
-                            e.name.as_ref().is_some_and(|name| names.contains(name))
+                            e.name.as_deref() == path.file_name()
                                 || e.mask.contains(Watch::IN_Q_OVERFLOW)
                         });
                         Ok(PostAction::Continue)
@@ -652,8 +649,13 @@ impl<W: WindowManager> Runtime<W> {
         let mut copy_only = None;
         let mut last_view = 0;
 
+        let mut watching_appearance = false;
         let mut timeout = Some(Duration::ZERO);
         loop {
+            if !watching_appearance && self.wm.follows_appearance() {
+                appearance::subscribe(event_loop)?;
+                watching_appearance = true;
+            }
             event_loop.dispatch(timeout, self)?;
             if let Some(error) = self.error.take() {
                 return Err(error);

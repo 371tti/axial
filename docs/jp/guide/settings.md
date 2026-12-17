@@ -13,7 +13,7 @@
 | [rd.yaml](../../../rd.yaml) | RD サーバーのポート、統計、映像の既定値 | RD サーバー起動時 |
 
 - Mod とグリッドは CLI → `AXIAL_MOD` / `AXIAL_GRID` → YAML → 既定値の順で優先します。画面取得の CLI 指定も YAML に優先します。
-- WMC は個別指定色 → `palette_file` → Shell の配色 → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
+- WMC は個別指定色 → `palette_file` → デスクトップの配色 → 既定色の順で選びます。パレットには `background`、`text`、`accent`、`selection` だけを指定します。パレットとシェーダーの相対パスはそれぞれ指定元の YAML が基準です。
 - RD はクライアントで指定した映像設定だけを接続ごとに上書きします。認証情報と鍵は専用の `rd/` に保存します。
 
 ## コマンドの使い分け
@@ -111,24 +111,11 @@ animation:
 
 ## Shell の配色に合わせる
 
-`config.yaml` で `theme: relative` を指定すると、同じディレクトリの `palette.yaml` を読み込みます。背景は壁紙の下に描き、アクセント色をフォーカス枠、Mod 中のグリッド、Viewport 枠に使います。カスタムシェーダーには標準色として渡します。WMC は開いたまま配色が変わります。既定の `theme: fixed` に戻すと連動を解除できます。
+`config.yaml` で `theme: relative` を指定すると、[XDG Settings ポータル](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html) が公開する明暗・アクセント色・高コントラストの設定に追従します。Shell 専用のプラグインは不要です。連動を解除するには既定の `theme: fixed` に戻します。
 
-DMS ではリポジトリのルートから次のコマンドで [Axial Palette](../../../integrations/dms/AxialPalette) を配置し、DMS のプラグイン画面で有効にします。初めてプラグイン用ディレクトリを作った場合は、DMS の再起動後に一覧を確認してください。
+Axial は明暗とコントラストから背景色と文字色を選び、背景を壁紙の下に描きます。アクセント色はフォーカス枠、Mod 中のグリッド、Viewport 枠に使い、カスタムシェーダーにも標準色として渡します。開いている WMC にも変更が反映されます。
 
-```bash
-dir="${XDG_CONFIG_HOME:-$HOME/.config}"
-mkdir -p "$dir/axial" "$dir/dms/plugins"
-cp -R integrations/dms/AxialPalette "$dir/dms/plugins/"
-```
-
-DMS は `$dir/axial/palette.yaml` に出力します。他の Shell でも次の 4 色を sRGB の 0〜1 で書き出せます。初回の出力までは既定色を使います。更新時に値が不正なら直前の配色を維持します。
-
-```yaml
-background: [0.10, 0.07, 0.06]
-text: [0.95, 0.87, 0.86]
-accent: [1.00, 0.71, 0.67]
-selection: [0.37, 0.24, 0.23]
-```
+Shell 独自の配色は完全には再現されません。アクセント色が未指定なら明暗に応じた既定色を使います。ポータルから設定を取得できなければ現在の配色を維持します。
 
 ## 枠とグリッドのシェーダー
 
