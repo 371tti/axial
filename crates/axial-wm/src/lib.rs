@@ -14,7 +14,8 @@ use std::{ffi::OsString, time::Instant};
 
 use axial_core::{
     Action, Camera, ConfigureRequest, DesktopView, Event, FADE_SHADER, GRID_SHADER,
-    InputDisposition, Layout, LayoutItem, ShaderSource, WindowId, WindowManager, WmResponse,
+    InputDisposition, Layout, LayoutItem, ShaderId, ShaderSource, WindowId, WindowManager,
+    WmResponse,
 };
 
 pub const DEFAULT_GRID: [u32; 2] = [120, 135];
@@ -66,7 +67,18 @@ struct Gesture {
     resize: Option<Resize>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShaderConfig {
+    pub focus_border: Option<std::path::PathBuf>,
+    pub viewport_border: Option<std::path::PathBuf>,
+    pub grid: Option<std::path::PathBuf>,
+}
+
 pub struct AxialWm {
+    shaders: Vec<ShaderSource>,
+    focus_border: ShaderId,
+    viewport_border: ShaderId,
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
     views: BTreeMap<usize, Viewport>,
@@ -110,9 +122,26 @@ impl AxialWm {
         grid: [u32; 2],
         terminal: Vec<String>,
         animation: AnimationConfig,
+        config: ShaderConfig,
     ) -> Result<Self, String> {
         let bindings = Self::validate(shortcuts, grid, &terminal, animation)?;
+        let compile = |path: std::path::PathBuf| {
+            ShaderSource::decoration(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let grid_shader = config.grid.map(compile).transpose()?.unwrap_or(GRID_SHADER);
+        let mut shaders = vec![FADE_SHADER, grid_shader];
+        let mut border = |path| -> Result<ShaderId, String> {
+            let Some(path) = path else {
+                return Ok(ShaderId::DEFAULT);
+            };
+            let id = ShaderId::custom(shaders.len());
+            shaders.push(compile(path)?);
+            Ok(id)
+        };
         Ok(Self {
+            focus_border: border(config.focus_border)?,
+            viewport_border: border(config.viewport_border)?,
+            shaders,
             windows: Vec::new(),
             views: BTreeMap::new(),
             animation,
@@ -459,7 +488,7 @@ impl WindowManager for AxialWm {
     }
 
     fn shaders(&self) -> &[ShaderSource] {
-        &[FADE_SHADER, GRID_SHADER]
+        &self.shaders
     }
 
     fn update(&mut self, desktop: &DesktopView<'_>, event: Event) -> WmResponse {
@@ -801,7 +830,9 @@ impl WindowManager for AxialWm {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
         for window in &self.windows {
-            if let Some((placement, active)) = window.layout(desktop, camera, self.animation, now) {
+            if let Some((placement, active)) =
+                window.layout(desktop, camera, self.animation, self.focus_border, now)
+            {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;
             }
@@ -813,6 +844,7 @@ impl WindowManager for AxialWm {
                 camera,
                 desktop.output_size,
                 opacity,
+                self.viewport_border,
                 &mut items,
             );
         }

@@ -361,12 +361,14 @@ impl Desktop {
                         // above the ring, and leave all input geometry intact.
                         if drawing
                             && root == window
-                            && let Some(color) = w.outline
+                            && let Some(outline) = w.outline
                         {
-                            for rect in crate::outline(projection.rect(size.map(f64::from))) {
-                                if rect[3] > 0.
-                                    && visit(Element::guide(rect, color, Effect::default()))?
-                                {
+                            let effect = Effect {
+                                shader: outline.shader,
+                                ..Effect::default()
+                            };
+                            for rect in outline.rectangles(projection.rect(size.map(f64::from))) {
+                                if visit(Element::guide(rect, outline.color, effect))? {
                                     return Ok(true);
                                 }
                             }

@@ -1,6 +1,8 @@
 use std::{
-    io::Cursor,
+    io::{Cursor, Write},
     mem::{offset_of, size_of},
+    path::Path,
+    process::Command,
 };
 
 use ash::{vk, vk::Handle};
@@ -9,13 +11,53 @@ use rspirv::{
     spirv::{BuiltIn, Decoration as D, ExecutionMode, ExecutionModel, Op, StorageClass},
 };
 
-use super::{COLOR_FORMAT, PushConstants, Renderer, Result};
+use super::{COLOR_FORMAT, Pipeline, PushConstants, Renderer, Result, ShaderSource};
+
+impl ShaderSource {
+    /// Compile a trusted, time-independent decoration against the same ABI as built-in guides.
+    pub fn decoration(path: &Path) -> Result<Self> {
+        let mut source = tempfile::Builder::new().suffix(".slang").tempfile()?;
+        source.write_all(include_bytes!("shader.slang"))?;
+        let output = Command::new("slangc")
+            .args([
+                "-target",
+                "spirv",
+                "-fvk-use-entrypoint-name",
+                "-stage",
+                "fragment",
+                "-entry",
+                "fragmentMain",
+                "-DAXIAL_DECORATION",
+                "--",
+            ])
+            .arg(source.path())
+            .arg(path)
+            .output()
+            .map_err(|e| format!("slangc: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "slangc {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        // --check-config also runs without a Vulkan device.
+        shader_words(&output.stdout, ExecutionModel::Fragment)?;
+        Ok(Self {
+            vertex_spirv: None,
+            fragment_spirv: output.stdout.into(),
+            uses_time: false,
+        })
+    }
+}
 
 impl Renderer {
     pub(super) fn create_pipeline(
         &mut self,
         vertex_bytes: &[u8],
         fragment_bytes: &[u8],
+        local: bool,
     ) -> Result<()> {
         let device = &self.vulkan.device;
         let vertex_words = shader_words(vertex_bytes, ExecutionModel::Vertex)?;
@@ -40,14 +82,18 @@ impl Renderer {
             self.vulkan.device.destroy_shader_module(vertex, None);
             self.vulkan.device.destroy_shader_module(fragment, None);
         }
-        result
+        self.pipelines.push(Pipeline {
+            handle: result?,
+            local,
+        });
+        Ok(())
     }
 
     fn create_graphics_pipeline(
         &mut self,
         vertex: vk::ShaderModule,
         fragment: vk::ShaderModule,
-    ) -> Result<()> {
+    ) -> Result<vk::Pipeline> {
         let device = &self.vulkan.device;
         let push_range = vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
@@ -121,8 +167,7 @@ impl Renderer {
                 return Err(error.into());
             }
         };
-        self.pipelines.push(pipeline);
-        Ok(())
+        Ok(pipeline)
     }
 }
 
@@ -358,7 +403,7 @@ mod tests {
     #[test]
     fn reject_incompatible_shader_layout_before_pipeline_creation() -> Result<()> {
         let words = shader_words(
-            super::super::FADE_SHADER.fragment_spirv,
+            &super::super::FADE_SHADER.fragment_spirv,
             ExecutionModel::Fragment,
         )?;
         let module = rspirv::dr::load_words(&words).unwrap();

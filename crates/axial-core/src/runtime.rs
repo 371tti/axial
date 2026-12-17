@@ -381,7 +381,7 @@ impl<W: WindowManager> Runtime<W> {
         clients: Clients,
     ) -> Result<Self> {
         control.enable_dmabuf(renderer.dmabuf_formats(), renderer.dmabuf_device())?;
-        for &source in wm.shaders() {
+        for source in wm.shaders() {
             renderer.register_shader(source)?;
         }
         wm.set_viewport(

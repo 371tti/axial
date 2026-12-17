@@ -5,7 +5,7 @@ use std::{error::Error, rc::Rc};
 
 use axial_renderer::{
     BezierSample, Content, DrawItem, FADE_SHADER, GRID_SHADER, RenderTargetId, Renderer, ShaderId,
-    TextureFormat, TextureRef, Transition,
+    ShaderSource, TextureFormat, TextureRef, Transition,
 };
 
 const UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
@@ -24,8 +24,8 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
 fn main() -> Result<(), Box<dyn Error>> {
     check_damage()?;
     let mut renderer = Renderer::new(3840, 2160)?;
-    let shader = renderer.register_shader(FADE_SHADER)?;
-    let grid_shader = renderer.register_shader(GRID_SHADER)?;
+    let shader = renderer.register_shader(&FADE_SHADER)?;
+    let grid_shader = renderer.register_shader(&GRID_SHADER)?;
     let background = renderer.upload_texture(
         2,
         2,
@@ -186,6 +186,9 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     use axial_renderer::Rotation::*;
     let mut renderer = Renderer::new(147, 103)?;
     renderer.enable_timing()?;
+    let sample =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shaders/focus.slang");
+    let border = renderer.register_shader(&ShaderSource::decoration(&sample)?)?;
     let ids = [RenderTargetId::FIRST, RenderTargetId::SECOND];
     let texture =
         renderer.upload_texture(2, 1, TextureFormat::Xrgb8888, &[255, 0, 0, 0, 0, 255, 0, 0])?;
@@ -208,7 +211,14 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 if i == 6 {
                     window.content = Content::Texture(texture.clone(), 0.5);
                 }
+                let rect = window.rect;
                 items.push(window);
+                items.push(DrawItem {
+                    rect,
+                    shader: border,
+                    content: Content::Solid([0.035, 0.52, 1., 1.]),
+                    ..quad(texture.clone(), 0.)
+                });
             }
             items.push(DrawItem {
                 rect: [30., 25., 30., 40.],

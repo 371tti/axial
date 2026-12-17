@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use axial_core::{
-    BezierSample, Camera, DesktopView, Effect, LayoutItem, ShaderId, WindowPlacement,
+    BezierSample, Camera, DesktopView, Effect, LayoutItem, Outline, ShaderId, WindowPlacement,
     WindowTransition,
 };
 use serde::Deserialize;
@@ -192,22 +192,29 @@ pub(super) fn viewport_frame(
     camera: Camera,
     output: [u32; 2],
     opacity: f32,
+    shader: ShaderId,
     items: &mut Vec<LayoutItem>,
 ) {
-    let rectangles = viewport_outline(normal, camera, output);
-    for rect in rectangles {
+    let outline = Outline {
+        color: [0.35 * opacity, 0.68 * opacity, opacity, opacity],
+        shader,
+    };
+    for rect in outline.rectangles(viewport_rect(normal, camera, output)) {
         items.push(LayoutItem::Guide {
             rect,
-            color: [0.35 * opacity, 0.68 * opacity, opacity, opacity],
-            effect: Effect::default(),
+            color: outline.color,
+            effect: Effect {
+                shader,
+                ..Effect::default()
+            },
         });
     }
 }
 
-fn viewport_outline(normal: Camera, camera: Camera, output: [u32; 2]) -> [[f64; 4]; 4] {
+fn viewport_rect(normal: Camera, camera: Camera, output: [u32; 2]) -> [f64; 4] {
     let [x, y] = camera.screen_position(normal.origin, normal.fractional_offset);
     let [w, h] = output.map(|n| f64::from(n) * camera.scale / normal.scale);
-    axial_core::outline([x, y, w, h])
+    [x, y, w, h]
 }
 
 /// A sampled World rectangle. Keep subpixel offsets separate from large origins.
@@ -295,6 +302,7 @@ impl Window {
         desktop: &DesktopView<'_>,
         camera: Camera,
         config: AnimationConfig,
+        focus_border: ShaderId,
         now: Instant,
     ) -> Option<(WindowPlacement, bool)> {
         let target = self.target();
@@ -311,7 +319,10 @@ impl Window {
             outline: (!self.fullscreen
                 && !self.minimized
                 && desktop.viewport_focus.contains(&self.id))
-            .then_some([0.035, 0.52, 1., 1.]),
+            .then_some(Outline {
+                color: [0.035, 0.52, 1., 1.],
+                shader: focus_border,
+            }),
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),
@@ -453,7 +464,13 @@ mod tests {
         let cursor = [320., 240.];
         let mut camera = normal;
         crate::geometry::zoom(&mut camera, cursor, 0.9);
-        let outline = viewport_outline(normal, camera, [960, 640]);
+        let border = Outline {
+            color: [1.; 4],
+            shader: ShaderId::DEFAULT,
+        };
+        let outline: Vec<_> = border
+            .rectangles(viewport_rect(normal, camera, [960, 640]))
+            .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
         assert_eq!(&outline[0][2..], [864., 2.]);
@@ -471,7 +488,9 @@ mod tests {
         pan(&mut panned, [40., 24.]);
         let mut camera = panned;
         crate::geometry::zoom(&mut camera, cursor, 0.9);
-        let outline = viewport_outline(panned, camera, [960, 640]);
+        let outline: Vec<_> = border
+            .rectangles(viewport_rect(panned, camera, [960, 640]))
+            .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
         assert_eq!(&outline[0][2..], [864., 2.]);

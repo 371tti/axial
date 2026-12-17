@@ -83,7 +83,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
     }
     if (pushData.kind == 2) {
         result = pushData.color;
-#if defined(AXIAL_GRID)
+#if defined(AXIAL_DECORATION)
+        float2 size = pushData.rect.zw;
+        result = decorate(input.uv * size, size, result, pushData.parameters);
+#elif defined(AXIAL_GRID)
         // Phase and pitch are in screen pixels. Fade each axis before lines alias.
         float2 pitch = pushData.parameters.zw;
         float2 pixel = input.uv * pushData.viewportTime.xy + pushData.parameters.xy;

@@ -110,7 +110,7 @@ impl Renderer {
         // Shaders can use time or move pixels outside the item. Blur reads
         // neighboring pixels from a snapshot of the entire backdrop.
         let local = items.iter().all(|item| {
-            item.shader == super::ShaderId::DEFAULT
+            self.pipelines[item.shader.0].local
                 && item.transition.is_none()
                 && !matches!(item.content, Content::Blur(_))
         });
@@ -560,10 +560,11 @@ impl Renderer {
                         (3, [1.; 4])
                     }
                 };
+                let pipeline = &self.pipelines[item.shader.0];
                 device.cmd_bind_pipeline(
                     self.command_buffer,
                     vk::PipelineBindPoint::GRAPHICS,
-                    self.pipelines[item.shader.0],
+                    pipeline.handle,
                 );
                 let logical = target.logical_extent();
                 let push = PushConstants {
@@ -575,7 +576,7 @@ impl Renderer {
                     viewport_time: [
                         logical.width as f32,
                         logical.height as f32,
-                        time,
+                        if pipeline.local { 0. } else { time },
                         item.transition.map_or(1., |t| t.easing.t),
                     ],
                     parameters: item.parameters,

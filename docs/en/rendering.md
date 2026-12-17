@@ -75,7 +75,7 @@ For ordinary windows, subsurfaces and cursors, track each draw item's rectangle.
 
 Clip the old and new bounds of changed, inserted and removed items to the output, round outwards and transform to physical coordinates for rotation. Use one bounding rectangle as both the Vulkan render area and scissor. Clear this area and replay the scene from the background up. This includes the space between distant changes. Empty damage skips drawing while preserving required synchronization, copies and presentation.
 
-Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom shaders and backdrop blur. Discard history after transitions, custom shaders and blur. SHM uploads and capture copies still cover the entire image.
+Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom vertex shaders, time-dependent shaders and backdrop blur. Discard history after frames using these effects. SHM uploads and capture copies still cover the entire image.
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 
@@ -94,6 +94,8 @@ Shaders share a fixed interface with the following inputs.
 Validate the Shader Interface and required Device Limits. The Vertex Shader generates vertices, transforms coordinates, and applies visual transformations. The Fragment Shader handles Sampling, color conversion, decoration, and visual effects.
 
 Limit writes from rendering to the Color Attachment. Do not introduce arbitrary Storage Buffer / Image writes, Compute Shaders, or dynamic Interface generation. Shaders are trusted WM code. Do not isolate external Shaders.
+
+[Border and grid decorations](guide/settings.md#border-and-grid-shaders) use the standard vertex shader and a fixed fragment entry point. Compile the user’s `decorate` function into that entry point at startup. Compilation or interface errors stop startup. Decorations draw within the target rectangle with time fixed at zero, so they participate in partial composition. They do not request frames on their own.
 
 ### Animation
 

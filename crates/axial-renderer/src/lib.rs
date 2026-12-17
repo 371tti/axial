@@ -10,6 +10,7 @@ use ash::vk;
 use device::{DrmDevice, Vulkan};
 use resource::{Buffer, Image};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     error::Error,
     mem::MaybeUninit,
@@ -82,20 +83,27 @@ impl ShaderId {
 
 /// Trusted Slang stages compiled to SPIR-V. Vertex stages must respect the interpolated rect.
 /// The fragment returns linear-premultiplied RGBA; `viewportTime.z` and `parameters` are WM values.
-#[derive(Clone, Copy)]
 pub struct ShaderSource {
     pub vertex_spirv: Option<&'static [u8]>,
-    pub fragment_spirv: &'static [u8],
+    pub fragment_spirv: Cow<'static, [u8]>,
+    pub uses_time: bool,
+}
+
+struct Pipeline {
+    handle: vk::Pipeline,
+    local: bool,
 }
 
 pub const FADE_SHADER: ShaderSource = ShaderSource {
     vertex_spirv: None,
-    fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/fade.spv")),
+    fragment_spirv: Cow::Borrowed(include_bytes!(concat!(env!("OUT_DIR"), "/fade.spv"))),
+    uses_time: false,
 };
 
 pub const GRID_SHADER: ShaderSource = ShaderSource {
     vertex_spirv: None,
-    fragment_spirv: include_bytes!(concat!(env!("OUT_DIR"), "/grid.spv")),
+    fragment_spirv: Cow::Borrowed(include_bytes!(concat!(env!("OUT_DIR"), "/grid.spv"))),
+    uses_time: false,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,7 +248,7 @@ pub struct Renderer {
     targets: Vec<RenderTarget>,
     virtual_targets: Vec<RenderTarget>,
     pipeline_layout: vk::PipelineLayout,
-    pipelines: Vec<vk::Pipeline>,
+    pipelines: Vec<Pipeline>,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
@@ -625,7 +633,7 @@ impl Renderer {
         Ok(id)
     }
 
-    pub fn register_shader(&mut self, shader: ShaderSource) -> Result<ShaderId> {
+    pub fn register_shader(&mut self, shader: &ShaderSource) -> Result<ShaderId> {
         if self.pipelines.len() > MAX_CUSTOM_SHADERS {
             return Err("renderer custom shader limit exceeded".into());
         }
@@ -634,7 +642,8 @@ impl Renderer {
             shader
                 .vertex_spirv
                 .unwrap_or(include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv"))),
-            shader.fragment_spirv,
+            &shader.fragment_spirv,
+            shader.vertex_spirv.is_none() && !shader.uses_time,
         )?;
         Ok(id)
     }
@@ -696,6 +705,7 @@ impl Renderer {
         self.create_pipeline(
             include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv")),
             include_bytes!(concat!(env!("OUT_DIR"), "/fragment.spv")),
+            true,
         )
     }
 
@@ -895,7 +905,7 @@ impl Drop for Renderer {
             device.destroy_fence(self.fence, None);
             device.destroy_descriptor_pool(self.descriptor_pool, None);
             for pipeline in self.pipelines.drain(..) {
-                device.destroy_pipeline(pipeline, None);
+                device.destroy_pipeline(pipeline.handle, None);
             }
             device.destroy_pipeline_layout(self.pipeline_layout, None);
             device.destroy_descriptor_set_layout(self.descriptor_set_layout, None);

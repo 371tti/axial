@@ -77,6 +77,35 @@ Specify `easing` in `cubic-bezier(x1, y1, x2, y2)` order. X represents time from
 
 Set `thumbnail_fps: 5` to show reduced Windows along the bottom of the screen while Mod is held, when they are not visible in another Viewport. Display as many as fit in one row from the front. Composite the last committed Surface and limit Frame Callbacks to at most 5 per second for Windows visible only in the bottom list or beyond the 1:1 frame while zoomed out. This does not change composition rate or limit updates from applications that render on their own. `0` requests no additional updates. The default `null` hides the list and updates outside the frame at the normal rate.
 
+## Border and grid shaders
+
+Customize the focus border, the Viewport border shown while holding Mod, and the grid independently. To try a [three-pixel cyan-to-violet border](../../../examples/shaders/focus.slang), run the following from the repository root and add the YAML block to `config.yaml`.
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
+mkdir -p "$dir"
+cp examples/shaders/focus.slang "$dir/"
+```
+
+```yaml
+shaders:
+  focus_border: shaders/focus.slang
+  viewport_border: null
+  grid: null
+```
+
+Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc` at startup. Use only trusted files. Run `target/release/axial --check-config` to check compilation and the interface. Restart Axial to apply changes, including edits to the Slang source.
+
+Define this function in each file.
+
+```slang
+float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
+```
+
+- `pixel` is the screen pixel position relative to the rectangle’s top left. `size` contains its width and height. Borders cover the entire rectangle, so return `0.0` wherever the content should remain visible.
+- `color` includes the default color and fade. Both the input color and return value use linear RGB with premultiplied alpha.
+- For the grid, add the phase in `params.xy` to `pixel`. The line spacing is in `params.zw`. Both use screen pixels. All four components are zero for borders.
+
 ## Keyboard and Japanese Input
 
 - For a Japanese keyboard, use `keyboard.layout: jp` and `model: jp106`. An English layout example is `us` and `pc105`. The default repeat starts after a 600 ms hold and repeats 25 times per second. Set `repeat_rate: 0` to disable it.

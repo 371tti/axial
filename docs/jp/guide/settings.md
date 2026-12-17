@@ -77,6 +77,35 @@ animation:
 
 `thumbnail_fps: 5` で Mod 中に他の Viewport にも映らない Window を画面下に縮小表示します。前面から横一列に収まる分を表示します。最後にコミットされた Surface を合成し、画面下の一覧やズームアウト時の等倍枠外にだけ見える Window のフレーム通知を毎秒最大5回に抑えます。合成速度は変わりません。自力で描画するアプリの更新は制限しません。`0` は追加の更新要求なし、既定の `null` は一覧を非表示にし、枠外も通常頻度で更新します。
 
+## 枠とグリッドのシェーダー
+
+フォーカス枠、Mod 中の Viewport 枠、グリッドを個別に変更できます。たとえば[水色から紫に変わる 3 px の枠](../../../examples/shaders/focus.slang)を使うには、リポジトリのルートから次のコマンドを実行し、`config.yaml` に下の設定を追加します。
+
+```bash
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
+mkdir -p "$dir"
+cp examples/shaders/focus.slang "$dir/"
+```
+
+```yaml
+shaders:
+  focus_border: shaders/focus.slang
+  viewport_border: null
+  grid: null
+```
+
+パスは設定ファイルのあるディレクトリが基準です。省略または `null` で標準の描画を使います。指定した場合は起動時に `slangc` が必要です。信頼できるファイルだけを指定してください。`target/release/axial --check-config` でコンパイルとインターフェイスを確認し、Axial を再起動して反映します。Slang の変更だけでも再起動が必要です。
+
+各ファイルに次の関数を定義します。
+
+```slang
+float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
+```
+
+- `pixel` は対象矩形の左上を原点とする画面上のピクセル座標、`size` は幅と高さです。枠には内側を含む矩形全体が渡るため、内容を隠さない部分では `0.0` を返します。
+- `color` はフェードを含む標準色です。入力色と返り値はリニア RGB の乗算済みアルファです。
+- グリッドでは `params.xy` が `pixel` に加える位相、`params.zw` が線の間隔です。単位は画面上の px です。枠では全成分がゼロです。
+
 ## キーボードと日本語入力
 
 - 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。

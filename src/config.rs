@@ -1,7 +1,7 @@
 use std::{env, error::Error, fs, io, path::PathBuf};
 
 use axial_core::{KeyboardConfig, Options};
-use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Shortcuts};
+use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
 pub const EXAMPLE: &str = include_str!("../config.yaml");
@@ -21,6 +21,7 @@ pub struct Config {
     pub grid: [u32; 2],
     pub shortcuts: Shortcuts,
     animation: AnimationConfig,
+    shaders: ShaderConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -46,6 +47,7 @@ impl Default for Config {
             grid: DEFAULT_GRID,
             shortcuts: Shortcuts::default(),
             animation: AnimationConfig::default(),
+            shaders: ShaderConfig::default(),
         }
     }
 }
@@ -74,7 +76,19 @@ impl Config {
         let label = path.display().to_string();
         match fs::read_to_string(path) {
             Ok(text) => {
-                let config = serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
+                let mut config: Self =
+                    serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
+                let shaders = &mut config.shaders;
+                for file in [
+                    &mut shaders.focus_border,
+                    &mut shaders.viewport_border,
+                    &mut shaders.grid,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    *file = path.parent().unwrap().join(&*file);
+                }
                 Ok((config, label))
             }
             Err(e) if !required && e.kind() == io::ErrorKind::NotFound => Ok((
@@ -91,6 +105,7 @@ impl Config {
             || self.shell != original.shell
             || self.rotations != original.rotations
             || self.grid != original.grid
+            || self.shaders != original.shaders
             || self.preallocated_seats != original.preallocated_seats
             || self.rd_server != original.rd_server
             || self.capture != original.capture
@@ -137,6 +152,7 @@ impl Config {
             self.grid,
             self.terminal,
             self.animation,
+            self.shaders,
         )?)
     }
 }

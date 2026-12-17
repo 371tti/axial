@@ -75,7 +75,7 @@ Required Uploads
 
 変更・追加・削除した項目の旧位置と新位置を出力範囲に切り詰め、すべてを囲む一つの矩形を使う。端数は外側に丸め、回転後の物理座標に変換する。Vulkan の Render Area と Scissor に同じ矩形を設定し、その範囲をクリアして背景から順に合成する。離れた変更の間も再描画する。差分が空なら描画を省き、必要な同期・コピー・表示は維持する。
 
-初回、回転変更、VT 復帰、物理ロック中、カメラの移動・ズーム、補間や独自 Shader、背景 Blur のある描画では全面合成する。補間・独自 Shader・Blur の結果は次回の部分合成の基準にしない。SHM 転送と画面取得のコピー範囲は従来どおり画像全体とする。
+初回、回転変更、VT 復帰、物理ロック中、カメラの移動・ズーム、補間、独自 Vertex Shader、時刻に依存する Shader、背景 Blur のある描画では全面合成する。これらの効果を含む結果は次回の部分合成の基準にしない。SHM 転送と画面取得のコピー範囲は従来どおり画像全体とする。
 
 Upload・Draw・外部出力に必要な命令と Barrier を直接記録する。汎用 RenderGraph・Operation Graph・自動 Hazard Analysis は導入しない。
 
@@ -95,6 +95,8 @@ Shader Interface と必要な Device Limits を検証する。
 Vertex Shader は頂点生成・座標変換・視覚的変形、Fragment Shader は Sampling・色変換・装飾・視覚効果を担当する。
 
 描画結果の書き込みは Color Attachment に限定する。任意の Storage Buffer / Image 書き込み、Compute Shader、動的 Interface 生成は導入しない。Shader は信頼された WM のコードであり、外部 Shader を隔離する仕組みは設けない。
+
+[枠とグリッドの装飾](guide/settings.md#枠とグリッドのシェーダー)には標準 Vertex Shader と固定の Fragment 入口を使う。起動時に利用者の `decorate` 関数を組み込む。コンパイルや Interface 検証に失敗した場合は起動を中止する。装飾は対象矩形の内側だけに描き、時刻を 0 に固定して部分合成の対象にする。装飾自体は描画要求を発行しない。
 
 ### Animation
 

@@ -778,7 +778,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
-    w.outline = Some([1.; 4]);
+    w.outline = Some(crate::Outline {
+        color: [1.; 4],
+        shader: crate::ShaderId::DEFAULT,
+    });
     let framed = server.desktop.draw(&layout)?;
     let frame = server
         .renderer

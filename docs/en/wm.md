@@ -45,7 +45,7 @@ On each axis, the remainder is the output dimension modulo the corresponding gri
 
 ## Seat and Layout
 
-Each Viewport draws a light blue inner outline around every Window with keyboard focus from a Seat assigned to that Viewport. Seats focusing the same Window share one outline. It stays two screen pixels wide during zoom and follows the visible Window during moves and resizes. Show it on maximized Windows and hide it in fullscreen. Popups and IME candidates appear above it. The outline does not affect hit testing, Window dimensions or individual Window captures.
+Each Viewport draws an inner outline around every Window with keyboard focus from a Seat assigned to that Viewport. Seats focusing the same Window share one outline. The default outline is light blue and stays two screen pixels wide during zoom. A [decoration shader](guide/settings.md#border-and-grid-shaders) can change its appearance. The outline follows the visible Window during moves and resizes. Show it on maximized Windows and hide it in fullscreen. Popups and IME candidates appear above it. The outline does not affect hit testing, Window dimensions or individual Window captures.
 
 Add a Seat name to a cursor projected from another Viewport. When multiple Seats operate the same Viewport, show a name on each cursor. Use the assigned user name for a reserve Seat. Do not draw names on hidden cursors or captures that exclude cursors.
 
