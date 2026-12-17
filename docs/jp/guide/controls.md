@@ -6,6 +6,7 @@
 
 | キー | 操作 |
 |---|---|
+| Ctrl + Enter | Alacritty を起動 |
 | Home + Enter | 端末を起動 |
 | Mod + Q | ウィンドウを閉じる |
 | Mod + H / Mod + Tab | 最小化 / 復元 |

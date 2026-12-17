@@ -6,6 +6,7 @@ By default, either **Super** key works as **Mod**. Left-click a window to focus 
 
 | Keys | Action |
 |---|---|
+| Ctrl + Enter | Open Alacritty |
 | Home + Enter | Open a terminal |
 | Mod + Q | Close the focused window |
 | Mod + H / Mod + Tab | Minimize / restore |

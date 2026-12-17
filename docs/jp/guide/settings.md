@@ -67,11 +67,12 @@ shortcuts:
 
 音量キーと音量キーを送るローラーは、WirePlumber の `wpctl` で既定の出力を 5% 刻みで調整します（上限 100%）。ミュートは出力とマイクに対応します。再生操作は Axial と同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中、次に一時停止中のプレーヤーを優先します。専用バスで起動した場合は、再生アプリも Axial 内で起動してください。
 
-`shortcuts.commands` には追加・変更する割り当てだけを書きます。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
+`shortcuts.commands` を指定すると既定のコマンド一覧を置き換えます。**Ctrl + Enter** で Alacritty を起動するには次の行を残してください。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
 
 ```yaml
 shortcuts:
   commands:
+    Ctrl+Enter: [alacritty]
     F13: play_pause
     BTN_SIDE: previous
     Mod+BTN_EXTRA: next

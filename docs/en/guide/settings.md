@@ -67,11 +67,12 @@ shortcuts:
 
 Volume keys and rollers that send volume keys adjust the default output in 5% increments (up to 100%) using WirePlumber's `wpctl`. Mute works for output and microphone. Playback controls go to MPRIS players on the same D-Bus session as Axial. Prefer a playing player, then a paused one. If using a dedicated bus, launch the playback application inside Axial as well.
 
-In `shortcuts.commands`, include only bindings to add or change. Use Linux `KEY_*` names (prefix optional), mouse `BTN_*` names, and combinations with modifier keys. An array is a command and its arguments. A string is a built-in operation. Set a key to `null` to disable its default media-key action.
+Setting `shortcuts.commands` replaces the default command map. Keep the Alacritty entry below to launch it with **Ctrl + Enter**.  Use Linux `KEY_*` names (prefix optional), mouse `BTN_*` names, and combinations with modifier keys. An array is a command and its arguments. A string is a built-in operation. Set a key to `null` to disable its default media-key action.
 
 ```yaml
 shortcuts:
   commands:
+    Ctrl+Enter: [alacritty]
     F13: play_pause
     BTN_SIDE: previous
     Mod+BTN_EXTRA: next

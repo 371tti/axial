@@ -43,7 +43,10 @@ impl Default for Shortcuts {
         Self {
             modifier: "Super".into(),
             terminal: "Home+Enter".into(),
-            commands: BTreeMap::new(),
+            commands: BTreeMap::from([(
+                "Ctrl+Enter".into(),
+                Some(KeyAction::Launch(vec!["alacritty".into()])),
+            )]),
             close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
