@@ -4,6 +4,10 @@
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 
+**ベンチマーク**では `--stats` の代わりに `--stats-csv run.csv` を使います。統計欄を描かず、GPU 完了ごとに新規ファイルに 1 行記録します。既存ファイルは上書きしません。Release ビルドで同じ操作を繰り返し、起動直後を除いて Viewport と操作ごとに比較します。
+
+`submitted_ns` は単調時計の提出時刻、`layout_ns`、`list_ns`、`record_ns` は CPU の各区間、`gpu_ns` は GPU 時間（取得不能時は空欄）です。`reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
+
 ## 画面を切り替えない検証
 
 以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。

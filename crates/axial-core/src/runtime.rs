@@ -1,6 +1,7 @@
 use crate::stats::Damage;
 use std::{
     ffi::OsString,
+    io::{BufWriter, Write},
     time::{Duration, Instant},
 };
 
@@ -57,6 +58,7 @@ pub struct Options {
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
     pub stats: bool,
+    pub stats_csv: Option<std::path::PathBuf>,
     pub capture: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
@@ -200,7 +202,7 @@ pub fn run<W: WindowManager + 'static>(
     );
     let clients = ListeningSocket::bind_auto("wayland", 1..33)?;
     let socket = clients.socket_name().unwrap().to_owned();
-    if options.stats {
+    if options.stats || options.stats_csv.is_some() {
         renderer.enable_timing()?;
     }
     let mut rt = Runtime::new(
@@ -211,6 +213,14 @@ pub fn run<W: WindowManager + 'static>(
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
+    if let Some(path) = options.stats_csv {
+        let mut csv = BufWriter::new(std::fs::File::create_new(path)?);
+        writeln!(
+            csv,
+            "viewport,frame,submitted_ns,layout_ns,list_ns,record_ns,gpu_ns,reasons"
+        )?;
+        rt.stats_csv = Some(csv);
+    }
     rt.rotations = options.rotations;
     rt.auto_outputs =
         options.output.is_none() && options.secondary.is_empty() && options.hz.is_none();
@@ -320,6 +330,12 @@ pub fn run<W: WindowManager + 'static>(
         &mut screens,
         reload,
     );
+    let result = result.and_then(|()| {
+        if let Some(csv) = &mut rt.stats_csv {
+            csv.flush()?;
+        }
+        Ok(())
+    });
     let (Some(drm_token), Some(output)) = (drm_token, output) else {
         return result;
     };
@@ -352,6 +368,7 @@ pub(super) struct Runtime<W> {
     auto_outputs: bool,
     controls: control::Controls,
     wm_focus: Option<WindowId>,
+    stats_csv: Option<BufWriter<std::fs::File>>,
 }
 
 impl<W: WindowManager> Runtime<W> {
@@ -390,6 +407,7 @@ impl<W: WindowManager> Runtime<W> {
             auto_outputs: false,
             controls: Default::default(),
             wm_focus: None,
+            stats_csv: None,
         })
     }
 
@@ -614,7 +632,7 @@ impl<W: WindowManager> Runtime<W> {
             .transpose()?;
         let modifiers = self.renderer.scanout_modifiers().to_vec();
         let mut gpu_deadline = None;
-        let mut measuring = None;
+        let mut measuring: Option<(usize, Duration, Duration, Damage)> = None;
         let mut submitted_lock = None;
         let mut pause_deadline = None;
         let mut next_screen = 0;
@@ -714,13 +732,24 @@ impl<W: WindowManager> Runtime<W> {
                         .get_mut(&view)
                         .and_then(|v| v.stats.as_mut())
                 {
-                    stats.complete(
-                        self.renderer.timing().unwrap(),
-                        completed.gpu_time,
-                        layout,
-                        draw,
-                        reasons,
-                    );
+                    let timing = self.renderer.timing().unwrap();
+                    if let Some(csv) = &mut self.stats_csv {
+                        writeln!(
+                            csv,
+                            "{view},{},{},{},{},{},{},{}",
+                            timing.frame_id,
+                            timing.submitted.as_nanos(),
+                            layout.as_nanos(),
+                            draw.as_nanos(),
+                            timing.recording.as_nanos(),
+                            completed
+                                .gpu_time
+                                .map(|t| t.as_nanos().to_string())
+                                .unwrap_or_default(),
+                            reasons.bits()
+                        )?;
+                    }
+                    stats.complete(timing, completed.gpu_time, layout, draw, reasons);
                 }
                 if let Some(index) = copy_only.take() {
                     let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
@@ -1037,7 +1066,10 @@ impl<W: WindowManager> Runtime<W> {
                 let draw_time = draw_start.map(|start| start.elapsed());
                 let scene_len = list.items.len();
                 let view = &self.desktop.views[&viewport];
-                if !locked && let Some(stats) = &view.stats {
+                if !locked
+                    && self.stats_csv.is_none()
+                    && let Some(stats) = &view.stats
+                {
                     let hz = self
                         .desktop
                         .output_for(viewport)

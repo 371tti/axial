@@ -4,6 +4,10 @@
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
+**Benchmarks** can use `--stats-csv run.csv` instead of `--stats`. This writes one row per measured GPU completion to a new file without drawing the overlay. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately.
+
+`submitted_ns` is the monotonic submission timestamp. The CPU phases are `layout_ns`, `list_ns` and `record_ns`. GPU time is `gpu_ns` (empty if unavailable). The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
+
 ## Verification Without Switching the Screen
 
 The following checks use Vulkan Validation Layers and `XDG_RUNTIME_DIR`, which is set at login.

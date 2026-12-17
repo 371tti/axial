@@ -6,7 +6,7 @@ use axial_core::Options;
 use config::Config;
 
 const HELP: &str =
-    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats] [--capture | --no-capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
+    "Usage: axial [--config FILE] [--output NAME | --headless WIDTHxHEIGHT] [--agent NAME] [--stats | --stats-csv FILE] [--capture | --no-capture] [--screencopy] [--hz HZ] [--duration SECONDS] [--mod KEY] [--grid WIDTHxHEIGHT] [-- COMMAND [ARG ...]]
        axial --check-config [--config FILE]
        axial --print-config
        axial --probe /dev/dri/cardN [--output NAME] [--hz HZ]
@@ -18,6 +18,7 @@ Run a session on an active TTY. Press Home+Enter for a terminal (default), Ctrl+
 --headless  Use a Vulkan offscreen display without a TTY (default 60 Hz)
 --screencopy   Enable Wayland output sharing for xdg-desktop-portal-wlr
 --stats     Show per-viewport frame counters, timings and redraw reasons
+--stats-csv FILE   Write per-frame timings to a new CSV file without the overlay
 --capture   Expose local primary capture and per-viewport Wayland capture sockets (default)
 --no-capture   Disable these local capture sockets
 --agent     Add a named Wayland seat and viewport with a local control socket (repeatable)
@@ -78,6 +79,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             Some("--agent") => options.agents.push(string(value()?, "--agent")?),
             Some("--screencopy") => options.screencopy = true,
             Some("--stats") => options.stats = true,
+            Some("--stats-csv") => options.stats_csv = Some(value()?.into()),
             Some("--capture") => capture = Some(true),
             Some("--no-capture") => capture = Some(false),
             Some("--secondary") => {
@@ -112,9 +114,13 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument {arg:?}, use --help for usage").into()),
         }
     }
+    if options.stats && options.stats_csv.is_some() {
+        return Err("choose either --stats or --stats-csv".into());
+    }
     if (options.headless.is_some()
         || !options.secondary.is_empty()
         || options.stats
+        || options.stats_csv.is_some()
         || capture.is_some()
         || options.screencopy
         || !options.agents.is_empty())
