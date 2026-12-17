@@ -58,7 +58,10 @@ impl Clients {
     }
 
     pub fn launch_for(&mut self, argv: &[OsString], control: &mut WaylandControl) -> Result<()> {
-        let mut cmd = self.command(argv)?;
+        self.spawn_for(self.command(argv)?, control)
+    }
+
+    fn spawn_for(&mut self, mut cmd: Command, control: &mut WaylandControl) -> Result<()> {
         cmd.env("XDG_ACTIVATION_TOKEN", control.launch_token());
         let pid = self.spawn(cmd)?;
         self.launches.insert(pid, control.selected_seat());
@@ -215,6 +218,7 @@ impl Clients {
         &mut self,
         control: &mut WaylandControl,
         source: CaptureSource,
+        editor: &[OsString],
     ) -> Result<()> {
         let (socket, name) = control.viewport_socket(source)?;
         // Only this child receives the pre-authorized connection.
@@ -223,8 +227,17 @@ impl Clients {
             .arg(name)
             .env("WAYLAND_SOCKET", "0")
             .stdin(socket);
+        if editor.is_empty() {
+            self.spawn(cmd)?;
+            return Ok(());
+        }
+        // The editor receives the PNG, never the privileged Wayland socket.
+        let mut viewer = self.command(editor)?;
+        let (reader, writer) = io::pipe()?;
+        cmd.arg("-").stdout(writer);
         self.spawn(cmd)?;
-        Ok(())
+        viewer.stdin(reader);
+        self.spawn_for(viewer, control)
     }
 
     pub fn connect_input_method(&mut self, control: &mut WaylandControl) -> Result<()> {

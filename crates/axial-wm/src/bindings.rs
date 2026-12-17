@@ -19,6 +19,7 @@ pub struct Shortcuts {
     #[serde(rename = "mod")]
     pub modifier: String,
     pub terminal: String,
+    pub screenshot_editor: Vec<String>,
     pub commands: BTreeMap<String, Option<KeyAction>>,
     pub close: String,
     pub minimize: String,
@@ -43,6 +44,7 @@ impl Default for Shortcuts {
         Self {
             modifier: "Super".into(),
             terminal: "Home+Enter".into(),
+            screenshot_editor: Vec::new(),
             commands: BTreeMap::from([(
                 "Mod+Enter".into(),
                 Some(KeyAction::Launch(vec!["alacritty".into()])),
@@ -95,7 +97,7 @@ pub(super) enum Step {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     Terminal,
-    Screenshot,
+    Screenshot(Vec<String>),
     Custom(KeyAction),
     Close,
     Minimize,
@@ -213,6 +215,13 @@ impl Bindings {
                 bind(chord, Command::Custom(action), &key)?;
             }
         }
+        if s.screenshot_editor
+            .first()
+            .is_some_and(|arg| arg.trim().is_empty())
+            || s.screenshot_editor.iter().any(|arg| arg.contains('\0'))
+        {
+            return Err("shortcuts.screenshot_editor needs a valid command or []".into());
+        }
         // PC Print Screen normally sends KEY_SYSRQ. Some HID keyboards use KEY_PRINT.
         for name in ["SysRq", "Print"] {
             let key = keycode(name)?;
@@ -222,7 +231,11 @@ impl Bindings {
                 key,
             };
             if main.modifier(key) == 0 && !overrides.contains(&chord) {
-                bind(chord, Command::Screenshot, name)?;
+                bind(
+                    chord,
+                    Command::Screenshot(s.screenshot_editor.clone()),
+                    name,
+                )?;
             }
         }
         let directions = [

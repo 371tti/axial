@@ -1558,9 +1558,10 @@ impl<W: WindowManager> Runtime<W> {
                         eprintln!("axial: window management: {e}");
                     }
                 }
-                Action::Screenshot => {
+                Action::Screenshot(editor) => {
                     let source = self.desktop.capture_source(self.input_target().0);
-                    if let Err(error) = self.clients.screenshot(&mut self.control, source) {
+                    if let Err(error) = self.clients.screenshot(&mut self.control, source, &editor)
+                    {
                         eprintln!("axial: screenshot: {error}");
                     }
                 }

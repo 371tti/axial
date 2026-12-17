@@ -87,7 +87,7 @@ pub enum Action {
     /// Executable and arguments, without an intermediate shell.
     Launch(Vec<OsString>),
     Management(String),
-    Screenshot,
+    Screenshot(Vec<OsString>),
     Focus(Option<WindowId>),
     Minimized(WindowId, bool),
     Configure(WindowId, ConfigureRequest),

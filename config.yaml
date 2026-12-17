@@ -71,6 +71,9 @@ shortcuts:
   #   F13: play_pause
   #   MicMute: null
 
+  # Print Screen saves a PNG with grim. An editor can read it from stdin instead.
+  screenshot_editor: []  # e.g. [satty, --filename, "-"]
+
   # Applications and windows
   terminal: Home+Enter   # Launch the terminal
   close: Mod+Q           # Close the focused window

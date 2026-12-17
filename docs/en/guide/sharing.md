@@ -21,6 +21,14 @@ Axial updates the composited view as the portal requests frames. DMA-BUF copies 
 
 **PrintScreen** (SysRq / Print) launches `grim` to save the active viewport as a PNG. It uses `GRIM_DEFAULT_DIR`, the XDG pictures directory or the working directory, in that order. Only the instance of grim launched by Axial gets the private Wayland connection. `run.sh` adds `--screencopy` if grim or the wlr backend is installed. Include this flag when starting the binary directly.
 
+To open Spectacle after capture, merge these settings into your existing `config.yaml`. Spectacle runs under Xwayland and reads the PNG from `grim` on standard input. Save or copy the image in the editor. Set `screenshot_editor: []` to restore automatic saving.
+
+```yaml
+xwayland: true
+shortcuts:
+  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
+```
+
 ## Troubleshooting
 
 If video freezes, start with `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log`. Look for repeated `screencopy request` and `screencopy ready` messages, viewport IDs and advancing timestamps. The log contains no images.

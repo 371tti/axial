@@ -21,6 +21,14 @@ AXIAL_PORTAL=1 ./run.sh DP-5 60
 
 **PrintScreen**（SysRq / Print）で `grim` が操作中の Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
 
+撮影後に Spectacle の編集画面を開くには、次の設定を既存の `config.yaml` に追加します。Spectacle は Xwayland で起動し、`grim` が撮影した PNG を標準入力から読み込みます。画像は編集画面で保存またはコピーしてください。`screenshot_editor: []` に戻すと従来どおり自動保存します。
+
+```yaml
+xwayland: true
+shortcuts:
+  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
+```
+
 ## 共有できない場合
 
 動画が止まる場合は `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
