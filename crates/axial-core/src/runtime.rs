@@ -1246,16 +1246,21 @@ impl<W: WindowManager> Runtime<W> {
         // Apply those before passing any of this batch to the WM.
         while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
-            let seat = match &event {
+            let source = match &event {
+                WlEvent::ToplevelRequest(
+                    top,
+                    ToplevelRequest::Maximize
+                    | ToplevelRequest::Unmaximize
+                    | ToplevelRequest::Fullscreen(_)
+                    | ToplevelRequest::Unfullscreen,
+                ) => self.control.toplevel_seat(top.wl_surface()),
                 WlEvent::ActivationRequested(name, _)
                 | WlEvent::MoveRequest(name, ..)
-                | WlEvent::ResizeRequest(name, ..) => {
-                    let Some(index) = self.assigned_seat(name) else {
-                        continue;
-                    };
-                    index
-                }
-                _ => 0,
+                | WlEvent::ResizeRequest(name, ..) => Some(name.as_str()),
+                _ => None,
+            };
+            let Some(seat) = self.assigned_seat(source.unwrap_or("seat0")) else {
+                continue;
             };
             let update = match event {
                 WlEvent::SystemBell => {

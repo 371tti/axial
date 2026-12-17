@@ -26,7 +26,7 @@ A Window is placed in World. It does not belong to a particular Viewport: its pl
 - `Window.rect` is the target display area chosen by the WM. Do not recompute Window or Viewport positions based on client Buffer dimensions or response timing.
 - If resizable, align to the grid within size constraints and request the corresponding size with Configure. A fixed-size Window keeps its actual size and aligns its position.
 - If the request cannot be met, place the content, accounting for Surface scale and Window Geometry, inside the Rect at its normal scale. Smaller content may leave margins. Do not stretch it to fill them. Temporary scaling during a transition is allowed.
-- Maximize fills the grid within the work area after panel reservations. Fullscreen fills the central grid area of the operated Viewport. Change the World Rect once when the operation is requested. Do not reposition it later due to camera movement, observation from another Viewport, or Seat reassignment. Restore returns it to its original Rect. Handle the maximized and fullscreen states reported to Wayland separately.
+- Title bar maximization, fullscreen, WMC `resize <target> full`, and a single-window `call` use the same centered grid within the entire target Viewport, including panel reservations. Respect client size constraints and reject impossible placements. Report maximized and fullscreen states separately. Clearing both restores the original Rect. Moving a camera, observing from another Viewport, or changing Seats does not reposition the Window.
 
 ## Viewport and Scale
 

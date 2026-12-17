@@ -20,6 +20,8 @@ Hold Mod and move the mouse to pan while keeping the cursor fixed on screen. No 
 
 Motion accumulates independently on each axis. Moves and resizes snap to the grid as you drag, including title bar and frame drags. Application size constraints take precedence.
 
+Maximizing from the title bar covers the same area as WMC `resize <target> full`. The window extends underneath panels that stay on top.
+
 Pressing Mod zooms out around the center of the screen regardless of cursor position and reveals a faint grid behind the windows. The wheel zooms around the point under the cursor. Releasing Mod returns to 100% magnification at the viewport's new position.
 
 The blue outline shows the area you will see on release. Orange outlines mark other viewports, with names in the top left. Outlines appear above windows and pass input through.

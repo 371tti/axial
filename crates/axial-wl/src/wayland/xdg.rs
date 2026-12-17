@@ -69,6 +69,27 @@ fn root_surface(mut surface: WlSurface) -> WlSurface {
 struct PopupBounds(Cell<Rectangle<i32, Logical>>);
 
 impl WaylandControl {
+    /// Maximize and fullscreen carry no wl_seat. Among seats focused on this
+    /// toplevel, prefer the most recent input actually delivered to its tree.
+    pub fn toplevel_seat(&self, root: &WlSurface) -> Option<&str> {
+        self.inputs
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(i, seat)| {
+                self.keyboard_focus_for(*i).as_ref() == Some(root)
+                    && self.state.destination(root, seat).is_some()
+            })
+            .max_by_key(|(_, seat)| {
+                self.state
+                    .last_press
+                    .get(seat)
+                    .filter(|press| root_surface(press.focus.clone()) == *root)
+                    .map(|press| press.at)
+            })
+            .map(|(_, seat)| seat.name())
+    }
+
     /// Last displayed viewport in this toplevel's window-geometry coordinates.
     pub fn set_popup_bounds(surface: &WlSurface, origin: [i32; 2], size: [i32; 2]) {
         let bounds = Rectangle::new((origin[0], origin[1]).into(), (size[0], size[1]).into());

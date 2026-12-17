@@ -77,7 +77,7 @@ Phase は機能の依存関係に沿った検証区分。実機での合格状�
 - KMS Commit 失敗時に ScanningOut / Queued Target を再利用しない。
 - Vulkan Validation Layer で未解決のエラーがない。
 - Custom Shader と Animation によって Axial 固有の表現が可能である。
-- シェルの重なり順、クリック対象、予約領域、最大化・全画面化が一致する。
+- パネルの予約領域を通常の初期配置で避ける。タイトルバーの最大化と全画面が WMC の `resize <target> full` と同じ領域を使い、両方を解除すると元の矩形に戻る。シェルの重なり順とクリック対象が一致する。
 - EGL / Vulkan クライアントの DMA-BUF を再利用しても同期や描画が破綻しない。
 ### 複数画面と外部接続
 

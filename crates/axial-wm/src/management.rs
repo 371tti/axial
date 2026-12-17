@@ -34,25 +34,22 @@ impl AxialWm {
                 self.focus_at(id, origin, desktop, &mut actions);
                 return actions;
             }
-            self.start_window(id, &mut actions);
+            self.place(
+                id,
+                tile.rect,
+                ConfigureRequest {
+                    maximized: Some(false),
+                    fullscreen: Some(false),
+                    resizing: Some(false),
+                    ..Default::default()
+                },
+                &mut actions,
+            );
             let w = self.window(id);
-            w.rect = tile.rect;
-            w.fullscreen = false;
-            w.maximized = false;
-            w.restore = None;
             if w.minimized {
                 w.minimized = false;
                 actions.push(Action::Minimized(id, false));
             }
-            actions.push(Action::Configure(
-                id,
-                ConfigureRequest {
-                    size: Some(tile.rect.size()),
-                    maximized: Some(false),
-                    fullscreen: Some(false),
-                    resizing: Some(false),
-                },
-            ));
             order.insert(id, order.len());
             last = Some(id);
         }

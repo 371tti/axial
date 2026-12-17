@@ -19,6 +19,10 @@ pub struct Window {
     pub minimized: bool,
 }
 
+pub fn minimum_cells(min: [u32; 2], grid: [u32; 2]) -> [u32; 2] {
+    [0, 1].map(|i| min[i].div_ceil(grid[i]).max(1))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub revision: u64,

@@ -381,11 +381,8 @@ impl AxialWm {
             if next == source {
                 return;
             }
-            self.start_window(id, actions);
-            let w = self.window(id);
-            w.rect = next;
+            self.place(id, next, resizing(false), actions);
             self.seats[desktop.seat].key_edges.insert(id, edges);
-            actions.push(resize(id, next.size(), false));
             return;
         }
         let mut delta = [0; 2];

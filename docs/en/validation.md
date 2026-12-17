@@ -78,7 +78,7 @@ These are future acceptance criteria, not a statement of current support. Runtim
 - Do not reuse a ScanningOut / Queued Target after a failed KMS Commit.
 - No unresolved Vulkan Validation Layer errors remain.
 - Custom Shader and Animation can produce Axial-specific visual effects.
-- Shell stacking order, click targets, reserved areas, maximize, and fullscreen behavior agree.
+- Initial normal placement avoids panel reservations. Title bar maximization and fullscreen use the same area as WMC `resize <target> full`. Clearing both restores the original rectangle. Check that shell stacking matches click targets.
 - Synchronization and rendering remain correct when reusing DMA-BUFs from EGL / Vulkan clients.
 
 ### Multiple Displays and External Connections

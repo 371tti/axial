@@ -542,6 +542,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     server.select_seat(0);
     server.focus(Some(surface.clone()));
     point(&mut server);
+    assert_eq!(server.toplevel_seat(&surface), Some("other"));
     assert!(!server.claim_input(&surface, 2, |_| true));
     server.select_seat(1);
     server.pointer_button(272, false, 2);
@@ -551,6 +552,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     point(&mut server);
     server.pointer_button(272, true, 4);
     server.pointer_button(272, false, 5);
+    assert_eq!(server.toplevel_seat(&surface), Some("seat0"));
     server.pointer_axis(AxisFrame::new(6).value(Axis::Vertical, 15.));
     server.select_seat(1);
     point(&mut server);

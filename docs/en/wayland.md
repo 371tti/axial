@@ -94,7 +94,7 @@ Output Position
 - Authorize a Shell connection when the peer PID matches the launched Shell or belongs to a direct child whose executable matches an entry in `shell_helpers` at startup. Compare device and inode numbers. Grandchildren and independently started instances receive no privileges.
 - Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.
 - Expose Viewports added when RD connects as `wl_output`s to the Shell and composite Layers created by the Shell on those outputs. As with physical displays, notify per output when drawn Surfaces and Windows enter or leave. If the Shell binds an output after its first draw, notify it of Windows currently visible then.
-- Account for reserved panel areas in normal and maximized placement. Maximized and fullscreen Rects follow [Window placement rules](wm.md#window). Respect keyboard-interactive requests and existing Grabs.
+- Honor panel reservations for initial normal placement. Maximize and fullscreen follow the [Window placement rules](wm.md#window). For requests without a Seat, prefer the focused Seat that most recently delivered input to the target. Respect keyboard-interactive requests and existing Grabs.
 
 ## Window Operations from the Shell
 

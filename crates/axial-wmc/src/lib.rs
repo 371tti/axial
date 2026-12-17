@@ -297,15 +297,13 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
             });
         }
         Command::Call(layout) => {
-            let extent = [
-                state.view.size()[0] / state.grid[0],
-                state.view.size()[1] / state.grid[1],
-            ];
             let measured = Measured::new(layout, state)?;
-            let mins = measured.min;
-            let size = [extent[0].max(mins[0]), extent[1].max(mins[1])];
-            let anchor = state.view.grid_origin(state.grid);
-            measured.emit(state.grid, anchor, size, &mut plan.tiles)?;
+            let area = state
+                .view
+                .grid_area(state.grid, measured.min)
+                .ok_or("Layout coordinate overflow")?;
+            let cells = [0, 1].map(|i| area.size()[i] / state.grid[i]);
+            measured.emit(state.grid, area.origin(), cells, &mut plan.tiles)?;
         }
     }
     state.validate(&plan)?;
@@ -343,7 +341,7 @@ impl Measured {
             Layout::Window(id) => {
                 let w = window(state, *id)?;
                 (
-                    [0, 1].map(|i| w.min[i].div_ceil(state.grid[i]).max(1)),
+                    axial_management::minimum_cells(w.min, state.grid),
                     Content::Leaf(Some(*id)),
                 )
             }
@@ -525,6 +523,10 @@ mod tests {
         };
         let full = Rect::new([-120, -80], [120, 80]).unwrap();
         assert_eq!(resize("full"), full);
+        assert_eq!(
+            plan(&parse("call #12").unwrap(), &s).unwrap().tiles[0].rect,
+            full
+        );
         assert_eq!(resize("100vw 100vh"), full);
         assert_eq!(
             resize("50vw 100vh"),

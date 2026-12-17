@@ -379,6 +379,29 @@ impl AxialWm {
         }
     }
 
+    // WM requests and WMC plans commit the same target before configuring
+    // the client. Restore is captured once, including maximize -> fullscreen.
+    fn place(
+        &mut self,
+        id: WindowId,
+        rect: Rect,
+        mut request: ConfigureRequest,
+        actions: &mut Vec<Action>,
+    ) {
+        self.start_window(id, actions);
+        let w = self.window(id);
+        w.maximized = request.maximized.unwrap_or(w.maximized);
+        w.fullscreen = request.fullscreen.unwrap_or(w.fullscreen);
+        if w.fills() {
+            w.restore.get_or_insert(w.rect);
+        } else {
+            w.restore = None;
+        }
+        w.rect = rect;
+        request.size = Some(rect.size());
+        actions.push(Action::Configure(id, request));
+    }
+
     fn move_window(&mut self, id: WindowId, delta: [i64; 2], actions: &mut Vec<Action>) -> bool {
         if let Some(rect) = self.window(id).rect.translated(delta) {
             self.start_window(id, actions);
@@ -429,9 +452,7 @@ impl AxialWm {
             seat.drag.is_none(),
         );
         if next != rect {
-            self.start_window(id, actions);
-            self.window(id).rect = next;
-            actions.push(resize(id, next.size(), true));
+            self.place(id, next, resizing(true), actions);
         }
     }
 
@@ -467,13 +488,19 @@ impl AxialWm {
     }
 }
 
-fn resize(id: WindowId, size: [u32; 2], resizing: bool) -> Action {
+fn resizing(active: bool) -> ConfigureRequest {
+    ConfigureRequest {
+        resizing: Some(active),
+        ..Default::default()
+    }
+}
+
+fn resize(id: WindowId, size: [u32; 2], active: bool) -> Action {
     Action::Configure(
         id,
         ConfigureRequest {
             size: Some(size),
-            resizing: Some(resizing),
-            ..Default::default()
+            ..resizing(active)
         },
     )
 }
@@ -632,36 +659,44 @@ impl WindowManager for AxialWm {
                 if self.seats[desktop.seat].gesture.target == Some(id) {
                     self.finish(desktop, actions);
                 }
-                self.start_window(id, actions);
                 let grid = self.grid;
                 let window = self.window(id);
-                let old = (window.maximized, window.fullscreen);
-                window.maximized = maximized.unwrap_or(window.maximized);
-                window.fullscreen = fullscreen.unwrap_or(window.fullscreen);
-                if window.fills() {
-                    if old.1 != window.fullscreen || old == (false, false) {
-                        window.restore.get_or_insert(window.rect);
-                        let [w, h] = desktop.output_size;
-                        let area = if window.fullscreen {
-                            [0, 0, w as i32, h as i32]
-                        } else {
-                            desktop.work_area
-                        };
-                        window.rect = geometry::usable(view.rect, area, grid).unwrap_or(view.rect);
-                    }
-                } else if let Some(rect) = window.restore.take() {
-                    window.rect = rect;
-                }
-                let size = Some(window.rect.size());
-                actions.push(Action::Configure(
+                let next_maximized = maximized.unwrap_or(window.maximized);
+                let next_fullscreen = fullscreen.unwrap_or(window.fullscreen);
+                let rect = if !next_maximized && !next_fullscreen {
+                    window.restore.unwrap_or(window.rect)
+                } else if window.fills() && window.fullscreen == next_fullscreen {
+                    window.rect
+                } else {
+                    let limits = desktop.size_limits(id).unwrap();
+                    let min = axial_management::minimum_cells(limits.map(|[lo, _]| lo), grid);
+                    let Some(target) = view
+                        .rect
+                        .grid_area(grid, min)
+                        .filter(|r| (0..2).all(|i| r.size()[i] <= limits[i][1]))
+                    else {
+                        // Decline an impossible request without changing the current state.
+                        actions.push(Action::Configure(
+                            id,
+                            ConfigureRequest {
+                                size: Some(window.rect.size()),
+                                ..Default::default()
+                            },
+                        ));
+                        return response;
+                    };
+                    target
+                };
+                self.place(
                     id,
+                    rect,
                     ConfigureRequest {
-                        size,
                         maximized,
                         fullscreen,
-                        resizing: None,
+                        ..Default::default()
                     },
-                ));
+                    actions,
+                );
             }
             Event::WindowMoveRequest {
                 window,

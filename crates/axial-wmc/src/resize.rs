@@ -46,7 +46,8 @@ pub(super) fn rect(
     dimensions: [Option<Length>; 2],
 ) -> Result<Rect, String> {
     let view = state.view.size();
-    let anchor = state.view.grid_origin(state.grid);
+    let min = axial_management::minimum_cells(window.min, state.grid);
+    let full = state.view.grid_area(state.grid, min);
     let mut origin = window.rect.origin();
     let mut size = window.rect.size();
     for (i, length) in dimensions.into_iter().enumerate() {
@@ -62,29 +63,29 @@ pub(super) fn rect(
             (pixels + step / 2) / step
         };
         let cells = match length {
-            Length::Full => u128::from(view[i] / g),
+            Length::Full => {
+                let full = full.ok_or("World overflow")?;
+                origin[i] = full.origin()[i];
+                size[i] = full.size()[i];
+                continue;
+            }
             Length::Cells(n) => u128::from(n),
             Length::Pixels(n) => round(n.into(), 1),
             Length::Vw(n) => round(u128::from(view[0]) * u128::from(n), 100),
             Length::Vh(n) => round(u128::from(view[1]) * u128::from(n), 100),
         };
-        let min = window.min[i].div_ceil(g).max(1);
-        size[i] =
-            u32::try_from(cells.max(min.into()) * u128::from(g)).map_err(|_| "Size too large")?;
-        if length == Length::Full {
-            origin[i] = anchor[i];
+        size[i] = u32::try_from(cells.max(min[i].into()) * u128::from(g))
+            .map_err(|_| "Size too large")?;
+        // Client constraints can leave either edge between grid lines.
+        let step = i128::from(g);
+        let snap = |x: i64| (i128::from(x) + step / 2).div_euclid(step) * step;
+        let lo = if i == 0 {
+            snap(origin[i])
         } else {
-            // Client constraints can leave either edge between grid lines.
-            let step = i128::from(g);
-            let snap = |x: i64| (i128::from(x) + step / 2).div_euclid(step) * step;
-            let lo = if i == 0 {
-                snap(origin[i])
-            } else {
-                // World Y grows upwards. Keep the top edge fixed.
-                snap(window.rect.end()[i]) - i128::from(size[i])
-            };
-            origin[i] = i64::try_from(lo).map_err(|_| "World overflow")?;
-        }
+            // World Y grows upwards. Keep the top edge fixed.
+            snap(window.rect.end()[i]) - i128::from(size[i])
+        };
+        origin[i] = i64::try_from(lo).map_err(|_| "World overflow")?;
     }
     Rect::new(origin, size).ok_or_else(|| "World overflow".into())
 }

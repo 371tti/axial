@@ -34,8 +34,13 @@ impl Rect {
         )
     }
 
-    pub fn grid_origin(self, grid: [u32; 2]) -> [i64; 2] {
-        [0, 1].map(|i| self.lo[i] + i64::from(self.size()[i] % grid[i] / 2))
+    /// Center whole cells in this viewport. Client minima can extend the
+    /// layout past the top or right edge, without moving its grid origin.
+    pub fn grid_area(self, grid: [u32; 2], min_cells: [u32; 2]) -> Option<Self> {
+        let size = self.size();
+        let origin = [0, 1].map(|i| self.lo[i] + i64::from(size[i] % grid[i] / 2));
+        let [w, h] = [0, 1].map(|i| (size[i] / grid[i]).max(min_cells[i]).checked_mul(grid[i]));
+        Self::new(origin, [w?, h?])
     }
 
     /// Nearest legal viewport origin, with ties toward positive coordinates.
@@ -94,7 +99,7 @@ mod tests {
             let target = Rect::new([limit; 2], [1; 2]).unwrap();
             let aligned = Rect::new(view.centered_on(target, grid), view.size()).unwrap();
             assert_eq!(aligned.centered_on(aligned, grid), aligned.origin());
-            let [x, y] = aligned.grid_origin(grid);
+            let [x, y] = aligned.grid_area(grid, [1, 1]).unwrap().origin();
             assert_eq!([x % 120, y % 135], [0, 0]);
         }
     }
