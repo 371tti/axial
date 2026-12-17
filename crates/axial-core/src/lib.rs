@@ -146,7 +146,7 @@ impl Rect {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     /// Top-left World coordinate of the projection. World +Y points up.
     pub origin: [i64; 2],

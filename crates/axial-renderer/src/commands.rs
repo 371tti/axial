@@ -107,6 +107,14 @@ impl Renderer {
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
         let started = self.timing.map(|_| std::time::Instant::now());
+        // Shaders can use time or move pixels outside the item. Blur reads
+        // neighboring pixels from a snapshot of the entire backdrop.
+        let local = items.iter().all(|item| {
+            item.shader == super::ShaderId::DEFAULT
+                && item.transition.is_none()
+                && !matches!(item.content, Content::Blur(_))
+        });
+        let redraw = target.damage(items, local);
         unsafe {
             device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
             let sets = self.descriptors(&textures)?;
@@ -127,7 +135,9 @@ impl Renderer {
                 }
             }
             self.acquire(target, foreign);
-            self.draw(target, items, &sets, indices, time);
+            if let Some(area) = redraw {
+                self.draw(target, items, &sets, indices, time, area);
+            }
             match &copy {
                 Some(CopyTo::Host(buffer)) => self.copy_readback(target, buffer),
                 Some(CopyTo::Dmabuf(dst)) => self.copy_dmabuf(target, dst),
@@ -157,6 +167,9 @@ impl Renderer {
             self.timing = Some(super::SubmissionTime {
                 frame_id: self.next_frame_id,
                 recording,
+                redraw_pixels: redraw.map_or(0, |r| {
+                    u64::from(r.extent.width) * u64::from(r.extent.height)
+                }),
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }
@@ -194,6 +207,18 @@ impl Renderer {
             }
         }
         result?;
+        let snapshot_start = self.timing.map(|_| std::time::Instant::now());
+        if local {
+            self.targets[id.index()]
+                .previous
+                .get_or_insert_default()
+                .remember(items);
+        } else {
+            self.invalidate(id);
+        }
+        if let (Some(start), Some(timing)) = (snapshot_start, &mut self.timing) {
+            timing.recording += start.elapsed();
+        }
         Ok(frame_id)
     }
 
@@ -287,7 +312,7 @@ impl Renderer {
 
     fn acquire(&self, target: &RenderTarget, foreign: bool) {
         // New images have no external owner. Reuse after a completed KMS flip requires
-        // acquiring back from the foreign display engine, even though we clear the image.
+        // acquiring back from the foreign display engine before reusing its contents.
         let mut barrier = image_barrier(target.image.handle)
             .old_layout(target.layout)
             .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
@@ -483,6 +508,7 @@ impl Renderer {
         sets: &[vk::DescriptorSet],
         indices: Vec<usize>,
         time: f32,
+        area: vk::Rect2D,
     ) {
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
@@ -501,10 +527,9 @@ impl Renderer {
                     },
                 });
             let rendering = vk::RenderingInfo::default()
-                .render_area(vk::Rect2D {
-                    offset: vk::Offset2D { x: 0, y: 0 },
-                    extent,
-                })
+                // CLEAR is confined to the render area. Replay in paint order
+                // with the original viewport so UVs and blending stay identical.
+                .render_area(area)
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&attachment));
             device.cmd_begin_rendering(self.command_buffer, &rendering);
@@ -520,14 +545,7 @@ impl Renderer {
                     max_depth: 1.0,
                 }],
             );
-            device.cmd_set_scissor(
-                self.command_buffer,
-                0,
-                &[vk::Rect2D {
-                    offset: vk::Offset2D { x: 0, y: 0 },
-                    extent,
-                }],
-            );
+            device.cmd_set_scissor(self.command_buffer, 0, &[area]);
             for (item, index) in items.iter().zip(indices) {
                 let set = &sets[index];
                 let (kind, color) = match &item.content {

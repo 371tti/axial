@@ -68,7 +68,14 @@ Required Uploads
 - Use GPU fixed-function operations for Rasterization, Clipping, Scissor, and Blending.
 - The initial implementation may use ordinary Descriptor Sets and one Draw Call per DrawItem.
 - Do not use Batching that changes draw order.
-- Redraw the entire Viewport.
+
+### Partial composition
+
+For ordinary windows, subsurfaces and cursors, track each draw item's rectangle. Each target remembers the paint order, geometry, color, texture identity, UVs and opacity from its last successful submission. Weak texture references allow the client buffer to be released. Reattaching the same DMA-BUF counts as new content.
+
+Clip the old and new bounds of changed, inserted and removed items to the output, round outwards and transform to physical coordinates for rotation. Use one bounding rectangle as both the Vulkan render area and scissor. Clear this area and replay the scene from the background up. This includes the space between distant changes. Empty damage skips drawing while preserving required synchronization, copies and presentation.
+
+Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom shaders and backdrop blur. Discard history after transitions, custom shaders and blur. SHM uploads and capture copies still cover the entire image.
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 

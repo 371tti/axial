@@ -1,8 +1,4 @@
-use std::{
-    cell::Cell,
-    collections::HashSet,
-    rc::{Rc, Weak},
-};
+use std::{cell::Cell, collections::HashSet};
 
 use axial_renderer::{Content, DrawItem, Transition};
 use smithay::{
@@ -36,38 +32,10 @@ pub(super) struct Cursor<'a> {
 #[derive(Default)]
 pub(super) struct Scene {
     pub cursorless: bool,
-    items: Vec<Placement>,
+    items: axial_renderer::DrawSnapshot,
+    pub camera: Option<crate::Camera>,
     pub normal: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,
-}
-
-struct Placement {
-    rect: [f32; 4],
-    transition: Option<Transition>,
-    shader: axial_renderer::ShaderId,
-    parameters: [f32; 4],
-    content: Material,
-}
-
-enum Material {
-    Solid([f32; 4]),
-    Texture(Weak<axial_renderer::Texture>),
-    Blur,
-}
-
-impl Placement {
-    fn matches(&self, item: &DrawItem) -> bool {
-        self.rect == item.rect
-            && self.transition == item.transition
-            && self.shader == item.shader
-            && self.parameters == item.parameters
-            && match (&self.content, &item.content) {
-                (Material::Solid(a), Content::Solid(b)) => a == b,
-                (Material::Texture(old), Content::Texture(t, _)) => old.as_ptr() == Rc::as_ptr(t),
-                (Material::Blur, Content::Blur(_)) => true,
-                _ => false,
-            }
-    }
 }
 
 impl Scene {
@@ -75,14 +43,8 @@ impl Scene {
         !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
     }
 
-    // UV, opacity and blur regions only change on a Surface commit, handled by affected().
     pub fn matches(&self, list: &DrawList) -> bool {
-        self.items.len() == list.items.len()
-            && self
-                .items
-                .iter()
-                .zip(&list.items)
-                .all(|(a, b)| a.matches(b))
+        self.items.matches(&list.items)
             && self.normal == list.visible
             && self.previews == list.previews
     }
@@ -90,18 +52,7 @@ impl Scene {
     pub fn remember(&mut self, list: &DrawList) {
         self.normal.clone_from(&list.visible);
         self.previews.clone_from(&list.previews);
-        self.items.clear();
-        self.items.extend(list.items.iter().map(|item| Placement {
-            rect: item.rect,
-            transition: item.transition,
-            shader: item.shader,
-            parameters: item.parameters,
-            content: match &item.content {
-                Content::Solid(c) => Material::Solid(*c),
-                Content::Texture(t, _) => Material::Texture(Rc::downgrade(t)),
-                Content::Blur(_) => Material::Blur,
-            },
-        }));
+        self.items.remember(&list.items);
     }
 }
 

@@ -217,7 +217,7 @@ pub fn run<W: WindowManager + 'static>(
         let mut csv = BufWriter::new(std::fs::File::create_new(path)?);
         writeln!(
             csv,
-            "viewport,frame,submitted_ns,layout_ns,list_ns,record_ns,gpu_ns,reasons"
+            "viewport,frame,submitted_ns,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels"
         )?;
         rt.stats_csv = Some(csv);
     }
@@ -677,6 +677,9 @@ impl<W: WindowManager> Runtime<W> {
                     kms.resume().map_err(|e| format!("VT resume failed: {e}"))?;
                     self.desktop.dirty |= Damage::OUTPUT;
                     for screen in screens.iter_mut() {
+                        for target in screen.targets {
+                            self.renderer.invalidate(target);
+                        }
                         screen.dirty = true;
                         screen.flip = screen.flip.map(|_| Instant::now() + FRAME_TIMEOUT);
                         screen.retry = Retry::default();
@@ -736,7 +739,7 @@ impl<W: WindowManager> Runtime<W> {
                     if let Some(csv) = &mut self.stats_csv {
                         writeln!(
                             csv,
-                            "{view},{},{},{},{},{},{},{}",
+                            "{view},{},{},{},{},{},{},{},{}",
                             timing.frame_id,
                             timing.submitted.as_nanos(),
                             layout.as_nanos(),
@@ -746,7 +749,8 @@ impl<W: WindowManager> Runtime<W> {
                                 .gpu_time
                                 .map(|t| t.as_nanos().to_string())
                                 .unwrap_or_default(),
-                            reasons.bits()
+                            reasons.bits(),
+                            timing.redraw_pixels
                         )?;
                     }
                     stats.complete(timing, completed.gpu_time, layout, draw, reasons);
@@ -1087,7 +1091,11 @@ impl<W: WindowManager> Runtime<W> {
                     );
                 let capture =
                     gpu_copy.is_none() && (self.control.begin_screencopy(source, cursor) || local);
+                let camera = (!locked).then_some(layout.camera);
                 let submission = target.and_then(|target| {
+                    if locked || self.desktop.views[&viewport].scene.camera != camera {
+                        self.renderer.invalidate(target);
+                    }
                     self.submit_image(target, &list.items, time, gpu_copy.as_ref(), capture)
                 });
                 match submission {
@@ -1103,6 +1111,7 @@ impl<W: WindowManager> Runtime<W> {
                         if !copy {
                             list.items.truncate(scene_len);
                             view.scene.remember(&list);
+                            view.scene.camera = camera;
                             view.scene.cursorless = !cursor;
                             view.reasons = if animate {
                                 Damage::ANIMATION

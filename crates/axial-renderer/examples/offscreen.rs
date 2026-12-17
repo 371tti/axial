@@ -22,6 +22,7 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    check_damage()?;
     let mut renderer = Renderer::new(3840, 2160)?;
     let shader = renderer.register_shader(FADE_SHADER)?;
     let grid_shader = renderer.register_shader(GRID_SHADER)?;
@@ -176,5 +177,65 @@ fn main() -> Result<(), Box<dyn Error>> {
     drop(items);
     drop(renderer);
     println!("offscreen: 3840×2160 BGRA8 composition, animated bounds and grid matched");
+    Ok(())
+}
+
+// Compare every pixel with a fresh full repaint. Alternating the two targets
+// makes each one retain a different old window and cursor position.
+fn check_damage() -> Result<(), Box<dyn Error>> {
+    use axial_renderer::Rotation::*;
+    let mut renderer = Renderer::new(147, 103)?;
+    renderer.enable_timing()?;
+    let ids = [RenderTargetId::FIRST, RenderTargetId::SECOND];
+    let texture =
+        renderer.upload_texture(2, 1, TextureFormat::Xrgb8888, &[255, 0, 0, 0, 0, 255, 0, 0])?;
+    for rotation in [Normal, Clockwise, Half, Counterclockwise] {
+        renderer.orient_scanout(ids, rotation);
+        for i in 0..14 {
+            let target = ids[i % 2];
+            let mut items = vec![DrawItem {
+                rect: [0., 0., 147., 147.],
+                content: Content::Solid([0.02, 0.04, 0.07, 1.]),
+                ..quad(texture.clone(), 0.)
+            }];
+            if i < 8 {
+                let mut window = quad(texture.clone(), 0.);
+                window.rect = [-3.25 + (i.min(4) * 9) as f32, 6.5, 45.75, 33.25];
+                if i == 5 {
+                    window.uv.reverse();
+                    window.uv.rotate_left(2);
+                }
+                if i == 6 {
+                    window.content = Content::Texture(texture.clone(), 0.5);
+                }
+                items.push(window);
+            }
+            items.push(DrawItem {
+                rect: [30., 25., 30., 40.],
+                content: Content::Solid([0.35, 0., 0., 0.5]),
+                ..quad(texture.clone(), 0.)
+            });
+            if i < 10 {
+                let mut cursor = quad(texture.clone(), 0.);
+                cursor.rect = [18. + i as f32 * 7., 32., 5., 8.];
+                items.push(cursor);
+            }
+            let actual = renderer.render_offscreen(target, &items, 0.)?;
+            let area = renderer.timing().unwrap().redraw_pixels;
+            match i {
+                0 | 1 => assert_eq!(area, 147 * 103),
+                12.. => assert_eq!(area, 0),
+                _ => assert!((1..147 * 103).contains(&area)),
+            }
+            renderer.invalidate(target);
+            let expected = renderer.render_offscreen(target, &items, 0.)?;
+            if let Some(byte) = actual.iter().zip(expected).position(|(&a, b)| a != b) {
+                return Err(format!(
+                    "partial repaint mismatch at byte {byte}, {rotation:?} frame {i}"
+                )
+                .into());
+            }
+        }
+    }
     Ok(())
 }

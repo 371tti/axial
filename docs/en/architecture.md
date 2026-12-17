@@ -90,7 +90,7 @@ These restrictions apply to the compositor itself. The separate-process [RD vide
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
-- Rectangle-level partial redraw (reconsider after [measurement](frames.md#per-viewport-rendering-metrics)) / rendering Occlusion Culling
+- Partial uploads using intra-surface damage / rendering Occlusion Culling
 - Compute compositing / HDR / ICC Profile / wide gamut
 - Bindless / large-scale Instancing / Texture Atlas
 - Generic WM operation IPC / GPU Device Recovery

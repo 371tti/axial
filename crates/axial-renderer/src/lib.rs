@@ -1,7 +1,10 @@
 mod commands;
+mod damage;
 mod device;
 mod resource;
 mod shader;
+
+pub use damage::DrawSnapshot;
 
 use ash::vk;
 use device::{DrmDevice, Vulkan};
@@ -226,6 +229,7 @@ impl RenderTarget {
 }
 
 struct RenderTarget {
+    previous: Option<DrawSnapshot>,
     rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
@@ -256,6 +260,7 @@ pub struct Renderer {
 pub struct SubmissionTime {
     pub frame_id: u64,
     pub recording: Duration,
+    pub redraw_pixels: u64,
     pub submitted: Duration,
 }
 
@@ -382,6 +387,7 @@ impl Renderer {
             Ok(RenderTarget {
                 image: Rc::new(Image::target(&vulkan, extent, buffer)?),
                 rotation: Rotation::Normal,
+                previous: None,
                 layout: vk::ImageLayout::UNDEFINED,
             })
         });
@@ -500,11 +506,13 @@ impl Renderer {
         let first = RenderTarget {
             image: Rc::new(Image::target(&self.vulkan, extent, Some(first))?),
             rotation: Rotation::Normal,
+            previous: None,
             layout: vk::ImageLayout::UNDEFINED,
         };
         let second = RenderTarget {
             image: Rc::new(Image::target(&self.vulkan, extent, Some(second))?),
             rotation: Rotation::Normal,
+            previous: None,
             layout: vk::ImageLayout::UNDEFINED,
         };
         self.targets.push(first);
@@ -560,6 +568,7 @@ impl Renderer {
     /// Configure both scanout buffers before first use and return the logical viewport size.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
+            self.invalidate(id);
             self.targets[id.index()].rotation = rotation;
         }
         let size = self.targets[ids[0].index()].logical_extent();
@@ -604,6 +613,7 @@ impl Renderer {
             RenderTarget {
                 image: Rc::new(Image::target(&self.vulkan, extent, None)?),
                 rotation: Rotation::Normal,
+                previous: None,
                 layout: vk::ImageLayout::UNDEFINED,
             }
         };
@@ -687,6 +697,11 @@ impl Renderer {
             include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv")),
             include_bytes!(concat!(env!("OUT_DIR"), "/fragment.spv")),
         )
+    }
+
+    /// Invalidate composition history without changing image ownership or layout.
+    pub fn invalidate(&mut self, id: RenderTargetId) {
+        self.targets[id.index()].previous = None;
     }
 
     pub fn render(&mut self, id: RenderTargetId, items: &[DrawItem], time: f32) -> Result<()> {

@@ -6,7 +6,7 @@
 
 **Benchmarks** can use `--stats-csv run.csv` instead of `--stats`. This writes one row per measured GPU completion to a new file without drawing the overlay. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately.
 
-`submitted_ns` is the monotonic submission timestamp. The CPU phases are `layout_ns`, `list_ns` and `record_ns`. GPU time is `gpu_ns` (empty if unavailable). The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
+`submitted_ns` is the monotonic submission timestamp. The CPU phases are `layout_ns`, `list_ns` and `record_ns`. GPU time is `gpu_ns` (empty if unavailable). Divide `redraw_pixels` by the total number of pixels in the Viewport to get the fraction recomposited. The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
 
 ## Verification Without Switching the Screen
 
@@ -23,7 +23,7 @@ grep -H '^connected$' /sys/class/drm/card*-*/status
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 ```
 
-`offscreen` compares color, transparency, and draw order in a 4K image, as well as the four edges of rectangles during interpolation and grid positions. `shm_tree` runs a real client on a dedicated socket and verifies synchronized subsurfaces, reattachment, rendering and input coordinates during animation, and frame notifications. The test side signals only PageFlip completion. `control` uses headless mode to verify primary-screen read restrictions, independence of images and operations per Seat, and release of keys and buttons on reconnect.
+`offscreen` compares color, transparency, and draw order in a 4K image, as well as the four edges of rectangles during interpolation and grid positions. It also alternates between two targets and compares every pixel of partial and full repaints at all four rotations. `shm_tree` runs a real client on a dedicated socket and verifies synchronized subsurfaces, reattachment, rendering and input coordinates during animation, and frame notifications. The test side signals only PageFlip completion. `control` uses headless mode to verify primary-screen read restrictions, independence of images and operations per Seat, and release of keys and buttons on reconnect.
 
 `--probe` allocates two display buffers with GBM, imports them into Vulkan as DMA-BUFs, and renders to them. It draws asymmetric rectangles in different colors to each reacquired buffer, reads them back, and compares every pixel. It also registers the same two buffers with DRM and checks the format, dimensions, modifier, pitch, and offset returned by the kernel. It does not change the mode or display anything on screen. Replace `card2` and `DP-5` with the names confirmed by the preceding `grep`.
 

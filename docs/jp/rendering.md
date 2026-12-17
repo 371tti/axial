@@ -68,7 +68,14 @@ Required Uploads
 - Rasterization・Clipping・Scissor・Blending は GPU の固定機能を使用する。
 - 初期実装は通常の Descriptor Set と DrawItem ごとの Draw Call を許容する。
 - 描画順序を変更する Batching は行わない。
-- Viewport 全体を再描画する。
+
+### 部分合成
+
+通常の Window・サブサーフェス・カーソルは描画項目の矩形単位で更新する。描画先ごとに最後に提出できた項目の順序、位置、色、テクスチャの識別情報、UV、透明度を保持する。テクスチャの弱参照はクライアントの Buffer を占有しない。再アタッチは同じ DMA-BUF でも新しい内容として扱う。
+
+変更・追加・削除した項目の旧位置と新位置を出力範囲に切り詰め、すべてを囲む一つの矩形を使う。端数は外側に丸め、回転後の物理座標に変換する。Vulkan の Render Area と Scissor に同じ矩形を設定し、その範囲をクリアして背景から順に合成する。離れた変更の間も再描画する。差分が空なら描画を省き、必要な同期・コピー・表示は維持する。
+
+初回、回転変更、VT 復帰、物理ロック中、カメラの移動・ズーム、補間や独自 Shader、背景 Blur のある描画では全面合成する。補間・独自 Shader・Blur の結果は次回の部分合成の基準にしない。SHM 転送と画面取得のコピー範囲は従来どおり画像全体とする。
 
 Upload・Draw・外部出力に必要な命令と Barrier を直接記録する。汎用 RenderGraph・Operation Graph・自動 Hazard Analysis は導入しない。
 

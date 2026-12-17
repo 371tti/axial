@@ -8,7 +8,7 @@
 
 For each physical output, rendering demand is determined by Surface, WM, and Cursor changes, ongoing visible animations, Frame Callbacks for visible Surfaces, and capture requests. Render to an external buffer only when a capture is requested. When both kinds of demand exist, serve them alternately. Process external capture requests in arrival order. Allow at most one GPU submission across the compositor at a time. Wait for PageFlip completion only on the physical output concerned.
 
-Only redraw Viewports whose displayed content is affected by a change. For moves, shrinkage, and removal, account for both the previous and updated drawing bounds. Once rendering is possible, build Layout and DrawList from the latest state and composite the entire target Viewport. Consider rectangle-level partial redraw only after measurements show it is needed.
+Only redraw Viewports affected by a change. Once rendering is possible, build Layout and DrawList from the latest state. Use the last submission for the Viewport to decide whether a redraw is needed. Determine the [partial composition](rendering.md#partial-composition) area from the contents of the selected render target. Alternating buffers have separate histories.
 
 - A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true.
 - State changes after Submit set Dirty again.

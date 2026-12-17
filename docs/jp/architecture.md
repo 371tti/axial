@@ -90,7 +90,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / XWayland
 - Direct Scanout / Hardware Overlay / Hardware Cursor
-- 矩形単位の部分再描画（[計測](frames.md#viewport-ごとの描画計測)後に再評価） / 描画の Occlusion Culling
+- Surface 内の Damage による部分転送 / 描画の Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
 - 汎用 WM 操作 IPC / GPU Device Recovery
