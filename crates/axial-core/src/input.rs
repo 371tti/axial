@@ -7,16 +7,18 @@ use std::{
 use smithay::{
     backend::{
         input::{
-            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as _, InputEvent, KeyState,
-            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as _, GestureBeginEvent,
+            GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _,
+            InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+            PointerMotionEvent,
         },
         libinput::LibinputInputBackend,
     },
     input::{
         keyboard::Keycode,
-        pointer::{AxisFrame, RelativeMotionEvent},
+        pointer::{self, AxisFrame, RelativeMotionEvent},
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::{input::Device, wayland_server::protocol::wl_surface::WlSurface},
 };
 
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
@@ -26,6 +28,7 @@ pub(super) struct Input {
     prefix: Option<(Keycode, u32, Option<WlSurface>)>,
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
+    gesture: Option<Device>,
     time: u32,
     // One stack per axis, plus a separate repeat group for media keys.
     repeats: [Vec<KeyRepeat>; 3],
@@ -66,6 +69,7 @@ impl Input {
             prefix: None,
             buttons: HashMap::new(),
             last_hit: None,
+            gesture: None,
             time: 0,
             repeats: Default::default(),
             repeat_delay: Duration::from_millis(repeat_delay_ms as u64),
@@ -145,6 +149,7 @@ impl<W: WindowManager> Runtime<W> {
         let input = &mut self.inputs[seat];
         input.prefix = None;
         input.last_hit = None;
+        input.gesture = None;
         input.repeats = Default::default();
         let keys = std::mem::take(&mut input.keys);
         let buttons = std::mem::take(&mut input.buttons);
@@ -242,9 +247,81 @@ impl<W: WindowManager> Runtime<W> {
                 let (amount, frame) = axis_frame(&event)?;
                 self.axis(amount, frame, event.time_msec())?;
             }
+            InputEvent::GestureSwipeBegin { event } if self.begin_gesture(&event)? => {
+                self.control
+                    .gesture_swipe_begin(event.time_msec(), event.fingers());
+            }
+            InputEvent::GestureSwipeUpdate { event }
+                if self.inputs[0].gesture == Some(event.device()) =>
+            {
+                self.control
+                    .gesture_swipe_update(pointer::GestureSwipeUpdateEvent {
+                        time: event.time_msec(),
+                        delta: event.delta(),
+                    });
+            }
+            InputEvent::GestureSwipeEnd { event } if self.end_gesture(&event.device()) => {
+                self.control
+                    .gesture_swipe_end(event.time_msec(), event.cancelled());
+            }
+            InputEvent::GesturePinchBegin { event } if self.begin_gesture(&event)? => {
+                self.control
+                    .gesture_pinch_begin(event.time_msec(), event.fingers());
+            }
+            InputEvent::GesturePinchUpdate { event }
+                if self.inputs[0].gesture == Some(event.device()) =>
+            {
+                self.control
+                    .gesture_pinch_update(pointer::GesturePinchUpdateEvent {
+                        time: event.time_msec(),
+                        delta: event.delta(),
+                        scale: event.scale(),
+                        rotation: event.rotation(),
+                    });
+            }
+            InputEvent::GesturePinchEnd { event } if self.end_gesture(&event.device()) => {
+                self.control
+                    .gesture_pinch_end(event.time_msec(), event.cancelled());
+            }
+            InputEvent::GestureHoldBegin { event } if self.begin_gesture(&event)? => {
+                self.control
+                    .gesture_hold_begin(event.time_msec(), event.fingers());
+            }
+            InputEvent::GestureHoldEnd { event } if self.end_gesture(&event.device()) => {
+                self.control
+                    .gesture_hold_end(event.time_msec(), event.cancelled());
+            }
+            InputEvent::DeviceRemoved { device } if self.end_gesture(&device) => {
+                self.control.cancel_gestures(
+                    smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                        .now()
+                        .as_millis(),
+                );
+            }
             _ => {}
         }
         self.drain_wayland()
+    }
+
+    // libinput serializes gestures per device. The protocol requires one
+    // gesture across all touchpads sharing the physical pointer.
+    fn begin_gesture(
+        &mut self,
+        event: &impl GestureBeginEvent<LibinputInputBackend>,
+    ) -> Result<bool> {
+        if self.inputs[0].gesture.is_some() {
+            return Ok(false);
+        }
+        self.repoint(event.time_msec())?;
+        self.inputs[0].gesture = Some(event.device());
+        Ok(true)
+    }
+
+    fn end_gesture(&mut self, device: &Device) -> bool {
+        self.inputs[0]
+            .gesture
+            .take_if(|active| active == device)
+            .is_some()
     }
 
     pub(super) fn axis(&mut self, amount: [f64; 2], frame: AxisFrame, time: u32) -> Result<()> {
@@ -360,6 +437,46 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.select_seat(0);
                 result?;
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn warp_pointer(&mut self, surface: WlSurface, local: [f64; 2]) -> Result<()> {
+        let seat = self.control.selected_seat();
+        let grab = self.control.implicit_grab_surface();
+        if self.input_locked()
+            || self.management.active(seat)
+            || self.inputs[seat].buttons.values().any(|sent| !sent)
+            || (self.control.pointer_is_grabbed() && grab.as_ref() != Some(&surface))
+        {
+            return Ok(());
+        }
+        let (id, previous) = self.input_target();
+        let layout = self
+            .wm
+            .layout(&self.desktop.view_for(&self.control, id), Instant::now());
+        let Some(hit) = self
+            .desktop
+            .hit_on(&layout, grab.as_ref(), previous, id)?
+            .filter(|hit| hit.surface == surface)
+        else {
+            return Ok(());
+        };
+        let position = [0, 1].map(|i| hit.rect[i] + local[i] * hit.scale[i]);
+        let size = self.desktop.views[&id].size;
+        if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&position[i])) {
+            return Ok(());
+        }
+        // Even an implicit grab must not bypass the input region or warp
+        // through another surface. A warp is not physical input or WM motion.
+        if let Some(target) = self.desktop.hit_on(&layout, None, position, id)?
+            && target.surface == surface
+        {
+            self.set_pointer(position);
+            let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                .now()
+                .as_millis();
+            self.point(Some(target), time);
         }
         Ok(())
     }

@@ -20,6 +20,15 @@ use wayland_client::{
         wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_locked_pointer_v1::ZwpLockedPointerV1,
+    zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
+};
+use wayland_protocols::wp::pointer_gestures::zv1::client::{
+    zwp_pointer_gesture_hold_v1::{self as hold, ZwpPointerGestureHoldV1},
+    zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+};
+use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPointerWarpV1;
 use wayland_protocols::wp::presentation_time::client::{
     wp_presentation::WpPresentation,
     wp_presentation_feedback::{self as feedback, WpPresentationFeedback},
@@ -164,6 +173,7 @@ struct Client {
     button_states: Vec<bool>,
     axis_times: Vec<u32>,
     pointer_enter: Option<u32>,
+    holds: Vec<hold::Event>,
     token: Option<String>,
     foreign_handle: Option<String>,
     revoked: usize,
@@ -252,6 +262,23 @@ delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
+
+delegate_noop!(Client: ignore ZwpPointerConstraintsV1);
+delegate_noop!(Client: ignore ZwpLockedPointerV1);
+delegate_noop!(Client: ignore WpPointerWarpV1);
+delegate_noop!(Client: ignore ZwpPointerGesturesV1);
+impl Dispatch<ZwpPointerGestureHoldV1, ()> for Client {
+    fn event(
+        s: &mut Self,
+        _: &ZwpPointerGestureHoldV1,
+        e: hold::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.holds.push(e);
+    }
+}
 
 impl Dispatch<wl_pointer::WlPointer, ()> for Client {
     fn event(
@@ -482,7 +509,11 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     let first: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
     let second: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
     let second_keyboard = second.get_keyboard(&qh, ());
-    let _pointer = second.get_pointer(&qh, ());
+    let pointer = second.get_pointer(&qh, ());
+    let gestures: ZwpPointerGesturesV1 =
+        registry.bind(client.globals["zwp_pointer_gestures_v1"], 3, &qh, ());
+    let _hold = gestures.get_hold_gesture(&pointer, &qh, ());
+    let warp: WpPointerWarpV1 = registry.bind(client.globals["wp_pointer_warp_v1"], 1, &qh, ());
     sync(&mut server, &mut client)?;
     let surface = std::iter::from_fn(|| server.next_event())
         .find_map(|event| match event {
@@ -528,10 +559,36 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 2]);
     assert_eq!(client.keys[0].0, 30);
 
+    let serial = client.pointer_enter.unwrap();
+    warp.warp_pointer(&window, &pointer, 1.5, 2., serial);
+    sync(&mut server, &mut client)?;
+    assert_eq!(
+        server.take_pointer_warp(),
+        Some(("seat0".into(), surface.clone(), [1.5, 2.]))
+    );
+    // The lock is on the wire pointer, not the physical source.
+    let constraints: ZwpPointerConstraintsV1 =
+        registry.bind(client.globals["zwp_pointer_constraints_v1"], 1, &qh, ());
+    let locked = constraints.lock_pointer(&window, &pointer, None, Lifetime::Persistent, &qh, ());
+    warp.warp_pointer(&window, &pointer, 1., 1., serial);
+    sync(&mut server, &mut client)?;
+    assert!(server.take_pointer_warp().is_none());
+    locked.destroy();
+    server.gesture_hold_begin(8, 2);
+
     // A late second binding must immediately regain independent input.
+    warp.warp_pointer(&window, &pointer, 2., 2., serial);
     let first_keyboard = first.get_keyboard(&qh, ());
     sync(&mut server, &mut client)?;
     assert!(client.pointer_enter.is_none());
+    assert!(server.take_pointer_warp().is_none());
+    assert!(matches!(
+        client.holds.as_slice(),
+        [
+            hold::Event::Begin { fingers: 2, .. },
+            hold::Event::End { cancelled: 1, .. }
+        ]
+    ));
     key(&mut server, 32);
     server.select_seat(1);
     server.focus(Some(surface));
@@ -1102,6 +1159,34 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .size_limits(hit.window.unwrap()),
         Some([[2, i32::MAX as u32], [1, 3]])
     );
+
+    // Surface-local coordinates on a magnified subsurface. A button grab
+    // preserves focus, but must not authorize an out-of-bounds warp.
+    let warp: WpPointerWarpV1 = registry.bind(client.globals["wp_pointer_warp_v1"], 1, &qh, ());
+    let serial = client.pointer_enter.unwrap();
+    server.button(272, true, 3)?;
+    warp.warp_pointer(&child, &pointer, 0.5, 0.5, serial);
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.pointer, [13., 12.]);
+    warp.warp_pointer(&child, &pointer, 0., 2., serial);
+    warp.warp_pointer(&child, &pointer, 0., 1., serial.wrapping_sub(1));
+    warp.warp_pointer(&root, &pointer, 1., 1., serial);
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.pointer, [13., 12.]);
+    let region = comp.create_region(&qh, ());
+    region.add(0, 0, 1, 1);
+    child.set_input_region(Some(&region));
+    child.commit();
+    root.commit();
+    warp.warp_pointer(&child, &pointer, 0.5, 1.5, serial);
+    sync(&mut client, &mut server)?;
+    assert_eq!(server.desktop.pointer, [13., 12.]);
+    child.set_input_region(None);
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    server.button(272, false, 4)?;
+    server.motion([12., 15.], None, 5)?;
 
     // At 7/8 progress both paths give [11, 8, 15, 12], even when neither
     // endpoint fits in f32 with pixel precision. The rotated child starts

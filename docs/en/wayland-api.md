@@ -11,14 +11,14 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **118 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **123 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 34 / 76 |
-| [Unstable](#unstable) | 22 | 26 / 69 |
+| [Staging](#staging) | 31 | 35 / 76 |
+| [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
@@ -551,7 +551,9 @@ One active, read-only workspace represents the shared World. All desktop outputs
 
 ### pointer-warp-v1
 
-- [ ] `wp_pointer_warp_v1` Moves the pointer to the specified coordinates on a surface.
+Requires the current enter serial for the focused surface and pointer. Rejects requests outside the input area, viewport or confinement region, and requests on a locked pointer or locked Seat.
+
+- [x] `wp_pointer_warp_v1` Moves the pointer to the specified coordinates on a surface.
 
 <details>
 <summary>Requests and events</summary>
@@ -873,10 +875,12 @@ Support rectangular regions on a Surface with both pointer and keyboard focus. D
 
 ### pointer-gestures-unstable-v1
 
-- [ ] `zwp_pointer_gestures_v1` Provides touchpad gesture notifications.
-- [ ] `zwp_pointer_gesture_swipe_v1` Reports the start, updates, and end of a swipe gesture.
-- [ ] `zwp_pointer_gesture_pinch_v1` Reports pinch-gesture scaling and rotation.
-- [ ] `zwp_pointer_gesture_hold_v1` Reports touchpad hold gestures.
+Version 3 forwards one physical touchpad gesture per pointer to its focus target. Focus changes and device removal cancel the active gesture.
+
+- [x] `zwp_pointer_gestures_v1` Provides touchpad gesture notifications.
+- [x] `zwp_pointer_gesture_swipe_v1` Reports the start, updates, and end of a swipe gesture.
+- [x] `zwp_pointer_gesture_pinch_v1` Reports pinch-gesture scaling and rotation.
+- [x] `zwp_pointer_gesture_hold_v1` Reports touchpad hold gestures.
 
 <details>
 <summary>Requests and events</summary>

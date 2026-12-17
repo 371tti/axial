@@ -16,6 +16,7 @@ use std::borrow::Cow;
 
 type Input = Seat<ProtocolState>;
 
+#[derive(Clone)]
 pub(super) struct Route {
     client: Client,
     source: Input,
@@ -165,7 +166,7 @@ impl WaylandControl {
     }
 
     fn end_route(&mut self, id: &ClientId) {
-        let route = &self.state.routes[id];
+        let route = self.state.routes[id].clone();
         let belongs = |target: &Target| target.0.client().as_ref() == Some(&route.client);
         // A client can start using a second seat while it still has focus.
         // Close only the projected stream, leaving its new native devices alone.
@@ -185,7 +186,16 @@ impl WaylandControl {
             .current_focus()
             .filter(belongs)
         {
-            target.pointer_leave(&route.wire, &route.client, SERIAL_COUNTER.next_serial());
+            let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                .now()
+                .as_millis();
+            PointerTarget::leave(
+                &target,
+                &route.source,
+                &mut self.state,
+                SERIAL_COUNTER.next_serial(),
+                time,
+            );
         }
         // A muted focus never received enter. Discard it before allowing
         // native keys, so the next focus change starts a fresh stream.
@@ -316,6 +326,15 @@ impl PointerTarget<ProtocolState> for Target {
         let Some(wire) = state.destination(&self.0, seat) else {
             return;
         };
+        state.pointer_enters.insert(
+            seat.clone(),
+            super::warp::Enter {
+                wire: wire.get_pointer().unwrap(),
+                serial: event.serial,
+                surface: self.0.clone(),
+                pending: None,
+            },
+        );
         if wire == *seat {
             PointerTarget::enter(&self.0, seat, state, event);
         } else if let Some(client) = self.0.client() {
@@ -336,9 +355,11 @@ impl PointerTarget<ProtocolState> for Target {
         let Some(wire) = state.destination(&self.0, seat) else {
             return;
         };
+        state.pointer_enters.remove(seat);
         if wire == *seat {
             PointerTarget::leave(&self.0, seat, state, serial, time);
         } else if let Some(client) = self.0.client() {
+            super::gestures::cancel(state, &self.0, &wire, serial, time);
             self.pointer_leave(&wire, &client, serial);
         }
     }

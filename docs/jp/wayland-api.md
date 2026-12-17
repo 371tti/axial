@@ -11,14 +11,14 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**118 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**123 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 34 / 76 |
-| [Unstable](#unstable) | 22 | 26 / 69 |
+| [Staging](#staging) | 31 | 35 / 76 |
+| [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
 | [Experimental](#experimental) | 2 | 0 / 7 |
@@ -551,7 +551,9 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### pointer-warp-v1
 
-- [ ] `wp_pointer_warp_v1` サーフェス上の指定座標へポインターを移動する。
+同じポインターと Surface に対する現在の enter シリアルが必要。入力領域・画面の外、ポインターロック中、制限領域外、対象 Seat のロック中は移動しない。
+
+- [x] `wp_pointer_warp_v1` サーフェス上の指定座標へポインターを移動する。
 
 <details>
 <summary>要求とイベント</summary>
@@ -873,10 +875,12 @@ Stable と同じ識別子を使用。独立した実装ではない。
 
 ### pointer-gestures-unstable-v1
 
-- [ ] `zwp_pointer_gestures_v1` タッチパッドのジェスチャー通知機能を提供する。
-- [ ] `zwp_pointer_gesture_swipe_v1` スワイプジェスチャーの開始、移動、終了を通知する。
-- [ ] `zwp_pointer_gesture_pinch_v1` ピンチジェスチャーの拡大縮小や回転を通知する。
-- [ ] `zwp_pointer_gesture_hold_v1` タッチパッドの長押しジェスチャーを通知する。
+v3。物理タッチパッドの各ジェスチャーをフォーカス先へ転送する。1 ポインターで同時に扱うジェスチャーは一つ。フォーカス移動・デバイス取り外し時はキャンセルする。
+
+- [x] `zwp_pointer_gestures_v1` タッチパッドのジェスチャー通知機能を提供する。
+- [x] `zwp_pointer_gesture_swipe_v1` スワイプジェスチャーの開始、移動、終了を通知する。
+- [x] `zwp_pointer_gesture_pinch_v1` ピンチジェスチャーの拡大縮小や回転を通知する。
+- [x] `zwp_pointer_gesture_hold_v1` タッチパッドの長押しジェスチャーを通知する。
 
 <details>
 <summary>要求とイベント</summary>

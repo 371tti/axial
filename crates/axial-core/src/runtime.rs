@@ -1411,6 +1411,15 @@ impl<W: WindowManager> Runtime<W> {
         if self.control.locked() && self.control.selected_seat() == 0 {
             self.lock_focus();
         }
+        // Hit-test against all committed geometry and lock changes in this batch.
+        while let Some((name, surface, local)) = self.control.take_pointer_warp() {
+            if let Some(seat) = self.assigned_seat(&name) {
+                let previous = self.control.selected_seat();
+                self.control.select_seat(seat);
+                self.warp_pointer(surface, local)?;
+                self.control.select_seat(previous);
+            }
+        }
         Ok(())
     }
 

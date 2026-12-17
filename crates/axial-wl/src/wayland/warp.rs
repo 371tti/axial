@@ -1,0 +1,97 @@
+use super::{ClientState, PointerHandle, ProtocolState, Serial, WaylandControl, WlSurface};
+use smithay::reexports::{
+    wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{
+        Request, WpPointerWarpV1,
+    },
+    wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource},
+};
+use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
+
+pub(super) fn register(display: &DisplayHandle) {
+    display.create_global::<ProtocolState, WpPointerWarpV1, _>(1, ());
+}
+
+// A forwarded pointer's enter serial belongs to the source Seat, while its
+// wl_pointer belongs to the wire Seat. A leave invalidates pending warps too.
+pub(super) struct Enter {
+    pub wire: PointerHandle<ProtocolState>,
+    pub surface: WlSurface,
+    pub serial: Serial,
+    pub pending: Option<[f64; 2]>,
+}
+
+impl GlobalDispatch<WpPointerWarpV1, ()> for ProtocolState {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<WpPointerWarpV1>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ());
+    }
+}
+
+impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        _: &WpPointerWarpV1,
+        request: Request,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        let Request::WarpPointer {
+            surface,
+            pointer,
+            x,
+            y,
+            serial,
+        } = request
+        else {
+            return;
+        };
+        let Some(wire) = PointerHandle::from_resource(&pointer) else {
+            return;
+        };
+        let Some(enter) = state.pointer_enters.values_mut().find(|enter| {
+            enter.serial == serial.into() && enter.wire == wire && enter.surface == surface
+        }) else {
+            return;
+        };
+        let scale = client
+            .get_data::<ClientState>()
+            .unwrap()
+            .compositor
+            .client_scale();
+        enter.pending = Some([x / scale, y / scale]);
+    }
+}
+
+impl WaylandControl {
+    pub fn take_pointer_warp(&mut self) -> Option<(String, WlSurface, [f64; 2])> {
+        self.state
+            .pointer_enters
+            .iter_mut()
+            .find_map(|(seat, enter)| {
+                let local = enter.pending.take()?;
+                if !enter.surface.is_alive() {
+                    return None;
+                }
+                // Look up the constraint on the client's wire pointer. A warp
+                // cannot activate or deactivate a lock on behalf of the user.
+                let allowed = with_pointer_constraint(&enter.surface, &enter.wire, |constraint| {
+                    match constraint.as_deref() {
+                        None => true,
+                        Some(PointerConstraint::Locked(_)) => false,
+                        Some(PointerConstraint::Confined(c)) => c.region().is_none_or(|r| {
+                            r.contains((local[0].floor() as i32, local[1].floor() as i32))
+                        }),
+                    }
+                });
+                allowed.then(|| (seat.name().into(), enter.surface.clone(), local))
+            })
+    }
+}

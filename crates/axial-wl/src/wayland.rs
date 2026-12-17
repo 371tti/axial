@@ -3,6 +3,7 @@ mod constraints;
 mod decoration;
 mod dmabuf;
 mod foreign;
+mod gestures;
 mod idle;
 mod ime;
 mod keystate;
@@ -13,6 +14,7 @@ mod screencopy;
 mod shm;
 mod surface;
 mod toplevel_list;
+mod warp;
 mod workspace;
 mod xdg;
 
@@ -241,6 +243,7 @@ struct ProtocolState {
     virtual_keyboards: HashMap<ObjectId, Seat<Self>>,
     independent_seats: HashSet<Seat<Self>>,
     routes: HashMap<ClientId, routing::Route>,
+    pointer_enters: HashMap<Seat<Self>, warp::Enter>,
     popups: PopupManager,
     popup_grabs: HashMap<Seat<Self>, PopupGrab<Self>>,
     layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
@@ -438,6 +441,8 @@ impl WaylandControl {
         foreign::register(&handle);
         idle::register(&handle);
         keystate::register(&handle);
+        warp::register(&handle);
+        smithay::wayland::pointer_gestures::PointerGesturesState::new::<ProtocolState>(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
@@ -524,6 +529,7 @@ impl WaylandControl {
             virtual_keyboards: HashMap::new(),
             independent_seats: HashSet::new(),
             routes: HashMap::new(),
+            pointer_enters: HashMap::new(),
             popups: PopupManager::default(),
             popup_grabs: HashMap::new(),
             layer_surfaces: HashMap::new(),
