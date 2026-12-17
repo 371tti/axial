@@ -168,13 +168,22 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ## Launching the Shell and Applications
 
-To use [Dux Modular Shell (DMS)](https://duxlabs.dev/docs/dms/installation/), install it on Arch Linux / CachyOS with `sudo pacman -S dux-shell`. Merge the following into the existing YAML and restart Axial. Do not combine this with DMS systemd autostart, to avoid launching it twice.
+### Dux Modular Shell (DMS) example
+
+On Arch Linux / CachyOS, run `sudo pacman -S dux-shell grim` to install [DMS](https://duxlabs.dev/docs/dms/installation/) and the capture tool. This example also uses `spectacle`, `xwayland-satellite`, and `xorg-xwayland` to edit Print Screen captures.
+
+[Download the example](../../../examples/dms.yaml) and merge it into `~/.config/axial/config.yaml`. Add entries under your existing `shortcuts` and `commands` keys to avoid duplicate keys. Disable any separate DMS systemd autostart, then log in again.
 
 ```yaml
 shell: [dms, run]
 shell_helpers: [/usr/bin/qs]
 clipboard_helpers: [/usr/bin/dms]
+theme: relative
+
+# Optional: edit Print Screen captures in Spectacle via Xwayland.
+xwayland: true
 shortcuts:
+  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
     Mod+V: [dms, ipc, call, clipboard, toggle]
@@ -183,6 +192,10 @@ shortcuts:
 Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher).
 
 Open DMS history with **Mod + V**, select an item, then press **Ctrl + V** in the destination app. DMS collects and stores history.
+
+**Print Screen** captures the active Viewport with grim and opens it in Spectacle. To save PNGs automatically, use `screenshot_editor: []`. Omit `xwayland: true` if you have no other X11 apps. See [terminal captures and output selection](sharing.md#screenshots).
+
+`theme: relative` follows the colors published by the XDG Settings portal.
 
 Only list trusted absolute executable paths in `clipboard_helpers` (default `[]`). These programs can read and write the clipboard and primary selection even when launched independently. If a history tool uses `wl-paste --watch` or `wl-copy`, add only the executables it needs. Log in again after changes.
 

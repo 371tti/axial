@@ -1,0 +1,13 @@
+# Merge into ~/.config/axial/config.yaml, then log in again.
+shell: [dms, run]
+shell_helpers: [/usr/bin/qs]
+clipboard_helpers: [/usr/bin/dms]
+theme: relative
+
+# Optional: edit Print Screen captures in Spectacle via Xwayland.
+xwayland: true
+shortcuts:
+  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
+  commands:
+    Mod+Space: [dms, ipc, call, launcher, toggle]
+    Mod+V: [dms, ipc, call, clipboard, toggle]

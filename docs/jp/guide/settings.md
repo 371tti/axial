@@ -168,13 +168,22 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ## シェルとアプリの起動
 
-[Dux Modular Shell（DMS）](https://duxlabs.dev/docs/dms/installation/) を使う場合、Arch Linux / CachyOS では `sudo pacman -S dux-shell` で導入できます。次の設定を既存の YAML に統合し、Axial を再起動します。二重起動を避けるため、DMS の systemd 自動起動とは併用しません。
+### Dux Modular Shell（DMS）の設定例
+
+Arch Linux / CachyOS では `sudo pacman -S dux-shell grim` で [DMS](https://duxlabs.dev/docs/dms/installation/) と撮影ツールを導入できます。下の例では PrintScreen で撮った画像を Spectacle で編集するため、`spectacle`、`xwayland-satellite`、`xorg-xwayland` も使います。
+
+[設定例をダウンロード](../../../examples/dms.yaml)して `~/.config/axial/config.yaml` に統合します。既存の `shortcuts` と `commands` には項目を追記し、同名のキーを重複させないでください。DMS の systemd 自動起動を併用せず、設定後に再ログインします。
 
 ```yaml
 shell: [dms, run]
 shell_helpers: [/usr/bin/qs]
 clipboard_helpers: [/usr/bin/dms]
+theme: relative
+
+# Optional: edit Print Screen captures in Spectacle via Xwayland.
+xwayland: true
 shortcuts:
+  screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
   commands:
     Mod+Space: [dms, ipc, call, launcher, toggle]
     Mod+V: [dms, ipc, call, clipboard, toggle]
@@ -183,6 +192,10 @@ shortcuts:
 **Mod + Space** でランチャーを開閉します。端末からは [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher) を実行できます。
 
 **Mod + V** で DMS の履歴を開き、項目を選んで貼り付け先で **Ctrl + V** を押します。履歴の収集・保存は DMS が担当します。
+
+**PrintScreen** で操作中の Viewport を grim で撮影し、Spectacle で開きます。PNG の自動保存だけでよければ `screenshot_editor` を `[]` にして、ほかに X11 アプリを使わない場合は `xwayland: true` も省けます。[端末からの撮影と出力指定](sharing.md#スクリーンショット)も参照してください。
+
+`theme: relative` で XDG Settings ポータルが公開する配色に追従します。
 
 `clipboard_helpers`（既定 `[]`）には信頼できる実行ファイルだけを絶対パスで指定します。登録したプログラムは単独起動時もクリップボードと主選択の読み書きができます。履歴ツールで `wl-paste --watch` や `wl-copy` を使う場合は必要なものだけ追加します。変更後は再ログインしてください。
 
