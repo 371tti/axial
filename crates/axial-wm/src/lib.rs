@@ -683,8 +683,7 @@ impl WindowManager for AxialWm {
                         .any(|(i, s)| i != desktop.seat && s.mod_view == Some(desktop.viewport))
                     {
                         let scale = if held { self.animation.mod_zoom } else { 1. };
-                        self.start_view(desktop)
-                            .zoom_at(desktop.pointer_position, scale);
+                        self.start_view(desktop).mod_zoom(scale);
                         actions.push(Action::Redraw);
                     }
                 }
@@ -862,10 +861,10 @@ impl WindowManager for AxialWm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geometry::{pan, zoom};
+    use geometry::pan;
 
     #[test]
-    fn zoom_keeps_the_world_point_under_the_cursor_even_far_from_zero() {
+    fn panning_keeps_subpixel_motion_even_far_from_zero() {
         let mut camera = Camera {
             origin: [1 << 60, -(1 << 60)],
             fractional_offset: [0.25, 0.75],
@@ -879,11 +878,6 @@ mod tests {
         let cursor = camera.screen_position(point, [0.; 2]);
         assert!((cursor[0] - 398.75).abs() < 1e-8);
         assert!((cursor[1] + 200.25).abs() < 1e-8);
-        zoom(&mut camera, cursor, 2.75);
-        let after = camera.screen_position(point, [0.; 2]);
-        for i in 0..2 {
-            assert!((cursor[i] - after[i]).abs() < 1e-8);
-        }
     }
 
     #[test]

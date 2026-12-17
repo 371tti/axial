@@ -21,17 +21,11 @@ pub(super) fn pan(camera: &mut Camera, delta: [f64; 2]) {
     translate(&mut camera.origin, &mut camera.fractional_offset, delta);
 }
 
-pub(super) fn zoom(camera: &mut Camera, cursor: [f64; 2], scale: f64) {
-    let factor = camera.scale.recip() - scale.recip();
-    pan(camera, [cursor[0] * factor, -cursor[1] * factor]);
-    camera.scale = scale;
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Viewport {
     pub rect: Rect,
     pub scale: f64,
-    anchor: [f64; 2],
+    zoom_offset: [f64; 2],
     pub motion: Option<ViewMotion>,
 }
 
@@ -41,7 +35,7 @@ impl Viewport {
         Self {
             rect,
             scale: 1.,
-            anchor: [0.; 2],
+            zoom_offset: [0.; 2],
             motion: None,
         }
     }
@@ -55,12 +49,22 @@ impl Viewport {
 
     pub fn camera(self) -> Camera {
         let mut camera = self.normal();
-        zoom(&mut camera, self.anchor, self.scale);
+        pan(&mut camera, self.zoom_offset);
+        camera.scale = self.scale;
         camera
     }
 
+    pub fn mod_zoom(&mut self, scale: f64) {
+        self.zoom_offset = [0.; 2];
+        self.scale = 1.;
+        self.zoom_at(self.rect.size().map(|n| f64::from(n) / 2.), scale);
+    }
+
     pub fn zoom_at(&mut self, cursor: [f64; 2], scale: f64) {
-        self.anchor = cursor;
+        // Wheel input starts from the current projection, even after a centered zoom.
+        let factor = self.scale.recip() - scale.recip();
+        self.zoom_offset[0] += cursor[0] * factor;
+        self.zoom_offset[1] -= cursor[1] * factor;
         self.scale = scale;
     }
 }
@@ -208,6 +212,30 @@ pub(super) fn resized(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mod_keeps_the_center_fixed_then_the_wheel_keeps_the_pointer_fixed() {
+        let rect = Rect::new([1 << 60, -(1 << 60)], [801, 601]).unwrap();
+        let mut view = Viewport::new(rect, [1; 2]);
+        let center = [rect.origin()[0] + 400, rect.origin()[1] + 300];
+        view.mod_zoom(0.5);
+        assert_eq!(
+            view.camera().screen_position(center, [0.5; 2]),
+            [400.5, 300.5]
+        );
+        let point = rect.translated([-400, -300]).unwrap().origin();
+        let cursor = view.camera().screen_position(point, [0.; 2]);
+        for scale in [1., 2.75] {
+            view.zoom_at(cursor, scale);
+            let after = view.camera().screen_position(point, [0.; 2]);
+            for i in 0..2 {
+                assert!((after[i] - cursor[i]).abs() < 1e-8);
+            }
+        }
+        view.mod_zoom(1.);
+        assert_eq!(view.camera().origin, view.normal().origin);
+        assert_eq!(view.camera().fractional_offset, [0.; 2]);
+    }
 
     #[test]
     fn grid_motion_accumulates_small_samples_and_keeps_the_remainder_on_reversal() {

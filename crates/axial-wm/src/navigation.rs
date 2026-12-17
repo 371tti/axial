@@ -104,24 +104,42 @@ fn reveal(view: Rect, target: Rect, axis: usize, dir: i8, grid: [u32; 2]) -> [i6
     [0, 1].map(|i| {
         let low = edge(view, i, -1);
         let high = edge(view, i, 1);
-        let distance = if axis == i {
-            let point = edge(target, i, dir);
-            point - point.clamp(low, high)
-        } else if edge(target, i, 1) <= low {
-            edge(target, i, 1) - low - 1
-        } else if edge(target, i, -1) >= high {
-            edge(target, i, -1) - high + 1
-        } else {
-            0
-        };
         let g = i128::from(grid[i]);
-        let min = (i128::from(i64::MIN) - low + g - 1).div_euclid(g) * g;
-        let max = (i128::from(i64::MAX) - high).div_euclid(g) * g;
-        (low + outward(distance, grid[i]).clamp(min, max)) as i64
+        // The high edge sets the minimum shift in cells, the low edge the maximum.
+        let min = (edge(target, i, 1) - high + g - 1).div_euclid(g);
+        let max = (edge(target, i, -1) - low).div_euclid(g);
+        let shift = if min <= max {
+            0.clamp(min, max)
+        } else if i != axis {
+            (center(target, i) - center(view, i) + g).div_euclid(2 * g)
+        } else if dir > 0 {
+            min
+        } else {
+            max
+        };
+        let first = (i128::from(i64::MIN) - low + g - 1).div_euclid(g);
+        let last = (i128::from(i64::MAX) - high).div_euclid(g);
+        (low + shift.clamp(first, last) * g) as i64
     })
 }
 
 impl AxialWm {
+    fn reveal_window(
+        &mut self,
+        desktop: &DesktopView,
+        target: Rect,
+        axis: usize,
+        dir: i8,
+        actions: &mut Vec<Action>,
+    ) {
+        let view = self.viewport(desktop.viewport);
+        let origin = reveal(view, target, axis, dir, self.grid);
+        if view.origin() != origin {
+            self.start_view(desktop).rect = Rect::new(origin, view.size()).unwrap();
+            actions.push(Action::Redraw);
+        }
+    }
+
     pub(super) fn focus_direction(
         &mut self,
         desktop: &DesktopView,
@@ -155,11 +173,7 @@ impl AxialWm {
             {
                 continue;
             }
-            let origin = reveal(view, target, axis, dir, self.grid);
-            if view.origin() != origin {
-                self.start_view(desktop).rect = Rect::new(origin, view.size()).unwrap();
-                actions.push(Action::Redraw);
-            }
+            self.reveal_window(desktop, target, axis, dir, actions);
             self.raise(id, desktop, actions);
             break;
         }
@@ -257,7 +271,6 @@ impl AxialWm {
         }
         let mut delta = [0; 2];
         delta[axis] = distance;
-        let mut swap = None;
         if carry && let (Some(id), Some(rect)) = (focus, source) {
             let Some(moved) = rect.translated(delta) else {
                 return;
@@ -266,25 +279,21 @@ impl AxialWm {
                 .rev()
                 .find(|(other, t)| *other != id && overlaps(moved, *t, 0) && overlaps(moved, *t, 1))
             {
-                let [x, y] = [0, 1].map(|i| target.origin()[i].checked_sub(rect.origin()[i]));
-                let (Some(x), Some(y)) = (x, y) else {
+                let (Some(next), Some(back)) = (
+                    Rect::new(target.origin(), rect.size()),
+                    Rect::new(rect.origin(), target.size()),
+                ) else {
                     return;
                 };
-                delta = [x, y];
-                if delta.contains(&i64::MIN)
-                    || target.translated([-x, -y]).is_none()
-                    || view.translated(delta).is_none()
-                    || rect.translated(delta).is_none()
-                {
-                    return;
-                }
-                swap = Some(other);
+                self.start_window(id, actions);
+                self.window(id).rect = next;
+                self.start_window(other, actions);
+                self.window(other).rect = back;
+                self.reveal_window(desktop, next, axis, dir, actions);
+                return;
             }
         }
         self.move_view(desktop, delta, focus.filter(|_| carry), actions);
-        if let Some(id) = swap {
-            self.move_window(id, delta.map(|n| -n), actions);
-        }
     }
 }
 
@@ -308,21 +317,36 @@ mod tests {
     }
 
     #[test]
-    fn focus_prefers_an_aligned_window_and_reveals_only_the_required_edge() {
-        let view = rect(0, 0, 800, 600);
+    fn focus_prefers_an_aligned_window() {
         let a = rect(200, 200, 200, 200);
         let aligned = rect(650, 200, 230, 200);
         assert!(focus_rank(a, aligned, 0, 1) < focus_rank(a, rect(401, 0, 100, 100), 0, 1));
         assert_eq!(focus_rank(a, aligned, 0, -1), None);
-        assert_eq!(reveal(view, aligned, 0, 1, [100; 2]), [100, 0]);
+    }
+
+    #[test]
+    fn reveal_keeps_a_visible_window_still_and_fits_both_axes_in_whole_steps() {
+        let view = rect(0, 0, 800, 600);
+        assert_eq!(reveal(view, rect(500, 0, 300, 600), 0, 1, [100; 2]), [0, 0]);
         assert_eq!(
             reveal(view, rect(900, 600, 250, 300), 0, 1, [100; 2]),
-            [400, 100]
+            [400, 300]
         );
         assert_eq!(
-            reveal(view, rect(100, -170, 200, 100), 1, -1, [100; 2]),
-            [0, -200]
+            reveal(view, rect(-1, -170, 200, 200), 0, 1, [120, 135]),
+            [-120, -270]
         );
+    }
+
+    #[test]
+    fn reveal_prefers_the_requested_edge_and_centers_an_oversized_cross_axis() {
+        let view = rect(0, 0, 800, 600);
+        let target = rect(-200, 100, 1200, 1000);
+        assert_eq!(reveal(view, target, 0, 1, [100; 2]), [200, 300]);
+        assert_eq!(reveal(view, target, 0, -1, [100; 2]), [-200, 300]);
+        let off_grid = rect(50, 0, 800, 600);
+        assert_eq!(reveal(view, off_grid, 0, 1, [100; 2]), [100, 0]);
+        assert_eq!(reveal(view, off_grid, 0, -1, [100; 2]), [0, 0]);
     }
 
     #[test]

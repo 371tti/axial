@@ -19,7 +19,7 @@ Hold Mod and move the mouse to pan while keeping the cursor fixed on screen. No 
 
 Motion accumulates independently on each axis. Moves and resizes snap to the grid as you drag, including title bar and frame drags. Application size constraints take precedence.
 
-Pressing Mod briefly zooms out around the cursor and reveals a faint grid behind the windows. Even after wheel zooming, releasing Mod restores 100% magnification while keeping the world point under the cursor in place.
+Pressing Mod zooms out around the center of the screen regardless of cursor position and reveals a faint grid behind the windows. The wheel zooms around the point under the cursor. Releasing Mod returns to 100% magnification at the viewport's new position.
 
 The blue outline shows the area you will see on release. Orange outlines mark other viewports, with names in the top left. Outlines appear above windows and pass input through.
 
@@ -38,7 +38,9 @@ The blue outline shows the area you will see on release. Orange outlines mark ot
 
 Hold an arrow to repeat after a delay. If you hold opposing arrows, the last one pressed wins. On each axis, the first successful expansion selects the moving edge until you release Mod. For example, expand to the left and then press Right to shrink while the right edge stays fixed.
 
-Shift targets boundaries of windows and physical viewports in the direction of travel. When a carried window overlaps others, it swaps positions with the frontmost one. See [boundary and focus rules](../wm.md#arrow-key-operations).
+Shift targets boundaries of windows and physical viewports in the direction of travel. When a carried window overlaps others, it swaps positions with the frontmost one. Without a swap, the viewport moves with the window.
+
+After directional focus (with or without Shift) or a swap, the viewport stays still if the entire active window fits inside the blue outline. Otherwise, it moves by the fewest grid steps needed horizontally and vertically. See the [boundary and focus rules](../wm.md#arrow-key-operations) for windows that cannot fit.
 
 Seats sharing a viewport also share its camera and window layout. Modifiers and key repeat are independent. Operations apply to the latest layout in arrival order.
 

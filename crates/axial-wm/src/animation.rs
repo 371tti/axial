@@ -185,8 +185,7 @@ impl AxialWm {
     }
 }
 
-/// Project the 100% viewport about the pointer, just like releasing Mod.
-/// The outline stays in screen space while the world pans underneath.
+/// Project the area that will be visible when Mod is released.
 pub(super) fn viewport_frame(
     normal: Camera,
     camera: Camera,
@@ -435,7 +434,7 @@ mod tests {
         let point = [(1 << 60) + 256, -(1 << 60) + 512];
         let cursor = [1919.75, 1080.25];
         let normal = view.camera();
-        view.zoom_at(cursor, 0.9);
+        view.mod_zoom(0.9);
         let middle = camera_at(normal, view.camera(), 0.7);
         view.rect = view.rect.translated([128, 0]).unwrap();
         view.zoom_at(cursor, 2.75);
@@ -449,27 +448,25 @@ mod tests {
                 assert!((pos[i] - (a[i] + t * (b[i] - a[i]))).abs() < 1e-8);
             }
         }
-        view.zoom_at(cursor, 1.);
+        view.mod_zoom(1.);
         assert_eq!(view.camera().origin, [(1 << 60) + 128, -(1 << 60)]);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
     }
 
     #[test]
     fn viewport_outline_tracks_the_normal_view_under_zoom_and_pan() {
-        let normal = Camera {
-            origin: [100, -50],
-            fractional_offset: [0.5, 0.25],
-            scale: 1.,
-        };
+        let mut view = Viewport::new(
+            axial_management::Rect::new([100, -690], [960, 640]).unwrap(),
+            [1; 2],
+        );
         let cursor = [320., 240.];
-        let mut camera = normal;
-        crate::geometry::zoom(&mut camera, cursor, 0.9);
+        view.zoom_at(cursor, 0.9);
         let border = Outline {
             color: [1.; 4],
             shader: ShaderId::DEFAULT,
         };
         let outline: Vec<_> = border
-            .rectangles(viewport_rect(normal, camera, [960, 640]))
+            .rectangles(viewport_rect(view.normal(), view.camera(), [960, 640]))
             .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);
@@ -484,12 +481,9 @@ mod tests {
         assert!((outline[3][1] - 26.).abs() < 1e-9);
         assert_eq!(&outline[3][2..], [2., 572.]);
 
-        let mut panned = normal;
-        pan(&mut panned, [40., 24.]);
-        let mut camera = panned;
-        crate::geometry::zoom(&mut camera, cursor, 0.9);
+        view.rect = view.rect.translated([40, 24]).unwrap();
         let outline: Vec<_> = border
-            .rectangles(viewport_rect(panned, camera, [960, 640]))
+            .rectangles(viewport_rect(view.normal(), view.camera(), [960, 640]))
             .collect();
         assert!((outline[0][0] - 32.).abs() < 1e-9);
         assert!((outline[0][1] - 24.).abs() < 1e-9);

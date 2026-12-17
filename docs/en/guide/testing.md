@@ -49,8 +49,8 @@ GDK_BACKEND=wayland target/debug/axial \
 
 ### Manually Checking Animation
 
-1. Place the cursor on a window corner and hold Mod to check zooming out and the background grid.
-2. Scroll the wheel and confirm that the corner under the cursor stays in place while only the zoom level changes.
+1. Place the cursor near a screen edge and press Mod. The view should shrink about the center, leaving equal margins on opposite sides of the normal viewport outline.
+2. Note the point on the grid under the cursor after the initial zoom. It should stay under the cursor when you turn the wheel.
 3. Move with Mod + arrow keys, then release Mod and confirm that the view returns to 100% at the destination.
 4. Hold Mod + Alt and move the mouse slowly left and right. Confirm that only one edge moves at each grid line. Also confirm there is no second jump when releasing the buttons.
 
