@@ -51,28 +51,30 @@ Axial uses defaults even when no file exists. Use `--print-config` to display a 
 
 ## Shortcuts
 
-You only need to include settings you want to change. This example binds the terminal to **Mod + Enter** and uses **J / L / I / K** for movement.
+You only need to include settings you want to change. This example binds the terminal to **Mod + Shift + Enter** and uses **J / L / I / K** for movement.
 
 ```yaml
 terminal: [konsole, --separate]
 shortcuts:
-  terminal: Mod+Enter
+  terminal: Mod+Shift+Enter
   left: J
   right: L
   up: I
   down: K
 ```
 
+With Home as Mod, `Home+Enter` and `Mod+Enter` are the same shortcut. Rebind one of them or set `shortcuts.commands` to `{}` to remove the default Alacritty shortcut.
+
 `terminal` is an array containing an executable and its arguments. No shell is used. `shortcuts` uses physical key names. Letter case does not matter. Specify `Shift` explicitly to type uppercase letters. Duplicate bindings for the same operation condition are errors. For example, if you use `H` for a direction key, also change the minimize binding `Mod+H`.
 
 Volume keys and rollers that send volume keys adjust the default output in 5% increments (up to 100%) using WirePlumber's `wpctl`. Mute works for output and microphone. Playback controls go to MPRIS players on the same D-Bus session as Axial. Prefer a playing player, then a paused one. If using a dedicated bus, launch the playback application inside Axial as well.
 
-Setting `shortcuts.commands` replaces the default command map. Keep the Alacritty entry below to launch it with **Ctrl + Enter**.  Use Linux `KEY_*` names (prefix optional), mouse `BTN_*` names, and combinations with modifier keys. An array is a command and its arguments. A string is a built-in operation. Set a key to `null` to disable its default media-key action.
+Setting `shortcuts.commands` replaces the default command map. Keep the Alacritty entry below to launch it with **Mod + Enter**.  Use Linux `KEY_*` names (prefix optional), mouse `BTN_*` names, and combinations with modifier keys. An array is a command and its arguments. A string is a built-in operation. Set a key to `null` to disable its default media-key action.
 
 ```yaml
 shortcuts:
   commands:
-    Ctrl+Enter: [alacritty]
+    Mod+Enter: [alacritty]
     F13: play_pause
     BTN_SIDE: previous
     Mod+BTN_EXTRA: next

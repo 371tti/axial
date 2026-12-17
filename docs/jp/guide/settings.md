@@ -51,28 +51,30 @@ target/debug/axial --check-config
 
 ## ショートカット
 
-変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Enter**、方向キーを **J / L / I / K** に変更できます。
+変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Shift + Enter**、方向キーを **J / L / I / K** に変更できます。
 
 ```yaml
 terminal: [konsole, --separate]
 shortcuts:
-  terminal: Mod+Enter
+  terminal: Mod+Shift+Enter
   left: J
   right: L
   up: I
   down: K
 ```
 
+Mod に Home を使う場合、`Home+Enter` と `Mod+Enter` は同じキーです。どちらかを変更するか、`shortcuts.commands: {}` で既定の Alacritty 割り当てを外してください。
+
 `terminal` は実行ファイルと引数の配列です。シェルは介しません。`shortcuts` では物理キー名を使い、英字の大文字・小文字は区別しません。大文字の入力には `Shift` を明示します。同じ操作条件に対する二重割り当てはエラーになります。たとえば方向キーに `H` を使うなら、最小化の `Mod+H` も変更してください。
 
 音量キーと音量キーを送るローラーは、WirePlumber の `wpctl` で既定の出力を 5% 刻みで調整します（上限 100%）。ミュートは出力とマイクに対応します。再生操作は Axial と同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中、次に一時停止中のプレーヤーを優先します。専用バスで起動した場合は、再生アプリも Axial 内で起動してください。
 
-`shortcuts.commands` を指定すると既定のコマンド一覧を置き換えます。**Ctrl + Enter** で Alacritty を起動するには次の行を残してください。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
+`shortcuts.commands` を指定すると既定のコマンド一覧を置き換えます。**Mod + Enter** で Alacritty を起動するには次の行を残してください。Linux の `KEY_*` 名（接頭辞は省略可）、マウスの `BTN_*` 名、修飾キーとの組み合わせを使えます。配列はコマンドと引数、文字列は組み込み操作です。`null` でそのメディアキーの既定動作を解除できます。
 
 ```yaml
 shortcuts:
   commands:
-    Ctrl+Enter: [alacritty]
+    Mod+Enter: [alacritty]
     F13: play_pause
     BTN_SIDE: previous
     Mod+BTN_EXTRA: next

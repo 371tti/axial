@@ -44,7 +44,7 @@ impl Default for Shortcuts {
             modifier: "Super".into(),
             terminal: "Home+Enter".into(),
             commands: BTreeMap::from([(
-                "Ctrl+Enter".into(),
+                "Mod+Enter".into(),
                 Some(KeyAction::Launch(vec!["alacritty".into()])),
             )]),
             close: "Mod+Q".into(),
@@ -515,6 +515,7 @@ mod tests {
         for modifier in ["home", "102"] {
             let mut b = Bindings::new(Shortcuts {
                 modifier: modifier.into(),
+                commands: BTreeMap::new(), // Home+Enter is also Mod+Enter here.
                 ..Default::default()
             })
             .unwrap();

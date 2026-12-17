@@ -61,7 +61,7 @@ shortcuts:
   # Volume, mute and playback keys work by default. List only overrides.
   # Linux key names accept an optional KEY_ prefix. Use null to unbind a media key.
   commands:
-    Ctrl+Enter: [alacritty]
+    Mod+Enter: [alacritty]
   #   Mod+Space: [dms, ipc, call, launcher, toggle]
   #   Calc: [kcalc]
   #   Mod+E: [dolphin]
