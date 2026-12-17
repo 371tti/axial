@@ -81,7 +81,15 @@ If input is slow, add `--stats` to an interactive connection. For example, conne
 
 The `keyboard` counter totals key presses and releases queued for the server. The `keyboard_received` counter counts events received by the client before translation. Neither records which keys were used.
 
-To diagnose the half-width/full-width key, move the pointer to establish a baseline. Press and release only that key, wait one second, then move the pointer again. Both counters should normally increase by two. If neither changes, check local input capture. If only the received count changes, check key translation. If both change, check the key mapping, remote IME and application.
+To diagnose the half-width/full-width key, move the pointer to establish a baseline. Press and release only that key, wait one second, then move the pointer again. On Windows, `kanji` in the capture startup log shows how DirectInput classifies the half-width/full-width key.
+
+| `kanji` | Change in `keyboard_received` per tap | Change in `keyboard` |
+|---|---:|---:|
+| `button` (regular) | +2 | +2 |
+| `toggle` (state changes only) | +1 | +2 |
+| `absent` (no dedicated key) | Depends on the physical mapping | Depends on the physical mapping |
+
+If neither changes, check local input capture. If only the received count changes, check key translation. If both change, check the key mapping, remote IME and application.
 
 ## Server Defaults
 

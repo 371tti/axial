@@ -12,7 +12,7 @@
 
 - [ ] **#42 P1 Windows 版 RD クライアントのキー専有（再発）**　全画面の対話接続で `Ctrl + Alt + Esc` は効くが、接続先の Mod と `Home + Enter` が効かない。Win のローカル動作は抑止できたが `keyboard=0`。DirectInput のバッファ読み取りに変更済み。前面時の専有とフォーカス喪失時の解除を [RD ガイド](docs/jp/guide/remote-desktop.md) の手順で実機確認する。
 
-- [ ] **#44 P1 Windows 版 RD の半角／全角**　物理画面ロック中に ThinkPad E14 から接続。Enter 周辺の記号は復旧したが Konsole でも半角／全角が効かず、Shell からの手動切り替えは可能。`DIK_KANJI` の扱いを修正。[RD ガイド](docs/jp/guide/remote-desktop.md) の受信・送信件数で切り分け、実機で切り替えを確認する。
+- [ ] **#44 P1 Windows 版 RD の半角／全角**　物理画面ロック中に ThinkPad E14 から接続。Enter 周辺の記号は復旧。半角／全角は初回だけ二重に切り替わり、その後は効かない。1 回につき送信は 1 件。Konsole でも再現し、Shell からの手動切り替えは可能。DirectInput のトグル型に対応済み。[RD ガイド](docs/jp/guide/remote-desktop.md) の `kanji` と受信・送信件数を確認し、実機で連続して切り替えられるか確認する。
 
 - [ ] **#45 P1 物理ロック中の独立 Seat の IME**　`wayland/ime.rs` が全 Seat の仮想キーボード要求を破棄する。物理画面の入力保護を維持し、独立 Viewport の Seat では IME が未処理のキーをアプリに返せるようにする。#44 の Konsole は Fcitx5 の D-Bus 経路を使うため、別に検証する。
 

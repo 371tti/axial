@@ -2,6 +2,33 @@ use axial_rd_protocol::Control;
 use std::collections::BTreeSet;
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 
+#[derive(Clone, Copy)]
+pub enum KeyAction {
+    Button(bool),
+    #[cfg(any(windows, test))]
+    Tap,
+}
+
+impl KeyAction {
+    #[cfg(any(windows, test))]
+    pub fn from_directinput(toggle: bool, down: bool) -> Self {
+        // For a toggle, both 0 -> 1 and 1 -> 0 indicate a new physical press.
+        if toggle {
+            Self::Tap
+        } else {
+            Self::Button(down)
+        }
+    }
+
+    pub fn transitions(&self) -> &[bool] {
+        match self {
+            Self::Button(pressed) => std::slice::from_ref(pressed),
+            #[cfg(any(windows, test))]
+            Self::Tap => &[true, false],
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Input {
     keys: BTreeSet<u16>,
@@ -84,5 +111,25 @@ fn local_escape_and_focus_loss_release_both_sides_of_modifiers() {
         assert!(input.escape(1, true));
         assert_eq!(input.release().count(), 2);
         assert!(!input.escape(1, true));
+    }
+}
+
+#[test]
+fn toggle_edges_each_make_one_tap_but_buttons_keep_their_release() {
+    for (toggle, raw) in [
+        (true, &[true, false, true][..]),
+        (false, &[true, false, true, false, true, false][..]),
+    ] {
+        let mut input = Input::default();
+        let mut sent = Vec::new();
+        for &down in raw {
+            for &pressed in KeyAction::from_directinput(toggle, down).transitions() {
+                if let Some(Control::Key { pressed, .. }) = input.key(41, pressed) {
+                    sent.push(pressed);
+                }
+            }
+        }
+        assert_eq!(sent, [true, false].repeat(3));
+        assert_eq!(input.release().count(), 0);
     }
 }

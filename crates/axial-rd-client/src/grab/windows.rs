@@ -1,4 +1,4 @@
-use crate::{scancode, viewer::ViewerEvent};
+use crate::{input::KeyAction, scancode, viewer::ViewerEvent};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -44,32 +44,52 @@ fn property(how: u32, object: u32, data: u32) -> DIPROPDWORD {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Key {
+    code: Option<u16>,
+    toggle: bool,
+}
+
 // c_dfDIKeyboard has 256 optional offsets. Their physical positions depend
 // on the keyboard, so resolve them once per grab, before reading any events.
-fn keymap(keyboard: &IDirectInputDevice8W) -> Result<[Option<u16>; 256]> {
-    let mut keys = [None; 256];
+fn keymap(keyboard: &IDirectInputDevice8W) -> Result<[Key; 256]> {
+    let mut keys = [Key::default(); 256];
     // dinput.h encodes standard property IDs as pointer tags (MAKEDIPROP).
     let id = ptr::without_provenance(DIPROP_SCANCODE.to_u128() as usize);
     for (offset, key) in keys.iter_mut().enumerate() {
-        // DirectInput names the JIS key left of 1 explicitly. It occupies
-        // the same XKB position as Grave, even without a reported make code.
-        if offset as u32 == DIK_KANJI {
-            *key = Some(41);
+        let offset = offset as u32;
+        let mut object = DIDEVICEOBJECTINSTANCEW {
+            dwSize: size_of::<DIDEVICEOBJECTINSTANCEW>() as u32,
+            ..Default::default()
+        };
+        match unsafe { keyboard.GetObjectInfo(&mut object, offset, DIPH_BYOFFSET) } {
+            Ok(()) => key.toggle = object.dwType & DIDFT_BUTTON == DIDFT_TGLBUTTON,
+            Err(e) if e.code() == DIERR_OBJECTNOTFOUND || e.code().0 == DIERR_INVALIDPARAM => {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        // DirectInput identifies the JIS key left of 1 even without a make code.
+        if offset == DIK_KANJI {
+            key.code = Some(41);
             continue;
         }
-        let mut scan = property(DIPH_BYOFFSET, offset as u32, 0);
+        let mut scan = property(DIPH_BYOFFSET, offset, 0);
         match unsafe { keyboard.GetProperty(id, &mut scan.diph) } {
-            Ok(()) => *key = scancode::evdev(scan.dwData),
-            Err(e) if e.code() == DIERR_OBJECTNOTFOUND => continue,
-            // Empty offsets and USB controls without a PS/2 make code.
-            Err(e) if matches!(e.code().0, DIERR_INVALIDPARAM | DIERR_GENERIC) => continue,
+            Ok(()) => key.code = scancode::evdev(scan.dwData),
+            // Some USB controls have no PS/2 make code.
+            Err(e)
+                if e.code() == DIERR_OBJECTNOTFOUND
+                    || matches!(e.code().0, DIERR_INVALIDPARAM | DIERR_GENERIC) =>
+            {
+                continue;
+            }
             Err(e) => return Err(e.into()),
         }
     }
+    let has = |code| keys.iter().any(|k| k.code == Some(code));
     ensure!(
-        keys.contains(&Some(1))
-            && (keys.contains(&Some(29)) || keys.contains(&Some(97)))
-            && (keys.contains(&Some(56)) || keys.contains(&Some(100))),
+        has(1) && (has(29) || has(97)) && (has(56) || has(100)),
         "DirectInput cannot map Ctrl + Alt + Esc"
     );
     Ok(keys)
@@ -91,7 +111,7 @@ struct Signals {
 pub struct Grab {
     window: HWND,
     keyboard: IDirectInputDevice8W,
-    keys: [Option<u16>; 256],
+    keys: [Key; 256],
     signals: Arc<Signals>,
 }
 
@@ -164,7 +184,15 @@ impl Grab {
         Ok(grab)
     }
 
-    pub fn read(&self) -> Result<impl Iterator<Item = (Option<u16>, bool)> + use<>> {
+    pub fn kanji_mode(&self) -> &'static str {
+        match self.keys[DIK_KANJI as usize] {
+            Key { code: None, .. } => "absent",
+            Key { toggle: true, .. } => "toggle",
+            _ => "button",
+        }
+    }
+
+    pub fn read(&self) -> Result<impl Iterator<Item = (Option<u16>, KeyAction)> + use<>> {
         let mut data = [DIDEVICEOBJECTDATA::default(); CAPACITY];
         let mut count = 0;
         if unsafe { GetForegroundWindow() } == self.window {
@@ -191,9 +219,13 @@ impl Grab {
                 );
             }
         }
-        let mut events = [(None, false); CAPACITY];
+        let mut events = [(None, KeyAction::Button(false)); CAPACITY];
         for (out, event) in events.iter_mut().zip(&data[..count as usize]) {
-            *out = (self.keys[event.dwOfs as usize], event.dwData & 0x80 != 0);
+            let key = self.keys[event.dwOfs as usize];
+            *out = (
+                key.code,
+                KeyAction::from_directinput(key.toggle, event.dwData & 0x80 != 0),
+            );
         }
         Ok(events.into_iter().take(count as usize))
     }

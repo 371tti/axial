@@ -1,4 +1,7 @@
-use crate::{grab::Grab, input::Input};
+use crate::{
+    grab::Grab,
+    input::{Input, KeyAction},
+};
 use anyhow::{Context, Result, bail};
 use axial_rd_protocol::{Control, Reply, receive, send, video};
 use axial_rd_video::Presenter;
@@ -131,23 +134,26 @@ impl Viewer {
         events.exit();
     }
 
-    fn key(&mut self, events: &ActiveEventLoop, code: Option<u16>, pressed: bool) {
+    fn key(&mut self, events: &ActiveEventLoop, code: Option<u16>, action: KeyAction) {
         if let Some(stats) = &mut self.stats {
             stats.keyboard_received += 1;
         }
         let Some(code) = code else {
-            if pressed && self.stats.is_some() {
+            if self.stats.is_some() && !matches!(action, KeyAction::Button(false)) {
                 eprintln!("keyboard: unmapped key suppressed locally");
             }
             return;
         };
-        if self.input.escape(code, pressed) {
-            self.focus(events, false);
-            let window = self.window.as_ref().unwrap();
-            window.set_fullscreen(None);
-            window.set_minimized(true);
-        } else if let Some(msg) = self.input.key(code, pressed) {
-            self.send_input(events, msg);
+        for &pressed in action.transitions() {
+            if self.input.escape(code, pressed) {
+                self.focus(events, false);
+                let window = self.window.as_ref().unwrap();
+                window.set_fullscreen(None);
+                window.set_minimized(true);
+                return;
+            } else if let Some(msg) = self.input.key(code, pressed) {
+                self.send_input(events, msg);
+            }
         }
     }
 
@@ -165,7 +171,10 @@ impl Viewer {
             match Grab::new(window, self.proxy.clone()) {
                 Ok(grab) => {
                     if self.stats.is_some() {
-                        eprintln!("keyboard: foreground grab active (DirectInput buffered)");
+                        eprintln!(
+                            "keyboard: foreground grab active (DirectInput buffered) kanji={}",
+                            grab.kanji_mode()
+                        );
                     }
                     Some(grab)
                 }
@@ -263,8 +272,8 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                         return self.fail(events, e.context("Cannot read DirectInput keyboard"));
                     }
                 };
-                for (code, pressed) in keys {
-                    self.key(events, code, pressed);
+                for (code, action) in keys {
+                    self.key(events, code, action);
                     if !self.focused {
                         break;
                     }
@@ -298,7 +307,11 @@ impl ApplicationHandler<ViewerEvent> for Viewer {
                     .physical_key
                     .to_scancode()
                     .filter(|c| (1..=767).contains(c));
-                self.key(events, code.map(|c| c as u16), event.state.is_pressed());
+                self.key(
+                    events,
+                    code.map(|c| c as u16),
+                    KeyAction::Button(event.state.is_pressed()),
+                );
             }
             event if self.focused && self.interactive => {
                 if let Some(msg) = self.input.handle(event) {
