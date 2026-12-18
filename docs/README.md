@@ -19,7 +19,6 @@
 | [設計仕様と分野別の目次](jp/architecture.md) | [Architecture and specifications](en/architecture.md) |
 | [Wayland API 対応表](jp/wayland-api.md) | [Wayland protocol support](en/wayland-api.md) |
 | [描画と入力の動作確認](jp/guide/testing.md) | [Testing rendering and input](en/guide/testing.md) |
-| [AUR への登録手順](jp/aur.md) | [AUR submission](en/aur.md) |
 
 ## 更新手順
 
