@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -68,6 +69,8 @@ def stage(version, out):
 
 
 if __name__ == "__main__":
-    if version := release_version():
-        stage(version, Path(os.environ["RELEASE_DIR"]))
-        print(f"version={version}")
+    if sys.argv[1:] == ["version"]:
+        if version := release_version():
+            print(f"version={version}")
+    else:
+        stage(os.environ["VERSION"], Path(os.environ["RELEASE_DIR"]))

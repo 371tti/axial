@@ -4,6 +4,10 @@
 
 [RD](../remote-desktop.md) requires AV1 hardware encoding with Vulkan Video on the host and AV1 hardware decoding on the client. Linux clients use Vulkan Video. Windows clients use D3D11 Video. To build for Windows, install the Rust MSVC toolchain, Visual Studio C++ Build Tools, and Windows SDK. Slang is not required for the Windows client.
 
+Download `axial-rd-client.exe` for Windows x64 or `axial-rd-client-linux-x86_64` for Linux x86_64 from [Releases](https://github.com/371tti/axial/releases). In PowerShell, run `.\axial-rd-client.exe alice@192.168.1.10`. On Linux, run `chmod +x axial-rd-client-linux-x86_64` followed by `./axial-rd-client-linux-x86_64 alice@192.168.1.10`.
+
+The [prebuilt package](../guide.md) includes both the server and client. In the examples below, replace `cargo run -p axial-rd-server --` with `axial-rd-server` and the client’s `cargo run … --` prefix with `axial-rd-client`.
+
 ## Host Setup
 
 On the host, run `cargo run -p axial-rd-server -- passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. To start the server automatically, set the following in `~/.config/axial/config.yaml` and restart Axial.

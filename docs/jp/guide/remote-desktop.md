@@ -4,6 +4,10 @@
 
 [RD](../remote-desktop.md) にはホスト側で Vulkan Video の AV1 ハードウェア符号化、クライアント側で AV1 ハードウェア復号が必要です。Linux クライアントは Vulkan Video、Windows クライアントは D3D11 Video を使います。Windows のビルドには Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意してください。Slang は Windows クライアントには不要です。
 
+[Releases](https://github.com/371tti/axial/releases) の Windows x64 版は `axial-rd-client.exe`、Linux x86_64 版は `axial-rd-client-linux-x86_64` です。Windows では PowerShell で `.\axial-rd-client.exe alice@192.168.1.10`、Linux では `chmod +x axial-rd-client-linux-x86_64` の後に `./axial-rd-client-linux-x86_64 alice@192.168.1.10` で接続します。
+
+[ビルド済みパッケージ](../guide.md) にはサーバーとクライアントが含まれます。以下の例では `cargo run -p axial-rd-server --` を `axial-rd-server`、クライアントの `cargo run … --` を `axial-rd-client` に置き換えてください。
+
 ## ホストの設定
 
 ホストで初回登録またはパスワード変更時に `cargo run -p axial-rd-server -- passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。

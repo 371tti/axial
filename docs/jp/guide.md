@@ -6,7 +6,22 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 
 ## インストール
 
-Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面が必要です。Arch Linux / CachyOS では、Rust と Cargo（未導入なら `sudo pacman -S rust`）を用意してから次を実行します。
+Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面が必要です。
+
+### ビルド済みパッケージ（Arch Linux / CachyOS、x86_64）
+
+[Releases](https://github.com/371tti/axial/releases) の **Assets** から `install.sh` をダウンロードし、保存先で一般ユーザーとして実行します。ソース版から切り替える場合は、先に元のリポジトリで `./install.sh uninstall` を実行してください。
+
+```bash
+sudo pacman -S --needed alacritty
+bash ./install.sh
+```
+
+同じ版のパッケージを取得し、SHA-256 を確認してから `pacman` でインストールします。同じフォルダーに対応する `.pkg.tar.zst` があればそれを使います。更新時は新版のスクリプトを実行し、削除には `sudo pacman -R axial` を使います。
+
+### ソースからビルドする
+
+Arch Linux / CachyOS では、Rust と Cargo（未導入なら `sudo pacman -S rust`）を用意してから次を実行します。
 
 ```bash
 sudo pacman -S --needed git base-devel shader-slang vulkan-icd-loader vulkan-headers \
@@ -45,7 +60,7 @@ ChatGPT / Codex への登録を聞かれたら、**Enter** で見送れます。
 | 別の端末や AI から操作する | [リモートデスクトップ](guide/remote-desktop.md) · [MCP](guide/viewport.md#axial-mcp) |
 
 <details>
-<summary>インストール前に試す・更新・削除</summary>
+<summary>ソース版を試す・更新・削除</summary>
 
 - **試す**　別の仮想端末（TTY）にログインし、リポジトリで `./run.sh` を実行します。最初に開く Alacritty を閉じると終了します。
 - **更新**　リポジトリで `git pull --ff-only` → `./install.sh` の順に実行し、ログインし直します。

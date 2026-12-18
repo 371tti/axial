@@ -7,36 +7,42 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: axial-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
-    env:
-      RELEASE_DIR: ${{ github.workspace }}/target/release-dist
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Stage a new package version
-        id: release
+      - id: check
         env:
           BEFORE: ${{ github.event.before }}
-        run: python3 packaging/release.py >> "$GITHUB_OUTPUT"
+        run: python3 packaging/release.py version >> "$GITHUB_OUTPUT"
 
-      - name: Build and check the release archive on Arch Linux
-        if: steps.release.outputs.version
+  linux:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_DIR: ${{ github.workspace }}/target/release-dist
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build and check the Arch Linux package
         run: |
+          python3 packaging/release.py
           docker run --rm -v "$RELEASE_DIR:/build" -w /build archlinux:base bash -euc '
             source PKGBUILD
             pacman -Syu --needed --noconfirm base-devel "${depends[@]}" "${makedepends[@]}"
@@ -44,30 +50,88 @@ jobs:
             runuser -u builder -- makepkg --noconfirm
             runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
           '
+      - name: Prepare binary downloads and installer
+        run: |
+          cd "$RELEASE_DIR"
+          pkg="axial-$VERSION-1-x86_64.pkg.tar.zst"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/$pkg"
+          tar -xOf "$pkg" usr/bin/axial-rd-client > axial-rd-client-linux-x86_64
+          test -s axial-rd-client-linux-x86_64
+          sed -e "s|@PACKAGE@|$pkg|" -e "s|@URL@|$url|" -e "s|@SHA256@|$(sha256sum "$pkg" | cut -d' ' -f1)|" \
+            "$GITHUB_WORKSPACE/packaging/install-release.sh" > install.sh
+          bash -n install.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          if-no-files-found: error
+          include-hidden-files: true
+          path: |
+            target/release-dist/axial-*.tar.gz
+            target/release-dist/axial-${{ env.VERSION }}-1-x86_64.pkg.tar.zst
+            target/release-dist/axial-rd-client-linux-x86_64
+            target/release-dist/install.sh
+            target/release-dist/PKGBUILD
+            target/release-dist/.SRCINFO
+            target/release-dist/LICENSE
+            target/release-dist/axial-session
+            target/release-dist/axial.desktop
+
+  windows:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build Windows x64 RD client
+        run: cargo build --locked --release -p axial-rd-client
+      - name: Check the executable
+        run: .\target\release\axial-rd-client.exe --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          if-no-files-found: error
+          path: target/release/axial-rd-client.exe
+
+  release:
+    needs: [version, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_DIR: ${{ github.workspace }}/target/release-dist
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: target/release-dist
 
       - name: Publish GitHub release
-        if: steps.release.outputs.version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.release.outputs.version }}
         working-directory: target/release-dist
         run: |
           tag="v$VERSION"
           archive="axial-$VERSION.tar.gz"
+          assets=("$archive" "axial-$VERSION-1-x86_64.pkg.tar.zst" install.sh axial-rd-client-linux-x86_64 axial-rd-client.exe)
+          sha256sum "${assets[@]}" > SHA256SUMS
           if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             if [[ "$draft" == true ]]; then echo "::error::Review the existing draft for $tag"; exit 1; fi
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --output - | cmp - "$archive"
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Axial $VERSION" --generate-notes "$archive" "axial-$VERSION-1-x86_64.pkg.tar.zst"
+              --title "Axial $VERSION" --generate-notes "${assets[@]}" SHA256SUMS
           fi
 
       - name: Update the stable AUR package
-        if: steps.release.outputs.version && vars.AUR_PUBLISH == 'true'
+        if: vars.AUR_PUBLISH == 'true'
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           AUR_KNOWN_HOSTS: ${{ vars.AUR_KNOWN_HOSTS }}
-          VERSION: ${{ steps.release.outputs.version }}
         run: |
           umask 077
           auth=$(mktemp -d)

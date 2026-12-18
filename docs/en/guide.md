@@ -6,7 +6,22 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 
 ## Installation
 
-You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session. On Arch Linux or CachyOS, install Rust and Cargo (`sudo pacman -S rust` if needed), then run the following command.
+You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
+
+### Prebuilt package (Arch Linux / CachyOS, x86_64)
+
+Download `install.sh` from **Assets** on the [Releases page](https://github.com/371tti/axial/releases). Run it as a regular user in the download directory. If switching from a source installation, run `./install.sh uninstall` in the original repository first.
+
+```bash
+sudo pacman -S --needed alacritty
+bash ./install.sh
+```
+
+The script downloads the matching package, checks its SHA-256 digest and installs it with `pacman`. It uses the matching `.pkg.tar.zst` if present in the same directory. Run the new release’s installer to update. Use `sudo pacman -R axial` to uninstall.
+
+### Build from source
+
+On Arch Linux or CachyOS, install Rust and Cargo (`sudo pacman -S rust` if needed), then run the following command.
 
 ```bash
 sudo pacman -S --needed git base-devel shader-slang vulkan-icd-loader vulkan-headers \
@@ -45,7 +60,7 @@ Configure shortcuts and displays in `~/.config/axial/config.yaml` using the [exa
 | Control Axial from another device or an AI agent | [Remote desktop](guide/remote-desktop.md) · [MCP](guide/viewport.md#axial-mcp) |
 
 <details>
-<summary>Try before installing, update or uninstall</summary>
+<summary>Try, update or uninstall the source build</summary>
 
 - **Try it** by logging in on a separate virtual terminal (TTY) and running `./run.sh` from the repository. Closing the initial Alacritty window ends the session.
 - **Update** by running `git pull --ff-only` followed by `./install.sh` in the repository, then log in again.

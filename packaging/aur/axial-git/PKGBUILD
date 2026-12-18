@@ -8,7 +8,7 @@ pkgdesc='Vulkan Wayland compositor with a shared desktop and independent viewpor
 arch=(x86_64)
 url='https://github.com/371tti/axial'
 license=(Apache-2.0)
-depends=(bash cairo dbus glibc libevdev libgcc libinput libxkbcommon mesa seatd systemd-libs vulkan-icd-loader)
+depends=(bash cairo dbus glibc libevdev libgcc libinput libxkbcommon mesa seatd systemd-libs vulkan-icd-loader wayland)
 makedepends=(cargo cmake git shader-slang)
 optdepends=(
   'alacritty: default Super+Enter terminal'
@@ -44,19 +44,20 @@ prepare() {
 
 build() {
   cd axial
-  cargo build --release --frozen --target-dir target -p axial -p axial-rd-server -p axial-mcp
+  cargo build --release --frozen --target-dir target -p axial -p axial-rd-server -p axial-rd-client -p axial-mcp
 }
 
 check() {
   cd axial
   target/release/axial --check-config --config config.yaml
+  target/release/axial-rd-client --help >/dev/null
 }
 
 package() {
   install -Dm755 axial-session -t "$pkgdir/usr/bin"
   install -Dm644 axial.desktop -t "$pkgdir/usr/share/wayland-sessions"
   cd axial
-  install -Dm755 target/release/{axial,axial-rd-server,axial-mcp} -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/{axial,axial-rd-server,axial-rd-client,axial-mcp} -t "$pkgdir/usr/bin"
   install -Dm644 session/xdg-desktop-portal-wlr.ini -t "$pkgdir/usr/share/axial"
   install -Dm644 session/xdg-desktop-portal/axial-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
   install -Dm644 session/dbus-1/services/*.service -t "$pkgdir/usr/share/axial/dbus-1/services"

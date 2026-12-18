@@ -20,6 +20,8 @@ The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for proces
 
 ## axial-mcp
 
+For the prebuilt package, use `/usr/bin/axial-mcp` in the example below and register it manually. The source installer offers automatic registration.
+
 Register the following command and arguments with an MCP host running as the same user and with the same `XDG_RUNTIME_DIR` as Axial. The host starts a separate process on demand and communicates over stdio. No startup entry in Axial is needed.
 
 If you opt in during `./install.sh`, the installer adds `axial` to the current user's shared ChatGPT Desktop and Codex settings with the arguments below. Automatic registration requires an interactive terminal, `jq` and the Codex CLI (standalone or bundled with ChatGPT). **The temporary viewport can see and control existing windows.** Log back into the updated Axial session before starting the host.

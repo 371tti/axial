@@ -21,6 +21,7 @@ pkgbase = axial-git
 	depends = seatd
 	depends = systemd-libs
 	depends = vulkan-icd-loader
+	depends = wayland
 	optdepends = alacritty: default Super+Enter terminal
 	optdepends = konsole: default Home+Enter terminal
 	optdepends = fcitx5: default input method
