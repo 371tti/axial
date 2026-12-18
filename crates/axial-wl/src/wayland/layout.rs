@@ -18,12 +18,51 @@ use smithay::{
         },
     },
 };
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs, io,
+    path::PathBuf,
+    sync::Mutex,
+};
 
 #[derive(Default)]
 pub(super) struct Layout {
     serial: u32,
     clients: Vec<Binding>,
+    path: Option<PathBuf>,
+    positions: BTreeMap<String, (i32, i32)>,
+}
+
+impl Layout {
+    pub(super) fn position(&self, name: &str) -> Option<(i32, i32)> {
+        self.positions.get(name).copied()
+    }
+
+    fn save(&mut self, heads: &HashMap<usize, Change>) -> io::Result<()> {
+        // Preserve disconnected connectors. Commit the whole proposal before
+        // announcing success or changing any live wl_output.
+        let mut next = self.positions.clone();
+        for h in heads.values() {
+            let position = h
+                .position
+                .unwrap_or_else(|| h.output.current_location().into());
+            next.insert(h.output.name(), position);
+        }
+        if next == self.positions {
+            return Ok(());
+        }
+        let path = self
+            .path
+            .as_ref()
+            .expect("only enabled output management receives Apply");
+        let dir = path.parent().expect("output state has a parent directory");
+        fs::create_dir_all(dir)?;
+        let file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(file.as_file(), &next)?;
+        file.persist(path)?;
+        self.positions = next;
+        Ok(())
+    }
 }
 
 struct Binding {
@@ -118,7 +157,19 @@ impl ProtocolState {
 }
 
 impl WaylandControl {
-    pub fn enable_output_management(&self) {
+    pub fn enable_output_management(&mut self, path: PathBuf) {
+        let layout = &mut self.state.layout;
+        match fs::read(&path).and_then(|data| Ok(serde_json::from_slice(&data)?)) {
+            Ok(positions) => layout.positions = positions,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => eprintln!("Axial: cannot load {}: {err}", path.display()),
+        }
+        layout.path = Some(path);
+        for output in &self.state.outputs {
+            if let Some(position) = layout.position(&output.name()) {
+                output.change_current_state(None, None, None, Some(position.into()));
+            }
+        }
         self.state
             .display
             .create_global::<ProtocolState, Manager, _>(3, ());
@@ -339,11 +390,14 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                     || p.heads.values().any(|h| h.id.is_none() || !h.supported)
                 {
                     config.failed();
+                } else if matches!(request, Test) {
+                    config.succeeded();
+                } else if let Err(err) = state.layout.save(&p.heads) {
+                    eprintln!("Axial: cannot save output positions: {err}");
+                    config.failed();
                 } else {
                     config.succeeded();
-                    if matches!(request, Apply) {
-                        state.apply_positions(&p.heads);
-                    }
+                    state.apply_positions(&p.heads);
                 }
             }
             _ => unreachable!(),

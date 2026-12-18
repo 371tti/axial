@@ -51,12 +51,13 @@ Advertise output management up to v3 and create heads and modes at the version n
 - Represent arrangement by each physical display's top-left position and logical dimensions after rotation and scale. Use Wayland's rightward, downward-positive coordinates and allow negative positions. `wl_output`, `xdg-output`, and pointer transitions between displays all use the same arrangement.
 - `set_position` changes only the relative positions of physical displays. Preserve World `Viewport.rect`s, Windows, and Seat assignments. Camera panning and zoom do not affect physical display arrangement.
 - Initially support position changes only. `test` validates without changing arrangement. `apply` applies all displays together. Return `cancelled` if the configuration is stale, or `failed` if it contains unsupported changes, and preserve the existing arrangement.
+- On physical output `apply`, atomically save positions by output name to `$XDG_STATE_HOME/axial/outputs.json`. Keep entries for disconnected connectors. Restore saved positions at startup and when adding a display. Return `failed` and retain the live layout on write failure. Never save on `test`.
 
 ## Output Hotplug
 
-- In automatic-selection mode, detect new connectors on the same card and add available displays at the right edge. With explicit selection, handle only connect/disconnect events for the connectors selected at startup.
+- In automatic-selection mode, detect new connectors on the same card and place displays without a saved position at the right edge. With explicit selection, handle only connect/disconnect events for the connectors selected at startup.
 - On disconnect, stop physical display output for the target, unpublish its `wl_output`, and close sharing between its panel and physical display. Keep the Viewport and ID.
-- On reconnect, select a Mode using startup conditions and publish a new `wl_output`. Retain the configured position for that connector during the same session. Do not rearrange other displays by detection order. Keep an output disabled if it cannot meet the requested Hz. Screen sharing requires selection again.
+- On reconnect, select a Mode using startup conditions and publish a new `wl_output`. Retain the configured position for that connector. Do not rearrange other displays by detection order. Keep an output disabled if it cannot meet the requested Hz. Screen sharing requires selection again.
 - Retain in-use Buffers until GPU and PageFlip completion are confirmed. Do not reuse them based only on elapsed time if a notification is missing.
 
 ## Double Buffering

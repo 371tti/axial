@@ -191,7 +191,8 @@ pub fn run<W: WindowManager + 'static>(
     let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(&primary, mode, &options.keyboard, options.decorations)?;
     if output.is_some() {
-        control.enable_output_management();
+        let state = dirs::state_dir().ok_or("no state directory for physical output positions")?;
+        control.enable_output_management(state.join("axial/outputs.json"));
     }
     if std::path::Path::new(Clients::BELL_PLAYER).is_file() {
         control.enable_system_bell();

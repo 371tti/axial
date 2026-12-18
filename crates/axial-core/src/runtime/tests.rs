@@ -167,6 +167,8 @@ struct Client {
     workspace_outputs: Vec<bool>,
     primary_outputs: Vec<String>,
     finished_heads: usize,
+    heads: Vec<output_management::Head>,
+    output_serial: u32,
     globals: HashMap<String, u32>,
     configured: bool,
     popup_position: Option<[i32; 2]>,
@@ -2241,8 +2243,11 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
 
 mod output_management {
     use super::*;
+    pub(super) use wayland_protocols_wlr::output_management::v1::client::zwlr_output_head_v1::ZwlrOutputHeadV1 as Head;
     use wayland_protocols_wlr::output_management::v1::client::{
-        zwlr_output_head_v1::{self as head, ZwlrOutputHeadV1 as Head},
+        zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1 as Settings,
+        zwlr_output_configuration_v1::ZwlrOutputConfigurationV1 as Config,
+        zwlr_output_head_v1 as head,
         zwlr_output_manager_v1::{self as manager, ZwlrOutputManagerV1 as Manager},
         zwlr_output_mode_v1::{self as mode, ZwlrOutputModeV1 as Mode},
     };
@@ -2250,15 +2255,23 @@ mod output_management {
     impl Dispatch<Manager, ()> for Client {
         wayland_client::event_created_child!(Client, Manager, [manager::EVT_HEAD_OPCODE => (Head, ())]);
         fn event(
-            _: &mut Self,
+            s: &mut Self,
             _: &Manager,
-            _: manager::Event,
+            event: manager::Event,
             _: &(),
             _: &Connection,
             _: &QueueHandle<Self>,
         ) {
+            match event {
+                manager::Event::Head { head } => s.heads.push(head),
+                manager::Event::Done { serial } => s.output_serial = serial,
+                _ => {}
+            }
         }
     }
+
+    delegate_noop!(Client: ignore Config);
+    delegate_noop!(Client: ignore Settings);
 
     impl Dispatch<Head, ()> for Client {
         wayland_client::event_created_child!(Client, Head, [head::EVT_MODE_OPCODE => (Mode, ())]);
@@ -2294,12 +2307,59 @@ mod output_management {
     }
 
     #[test]
+    fn only_apply_persists_positions_across_reversed_discovery_order() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let file = dir.path().join("state/outputs.json");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = test_server("DP-5-Viewport")?;
+        server.enable_output_management(file.clone());
+        server.add_output("DP-6-Viewport", MODE)?;
+        let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let manager: Manager = registry.bind(client.globals["zwlr_output_manager_v1"], 3, &qh, ());
+        conn.flush()?;
+        server.dispatch();
+        server.flush()?;
+        read_events(&conn)?;
+        queue.dispatch_pending(&mut client)?;
+        assert_eq!(client.heads.len(), 2);
+        for apply in [false, true] {
+            let config = manager.create_configuration(client.output_serial, &qh, ());
+            config
+                .enable_head(&client.heads[0], &qh, ())
+                .set_position(0, 0);
+            config
+                .enable_head(&client.heads[1], &qh, ())
+                .set_position(0, -64);
+            if apply {
+                config.apply();
+            } else {
+                config.test();
+            }
+            conn.flush()?;
+            server.dispatch();
+            assert_eq!(file.exists(), apply);
+        }
+        drop(server);
+        let mut server = test_server("DP-6-Viewport")?;
+        server.enable_output_management(file);
+        server.add_output("DP-5-Viewport", MODE)?;
+        assert_eq!(
+            server.pointer_output(1, [10., 1.], [10., -5.]),
+            (0, [10., 59.])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn shell_can_release_finished_modes_and_heads_on_each_disconnect() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
         let mut server = test_server("DP-5-Viewport")?;
-        server.enable_output_management();
+        server.enable_output_management(dir.path().join("outputs.json"));
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();

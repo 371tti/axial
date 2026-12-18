@@ -660,19 +660,24 @@ impl WaylandControl {
 
     pub fn add_output(&mut self, name: &str, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
         let index = self.state.outputs.len();
-        let x = self
-            .state
-            .outputs
-            .iter()
-            .zip(&self.state.output_globals)
-            .filter(|(_, g)| g.is_some())
-            .map(|(o, _)| {
-                i64::from(o.current_location().x)
-                    + i64::from(o.current_mode().expect("output has a current mode").size.w)
-            })
-            .max()
-            .unwrap_or(0);
-        let output = Self::make_output(name, mode, (x.try_into()?, 0))?;
+        let position = if let Some(pos) = self.state.layout.position(name) {
+            pos
+        } else {
+            let x = self
+                .state
+                .outputs
+                .iter()
+                .zip(&self.state.output_globals)
+                .filter(|(_, g)| g.is_some())
+                .map(|(o, _)| {
+                    i64::from(o.current_location().x)
+                        + i64::from(o.current_mode().expect("output has a current mode").size.w)
+                })
+                .max()
+                .unwrap_or(0);
+            (x.try_into()?, 0)
+        };
+        let output = Self::make_output(name, mode, position)?;
         let global = output.create_global::<ProtocolState>(&self.state.display);
         self.state
             .copies

@@ -8,6 +8,7 @@ axial-wmc = { path = "../axial-wmc" }
 serde_json = "1"
 bitflags = "2"
 dbus = "0.9"
+dirs = "6"
 axial-management = { path = "../axial-management" }
 xcursor = "0.3.12"
 axial-renderer = { path = "../axial-renderer" }
