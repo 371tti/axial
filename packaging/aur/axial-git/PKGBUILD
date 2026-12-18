@@ -22,10 +22,11 @@ optdepends=(
   'xdg-desktop-portal-wlr: screen sharing'
   'zenity: screen sharing picker'
 )
-provides=("axial=$pkgver")
-conflicts=(axial)
 # GCC LTO objects from aws-lc-sys cannot be linked by rust-lld.
 options=(!lto)
+
+provides=("axial=$pkgver")
+conflicts=(axial)
 source=("axial::git+$url.git" axial-session axial.desktop)
 sha256sums=('SKIP'
             '33c9db4efeb1946a6a586e92788013a98438dab3b23da936fcc86794cca363f4'

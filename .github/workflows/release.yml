@@ -1,0 +1,87 @@
+name: Release Axial
+
+on:
+  push:
+    branches: [master]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: axial-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_DIR: ${{ github.workspace }}/target/release-dist
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage a new package version
+        id: release
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 packaging/release.py >> "$GITHUB_OUTPUT"
+
+      - name: Build and check the release archive on Arch Linux
+        if: steps.release.outputs.version
+        run: |
+          docker run --rm -v "$RELEASE_DIR:/build" -w /build archlinux:base bash -euc '
+            source PKGBUILD
+            pacman -Syu --needed --noconfirm base-devel "${depends[@]}" "${makedepends[@]}"
+            useradd -m -u "$(stat -c %u .)" builder
+            runuser -u builder -- makepkg --noconfirm
+            runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
+          '
+
+      - name: Publish GitHub release
+        if: steps.release.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        working-directory: target/release-dist
+        run: |
+          tag="v$VERSION"
+          archive="axial-$VERSION.tar.gz"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then echo "::error::Review the existing draft for $tag"; exit 1; fi
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --output - | cmp - "$archive"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Axial $VERSION" --generate-notes "$archive" "axial-$VERSION-1-x86_64.pkg.tar.zst"
+          fi
+
+      - name: Update the stable AUR package
+        if: steps.release.outputs.version && vars.AUR_PUBLISH == 'true'
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          AUR_KNOWN_HOSTS: ${{ vars.AUR_KNOWN_HOSTS }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          umask 077
+          auth=$(mktemp -d)
+          trap 'rm -rf "$auth"' EXIT
+          printf '%s\n' "${AUR_SSH_KEY:?Missing AUR_SSH_KEY}" > "$auth/key"
+          unset AUR_SSH_KEY
+          printf '%s\n' "${AUR_KNOWN_HOSTS:?Missing AUR_KNOWN_HOSTS}" > "$auth/hosts"
+          export GIT_SSH_COMMAND="ssh -i $auth/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$auth/hosts -o BatchMode=yes"
+          git clone ssh://aur@aur.archlinux.org/axial.git "$auth/aur"
+          cd "$auth/aur"
+          cp "$RELEASE_DIR"/{PKGBUILD,.SRCINFO,LICENSE,axial-session,axial.desktop} .
+          git add PKGBUILD .SRCINFO LICENSE axial-session axial.desktop
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Release axial $VERSION"
+            git push origin HEAD:master
+          fi
