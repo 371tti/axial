@@ -192,9 +192,9 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ### Dux Modular Shell（DMS）の設定例
 
-Arch Linux / CachyOS では `sudo pacman -S dux-shell grim` で [DMS](https://duxlabs.dev/docs/dms/installation/) と撮影ツールを導入できます。
+[インストール](../guide.md)中に **1** を選ぶか、`bash ./install.sh --dms` を実行します。既存の設定を残して手動で [DMS](https://duxlabs.dev/docs/dms/installation/) を追加する場合は、Arch Linux / CachyOS で `sudo pacman -S dux-shell grim` を実行します。
 
-[設定例をダウンロード](../../../examples/dms.yaml)して `~/.config/axial/config.yaml` に統合します。既存の `shortcuts` と `commands` には項目を追記し、同名のキーを重複させないでください。DMS の systemd 自動起動を併用せず、設定後に再ログインします。
+手動の場合は[設定例をダウンロード](../../../examples/dms.yaml)して `~/.config/axial/config.yaml` に統合します。既存の `shortcuts` と `commands` には項目を追記し、同名のキーを重複させないでください。DMS の systemd 自動起動を併用せず、設定後に再ログインします。
 
 ```yaml
 shell: [dms, run]
@@ -205,6 +205,7 @@ theme: relative
 shortcuts:
   screenshot_editor: []  # Print Screen saves a PNG directly with grim.
   commands:
+    Mod+Enter: [alacritty]
     Mod+Space: [dms, ipc, call, launcher, toggle]
     Mod+V: [dms, ipc, call, clipboard, toggle]
 ```

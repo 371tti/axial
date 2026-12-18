@@ -12,6 +12,7 @@ depends=(bash cairo dbus glibc libevdev libgcc libinput libxkbcommon mesa seatd 
 makedepends=(cargo cmake git shader-slang)
 optdepends=(
   'alacritty: default Super+Enter terminal'
+  'dux-shell: optional desktop panel, launcher and clipboard history'
   'konsole: default Home+Enter terminal'
   'fcitx5: default input method'
   'grim: Print Screen screenshots'

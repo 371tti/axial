@@ -10,6 +10,13 @@ You need a GPU and driver with Vulkan 1.3 support and a login screen that lets y
 
 Run `bash ./install.sh --dry-run` with either installer to preview changes. Uninstalling keeps your personal settings.
 
+Both installers ask you to choose a desktop.
+
+- **1 — Axial + DMS** installs a panel, launcher, clipboard history and screenshot tool. DMS gets permission to manage windows and access your clipboard.
+- **2 — Axial only** is the default when you press Enter. It keeps existing settings. A fresh installation starts without a panel.
+
+If you already have a `config.yaml`, selecting 1 prompts you before replacing it. Press Enter to keep it or type `y` to save a numbered backup such as `config.yaml.~1~` and apply the [DMS preset](guide/settings.md#dux-modular-shell-dms-example).
+
 ### Prebuilt package (Arch Linux / CachyOS, x86_64)
 
 Download `install.sh` from **Assets** on the [Releases page](https://github.com/371tti/axial/releases). Run it as a regular user in the download directory. If switching from a source installation, run `./install.sh uninstall` in the original repository first.
@@ -42,7 +49,7 @@ If prompted to register Axial with ChatGPT or Codex, press **Enter** to skip. Re
 
 ## First login
 
-1. Log out and select **Axial** on the login screen. The default desktop starts without a panel or launcher.
+1. Log out and select **Axial** on the login screen. With DMS configured, press **Super + Space** for the launcher or **Super + V** for clipboard history.
 2. Press **Super + Enter** to open Alacritty. Super is usually the Windows logo key.
 3. Hold **Super** and move the mouse without pressing a button. Release Super to fill the screen with the area inside the light blue frame.
 4. If you lose sight of the terminal, press **Super + M** → type `alac` → **Tab** → **Enter** to return to it.

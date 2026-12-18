@@ -3,7 +3,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$root/packaging/install-common.sh"
-installer 'Build from source' "$@"
+installer 'Build from source' "$root/examples/dms.yaml" "$root/target/session/axial" "$@"
 
 session_dir=/usr/share/wayland-sessions
 session_file=$session_dir/axial.desktop

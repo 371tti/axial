@@ -23,6 +23,7 @@ pkgbase = axial-git
 	depends = vulkan-icd-loader
 	depends = wayland
 	optdepends = alacritty: default Super+Enter terminal
+	optdepends = dux-shell: optional desktop panel, launcher and clipboard history
 	optdepends = konsole: default Home+Enter terminal
 	optdepends = fcitx5: default input method
 	optdepends = grim: Print Screen screenshots

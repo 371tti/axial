@@ -12,17 +12,23 @@ step() {
 
 installer() {
     printf 'Axial  /  %s\n' "$1"
-    shift
+    dms_example=$2
+    axial_bin=$3
+    shift 3
     action=
     preview=false
+    dms=false
     for arg in "$@"; do
         case $arg in
             install|uninstall)
-                [[ -z $action ]] || fail 'Choose only one action, install or uninstall.'
+                [[ -z $action ]] || fail 'Choose one action. Use --help for usage.'
                 action=$arg ;;
+            --dms) dms=true ;;
             --dry-run) preview=true ;;
             --help|-h)
-                echo "Usage: bash $0 [install|uninstall] [--dry-run]"
+                echo "Usage: bash $0 [install [--dms] | uninstall] [--dry-run]"
+                echo 'Choose a desktop during setup or pass --dms to include Dux Modular Shell.'
+                echo 'DMS adds a panel, launcher, clipboard history and grim screenshots. Existing settings are kept unless you choose to replace them.'
                 echo 'Run install again to update. Use --dry-run to preview changes without downloading or writing files.'
                 echo 'Uninstall keeps your personal settings.'
                 exit 0 ;;
@@ -30,7 +36,41 @@ installer() {
         esac
     done
     action=${action:-install}
-    printf 'Action       %s\nSettings     %s/axial (kept)\n' "$action" "${XDG_CONFIG_HOME:-$HOME/.config}"
+    config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/axial
+    printf 'Action       %s\nSettings     %s\n' "$action" "$config_dir"
+    if [[ $action == uninstall ]]; then
+        ! $dms || fail 'Cannot use --dms with uninstall.'
+        echo 'Keep         Personal settings and any installed DMS packages'
+        return
+    fi
+    if ! $dms && ! $preview && [[ -t 0 ]]; then
+        echo
+        echo 'Choose your desktop'
+        echo '  1) Axial + Dux Modular Shell (DMS)'
+        echo '     Panel, app launcher, clipboard history and grim screenshots.'
+        echo '     DMS can manage windows and read the clipboard.'
+        echo '  2) Axial only (default)'
+        echo '     Keep your current settings. New sessions start without a panel.'
+        local choice
+        while true; do
+            read -r -p 'Desktop [1/2, Enter for 2] ' choice || exit 1
+            case $choice in
+                1) dms=true; break ;;
+                2|'') break ;;
+                *) echo 'Enter 1 or 2.' ;;
+            esac
+        done
+    fi
+    if $dms; then
+        echo 'Desktop      Dux Modular Shell (dux-shell) and grim'
+        if [[ -e $config_dir/config.yaml || -L $config_dir/config.yaml ]]; then
+            echo 'Config       Keep existing config.yaml unless you confirm a backup and replacement'
+        else
+            echo 'Config       Create config.yaml with DMS autostart, theme and shortcuts'
+        fi
+    else
+        echo 'Desktop      Keep current settings (use --dms to include Dux Modular Shell)'
+    fi
 }
 
 begin_changes() {
@@ -41,7 +81,36 @@ begin_changes() {
     command -v sudo >/dev/null || fail 'Install sudo and run the installer as your regular user.'
 }
 
+setup_dms() {
+    local config=$config_dir/config.yaml answer='' staged
+    step DMS 'Setting up Dux Modular Shell and grim'
+    if [[ ! -x /usr/bin/dms || ! -x /usr/bin/qs || ! -x /usr/bin/grim ]]; then
+        command -v pacman >/dev/null || fail 'Install dux-shell, quickshell and grim first.'
+        sudo pacman -S --needed dux-shell grim || fail 'DMS setup stopped before changing your settings.'
+    fi
+    "$axial_bin" --check-config --config "$dms_example"
+    if ! cmp -s "$dms_example" "$config"; then
+        if [[ -e $config || -L $config ]]; then
+            if [[ -t 0 && -f $config && ! -L $config ]]; then
+                printf 'The DMS preset replaces all settings in %s, including shortcuts and display rotation.\n' "$config"
+                read -r -p 'Make a numbered backup and use the DMS preset? [y/N] ' answer || answer=
+            fi
+            if [[ ! $answer =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+                printf 'Kept %s. To enable DMS manually, merge the settings from %s.\n' "$config" "$dms_example"
+                return
+            fi
+        fi
+        mkdir -p -- "$config_dir"
+        staged=$(mktemp "$config_dir/.dms.XXXXXXXX")
+        cat "$dms_example" > "$staged"
+        mv -vT --backup=numbered -- "$staged" "$config"
+    fi
+    echo 'DMS starts with Axial at your next login. Avoid starting it separately through systemd.'
+    echo 'Super+Space opens the launcher. Super+V opens clipboard history. Print Screen takes a screenshot.'
+}
+
 installed() {
+    if $dms; then setup_dms; fi
     echo
     echo 'Axial is installed. Log out and choose Axial on the login screen.'
     if command -v alacritty >/dev/null; then
