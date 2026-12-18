@@ -229,7 +229,7 @@ impl AxialWm {
         if edges.is_some() {
             actions.push(self.window(id).configure(resizing(true)));
         }
-        self.raise(id, desktop, actions);
+        self.raise(id, desktop, None, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
@@ -393,8 +393,7 @@ impl WindowManager for AxialWm {
             Event::WindowRequest(id, request) => self.request(id, request, desktop, actions),
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, actions);
-                let target = view.rect.centered_on(self.window(id).rect, self.grid);
-                self.focus_at(id, target, desktop, actions);
+                self.show(id, desktop, actions);
             }
             Event::WindowDragRequest {
                 window,
@@ -547,7 +546,7 @@ impl WindowManager for AxialWm {
                     && button == LEFT
                     && let Some(id) = window
                 {
-                    self.raise(id, desktop, actions);
+                    self.raise(id, desktop, None, actions);
                 }
             }
             Event::PointerAxis {

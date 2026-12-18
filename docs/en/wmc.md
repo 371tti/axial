@@ -63,7 +63,7 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 
 ## WMC Placement and Execution
 
-- `move` centers the camera on the target's center, rounded to the nearest grid position. Preserve the target Rect, unminimize it, and raise it.
+- `move` follows the [focus visibility rule](wm.md#directional-focus), moving the camera only as far as needed to reveal the target. Preserve the target Rect, unminimize it, and raise it.
 - `place <target> x y` positions the lower-left corner at the grid point nearest the signed World pixel coordinates. Keep the camera still and snap the current size using the same constraints as `resize`.
 - `resize <target> w [h]` restores, raises and focuses a window such as `Firefox#12` or `#12` without moving the camera. Snap its position and dimensions to the nearest grid lines using the top-left corner as the anchor.
   - Nonnegative integers count grid cells. Use `px` for World pixels and `vw` / `vh` for percentages of the Viewport width / height at 1:1 scale. Round once after conversion, respecting a minimum of one cell and the client minimum on each axis. Reject sizes above the client maximum.

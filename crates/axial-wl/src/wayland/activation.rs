@@ -112,7 +112,7 @@ impl XdgActivationHandler for ProtocolState {
         {
             self.launch_hints.remove(seat);
             // XDG activation is already satisfied on this Seat. Only explicit
-            // navigation (taskbar or WMC) should recenter a focused window.
+            // navigation (taskbar or WMC) should reveal a focused window.
             if seat
                 .get_keyboard()
                 .expect("seat provides a keyboard")

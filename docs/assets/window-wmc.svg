@@ -23,7 +23,7 @@
       <text x="72" y="78">A</text>
       <rect class="focus" x="169.5" y="49.5" width="45" height="45"/>
       <text x="192" y="78">B</text>
-      <rect class="view" x="120" y="24" width="144" height="96"/>
+      <rect class="view" x="72" y="24" width="144" height="96"/>
     </g>
     <g id="scene3">
       <rect width="288" height="144" fill="url(#grid)"/>

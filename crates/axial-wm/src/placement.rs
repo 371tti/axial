@@ -176,7 +176,7 @@ impl AxialWm {
             }
         }
         if desktop.focused_window == Some(id) {
-            actions.push(Action::Focus(self.top(desktop, false)));
+            self.focus(self.top(desktop, false), desktop, None, actions);
         }
     }
 
@@ -195,12 +195,39 @@ impl AxialWm {
         window
     }
 
+    fn focus(
+        &mut self,
+        id: Option<WindowId>,
+        desktop: &DesktopView,
+        direction: Option<(usize, i8)>,
+        actions: &mut Vec<Action>,
+    ) {
+        if let Some(id) = id {
+            let rect = self.window(id).rect;
+            self.reveal_window(desktop, rect, direction, actions);
+        }
+        actions.push(Action::Focus(id));
+    }
+
     pub(super) fn raise(
         &mut self,
         id: WindowId,
         desktop: &DesktopView<'_>,
+        direction: Option<(usize, i8)>,
         actions: &mut Vec<Action>,
     ) {
+        let focus = self.stack(id, desktop, actions);
+        if desktop.focused_window != Some(focus) {
+            self.focus(Some(focus), desktop, direction, actions);
+        }
+    }
+
+    fn stack(
+        &mut self,
+        id: WindowId,
+        desktop: &DesktopView,
+        actions: &mut Vec<Action>,
+    ) -> WindowId {
         // Keep transient children above their parent, including cross-client dialogs.
         let mut children = std::collections::HashMap::<_, Vec<_>>::new();
         for w in &self.windows {
@@ -221,8 +248,7 @@ impl AxialWm {
                 self.windows[index..].rotate_left(1);
                 actions.push(Action::Redraw);
             }
-            actions.push(Action::Focus(Some(id)));
-            return;
+            return id;
         }
         let mut focus = id;
         let mut group = vec![id];
@@ -239,10 +265,11 @@ impl AxialWm {
             }
             i += 1;
         }
-        self.raise_group(group, focus, actions);
+        self.raise_group(group, actions);
+        focus
     }
 
-    fn raise_group(&mut self, group: Vec<WindowId>, focus: WindowId, actions: &mut Vec<Action>) {
+    fn raise_group(&mut self, group: Vec<WindowId>, actions: &mut Vec<Action>) {
         let rank: std::collections::HashMap<_, _> = group
             .into_iter()
             .enumerate()
@@ -250,7 +277,6 @@ impl AxialWm {
             .collect();
         self.windows.sort_by_key(|w| rank.get(&w.id).copied());
         actions.push(Action::Redraw);
-        actions.push(Action::Focus(Some(focus)));
     }
 
     pub(super) fn top(&self, desktop: &DesktopView<'_>, minimized: bool) -> Option<WindowId> {
@@ -279,7 +305,7 @@ impl AxialWm {
         }
         self.start_window(id, actions).set_minimized(true, actions);
         if desktop.focused_window == Some(id) {
-            actions.push(Action::Focus(self.top(desktop, false)));
+            self.focus(self.top(desktop, false), desktop, None, actions);
         }
     }
 
@@ -290,18 +316,8 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         self.start_window(id, actions).set_minimized(false, actions);
-        self.raise(id, desktop, actions);
-    }
-
-    pub(super) fn focus_at(
-        &mut self,
-        id: WindowId,
-        target: Rect,
-        desktop: &DesktopView<'_>,
-        actions: &mut Vec<Action>,
-    ) {
-        self.start_view(desktop).rect = target;
-        self.show(id, desktop, actions);
+        let focus = self.stack(id, desktop, actions);
+        self.focus(Some(focus), desktop, None, actions);
     }
 
     pub(super) fn focused_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
@@ -429,7 +445,13 @@ impl AxialWm {
                 .expect("validated tile names a live window");
             let id = window.id;
             if let Some(target) = plan.destination {
-                self.focus_at(id, target, desktop, &mut actions);
+                if target != plan.view {
+                    self.start_view(desktop).rect = target;
+                }
+                self.start_window(id, &mut actions)
+                    .set_minimized(false, &mut actions);
+                let focus = self.stack(id, desktop, &mut actions);
+                actions.push(Action::Focus(Some(focus)));
                 return actions;
             }
             window.fill = None;
@@ -440,7 +462,8 @@ impl AxialWm {
             group.push(id);
         }
         let focus = *group.last().expect("validated layout includes a window");
-        self.raise_group(group, focus, &mut actions);
+        self.raise_group(group, &mut actions);
+        actions.push(Action::Focus(Some(focus)));
         actions
     }
 }

@@ -54,6 +54,42 @@ impl Rect {
         Self::new(origin, [w?, h?])
     }
 
+    /// Move by whole cells. Without a direction, prefer the nearest position
+    /// with maximal overlap, even when the target is larger than the viewport.
+    pub fn revealing(self, target: Rect, grid: [u32; 2], direction: Option<(usize, i8)>) -> Self {
+        let origin = [0, 1].map(|i| {
+            let g = i128::from(grid[i]);
+            let low = i128::from(self.lo[i]);
+            let high = i128::from(self.hi[i]);
+            let a = i128::from(target.lo[i]) - low;
+            let b = i128::from(target.hi[i]) - high;
+            let ceil = |n: i128| (n + g - 1).div_euclid(g);
+            let floor = |n: i128| n.div_euclid(g);
+            let shift = if ceil(b) <= floor(a) {
+                0.clamp(ceil(b), floor(a))
+            } else if let Some((axis, sign)) = direction {
+                if i != axis {
+                    (a + b + g).div_euclid(2 * g)
+                } else if sign > 0 {
+                    ceil(b)
+                } else {
+                    floor(a)
+                }
+            } else if ceil(a) <= floor(b) {
+                0.clamp(ceil(a), floor(b))
+            } else {
+                // Both ideal edges fall between the same two grid lines.
+                let left = floor(a);
+                let distance = a + b - 2 * left * g;
+                left + i128::from(distance > g || distance == g && left < 0)
+            };
+            let first = ceil(i128::from(i64::MIN) - low);
+            let last = floor(i128::from(i64::MAX) - high);
+            (low + shift.clamp(first, last) * g) as i64
+        });
+        Self::new(origin, self.size()).expect("reveal clamps both edges to World bounds")
+    }
+
     /// Nearest legal viewport origin, with ties toward positive coordinates.
     /// Work in doubled coordinates to preserve half pixels at either World limit.
     pub fn centered_on(self, target: Rect, grid: [u32; 2]) -> Self {
@@ -126,5 +162,60 @@ mod tests {
         for json in ["[[0,0],[0,1]]", "[[0,9223372036854775807],[1,1]]"] {
             assert!(serde_json::from_str::<Rect>(json).is_err());
         }
+    }
+    fn rect(x: i64, y: i64, w: u32, h: u32) -> Rect {
+        Rect::new([x, y], [w, h]).expect("test rectangle")
+    }
+
+    #[test]
+    fn reveal_keeps_a_visible_window_still_and_fits_both_axes_in_whole_steps() {
+        let view = rect(0, 0, 800, 600);
+        assert_eq!(
+            view.revealing(rect(500, 0, 300, 600), [100; 2], Some((0, 1)))
+                .origin(),
+            [0, 0]
+        );
+        assert_eq!(
+            view.revealing(rect(900, 600, 250, 300), [100; 2], Some((0, 1)))
+                .origin(),
+            [400, 300]
+        );
+        assert_eq!(
+            view.revealing(rect(-1, -170, 200, 200), [120, 135], Some((0, 1)))
+                .origin(),
+            [-120, -270]
+        );
+    }
+
+    #[test]
+    fn reveal_prefers_the_requested_edge_and_centers_an_oversized_cross_axis() {
+        let view = rect(0, 0, 800, 600);
+        let target = rect(-200, 100, 1200, 1000);
+        assert_eq!(
+            view.revealing(target, [100; 2], Some((0, 1))).origin(),
+            [200, 300]
+        );
+        assert_eq!(
+            view.revealing(target, [100; 2], Some((0, -1))).origin(),
+            [-200, 300]
+        );
+        let off_grid = rect(50, 0, 800, 600);
+        assert_eq!(
+            view.revealing(off_grid, [100; 2], Some((0, 1))).origin(),
+            [100, 0]
+        );
+        assert_eq!(
+            view.revealing(off_grid, [100; 2], Some((0, -1))).origin(),
+            [0, 0]
+        );
+    }
+
+    #[test]
+    fn undirected_focus_maximizes_overlap_then_minimizes_travel() {
+        let view = rect(0, 0, 800, 600);
+        let reveal = |target| view.revealing(target, [100; 2], None).origin();
+        assert_eq!(reveal(rect(-300, -100, 1200, 800)), [0, 0]);
+        assert_eq!(reveal(rect(135, -340, 1200, 800)), [200, -200]);
+        assert_eq!(reveal(rect(-80, 50, 800, 600)), [-100, 0]);
     }
 }

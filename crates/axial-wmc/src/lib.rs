@@ -298,7 +298,7 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
     match command {
         Command::Move(id) => {
             let w = window(state, *id)?;
-            plan.destination = Some(state.view.centered_on(w.rect, state.grid));
+            plan.destination = Some(state.view.revealing(w.rect, state.grid, None));
             plan.tiles.push(Tile {
                 id: Some(*id),
                 rect: w.rect,
@@ -638,7 +638,13 @@ mod tests {
         assert_eq!(p.tiles[1].rect.origin()[1], 0);
 
         let moved = layout("move Firefox#12", &s).expect("valid layout");
-        assert_eq!(moved.destination, Rect::new([-40, -30], s.view.size()));
+        assert_eq!(moved.destination, Some(s.view));
+        let mut outside = s.clone();
+        outside.windows[0].rect = rect([109, -15], [30, 20]);
+        let moved = layout("move #12", &outside).expect("valid move");
+        assert_eq!(moved.destination, Rect::new([20, -20], s.view.size()));
+        assert_eq!(moved.tiles[0].rect, outside.windows[0].rect);
+        outside.validate(&moved).expect("preview matches execution");
     }
 
     #[test]

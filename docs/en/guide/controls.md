@@ -53,6 +53,8 @@ Hold **Mod** to zoom out around the center of the screen. Scroll to zoom around 
 
 Press **Mod + Ctrl + Alt + arrow** to select a window in that direction. In the first two rows, B stays in place. If B fits on screen, only the focus border moves. Otherwise, the camera moves just enough to show all of B.
 
+Changing focus by clicking a window or selecting it from the taskbar moves the camera the same way.
+
 In the last two rows, C completely covers B. Add **Shift** to skip B and select C instead.
 
 ![Focus right to select B in view, bring all of B into view, raise B from behind C, or use Shift to select C.](../../assets/window-focus.svg)
@@ -73,7 +75,7 @@ To find a window by name, press **Mod + M** to open the command bar. Type part o
 
 | Keys | What moves |
 |---|---|
-| Mod + M (`move`) | The camera moves to center the window on screen. |
+| Mod + M (`move`) | The camera moves only as far as needed to show the whole window. |
 | Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
 | Ctrl + / | Open an empty command bar. |
 

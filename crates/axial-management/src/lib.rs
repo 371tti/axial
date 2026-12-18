@@ -135,7 +135,7 @@ impl State {
                 return Err("Invalid camera movement");
             };
             if self.window(*id).ok_or("Window closed")?.rect != *rect
-                || dest != self.view.centered_on(*rect, self.grid)
+                || dest != self.view.revealing(*rect, self.grid, None)
             {
                 return Err("Invalid camera movement");
             }
