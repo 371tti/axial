@@ -191,6 +191,7 @@ struct Client {
     foreign_handle: Option<String>,
     revoked: usize,
     relative: Vec<[f64; 4]>,
+    pointer_frames: usize,
 }
 
 delegate_noop!(Client: ignore ZxdgDecorationManagerV1);
@@ -322,6 +323,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
                 state.into_result().expect("valid pointer button state")
                     == wl_pointer::ButtonState::Pressed,
             ),
+            wl_pointer::Event::Frame => s.pointer_frames += 1,
             wl_pointer::Event::Axis { time, .. } => s.axis_times.push(time),
             _ => {}
         }
@@ -558,7 +560,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
         })
         .expect("pointer warp test commits a surface");
     let point = |server: &mut WaylandControl| {
-        server.pointer_motion([5.; 2], Some((surface.clone(), [3.; 2])), 1);
+        server.pointer_motion([5.; 2], Some((surface.clone(), [3.; 2])), 1, None);
     };
     let key = |server: &mut WaylandControl, code: u32| {
         for state in [KeyState::Pressed, KeyState::Released] {
@@ -613,6 +615,31 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     warp.warp_pointer(&window, &pointer, 1., 1., serial);
     sync(&mut server, &mut client)?;
     assert!(server.take_pointer_warp().is_none());
+    let manager: ZwpRelativePointerManagerV1 = registry.bind(
+        client.globals["zwp_relative_pointer_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let _relative = manager.get_relative_pointer(&pointer, &qh, ());
+    sync(&mut server, &mut client)?;
+    assert_eq!(
+        server.constrain_pointer(&surface, [2., 2., 20., 20.], [1.; 2], [5.; 2], [6., 7.]),
+        Some([5.; 2])
+    );
+    assert!(server.pointer_locked_on(&surface));
+    let frames = client.pointer_frames;
+    server.pointer_relative_motion(&smithay::input::pointer::RelativeMotionEvent {
+        delta: (1., 2.).into(),
+        delta_unaccel: (3., 4.).into(),
+        utime: 7000,
+    });
+    sync(&mut server, &mut client)?;
+    assert_eq!(client.relative, [[1., 2., 3., 4.]]);
+    assert_eq!(client.pointer_frames, frames + 1);
+    server.focus(None);
+    assert!(!server.pointer_locked_on(&surface));
+    server.focus(Some(surface.clone()));
     locked.destroy();
     server.gesture_hold_begin(8, 2);
 

@@ -259,6 +259,6 @@ impl WaylandControl {
         self.pointer
             .unset_grab(&mut self.state, SERIAL_COUNTER.next_serial(), time);
         self.focus(None);
-        self.pointer_motion([0.; 2], None, time);
+        self.pointer_motion([0.; 2], None, time, None);
     }
 }

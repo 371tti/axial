@@ -678,7 +678,7 @@ impl<W: WindowManager> Runtime<W> {
                 );
                 seat.viewport = target;
                 seat.focus = None;
-                self.control.pointer_motion(seat.pointer, None, time);
+                self.control.pointer_motion(seat.pointer, None, time, None);
                 self.desktop.dirty |= Damage::CURSOR;
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
@@ -708,7 +708,7 @@ impl<W: WindowManager> Runtime<W> {
                         seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
-                        self.control.pointer_motion(seat.pointer, None, time);
+                        self.control.pointer_motion(seat.pointer, None, time, None);
                     }
                 }
             }

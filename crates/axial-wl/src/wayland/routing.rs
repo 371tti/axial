@@ -296,6 +296,9 @@ impl KeyboardTarget<ProtocolState> for Target {
         {
             self.keyboard_leave(&wire, &client, serial);
         }
+        if let Some(enter) = state.pointer_enters.get(seat) {
+            enter.release_constraint();
+        }
         KeyboardTarget::leave(&self.0, seat, state, serial);
     }
 
@@ -374,10 +377,13 @@ impl PointerTarget<ProtocolState> for Target {
         let Some(wire) = state.destination(&self.0, seat) else {
             return;
         };
-        state.pointer_enters.remove(seat);
+        let enter = state.pointer_enters.remove(seat);
         if wire == *seat {
             PointerTarget::leave(&self.0, seat, state, serial, time);
         } else if let Some(client) = self.0.client() {
+            if let Some(enter) = enter {
+                enter.release_constraint();
+            }
             super::gestures::cancel(state, &self.0, &wire, serial, time);
             self.pointer_leave(&wire, &client, serial);
         }

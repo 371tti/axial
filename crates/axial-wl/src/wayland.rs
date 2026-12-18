@@ -1005,6 +1005,7 @@ impl WaylandControl {
         position: [f64; 2],
         target: Option<(WlSurface, [f64; 2])>,
         time: u32,
+        relative: Option<&RelativeMotionEvent>,
     ) {
         let mut location = Point::<f64, Logical>::from((position[0], position[1]));
         // A muted hover must not become a cached enter. On handoff or
@@ -1035,7 +1036,11 @@ impl WaylandControl {
                 time,
             },
         );
-        self.pointer.frame(&mut self.state);
+        if let Some(event) = relative {
+            self.pointer_relative_motion(event);
+        } else {
+            self.pointer.frame(&mut self.state);
+        }
     }
 
     pub fn pointer_relative_motion(&mut self, event: &RelativeMotionEvent) {
@@ -1044,6 +1049,7 @@ impl WaylandControl {
             .current_focus()
             .map(|surface| (surface, self.pointer.current_location()));
         self.pointer.relative_motion(&mut self.state, focus, event);
+        self.pointer.frame(&mut self.state);
     }
 
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {

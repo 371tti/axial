@@ -194,7 +194,7 @@ impl<W: WindowManager> Runtime<W> {
         if self.control.pointer_focus() != target {
             let pos = self.desktop.pointer;
             self.control
-                .pointer_motion(pos, target.map(|s| (s, pos)), self.inputs[0].time);
+                .pointer_motion(pos, target.map(|s| (s, pos)), self.inputs[0].time, None);
         }
     }
 
@@ -533,7 +533,7 @@ impl<W: WindowManager> Runtime<W> {
             self.set_pointer(position);
             self.lock_focus();
             let target = self.control.keyboard_focus().map(|s| (s, position));
-            self.control.pointer_motion(position, target, time);
+            self.control.pointer_motion(position, target, time, None);
             return Ok(());
         }
         let disposition = self.update(Event::PointerMotion {
@@ -545,10 +545,7 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         self.set_pointer(position);
-        self.repoint(time)?;
-        if let Some(event) = relative {
-            self.control.pointer_relative_motion(&event);
-        }
+        self.point_motion(self.hit()?, time, relative.as_ref());
         Ok(())
     }
 
@@ -624,16 +621,30 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn point(&mut self, hit: Option<Hit>, time: u32) {
+        self.point_motion(hit, time, None);
+    }
+
+    fn point_motion(
+        &mut self,
+        hit: Option<Hit>,
+        time: u32,
+        relative: Option<&RelativeMotionEvent>,
+    ) {
         let index = self.control.selected_seat();
         self.inputs[index].time = time;
-        if hit == self.inputs[index].last_hit
-            && self.control.pointer_focus().as_ref() == hit.as_ref().map(|h| &h.surface)
+        let surface = hit.as_ref().map(|h| &h.surface);
+        // A moving camera can change local coordinates even with a locked pointer.
+        if hit == self.inputs[index].last_hit && self.control.pointer_focus().as_ref() == surface
+            || surface.is_some_and(|s| self.control.pointer_locked_on(s))
         {
-            return;
+            if let Some(event) = relative {
+                self.control.pointer_relative_motion(event);
+            }
+        } else {
+            let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.local));
+            self.control
+                .pointer_motion(self.input_target().1, target, time, relative);
         }
-        let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.local));
-        self.control
-            .pointer_motion(self.input_target().1, target, time);
         self.inputs[index].last_hit = hit;
     }
 

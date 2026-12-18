@@ -60,7 +60,7 @@ impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}
 smithay::delegate_xdg_toplevel_tag!(ProtocolState);
 smithay::delegate_xdg_dialog!(ProtocolState);
 
-fn root_surface(mut surface: WlSurface) -> WlSurface {
+pub(super) fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
         surface = parent;
     }

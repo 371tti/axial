@@ -933,7 +933,7 @@ Notify the keyboard focus of the primary selection per Seat. It is independent o
 
 ### relative-pointer-unstable-v1
 
-A physical mouse sends motion deltas both before and after acceleration. Remote input uses coordinate differences for both. Pointer locking is unsupported.
+A physical mouse sends motion deltas both before and after acceleration. Remote input uses coordinate differences for both. Relative motion continues while locked. Movement consumed by the WM is not forwarded to the application.
 
 - [x] `zwp_relative_pointer_manager_v1` Creates relative-pointer input objects.
 - [x] `zwp_relative_pointer_v1` Reports relative pointer motion.

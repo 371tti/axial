@@ -45,7 +45,33 @@ fn intersect(
     true
 }
 
+impl super::warp::Enter {
+    pub(super) fn release_constraint(&self) {
+        with_pointer_constraint(&self.surface, &self.wire, |constraint| {
+            if let Some(c) = constraint
+                && c.is_active()
+            {
+                c.deactivate();
+            }
+        });
+    }
+}
+
 impl WaylandControl {
+    pub fn pointer_locked_on(&self, surface: &WlSurface) -> bool {
+        self.state
+            .pointer_enters
+            .get(&self.inputs[self.selected])
+            .is_some_and(|enter| {
+                enter.surface == *surface
+                    && with_pointer_constraint(surface, &enter.wire, |c| {
+                        c.is_some_and(|c| {
+                            c.is_active() && matches!(*c, PointerConstraint::Locked(_))
+                        })
+                    })
+            })
+    }
+
     pub fn constrain_pointer(
         &self,
         surface: &WlSurface,
@@ -54,12 +80,13 @@ impl WaylandControl {
         previous: [f64; 2],
         position: [f64; 2],
     ) -> Option<[f64; 2]> {
-        if self.pointer_focus().as_ref() != Some(surface) {
+        let enter = self.state.pointer_enters.get(&self.inputs[self.selected])?;
+        if enter.surface != *surface {
             return None;
         }
         let [x, y, w, h] = rect;
         let mut bounds = [x, y, x + w, y + h];
-        let rectangular = self.keyboard_focus().as_ref() == Some(surface)
+        let rectangular = self.keyboard_focus() == Some(super::xdg::root_surface(surface.clone()))
             && with_states(surface, |state| {
                 intersect(
                     &mut bounds,
@@ -73,7 +100,7 @@ impl WaylandControl {
                     scale,
                 )
             });
-        with_pointer_constraint(surface, &self.pointer, |constraint| {
+        with_pointer_constraint(surface, &enter.wire, |constraint| {
             let c = constraint?;
             if !rectangular
                 || !intersect(&mut bounds, c.region(), rect, scale)
