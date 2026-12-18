@@ -1,6 +1,6 @@
 # Settings and Desktop Environment
 
-[日本語](../../jp/guide/settings.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
+[日本語](../../jp/guide/settings.md) · [User Guide](../guide.md)
 
 ## Choosing a configuration file
 

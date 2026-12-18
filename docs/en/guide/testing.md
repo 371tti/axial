@@ -10,6 +10,8 @@
 
 ## Verification Without Switching the Screen
 
+To keep using your desktop, run `./run.sh --headless 1280x720 --duration 30 --agent seat0` from the repository. Nothing appears on your monitors. You have 30 seconds to capture the viewport and send input through the [socket](viewport.md#socket-protocol).
+
 The following checks use Vulkan Validation Layers and `XDG_RUNTIME_DIR`, which is set at login.
 
 ```bash

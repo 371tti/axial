@@ -1,6 +1,6 @@
 # Screen sharing and screenshots
 
-[日本語](../../jp/guide/sharing.md) · [User guide](../guide.md) · [Architecture](../architecture.md)
+[日本語](../../jp/guide/sharing.md) · [User guide](../guide.md)
 
 ## Share a screen in Discord
 

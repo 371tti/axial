@@ -1,6 +1,6 @@
 # Remote Desktop
 
-[日本語](../../jp/guide/remote-desktop.md) · [User Guide](../guide.md) · [Architecture](../architecture.md) · [Known issues and workarounds](workarounds.md)
+[日本語](../../jp/guide/remote-desktop.md) · [User Guide](../guide.md) · [Known issues and workarounds](workarounds.md)
 
 [RD](../remote-desktop.md) requires AV1 hardware encoding with Vulkan Video on the host and AV1 hardware decoding on the client. Linux clients use Vulkan Video. Windows clients use D3D11 Video. To build for Windows, install the Rust MSVC toolchain, Visual Studio C++ Build Tools, and Windows SDK. Slang is not required for the Windows client.
 

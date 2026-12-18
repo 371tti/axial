@@ -1,6 +1,6 @@
 # 設定とデスクトップ環境
 
-[English](../../en/guide/settings.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+[English](../../en/guide/settings.md) · [利用ガイド](../guide.md)
 
 ## 設定ファイルの選び方
 

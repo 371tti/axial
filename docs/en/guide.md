@@ -1,59 +1,54 @@
-# Axial user guide
+# Getting started with Axial
 
-[日本語](../jp/guide.md) · [Overview](../../README.md) · [Sample configuration](../../config.yaml) · [Architecture](architecture.md) · [Wayland API](wayland-api.md)
+[日本語](../jp/guide.md) · [Controls](guide/controls.md) · [Settings](guide/settings.md)
 
-Run commands from the repository root. To try Axial alongside your current desktop, start [headless](#try-axial-without-switching-desktops).
+Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and move the camera to see different parts of it. The area you see on screen is your **viewport**.
 
-| Task | Guide |
-|---|---|
-| Use the keyboard and mouse | [Controls](guide/controls.md) · [Find and arrange windows](guide/controls.md#wmc) |
-| Customize the desktop | [Settings and shortcuts](guide/settings.md) · [Japanese input](guide/settings.md#keyboard-and-japanese-input) · [Dux Modular Shell](guide/settings.md#launching-the-shell-and-applications) |
-| Manage displays | [Multiple monitors and rotation](guide/settings.md#multiple-physical-outputs) · [Screen locking](guide/sharing.md#screen-locking) |
-| Share a view | [Discord and screenshots](guide/sharing.md) · [Remote desktop](guide/remote-desktop.md) |
-| Give an AI host access to a viewport | [Register axial-mcp](guide/viewport.md#axial-mcp) · [Tool specification](axial-mcp.md) |
-| Control viewports | [Viewports and seats](guide/viewport.md) · [Control GUI](guide/viewport.md#viewport-control-gui) · [Socket protocol](guide/viewport.md#socket-protocol) |
-| Verify a build | [Rendering tests](guide/testing.md) · [TTY tests](guide/testing.md#display-verification-from-a-tty) · [4K banding](guide/testing.md#if-the-4k-display-appears-as-horizontal-bands) |
-| Troubleshoot | [Known issues, workarounds and platform behavior](guide/workarounds.md) |
+## Installation
 
-## Build
-
-Install Rust, Slang's `slangc`, a Vulkan 1.3 driver, libgbm with `gbm_bo_create_with_modifiers2`, libseat, libinput, libevdev, libudev, libdbus-1, xkbcommon, Cairo and pkg-config.
+You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session. On Arch Linux or CachyOS, install Rust and Cargo (`sudo pacman -S rust` if needed), then run the following command.
 
 ```bash
-cargo build --locked -p axial -p axial-rd-server -p axial-mcp
-target/debug/axial --check-config --config ./config.yaml
+sudo pacman -S --needed git base-devel shader-slang vulkan-icd-loader vulkan-headers \
+  mesa seatd libinput libevdev systemd-libs dbus libxkbcommon cairo wayland alacritty
 ```
 
-## Try Axial without switching desktops
-
-This starts an offscreen session for 30 seconds with the sample configuration. Use the [control socket](guide/viewport.md#socket-protocol) to capture frames and send input.
+Run the installer as your regular user. Keep the repository in place because the login session starts from this directory.
 
 ```bash
-target/debug/axial --config ./config.yaml --headless 1280x720 --duration 30 --agent seat0
-```
-
-## Start from a TTY
-
-Log in on another TTY as a regular user. With Alacritty installed, run `./run.sh`. Hold **Super** and move the mouse to pan. Close the terminal or press **Ctrl + Alt + Esc** to exit.
-
-The script builds Axial and opens Alacritty on the first available DRM card. It chooses the highest refresh rate at the largest pixel count for each connected display, placing them left to right in detection order. Optional positional arguments select the connector, refresh rate and duration in seconds. Omit the duration to run indefinitely.
-
-```bash
-./run.sh DP-5 60 30
-./run.sh DP-5 60 120 --agent alice
-./run.sh --headless 1280x720 --duration 30 --agent seat0 -- alacritty
-```
-
-If the first argument is an option, the script forwards the arguments directly. For example, `./run.sh --output DP-5 --hz 60` starts the configured shell without launching Alacritty. Press **Home + Enter** to open a terminal. Set `AXIAL_VALIDATION=1` to enable Vulkan and synchronization validation. Launched applications inherit these settings.
-
-## Log in through a display manager
-
-```bash
+git clone https://github.com/371tti/axial.git
+cd axial
 ./install.sh
 ```
 
-This builds a release and installs `/usr/share/wayland-sessions/axial.desktop` and `/usr/local/bin/axial-session`. The session selects outputs and modes automatically. To specify them, edit `args` in the launcher. It also installs the [MCP server](guide/viewport.md#axial-mcp) at `/usr/local/bin/axial-mcp`. Run `./install.sh uninstall` to remove the login entry, launcher and MCP server.
+If prompted to register Axial with ChatGPT or Codex, press **Enter** to skip. Registering lets the AI view and control existing windows.
 
-If the installer detects ChatGPT Desktop or Codex and finds no existing registration, it asks whether to register the MCP server. Type `y` to allow screen access, shared window listing and placement, camera control, and keyboard and mouse input, or press Enter to skip. Uninstalling removes only the registration created by the installer, provided it has not changed.
+## First login
 
-The launcher runs a copy in `target/session/`. After a development build, run `./install.sh` again and log back in to use the new version. Reinstalling overwrites local launcher edits.
+1. Log out and select **Axial** on the login screen. The default desktop starts without a panel or launcher.
+2. Press **Super + Enter** to open Alacritty. Super is usually the Windows logo key.
+3. Hold **Super** and move the mouse without pressing a button. Release Super to fill the screen with the area inside the blue frame.
+4. If you lose sight of the terminal, press **Super + M** → type `alac` → **Tab** → **Enter** to return to it.
+
+Save your work before pressing **Ctrl + Alt + Esc** to end the Axial session.
+
+## What you can do
+
+Configure shortcuts and displays in `~/.config/axial/config.yaml` using the [example file](../../config.yaml). The default keyboard layout is Japanese.
+
+| Task | Guide |
+|---|---|
+| Move, resize and arrange windows | [Illustrated controls](guide/controls.md) · [Find windows by name](guide/controls.md#wmc) |
+| Add a panel or launcher | [DMS and clipboard history](guide/settings.md#launching-the-shell-and-applications) |
+| Set up input and displays | [Keyboard layout and IME](guide/settings.md#keyboard-and-japanese-input) · [Multiple monitors and rotation](guide/settings.md#multiple-physical-outputs) |
+| Capture or share your screen | [PrintScreen and screen sharing](guide/sharing.md) |
+| Control Axial from another device or an AI agent | [Remote desktop](guide/remote-desktop.md) · [MCP](guide/viewport.md#axial-mcp) |
+
+<details>
+<summary>Try before installing, update or uninstall</summary>
+
+- **Try it** by logging in on a separate virtual terminal (TTY) and running `./run.sh` from the repository. Closing the initial Alacritty window ends the session.
+- **Update** by running `git pull --ff-only` followed by `./install.sh` in the repository, then log in again.
+- **Uninstall** with `./install.sh uninstall` to remove the login entry, launcher and MCP server.
+
+</details>

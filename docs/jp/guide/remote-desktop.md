@@ -1,6 +1,6 @@
 # リモートデスクトップ
 
-[English](../../en/guide/remote-desktop.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md) · [既知の問題と回避策](workarounds.md)
+[English](../../en/guide/remote-desktop.md) · [利用ガイド](../guide.md) · [既知の問題と回避策](workarounds.md)
 
 [RD](../remote-desktop.md) にはホスト側で Vulkan Video の AV1 ハードウェア符号化、クライアント側で AV1 ハードウェア復号が必要です。Linux クライアントは Vulkan Video、Windows クライアントは D3D11 Video を使います。Windows のビルドには Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意してください。Slang は Windows クライアントには不要です。
 

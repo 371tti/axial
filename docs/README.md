@@ -1,11 +1,24 @@
 # Axial ドキュメント / Documentation
 
-| 日本語（正本） | English |
+## 利用ガイド / User guides
+
+| 日本語 | English |
 |---|---|
-| [利用ガイド](jp/guide.md) | [User guide](en/guide.md) |
+| [インストールと最初の操作](jp/guide.md) | [Installation and first steps](en/guide.md) |
+| [ウィンドウ操作とコマンド](jp/guide/controls.md) | [Window controls and commands](en/guide/controls.md) |
+| [キー・画面・パネルの設定](jp/guide/settings.md) | [Shortcuts, displays and panels](en/guide/settings.md) |
+| [画面共有とスクリーンショット](jp/guide/sharing.md) | [Screen sharing and screenshots](en/guide/sharing.md) |
+| [リモートデスクトップ](jp/guide/remote-desktop.md) | [Remote desktop](en/guide/remote-desktop.md) |
+| [Viewport・Seat・MCP](jp/guide/viewport.md) | [Viewports, seats and MCP](en/guide/viewport.md) |
 | [既知の問題と回避策](jp/guide/workarounds.md) | [Known issues and workarounds](en/guide/workarounds.md) |
+
+## 開発者向け / Development
+
+| 日本語 | English |
+|---|---|
 | [設計仕様と分野別の目次](jp/architecture.md) | [Architecture and specifications](en/architecture.md) |
 | [Wayland API 対応表](jp/wayland-api.md) | [Wayland protocol support](en/wayland-api.md) |
+| [描画と入力の動作確認](jp/guide/testing.md) | [Testing rendering and input](en/guide/testing.md) |
 
 ## 更新手順
 

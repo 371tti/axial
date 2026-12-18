@@ -1,6 +1,6 @@
 # Viewport と Seat
 
-[English](../../en/guide/viewport.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+[English](../../en/guide/viewport.md) · [利用ガイド](../guide.md)
 
 Viewport は作業空間の表示範囲、Seat はキーボードやポインターなどの入力をまとめた単位です。複数の Seat で同じ Viewport を操作できます。入力先を割り当てずに Seat だけを確保することもできます。
 

@@ -1,6 +1,6 @@
 # 画面共有とスクリーンショット
 
-[English](../../en/guide/sharing.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
+[English](../../en/guide/sharing.md) · [利用ガイド](../guide.md)
 
 ## Discord で画面を共有する
 

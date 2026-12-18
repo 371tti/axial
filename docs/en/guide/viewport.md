@@ -1,6 +1,6 @@
 # Viewports and seats
 
-[日本語](../../jp/guide/viewport.md) · [User guide](../guide.md) · [Architecture](../architecture.md)
+[日本語](../../jp/guide/viewport.md) · [User guide](../guide.md)
 
 A viewport shows part of the workspace. A seat groups input devices such as a keyboard and pointer. Several seats can control the same viewport, and you can reserve a seat without attaching it to one.
 

@@ -10,6 +10,8 @@
 
 ## 画面を切り替えない検証
 
+今のデスクトップを使ったまま試すには、リポジトリで `./run.sh --headless 1280x720 --duration 30 --agent seat0` を実行します。モニターには表示されません。30 秒間、[ソケット](viewport.md#ソケット仕様)から画面を取得し、入力できます。
+
 以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
 ```bash
