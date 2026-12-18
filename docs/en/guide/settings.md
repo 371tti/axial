@@ -43,7 +43,7 @@ cp -n config.yaml "$dir/config.yaml"
 target/debug/axial --check-config
 ```
 
-The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size_percent`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
+The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
 
 Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
@@ -51,7 +51,15 @@ Axial uses defaults even when no file exists. Use `--print-config` to display a 
 
 ### Initial window size
 
-The default `initial_size_percent: [50, 100]` opens windows at 50% of the launch viewport’s width and 100% of its height. Set each value to an integer from 1 to 100. For example, `[75, 50]` opens new windows at 75% width and 50% height. Axial adjusts for the grid, panels and application size limits. Popups and fixed-size windows keep their own dimensions.
+Set `initial_size` in `config.yaml` as a width and height pair. By default, new windows use half the launch viewport’s width and all available height.
+
+```yaml
+initial_size: [50vw, 100vh]
+```
+
+Mix the same units as [WMC `resize`](../wmc.md). Integers count grid cells, `px` measures logical pixels, and `vw` and `vh` are percentages of viewport width and height. Use `full` to fill an axis. For example, `[8, full]` gives eight columns and all available height. `[960px, 75vh]` gives 960 pixels of width and 75% of the viewport height.
+
+Changes apply to windows opened after saving. Axial rounds dimensions to grid cells and accounts for panels and application size limits. Popups and fixed-size windows retain their own dimensions.
 
 ### Run X11 applications
 

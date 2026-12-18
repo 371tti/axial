@@ -1,7 +1,6 @@
 use std::{io::Write, ops::Range};
 
 mod resize;
-pub use resize::Length;
 mod search;
 pub use search::{COMMANDS, complete, complete_command, complete_ranked};
 

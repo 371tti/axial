@@ -1,6 +1,6 @@
 use crate::animation::ViewMotion;
 use axial_core::Camera;
-use axial_management::{Rect, SizeLimits};
+use axial_management::{Length, Rect, SizeLimits};
 
 /// Keep the integral part separate even at world positions outside f64's exact range.
 pub(super) fn translate(origin: &mut [i64; 2], fraction: &mut [f64; 2], delta: [f64; 2]) {
@@ -94,7 +94,7 @@ pub(super) fn initial_rect(
     committed: [u32; 2],
     limits: SizeLimits,
     grid: [u32; 2],
-    percent: [u8; 2],
+    requested: [Length; 2],
     cascade: usize,
 ) -> Rect {
     let area = usable(view, work_area, grid).unwrap_or(view);
@@ -106,10 +106,11 @@ pub(super) fn initial_rect(
         if first > last {
             return committed[i].clamp(min, max);
         }
-        // Round the requested fraction directly to cells, then respect panel reservations.
-        let step = u64::from(g) * 100;
-        let cells = (u64::from(view.size()[i]) * u64::from(percent[i]) + step / 2) / step;
-        (cells as u32).min(area.size()[i] / g).clamp(first, last) * g
+        let available = u128::from(area.size()[i] / g);
+        let cells = requested[i]
+            .cells(i, view.size(), grid)
+            .unwrap_or(available);
+        (cells.min(available) as u32).clamp(first, last) * g
     });
     let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
     let center = shape.centered_origin(area, grid, [0; 2]);
@@ -291,31 +292,47 @@ mod tests {
     #[test]
     fn startup_size_uses_the_launch_viewport_and_preserves_fixed_axes() {
         let view = Rect::new([-1920, 0], [1920, 1080]).expect("valid viewport");
-        let place = |percent, limits| {
+        use Length::*;
+        let place = |requested, limits| {
             initial_rect(
                 view,
                 [0, 32, 1920, 1048],
                 [403, 206],
                 limits,
                 [120, 135],
-                percent,
+                requested,
                 0,
             )
         };
-        let normal = place([50, 100], SizeLimits::default());
+        let normal = place([Vw(50), Vh(100)], SizeLimits::default());
         assert_eq!(normal.size(), [960, 945]);
         assert_eq!(normal.origin(), [-1440, 0]);
-        assert_eq!(place([75, 50], SizeLimits::default()).size(), [1440, 540]);
+        assert_eq!(
+            place([Vw(75), Vh(50)], SizeLimits::default()).size(),
+            [1440, 540]
+        );
+        assert_eq!(
+            place([Cells(6), Full], SizeLimits::default()).size(),
+            [720, 945]
+        );
+        assert_eq!(
+            place([Pixels(780), Cells(0)], SizeLimits::default()).size(),
+            [840, 135]
+        );
+        assert_eq!(
+            place([Vh(50), Vw(25)], SizeLimits::default()).size(),
+            [600, 540]
+        );
         let fixed = SizeLimits {
             min: [403, 206],
             max: [403, 206],
         };
-        assert_eq!(place([50, 100], fixed).size(), [403, 206]);
+        assert_eq!(place([Vw(50), Vh(100)], fixed).size(), [403, 206]);
         let limited = SizeLimits {
             min: [1000, 206],
             max: [1500, 206],
         };
-        assert_eq!(place([50, 100], limited).size(), [1080, 206]);
+        assert_eq!(place([Vw(50), Vh(100)], limited).size(), [1080, 206]);
     }
 
     #[test]

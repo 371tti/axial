@@ -1,7 +1,7 @@
 use std::{error::Error, fs, io, path::PathBuf};
 
 use axial_core::{KeyboardConfig, Options};
-use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, ShaderConfig, Shortcuts};
+use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Length, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
 pub const EXAMPLE: &str = include_str!("../config.yaml");
@@ -31,7 +31,7 @@ pub struct Config {
     preallocated_seats: usize,
     thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
-    initial_size_percent: [u8; 2],
+    initial_size: [Length; 2],
     pub shortcuts: Shortcuts,
     animation: AnimationConfig,
     shaders: ShaderConfig,
@@ -62,7 +62,7 @@ impl Default for Config {
             preallocated_seats: 1,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
-            initial_size_percent: [50, 100],
+            initial_size: [Length::Vw(50), Length::Vh(100)],
             shortcuts: Shortcuts::default(),
             animation: AnimationConfig::default(),
             shaders: ShaderConfig::default(),
@@ -131,7 +131,7 @@ impl Config {
             self.shortcuts,
             self.terminal,
             self.animation,
-            self.initial_size_percent,
+            self.initial_size,
         )?;
         wm.follow_appearance(self.theme == Theme::Relative);
         Ok(self.thumbnail_fps)
@@ -201,7 +201,7 @@ impl Config {
         let mut wm = AxialWm::new(
             self.shortcuts,
             self.grid,
-            self.initial_size_percent,
+            self.initial_size,
             self.terminal,
             self.animation,
             self.shaders,
@@ -249,14 +249,25 @@ mod tests {
     }
 
     #[test]
+    fn startup_dimensions_accept_mixed_wmc_units() {
+        let parsed: Config =
+            serde_saphyr::from_str("initial_size: [8, full]").expect("cells and full");
+        assert_eq!(parsed.initial_size, [Length::Cells(8), Length::Full]);
+        let parsed: Config = serde_saphyr::from_str("initial_size: [960px, 75vh]")
+            .expect("pixels and viewport units");
+        assert_eq!(parsed.initial_size, [Length::Pixels(960), Length::Vh(75)]);
+    }
+
+    #[test]
     fn invalid_settings_never_silently_revert_to_defaults() {
         for text in [
             "shortcuts: {teminal: Mod+Enter}",
             "ime: fcitx5\nime: ibus",
             "keyboard: {repeat_rate: -1}",
             "grid: [0, 32]",
-            "initial_size_percent: [0, 100]",
-            "initial_size_percent: [50, 101]",
+            "initial_size: [50%, 100vh]",
+            "initial_size: [-1, full]",
+            "initial_size: [10px]",
             "animation: {mod_zoom: 0}",
             "animation: {grid_opacity: .nan}",
             "animation: {duration_ms: 2001}",

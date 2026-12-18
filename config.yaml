@@ -1,5 +1,5 @@
 # Axial settings — ~/.config/axial/config.yaml
-# Saving reloads theme, shortcuts, terminal, initial_size_percent, animation and thumbnail_fps.
+# Saving reloads theme, shortcuts, terminal, initial_size, animation and thumbnail_fps.
 # If other settings change, restart Axial to apply the entire file.
 # Validate with target/debug/axial --check-config --config ./config.yaml
 
@@ -46,7 +46,7 @@ shaders:
 # Live settings — reloaded after all keys and buttons are released
 theme: fixed            # relative follows the XDG Settings portal
 terminal: [konsole, --separate]
-initial_size_percent: [50, 100]  # New window width and height, each 1–100% of the launch viewport
+initial_size: [50vw, 100vh]  # Width and height in grid cells, px, vw, vh, or full
 thumbnail_fps: null     # Outside the 1:1 frame when zoomed out: null = normal, 0 = defer, positive = callbacks/s
 
 # Animation

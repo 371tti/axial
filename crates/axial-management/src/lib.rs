@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
 pub mod keys;
+mod length;
+pub use length::Length;
 mod rect;
 pub use rect::Rect;
 

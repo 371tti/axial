@@ -133,7 +133,7 @@ impl AxialWm {
             size,
             limits,
             grid,
-            self.initial_size_percent,
+            self.initial_size,
             cascade,
         );
         let window = self.window(id);

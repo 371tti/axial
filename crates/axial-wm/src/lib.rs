@@ -8,6 +8,7 @@ use placement::Window;
 mod media;
 mod navigation;
 
+pub use axial_management::Length;
 use axial_management::Rect;
 use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Resize, Viewport};
@@ -72,7 +73,7 @@ pub struct AxialWm {
     terminal: Vec<OsString>,
     media: media::MediaControls,
     grid: [u32; 2],
-    initial_size_percent: [u8; 2],
+    initial_size: [Length; 2],
 }
 
 struct Interaction {
@@ -103,12 +104,12 @@ impl AxialWm {
     pub fn new(
         shortcuts: Shortcuts,
         grid: [u32; 2],
-        initial_size_percent: [u8; 2],
+        initial_size: [Length; 2],
         terminal: Vec<String>,
         animation: AnimationConfig,
         config: ShaderConfig,
     ) -> Result<Self, String> {
-        let bindings = Self::validate(shortcuts, grid, initial_size_percent, &terminal, animation)?;
+        let bindings = Self::validate(shortcuts, grid, &terminal, animation)?;
         let compile = |path: std::path::PathBuf| {
             ShaderSource::decoration(&path).map_err(|e| format!("{}: {e}", path.display()))
         };
@@ -136,7 +137,7 @@ impl AxialWm {
             media: Default::default(),
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
-            initial_size_percent,
+            initial_size,
         })
     }
 
@@ -155,14 +156,10 @@ impl AxialWm {
     fn validate(
         shortcuts: Shortcuts,
         grid: [u32; 2],
-        initial_size_percent: [u8; 2],
         terminal: &[String],
         animation: AnimationConfig,
     ) -> Result<Bindings, String> {
         animation.validate()?;
-        if !initial_size_percent.iter().all(|v| (1..=100).contains(v)) {
-            return Err("initial_size_percent needs width and height between 1 and 100".into());
-        }
         if !grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
             return Err("grid needs two positive dimensions no greater than 2147483647".into());
         }
@@ -180,16 +177,10 @@ impl AxialWm {
         shortcuts: Shortcuts,
         terminal: Vec<String>,
         animation: AnimationConfig,
-        initial_size_percent: [u8; 2],
+        initial_size: [Length; 2],
     ) -> Result<(), String> {
-        let bindings = Self::validate(
-            shortcuts,
-            self.grid,
-            initial_size_percent,
-            &terminal,
-            animation,
-        )?;
-        self.initial_size_percent = initial_size_percent;
+        let bindings = Self::validate(shortcuts, self.grid, &terminal, animation)?;
+        self.initial_size = initial_size;
         for seat in &mut self.seats {
             seat.bindings = bindings.clone();
         }
