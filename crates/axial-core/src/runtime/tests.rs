@@ -570,6 +570,11 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     server.select_seat(1);
     server.focus(Some(surface.clone()));
     point(&mut server);
+    // Handing off an inactive one-shot lock must not consume it.
+    let constraints: ZwpPointerConstraintsV1 =
+        registry.bind(client.globals["zwp_pointer_constraints_v1"], 1, &qh, ());
+    let locked = constraints.lock_pointer(&window, &pointer, None, Lifetime::Oneshot, &qh, ());
+    sync(&mut server, &mut client)?;
     server.pointer_button(272, true, 1);
     server.select_seat(0);
     server.focus(Some(surface.clone()));
@@ -602,16 +607,6 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     let serial = client
         .pointer_enter
         .expect("test client must have entered the pointer surface");
-    warp.warp_pointer(&window, &pointer, 1.5, 2., serial);
-    sync(&mut server, &mut client)?;
-    assert_eq!(
-        server.take_pointer_warp(),
-        Some(("seat0".into(), surface.clone(), [1.5, 2.]))
-    );
-    // The lock is on the wire pointer, not the physical source.
-    let constraints: ZwpPointerConstraintsV1 =
-        registry.bind(client.globals["zwp_pointer_constraints_v1"], 1, &qh, ());
-    let locked = constraints.lock_pointer(&window, &pointer, None, Lifetime::Persistent, &qh, ());
     warp.warp_pointer(&window, &pointer, 1., 1., serial);
     sync(&mut server, &mut client)?;
     assert!(server.take_pointer_warp().is_none());
@@ -641,6 +636,12 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert!(!server.pointer_locked_on(&surface));
     server.focus(Some(surface.clone()));
     locked.destroy();
+    warp.warp_pointer(&window, &pointer, 1.5, 2., serial);
+    sync(&mut server, &mut client)?;
+    assert_eq!(
+        server.take_pointer_warp(),
+        Some(("seat0".into(), surface.clone(), [1.5, 2.]))
+    );
     server.gesture_hold_begin(8, 2);
 
     // A late second binding must immediately regain independent input.

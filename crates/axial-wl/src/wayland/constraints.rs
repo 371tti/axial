@@ -46,6 +46,12 @@ fn intersect(
 }
 
 impl super::warp::Enter {
+    pub(super) fn constraint_pending(&self) -> bool {
+        with_pointer_constraint(&self.surface, &self.wire, |c| {
+            c.is_some_and(|c| !c.is_active())
+        })
+    }
+
     pub(super) fn release_constraint(&self) {
         with_pointer_constraint(&self.surface, &self.wire, |constraint| {
             if let Some(c) = constraint

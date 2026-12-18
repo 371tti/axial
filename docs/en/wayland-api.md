@@ -623,7 +623,7 @@ Convert 1×1 premultiplied RGBA to BGRA8. Use `wp_viewport` to enlarge it.
 
 ### xdg-activation-v1
 
-Request a serial associated with focused input. The token can be used only once within 5 seconds. If the target already has keyboard focus on the initiating Seat, consume the token without moving the Viewport. Explicit taskbar activation and WMC `move` still center the target.
+Request a serial associated with focused input. The token can be used only once within 5 seconds. If the target already has keyboard focus on the initiating Seat, consume the token without moving the Viewport. Explicit taskbar activation and WMC `move` move the Viewport only as far as needed to reveal the target.
 
 - [x] `xdg_activation_v1` Manages surface activation requests.
 - [x] `xdg_activation_token_v1` Represents a token used to activate a surface.
@@ -872,7 +872,7 @@ Uses the same identifiers as Stable. This is not a separate implementation.
 
 ### pointer-constraints-unstable-v1
 
-Support rectangular regions on a Surface with both pointer and keyboard focus. Do not activate for complex regions. Ignore the position hint on unlock.
+Apply rectangular constraints when the Surface has pointer focus and its root has keyboard focus. A Seat handoff preserves an inactive one-shot constraint. Do not activate for complex regions. Ignore the position hint on unlock.
 
 - [x] `zwp_pointer_constraints_v1` Provides functionality to lock the pointer or confine it to a region.
 - [x] `zwp_locked_pointer_v1` Locks the pointer and reports changes in the locked state.

@@ -378,7 +378,9 @@ impl PointerTarget<ProtocolState> for Target {
             return;
         };
         let enter = state.pointer_enters.remove(seat);
-        if wire == *seat {
+        // Smithay 0.7 deactivates even a pending constraint on leave, which
+        // would consume a one-shot lock before the first relative motion.
+        if wire == *seat && !enter.as_ref().is_some_and(|e| e.constraint_pending()) {
             PointerTarget::leave(&self.0, seat, state, serial, time);
         } else if let Some(client) = self.0.client() {
             if let Some(enter) = enter {
