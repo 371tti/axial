@@ -311,6 +311,10 @@ pub trait WindowManager {
 
     fn appearance_changed(&mut self, _settings: Appearance) {}
 
+    fn label_style(&self) -> (&str, axial_management::Palette) {
+        ("Sans", self.palette().unwrap_or_default())
+    }
+
     fn palette(&self) -> Option<axial_management::Palette> {
         None
     }

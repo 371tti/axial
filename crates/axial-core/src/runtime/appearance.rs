@@ -51,6 +51,7 @@ pub(super) fn subscribe<W: WindowManager>(events: &EventLoop<'_, Runtime<W>>) ->
             let previous = rt.wm.palette();
             rt.wm.appearance_changed(settings);
             if rt.wm.palette() != previous {
+                rt.process(Runtime::refresh_labels);
                 rt.desktop.dirty |= Damage::WM;
                 rt.management.changed = true;
             }

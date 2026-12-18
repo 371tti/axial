@@ -119,6 +119,51 @@ pub struct Palette {
     pub selection: [f64; 3],
 }
 
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            background: [0.047, 0.063, 0.094],
+            text: [0.95, 0.97, 1.0],
+            accent: [0.43, 0.84, 0.98],
+            selection: [0.18, 0.35, 0.62],
+        }
+    }
+}
+
+/// Explicit UI settings take precedence over the current desktop palette.
+#[derive(Debug)]
+pub struct UiStyle {
+    pub font: String,
+    pub background: Option<[f64; 3]>,
+    pub text: Option<[f64; 3]>,
+    pub accent: Option<[f64; 3]>,
+    pub selection: Option<[f64; 3]>,
+}
+
+impl Default for UiStyle {
+    fn default() -> Self {
+        Self {
+            font: "Sans".into(),
+            background: None,
+            text: None,
+            accent: None,
+            selection: None,
+        }
+    }
+}
+
+impl UiStyle {
+    pub fn colors(&self, desktop: Option<Palette>) -> Palette {
+        let base = desktop.unwrap_or_default();
+        Palette {
+            background: self.background.unwrap_or(base.background),
+            text: self.text.unwrap_or(base.text),
+            accent: self.accent.unwrap_or(base.accent),
+            selection: self.selection.unwrap_or(base.selection),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Palette(Option<Palette>),

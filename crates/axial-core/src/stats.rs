@@ -101,10 +101,11 @@ impl Stats {
                 .collect::<Vec<_>>()
                 .join(" ")
         );
-        let (texture, width, height) = label(renderer, &text)?;
+        let texture = label(renderer, &text, ("Monospace", Default::default()))?;
+        let [width, height] = texture.size();
         let scale = (w as f32 / width as f32)
             .min(h as f32 / height as f32)
-            .min(2.);
+            .min(1.);
         Ok(DrawItem::new(
             [0., 0., width as f32 * scale, height as f32 * scale],
             Content::Texture(texture, 1.),

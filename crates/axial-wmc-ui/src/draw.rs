@@ -13,7 +13,7 @@ impl App {
             let colors = self.config.colors();
             rgb(&ctx, colors.background);
             ctx.select_font_face(
-                &self.config.font,
+                &self.config.style.font,
                 cairo::FontSlant::Normal,
                 cairo::FontWeight::Normal,
             );

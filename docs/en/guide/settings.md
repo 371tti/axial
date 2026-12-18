@@ -9,10 +9,11 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 | File | Settings | Read at |
 |---|---|---|
 | [config.yaml](../../../config.yaml) | Outputs, input, Seats, Shell, capture, RD autostart, WM controls and drawing | Session startup, with selected settings reloaded on save |
-| [wmc.yaml](../../../wmc.yaml) | Command panel keys, font, colors and history | Each panel launch |
+| [wmc.yaml](../../../wmc.yaml) | Panel keys and history, shared font and colors for the panel and labels | Each panel launch. Labels update at session startup and on reload |
 | [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
 
 - Mod and grid use CLI options first, then `AXIAL_MOD` / `AXIAL_GRID`, then YAML, then defaults. Capture flags override YAML too.
+- Viewport and cursor labels share the panel’s `font`, `background`, `text` and `accent`. Saving `wmc.yaml` in the default configuration directory updates existing labels. If you edit only the palette file, use `kill -HUP <PID>` to reload Axial.
 - WMC takes each color from local settings, then `palette_file`, then the desktop palette, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
 - RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
 

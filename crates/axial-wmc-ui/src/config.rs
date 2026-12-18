@@ -58,12 +58,11 @@ struct Palette {
 pub const EXAMPLE: &str = include_str!("../../../wmc.yaml");
 
 pub struct Config {
-    pub font: String,
+    pub style: axial_management::UiStyle,
     pub history_limit: usize,
     pub preview: bool,
     pub completion: bool,
     pub desktop: Option<axial_management::Palette>,
-    overrides: Palette,
     bindings: HashMap<(bool, bool, String), Action>,
 }
 
@@ -136,7 +135,6 @@ impl Config {
             return Err("invalid WMC font".into());
         }
         Ok(Self {
-            font,
             history_limit: user
                 .history_limit
                 .or(defaults.history_limit)
@@ -150,7 +148,8 @@ impl Config {
                 .or(defaults.completion)
                 .expect("bundled settings define completion"),
             desktop: None,
-            overrides: Palette {
+            style: axial_management::UiStyle {
+                font,
                 background: color(user.background.or(palette.background))?,
                 text: color(user.text.or(palette.text))?,
                 accent: color(user.accent.or(palette.accent))?,
@@ -161,18 +160,7 @@ impl Config {
     }
 
     pub fn colors(&self) -> axial_management::Palette {
-        let base = self.desktop.unwrap_or(axial_management::Palette {
-            background: [0.047, 0.063, 0.094],
-            text: [0.95, 0.97, 1.0],
-            accent: [0.43, 0.84, 0.98],
-            selection: [0.18, 0.35, 0.62],
-        });
-        axial_management::Palette {
-            background: self.overrides.background.unwrap_or(base.background),
-            text: self.overrides.text.unwrap_or(base.text),
-            accent: self.overrides.accent.unwrap_or(base.accent),
-            selection: self.overrides.selection.unwrap_or(base.selection),
-        }
+        self.style.colors(self.desktop)
     }
 
     pub fn action(&self, key: Keysym, modifiers: Modifiers) -> Option<Action> {

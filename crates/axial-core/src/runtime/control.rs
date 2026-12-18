@@ -1,7 +1,7 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
-use crate::draw::{Cursor, CursorLabel};
 use crate::stats::Damage;
+use crate::{desktop::label, draw::Cursor};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
@@ -36,7 +36,7 @@ type Request = (Option<usize>, String, Answer);
 struct Agent {
     name: String,
     owner: Option<String>,
-    label: Option<CursorLabel>,
+    label: Option<axial_renderer::TextureRef>,
     viewport: Option<usize>,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
@@ -128,9 +128,28 @@ impl Controls {
 }
 
 impl<W: WindowManager> Runtime<W> {
+    pub(super) fn refresh_labels(&mut self) -> Result<()> {
+        let style = self.wm.label_style();
+        for view in self.desktop.views.values_mut() {
+            view.label = label(&self.renderer, &view.name, style)?;
+        }
+        for seat in &mut self.controls.seats {
+            if let Some(texture) = &mut seat.label {
+                let name = seat.owner.as_deref().unwrap_or(&seat.name);
+                *texture = label(&self.renderer, name, style)?;
+            }
+        }
+        Ok(())
+    }
+
     fn create_viewport(&mut self, name: &str, size: [u32; 2]) -> Result<usize> {
         let rect = axial_management::Rect::new([0; 2], size).ok_or("empty viewport")?;
-        let view = crate::desktop::Viewport::new(&self.renderer, name.into(), size)?;
+        let view = crate::desktop::Viewport::new(
+            &self.renderer,
+            name.into(),
+            size,
+            self.wm.label_style(),
+        )?;
         let id = self.desktop.insert_viewport(view);
         self.wm.set_viewport(id, rect);
         self.control.publish_viewport(id, name, size);
@@ -211,7 +230,7 @@ impl<W: WindowManager> Runtime<W> {
                 name: name.clone(),
                 owner: None,
                 label: (!pooled)
-                    .then(|| crate::desktop::label(&self.renderer, &name))
+                    .then(|| label(&self.renderer, &name, self.wm.label_style()))
                     .transpose()?,
                 viewport,
                 pointer: self.desktop.pointer,
@@ -549,7 +568,7 @@ impl<W: WindowManager> Runtime<W> {
                 "ERR expected claim NAME with a unique name".into()
             } else {
                 let seat = &mut self.controls.seats[index];
-                seat.label = Some(crate::desktop::label(&self.renderer, name)?);
+                seat.label = Some(label(&self.renderer, name, self.wm.label_style())?);
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
             };

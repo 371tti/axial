@@ -59,6 +59,7 @@ pub struct ShaderConfig {
 }
 
 pub struct AxialWm {
+    pub ui_style: axial_management::UiStyle,
     shaders: Vec<ShaderSource>,
     focus_border: ShaderId,
     relative: bool,
@@ -125,6 +126,7 @@ impl AxialWm {
         };
         Ok(Self {
             focus_border: border(config.focus_border)?,
+            ui_style: Default::default(),
             relative: false,
             theme: None,
             viewport_border: border(config.viewport_border)?,
@@ -323,6 +325,10 @@ impl WindowManager for AxialWm {
 
     fn appearance_changed(&mut self, settings: axial_core::Appearance) {
         self.theme = appearance::Theme::from_settings(settings);
+    }
+
+    fn label_style(&self) -> (&str, Palette) {
+        (&self.ui_style.font, self.ui_style.colors(self.palette()))
     }
 
     fn palette(&self) -> Option<Palette> {

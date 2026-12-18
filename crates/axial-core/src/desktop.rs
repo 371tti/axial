@@ -263,9 +263,14 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
-    pub(super) fn new(renderer: &Renderer, name: String, size: [u32; 2]) -> Result<Self> {
+    pub(super) fn new(
+        renderer: &Renderer,
+        name: String,
+        size: [u32; 2],
+        style: (&str, axial_management::Palette),
+    ) -> Result<Self> {
         Ok(Self {
-            label: label(renderer, &name)?.0,
+            label: label(renderer, &name, style)?,
             stats: renderer.timing().map(|_| Box::default()),
             reasons: Damage::OUTPUT,
             scene: Default::default(),
@@ -325,10 +330,15 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub fn new(name: String, size: [u32; 2], renderer: &Renderer) -> Result<Self> {
+    pub fn new(
+        name: String,
+        size: [u32; 2],
+        renderer: &Renderer,
+        style: (&str, axial_management::Palette),
+    ) -> Result<Self> {
         Ok(Self {
             next_view: 1,
-            views: BTreeMap::from([(0, Viewport::new(renderer, name, size)?)]),
+            views: BTreeMap::from([(0, Viewport::new(renderer, name, size, style)?)]),
             outputs: vec![DisplayBinding {
                 viewport: 0,
                 connected: true,
@@ -596,33 +606,51 @@ fn arrow(renderer: &Renderer) -> Result<TextureRef> {
     )
 }
 
-pub(crate) fn label(renderer: &Renderer, name: &str) -> Result<(TextureRef, u32, u32)> {
-    use font8x8::{BASIC_FONTS, UnicodeFonts};
-    let width = 8 * name.lines().map(str::len).max().unwrap_or_default() + 6;
-    let height = 12 * name.lines().count();
-    let mut pixels = [39, 27, 19, 255].repeat(width * height);
-    for (line, text) in name.lines().enumerate() {
-        for (i, c) in text.chars().enumerate() {
-            for (y, row) in BASIC_FONTS
-                .get(c)
-                .ok_or_else(|| format!("unsupported label character {c:?}"))?
-                .into_iter()
-                .enumerate()
-            {
-                for x in 0..8 {
-                    if row & (1 << x) != 0 {
-                        let at = ((line * 12 + y + 2) * width + 3 + i * 8 + x) * 4;
-                        pixels[at..at + 4].copy_from_slice(&[159, 230, 255, 255]);
-                    }
-                }
-            }
+pub(crate) fn label(
+    renderer: &Renderer,
+    text: &str,
+    (family, colors): (&str, axial_management::Palette),
+) -> Result<TextureRef> {
+    use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface};
+
+    let metrics = Context::new(&ImageSurface::create(Format::ARgb32, 1, 1)?)?;
+    metrics.select_font_face(family, FontSlant::Normal, FontWeight::Normal);
+    metrics.set_font_size(15.);
+    let font = metrics.scaled_font();
+    let line_height = font.extents().height().ceil();
+    let width = text
+        .lines()
+        .map(|line| {
+            let e = font.text_extents(line);
+            (e.x_bearing() + e.width()).max(e.x_advance())
+        })
+        .fold(0., f64::max)
+        .ceil() as i32
+        + 18;
+    let height = line_height as i32 * text.lines().count() as i32 + 8;
+    let mut image = ImageSurface::create(Format::ARgb32, width, height)?;
+    {
+        let ctx = Context::new(&image)?;
+        ctx.set_scaled_font(&font);
+        let [r, g, b] = colors.background;
+        ctx.set_source_rgba(r, g, b, 0.94);
+        ctx.paint()?;
+        let [r, g, b] = colors.accent;
+        ctx.set_source_rgb(r, g, b);
+        ctx.rectangle(0., 0., 2., height.into());
+        ctx.fill()?;
+        let [r, g, b] = colors.text;
+        ctx.set_source_rgb(r, g, b);
+        let baseline = 4. + font.extents().ascent().ceil();
+        for (i, line) in text.lines().enumerate() {
+            ctx.move_to(10., baseline + line_height * i as f64);
+            ctx.show_text(line)?;
         }
     }
-    let texture = renderer.upload_texture(
+    renderer.upload_texture(
         width as u32,
         height as u32,
-        TextureFormat::Xrgb8888,
-        &pixels,
-    )?;
-    Ok((texture, width as u32, height as u32))
+        TextureFormat::Argb8888Premultiplied,
+        &image.data()?,
+    )
 }

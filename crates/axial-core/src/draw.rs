@@ -35,12 +35,10 @@ impl SurfaceBounds {
     }
 }
 
-pub(super) type CursorLabel = (axial_renderer::TextureRef, u32, u32);
-
 pub(super) struct Cursor<'a> {
     pub position: [f64; 2],
     pub image: &'a CursorImageStatus,
-    pub label: Option<&'a CursorLabel>,
+    pub label: Option<&'a axial_renderer::TextureRef>,
 }
 
 // Keep only identities and placement between frames. In particular a snapshot
@@ -841,10 +839,10 @@ impl Desktop {
                 }
             }
             if list.items.len() > before
-                && let Some((texture, width, height)) = cursor.label
+                && let Some(texture) = cursor.label
             {
-                let [w, h] = [*width as f32, *height as f32];
-                let [x, y] = pointer.map(|v| v as f32);
+                let [w, h] = texture.size().map(|n| n as f32);
+                let [x, y] = pointer.map(|v| v.round() as f32);
                 let left = if x + 16. + w <= extent[0] as f32 {
                     x + 16.
                 } else {
@@ -1109,7 +1107,7 @@ impl Desktop {
         camera_for: impl Fn(usize) -> crate::Camera,
         border: [f32; 4],
     ) -> Result<()> {
-        let mut labels: Vec<[f64; 3]> = Vec::new();
+        let mut labels: Vec<[f64; 4]> = Vec::new();
         let effect = Effect::default();
         let mut paint = |rect, content| -> Result<()> {
             if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
@@ -1125,19 +1123,6 @@ impl Desktop {
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
-            let width = (view.name.len() * 16 + 12) as f64;
-            let left = x.max(0.);
-            let mut top = y.max(0.);
-            for &[a, b, c] in &labels {
-                if left < a + c && left + width > a && top < b + 24. && top + 24. > b {
-                    top = b + 24.;
-                }
-            }
-            labels.push([left, top, width]);
-            paint(
-                [left, top, width, 24.],
-                Content::Texture(view.label.clone(), 1.),
-            )?;
             for rect in [
                 [x, y, w, 2.],
                 [x, y + h - 2., w, 2.],
@@ -1146,6 +1131,19 @@ impl Desktop {
             ] {
                 paint(rect, Content::Solid(border))?;
             }
+            let [width, height] = view.label.size().map(f64::from);
+            let left = (x.round() + 2.).min(f64::from(extent[0]) - width).max(0.);
+            let mut top = (y.round() + 2.).min(f64::from(extent[1]) - height).max(0.);
+            for &[a, b, c, d] in &labels {
+                if left < a + c && left + width > a && top < b + d && top + height > b {
+                    top = b + d + 2.;
+                }
+            }
+            labels.push([left, top, width, height]);
+            paint(
+                [left, top, width, height],
+                Content::Texture(view.label.clone(), 1.),
+            )?;
         }
         Ok(())
     }

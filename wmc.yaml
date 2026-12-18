@@ -1,5 +1,6 @@
 # ~/.config/axial/wmc.yaml
-# Reloaded each time WMC opens.
+# WMC reads this file on launch. Axial shares the font and colors with
+# viewport and cursor labels and updates them on configuration reload.
 
 font: Sans
 history_limit: 100

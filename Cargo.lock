@@ -320,10 +320,10 @@ dependencies = [
  "axial-wl",
  "axial-wmc",
  "bitflags 2.13.2",
+ "cairo-rs",
  "calloop 0.14.5",
  "dbus",
  "dirs",
- "font8x8",
  "nix",
  "serde_json",
  "smithay",
@@ -1166,12 +1166,6 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
-
-[[package]]
-name = "font8x8"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
 
 [[package]]
 name = "foreign-types"

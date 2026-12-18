@@ -21,6 +21,8 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 With `theme: relative`, Axial sends the [desktop colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the desktop palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
 
+Axial resolves the font, background, text and accent colors for viewport and cursor labels from the default `wmc.yaml` using the same precedence. It redraws existing labels on configuration reload and desktop palette changes.
+
 ## WMC Input
 
 All bindings below can be changed in `wmc.yaml`. Key behavior remains the same while completion candidates are displayed.

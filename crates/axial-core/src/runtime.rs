@@ -349,6 +349,7 @@ pub fn run<W: WindowManager + 'static>(
                     move |_, fd, rt| {
                         rt.reload |= fd.read_events()?.iter().any(|e| {
                             e.name.as_deref() == path.file_name()
+                                || e.name.as_deref() == Some(std::ffi::OsStr::new("wmc.yaml"))
                                 || e.mask.contains(Watch::IN_Q_OVERFLOW)
                         });
                         Ok(PostAction::Continue)
@@ -431,8 +432,13 @@ impl<W: WindowManager> Runtime<W> {
             axial_management::Rect::new([0; 2], size).ok_or("empty initial viewport")?,
         );
         Ok(Self {
+            desktop: Desktop::new(
+                control.primary_output_name(),
+                size,
+                &renderer,
+                wm.label_style(),
+            )?,
             wm,
-            desktop: Desktop::new(control.primary_output_name(), size, &renderer)?,
             control,
             inputs: vec![input],
             clients,
@@ -636,7 +642,12 @@ impl<W: WindowManager> Runtime<W> {
                 ..info.mode
             };
             let result = (|| {
-                let view = crate::desktop::Viewport::new(&self.renderer, label, [width, height])?;
+                let view = crate::desktop::Viewport::new(
+                    &self.renderer,
+                    label,
+                    [width, height],
+                    self.wm.label_style(),
+                )?;
                 let rect = axial_management::Rect::new(origin, [width, height])
                     .ok_or("viewport outside World")?;
                 self.control.add_output(&view.name, mode)?;
@@ -703,6 +714,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.reload = false;
                 match reload(&mut self.wm) {
                     Ok(fps) => {
+                        self.refresh_labels()?;
                         self.desktop.thumbnail_fps = fps;
                         self.management.changed = true;
                         self.desktop.dirty |= Damage::WM;

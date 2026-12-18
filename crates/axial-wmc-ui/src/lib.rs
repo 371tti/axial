@@ -43,6 +43,10 @@ const HEIGHT: u32 = 680;
 
 pub use config::EXAMPLE;
 
+pub fn ui_style() -> Result<axial_management::UiStyle, Box<dyn std::error::Error>> {
+    Ok(Config::load(None)?.style)
+}
+
 pub fn check_config(file: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::Error>> {
     Config::load(file).map(drop)
 }

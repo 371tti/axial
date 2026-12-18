@@ -321,6 +321,10 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 }
 
 impl Texture {
+    pub fn size(&self) -> [u32; 2] {
+        [self.image.extent.width, self.image.extent.height]
+    }
+
     pub fn is_opaque(&self) -> bool {
         matches!(self.format, TextureFormat::Xrgb8888)
     }
