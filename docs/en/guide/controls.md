@@ -81,6 +81,8 @@ To find a window by name, press **Mod + M** to open the command bar. Type part o
 
 In the diagram, A is `#12` and B is `#24`. To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to place the first window below the second.
 
+Each window gets at least about 30% of the viewport width. If the row does not fit, it extends to the right.
+
 ![Move the camera to B, call B to the current viewport, or arrange A and B side by side or vertically.](../../assets/window-wmc.svg)
 
 <details>

@@ -352,7 +352,11 @@ impl Measured {
         let (min, content) = match layout {
             Layout::Window(id) => {
                 let w = window(state, *id)?;
-                (w.limits.minimum_cells(state.grid), Content::Leaf(Some(*id)))
+                let mut min = w.limits.minimum_cells(state.grid);
+                // Round 30% of the original layout width once, even inside nested groups.
+                let columns = u64::from(state.view.size()[0] / state.grid[0]);
+                min[0] = min[0].max(((columns * 3 + 5) / 10) as u32);
+                (min, Content::Leaf(Some(*id)))
             }
             Layout::Empty => ([1; 2], Content::Leaf(None)),
             Layout::Horizontal(items) | Layout::Vertical(items) | Layout::Overlay(items) => {
@@ -680,8 +684,11 @@ mod tests {
         let p = layout("call A#12 | _ | B#24", &s).expect("valid layout");
         assert_eq!(
             p.tiles.iter().map(|t| t.rect.size()[0]).collect::<Vec<_>>(),
-            [60, 30, 30]
+            [60, 20, 40]
         );
+        assert!(layout("call A#12 | B#24:3", &s).is_err());
+        let nested = layout("call _ | (A#12 | B#24)", &s).expect("nested layout");
+        assert_eq!(nested.tiles[2].rect.size()[0], 40);
         let p = layout("call (A#12 + B#24) | _:3 | _", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect, p.tiles[1].rect);
         assert_eq!(p.tiles[1].id, Some(24));
