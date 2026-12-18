@@ -30,6 +30,7 @@ Window は World に置く。特定の Viewport に所属せず、配置、重�
 - タイトルバーからの最大化、全画面、WMC の `resize <target> full` と単独の `call` は、操作先 Viewport 全体に収まるグリッドを中央に配置する。パネルの予約領域は差し引かない。アプリのサイズ制約を守り、配置できなければ要求を拒否する。最大化・全画面の状態は別々に通知し、両方を解除すると最初の Rect に戻す。カメラ移動、別の Viewport からの観測、Seat の切り替えでは再配置しない。
 - `shortcuts.maximize`（Mod + F）と `shortcuts.fullscreen`（Mod + Shift + F）はフォーカス中の Window に [WMC](wmc.md) と同じ切り替えを行う。アプリからの明示的な設定・解除要求も同じ配置計算を使う。
 - 最大化・全画面でも Mod + Ctrl の矢印とマウス、XDG move、WMC の `place` で移動できる。状態と寸法は保ち、復元用 Rect も同量移動する。対話的なリサイズと Swap は通常状態に限定する。
+- 最小化するときは対象だけを World の重なり順の最前面に移して隠す。Mod + Tab は全 Seat 共通で、最後に最小化した Window から順に復元する。WMC やアプリからの最小化も同じ順序に含める。すでに最小化中の Window への再要求では順序を変えない。
 
 ## Viewport と倍率
 

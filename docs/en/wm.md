@@ -30,6 +30,7 @@ A Window is placed in World. It does not belong to a particular Viewport: its pl
 - Title bar maximization, fullscreen, WMC `resize <target> full`, and a single-window `call` use the same centered grid within the entire target Viewport, including panel reservations. Respect client size constraints and reject impossible placements. Report maximized and fullscreen states separately. Clearing both restores the original Rect. Moving a camera, observing from another Viewport, or changing Seats does not reposition the Window.
 - `shortcuts.maximize` (Mod + F) and `shortcuts.fullscreen` (Mod + Shift + F) apply the same toggles as [WMC](wmc.md) to the focused Window. Explicit application requests use the same placement calculation.
 - Allow Mod + Ctrl with arrows or mouse motion, XDG move and WMC `place` while maximized or fullscreen. Preserve state and size and translate the restore Rect by the same delta. Interactive resizing and Swap require a normal Window.
+- On minimize, move only the target to the front of the World stacking order and hide it. Mod + Tab restores the most recently minimized Window first across all Seats. WMC and application requests follow the same rule. Repeated requests for an already minimized Window leave the order unchanged.
 
 ## Viewport and Scale
 

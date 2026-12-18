@@ -215,13 +215,7 @@ impl AxialWm {
             }
         }
         if !children.contains_key(&id) {
-            let index = self
-                .windows
-                .iter()
-                .position(|w| w.id == id)
-                .expect("raised window is in the stacking order");
-            if index + 1 != self.windows.len() {
-                self.windows[index..].rotate_left(1);
+            if self.raise_one(id) {
                 actions.push(Action::Redraw);
             }
             return id;
@@ -243,6 +237,20 @@ impl AxialWm {
         }
         self.raise_group(group, actions);
         focus
+    }
+
+    // Back to front. Only the selected window changes rank relative to the others.
+    fn raise_one(&mut self, id: WindowId) -> bool {
+        let index = self
+            .windows
+            .iter()
+            .position(|w| w.id == id)
+            .expect("raised window is in the stacking order");
+        if index + 1 == self.windows.len() {
+            return false;
+        }
+        self.windows[index..].rotate_left(1);
+        true
     }
 
     fn raise_group(&mut self, group: Vec<WindowId>, actions: &mut Vec<Action>) {
@@ -274,6 +282,8 @@ impl AxialWm {
         if was_resizing {
             actions.push(self.window(id).configure(resizing(false)));
         }
+        // top(desktop, true) now restores in reverse hide order, across all seats.
+        self.raise_one(id);
         self.start_window(id, actions).set_minimized(true, actions);
         if desktop.focused_window == Some(id) {
             self.focus(self.top(desktop, false), desktop, None, actions);

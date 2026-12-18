@@ -111,7 +111,7 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | Keys | Action |
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
-| Mod + H / Mod + Tab | Minimize / restore |
+| Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first |
 | Mod + F / Mod + Shift + F | Toggle maximization / fullscreen |
 | Mod + Q | Close the selected window |
 | Mod + 0 | Reset the camera to the origin |

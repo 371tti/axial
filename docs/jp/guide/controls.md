@@ -111,7 +111,7 @@
 | キー | 操作 |
 |---|---|
 | Mod + Enter / Home + Enter | Alacritty / 設定した端末（既定は Konsole）を開く |
-| Mod + H / Mod + Tab | 最小化 / 復元 |
+| Mod + H / Mod + Tab | 最小化 / 最後に最小化したウィンドウから順に復元 |
 | Mod + F / Mod + Shift + F | 最大化 / 全画面を切り替える |
 | Mod + Q | 選択中のウィンドウを閉じる |
 | Mod + 0 | カメラを原点に戻す |
