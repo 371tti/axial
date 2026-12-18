@@ -6,9 +6,9 @@ By default, either **Super** key acts as **Mod**. Left-click a window to select 
 
 ## Move and resize
 
-Each row shows the desktop before and after a shortcut. The blue frame marks the area visible on screen. The yellow window **A** is selected. **B** stays in place.
+Each row shows the desktop before and after a shortcut. The light blue frame marks the viewport. The brighter blue border marks the focused window **A**. **B** stays in place.
 
-![With the right arrow, the top row moves only the frame, the middle row moves the frame and A, and the bottom row extends the right edge of A.](../../assets/window-controls.svg)
+![With the right arrow, the top row moves only the viewport, the middle row moves the viewport and A, and the bottom row extends the right edge of A.](../../assets/window-controls.svg)
 
 | Keys | What changes |
 |---|---|
@@ -18,7 +18,7 @@ Each row shows the desktop before and after a shortcut. The blue frame marks the
 
 **With a mouse**, replace the arrow keys with mouse movement. No button is needed. Hold Mod + Ctrl + Alt to move and resize at once. Movement and resizing snap to the grid.
 
-Holding Mod zooms out around the center of the screen. Scroll to zoom around the pointer. Release Mod to return to 100% zoom inside the blue frame.
+Holding Mod zooms out around the center of the screen. Scroll to zoom around the pointer. Release Mod to return to 100% zoom inside the light blue frame.
 
 ## Common shortcuts
 

@@ -1,52 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="856" height="456" viewBox="0 0 856 456" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="432" viewBox="0 0 816 432" role="img" aria-labelledby="title desc">
   <title id="title">Axial · Mod + →</title>
-  <desc id="desc">The blue viewport moves right alone, moves with window A, or stays put while A expands to the right. Window B stays in place.</desc>
+  <desc id="desc">The light blue viewport moves right alone, moves with the blue-bordered window A, or stays put while A expands to the right. Window B stays in place.</desc>
   <defs>
-    <pattern id="grid" width="24" height="24" y="12" patternUnits="userSpaceOnUse">
-      <path d="M0 24V0H24" fill="none" stroke="#3d4c61" stroke-width="1.4"/>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 0H24M0 0V24" stroke="white" stroke-opacity=".12" stroke-width="2"/>
     </pattern>
-    <g id="world">
-      <rect width="288" height="120" rx="9" fill="#1b2636"/>
-      <rect width="288" height="120" rx="9" fill="url(#grid)"/>
+    <rect id="viewport" x="24" y="24" width="216" height="96" fill="none" stroke="#9ecfff" stroke-opacity=".6" stroke-width="2"/>
+    <style>
+      text { fill: #e6e8ec }
+      .focused { stroke: #188aff; stroke-width: 3 }
+    </style>
+    <g id="desktop">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect x="168" y="48" width="48" height="48"/>
+      <text x="192" y="78">B</text>
     </g>
-    <rect id="view" x="24" y="12" width="216" height="96" rx="4" fill="#62b7ff" fill-opacity=".09" stroke="#6ac7ff" stroke-width="3"/>
     <g id="a">
-      <rect x="72" y="36" width="48" height="48" rx="5" fill="#ffca74"/>
-      <text x="96" y="68">A</text>
-    </g>
-    <g id="b">
-      <rect x="168" y="36" width="48" height="48" rx="5" fill="#92d8c9"/>
-      <text x="192" y="68">B</text>
+      <rect class="focused" x="72" y="48" width="48" height="48"/>
+      <text x="96" y="78">A</text>
     </g>
     <g id="before">
-      <use xlink:href="#world"/><use xlink:href="#view"/><use xlink:href="#a"/><use xlink:href="#b"/>
+      <use xlink:href="#desktop"/>
+      <use xlink:href="#viewport"/>
+      <use xlink:href="#a"/>
     </g>
-    <path id="arrow" d="M-44 0H44m-9-8 9 8-9 8" fill="none" stroke="#acbed4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
   </defs>
-  <rect width="856" height="456" rx="16" fill="#101927"/>
-  <g font-family="DejaVu Sans, sans-serif" text-anchor="middle" font-size="22" font-weight="bold" fill="#152136">
-    <use xlink:href="#before" x="24" y="24"/>
-    <use xlink:href="#before" x="24" y="168"/>
-    <use xlink:href="#before" x="24" y="312"/>
-    <g transform="translate(544 24)">
-      <use xlink:href="#world"/><use xlink:href="#view" x="24"/><use xlink:href="#a"/><use xlink:href="#b"/>
+  <rect width="816" height="432" fill="#141619"/>
+  <g font-family="DejaVu Sans, sans-serif" font-size="18" text-anchor="middle">
+    <g fill="#383c42">
+      <use xlink:href="#before" x="12"/>
+      <use xlink:href="#before" x="12" y="144"/>
+      <use xlink:href="#before" x="12" y="288"/>
+      <g transform="translate(516 0)">
+        <use xlink:href="#desktop"/>
+        <use xlink:href="#viewport" x="24"/>
+        <use xlink:href="#a"/>
+      </g>
+      <g transform="translate(516 144)">
+        <use xlink:href="#desktop"/>
+        <use xlink:href="#viewport" x="24"/>
+        <use xlink:href="#a" x="24"/>
+      </g>
+      <g transform="translate(516 288)">
+        <use xlink:href="#desktop"/>
+        <use xlink:href="#viewport"/>
+        <rect class="focused" x="72" y="48" width="72" height="48"/>
+        <text x="108" y="78">A</text>
+      </g>
     </g>
-    <g transform="translate(544 168)">
-      <use xlink:href="#world"/><use xlink:href="#view" x="24"/><use xlink:href="#a" x="24"/><use xlink:href="#b"/>
-    </g>
-    <g transform="translate(544 312)">
-      <use xlink:href="#world"/><use xlink:href="#view"/>
-      <rect x="72" y="36" width="72" height="48" rx="5" fill="#ffca74"/>
-      <text x="108" y="68">A</text>
-      <use xlink:href="#b"/>
-    </g>
-    <g fill="#f1f5fc" font-size="19" transform="translate(428 0)">
-      <text y="78">Mod + →</text>
-      <text y="222">Mod + Ctrl + →</text>
-      <text y="366">Mod + Alt + →</text>
-      <use xlink:href="#arrow" y="100"/>
-      <use xlink:href="#arrow" y="244"/>
-      <use xlink:href="#arrow" y="388"/>
-    </g>
+    <text x="408" y="78">Mod + →</text>
+    <text x="408" y="222">Mod + Ctrl + →</text>
+    <text x="408" y="366">Mod + Alt + →</text>
   </g>
 </svg>

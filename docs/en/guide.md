@@ -27,7 +27,7 @@ If prompted to register Axial with ChatGPT or Codex, press **Enter** to skip. Re
 
 1. Log out and select **Axial** on the login screen. The default desktop starts without a panel or launcher.
 2. Press **Super + Enter** to open Alacritty. Super is usually the Windows logo key.
-3. Hold **Super** and move the mouse without pressing a button. Release Super to fill the screen with the area inside the blue frame.
+3. Hold **Super** and move the mouse without pressing a button. Release Super to fill the screen with the area inside the light blue frame.
 4. If you lose sight of the terminal, press **Super + M** → type `alac` → **Tab** → **Enter** to return to it.
 
 Save your work before pressing **Ctrl + Alt + Esc** to end the Axial session.
