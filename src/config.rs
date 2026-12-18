@@ -1,6 +1,6 @@
 use std::{error::Error, fs, io, path::PathBuf};
 
-use axial_core::{KeyboardConfig, Options};
+use axial_core::{Decorations, KeyboardConfig, Options};
 use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Length, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
@@ -18,6 +18,7 @@ enum Theme {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     rotations: std::collections::BTreeMap<String, u16>,
+    decorations: Decorations,
     keyboard: KeyboardConfig,
     ime: Ime,
     terminal: Vec<String>,
@@ -48,6 +49,7 @@ enum Ime {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            decorations: Decorations::default(),
             keyboard: KeyboardConfig::default(),
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
@@ -112,7 +114,8 @@ impl Config {
     }
 
     pub fn reload(self, original: &Self, wm: &mut AxialWm) -> Result<Option<u8>, Box<dyn Error>> {
-        if self.keyboard != original.keyboard
+        if self.decorations != original.decorations
+            || self.keyboard != original.keyboard
             || self.ime != original.ime
             || self.shell != original.shell
             || self.shell_helpers != original.shell_helpers
@@ -192,6 +195,7 @@ impl Config {
         options.thumbnail_fps = self.thumbnail_fps;
         options.preallocated_seats = self.preallocated_seats;
         options.shell = self.shell.into_iter().map(Into::into).collect();
+        options.decorations = self.decorations;
         options.keyboard = self.keyboard;
         options.im_module = match self.ime {
             Ime::Fcitx5 => Some("fcitx".into()),

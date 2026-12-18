@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub mod keys;
 mod length;
 pub use length::Length;
+mod window;
+pub use window::{Fill, WindowAction, WindowChange};
 mod rect;
 pub use rect::Rect;
 
@@ -21,6 +23,7 @@ pub struct Window {
     #[serde(flatten)]
     pub limits: SizeLimits,
     pub minimized: bool,
+    pub fill: Option<Fill>,
 }
 
 /// Pixel limits normalized when reading XDG hints, including the protocol size cap.
@@ -78,8 +81,25 @@ pub struct Plan {
     pub revision: u64,
     pub viewport: usize,
     pub view: Rect,
-    pub destination: Option<Rect>,
+    pub kind: PlanKind,
     pub tiles: Vec<Tile>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanKind {
+    Layout,
+    Place,
+    Move(Rect),
+    Window(WindowAction),
+}
+
+impl Plan {
+    pub fn destination(&self) -> Option<Rect> {
+        match self.kind {
+            PlanKind::Move(rect) => Some(rect),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -126,22 +146,44 @@ impl State {
         self.windows.iter().find(|w| w.id == id)
     }
 
+    pub fn action_rect(&self, w: &Window, action: WindowAction) -> Result<Rect, &'static str> {
+        action
+            .change(w.fill, w.minimized)
+            .target(w.fill, w.rect, || w.limits.full(self.view, self.grid))
+            .map(|(rect, _)| rect)
+            .ok_or("Window cannot fill this viewport")
+    }
+
     /// Check the whole transaction before the WM touches placement or stacking.
     pub fn validate(&self, plan: &Plan) -> Result<(), &'static str> {
         if (plan.revision, plan.viewport, plan.view) != (self.revision, self.viewport, self.view) {
             return Err("Windows changed. Review the new preview and press Enter again.");
         }
-        // A camera move previews the original window, even if its size is off-grid.
-        if let Some(dest) = plan.destination {
+        if plan.kind != PlanKind::Layout {
             let [Tile { id: Some(id), rect }] = plan.tiles.as_slice() else {
-                return Err("Invalid camera movement");
+                return Err("Expected one window");
             };
-            if self.window(*id).ok_or("Window closed")?.rect != *rect
-                || dest != self.view.revealing(*rect, self.grid, None)
-            {
-                return Err("Invalid camera movement");
+            let w = self.window(*id).ok_or("Window closed")?;
+            match plan.kind {
+                PlanKind::Move(dest) => {
+                    return (*rect == w.rect
+                        && dest == self.view.revealing(w.rect, self.grid, None))
+                    .then_some(())
+                    .ok_or("Invalid camera movement");
+                }
+                PlanKind::Window(action) => {
+                    return (*rect == self.action_rect(w, action)?)
+                        .then_some(())
+                        .ok_or("Invalid window operation");
+                }
+                _ => {
+                    if let Some(fill) = w.fill
+                        && (rect.size() != w.rect.size() || fill.moved(w.rect, *rect).is_none())
+                    {
+                        return Err("Invalid move of a maximized or fullscreen window");
+                    }
+                }
             }
-            return Ok(());
         }
         let mut ids = std::collections::HashSet::new();
         for &Tile { id, rect } in &plan.tiles {

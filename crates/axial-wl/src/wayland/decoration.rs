@@ -1,4 +1,4 @@
-//! Axial leaves title bars and window borders to the application.
+//! Negotiate decorations without cropping application content.
 use super::{ProtocolState, ToplevelSurface, WlSurface};
 use smithay::{
     reexports::{
@@ -16,6 +16,14 @@ use smithay::{
     },
     wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decorations {
+    #[default]
+    None,
+    Client,
+}
 
 smithay::delegate_xdg_decoration!(ProtocolState);
 smithay::delegate_kde_decoration!(ProtocolState);
@@ -42,7 +50,11 @@ impl XdgDecorationHandler for ProtocolState {
                 .expect("XDG toplevel state lock is not poisoned")
                 .initial_decoration_configure_sent = false;
         });
-        top.with_pending_state(|state| state.decoration_mode = Some(Mode::ClientSide));
+        let mode = match self.decorations {
+            Decorations::None => Mode::ServerSide,
+            Decorations::Client => Mode::ClientSide,
+        };
+        top.with_pending_state(|state| state.decoration_mode = Some(mode));
         configure(&top);
     }
 
@@ -62,13 +74,22 @@ fn configure(top: &ToplevelSurface) {
     }
 }
 
+impl Decorations {
+    fn kde(self) -> KdeMode {
+        match self {
+            Self::None => KdeMode::None,
+            Self::Client => KdeMode::Client,
+        }
+    }
+}
+
 impl KdeDecorationHandler for ProtocolState {
     fn kde_decoration_state(&self) -> &KdeDecorationState {
         &self.kde_decoration
     }
 
     fn new_decoration(&mut self, _: &WlSurface, decoration: &OrgKdeKwinServerDecoration) {
-        decoration.mode(KdeMode::Client);
+        decoration.mode(self.decorations.kde());
     }
 
     fn request_mode(
@@ -77,11 +98,15 @@ impl KdeDecorationHandler for ProtocolState {
         decoration: &OrgKdeKwinServerDecoration,
         mode: WEnum<KdeMode>,
     ) {
-        // A client can acknowledge our choice with request_mode(Client).
-        match mode {
-            WEnum::Value(KdeMode::Server) => decoration.mode(KdeMode::Client),
-            WEnum::Value(KdeMode::None) => decoration.mode(KdeMode::None),
-            _ => (),
+        // Do not echo an acknowledgement of the mode we already sent.
+        if let WEnum::Value(requested) = mode
+            && requested != self.decorations.kde()
+        {
+            decoration.mode(if requested == KdeMode::None {
+                requested
+            } else {
+                self.decorations.kde()
+            });
         }
     }
 }

@@ -454,6 +454,10 @@ const MODE: OutputMode = OutputMode {
     refresh_millihz: 60_000,
 };
 
+fn test_server(name: &str) -> Result<WaylandControl> {
+    WaylandControl::new(name, MODE, &Default::default(), Default::default())
+}
+
 fn read_events(conn: &Connection) -> std::result::Result<usize, WaylandError> {
     conn.prepare_read()
         .expect("test client has dispatched pending events before reading")
@@ -502,7 +506,7 @@ fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     let peer = server.input_method_socket()?;
     let (_ime, _, _, ime) = registry_for(&mut server, peer.into())?;
     let (_app, _, _, app) = connect(&mut server, &socket, &path)?;
@@ -524,7 +528,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
     let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
     let mut queue = conn.new_event_queue::<Client>();
@@ -675,7 +679,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
 
 #[test]
 fn detached_launch_requires_a_single_unused_seat_hint() -> Result<()> {
-    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
     server.select_seat(1);
     server.note_launch();
@@ -707,7 +711,7 @@ fn keyboard_advertises_repeat_rate_and_delay_in_wire_order() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &keyboard)?;
+        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &keyboard, Default::default())?;
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();
@@ -735,7 +739,7 @@ fn layer_size_validation_ends_at_role_destruction_and_resumes_on_reuse() -> Resu
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
     let comp: wl_compositor::WlCompositor =
         registry.bind(client.globals["wl_compositor"], 5, &qh, ());
@@ -777,7 +781,7 @@ fn invalid_geometry_and_size_hints_only_disconnect_the_offending_client() -> Res
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     for case in 0..4 {
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
@@ -824,7 +828,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     let surfaces = |server: &mut WaylandControl| -> Result<_> {
         let (conn, qh, registry, client) = connect(server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
@@ -892,7 +896,7 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let size = [MODE.width, MODE.height];
-    let mut control = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut control = test_server("DP-5-Viewport")?;
     control.enable_background_effect();
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("wayland");
@@ -1845,35 +1849,49 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
 }
 
 #[test]
-fn client_decorations_are_configured_before_surface_even_after_recreation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("wayland");
-    let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
-    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
-    let mut queue = conn.new_event_queue::<Client>();
-    let qh = queue.handle();
-    let comp: wl_compositor::WlCompositor =
-        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
-    let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 3, &qh, ());
-    let manager: ZxdgDecorationManagerV1 =
-        registry.bind(client.globals["zxdg_decoration_manager_v1"], 1, &qh, ());
-    let root = comp.create_surface(&qh, ());
-    let shell = xdg.get_xdg_surface(&root, &qh, ());
-    let top = shell.get_toplevel(&qh, ());
-    for _ in 0..2 {
-        let decoration = manager.get_toplevel_decoration(&top, &qh, ());
-        decoration.set_mode(deco::Mode::ServerSide);
-        root.commit();
-        conn.flush()?;
-        server.dispatch();
-        server.flush()?;
-        read_events(&conn)?;
-        queue.dispatch_pending(&mut client)?;
-        assert!(client.configured);
-        assert_eq!(client.decoration.take(), Some(deco::Mode::ClientSide));
-        client.configured = false;
-        decoration.destroy();
+fn decorations_are_configured_before_surface_even_after_recreation() -> Result<()> {
+    use axial_wl::Decorations;
+    for (policy, requested, expected) in [
+        (
+            Decorations::None,
+            deco::Mode::ClientSide,
+            deco::Mode::ServerSide,
+        ),
+        (
+            Decorations::Client,
+            deco::Mode::ServerSide,
+            deco::Mode::ClientSide,
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default(), policy)?;
+        let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let xdg: xdg_wm_base::XdgWmBase = registry.bind(client.globals["xdg_wm_base"], 3, &qh, ());
+        let manager: ZxdgDecorationManagerV1 =
+            registry.bind(client.globals["zxdg_decoration_manager_v1"], 1, &qh, ());
+        let root = comp.create_surface(&qh, ());
+        let shell = xdg.get_xdg_surface(&root, &qh, ());
+        let top = shell.get_toplevel(&qh, ());
+        for _ in 0..2 {
+            let decoration = manager.get_toplevel_decoration(&top, &qh, ());
+            decoration.set_mode(requested);
+            root.commit();
+            conn.flush()?;
+            server.dispatch();
+            server.flush()?;
+            read_events(&conn)?;
+            queue.dispatch_pending(&mut client)?;
+            assert!(client.configured);
+            assert_eq!(client.decoration.take(), Some(expected));
+            client.configured = false;
+            decoration.destroy();
+        }
     }
     Ok(())
 }
@@ -1883,7 +1901,7 @@ fn clipboard_helpers_do_not_gain_shell_or_capture_access() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     server.enable_screencopy(true, &[], None);
     let (_, _, _, app) = connect(&mut server, &socket, &path)?;
     let mut registry = |role| -> Result<_> {
@@ -1957,7 +1975,7 @@ mod foreign {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let mut server = test_server("DP-5-Viewport")?;
         let (owner, _, reg, mut a) = connect(&mut server, &socket, &path)?;
         let mut queue = owner.new_event_queue::<Client>();
         let qh = queue.handle();
@@ -2028,7 +2046,7 @@ fn only_the_confirmed_owner_can_unlock_after_all_outputs_are_covered() -> Result
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     server.add_output("DP-6-Viewport", MODE)?;
     server.enable_screencopy(true, &[], None);
     let independent = CaptureSource::Virtual(2);
@@ -2126,7 +2144,7 @@ fn only_primary_seat_drives_shell_lock_indicators() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     let stream = UnixStream::connect(&path)?;
     server.accept(&socket, |pid| {
         (pid == std::process::id()).then_some(axial_wl::ClientRole::Shell)
@@ -2176,7 +2194,7 @@ fn idle_inhibition_does_not_mask_input_only_or_mix_seats() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
-    let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+    let mut server = test_server("DP-5-Viewport")?;
     let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();
@@ -2280,7 +2298,7 @@ mod output_management {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let mut server = test_server("DP-5-Viewport")?;
         server.enable_output_management();
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
@@ -2320,7 +2338,7 @@ delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
 
 #[test]
 fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
-    let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+    let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
     server.set_independent_seat(1, true);
     let peer = server.input_method_socket()?;
@@ -2449,7 +2467,7 @@ mod workspace {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("test", MODE, &Default::default())?;
+        let mut server = test_server("test")?;
         server.publish_viewport(2, "temporary", [320, 200]);
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let _output: WlOutput = registry.bind(client.globals["wl_output"], 4, &qh, ());
@@ -2468,7 +2486,7 @@ mod workspace {
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
         for output_first in [true, false] {
-            let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+            let mut server = test_server("DP-5-Viewport")?;
             let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
             let mut queue = conn.new_event_queue::<Client>();
             let qh = queue.handle();
@@ -2529,7 +2547,7 @@ mod xdg_extras {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let mut server = test_server("DP-5-Viewport")?;
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let comp: wl_compositor::WlCompositor =
             registry.bind(client.globals["wl_compositor"], 5, &qh, ());
@@ -2600,7 +2618,7 @@ mod xdg_extras {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let mut server = test_server("DP-5-Viewport")?;
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let manager: Manager =
             registry.bind(client.globals["xdg_toplevel_icon_manager_v1"], 1, &qh, ());
@@ -2632,7 +2650,7 @@ mod xdg_extras {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default())?;
+        let mut server = test_server("DP-5-Viewport")?;
         server.enable_system_bell();
         let (conn, qh, registry, client) = connect(&mut server, &socket, &path)?;
         let bell: Bell = registry.bind(client.globals["xdg_system_bell_v1"], 1, &qh, ());

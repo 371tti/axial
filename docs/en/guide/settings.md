@@ -61,6 +61,10 @@ Mix the same units as [WMC `resize`](../wmc.md). Integers count grid cells, `px`
 
 Changes apply to windows opened after saving. Axial rounds dimensions to grid cells and accounts for panels and application size limits. Popups and fixed-size windows retain their own dimensions.
 
+### Title bars
+
+The default `decorations: none` hides title bars in applications that support decoration negotiation. Set `decorations: client` at the top level of `config.yaml` and restart Axial to use application title bars. Tabs and headers embedded in application content remain visible.
+
 ### Run X11 applications
 
 Install `xwayland-satellite` with `-listenfd` support and `Xwayland`. Enable the following top-level setting in `config.yaml`, then log back into Axial.
@@ -79,6 +83,11 @@ You only need to include settings you want to change. This example binds the ter
 terminal: [konsole, --separate]
 shortcuts:
   terminal: Mod+Shift+Enter
+  maximize: Mod+F
+  fullscreen: Mod+Shift+F
+  minimize: Mod+H
+  restore: Mod+Tab
+  close: Mod+Q
   left: J
   right: L
   up: I

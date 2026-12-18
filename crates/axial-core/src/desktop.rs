@@ -143,6 +143,7 @@ impl DesktopView<'_> {
             rect: Default::default(),
             limits,
             minimized: false,
+            fill: None,
         })
     }
 

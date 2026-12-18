@@ -1031,7 +1031,7 @@ Exposed to applications when the IME socket is initialized.
 ### xdg-decoration-unstable-v1
 
 - [x] `zxdg_decoration_manager_v1` Creates an object for managing the window decoration mode.
-- [x] `zxdg_toplevel_decoration_v1` Publishes v1 and reports ClientSide even when server-side decorations are requested.
+- [x] `zxdg_toplevel_decoration_v1` Reports ServerSide (no decoration) or ClientSide according to `decorations`.
 
 <details>
 <summary>Requests and events</summary>

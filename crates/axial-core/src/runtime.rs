@@ -68,6 +68,7 @@ pub struct Options {
     pub xwayland: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
+    pub decorations: crate::Decorations,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
 }
@@ -188,7 +189,7 @@ pub fn run<W: WindowManager + 'static>(
         )
     };
     let size = [mode.width, mode.height];
-    let mut control = WaylandControl::new(&primary, mode, &options.keyboard)?;
+    let mut control = WaylandControl::new(&primary, mode, &options.keyboard, options.decorations)?;
     if output.is_some() {
         control.enable_output_management();
     }

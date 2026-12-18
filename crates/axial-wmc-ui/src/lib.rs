@@ -227,9 +227,7 @@ impl App {
             .and_then(|cmd| plan(&cmd, state))
             .map_err(|e| {
                 if self.diagnostic.is_none()
-                    && !axial_wmc::COMMANDS
-                        .iter()
-                        .any(|name| name.starts_with(line.text.trim()))
+                    && !axial_wmc::commands().any(|name| name.starts_with(line.text.trim()))
                 {
                     self.diagnostic = Some(e)
                 }

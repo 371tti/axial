@@ -28,6 +28,8 @@ A Window is placed in World. It does not belong to a particular Viewport: its pl
 - If resizable, align to the grid within size constraints and request the corresponding size with Configure. A fixed-size Window keeps its actual size and aligns its position.
 - If the request cannot be met, place the content, accounting for Surface scale and Window Geometry, inside the Rect at its normal scale. Smaller content may leave margins. Do not stretch it to fill them. Temporary scaling during a transition is allowed.
 - Title bar maximization, fullscreen, WMC `resize <target> full`, and a single-window `call` use the same centered grid within the entire target Viewport, including panel reservations. Respect client size constraints and reject impossible placements. Report maximized and fullscreen states separately. Clearing both restores the original Rect. Moving a camera, observing from another Viewport, or changing Seats does not reposition the Window.
+- `shortcuts.maximize` (Mod + F) and `shortcuts.fullscreen` (Mod + Shift + F) apply the same toggles as [WMC](wmc.md) to the focused Window. Explicit application requests use the same placement calculation.
+- Allow Mod + Ctrl with arrows or mouse motion, XDG move and WMC `place` while maximized or fullscreen. Preserve state and size and translate the restore Rect by the same delta. Interactive resizing and Swap require a normal Window.
 
 ## Viewport and Scale
 

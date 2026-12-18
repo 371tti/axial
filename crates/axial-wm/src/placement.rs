@@ -1,6 +1,6 @@
 //! Window placement, stacking and restore state shared by client requests and WMC.
 use super::*;
-use axial_management::{Plan, State};
+use axial_management::{Fill, Plan, PlanKind, State};
 
 pub(super) struct Window {
     pub(super) id: WindowId,
@@ -8,49 +8,6 @@ pub(super) struct Window {
     pub(super) minimized: bool,
     fill: Option<Fill>,
     pub(super) motion: Option<animation::WindowMotion>,
-}
-
-/// Maximize and fullscreen share one restore rectangle until both are cleared.
-#[derive(Clone, Copy)]
-struct Fill {
-    restore: Rect,
-    maximized: bool,
-    fullscreen: bool,
-}
-
-impl Fill {
-    /// Resolve the entire transition before changing the window. A repeated
-    /// request keeps its World position even when another seat moved the view.
-    fn resolve(
-        current: Option<Self>,
-        rect: Rect,
-        change: &ConfigureRequest,
-        full: impl FnOnce() -> Option<Rect>,
-    ) -> Option<(Rect, Option<Self>)> {
-        let maximized = change
-            .maximized
-            .unwrap_or_else(|| current.is_some_and(|f| f.maximized));
-        let fullscreen = change
-            .fullscreen
-            .unwrap_or_else(|| current.is_some_and(|f| f.fullscreen));
-        let restore = current.map_or(rect, |f| f.restore);
-        if !maximized && !fullscreen {
-            return Some((restore, None));
-        }
-        let target = if current.is_some_and(|f| f.fullscreen == fullscreen) {
-            rect
-        } else {
-            full()?
-        };
-        Some((
-            target,
-            Some(Self {
-                restore,
-                maximized,
-                fullscreen,
-            }),
-        ))
-    }
 }
 
 impl Window {
@@ -86,8 +43,20 @@ impl Window {
         self.fill.is_some_and(|f| f.fullscreen)
     }
 
-    pub(super) fn movable(&self) -> bool {
+    pub(super) fn normal(&self) -> bool {
         !self.minimized && self.fill.is_none()
+    }
+
+    fn reposition(&mut self, rect: Rect, animation: AnimationConfig, now: Instant) -> bool {
+        if let Some(fill) = self.fill {
+            let Some(moved) = fill.moved(self.rect, rect) else {
+                return false;
+            };
+            self.fill = Some(moved);
+        }
+        self.retarget(animation, now);
+        self.rect = rect;
+        true
     }
 
     fn set_minimized(&mut self, minimized: bool, actions: &mut Vec<Action>) {
@@ -294,12 +263,7 @@ impl AxialWm {
             .map(|w| w.id)
     }
 
-    pub(super) fn hide(
-        &mut self,
-        id: WindowId,
-        desktop: &DesktopView<'_>,
-        actions: &mut Vec<Action>,
-    ) {
+    fn hide(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
         let mut was_resizing = false;
         for seat in &mut self.seats {
             if seat.gesture.target == Some(id) {
@@ -327,9 +291,9 @@ impl AxialWm {
         self.focus(Some(focus), desktop, None, actions);
     }
 
-    pub(super) fn focused_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
+    pub(super) fn focused_normal_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
         let id = desktop.focused_window?;
-        self.windows.iter().position(|w| w.id == id && w.movable())
+        self.windows.iter().position(|w| w.id == id && w.normal())
     }
 
     pub(super) fn request(
@@ -339,24 +303,71 @@ impl AxialWm {
         desktop: &DesktopView,
         actions: &mut Vec<Action>,
     ) {
-        let mut change = ConfigureRequest::default();
-        match request {
-            ToplevelRequest::Close => return actions.push(Action::Close(id)),
-            ToplevelRequest::Minimized(value) if self.window(id).minimized == value => return,
-            ToplevelRequest::Minimized(true) => return self.hide(id, desktop, actions),
-            ToplevelRequest::Minimized(false) => {
+        let change = match request {
+            ToplevelRequest::Close => WindowChange::Close,
+            ToplevelRequest::Minimized(v) => WindowChange::Minimized(v),
+            ToplevelRequest::Maximized(v) => WindowChange::Fill {
+                maximized: Some(v),
+                fullscreen: None,
+            },
+            ToplevelRequest::Fullscreen(v) => WindowChange::Fill {
+                maximized: None,
+                fullscreen: Some(v),
+            },
+        };
+        self.change_window(id, change, desktop, actions);
+    }
+
+    pub(super) fn window_action(
+        &mut self,
+        id: WindowId,
+        action: WindowAction,
+        desktop: &DesktopView,
+        actions: &mut Vec<Action>,
+    ) {
+        let w = self.window(id);
+        let change = action.change(w.fill, w.minimized);
+        // Explicit user restores also reveal and focus the target.
+        if matches!(change, WindowChange::Minimized(false)) {
+            return self.show(id, desktop, actions);
+        }
+        let reveal = w.minimized && matches!(change, WindowChange::Fill { .. });
+        self.change_window(id, change, desktop, actions);
+        if reveal {
+            self.show(id, desktop, actions);
+        }
+    }
+
+    fn change_window(
+        &mut self,
+        id: WindowId,
+        change: WindowChange,
+        desktop: &DesktopView,
+        actions: &mut Vec<Action>,
+    ) {
+        let request = match change {
+            WindowChange::Close => return actions.push(Action::Close(id)),
+            WindowChange::Minimized(value) if self.window(id).minimized == value => return,
+            WindowChange::Minimized(true) => return self.hide(id, desktop, actions),
+            WindowChange::Minimized(false) => {
                 return self.start_window(id, actions).set_minimized(false, actions);
             }
-            ToplevelRequest::Maximized(value) => change.maximized = Some(value),
-            ToplevelRequest::Fullscreen(value) => change.fullscreen = Some(value),
-        }
+            WindowChange::Fill {
+                maximized,
+                fullscreen,
+            } => ConfigureRequest {
+                maximized,
+                fullscreen,
+                ..Default::default()
+            },
+        };
         if self.seats[desktop.seat].gesture.target == Some(id) {
             self.finish(desktop, actions);
         }
         let view = self.viewport(desktop.viewport);
         let grid = self.grid;
         let window = self.window(id);
-        let Some((target, fill)) = Fill::resolve(window.fill, window.rect, &change, || {
+        let Some((target, fill)) = change.target(window.fill, window.rect, || {
             desktop
                 .size_limits(id)
                 .expect("configured window belongs to the desktop")
@@ -365,7 +376,7 @@ impl AxialWm {
             return actions.push(window.configure(ConfigureRequest::default()));
         };
         window.fill = fill;
-        self.place(id, target, change, actions);
+        self.place(id, target, request, actions);
     }
 
     pub(super) fn place(
@@ -389,8 +400,12 @@ impl AxialWm {
         delta: [i64; 2],
         actions: &mut Vec<Action>,
     ) -> bool {
-        if let Some(rect) = self.window(id).rect.translated(delta) {
-            self.start_window(id, actions).rect = rect;
+        let animation = self.animation;
+        let w = self.window(id);
+        if let Some(rect) = w.rect.translated(delta)
+            && w.reposition(rect, animation, Instant::now())
+        {
+            actions.push(Action::Redraw);
             return true;
         }
         false
@@ -427,6 +442,7 @@ impl AxialWm {
                 let mut info = desktop.management_window(w.id)?;
                 info.rect = w.rect;
                 info.minimized = w.minimized;
+                info.fill = w.fill;
                 Some(info)
             })
             .collect();
@@ -451,7 +467,11 @@ impl AxialWm {
                 .find(|w| w.id.get() == raw)
                 .expect("validated tile names a live window");
             let id = window.id;
-            if let Some(target) = plan.destination {
+            if let PlanKind::Window(action) = plan.kind {
+                self.window_action(id, action, desktop, &mut actions);
+                return actions;
+            }
+            if let PlanKind::Move(target) = plan.kind {
                 if target != plan.view {
                     self.start_view(desktop).rect = target;
                 }
@@ -461,8 +481,15 @@ impl AxialWm {
                 actions.push(Action::Focus(Some(focus)));
                 return actions;
             }
-            window.fill = None;
-            actions.push(window.place(tile.rect, normal_state(), self.animation, now));
+            if plan.kind == PlanKind::Place && window.fill.is_some() {
+                assert!(
+                    window.reposition(tile.rect, self.animation, now),
+                    "validated restore rectangle"
+                );
+            } else {
+                window.fill = None;
+                actions.push(window.place(tile.rect, normal_state(), self.animation, now));
+            }
             if window.minimized {
                 window.set_minimized(false, &mut actions);
             }
@@ -472,38 +499,5 @@ impl AxialWm {
         self.raise_group(group, &mut actions);
         actions.push(Action::Focus(Some(focus)));
         actions
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn fullscreen_preserves_maximize_and_restores_the_first_rect() {
-        let original = Rect::new([-120, 135], [360, 270]).expect("valid restore rectangle");
-        let view = Rect::new([0; 2], [1920, 1080]).expect("valid fullscreen viewport");
-        let max = |v| ConfigureRequest {
-            maximized: Some(v),
-            ..Default::default()
-        };
-        let full = |v| ConfigureRequest {
-            fullscreen: Some(v),
-            ..Default::default()
-        };
-        let (r, state) = Fill::resolve(None, original, &max(true), || Some(view))
-            .expect("maximize fits the viewport");
-        assert_eq!(r, view);
-        assert!(Fill::resolve(state, r, &full(true), || None).is_none());
-        let (r, state) = Fill::resolve(state, r, &full(true), || Some(view))
-            .expect("fullscreen fits the viewport");
-        let (r, state) = Fill::resolve(state, r, &full(true), || panic!("already fullscreen"))
-            .expect("repeated fullscreen keeps its target");
-        let (r, state) = Fill::resolve(state, r, &full(false), || Some(view))
-            .expect("leaving fullscreen restores maximization");
-        assert_eq!(r, view);
-        let (r, state) = Fill::resolve(state, r, &max(false), || None)
-            .expect("clearing maximization restores the original rectangle");
-        assert_eq!(r, original);
-        assert!(state.is_none());
     }
 }

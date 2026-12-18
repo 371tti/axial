@@ -6,6 +6,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 
 | Symptom | Status |
 |---|---|
+| Title bar buttons such as Close do not respond | Under investigation. Focus the window and press **Mod + Q**, or use WMC `close #12` with the target ID |
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |

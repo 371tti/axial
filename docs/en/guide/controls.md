@@ -31,10 +31,12 @@ Movement and resizing snap to the grid. **Mod + Shift + →** moves the right ed
 
 </details>
 
+Even when maximized or fullscreen, carry the window with **Mod + Ctrl + Arrow** or **Mod + Ctrl + mouse motion**. Leaving the mode restores its original size at the new location.
+
 <details>
 <summary>Click, drag the title bar or an edge, and maximize</summary>
 
-Drag the title bar to move just the window. Drag an edge to resize it. Maximizing fills the grid of the current viewport.
+If a title bar is visible, drag it to move just the window. Drag an edge to resize it. Maximizing fills the grid of the current viewport.
 
 ![Click B to focus it, drag the title bar of A to the right, drag its right edge to expand it, or maximize A.](../../assets/window-pointer.svg)
 
@@ -96,6 +98,9 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | `resize #12 50vw 100vh` | Use half the viewport width and its full height. |
 | `resize #12 full` | Fill the viewport grid. |
 | `place #12 -240 0` | Move the bottom-left corner to the grid point nearest (−240, 0). |
+| `maximize #12` / `fullscreen #12` | Toggle maximization / fullscreen |
+| `minimize #12` / `restore #12` | Hide / show. On a visible window, `restore` returns to normal size |
+| `close #12` | Ask the application to close the window |
 
 ![With the camera fixed, change the width of A, use half the width and full height, fill the viewport, or change only the position.](../../assets/window-size.svg)
 
@@ -107,6 +112,7 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
 | Mod + H / Mod + Tab | Minimize / restore |
+| Mod + F / Mod + Shift + F | Toggle maximization / fullscreen |
 | Mod + Q | Close the selected window |
 | Mod + 0 | Reset the camera to the origin |
 | PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |

@@ -1031,7 +1031,7 @@ IME ソケット初期化時にアプリへ公開。
 ### xdg-decoration-unstable-v1
 
 - [x] `zxdg_decoration_manager_v1` ウィンドウ装飾の方式を管理するオブジェクトを作成する。
-- [x] `zxdg_toplevel_decoration_v1` v1 を公開し、サーバー側の装飾を要求されても ClientSide を通知する。
+- [x] `zxdg_toplevel_decoration_v1` `decorations` に従い ServerSide（装飾なし）または ClientSide を通知する。
 
 <details>
 <summary>要求とイベント</summary>

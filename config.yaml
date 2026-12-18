@@ -13,6 +13,7 @@ clipboard_helpers: []   # Trusted clipboard executables, e.g. [/usr/bin/dms] for
 preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
 
 # Displays and layout
+decorations: none       # none or client (application title bars)
 grid: [120, 135]         # Width and height in logical pixels
 # Clockwise rotation per connector (0, 90, 180 or 270 degrees). Example {DP-2: 270}
 rotations: {}
@@ -80,6 +81,8 @@ shortcuts:
 
   # Applications and windows
   terminal: Home+Enter   # Launch the terminal
+  maximize: Mod+F        # Toggle maximization
+  fullscreen: Mod+Shift+F # Toggle fullscreen
   close: Mod+Q           # Close the focused window
   minimize: Mod+H        # Minimize the focused window
   restore: Mod+Tab       # Restore a minimized window

@@ -436,8 +436,13 @@ mod tests {
             height: 80,
             refresh_millihz: 60000,
         };
-        let mut wl = WaylandControl::new("DP-5-Viewport", mode, &Default::default())
-            .expect("test Wayland control initializes");
+        let mut wl = WaylandControl::new(
+            "DP-5-Viewport",
+            mode,
+            &Default::default(),
+            Default::default(),
+        )
+        .expect("test Wayland control initializes");
         wl.add_output("DP-6-Viewport", mode)
             .expect("test Wayland control initializes");
         wl.state.outputs[1].change_current_state(None, None, None, Some((-50, -80).into()));

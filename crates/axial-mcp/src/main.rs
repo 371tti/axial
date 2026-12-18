@@ -93,7 +93,7 @@ impl ServerHandler for Server {
             ));
             tools.push(tool::<Wmc>(
                 "wmc",
-                "Run one Axial window command using IDs from windows. 'move #7' focuses the window and moves the camera only as far as needed to show it. 'place #7 -120 0' moves the window to a World bottom-left. 'resize #7 960px 540px' keeps top left. 'resize #7 full' fills the grid. 'call #7 | #8' brings both here side by side. Changes affect other users. Observe again.",
+                "Run one Axial window command using IDs from windows. 'move #7' focuses the window and moves the camera only as far as needed to show it. 'place #7 -120 0' moves the window to a World bottom-left. 'resize #7 960px 540px' keeps top left. 'resize #7 full' fills the grid. 'call #7 | #8' brings both here side by side. Use maximize or fullscreen to toggle, minimize to hide, restore to show or reset size, and close to request closure (each followed by #id). Changes affect other users. Observe again.",
             ));
             tools.push(tool::<actions::Act>(
                 "act",

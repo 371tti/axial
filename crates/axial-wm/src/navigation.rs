@@ -222,7 +222,7 @@ impl AxialWm {
         self.windows
             .iter()
             .enumerate()
-            .filter(move |(i, w)| w.movable() && Some(*i) != exclude)
+            .filter(move |(i, w)| w.normal() && Some(*i) != exclude)
             .map(|(i, w)| (i, w.rect))
     }
 
@@ -292,14 +292,11 @@ impl AxialWm {
                 } else {
                     unit
                 };
-                let carry = self
-                    .focused_index(desktop)
-                    .filter(|_| step == Step::Carry)
-                    .map(|i| self.windows[i].id);
+                let carry = desktop.focused_window.filter(|_| step == Step::Carry);
                 self.move_view(desktop, delta, carry, actions);
             }
             Step::Swap => {
-                let Some(i) = self.focused_index(desktop) else {
+                let Some(i) = self.focused_normal_index(desktop) else {
                     return;
                 };
                 let Some(plan) = boundary_carry(
@@ -321,7 +318,7 @@ impl AxialWm {
                 self.reveal_window(desktop, plan.target, Some((axis, dir)), actions);
             }
             Step::Resize | Step::ResizeBoundary => {
-                let Some(i) = self.focused_index(desktop) else {
+                let Some(i) = self.focused_normal_index(desktop) else {
                     return;
                 };
                 let Window { id, rect, .. } = self.windows[i];

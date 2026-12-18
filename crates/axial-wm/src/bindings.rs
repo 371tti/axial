@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axial_core::InputDisposition;
+use axial_management::WindowAction;
 use serde::Deserialize;
 
 use crate::keys::{ALT, CTRL, MOD, ModKey, SHIFT, keycode};
@@ -21,6 +22,8 @@ pub struct Shortcuts {
     pub terminal: String,
     pub screenshot_editor: Vec<String>,
     pub commands: BTreeMap<String, Option<KeyAction>>,
+    pub maximize: String,
+    pub fullscreen: String,
     pub close: String,
     pub minimize: String,
     pub restore: String,
@@ -49,6 +52,8 @@ impl Default for Shortcuts {
                 "Mod+Enter".into(),
                 Some(KeyAction::Launch(vec!["alacritty".into()])),
             )]),
+            maximize: "Mod+F".into(),
+            fullscreen: "Mod+Shift+F".into(),
             close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
@@ -99,9 +104,7 @@ pub(super) enum Command {
     Terminal,
     Screenshot(Vec<String>),
     Custom(KeyAction),
-    Close,
-    Minimize,
-    Restore,
+    Window(WindowAction),
     Management(String),
     ResetView,
     Step(Step, usize, i8),
@@ -163,9 +166,11 @@ impl Bindings {
         };
         for (value, command) in [
             (&s.terminal, Command::Terminal),
-            (&s.close, Command::Close),
-            (&s.minimize, Command::Minimize),
-            (&s.restore, Command::Restore),
+            (&s.maximize, Command::Window(WindowAction::Maximize)),
+            (&s.fullscreen, Command::Window(WindowAction::Fullscreen)),
+            (&s.close, Command::Window(WindowAction::Close)),
+            (&s.minimize, Command::Window(WindowAction::Minimize)),
+            (&s.restore, Command::Window(WindowAction::Restore)),
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;
@@ -551,7 +556,10 @@ mod tests {
         b.key(133, true, false);
         b.key(134, true, false);
         b.key(133, false, false);
-        assert_eq!(b.key(24, true, false).1, Some(Command::Close));
+        assert_eq!(
+            b.key(24, true, false).1,
+            Some(Command::Window(WindowAction::Close))
+        );
         b.key(24, false, false);
         assert_eq!(b.key(114, true, false), (Forward, None));
         assert_eq!(

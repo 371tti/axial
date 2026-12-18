@@ -61,6 +61,10 @@ initial_size: [50vw, 100vh]
 
 保存後に開くウィンドウから適用します。寸法はグリッドに丸め、パネルの予約領域とアプリのサイズ制限に合わせます。ポップアップと固定サイズのウィンドウには適用しません。
 
+### タイトルバー
+
+既定の `decorations: none` では、装飾の切り替えに対応したアプリのタイトルバーを隠します。アプリ側のタイトルバーを使うには、`config.yaml` のトップレベルに `decorations: client` と書き、Axial を再起動します。アプリが画面の一部として描くタブやヘッダーは残ります。
+
 ### X11 アプリを使う
 
 `xwayland-satellite`（`-listenfd` 対応版）と `Xwayland` をインストールし、`config.yaml` の最上位で有効にしてから Axial に再ログインします。
@@ -79,6 +83,11 @@ xwayland: true
 terminal: [konsole, --separate]
 shortcuts:
   terminal: Mod+Shift+Enter
+  maximize: Mod+F
+  fullscreen: Mod+Shift+F
+  minimize: Mod+H
+  restore: Mod+Tab
+  close: Mod+Q
   left: J
   right: L
   up: I

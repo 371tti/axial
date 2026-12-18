@@ -9,7 +9,7 @@ mod media;
 mod navigation;
 
 pub use axial_management::Length;
-use axial_management::Rect;
+use axial_management::{Rect, WindowAction, WindowChange};
 use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Resize, Viewport};
 use std::collections::BTreeMap;
@@ -221,7 +221,7 @@ impl AxialWm {
             return;
         }
         let window = self.window(id);
-        if !window.movable() {
+        if window.minimized || (edges.is_some() && !window.normal()) {
             return;
         }
         self.finish(desktop, actions);
@@ -255,7 +255,11 @@ impl AxialWm {
         delta: [f64; 2],
         actions: &mut Vec<Action>,
     ) {
-        let rect = self.window(id).rect;
+        let window = self.window(id);
+        if !window.normal() {
+            return;
+        }
+        let rect = window.rect;
         let gesture = &mut self.seats[desktop.seat].gesture;
         gesture.target = Some(id);
         let state = gesture.resize.get_or_insert_default();
@@ -284,7 +288,7 @@ impl AxialWm {
             return;
         }
         let delta = [delta[0], -delta[1]].map(|d| d / self.views[&desktop.viewport].scale);
-        let focused = self.focused_index(desktop).map(|i| self.windows[i].id);
+        let focused = desktop.focused_window;
         if mode != Mode::Resize {
             let movement = self.seats[desktop.seat]
                 .gesture
@@ -461,19 +465,14 @@ impl WindowManager for AxialWm {
                         editor.into_iter().map(Into::into).collect(),
                     )),
                     Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
-                    Some(Command::Close) => {
-                        if let Some(id) = desktop.focused_window {
-                            actions.push(Action::Close(id));
-                        }
-                    }
-                    Some(Command::Minimize) => {
-                        if let Some(id) = desktop.focused_window {
-                            self.hide(id, desktop, actions);
-                        }
-                    }
-                    Some(Command::Restore) => {
-                        if let Some(id) = self.top(desktop, true) {
-                            self.show(id, desktop, actions);
+                    Some(Command::Window(action)) => {
+                        let target = if action == WindowAction::Restore {
+                            self.top(desktop, true)
+                        } else {
+                            desktop.focused_window
+                        };
+                        if let Some(id) = target {
+                            self.window_action(id, action, desktop, actions);
                         }
                     }
                     Some(Command::ResetView) => {

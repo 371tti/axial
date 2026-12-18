@@ -1,6 +1,6 @@
 use std::{error::Error, ffi::OsString};
 
-pub use axial_wl::{KeyboardConfig, ToplevelRequest};
+pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
 
 pub use axial_renderer::{
     BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,

@@ -279,7 +279,7 @@ mod tests {
                     revision: 1,
                     viewport: 0,
                     view: rect,
-                    destination: None,
+                    kind: axial_management::PlanKind::Layout,
                     tiles: vec![Tile { id: Some(id), rect }],
                 },
                 command: format!("call app#{id}"),

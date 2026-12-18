@@ -6,7 +6,7 @@
 
 ## Exposed Features
 
-Use Smithay. Provide `wl_compositor`, `wl_shm`, `wl_subcompositor`, `wl_output`, `wl_seat`, and `xdg_wm_base`, as well as `zwlr_layer_shell_v1`, `zxdg_output_manager_v1`, and `ext_foreign_toplevel_list_v1` to the Shell. Expose `zwp_linux_dmabuf_v1` when GPU sharing requirements are met. For xdg-decoration v1 and KDE server-decoration, default to client-side decorations. Axial draws no title bar or frame.
+Use Smithay. Provide `wl_compositor`, `wl_shm`, `wl_subcompositor`, `wl_output`, `wl_seat`, and `xdg_wm_base`, as well as `zwlr_layer_shell_v1`, `zxdg_output_manager_v1`, and `ext_foreign_toplevel_list_v1` to the Shell. Expose `zwp_linux_dmabuf_v1` when GPU sharing requirements are met. With the default `decorations: none`, report ServerSide for xdg-decoration v1 and None for KDE server-decoration. Axial draws no title bar. Set `client` for application decorations.
 
 Handle `wp_viewporter` cropping and scaling in Surface coordinates after applying Buffer Transform and Scale. Determine rendering and input against destination dimensions, and map the crop back to Buffer coordinates when sampling. Apply DMA-BUF Y inversion last.
 

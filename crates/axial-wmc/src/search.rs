@@ -2,7 +2,6 @@ use super::Candidate;
 use axial_management::Window;
 use std::ops::Range;
 
-pub const COMMANDS: [&str; 4] = ["call", "move", "place", "resize"];
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
 
 pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate> {
@@ -25,8 +24,7 @@ pub fn complete_command(
     let offset = input.len() - args.len();
     if cursor <= start + command.len() {
         let prefix = input[start..cursor.max(start)].to_ascii_lowercase();
-        return COMMANDS
-            .into_iter()
+        return super::commands()
             .filter(|name| name.starts_with(&prefix))
             .map(|name| Candidate {
                 range: start..offset,
@@ -374,13 +372,25 @@ mod tests {
         let all = complete_command("", 0, &[], &[]);
         assert_eq!(
             all.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-            ["call", "move", "place", "resize"]
+            [
+                "call",
+                "move",
+                "place",
+                "resize",
+                "maximize",
+                "fullscreen",
+                "minimize",
+                "restore",
+                "close"
+            ]
         );
         for (prefix, expected) in [
-            ("c", "call "),
+            ("ca", "call "),
             ("mo", "move "),
             ("p", "place "),
-            ("res", "resize "),
+            ("resi", "resize "),
+            ("rest", "restore "),
+            ("cl", "close "),
         ] {
             let candidates = complete_command(prefix, prefix.len(), &[], &[]);
             assert_eq!(candidates.len(), 1);

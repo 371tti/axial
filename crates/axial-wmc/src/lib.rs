@@ -2,7 +2,20 @@ use std::{io::Write, ops::Range};
 
 mod resize;
 mod search;
-pub use search::{COMMANDS, complete, complete_command, complete_ranked};
+pub use search::{complete, complete_command, complete_ranked};
+
+const WINDOW_COMMANDS: [(&str, WindowAction); 5] = [
+    ("maximize", WindowAction::Maximize),
+    ("fullscreen", WindowAction::Fullscreen),
+    ("minimize", WindowAction::Minimize),
+    ("restore", WindowAction::Restore),
+    ("close", WindowAction::Close),
+];
+pub fn commands() -> impl Iterator<Item = &'static str> {
+    ["call", "move", "place", "resize"]
+        .into_iter()
+        .chain(WINDOW_COMMANDS.map(|(name, _)| name))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -17,6 +30,7 @@ pub use axial_management::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Move(u64),
+    Window(u64, WindowAction),
     Place(u64, [i64; 2]),
     Resize(u64, [Option<Length>; 2]),
     Call(Layout),
@@ -77,14 +91,20 @@ impl<'a> Parser<'a> {
         self.ws();
         let start = self.i;
         let word = self.ident_word();
+        let action = WINDOW_COMMANDS
+            .iter()
+            .find_map(|&(name, action)| (Some(name) == word.as_deref()).then_some(action));
         match word.as_deref() {
-            Some("move") => {
+            Some(verb) if verb == "move" || action.is_some() => {
                 let id = self.window()?;
                 self.ws();
                 if self.i != self.s.len() {
                     return self.fail("trailing input");
                 }
-                Ok(Command::Move(id))
+                Ok(match action {
+                    Some(action) => Command::Window(id, action),
+                    None => Command::Move(id),
+                })
             }
             Some("place") => {
                 let id = self.window()?;
@@ -122,7 +142,10 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.i = start;
-                self.fail("expected move, place, call or resize")
+                self.fail(&format!(
+                    "expected one of {}",
+                    commands().collect::<Vec<_>>().join(", ")
+                ))
             }
         }
     }
@@ -288,7 +311,7 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
         revision: state.revision,
         viewport: state.viewport,
         view: state.view,
-        destination: None,
+        kind: PlanKind::Layout,
         tiles: vec![],
     };
     if state.grid.contains(&0) {
@@ -297,13 +320,22 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
     match command {
         Command::Move(id) => {
             let w = window(state, *id)?;
-            plan.destination = Some(state.view.revealing(w.rect, state.grid, None));
+            plan.kind = PlanKind::Move(state.view.revealing(w.rect, state.grid, None));
             plan.tiles.push(Tile {
                 id: Some(*id),
                 rect: w.rect,
             });
         }
+        Command::Window(id, action) => {
+            let w = window(state, *id)?;
+            plan.kind = PlanKind::Window(*action);
+            plan.tiles.push(Tile {
+                id: Some(*id),
+                rect: state.action_rect(w, *action)?,
+            });
+        }
         Command::Place(id, origin) => {
+            plan.kind = PlanKind::Place;
             let w = window(state, *id)?;
             let size = resize::rect(state, w, [None; 2])?.size();
             let target = Rect::new(*origin, size).ok_or("World overflow")?;
@@ -529,7 +561,7 @@ mod tests {
         let state = state();
         let plan = layout("place #12 -126 37", &state).expect("valid signed coordinates");
         assert_eq!(plan.tiles[0].rect, rect([-130, 40], [30, 20]));
-        assert_eq!(plan.destination, None);
+        assert_eq!(plan.destination(), None);
         assert!(layout("place #12 9223372036854775807 0", &state).is_err());
     }
 
@@ -541,7 +573,7 @@ mod tests {
         let resize = |args: &str| {
             let cmd = parse(&format!("resize #12 {args}")).expect("test command must parse");
             let p = plan(&cmd, &s).expect("valid resize command must produce a plan");
-            assert_eq!(p.destination, None);
+            assert_eq!(p.destination(), None);
             p.tiles[0].rect
         };
         let full = rect([-120, -80], [120, 80]);
@@ -641,13 +673,37 @@ mod tests {
         assert_eq!(p.tiles[1].rect.origin()[1], 0);
 
         let moved = layout("move Firefox#12", &s).expect("valid layout");
-        assert_eq!(moved.destination, Some(s.view));
+        assert_eq!(moved.destination(), Some(s.view));
         let mut outside = s.clone();
         outside.windows[0].rect = rect([109, -15], [30, 20]);
         let moved = layout("move #12", &outside).expect("valid move");
-        assert_eq!(moved.destination, Rect::new([20, -20], s.view.size()));
+        assert_eq!(moved.destination(), Rect::new([20, -20], s.view.size()));
         assert_eq!(moved.tiles[0].rect, outside.windows[0].rect);
         outside.validate(&moved).expect("preview matches execution");
+    }
+
+    #[test]
+    fn window_actions_preview_only_the_named_target_and_reject_extra_tiles() {
+        let mut s = state();
+        let original = s.windows[0].rect;
+        let mut full = layout("fullscreen Firefox#12", &s).expect("window fits");
+        assert_eq!(full.tiles[0].rect, s.view);
+        full.tiles.push(Tile {
+            id: Some(24),
+            rect: s.windows[1].rect,
+        });
+        assert!(s.validate(&full).is_err());
+        assert!(parse("close #12 #24").is_err());
+        s.windows[0].rect = s.view;
+        s.windows[0].fill = Some(Fill {
+            restore: original,
+            maximized: false,
+            fullscreen: true,
+        });
+        let restore = |s: &State| layout("restore #12", s).expect("valid restore").tiles[0].rect;
+        assert_eq!(restore(&s), original);
+        s.windows[0].minimized = true;
+        assert_eq!(restore(&s), s.view);
     }
 
     #[test]
@@ -655,13 +711,7 @@ mod tests {
         let mut s = state();
         let mut moved =
             plan(&Command::Move(12), &s).expect("test command must produce a layout plan");
-        moved.destination = Rect::new(
-            moved
-                .destination
-                .expect("move sets a camera destination")
-                .origin(),
-            [1, 1],
-        );
+        moved.kind = PlanKind::Move(rect([0; 2], [1; 2]));
         assert!(s.validate(&moved).is_err());
         let mut p = layout("call A#12 | B#24", &s).expect("valid layout");
         s.revision += 1;

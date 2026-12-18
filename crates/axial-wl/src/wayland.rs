@@ -23,6 +23,7 @@ macro_rules! bind_global {
 mod activation;
 mod constraints;
 mod decoration;
+pub use decoration::Decorations;
 mod dmabuf;
 mod foreign;
 mod gestures;
@@ -254,6 +255,7 @@ struct ProtocolState {
     last_bell: Option<std::time::Instant>,
     activation: smithay::wayland::xdg_activation::XdgActivationState,
     kde_decoration: KdeDecorationState,
+    decorations: Decorations,
     layer_shell: WlrLayerShellState,
     shm: ShmState,
     dmabuf: DmabufState,
@@ -480,6 +482,7 @@ impl WaylandControl {
         name: &str,
         mode: OutputMode,
         config: &KeyboardConfig,
+        decorations: Decorations,
     ) -> Result<Self, Box<dyn Error>> {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
@@ -518,7 +521,11 @@ impl WaylandControl {
             ],
         );
         XdgDecorationState::new::<ProtocolState>(&handle);
-        let kde_decoration = KdeDecorationState::new::<ProtocolState>(&handle, KdeMode::Client);
+        let kde_mode = match decorations {
+            Decorations::None => KdeMode::None,
+            Decorations::Client => KdeMode::Client,
+        };
+        let kde_decoration = KdeDecorationState::new::<ProtocolState>(&handle, kde_mode);
         let layer_shell = WlrLayerShellState::new::<ProtocolState>(&handle);
         let shm = ShmState::new::<ProtocolState>(&handle, vec![]);
         smithay::wayland::single_pixel_buffer::SinglePixelBufferState::new::<ProtocolState>(
@@ -567,6 +574,7 @@ impl WaylandControl {
                 &handle,
             ),
             kde_decoration,
+            decorations,
             layer_shell,
             shm,
             dmabuf,

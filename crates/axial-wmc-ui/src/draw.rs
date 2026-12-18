@@ -53,7 +53,13 @@ impl App {
                 Some("move") => "MOVE    /    Go to window",
                 Some("call") => "CALL    /    Arrange in this viewport",
                 Some("resize") => "RESIZE    /    Window  width  [height]",
-                _ => "Window command    /    move, place, call or resize",
+                Some("place") => "PLACE    /    Window  x  y",
+                Some("maximize") => "MAXIMIZE    /    Toggle maximization",
+                Some("fullscreen") => "FULLSCREEN    /    Toggle fullscreen",
+                Some("minimize") => "MINIMIZE    /    Hide window",
+                Some("restore") => "RESTORE    /    Show or return to normal size",
+                Some("close") => "CLOSE    /    Request window close",
+                _ => "Window command    /    Choose a command",
             },
         )?;
         rgba(c, colors.text, 0.08);
@@ -174,7 +180,7 @@ fn text(c: &Context, x: f64, y: f64, size: f64, s: &str) -> Result<(), cairo::Er
 }
 
 fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(), cairo::Error> {
-    let view = plan.destination.unwrap_or(plan.view);
+    let view = plan.destination().unwrap_or(plan.view);
     // Subtract in world integers first so distant windows retain cell precision.
     let mut lo = view.origin().map(i128::from);
     let view_end = view.end();
@@ -233,7 +239,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
                 .expect("every preview tile ID must reference a window in state");
             rgb(c, colors.text);
             text(c, x + 9., y + 24., 15., &format!("{z}  {}#{id}", win.name))?;
-            if plan.destination.is_none() {
+            if plan.destination().is_none() {
                 text(c, x + 9., y + 47., 14., &format!("{a} × {b}"))?;
             }
         } else {
@@ -251,7 +257,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
         538.,
         551.,
         15.,
-        if plan.destination.is_some() {
+        if plan.destination().is_some() {
             "Destination viewport"
         } else {
             "Viewport     /     Higher numbers are in front"

@@ -206,7 +206,7 @@ impl Desktop {
         }
         let w: Wmc = from_value(args)?;
         let plan = self.take_input(&w.observation_id)?.wmc(&w.command).await?;
-        Ok(json!({"destination":plan.destination,"tiles":plan.tiles}))
+        Ok(json!({"destination":plan.destination(),"tiles":plan.tiles}))
     }
 
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.
