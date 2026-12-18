@@ -71,7 +71,7 @@ impl Viewport {
 
 /// The largest grid rectangle inside the usable part of the viewport.
 /// Work-area offsets are measured from the top left in screen coordinates.
-pub(super) fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Option<Rect> {
+fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Option<Rect> {
     let lo = [
         view.origin()[0].checked_add(x.into())?,
         view.end()[1].checked_sub(i64::from(y) + i64::from(h))?,
@@ -89,22 +89,27 @@ pub(super) fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Opti
 }
 
 pub(super) fn initial_rect(
-    area: Rect,
-    size: [u32; 2],
+    view: Rect,
+    work_area: [i32; 4],
+    committed: [u32; 2],
     limits: SizeLimits,
     grid: [u32; 2],
+    percent: [u8; 2],
     cascade: usize,
 ) -> Rect {
+    let area = usable(view, work_area, grid).unwrap_or(view);
     let size = [0, 1].map(|i| {
         let [min, max] = limits.axis(i);
         let g = grid[i];
         let first = min.div_ceil(g);
         let last = max / g;
         if first > last {
-            return size[i].clamp(min, max);
+            return committed[i].clamp(min, max);
         }
-        let cells = (size[i].min(area.size()[i]) + g / 2) / g;
-        cells.clamp(first, last) * g
+        // Round the requested fraction directly to cells, then respect panel reservations.
+        let step = u64::from(g) * 100;
+        let cells = (u64::from(view.size()[i]) * u64::from(percent[i]) + step / 2) / step;
+        (cells as u32).min(area.size()[i] / g).clamp(first, last) * g
     });
     let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
     let center = shape.centered_origin(area, grid, [0; 2]);
@@ -281,6 +286,36 @@ mod tests {
         let smaller = drag.motion(moved, [128., 25.], [128, 48], limits, true);
         assert_eq!(smaller.origin(), [384, -240]);
         assert_eq!(smaller.end(), [896, 192]);
+    }
+
+    #[test]
+    fn startup_size_uses_the_launch_viewport_and_preserves_fixed_axes() {
+        let view = Rect::new([-1920, 0], [1920, 1080]).expect("valid viewport");
+        let place = |percent, limits| {
+            initial_rect(
+                view,
+                [0, 32, 1920, 1048],
+                [403, 206],
+                limits,
+                [120, 135],
+                percent,
+                0,
+            )
+        };
+        let normal = place([50, 100], SizeLimits::default());
+        assert_eq!(normal.size(), [960, 945]);
+        assert_eq!(normal.origin(), [-1440, 0]);
+        assert_eq!(place([75, 50], SizeLimits::default()).size(), [1440, 540]);
+        let fixed = SizeLimits {
+            min: [403, 206],
+            max: [403, 206],
+        };
+        assert_eq!(place([50, 100], fixed).size(), [403, 206]);
+        let limited = SizeLimits {
+            min: [1000, 206],
+            max: [1500, 206],
+        };
+        assert_eq!(place([50, 100], limited).size(), [1080, 206]);
     }
 
     #[test]

@@ -123,12 +123,19 @@ impl AxialWm {
         } else {
             (self.windows.len() - 1) % 6
         };
-        let area = geometry::usable(view, desktop.work_area, self.grid).unwrap_or(view);
         let grid = self.grid;
         let limits = desktop
             .size_limits(id)
             .expect("mapped window has size limits");
-        let normal = geometry::initial_rect(area, size, limits, grid, cascade);
+        let normal = geometry::initial_rect(
+            view,
+            desktop.work_area,
+            size,
+            limits,
+            grid,
+            self.initial_size_percent,
+            cascade,
+        );
         let window = self.window(id);
         // The launch token and final size limits can arrive after
         // an initial maximize request but before the first buffer.

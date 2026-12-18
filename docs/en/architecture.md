@@ -76,7 +76,7 @@ When existing structure makes correctness difficult to verify, redesign around r
 
 Use inotify to detect saved `config.yaml` replacement in the same directory. SIGHUP reloads the same file. Core coalesces events and applies configuration when all keys and buttons on all Seats are released. Preserve startup overrides from CLI and environment variables.
 
-- The runtime-changeable settings are `shortcuts`, `terminal`, `animation`, and `thumbnail_fps`. Update assignments for all Seats at once. Changing animation settings completes ongoing transitions at their target Rects.
+- The runtime-changeable settings are `theme`, `shortcuts`, `terminal`, `initial_size_percent`, `animation`, and `thumbnail_fps`. Update assignments for all Seats at once. Changing animation settings completes ongoing transitions at their target Rects.
 - `keyboard`, `ime`, `grid`, `rotations`, `preallocated_seats`, `shell`, `xwayland`, `capture`, and `rd_server` are fixed at startup. If any of these change, or if the configuration is invalid, skip applying the entire file and record the reason.
 - Preserve Windows, Viewports, focus, and connected Seats. WMC UI settings continue to be read when the panel starts.
 
