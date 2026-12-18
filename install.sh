@@ -2,11 +2,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-action=${1:-install}
-if [[ $# -gt 1 || ( $action != install && $action != uninstall ) ]]; then
-    echo "Usage: $0 [install|uninstall]" >&2
-    exit 2
-fi
+source "$root/packaging/install-common.sh"
+installer 'Build from source' "$@"
 
 session_dir=/usr/share/wayland-sessions
 session_file=$session_dir/axial.desktop
@@ -71,12 +68,22 @@ configure_mcp() {
     echo 'Log back into the updated Axial session before using MCP.'
 }
 
+if ! $preview && command -v pacman >/dev/null && pacman -Qqo "$session_file" >/dev/null 2>&1; then
+    fail 'The login entry belongs to a package. Manage it with pacman before using the source installer.'
+fi
+
 case $action in
     install)
-        command -v cargo >/dev/null || { echo 'cargo is required' >&2; exit 1; }
-        sudo install -d -m 755 "$session_dir" /usr/local/bin
+        printf 'Build        Axial, RD server and MCP server\nKeep         %s (required at login)\n' "$root"
+        printf 'Install      %s\n             %s\n             %s\n' "$session_file" "$launcher" "$mcp"
+        begin_changes
+        command -v cargo >/dev/null || fail 'Install Rust and Cargo first.'
+        command -v slangc >/dev/null || fail 'Install shader-slang to compile the shaders.'
+        step 1/3 'Building release binaries with Cargo'
         cd "$root"
         cargo build --release --locked -p axial -p axial-rd-server -p axial-mcp
+        step 2/3 'Installing the login session and MCP server'
+        sudo install -d -m 755 "$session_dir" /usr/local/bin
         install -d "$root/target/session"
         release=${CARGO_TARGET_DIR:-target}/release
         install -m 755 "$release/"{axial,axial-rd-server} "$root/target/session/"
@@ -102,10 +109,13 @@ Exec=/usr/local/bin/axial-session
 Type=Application
 DesktopNames=Axial
 EOF
-        echo "Installed Axial session and $mcp. Edit $launcher to change the default output and refresh rate."
+        step 3/3 'Checking optional ChatGPT / Codex integration'
         configure_mcp
+        installed
         ;;
     uninstall)
+        printf 'Remove       %s\n             %s\n             %s\n' "$session_file" "$launcher" "$mcp"
+        begin_changes
         configure_mcp
         sudo rm -f "$session_file" "$launcher" "$mcp"
         echo 'Removed Axial session entry, launcher and axial-mcp.'

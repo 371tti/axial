@@ -8,6 +8,8 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 
 You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
 
+Run `bash ./install.sh --dry-run` with either installer to preview changes. Uninstalling keeps your personal settings.
+
 ### Prebuilt package (Arch Linux / CachyOS, x86_64)
 
 Download `install.sh` from **Assets** on the [Releases page](https://github.com/371tti/axial/releases). Run it as a regular user in the download directory. If switching from a source installation, run `./install.sh uninstall` in the original repository first.
@@ -17,7 +19,7 @@ sudo pacman -S --needed alacritty
 bash ./install.sh
 ```
 
-The script downloads the matching package, checks its SHA-256 digest and installs it with `pacman`. It uses the matching `.pkg.tar.zst` if present in the same directory. Run the new release’s installer to update. Use `sudo pacman -R axial` to uninstall.
+The script downloads the matching package, checks its SHA-256 digest and installs it with `pacman`. It uses the matching `.pkg.tar.zst` if present in the same directory. Run the new release’s installer to update. Use `bash ./install.sh uninstall` to uninstall.
 
 ### Build from source
 

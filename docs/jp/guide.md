@@ -8,6 +8,8 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 
 Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面が必要です。
 
+どちらのインストーラーも `bash ./install.sh --dry-run` で変更内容を事前に確認できます。削除するときも個人設定は残ります。
+
 ### ビルド済みパッケージ（Arch Linux / CachyOS、x86_64）
 
 [Releases](https://github.com/371tti/axial/releases) の **Assets** から `install.sh` をダウンロードし、保存先で一般ユーザーとして実行します。ソース版から切り替える場合は、先に元のリポジトリで `./install.sh uninstall` を実行してください。
@@ -17,7 +19,7 @@ sudo pacman -S --needed alacritty
 bash ./install.sh
 ```
 
-同じ版のパッケージを取得し、SHA-256 を確認してから `pacman` でインストールします。同じフォルダーに対応する `.pkg.tar.zst` があればそれを使います。更新時は新版のスクリプトを実行し、削除には `sudo pacman -R axial` を使います。
+同じ版のパッケージを取得し、SHA-256 を確認してから `pacman` でインストールします。同じフォルダーに対応する `.pkg.tar.zst` があればそれを使います。更新時は新版のスクリプトを実行し、削除には `bash ./install.sh uninstall` を使います。
 
 ### ソースからビルドする
 
