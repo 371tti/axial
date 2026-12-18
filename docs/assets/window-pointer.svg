@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="576" viewBox="0 0 816 576" role="img" aria-labelledby="title">
+  <title id="title">Click to focus, drag to move, drag an edge to resize, or maximize via the title bar.</title>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 0H24M0 0V24" stroke="white" stroke-opacity=".12" stroke-width="2"/>
+    </pattern>
+    <style>
+      text { fill: #e6e8ec }
+      .focus { stroke: #188aff; stroke-width: 3 }
+      .view { fill: none; stroke: #9ecfff; stroke-opacity: .6; stroke-width: 2 }
+    </style>
+    <g id="scene1">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="73.5" y="49.5" width="45" height="45"/>
+      <text x="96" y="78">A</text>
+      <rect x="168.5" y="48.5" width="47" height="47"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+    <g id="scene2">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect x="72.5" y="48.5" width="47" height="47"/>
+      <text x="96" y="78">A</text>
+      <rect class="focus" x="169.5" y="49.5" width="45" height="45"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+    <g id="scene3">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="97.5" y="49.5" width="45" height="45"/>
+      <text x="120" y="78">A</text>
+      <rect x="168.5" y="48.5" width="47" height="47"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+    <g id="scene4">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="73.5" y="49.5" width="69" height="45"/>
+      <text x="108" y="78">A</text>
+      <rect x="168.5" y="48.5" width="47" height="47"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+    <g id="scene5">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="25.5" y="25.5" width="213" height="93"/>
+      <text x="132" y="78">A</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+  </defs>
+  <rect width="816" height="576" fill="#141619"/>
+  <g fill="#383c42" font-family="DejaVu Sans, sans-serif" font-size="18" text-anchor="middle">
+    <g transform="translate(0 0)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="78">Click B</text>
+      <use x="516" xlink:href="#scene2"/>
+    </g>
+    <g transform="translate(0 144)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="78">Drag title →</text>
+      <use x="516" xlink:href="#scene3"/>
+    </g>
+    <g transform="translate(0 288)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="78">Drag edge →</text>
+      <use x="516" xlink:href="#scene4"/>
+    </g>
+    <g transform="translate(0 432)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="78">Maximize</text>
+      <use x="516" xlink:href="#scene5"/>
+    </g>
+  </g>
+</svg>

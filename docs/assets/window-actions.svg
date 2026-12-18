@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="576" viewBox="0 0 816 576" role="img" aria-labelledby="title">
+  <title id="title">Launch a terminal, minimize it, restore it, or close it. The other window stays put.</title>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 0H24M0 0V24" stroke="white" stroke-opacity=".12" stroke-width="2"/>
+    </pattern>
+    <style>
+      text { fill: #e6e8ec }
+      .focus { stroke: #188aff; stroke-width: 3 }
+      .view { fill: none; stroke: #9ecfff; stroke-opacity: .6; stroke-width: 2 }
+    </style>
+    <g id="scene1">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="169.5" y="49.5" width="45" height="45"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+    <g id="scene2">
+      <rect width="288" height="144" fill="url(#grid)"/>
+      <rect class="focus" x="73.5" y="49.5" width="45" height="45"/>
+      <text x="96" y="78">A</text>
+      <rect x="168.5" y="48.5" width="47" height="47"/>
+      <text x="192" y="78">B</text>
+      <rect class="view" x="24" y="24" width="216" height="96"/>
+    </g>
+  </defs>
+  <rect width="816" height="576" fill="#141619"/>
+  <g fill="#383c42" font-family="DejaVu Sans, sans-serif" font-size="18" text-anchor="middle">
+    <g transform="translate(0 0)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="66">Mod + Enter</text>
+      <text x="408" y="90">Home + Enter</text>
+      <use x="516" xlink:href="#scene2"/>
+    </g>
+    <g transform="translate(0 144)">
+      <use x="12" xlink:href="#scene2"/>
+      <text x="408" y="78">Mod + H</text>
+      <use x="516" xlink:href="#scene1"/>
+    </g>
+    <g transform="translate(0 288)">
+      <use x="12" xlink:href="#scene1"/>
+      <text x="408" y="78">Mod + Tab</text>
+      <use x="516" xlink:href="#scene2"/>
+    </g>
+    <g transform="translate(0 432)">
+      <use x="12" xlink:href="#scene2"/>
+      <text x="408" y="78">Mod + Q</text>
+      <use x="516" xlink:href="#scene1"/>
+    </g>
+  </g>
+</svg>

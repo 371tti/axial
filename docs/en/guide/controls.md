@@ -4,34 +4,68 @@
 
 By default, either **Super** key acts as **Mod**. Left-click a window to select it.
 
+Each row shows the desktop before the action on the left and after it on the right. The **bright blue border** marks the focused window. The **light blue frame** shows the area you will see when you release Mod (the viewport).
+
+[Move and resize](#move-and-resize) · [Focus](#focus) · [Swap](#swap) · [WMC](#wmc) · [Common shortcuts](#common-shortcuts)
+
 ## Move and resize
-
-Each row shows the desktop before and after a shortcut. The light blue frame marks the viewport. The brighter blue border marks the focused window **A**. **B** stays in place.
-
-![With the right arrow, the top row moves only the viewport, the middle row moves the viewport and A, and the bottom row extends the right edge of A.](../../assets/window-controls.svg)
 
 | Keys | What changes |
 |---|---|
 | Mod + arrow | Move the camera. Moving right makes the windows on screen slide left. |
 | Mod + Ctrl + arrow | Carry A with you, keeping it in the same place on screen. |
-| Mod + Alt + arrow | Resize A. If you expand left first, keep holding Mod and press right to shrink it with the right edge fixed. Up and down work the same way. |
+| Mod + Alt + arrow | Expand A in the direction of the arrow. Keep holding Mod and press the opposite arrow to shrink it. |
 
-**With a mouse**, replace the arrow keys with mouse movement. No button is needed. Hold Mod + Ctrl + Alt to move and resize at once. Movement and resizing snap to the grid.
+![With the right arrow, the top row moves only the viewport, the middle row moves the viewport and A, and the bottom row extends the right edge of A.](../../assets/window-controls.svg)
 
-Holding Mod zooms out around the center of the screen. Scroll to zoom around the pointer. Release Mod to return to 100% zoom inside the light blue frame.
+**With a mouse**, replace the arrow keys with mouse movement. No button is needed. Hold Mod + Ctrl + Alt to move and resize at once.
 
-## Common shortcuts
+<details>
+<summary>Shrink, move and resize together, or use Shift to reach a boundary</summary>
 
-| Keys | Action |
-|---|---|
-| Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
-| Mod + Q | Close the selected window |
-| Mod + H / Mod + Tab | Minimize / restore |
-| Mod + 0 | Reset the camera position and zoom |
-| Mod + Ctrl + Alt + arrow | Select a window in that direction. The camera stays put if the whole window is visible. |
-| PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |
-| Ctrl + Alt + F1–F12 | Switch virtual terminals from the physical keyboard |
-| Ctrl + Alt + Esc | End the Axial session. In the remote desktop client, return to your local desktop. |
+If you expand right first, pressing left shrinks the window with the left edge fixed. Up and down work the same way. Release Mod to choose a new edge.
+
+Movement and resizing snap to the grid. **Mod + Shift + →** moves the right edge of the viewport to the next right edge. **Mod + Alt + Shift + →** extends the window to the next boundary.
+
+![Move the right edge back, carry and expand A with the mouse, align the viewport with the right edge of B, or extend A to the left edge of B.](../../assets/window-steps.svg)
+
+</details>
+
+<details>
+<summary>Click, drag the title bar or an edge, and maximize</summary>
+
+Drag the title bar to move just the window. Drag an edge to resize it. Maximizing fills the grid of the current viewport.
+
+![Click B to focus it, drag the title bar of A to the right, drag its right edge to expand it, or maximize A.](../../assets/window-pointer.svg)
+
+</details>
+
+Hold **Mod** to zoom out around the center of the screen. Scroll to zoom around the pointer. Release Mod to return to 100% zoom inside the light blue frame.
+
+<details>
+<summary>Zoom and reset the camera</summary>
+
+![Hold Mod to see the surrounding area, scroll to zoom out further, release Mod to return to 100%, or press Mod + 0 to return to the origin.](../../assets/window-view.svg)
+
+</details>
+
+## Focus
+
+Press **Mod + Ctrl + Alt + arrow** to select a window in that direction. In the first two rows, B stays in place. If B fits on screen, only the focus border moves. Otherwise, the camera moves just enough to show all of B.
+
+In the last two rows, C completely covers B. Add **Shift** to skip B and select C instead.
+
+![Focus right to select B in view, bring all of B into view, raise B from behind C, or use Shift to select C.](../../assets/window-focus.svg)
+
+## Swap
+
+Press **Mod + Ctrl + Shift + arrow** to swap A with the adjacent area. Focus stays on A.
+
+1. A and B can swap even if their widths differ, as long as their heights match and their edges line up.
+2. If B and C form a rectangle against the side of A, they swap as a pair. D stays in place.
+3. If A overlaps B or a swap is otherwise impossible, only A moves to the end of the row.
+
+![Swap right to exchange A with B, swap A with the stacked pair B and C, or move an overlapping A to the right of D.](../../assets/window-swap.svg)
 
 ## WMC
 
@@ -39,11 +73,13 @@ To find a window by name, press **Mod + M** to open the command bar. Type part o
 
 | Keys | What moves |
 |---|---|
-| Mod + M (`move`) | The camera moves to the window. |
+| Mod + M (`move`) | The camera moves to center the window on screen. |
 | Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
 | Ctrl + / | Open an empty command bar. |
 
-To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to stack them vertically.
+In the diagram, A is `#12` and B is `#24`. To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to place the first window below the second.
+
+![Move the camera to B, call B to the current viewport, or arrange A and B side by side or vertically.](../../assets/window-wmc.svg)
 
 <details>
 <summary>Set a position or size</summary>
@@ -57,20 +93,32 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | `resize #12 full` | Fill the viewport grid. |
 | `place #12 -240 0` | Move the bottom-left corner to the grid point nearest (−240, 0). |
 
+![With the camera fixed, change the width of A, use half the width and full height, fill the viewport, or change only the position.](../../assets/window-size.svg)
+
 </details>
 
-## Swap
+## Common shortcuts
 
-Press **Mod + Ctrl + Shift + →** to swap A with the area on its right. If B and C together form a rectangle, they move as a pair.
+| Keys | Action |
+|---|---|
+| Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
+| Mod + H / Mod + Tab | Minimize / restore |
+| Mod + Q | Close the selected window |
+| Mod + 0 | Reset the camera to the origin |
+| PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |
+| Ctrl + Alt + F1–F12 | Switch virtual terminals from the physical keyboard |
+| Ctrl + Alt + Esc | End the Axial session. In the remote desktop client, return to your local desktop and stay connected. |
 
-```text
-┌─────┬───┬───┐       ┌───┬─────┬───┐
-│     │ B │   │       │ B │     │   │
-│  A  ├───┤ D │   →   ├───┤  A  │ D │
-│     │ C │   │       │ C │     │   │
-└─────┴───┴───┘       └───┴─────┴───┘
-```
+<details>
+<summary>Open, minimize, restore and close a terminal</summary>
 
-Use the other arrows to swap in other directions. If a swap is impossible, A moves to the far end of the row or column. This also lets you move a window out of a stack.
+![Open terminal A, minimize it to focus B, restore A, then close it. Mod + Tab cannot restore a closed window.](../../assets/window-actions.svg)
 
-Add **Shift** to camera movement or resizing to go to the next boundary. When selecting a window by direction, Shift skips completely hidden windows.
+</details>
+
+<details>
+<summary>Take a screenshot, switch terminals or leave the session</summary>
+
+![Save the viewport as a PNG, switch from TTY 3 to TTY 4, end Axial, or minimize the remote desktop client.](../../assets/window-session.svg)
+
+</details>

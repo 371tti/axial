@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="456" viewBox="0 0 816 456" role="img" aria-labelledby="title">
+  <title id="title">Save the viewport, switch virtual terminals, end a local session, or leave a remote desktop.</title>
+  <defs>
+    <style>
+      text { fill: #e6e8ec }
+      .screen { fill: none; stroke: #9ecfff; stroke-opacity: .6; stroke-width: 2 }
+    </style>
+    <rect id="screen" class="screen" x="-108" y="-42" width="216" height="84"/>
+    <g id="desktop">
+      <use xlink:href="#screen"/>
+      <rect x="-84" y="-24" width="60" height="48" stroke="#188aff" stroke-width="3"/>
+      <text x="-54" y="6">A</text>
+      <rect x="24" y="-24" width="60" height="48"/>
+      <text x="54" y="6">B</text>
+    </g>
+  </defs>
+  <rect width="816" height="456" fill="#141619"/>
+  <g fill="#383c42" font-family="DejaVu Sans, sans-serif" font-size="18" text-anchor="middle">
+    <use xlink:href="#desktop" x="156" y="66"/>
+    <text x="408" y="72">PrintScreen</text>
+    <use xlink:href="#desktop" transform="translate(660 52) scale(.75)"/>
+    <text x="660" y="106">PNG</text>
+    <use xlink:href="#screen" x="156" y="174"/>
+    <text x="156" y="180">Axial · TTY 3</text>
+    <text x="408" y="180">Ctrl + Alt + F4</text>
+    <use xlink:href="#screen" x="660" y="174"/>
+    <text x="660" y="180">TTY 4</text>
+    <use xlink:href="#screen" x="156" y="282"/>
+    <text x="156" y="288">Axial</text>
+    <text x="408" y="288">Ctrl + Alt + Esc</text>
+    <use xlink:href="#screen" x="660" y="282"/>
+    <text x="660" y="288">Session ended</text>
+    <use xlink:href="#screen" x="156" y="390"/>
+    <text x="156" y="396">Remote desktop</text>
+    <text x="408" y="396">Ctrl + Alt + Esc</text>
+    <use xlink:href="#screen" x="660" y="390"/>
+    <text x="660" y="396">Local desktop</text>
+  </g>
+</svg>
