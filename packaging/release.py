@@ -15,8 +15,8 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def version_at(ref):
-    return tomllib.loads(git("show", f"{ref}:Cargo.toml"))["package"]["version"]
+def package_version():
+    return tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
 
 
 def number(version):
@@ -26,16 +26,15 @@ def number(version):
 
 
 def release_version():
-    version = version_at("HEAD")
-    before = os.environ.get("BEFORE")
-    if before:
-        previous = version_at(before)
-        if version == previous:
-            return None
-        if number(version) <= number(previous):
-            raise SystemExit(f"Version must increase from {previous}")
-
+    version = package_version()
     current = number(version)
+    releases = subprocess.check_output(
+        ["gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100",
+         "--jq", ".[].tag_name"], text=True
+    )
+    if f"v{version}" in releases.splitlines():
+        return None
+
     for tag in git("tag", "--list", "v*").splitlines():
         if tag == f"v{version}" and git("rev-parse", f"{tag}^{{commit}}") != git("rev-parse", "HEAD"):
             raise SystemExit(f"{tag} already points to a different commit")
@@ -82,7 +81,7 @@ if __name__ == "__main__":
         if version := release_version():
             print(f"version={version}")
     elif sys.argv[1:2] == ["local"]:
-        version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+        version = package_version()
         number(version)
         stage(version, Path(sys.argv[2]), local=True)
     else:

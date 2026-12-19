@@ -3,7 +3,6 @@ name: Release Axial
 on:
   push:
     branches: [master]
-    paths: [Cargo.toml]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +25,7 @@ jobs:
           persist-credentials: false
       - id: check
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 packaging/release.py version >> "$GITHUB_OUTPUT"
 
   linux:
