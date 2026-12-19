@@ -73,7 +73,7 @@ Required Uploads
 
 For ordinary windows, subsurfaces and cursors, track each draw item's rectangle. Each target remembers the paint order, geometry, color, texture identity, UVs and opacity from its last successful submission. Weak texture references allow the client buffer to be released. Reattaching the same DMA-BUF counts as new content.
 
-Clip the old and new bounds of changed, inserted and removed items to the output, round outwards and transform to physical coordinates for rotation. Use one bounding rectangle as both the Vulkan render area and scissor. Clear this area and replay the scene from the background up. This includes the space between distant changes. Empty damage skips drawing while preserving required synchronization, copies and presentation.
+Clip old and new bounds to the output, round outwards and rotate into physical coordinates. Merge overlaps and retain up to eight disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required output synchronization, copies and presentation.
 
 Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom vertex shaders, time-dependent shaders and backdrop blur. Discard history after frames using these effects. SHM uploads and capture copies still cover the entire image.
 

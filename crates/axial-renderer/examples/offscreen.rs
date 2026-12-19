@@ -238,6 +238,27 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 .into());
             }
         }
+
+        let target = ids[0];
+        let hidden = renderer.upload_texture(1, 1, TextureFormat::Xrgb8888, &[255; 4])?;
+        let mut items = [
+            DrawItem::new([1., 2., 4., 5.], Content::Solid([0.; 4])),
+            DrawItem::new([88., 90., 4., 5.], Content::Solid([0.; 4])),
+            DrawItem::new([0., 0., 103., 103.], Content::Solid([0.2, 0., 0., 0.5])),
+            DrawItem::new([-8., 0., 4., 4.], Content::Texture(hidden, 1.)),
+        ];
+        renderer.render_offscreen(target, &items, 0.)?;
+        assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 0);
+        for item in &mut items[..2] {
+            item.content = Content::Solid([0., 1., 0., 1.]);
+        }
+        let actual = renderer.render_offscreen(target, &items, 0.)?;
+        assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 40);
+        renderer.invalidate(target);
+        assert!(actual == renderer.render_offscreen(target, &items, 0.)?);
+        items[3].rect[0] = 1.;
+        renderer.render_offscreen(target, &items, 0.)?;
+        assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);
     }
     Ok(())
 }

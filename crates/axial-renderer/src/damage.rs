@@ -64,37 +64,96 @@ impl DrawSnapshot {
     }
 }
 
+// Half-open, clipped physical pixel bounds. Each bit of a draw mask names one
+// disjoint area. Coalesce overlaps before recording so alpha is applied once.
+#[derive(Clone, Copy)]
+pub(super) struct Area([u32; 4]);
+
+impl Area {
+    fn union(self, other: Self) -> Self {
+        let [l, t, r, b] = self.0;
+        let [x, y, u, v] = other.0;
+        Self([l.min(x), t.min(y), r.max(u), b.max(v)])
+    }
+
+    pub fn intersects(self, other: Self) -> bool {
+        let [l, t, r, b] = self.0;
+        let [x, y, u, v] = other.0;
+        l < u && x < r && t < v && y < b
+    }
+
+    pub fn rect(self) -> vk::Rect2D {
+        let [l, t, r, b] = self.0;
+        vk::Rect2D {
+            offset: vk::Offset2D {
+                x: l as i32,
+                y: t as i32,
+            },
+            extent: vk::Extent2D {
+                width: r - l,
+                height: b - t,
+            },
+        }
+    }
+
+    pub fn pixels(self) -> u64 {
+        let [l, t, r, b] = self.0;
+        u64::from(r - l) * u64::from(b - t)
+    }
+}
+
+fn include(areas: &mut Vec<Area>, mut next: Area) {
+    loop {
+        // At capacity, merge into the area that adds the fewest undamaged pixels.
+        // The enlarged box may overlap other areas, so check again.
+        let mut cheapest = (u64::MAX, 0);
+        for (i, &area) in areas.iter().enumerate() {
+            let merged = area.union(next);
+            if area.intersects(next) || merged.pixels() == area.pixels() + next.pixels() {
+                cheapest = (0, i);
+                break;
+            }
+            cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
+        }
+        if cheapest.0 != 0 && areas.len() < u8::BITS as usize {
+            areas.push(next);
+            return;
+        }
+        next = next.union(areas.swap_remove(cheapest.1));
+    }
+}
+
 impl RenderTarget {
+    pub(super) fn bounds(&self, [x, y, w, h]: [f32; 4]) -> Option<Area> {
+        let size = self.logical_extent();
+        let x0 = (x.floor() as u32).min(size.width);
+        let x1 = ((x + w).ceil() as u32).min(size.width);
+        let y0 = (y.floor() as u32).min(size.height);
+        let y1 = ((y + h).ceil() as u32).min(size.height);
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let vk::Extent3D { width, height, .. } = self.image.extent;
+        Some(Area(match self.rotation {
+            Rotation::Normal => [x0, y0, x1, y1],
+            Rotation::Clockwise => [width - y1, x0, width - y0, x1],
+            Rotation::Half => [width - x1, height - y1, width - x0, height - y0],
+            Rotation::Counterclockwise => [y0, height - x1, y1, height - x0],
+        }))
+    }
+
     // Diff against this image's contents. Other buffers can have different ages.
-    pub(super) fn damage(&self, items: &[DrawItem], local: bool) -> Option<vk::Rect2D> {
+    pub(super) fn damage(&self, items: &[DrawItem], local: bool) -> Vec<Area> {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         let Some(previous) = self.previous.as_ref().filter(|_| local) else {
-            return Some(vk::Rect2D::default().extent(vk::Extent2D { width, height }));
+            return vec![Area([0, 0, width, height])];
         };
         let old = &previous.0;
-        let mut left = width;
-        let mut top = height;
-        let mut right = 0;
-        let mut bottom = 0;
-        let mut include = |[x, y, w, h]: [f32; 4]| {
-            let size = self.logical_extent();
-            let x0 = (x.floor() as u32).min(size.width);
-            let x1 = ((x + w).ceil() as u32).min(size.width);
-            let y0 = (y.floor() as u32).min(size.height);
-            let y1 = ((y + h).ceil() as u32).min(size.height);
-            if x0 >= x1 || y0 >= y1 {
-                return;
+        let mut areas = Vec::new();
+        let mut changed = |rect| {
+            if let Some(area) = self.bounds(rect) {
+                include(&mut areas, area);
             }
-            let [l, t, r, b] = match self.rotation {
-                Rotation::Normal => [x0, y0, x1, y1],
-                Rotation::Clockwise => [width - y1, x0, width - y0, x1],
-                Rotation::Half => [width - x1, height - y1, width - x0, height - y0],
-                Rotation::Counterclockwise => [y0, height - x1, y1, height - x0],
-            };
-            left = left.min(l);
-            top = top.min(t);
-            right = right.max(r);
-            bottom = bottom.max(b);
         };
         // Positional comparison includes reordered layers. A common suffix
         // (typically the cursor) stays unchanged across insertions and removals.
@@ -111,21 +170,12 @@ impl RenderTarget {
                 continue;
             }
             if let Some(a) = a {
-                include(a.rect);
+                changed(a.rect);
             }
             if let Some(b) = b {
-                include(b.rect);
+                changed(b.rect);
             }
         }
-        (right > left && bottom > top).then(|| vk::Rect2D {
-            offset: vk::Offset2D {
-                x: left as i32,
-                y: top as i32,
-            },
-            extent: vk::Extent2D {
-                width: right - left,
-                height: bottom - top,
-            },
-        })
+        areas
     }
 }

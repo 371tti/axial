@@ -31,6 +31,12 @@ fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
         .image_extent(extent)
 }
 
+struct Draw<'a> {
+    item: &'a DrawItem,
+    slot: usize,
+    mask: u8,
+}
+
 impl Renderer {
     pub(super) fn submit(
         &mut self,
@@ -77,34 +83,6 @@ impl Renderer {
                 }));
             }
         }
-        let mut textures = Vec::new();
-        let mut indices = Vec::with_capacity(items.len());
-        let mut slots = HashMap::new();
-        for item in items {
-            let texture = self.validate_item(item)?;
-            let index = slots.entry(texture.image.view).or_insert_with(|| {
-                textures.push(Rc::clone(texture));
-                textures.len() - 1
-            });
-            indices.push(*index);
-        }
-
-        let destination = match &copy {
-            Some(CopyTo::Dmabuf(dst)) => {
-                if dst.image.extent != target.image.extent
-                    || !dst.image.belongs_to(&self.vulkan)
-                    || slots.contains_key(&dst.image.view)
-                {
-                    return Err("invalid or aliased DMA-BUF capture destination".into());
-                }
-                Some(
-                    dst.dmabuf
-                        .as_deref()
-                        .ok_or("capture destination has no DMA-BUF")?,
-                )
-            }
-            _ => None,
-        };
         let foreign = self.vulkan.scanout.is_some() && id != RenderTargetId::VIRTUAL;
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
@@ -117,7 +95,7 @@ impl Renderer {
                 Some("blur")
             } else if item.transition.is_some() {
                 Some("transition")
-            } else if !self.pipelines[item.shader.0].local {
+            } else if self.pipelines.get(item.shader.0).is_some_and(|p| !p.local) {
                 Some("shader")
             } else {
                 None
@@ -125,6 +103,51 @@ impl Renderer {
         });
         let local = nonlocal.is_none();
         let redraw = target.damage(items, local);
+        let mut textures = Vec::new();
+        let mut draws = Vec::with_capacity(items.len());
+        let mut slots = HashMap::new();
+        for item in items {
+            let texture = self.validate_item(item)?;
+            if matches!(&copy, Some(CopyTo::Dmabuf(dst)) if dst.image.view == texture.image.view) {
+                return Err("aliased DMA-BUF capture destination".into());
+            }
+            let mask = if local {
+                let Some(bounds) = target.bounds(item.rect) else {
+                    continue;
+                };
+                redraw.iter().enumerate().fold(0u8, |mask, (i, area)| {
+                    mask | (u8::from(area.intersects(bounds)) << i)
+                })
+            } else {
+                1
+            };
+            if mask == 0 {
+                continue;
+            }
+            let index = slots.entry(texture.image.view).or_insert_with(|| {
+                textures.push(Rc::clone(texture));
+                textures.len() - 1
+            });
+            draws.push(Draw {
+                item,
+                slot: *index,
+                mask,
+            });
+        }
+
+        let destination = match &copy {
+            Some(CopyTo::Dmabuf(dst)) => {
+                if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
+                    return Err("invalid DMA-BUF capture destination".into());
+                }
+                Some(
+                    dst.dmabuf
+                        .as_deref()
+                        .ok_or("capture destination has no DMA-BUF")?,
+                )
+            }
+            _ => None,
+        };
         unsafe {
             device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
             let sets = self.descriptors(&textures)?;
@@ -145,8 +168,8 @@ impl Renderer {
                 }
             }
             self.acquire(target, foreign);
-            if let Some(area) = redraw {
-                self.draw(target, items, &sets, indices, time, area);
+            for (index, area) in redraw.iter().enumerate() {
+                self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
             }
             match &copy {
                 Some(CopyTo::Host(buffer)) => self.copy_readback(target, buffer),
@@ -176,9 +199,7 @@ impl Renderer {
         if let Some(recording) = recording {
             let extent = target.image.extent;
             let pixels = u64::from(extent.width) * u64::from(extent.height);
-            let redraw_pixels = redraw.map_or(0, |r| {
-                u64::from(r.extent.width) * u64::from(r.extent.height)
-            });
+            let redraw_pixels = redraw.iter().map(|r| r.pixels()).sum();
             self.timing = Some(super::SubmissionTime {
                 frame_id: self.next_frame_id,
                 recording,
@@ -530,11 +551,11 @@ impl Renderer {
     fn draw(
         &self,
         target: &RenderTarget,
-        items: &[DrawItem],
+        draws: &[Draw<'_>],
         sets: &[vk::DescriptorSet],
-        indices: Vec<usize>,
         time: f32,
         area: vk::Rect2D,
+        bit: u8,
     ) {
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
@@ -572,8 +593,9 @@ impl Renderer {
                 }],
             );
             device.cmd_set_scissor(self.command_buffer, 0, &[area]);
-            for (item, index) in items.iter().zip(indices) {
-                let set = &sets[index];
+            for draw in draws.iter().filter(|draw| draw.mask & bit != 0) {
+                let item = draw.item;
+                let set = &sets[draw.slot];
                 let (kind, color) = match &item.content {
                     Content::Solid(color) => (2, *color),
                     Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),

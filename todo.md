@@ -43,11 +43,12 @@
   - [ ] 実機で端末の点滅カーソルとスクロールの CPU／GPU 転送量を比較。異なる SHM バッファの交互利用・再利用でも未変更部分と Release の時点を保証する。
 
 - [ ] **#89 P1 離れた変更を巨大な一矩形にまとめない**　#87 依存・[damage.rs](crates/axial-renderer/src/damage.rs)
-  - [ ] 重複しない少数の矩形で合成し、矩形数・面積と描画コストに応じて統合する。交差しない描画項目を除き、半透明の重複描画を防ぐ。全面更新が安い場合の切替点は実測する。
+  - [x] 重複しない少数の矩形で合成し、矩形数・面積と描画コストに応じて統合する。交差しない描画項目を除き、半透明の重複描画を防ぐ。
+  - [ ] 実機で全面更新が安い場合の切替点を測る。
   - [ ] 実機で 4K の対角にある時計とカーソル、複数 Seat、重なった半透明 Window を比較。全面合成と一致し、再描画率の低下が CPU 記録時間の悪化で相殺されないことを確認する。
 
 - [ ] **#90 P2 描画に使わない GPU リソースの準備と同期を省く**　#89 依存・[commands.rs](crates/axial-renderer/src/commands.rs)
-  - [ ] 差分判定より前に全項目から作る Texture 一覧を見直す。実際に読む画像に合わせて Descriptor 更新・Upload・DMA-BUF の sync file 取得と Semaphore 生成を絞る。転送先の待機と FOREIGN 所有権移譲は別途維持する。
+  - [x] 差分判定より前に全項目から作る Texture 一覧を見直す。実際に読む画像に合わせて Descriptor 更新・Upload・DMA-BUF の sync file 取得と Semaphore 生成を絞る。転送先の待機と FOREIGN 所有権移譲は別途維持する。
   - [ ] 実機で多数の静止 Window 上のポインター移動と動画再生を比較。未使用画像の初回利用、再 Attach、切断時の同期と寿命を Synchronization Validation でも確認する。
 
 - [ ] **#91 P2 画面取得の全面コピーと不要な再取得を削減**　#87 依存・[screencopy.rs](crates/axial-wl/src/wayland/screencopy.rs)・[取得側](crates/axial-desktop/src/capture.rs)
