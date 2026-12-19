@@ -31,7 +31,7 @@ Covers [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0
 
 Interfaces that occur in multiple XML files appear under each specification. The XML version is an upper bound. Check `wl_registry.global` for the version advertised to a given client.
 
-See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [decoration negotiation](../../crates/axial-wl/src/wayland/decoration.rs), [SHM](../../crates/axial-wl/src/wayland/shm.rs), [IME](../../crates/axial-wl/src/wayland/ime.rs), [capture and outputs](../../crates/axial-wl/src/wayland/screencopy.rs) and [window management](../../crates/axial-wl/src/wayland/toplevel_list.rs). Fractional scaling and explicit synchronization protocols are [out of scope](architecture.md#unsupported-and-excluded-features). Physical [presentation timestamps](frames.md#presentation-feedback) come from page flips.
+See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [decoration negotiation](../../crates/axial-wl/src/wayland/decoration.rs), [SHM](../../crates/axial-wl/src/wayland/shm.rs), [IME](../../crates/axial-wl/src/wayland/ime.rs), [capture and outputs](../../crates/axial-wl/src/wayland/screencopy.rs) and [window management](../../crates/axial-wl/src/wayland/toplevel_list.rs). Fractional scaling and the legacy synchronization protocol are [out of scope](architecture.md#unsupported-and-excluded-features). [DRM syncobj](#linux-drm-syncobj-v1) is planned. Physical [presentation timestamps](frames.md#presentation-feedback) come from page flips.
 
 ## Priorities
 
@@ -545,6 +545,8 @@ One active, read-only workspace represents the shared World. All desktop outputs
 </details>
 
 ### linux-drm-syncobj-v1
+
+Planned. See [Explicit Sync](buffers.md#explicit-sync) for advertisement and buffer lifetime rules.
 
 - [ ] `wp_linux_drm_syncobj_manager_v1` Provides DRM syncobj functionality for explicit synchronization.
 - [ ] `wp_linux_drm_syncobj_timeline_v1` Represents a synchronization object timeline.

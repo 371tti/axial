@@ -92,9 +92,11 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
 
+クライアントの DMA-BUF には [Explicit Sync](buffers.md#explicit-sync) を導入予定。現時点では暗黙同期を使う。
+
 ### 非対応・非導入事項
 
-- Explicit Sync Protocol
+- 旧同期プロトコル `linux-explicit-synchronization-unstable-v1`
 - 複数 GPU にまたがる物理出力
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）

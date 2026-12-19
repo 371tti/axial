@@ -14,6 +14,14 @@ Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組
 
 確定済み Surface と実行中の Submission が Texture を共有する。最後の参照が消えるまで対応する Buffer の利用権を維持する。未確定の Attach、再 Attach、複数 Surface、クライアント切断でも早期 Release や二重 Release を起こさない。利用権は `wl_buffer` 単位で管理し、クライアントは Release まで同じメモリを別名でも上書きしない。
 
+### Explicit Sync
+
+[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) を実装予定。現在は未公開。選択した DRM デバイスで Timeline の取り込み、非同期の待機と通知を保証できる場合にだけ公開する。
+
+- WL は明示同期を選んだ Surface の非 NULL の DMA-BUF Attach ごとに、Acquire と Release の同期点を Commit と一緒に確定する。未対応の Buffer や不正な同期点はプロトコルエラーとする。明示同期を使わない Surface は既存の暗黙同期を維持する。
+- Acquire 完了までは該当する更新を読み取らず、他のクライアントの描画や入力を止めない。明示同期の画像に暗黙同期の待機を重ねない。Vulkan のメモリ依存と外部所有権の移譲は維持する。
+- Release は Commit ごとに管理する。今後の参照がなく、全出力・画面取得を含む最後の GPU 利用が完了した時点で一度だけ通知する。読み取らずに破棄した更新は Acquire 前でも解放できる。クライアント画像の解放と KMS の Scanout Buffer の再利用は別に判定する。
+
 ### SHM
 
 Core は Surface ごとの現在の Texture を保持する。Renderer は Texture の Image・Staging・Upload 状態を管理する。

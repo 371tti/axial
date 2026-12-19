@@ -92,9 +92,11 @@ The compositor assumes a single GPU, a single Graphics Queue, and at most one GP
 
 These restrictions apply to the compositor itself. The separate-process [RD video pipeline](remote-desktop.md#rd-video-pipeline) uses its own Vulkan device and video Queue.
 
+[Explicit Sync](buffers.md#explicit-sync) is planned for client DMA-BUFs. Axial currently uses implicit synchronization.
+
 ### Unsupported and Excluded Features
 
-- Explicit Sync Protocol
+- Legacy synchronization protocol `linux-explicit-synchronization-unstable-v1`
 - Physical outputs spanning multiple GPUs
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / built-in X11 window management ([handled by Satellite](wayland.md#session-and-shell))

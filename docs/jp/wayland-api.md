@@ -31,7 +31,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と明示的同期のプロトコルは[対象外](architecture.md#非対応非導入事項)。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
+実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は計画中。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
 
 ## 対応順
 
@@ -545,6 +545,8 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 </details>
 
 ### linux-drm-syncobj-v1
+
+計画中。公開条件と Buffer の寿命は [Explicit Sync](buffers.md#explicit-sync) を参照。
 
 - [ ] `wp_linux_drm_syncobj_manager_v1` 明示的同期用DRM syncobj機能を提供する。
 - [ ] `wp_linux_drm_syncobj_timeline_v1` 同期オブジェクトのタイムラインを表す。

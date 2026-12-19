@@ -14,6 +14,14 @@ Support single-plane AR24 and XR24. Notify successful `wl_buffer` creation only 
 
 Committed Surfaces and in-progress Submissions share Textures. Retain the corresponding Buffer's usage right until its last reference is gone. Do not release early or twice for uncommitted Attach, re-Attach, multiple Surfaces, or client disconnect. Track usage rights per `wl_buffer`. Clients must not overwrite the same memory through another alias before Release.
 
+### Explicit Sync
+
+[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) is planned and is not advertised yet. Advertise it only when the selected DRM device supports timeline import, asynchronous waiting and reliable signaling.
+
+- For a Surface using explicit synchronization, WL commits the acquire and release points with each non-null DMA-BUF attachment. Reject unsupported buffers and invalid points with protocol errors. Keep implicit synchronization for Surfaces that do not opt in.
+- Defer reads until acquire completes without blocking input or rendering for other clients. Avoid a second implicit wait for the same explicit attachment. Preserve Vulkan memory dependencies and external ownership transfers.
+- Track release per commit. Signal once after all future uses are ruled out and the last GPU use completes, including all outputs and captures. A discarded update that was never read can be released before acquire. Decide KMS scanout buffer reuse independently of client image release.
+
 ### SHM
 
 Core retains the current Texture for each Surface. Renderer manages Texture Images, Staging, and Upload state.
