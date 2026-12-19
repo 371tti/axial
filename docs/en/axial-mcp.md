@@ -4,9 +4,11 @@
 
 [Register the server with an MCP host](guide/viewport.md#axial-mcp)
 
-A local MCP host launches `axial-mcp` as a separate process to observe and control one designated Viewport. The host selects the model, runs inference and handles user approval. The compositor has no MCP dependency, model credentials or network listener.
+A local MCP host launches `axial-mcp` as a separate process to operate a work Viewport or observe an authorized display. The host selects the model, runs inference and handles user approval. The compositor has no MCP dependency, model credentials or network listener.
 
-## Startup and ownership
+## Current startup and ownership
+
+This section describes the current single-display behavior. See [planned extensions](#planned) for using a work Viewport alongside a shared display.
 
 The initialization instructions and tool descriptions explain the shared World, the Viewport camera, independent Seat input and focus, coordinate systems and tool order. Initialization and tool discovery allocate no desktop resources.
 
@@ -71,14 +73,25 @@ Validate the syntax and bounds of the entire batch before dispatch. Reject out-o
 <a id="planned"></a>
 ## Planned extensions
 
-These changes are not yet implemented. They extend `start` and `act` under the existing permissions and observation ID rules.
+These changes are not yet implemented. Only the work Viewport created by the agent can receive its actions. Select the shared display only when observing. No command switches the input target or reassigns a Seat.
 
 ### Resolution at creation (#77)
 
-An example `start` request is `{"viewport":"work","seat":"Writer","size":[1921,1081]}`. Use the dimensions from `--create` when omitted. Reject `size` with `--viewport` because it attaches to an existing display.
+**The recommended size and standard preset remain 1280×720.** A single `start({"viewport":"work","seat":"Writer"})` creates the work Viewport and makes it the target. Borrow a work Seat only when input is authorized. MCP may request a different size when needed, for example `start({"viewport":"work","seat":"Writer","size":[1921,1081]})`. Otherwise use the host’s `--create WIDTHxHEIGHT`. The 4K limit never triggers automatic sizing based on the local display.
 
 - For temporary Viewports, accept positive integer dimensions up to 3840 pixels on the long side and 2160 on the short side. Use the same check for CLI and `start`. Allow portrait and odd dimensions without grid or codec rounding.
 - MCP passes the size to the existing creation request. Core checks Renderer limits before allocation. Return an error if creation fails, without reducing resolution. Use the size reported by the capture source for the response, images, crops and input bounds. The limit applies only to MCP creation. It leaves existing displays and RD unchanged.
+
+<a id="shared"></a>
+### Viewing the same Viewport (#80)
+
+When the host permits sharing, `observe({"source":"shared"})` captures the same composited image the user sees. The next capture reflects their camera movement and zoom. No duplicate Viewport is created.
+
+- The host selects a source with `--viewport NAME` or uses `--share-current` to choose the local primary Seat’s active display at the first shared capture. These options are mutually exclusive. Either can accompany `--create`. Sharing is off by default. The model cannot enumerate displays or supply an arbitrary name to open.
+- Core resolves the source while processing the capture request and returns the existing type of capture connection. Pin its ID and publication generation. Moving the pointer to another monitor cannot change the source. On physical lock of the source or source loss, stop its captures and waits and discard the retained image. Never follow a republished or same-name display automatically.
+- Sharing alone requires no `start`. Expose only `observe` and `wait`, even with zero spare Seats. Require `--create` for `--input`. Never assign a Seat to the shared display or change its resolution, focus or pointer.
+- When both are available, `observe({})` always selects the work Viewport. In share-only mode it selects the shared display. Return `source` (`work` or `shared`), name and actual size. `wait` inherits the preceding observation’s source and region.
+- Keep only the latest observation across both sources. A shared observation ID is valid only for `wait`. Require the latest work observation ID for `act`, `viewport` and `wmc`. Observe the work Viewport again after viewing the shared display. Since both show the same World, Window changes in the work Viewport may also be visible on the shared display.
 
 ### Committing text (#78)
 
