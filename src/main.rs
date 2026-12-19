@@ -51,6 +51,15 @@ struct Args {
     /// Run offscreen without a TTY (default 60 Hz)
     #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size, group = "session", help_heading = "Display")]
     headless: Option<[u32; 2]>,
+    /// Require the Vulkan GPU matching this DRM render node
+    #[arg(
+        long,
+        requires = "headless",
+        value_name = "RENDER_NODE",
+        group = "session",
+        help_heading = "Display"
+    )]
+    headless_gpu: Option<PathBuf>,
     /// Refresh rate of the primary output
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), help_heading = "Display")]
     hz: Option<u32>,
@@ -162,6 +171,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut options = Options {
         headless: args.headless,
+        headless_gpu: args.headless_gpu,
         hz: args.hz,
         output: args.output,
         agents: args.agent,

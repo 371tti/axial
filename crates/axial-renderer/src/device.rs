@@ -14,6 +14,11 @@ const IMPORT_EXTENSIONS: [&CStr; 4] = [
     ash::ext::queue_family_foreign::NAME,
 ];
 const EXTERNAL_SEMAPHORE_FD: &CStr = ash::khr::external_semaphore_fd::NAME;
+pub(super) enum Target<'a> {
+    Scanout(DrmDevice<'a>),
+    Offscreen(Option<(u32, u32)>),
+}
+
 pub(super) struct DrmDevice<'a> {
     pub major: i64,
     pub minor: i64,
@@ -49,7 +54,7 @@ pub(super) struct Vulkan {
 }
 
 impl Vulkan {
-    pub fn new(drm: Option<DrmDevice<'_>>, extent: vk::Extent2D) -> Result<Rc<Self>> {
+    pub fn new(target: Target<'_>, extent: vk::Extent2D) -> Result<Rc<Self>> {
         let entry = unsafe { Entry::load()? };
         let app = vk::ApplicationInfo::default()
             .application_name(c"Axial Renderer")
@@ -60,7 +65,7 @@ impl Vulkan {
                 None,
             )?
         };
-        let selected = select(&instance, drm.as_ref(), extent);
+        let selected = select(&instance, &target, extent);
         let Selected {
             physical,
             queue_family,
@@ -145,11 +150,7 @@ struct Selected {
     render_device: Option<(u32, u32)>,
 }
 
-fn select(
-    instance: &ash::Instance,
-    drm: Option<&DrmDevice<'_>>,
-    extent: vk::Extent2D,
-) -> Result<Selected> {
+fn select(instance: &ash::Instance, target: &Target<'_>, extent: vk::Extent2D) -> Result<Selected> {
     for gpu in unsafe { instance.enumerate_physical_devices()? } {
         let extensions = unsafe { instance.enumerate_device_extension_properties(gpu)? };
         let supported = |name: &CStr| {
@@ -163,13 +164,26 @@ fn select(
             let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut node);
             unsafe { instance.get_physical_device_properties2(gpu, &mut props) };
         }
-        if drm.is_some_and(|drm| {
-            !can_import
-                || node.has_primary == vk::FALSE
-                || (node.primary_major, node.primary_minor) != (drm.major, drm.minor)
-        }) {
-            continue;
-        }
+        let render_device = (node.has_render != vk::FALSE)
+            .then_some((node.render_major as u32, node.render_minor as u32));
+        let reason = match target {
+            Target::Scanout(drm) => {
+                if !can_import
+                    || node.has_primary == vk::FALSE
+                    || (node.primary_major, node.primary_minor) != (drm.major, drm.minor)
+                {
+                    continue;
+                }
+                "matches KMS card"
+            }
+            Target::Offscreen(Some(requested)) => {
+                if render_device != Some(*requested) {
+                    continue;
+                }
+                "requested render node"
+            }
+            Target::Offscreen(None) => "first compatible offscreen device",
+        };
         let props = unsafe { instance.get_physical_device_properties(gpu) };
         if props.api_version < vk::API_VERSION_1_3 {
             continue;
@@ -206,7 +220,7 @@ fn select(
         else {
             continue;
         };
-        let scanout = if let Some(drm) = drm {
+        let scanout = if let Target::Scanout(drm) = target {
             // Only advertise blur if scanout permits a GPU-side snapshot. Preserve
             // every otherwise usable modifier when screen capture wasn't requested.
             let modifiers = importable_modifiers(instance, gpu, Usage::Scanout(drm, extent))?;
@@ -249,13 +263,6 @@ fn select(
             }
         }
         capture_modifiers.retain(|&m| import_formats.contains(&(DRM_FORMAT_XRGB8888, m)));
-        let render_device = (node.has_render != vk::FALSE)
-            .then_some((node.render_major as u32, node.render_minor as u32));
-        let reason = if drm.is_some() {
-            "matches KMS card"
-        } else {
-            "first compatible offscreen device"
-        };
         eprintln!(
             "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={render_device:?} ({reason})",
             props.device_name_as_c_str()?.to_string_lossy(),
@@ -272,6 +279,9 @@ fn select(
             capture_modifiers,
             render_device,
         });
+    }
+    if let Target::Offscreen(Some((major, minor))) = target {
+        return Err(format!("no compatible Vulkan GPU for DRM render node {major}:{minor}").into());
     }
     Err("no suitable Vulkan 1.3 graphics device matching requested output, extent, Dynamic Rendering, Synchronization2 and BGRA formats".into())
 }

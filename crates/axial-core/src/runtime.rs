@@ -62,6 +62,7 @@ pub struct Options {
     pub shell_helpers: Vec<std::fs::Metadata>,
     pub clipboard_helpers: Vec<std::fs::Metadata>,
     pub headless: Option<[u32; 2]>,
+    pub headless_gpu: Option<std::path::PathBuf>,
     pub preallocated_seats: usize,
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
@@ -187,7 +188,7 @@ pub fn run<W: WindowManager + 'static>(
         (
             "Axial-1".to_owned(),
             mode,
-            Renderer::new(width, height)?,
+            Renderer::new(width, height, options.headless_gpu.as_deref())?,
             None,
         )
     } else {

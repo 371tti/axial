@@ -14,7 +14,7 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
 
 fn main() -> Result<(), Box<dyn Error>> {
     check_damage()?;
-    let mut renderer = Renderer::new(3840, 2160)?;
+    let mut renderer = Renderer::new(3840, 2160, None)?;
     let shader = renderer.register_shader(&FADE_SHADER)?;
     let grid_shader = renderer.register_shader(&GRID_SHADER)?;
     let background = renderer.upload_texture(
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 // makes each one retain a different old window and cursor position.
 fn check_damage() -> Result<(), Box<dyn Error>> {
     use axial_renderer::Rotation::*;
-    let mut renderer = Renderer::new(147, 103)?;
+    let mut renderer = Renderer::new(147, 103, None)?;
     renderer.enable_timing()?;
     let sample =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shaders/focus.slang");

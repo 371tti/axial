@@ -933,7 +933,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let clients = ListeningSocket::bind_absolute(socket.clone())?;
     let mut server = Runtime::new(
         FixedLayout::default(),
-        Renderer::new(size[0], size[1])?,
+        Renderer::new(size[0], size[1], None)?,
         size,
         control,
         Input::new(600, 25),

@@ -7,7 +7,7 @@ mod shader;
 pub use damage::DrawSnapshot;
 
 use ash::vk;
-use device::{DrmDevice, Vulkan};
+use device::{DrmDevice, Target, Vulkan};
 use resource::{Buffer, Image};
 use std::{
     borrow::Cow,
@@ -414,7 +414,7 @@ impl DrmRenderer {
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
         let vulkan = Vulkan::new(
-            Some(DrmDevice {
+            Target::Scanout(DrmDevice {
                 major: drm_major,
                 minor: drm_minor,
                 format,
@@ -444,10 +444,26 @@ impl DrmRenderer {
 }
 
 impl Renderer {
-    pub fn new(width: u32, height: u32) -> Result<Self> {
+    pub fn new(width: u32, height: u32, render_node: Option<&std::path::Path>) -> Result<Self> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let mut requested = None;
+        if let Some(path) = render_node {
+            let info = path
+                .metadata()
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+            if !info.file_type().is_char_device() {
+                return Err(format!("{} is not a DRM render node", path.display()).into());
+            }
+            let dev = info.rdev();
+            requested = Some((nix::libc::major(dev), nix::libc::minor(dev)));
+        }
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        Self::new_inner(Vulkan::new(None, extent)?, extent, [None, None])
+        Self::new_inner(
+            Vulkan::new(Target::Offscreen(requested), extent)?,
+            extent,
+            [None, None],
+        )
     }
 
     fn new_inner(

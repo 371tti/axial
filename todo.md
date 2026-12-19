@@ -64,7 +64,7 @@
 
 - [ ] **#94 P2 ハイブリッド GPU 機で選択結果と電力への影響を確認**　[KMS](crates/axial-wl/src/kms.rs)・[Vulkan](crates/axial-renderer/src/device.rs)
   - [x] DRM カードと Vulkan デバイスの選択理由・識別情報を記録する。物理出力は対象コネクターを駆動できる同一 GPU を維持する。
-  - [ ] Headless で列挙順により不要な dGPU が起動する場合は、対応 GPU を明示選択できるようにする。
+  - [x] Headless の GPU を `--headless-gpu` で明示選択できるようにする。
   - [ ] 実機で内蔵パネルのみ、外部出力接続、Headless の各条件で GPU 選択とアイドル電力を確認する。別 GPU に配線された出力を同一カードとして扱わない。
 
 ## 情報待ち

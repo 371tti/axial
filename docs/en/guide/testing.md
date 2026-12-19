@@ -17,6 +17,8 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 
 To keep using your desktop, run `./run.sh --headless 1280x720 --duration 30 --agent seat0` from the repository. Nothing appears on your monitors. You have 30 seconds to capture the viewport and send input through the [socket](viewport.md#socket-protocol).
 
+Headless uses the first compatible Vulkan GPU. On multi-GPU systems, select an existing DRM render node with e.g. `--headless 1280x720 --headless-gpu /dev/dri/renderD128`. Startup fails if the requested GPU is unavailable. Physical outputs use the GPU matching their KMS card.
+
 The following checks use Vulkan Validation Layers and `XDG_RUNTIME_DIR`, which is set at login.
 
 ```bash
