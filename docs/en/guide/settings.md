@@ -44,7 +44,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
+The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. If the same save changes a restart-only setting such as `keyboard` or `grid`, none of those changes take effect until restart, including shortcuts. Save any changes you want to try immediately first. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
 
 DMS or another desktop notification service shows the result of each reload. A successful reload lists the settings that changed since the last update (for example, `theme, animation`) or reports no changes. A failed reload shows the error or the keys that require a restart. If only the label style from `wmc.yaml` fails to load, the notification includes a warning. Results are also logged to standard error, even without a notification service.
 
@@ -97,6 +97,8 @@ shortcuts:
   up: I
   down: K
 ```
+
+Each of the eight actions in the [arrow key reference](controls.md#arrow-key-reference) has its own binding. Changing `pan` leaves `pan_boundary` unchanged. Mouse motion also uses `pan`, `carry` and `resize`. Set `carry_resize` for combined mouse movement and resizing, and `focus` for directional keyboard focus.
 
 Set modifiers for the direction keys [per action](../wm.md#arrow-key-operations). This example swaps regions with **Mod + Shift + Arrow** and moves to a boundary with **Mod + Ctrl + Shift + Arrow**. Regular movement and mouse controls stay the same.
 
@@ -226,6 +228,9 @@ shortcuts:
 Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher).
 
 Open DMS history with **Mod + V**, select an item, then press **Ctrl + V** in the destination app. DMS collects and stores history.
+
+<a id="dms-notifications"></a>
+**Read notification details.** The compact Island may show only the summary. In the DMS bar settings, open **Notifications** and enable **Expand by default** to see the body on arrival. Enable **Use standard popups** for regular popups. Axial marks the force-quit warning as Critical, but DMS controls its size.
 
 **Print Screen** uses grim to capture the active Viewport and save it directly as a PNG. See [terminal captures and output selection](sharing.md#screenshots).
 

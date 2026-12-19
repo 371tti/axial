@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="576" viewBox="0 0 816 576" role="img" aria-labelledby="title">
-  <title id="title">Launch a terminal, minimize it, restore it, or close it. The other window stays put.</title>
+  <title id="title">Launch a terminal at half width and full height, minimize it, restore it, or close it. The other window stays put.</title>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M0 0H24M0 0V24" stroke="white" stroke-opacity=".12" stroke-width="2"/>
@@ -11,17 +11,17 @@
     </style>
     <g id="scene1">
       <rect width="288" height="144" fill="url(#grid)"/>
-      <rect class="focus" x="169.5" y="49.5" width="45" height="45"/>
-      <text x="192" y="78">B</text>
-      <rect class="view" x="24" y="24" width="216" height="96"/>
+      <rect class="focus" x="49.5" y="49.5" width="45" height="45"/>
+      <text x="72" y="78">B</text>
+      <rect class="view" x="48" y="24" width="192" height="96"/>
     </g>
     <g id="scene2">
       <rect width="288" height="144" fill="url(#grid)"/>
-      <rect class="focus" x="73.5" y="49.5" width="45" height="45"/>
-      <text x="96" y="78">A</text>
-      <rect x="168.5" y="48.5" width="47" height="47"/>
-      <text x="192" y="78">B</text>
-      <rect class="view" x="24" y="24" width="216" height="96"/>
+      <rect class="focus" x="121.5" y="25.5" width="93" height="93"/>
+      <text x="168" y="78">A</text>
+      <rect x="48.5" y="48.5" width="47" height="47"/>
+      <text x="72" y="78">B</text>
+      <rect class="view" x="48" y="24" width="192" height="96"/>
     </g>
   </defs>
   <rect width="816" height="576" fill="#141619"/>

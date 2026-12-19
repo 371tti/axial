@@ -6,16 +6,24 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 
 | Symptom | Status |
 |---|---|
-| Title bar buttons such as Close do not respond | Under investigation. Focus the window and press **Mod + Q**, or use WMC `close #12` with the target ID |
+| [Logging out through DMS leaves a blank screen](#logout) | Press **Ctrl + Alt + Esc** on the local keyboard |
+| The title bar’s Close button does not respond | Tap **Mod + Q**. If the application itself is frozen, read the [force-quit precautions](controls.md#common-shortcuts). |
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
-| [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Fixed per Seat. Hardware check pending |
+| [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Open. Compare input before and after locking the physical display |
 | [DMS exits when a display disappears](#dms) | Fixed v3 release handling. Hardware check pending |
 | [VS Code or Edge opens on another desktop](#profile) | Application behavior with a workaround |
 | [A 4K display duplicates half the screen or shows bands](#scanout) | Check each symptom separately |
 | [Windows RD shows a solid green image](#av1) | Workaround confirmed on Intel Arc |
+
+<a id="logout"></a>
+## Logging out through DMS leaves a blank screen
+
+Save your work and press **Ctrl + Alt + Esc on the local keyboard** instead of using the DMS logout button. This lets Axial shut down normally and has been confirmed to bring back the SDDM login screen. Inside the RD client, the same shortcut minimizes the client and keeps the connection open.
+
+When DMS ends the entire session, `sddm-helper` may also receive SIGTERM and the login screen may fail to reappear. After a reboot, run `journalctl -b -1 -u sddm` and look for `Signal received: SIGTERM` followed by `sddm-helper exited with 1` at logout time.
 
 <a id="obs"></a>
 ## OBS exits at startup or lists no capture sources
@@ -59,7 +67,7 @@ With Japanese layouts on both ends, test `@`, `[`, `:` and `]`. Check punctuatio
 <a id="lock"></a>
 ## An IME on an independent Seat cannot forward keys during screen lock
 
-A Wayland IME can now return unhandled keys on Seats assigned to independent Viewports during physical lock. A protocol test verified that forwarding stops on physical and detached Seats. Konsole uses Fcitx5 over D-Bus, so diagnose the Windows input toggle separately. See [lock scope](sharing.md#screen-lock).
+In the same RD connection, try typing plain text and converting Japanese text before and after locking the physical display. Keys the IME leaves unhandled can still fail to reach an application on an independent Seat. Check the Fcitx5 D-Bus path used by Konsole separately from the Wayland virtual keyboard path. See [screen locking](sharing.md#screen-locking).
 
 <a id="dms"></a>
 ## DMS exits when a display disappears

@@ -44,7 +44,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると自動で反映される項目** は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。ほかの項目も変更した場合はファイル全体の反映に再起動が必要です。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
+**保存すると自動で反映される項目** は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。`keyboard` や `grid` など再起動が必要な項目を一緒に変えると、その保存内容はショートカットも含めて反映されません。すぐに試したい変更は先に保存してください。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
 
 DMS などのデスクトップ通知で再読み込みの結果を確認できます。成功時には直前の設定から変わった項目名（例 `theme, animation`）か、変更がないことを表示します。失敗時にはエラーの概要や再起動が必要な項目名を表示します。`wmc.yaml` の名前表示だけが更新できなかった場合は警告が出ます。通知サービスがない場合も結果は標準エラーに残ります。
 
@@ -97,6 +97,8 @@ shortcuts:
   up: I
   down: K
 ```
+
+[矢印キーの早見表](controls.md#矢印キーの早見表)の 8 通りはそれぞれ独立しています。例えば `pan` を変えても `pan_boundary` は変わりません。`pan`、`carry`、`resize` はマウス移動にも使います。マウスで運びながら広げる操作は `carry_resize`、矢印でのフォーカス移動は `focus` で別々に設定できます。
 
 方向キーに組み合わせる修飾キーは[操作ごとに指定](../wm.md#方向キーの操作)します。例えば次の設定では、**Mod + Shift + 矢印** で領域を交換し、**Mod + Ctrl + Shift + 矢印** で境界まで移動します。通常の移動やマウス操作は変わりません。
 
@@ -226,6 +228,9 @@ shortcuts:
 **Mod + Space** でランチャーを開閉します。端末からは [`dms ipc call launcher toggle`](https://duxlabs.dev/docs/dms/keybinds-ipc#launcher) を実行できます。
 
 **Mod + V** で DMS の履歴を開き、項目を選んで貼り付け先で **Ctrl + V** を押します。履歴の収集・保存は DMS が担当します。
+
+<a id="dms-notifications"></a>
+**通知の本文を読む**　Island の小さい表示では件名しか読めないことがあります。DMS のバー設定の「Notifications」で **Expand by default** をオンにすると、届いた通知を広げて表示します。通常のポップアップを使う場合は **Use standard popups** をオンにします。Axial の強制終了警告は Critical ですが、表示サイズは DMS 側で決まります。
 
 **PrintScreen** を押すと grim が操作中の Viewport を撮影し、PNG を直接保存します。[端末からの撮影と出力指定](sharing.md#スクリーンショット)も参照してください。
 

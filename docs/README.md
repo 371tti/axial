@@ -6,6 +6,7 @@
 |---|---|
 | [インストールと最初の操作](jp/guide.md) | [Installation and first steps](en/guide.md) |
 | [ウィンドウ操作とコマンド](jp/guide/controls.md) | [Window controls and commands](en/guide/controls.md) |
+| [矢印キーの早見表](jp/guide/controls.md#矢印キーの早見表) · [マウス操作](jp/guide/controls.md#マウス操作) · [WMC](jp/guide/controls.md#wmc) | [Arrow keys](en/guide/controls.md#arrow-key-reference) · [Mouse controls](en/guide/controls.md#mouse-controls) · [WMC](en/guide/controls.md#wmc) |
 | [キー・画面・パネルの設定](jp/guide/settings.md) | [Shortcuts, displays and panels](en/guide/settings.md) |
 | [画面共有とスクリーンショット](jp/guide/sharing.md) | [Screen sharing and screenshots](en/guide/sharing.md) |
 | [リモートデスクトップ](jp/guide/remote-desktop.md) | [Remote desktop](en/guide/remote-desktop.md) |

@@ -16,7 +16,7 @@ Both installers include `xwayland-satellite` by default and enable X11 apps in n
 
 Choose a desktop during installation.
 
-Both options create a complete `~/.config/axial/config.yaml` on a fresh installation. Settings that require a path or listen address are shown as commented examples.
+Both options write a complete configuration to `$XDG_CONFIG_HOME/axial/config.yaml` (usually `~/.config/axial/config.yaml`) on a fresh installation. Settings that require a path or listen address are shown as commented examples.
 
 - **1 — Axial + DMS** installs a panel, launcher, clipboard history and screenshot tool. DMS gets permission to manage windows and access your clipboard.
 - **2 — Axial only** is the default when you press Enter. It keeps existing settings. A fresh installation starts without a panel.
@@ -54,7 +54,7 @@ cd axial
 3. Hold **Super** and move the mouse without pressing a button. Release Super to fill the screen with the area inside the light blue frame.
 4. If you lose sight of the terminal, press **Super + M** → type `alac` → **Tab** → **Enter** to return to it.
 
-Save your work before pressing **Ctrl + Alt + Esc** to end the Axial session.
+**Log out** by saving your work and pressing **Ctrl + Alt + Esc** on the local keyboard. Use this shortcut if [logging out through DMS leaves a blank screen](guide/workarounds.md#logout).
 
 ## What you can do
 

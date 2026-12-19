@@ -56,7 +56,15 @@ GDK_BACKEND=wayland target/debug/axial \
 3. Mod + 矢印で移動してから Mod を離し、移動先で 100% に戻ることを確認します。
 4. Mod + Alt を押したままマウスをゆっくり左右に動かし、片側の辺だけがグリッド線ごとに移動することを確認します。離した瞬間にもう一度ずれないことも確認します。
 
-Mod キーとグリッドの既定値は `--print-config` で確認できます。`--` の前に `--mod home --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。
+Mod キーとグリッドの既定値は `--print-config` で確認できます。`--` の前に `--mod capslock --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。Home は既定の端末起動キーと重なるため、先に [ショートカット](settings.md#ショートカット)を変更してください。
+
+### 終了と通知の確認
+
+作業中のアプリとは別のプロセスで、空のテスト用ウィンドウを開きます。通常の **Mod + Q** はアプリに終了を要求するので、長押しを試すときは一時的に `shortcuts.force_close` を `Mod+Shift+Q` に設定します。
+
+1. **Mod + Shift + Q** を短く押し、ウィンドウが残ることを確認します。
+2. 長押しで **Hold 5s to force quit** が表示されたら、5 秒以内に離します。通知が消え、アプリが操作できれば正常です。
+3. もう一度長押しし、警告から 5 秒後に対象のプロセスが終了することを確認します。終了後はキーを離し、割り当てを元に戻します。
 
 ### 2ウィンドウでの確認
 

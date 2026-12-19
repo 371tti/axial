@@ -2,7 +2,7 @@
 
 [日本語](../../jp/guide/controls.md) · [Getting started](../guide.md) · [Change shortcuts](settings.md#shortcuts)
 
-By default, either **Super** key acts as **Mod**. Left-click a window to select it.
+By default, either **Super** key acts as **Mod**. Left-click a window to select it. You can move, resize and close it from the keyboard even without a title bar.
 
 Each row shows the desktop before the action on the left and after it on the right. The **bright blue border** marks the focused window. The **light blue frame** shows the area you will see when you release Mod (the viewport).
 
@@ -10,28 +10,48 @@ Each row shows the desktop before the action on the left and after it on the rig
 
 ## Move and resize
 
-| Keys | What changes |
+### Arrow key reference
+
+Hold the keys in the left column and press **← ↑ ↓ →**. Hold the arrow to repeat. A is the focused window in the diagrams.
+
+| Modifiers | Action |
 |---|---|
-| Mod + arrow | Move the camera. Moving right makes the windows on screen slide left. |
-| Mod + Ctrl + arrow | Carry A with you, keeping it in the same place on screen. |
-| Mod + Alt + arrow | Expand A in the direction of the arrow. Keep holding Mod and press the opposite arrow to shrink it. |
+| Mod | Move the camera one cell. Moving right makes windows slide left on screen. |
+| Mod + Shift | Move the camera to the next boundary. |
+| Mod + Ctrl | Move the camera and A one cell, keeping A in the same spot on screen. |
+| Mod + Ctrl + Shift | [Swap](#swap) A with the next region or move A to the end of the row. |
+| Mod + Alt | Resize A one cell at a time. |
+| Mod + Alt + Shift | Resize A to the next boundary. |
+| Mod + Ctrl + Alt | [Focus](#focus) a window in that direction. |
+| Mod + Ctrl + Alt + Shift | Move focus past completely hidden windows. |
 
 ![With the right arrow, the top row moves only the viewport, the middle row moves the viewport and A, and the bottom row extends the right edge of A.](../../assets/window-controls.svg)
 
-**With a mouse**, replace the arrow keys with mouse movement. No button is needed. Hold Mod + Ctrl + Alt to move and resize at once.
+### Mouse controls
+
+Move the mouse without pressing a button. The pointer stays in the same spot on screen.
+
+| Hold while moving the mouse | Action |
+|---|---|
+| Mod | Move the camera. |
+| Mod + Ctrl | Carry A with the camera. |
+| Mod + Alt | Resize A. |
+| Mod + Ctrl + Alt | Carry and resize A at the same time. |
+
+Scroll to zoom in any of these modes. With **Mod + Ctrl + Alt**, arrow keys move focus while mouse motion carries and resizes the window.
 
 <details>
 <summary>Shrink, move and resize together, or use Shift to reach a boundary</summary>
 
-If you expand right first, pressing left shrinks the window with the left edge fixed. Up and down work the same way. Release Mod to choose a new edge.
+The first edge you expand on each axis stays active. Expand right, then press left to shrink the window with the left edge fixed. If you hold both arrows, the most recently pressed one wins. Release Mod to choose a different edge. The usual minimum is one cell in each direction. Application size limits also apply.
 
-Movement and resizing snap to the grid. **Mod + Shift + →** moves the right edge of the viewport to the next right edge. **Mod + Alt + Shift + →** extends the window to the next boundary.
+Window and viewport edges act as boundaries. **Mod + Shift + →** aligns the viewport’s right edge with the next right edge. **Mod + Alt + Shift + →** moves the active edge to the next boundary on the right. Both operations snap to the grid and stop if there is no candidate.
 
 ![Move the right edge back, carry and expand A with the mouse, align the viewport with the right edge of B, or extend A to the left edge of B.](../../assets/window-steps.svg)
 
 </details>
 
-Even when maximized or fullscreen, carry the window with **Mod + Ctrl + Arrow** or **Mod + Ctrl + mouse motion**. Leaving the mode restores its original size at the new location.
+Even when maximized or fullscreen, carry the window with **Mod + Ctrl + Arrow** or **Mod + Ctrl + mouse motion**. Restoring it to normal returns it to its original size at the new location. Restore it before resizing an edge.
 
 <details>
 <summary>Click, drag the title bar or an edge, and maximize</summary>
@@ -55,7 +75,7 @@ Hold **Mod** to zoom out around the center of the screen. Scroll to zoom around 
 
 Press **Mod + Ctrl + Alt + arrow** to select a window in that direction. In the first two rows, B stays in place. If B fits on screen, only the focus border moves. Otherwise, the camera moves just enough to show all of B.
 
-Changing focus by clicking a window or selecting it from the taskbar moves the camera the same way.
+Clicking a window, selecting it from the taskbar and using WMC `move` all move the camera only as far as necessary. When a window is larger than the viewport, directional focus prioritizes the edge in the direction of travel.
 
 In the last two rows, C completely covers B. Add **Shift** to skip B and select C instead.
 
@@ -67,13 +87,15 @@ Press **Mod + Ctrl + Shift + arrow** to swap A with the adjacent area. Focus sta
 
 1. A and B can swap even if their widths differ, as long as their heights match and their edges line up.
 2. If B and C form a rectangle against the side of A, they swap as a pair. D stays in place.
-3. If A overlaps B or a swap is otherwise impossible, only A moves to the end of the row.
+3. If A overlaps B or a swap is otherwise impossible, only A moves to the end of the row. The camera stays put if A still fits on screen.
+
+The same rules apply vertically. Minimized, maximized and fullscreen windows do not participate in swaps.
 
 ![Swap right to exchange A with B, swap A with the stacked pair B and C, or move an overlapping A to the right of D.](../../assets/window-swap.svg)
 
 ## WMC
 
-To find a window by name, press **Mod + M** to open the command bar. Type part of the name and press **Tab** to select a match. Press **Enter** to apply the preview or **Esc** to cancel.
+Press **Mod + M** and type part of the app name or window title. Cycle through matches with **Tab / Shift + Tab**. Press **Enter** to apply the preview or **Esc** to cancel. Use **↑ / ↓** for command history. An empty command bar also offers command name completion.
 
 | Keys | What moves |
 |---|---|
@@ -88,9 +110,9 @@ Each window gets at least about 30% of the viewport width. If the row does not f
 ![Move the camera to B, call B to the current viewport, or arrange A and B side by side or vertically.](../../assets/window-wmc.svg)
 
 <details>
-<summary>Set a position or size</summary>
+<summary>Set a position, size or window state, or close an application</summary>
 
-Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type the app name and press **Tab**.
+Press **Ctrl + /** to enter a command. Replace `#12` with the window ID. To distinguish windows of the same app, type `title:` or `pid:` and press **Tab**. See [search and completion](../wmc.md#wmc-search-and-completion).
 
 | Command | Result |
 |---|---|
@@ -115,7 +137,7 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | Keys | Action |
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
-| Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first |
+| Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first. All Seats share this order. |
 | Mod + F / Mod + Shift + F | Toggle maximization / fullscreen |
 | Mod + Q | Request a normal close. Hold to force quit |
 | Mod + 0 | Reset the camera to the origin |
@@ -123,10 +145,14 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | Ctrl + Alt + F1–F12 | Switch virtual terminals from the physical keyboard |
 | Ctrl + Alt + Esc | End the Axial session. In the remote desktop client, return to your local desktop and stay connected. |
 
-If an application stops responding, hold **Mod + Q**. Keep holding for **5 more seconds** after the warning to run `kill`. Releasing the shortcut or changing focus cancels the operation. If the notification service does not accept the warning, Axial cancels the force quit.
+**Force quit an unresponsive application.** Hold Mod + Q for **5 more seconds** after the warning to disconnect the client and terminate its process. Other windows of the same application may close. Release the shortcut, press another key or change focus to cancel. Axial also cancels if the notification service does not accept the warning.
+
+[Change the force-quit shortcut](settings.md#shortcuts) · [Expand DMS notifications](settings.md#dms-notifications) · [Troubleshoot logout](workarounds.md#logout)
 
 <details>
 <summary>Open, minimize, restore and close a terminal</summary>
+
+By default, a new terminal A opens at half the viewport width and full height. You can [change the initial size](settings.md#initial-window-size).
 
 ![Open terminal A, minimize it to focus B, restore A, then close it. Mod + Tab cannot restore a closed window.](../../assets/window-actions.svg)
 

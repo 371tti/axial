@@ -56,7 +56,15 @@ GDK_BACKEND=wayland target/debug/axial \
 3. Move with Mod + arrow keys, then release Mod and confirm that the view returns to 100% at the destination.
 4. Hold Mod + Alt and move the mouse slowly left and right. Confirm that only one edge moves at each grid line. Also confirm there is no second jump when releasing the buttons.
 
-Check the defaults for the Mod key and grid with `--print-config`. Add `--mod home --grid 64x48` before `--`, or set the `AXIAL_MOD` and `AXIAL_GRID` environment variables. Command-line settings take precedence. Key names can be `super`, `leftsuper`, `rightsuper`, `home`, `capslock`, or a numeric Linux evdev keycode (for example, `102` is Home).
+Check the defaults for the Mod key and grid with `--print-config`. Add `--mod capslock --grid 64x48` before `--`, or set the `AXIAL_MOD` and `AXIAL_GRID` environment variables. Command-line settings take precedence. Key names can be `super`, `leftsuper`, `rightsuper`, `home`, `capslock`, or a numeric Linux evdev keycode (for example, `102` is Home). Before using Home as Mod, [change one of the terminal shortcuts](settings.md#shortcuts) to avoid a conflict.
+
+### Checking force quit and notifications
+
+Open an empty test window in a process separate from your work. Since **Mod + Q** immediately requests a normal close, temporarily set `shortcuts.force_close` to `Mod+Shift+Q` to test the hold separately.
+
+1. Tap **Mod + Shift + Q**. The window should stay open.
+2. Hold the shortcut until **Hold 5s to force quit** appears. Release it within five seconds. The notification should disappear and the application should still respond.
+3. Hold the shortcut again and check that the process exits five seconds after the warning. Release the keys and restore the original binding.
 
 ### Checking with Two Windows
 
