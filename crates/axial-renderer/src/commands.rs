@@ -232,6 +232,9 @@ impl Renderer {
             }
         }
         result?;
+        if let Some(waiter) = &mut self.waiter {
+            waiter.arm()?;
+        }
         let snapshot_start = self.timing.map(|_| std::time::Instant::now());
         if local {
             self.targets[id.index()]

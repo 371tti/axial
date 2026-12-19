@@ -229,3 +229,47 @@ fn preview_does_not_retarget_a_borrowed_seat() -> io::Result<()> {
     assert_eq!(seat.request("info")?, "OK 96 64 23 24 96 0 1 0");
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a working Vulkan device"]
+fn idle_headless_session_retires_one_frame_without_periodic_redraw() -> io::Result<()> {
+    let dir = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let config = dir.path().join("config.yaml");
+    let trace = dir.path().join("trace.csv");
+    fs::write(&config, "ime: inherit\n")?;
+    let status = Command::new(env!("CARGO_BIN_EXE_axial"))
+        .arg("--config")
+        .arg(config)
+        .args([
+            "--headless",
+            "96x64",
+            "--grid",
+            "16x16",
+            "--duration",
+            "1",
+            "--stats-csv",
+        ])
+        .arg(&trace)
+        .env("XDG_RUNTIME_DIR", dir.path())
+        .env_remove("AXIAL_PRIVATE_BUS")
+        .status()?;
+    assert!(status.success());
+    let csv = fs::read_to_string(trace)?;
+    let mut rows = csv.lines();
+    let columns = rows.next().expect("CSV header").split(',').count();
+    let mut events = Vec::new();
+    for row in rows {
+        let cells: Vec<_> = row.split(',').collect();
+        assert_eq!(cells.len(), columns, "{row}");
+        if cells[0] != "wake" {
+            events.push((cells[0], cells[3]));
+        }
+    }
+    assert_eq!(
+        events,
+        [("start", ""), ("submit", "0"), ("gpu", "0"), ("end", "")]
+    );
+    Ok(())
+}

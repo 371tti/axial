@@ -77,7 +77,7 @@ struct Submission {
 - Retain Texture, Staging, Pipeline, Descriptor, Target, and other resources used by the GPU until completion.
 - Ensure logical state changes do not alter rendering inputs that have already been submitted.
 - Confirm GPU Completion from Fence state.
-- Initially, while InFlight, poll the Fence without blocking using an EventLoop Timer. Do not busy-loop.
+- After a successful submission, a dedicated thread waits on its Fence, sends the result and wakes the EventLoop through eventfd. It sleeps between submissions. Only the renderer consumes results and retires resources. A timeout never establishes completion.
 - Do not block the EventLoop while waiting for GPU Completion.
 - Reuse Command Buffers, Descriptors, and temporary memory after GPU completion.
 

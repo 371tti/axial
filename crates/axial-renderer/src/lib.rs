@@ -1,4 +1,5 @@
 mod commands;
+mod completion;
 mod damage;
 mod device;
 mod resource;
@@ -309,6 +310,7 @@ pub struct Renderer {
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
     fence: vk::Fence,
+    waiter: Option<completion::Waiter>,
     in_flight: Option<Submission>,
     next_frame_id: u64,
     timestamps: Option<vk::QueryPool>,
@@ -494,6 +496,7 @@ impl Renderer {
             command_pool: vk::CommandPool::null(),
             command_buffer: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
+            waiter: None,
             in_flight: None,
             next_frame_id: 0,
             timestamps: None,
@@ -907,7 +910,7 @@ impl Renderer {
     }
 
     pub fn poll_completion(&mut self) -> Result<Option<CompletedFrame>> {
-        if self.in_flight.is_some() && unsafe { self.vulkan.device.get_fence_status(self.fence)? } {
+        if self.in_flight.is_some() && self.fence_ready()? {
             let mut completed = self.complete();
             if let Some(pool) = self.timestamps {
                 let mut ticks = [0u64; 2];
@@ -982,14 +985,6 @@ impl Renderer {
             self.readback_buffers.insert(frame.buffer.len, frame.buffer);
         }
         result
-    }
-
-    fn wait_for_submission(&self) -> std::result::Result<(), vk::Result> {
-        unsafe {
-            self.vulkan
-                .device
-                .wait_for_fences(&[self.fence], true, 2_000_000_000)
-        }
     }
 }
 

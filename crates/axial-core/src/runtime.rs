@@ -45,7 +45,6 @@ mod xwayland;
 
 use clients::Clients;
 
-const GPU_POLL: Duration = Duration::from_millis(2);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(16);
 const MAX_ATTEMPTS: u8 = 3;
@@ -232,6 +231,9 @@ pub fn run<W: WindowManager + 'static>(
             Some(device.bind(targets)?),
         )
     };
+    let (ping, source) = calloop::ping::make_ping()?;
+    handle.insert_source(source, |(), _, rt| rt.wake |= Wake::GPU)?;
+    renderer.notify_completion(move || ping.ping())?;
     let mut control = WaylandControl::new(&primary, mode, &options.keyboard, options.decorations)?;
     let size = if output.is_some() {
         let state = dirs::state_dir().ok_or("no state directory for physical output positions")?;
@@ -786,8 +788,8 @@ impl<W: WindowManager> Runtime<W> {
             }
             let before = self.stats_csv.as_ref().map(|_| Instant::now());
             event_loop.dispatch(timeout, self)?;
+            let mut sources = std::mem::take(&mut self.wake);
             if let (Some(csv), Some(before)) = (&mut self.stats_csv, before) {
-                let mut sources = std::mem::take(&mut self.wake);
                 if timeout.is_some_and(|delay| before.elapsed() >= delay) {
                     sources |= Wake::DEADLINE;
                 }
@@ -866,7 +868,7 @@ impl<W: WindowManager> Runtime<W> {
                     screens[index].retry = Retry::default();
                 }
             }
-            if self.renderer.in_flight().is_some()
+            if sources.contains(Wake::GPU)
                 && let Some(completed) = self.renderer.poll_completion()?
             {
                 gpu_deadline = None;
@@ -1356,7 +1358,6 @@ impl<W: WindowManager> Runtime<W> {
             let idle = self.control.idle_deadline(now, self.idle_inhibited(now)?);
             self.control.flush()?;
             let now = Instant::now();
-            let poll = self.renderer.in_flight().map(|_| now + GPU_POLL);
             let end = end.filter(|_| !self.stop);
             let wake = if gpu_deadline.is_none() && !self.stop {
                 if virtual_due || due.is_some() {
@@ -1377,7 +1378,6 @@ impl<W: WindowManager> Runtime<W> {
                 gpu_deadline,
                 flip_deadline,
                 pause_deadline,
-                poll,
                 screens
                     .iter()
                     .filter_map(|s| s.retry.after)

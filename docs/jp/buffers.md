@@ -78,7 +78,7 @@ struct Submission {
 - GPU が使用する Texture・Staging・Pipeline・Descriptor・Target 等を完了まで保持する。
 - 論理状態の更新によって提出済みの描画入力が変化しないようにする。
 - GPU Completion は Fence の状態によって確認する。
-- 初期実装は InFlight 時のみ EventLoop の Timer で Fence を非ブロッキング Poll する。Busy Loop は行わない。
+- 提出に成功したら専用スレッドがその Fence を待ち、結果を渡してから eventfd で EventLoop を起こす。未提出時は休止する。結果の回収とリソースの解放は描画側だけで行い、期限超過を完了と見なさない。
 - GPU Completion を待つために EventLoop を停止しない。
 - Command Buffer・Descriptor・一時メモリは GPU 完了後に再利用する。
 
