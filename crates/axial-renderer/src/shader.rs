@@ -58,7 +58,7 @@ impl Renderer {
         vertex_bytes: &[u8],
         fragment_bytes: &[u8],
         local: bool,
-    ) -> Result<()> {
+    ) -> Result<Pipeline> {
         let device = &self.vulkan.device;
         let vertex_words = shader_words(vertex_bytes, ExecutionModel::Vertex)?;
         let fragment_words = shader_words(fragment_bytes, ExecutionModel::Fragment)?;
@@ -82,11 +82,10 @@ impl Renderer {
             self.vulkan.device.destroy_shader_module(vertex, None);
             self.vulkan.device.destroy_shader_module(fragment, None);
         }
-        self.pipelines.push(Pipeline {
+        Ok(Pipeline {
             handle: result?,
             local,
-        });
-        Ok(())
+        })
     }
 
     fn create_graphics_pipeline(

@@ -44,9 +44,9 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. If the same save changes a restart-only setting such as `keyboard` or `grid`, none of those changes take effect until restart, including shortcuts. Save any changes you want to try immediately first. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
+**Saving applies** `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
-DMS or another desktop notification service shows the result of each reload. A successful reload lists the settings that changed since the last update (for example, `theme, animation`) or reports no changes. A failed reload shows the error or the keys that require a restart. If only the label style from `wmc.yaml` fails to load, the notification includes a warning. Results are also logged to standard error, even without a notification service.
+Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
 Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
@@ -184,7 +184,7 @@ shaders:
   grid: null
 ```
 
-Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc` at startup. Use only trusted files. Run `axial --check-config` to check compilation and the interface. Restart Axial to apply changes, including edits to the Slang source.
+Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc`. Use only trusted files. Run `axial --check-config` to check compilation and the interface. After editing a Slang file, save `config.yaml` again or send SIGHUP to Axial to reload it.
 
 Define this function in each file.
 

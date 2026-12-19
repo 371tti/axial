@@ -179,19 +179,17 @@ impl AxialWm {
     }
 
     /// The runtime waits for all seats to release their keys and buttons.
-    pub fn reconfigure(
-        &mut self,
-        shortcuts: Shortcuts,
-        terminal: Vec<String>,
-        animation: AnimationConfig,
-        initial_size: [Length; 2],
-    ) -> Result<(), String> {
-        let bindings = Self::validate(shortcuts, self.grid, &terminal, animation)?;
-        self.initial_size = initial_size;
+    pub fn reconfigure(&mut self, next: Self) {
+        self.initial_size = next.initial_size;
         for seat in &mut self.seats {
-            seat.bindings = bindings.clone();
+            seat.bindings = next.seats[0].bindings.clone();
         }
-        self.terminal = terminal.into_iter().map(Into::into).collect();
+        self.shaders = next.shaders;
+        self.focus_border = next.focus_border;
+        self.viewport_border = next.viewport_border;
+        self.relative = next.relative;
+        self.terminal = next.terminal;
+        let animation = next.animation;
         if self.animation != animation {
             // Never reinterpret old transitions with a new duration or curve.
             self.closing.clear();
@@ -203,7 +201,6 @@ impl AxialWm {
             }
             self.animation = animation;
         }
-        Ok(())
     }
 
     fn custom(&mut self, action: KeyAction, actions: &mut Vec<Action>) {

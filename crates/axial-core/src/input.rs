@@ -64,9 +64,7 @@ impl Input {
     }
 
     pub(super) fn new(repeat_delay_ms: i32, repeat_rate: i32) -> Self {
-        let repeat_interval = (repeat_rate > 0)
-            .then(|| Duration::from_nanos((1_000_000_000 / repeat_rate as u64).max(1)));
-        Self {
+        let mut input = Self {
             keys: HashMap::new(),
             close_hold: None,
             cursor_motion: None,
@@ -76,9 +74,17 @@ impl Input {
             gesture: None,
             time: 0,
             repeats: Default::default(),
-            repeat_delay: Duration::from_millis(repeat_delay_ms as u64),
-            repeat_interval,
-        }
+            repeat_delay: Duration::ZERO,
+            repeat_interval: None,
+        };
+        input.set_repeat(repeat_delay_ms, repeat_rate);
+        input
+    }
+
+    pub(super) fn set_repeat(&mut self, delay: i32, rate: i32) {
+        self.repeat_delay = Duration::from_millis(delay as u64);
+        self.repeat_interval =
+            (rate > 0).then(|| Duration::from_nanos((1_000_000_000 / rate as u64).max(1)));
     }
 
     pub(super) fn arm_close(&mut self, id: crate::WindowId) {

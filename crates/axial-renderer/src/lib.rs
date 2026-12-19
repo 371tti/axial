@@ -83,6 +83,7 @@ impl ShaderId {
 
 /// Trusted Slang stages compiled to SPIR-V. Vertex stages must respect the interpolated rect.
 /// The fragment returns linear-premultiplied RGBA; `viewportTime.z` and `parameters` are WM values.
+#[derive(PartialEq, Eq)]
 pub struct ShaderSource {
     pub vertex_spirv: Option<&'static [u8]>,
     pub fragment_spirv: Cow<'static, [u8]>,
@@ -256,6 +257,42 @@ struct RenderTarget {
     rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
+}
+
+/// Holds unsubmitted pipelines until every part of a settings update is ready.
+pub struct PendingShaders<'a> {
+    renderer: &'a mut Renderer,
+    custom: Vec<Pipeline>,
+}
+
+impl PendingShaders<'_> {
+    pub fn install(mut self) {
+        let renderer = &mut self.renderer;
+        let old = renderer.pipelines.split_off(1);
+        renderer.pipelines.append(&mut self.custom);
+        self.custom = old;
+        // A shader index can now refer to different SPIR-V.
+        for target in renderer
+            .targets
+            .iter_mut()
+            .chain(&mut renderer.virtual_targets)
+        {
+            target.previous = None;
+        }
+    }
+}
+
+impl Drop for PendingShaders<'_> {
+    fn drop(&mut self) {
+        for pipeline in self.custom.drain(..) {
+            unsafe {
+                self.renderer
+                    .vulkan
+                    .device
+                    .destroy_pipeline(pipeline.handle, None);
+            }
+        }
+    }
 }
 
 pub struct Renderer {
@@ -661,19 +698,40 @@ impl Renderer {
         Ok(id)
     }
 
+    pub fn prepare_shaders(&mut self, shaders: &[ShaderSource]) -> Result<PendingShaders<'_>> {
+        assert!(self.in_flight.is_none());
+        if shaders.len() > MAX_CUSTOM_SHADERS {
+            return Err("renderer custom shader limit exceeded".into());
+        }
+        let mut next = PendingShaders {
+            renderer: self,
+            custom: Vec::with_capacity(shaders.len()),
+        };
+        for source in shaders {
+            let pipeline = next.renderer.custom_pipeline(source)?;
+            next.custom.push(pipeline);
+        }
+        Ok(next)
+    }
+
     pub fn register_shader(&mut self, shader: &ShaderSource) -> Result<ShaderId> {
         if self.pipelines.len() > MAX_CUSTOM_SHADERS {
             return Err("renderer custom shader limit exceeded".into());
         }
         let id = ShaderId(self.pipelines.len());
+        let pipeline = self.custom_pipeline(shader)?;
+        self.pipelines.push(pipeline);
+        Ok(id)
+    }
+
+    fn custom_pipeline(&mut self, shader: &ShaderSource) -> Result<Pipeline> {
         self.create_pipeline(
             shader
                 .vertex_spirv
                 .unwrap_or(include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv"))),
             &shader.fragment_spirv,
             shader.vertex_spirv.is_none() && !shader.uses_time,
-        )?;
-        Ok(id)
+        )
     }
 
     fn initialize(&mut self) -> Result<()> {
@@ -730,11 +788,13 @@ impl Renderer {
                 None,
             )?
         };
-        self.create_pipeline(
+        let standard = self.create_pipeline(
             include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv")),
             include_bytes!(concat!(env!("OUT_DIR"), "/fragment.spv")),
             true,
-        )
+        )?;
+        self.pipelines.push(standard);
+        Ok(())
     }
 
     /// Invalidate composition history without changing image ownership or layout.

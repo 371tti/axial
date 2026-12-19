@@ -1,6 +1,6 @@
 use std::{error::Error, fs, io, path::PathBuf};
 
-use axial_core::{Decorations, KeyboardConfig, Options};
+use axial_core::{Decorations, KeyboardConfig, Options, Reload, WindowManager};
 use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Length, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
@@ -19,7 +19,7 @@ enum Theme {
 pub struct Config {
     rotations: std::collections::BTreeMap<String, u16>,
     decorations: Decorations,
-    keyboard: KeyboardConfig,
+    pub keyboard: KeyboardConfig,
     ime: Ime,
     terminal: Vec<String>,
     shell: Vec<String>,
@@ -113,54 +113,63 @@ impl Config {
         }
     }
 
-    pub fn reload(
-        &mut self,
-        next: Self,
-        wm: &mut AxialWm,
-    ) -> Result<Vec<&'static str>, Box<dyn Error>> {
-        macro_rules! changed {
-            ($($key:ident),+ $(,)?) => {
-                [$((self.$key != next.$key).then_some(stringify!($key))),+]
-                    .into_iter().flatten().collect::<Vec<_>>()
-            };
+    pub fn prepare(
+        &self,
+        mut next: Self,
+        wm: &AxialWm,
+    ) -> Result<(Self, AxialWm, Reload), Box<dyn Error>> {
+        // Validate the complete candidate before keeping the live subset.
+        let candidate = next.clone().apply(&mut Options::default())?;
+        next.keyboard.check_keymap()?;
+        let mut restart = Vec::new();
+        let mut changed = Vec::new();
+        macro_rules! startup {
+            ($($key:ident),+) => {$(
+                if self.$key != next.$key {
+                    restart.push(stringify!($key));
+                    next.$key = self.$key.clone();
+                }
+            )+};
         }
-        let restart = changed!(
+        startup!(
             decorations,
-            keyboard,
             ime,
             shell,
             shell_helpers,
             clipboard_helpers,
             rotations,
             grid,
-            shaders,
             preallocated_seats,
             rd_server,
             xwayland,
-            capture,
+            capture
         );
-        if !restart.is_empty() {
-            return Err(format!("Restart Axial to apply: {}", restart.join(", ")).into());
+        macro_rules! live {
+            ($($key:ident),+) => {$(
+                if self.$key != next.$key {
+                    changed.push(stringify!($key));
+                }
+            )+};
         }
-        let changed = changed!(
+        live!(
             theme,
             shortcuts,
             terminal,
             initial_size,
             animation,
-            thumbnail_fps
+            thumbnail_fps,
+            keyboard
         );
-        if !changed.is_empty() {
-            wm.reconfigure(
-                next.shortcuts.clone(),
-                next.terminal.clone(),
-                next.animation,
-                next.initial_size,
-            )?;
-            wm.follow_appearance(next.theme == Theme::Relative);
-            *self = next;
+        if next.shaders != self.shaders || candidate.shaders() != wm.shaders() {
+            changed.push("shaders");
         }
-        Ok(changed)
+        let report = Reload {
+            changed,
+            restart,
+            warning: None,
+            thumbnail_fps: next.thumbnail_fps,
+        };
+        Ok((next, candidate, report))
     }
 
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
@@ -286,36 +295,28 @@ mod tests {
     }
 
     #[test]
-    fn reload_compares_against_the_last_successful_update() {
-        let mut active = Config::default();
-        let mut wm = active
+    fn reload_preserves_pending_changes_until_reverted() {
+        let initial = Config::default();
+        let wm = initial
             .clone()
             .apply(&mut Options::default())
             .expect("valid defaults");
-        let mut next = active.clone();
-        next.animation.duration_ms = 99;
-        assert_eq!(
-            active.reload(next.clone(), &mut wm).expect("update"),
-            ["animation"]
-        );
+        let mut next = initial.clone();
         next.grid = [24, 24];
         next.terminal = vec!["foot".into()];
-        let error = active
-            .reload(next, &mut wm)
-            .expect_err("grid needs a restart");
-        assert!(error.to_string().contains("grid"));
-
-        let original = Config::default();
-        assert_eq!(
-            active.reload(original.clone(), &mut wm).expect("revert"),
-            ["animation"]
-        );
-        assert!(
-            active
-                .reload(original, &mut wm)
-                .expect("no change")
-                .is_empty()
-        );
+        let (active, wm, report) = initial.prepare(next.clone(), &wm).expect("partial update");
+        assert_eq!(report.changed, ["terminal"]);
+        assert_eq!(report.restart, ["grid"]);
+        assert_eq!(active.grid, initial.grid);
+        let (_, _, report) = active.prepare(next.clone(), &wm).expect("resave");
+        assert_eq!(report.restart, ["grid"]);
+        assert!(report.changed.is_empty());
+        next.grid = [0, 24];
+        next.terminal = vec!["other".into()];
+        assert!(active.prepare(next, &wm).is_err());
+        let (_, _, report) = active.prepare(initial, &wm).expect("revert");
+        assert!(report.restart.is_empty());
+        assert_eq!(report.changed, ["terminal"]);
     }
 
     #[test]

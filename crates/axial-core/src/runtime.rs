@@ -115,7 +115,37 @@ impl Screen {
     }
 }
 
+pub struct LiveSettings<'a> {
+    control: &'a mut WaylandControl,
+    renderer: &'a mut Renderer,
+    inputs: &'a mut [Input],
+}
+
+impl LiveSettings<'_> {
+    pub fn install(
+        &mut self,
+        old: &KeyboardConfig,
+        next: &KeyboardConfig,
+        shaders: Option<&[crate::ShaderSource]>,
+    ) -> Result<()> {
+        let pending = shaders
+            .map(|s| self.renderer.prepare_shaders(s))
+            .transpose()?;
+        if old != next {
+            self.control.update_keyboards(old, next)?;
+            for input in &mut *self.inputs {
+                input.set_repeat(next.repeat_delay_ms, next.repeat_rate);
+            }
+        }
+        if let Some(pending) = pending {
+            pending.install();
+        }
+        Ok(())
+    }
+}
+
 pub struct Reload {
+    pub restart: Vec<&'static str>,
     pub thumbnail_fps: Option<u8>,
     pub changed: Vec<&'static str>,
     pub warning: Option<String>,
@@ -125,7 +155,7 @@ pub fn run<W: WindowManager + 'static>(
     wm: W,
     options: Options,
     config_path: Option<&std::path::Path>,
-    reload: impl FnMut(&mut W) -> Result<Reload>,
+    reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
 ) -> Result<()> {
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
     let mask = SigSet::thread_get_mask()?;
@@ -720,7 +750,7 @@ impl<W: WindowManager> Runtime<W> {
         duration: Option<Duration>,
         interval: Duration,
         screens: &mut Vec<Screen>,
-        mut reload: impl FnMut(&mut W) -> Result<Reload>,
+        mut reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
@@ -748,19 +778,6 @@ impl<W: WindowManager> Runtime<W> {
             event_loop.dispatch(timeout, self)?;
             if let Some(error) = self.error.take() {
                 return Err(error);
-            }
-            if self.reload && self.inputs.iter().all(Input::idle) {
-                self.reload = false;
-                let result = reload(&mut self.wm);
-                if let Ok(update) = &result
-                    && !update.changed.is_empty()
-                {
-                    self.refresh_labels()?;
-                    self.desktop.thumbnail_fps = update.thumbnail_fps;
-                    self.management.changed = true;
-                    self.desktop.dirty |= Damage::WM;
-                }
-                self.notifications.report(result);
             }
             self.repeat_key(Instant::now())?;
             self.poll_close_holds(Instant::now());
@@ -1046,6 +1063,31 @@ impl<W: WindowManager> Runtime<W> {
             }
             if gpu_deadline.is_none() {
                 self.control.confirm_lock();
+            }
+            // A completed submission no longer references the old shader set.
+            if self.reload && gpu_deadline.is_none() && self.inputs.iter().all(Input::idle) {
+                self.reload = false;
+                let result = reload(
+                    &mut self.wm,
+                    &mut LiveSettings {
+                        control: &mut self.control,
+                        renderer: &mut self.renderer,
+                        inputs: &mut self.inputs,
+                    },
+                );
+                if let Ok(update) = &result
+                    && !update.changed.is_empty()
+                {
+                    self.refresh_labels()?;
+                    self.desktop.thumbnail_fps = update.thumbnail_fps;
+                    self.management.changed = true;
+                    self.desktop.dirty |= if update.changed.contains(&"shaders") {
+                        Damage::OUTPUT
+                    } else {
+                        Damage::WM
+                    };
+                }
+                self.notifications.report(result);
             }
             self.collect_temporary_views();
             let animation_deadline = self.wm.expire_animations(now);

@@ -76,20 +76,15 @@ When existing structure makes correctness difficult to verify, redesign around r
 
 Use inotify to detect saved `config.yaml` replacement in the same directory. SIGHUP reloads the same file. Core coalesces events and applies configuration when all keys and buttons on all Seats are released. Preserve startup overrides from CLI and environment variables.
 
-- The runtime-changeable settings are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. Update assignments for all Seats at once. Changing animation settings completes ongoing transitions at their target Rects.
-- `keyboard`, `ime`, `grid`, `rotations`, `decorations`, `shaders`, `preallocated_seats`, `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland`, `capture`, and `rd_server` are fixed at startup. If any of these change, or if the configuration is invalid, skip applying the entire file and record the reason.
-- Log the changed keys relative to the last applied settings, no changes, or the reason for failure. Report the same outcome asynchronously through desktop notifications. Keep the previous label style and warn if loading WMC styles fails. Never block the event loop on the notification service.
-- Preserve Windows, Viewports, focus, and connected Seats. WMC UI settings continue to be read when the panel starts.
-
 <a id="reload-plan"></a>
-### Partial reload design (#76, planned)
+### Partial reload
 
-1. The configuration owner compares against effective values only. Apply the same overrides and validation as startup to the whole candidate. Invalid settings leave all state intact.
-2. Separate live changes from changes requiring restart. Start with the six runtime settings above. Defer changes that depend on pending restart values together with their dependencies.
-3. Once all inputs are released, Core applies the prepared changes to all Seats together. Keep the previous state on preparation failure. On success, update the comparison baseline only for applied fields.
-4. Report applied and pending fields separately. For example, editing `theme` and `grid` applies only `theme`. Saving again keeps `grid` pending until it is reverted to its effective value or applied at restart.
+Apply startup overrides and validation to the entire file and compare it with the running configuration. Keep the previous settings if preparation fails. Only applied changes update the baseline for the next comparison.
 
-Extend live reload to `keyboard` repeat settings, then keymaps, then `shaders`. Keep all Seats and WM repeat handling consistent. Detect shader content changes at the same path on reload. Switch only after preparing the new pipelines, and retain old resources until the GPU finishes using them.
+- Live settings are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders`. Preserve Windows, Viewports, focus, and connected Seats. Changing animation settings finishes active transitions at their target Rects.
+- Update keymaps and repeat settings on every Seat together with WM repeat handling. Compare recompiled shaders even when paths stay the same. Switch to the prepared pipelines once the GPU finishes its work.
+- Other settings take effect at restart. Saving `theme` and `grid` together applies `theme` and keeps `grid` pending across saves. Reverting it to the running value clears the pending change.
+- Log the applied and pending fields, unchanged status, or failure reason and send an asynchronous desktop notification. If the label style in `wmc.yaml` fails to load, keep the previous style and warn. WMC reads UI settings when the panel opens.
 
 ## Scope
 

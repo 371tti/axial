@@ -166,6 +166,10 @@ impl KeyboardConfig {
     }
 
     pub fn check_keymap(&self) -> Result<(), Box<dyn Error>> {
+        self.keymap().map(drop)
+    }
+
+    fn keymap(&self) -> Result<xkb::Keymap, Box<dyn Error>> {
         let cfg = self.xkb()?;
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
         xkb::Keymap::new_from_names(
@@ -177,8 +181,7 @@ impl KeyboardConfig {
             cfg.options,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
-        .ok_or("failed to compile the configured XKB keymap")?;
-        Ok(())
+        .ok_or_else(|| "failed to compile the configured XKB keymap".into())
     }
 }
 
@@ -799,6 +802,39 @@ impl WaylandControl {
             self.state.desktop_changed();
         }
         self.state.stop_source(CaptureSource::Virtual(index));
+    }
+
+    pub fn update_keyboards(
+        &mut self,
+        old: &KeyboardConfig,
+        next: &KeyboardConfig,
+    ) -> Result<(), Box<dyn Error>> {
+        let keyboards = || {
+            self.inputs
+                .iter()
+                .map(|seat| seat.get_keyboard().expect("seat provides a keyboard"))
+        };
+        let mut map = old.clone();
+        map.repeat_rate = next.repeat_rate;
+        map.repeat_delay_ms = next.repeat_delay_ms;
+        if map != *next {
+            // Freeze the compiled keymap before updating any Seat.
+            let text = next.keymap()?.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+            for (i, keyboard) in keyboards().enumerate() {
+                if let Err(error) = keyboard.set_keymap_from_string(&mut self.state, text.clone()) {
+                    for previous in keyboards().take(i) {
+                        previous.set_xkb_config(&mut self.state, old.xkb()?)?;
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+        if old.repeat_rate != next.repeat_rate || old.repeat_delay_ms != next.repeat_delay_ms {
+            for keyboard in keyboards() {
+                keyboard.change_repeat_info(next.repeat_rate, next.repeat_delay_ms);
+            }
+        }
+        Ok(())
     }
 
     pub fn seat_name(&self) -> &str {

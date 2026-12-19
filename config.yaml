@@ -1,6 +1,6 @@
 # Axial settings — ~/.config/axial/config.yaml
-# Saving reloads theme, shortcuts, terminal, initial_size, animation and thumbnail_fps.
-# If other settings change, restart Axial to apply the entire file.
+# Saving reloads theme, shortcuts, terminal, initial_size, animation, thumbnail_fps, keyboard and shaders.
+# Other changes take effect at restart. Invalid settings cancel the reload.
 # Validate with axial --check-config --config ./config.yaml
 
 # Session — restart to apply
@@ -37,7 +37,7 @@ capture: true           # Expose capture sockets to the current user
 # Register a password first with axial-rd-server passwd USER.
 # rd_server: 127.0.0.1  # Set a listen IP to start the server. 0.0.0.0 listens on all IPv4 interfaces.
 
-# Trusted Slang decorations, relative to this file. Restart to apply.
+# Trusted Slang decorations, relative to this file. Save config.yaml again after editing shaders.
 # Uncomment shaders and only the entries with an existing shader file.
 # shaders:
 #   focus_border: shaders/focus.slang

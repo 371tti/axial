@@ -2,7 +2,7 @@ mod config;
 
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
-use axial_core::Options;
+use axial_core::{Options, WindowManager};
 use clap::{Parser, Subcommand};
 use config::Config;
 
@@ -227,24 +227,29 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
-    axial_core::run(wm, options, path.as_deref(), |wm| {
+    axial_core::run(wm, options, path.as_deref(), |wm, live| {
         let (next, _) = load(explicit)?;
-        let mut changed = config.reload(next, wm)?;
-        let warning = match axial_wmc_ui::ui_style() {
+        let (effective, candidate, mut report) = config.prepare(next, wm)?;
+        if !report.changed.is_empty() {
+            live.install(
+                &config.keyboard,
+                &effective.keyboard,
+                (wm.shaders() != candidate.shaders()).then(|| candidate.shaders()),
+            )?;
+            wm.reconfigure(candidate);
+            config = effective;
+        }
+        report.warning = match axial_wmc_ui::ui_style() {
             Ok(style) => {
                 if style != wm.ui_style {
-                    changed.push("wmc.yaml (labels)");
+                    report.changed.push("wmc.yaml (labels)");
                     wm.ui_style = style;
                 }
                 None
             }
             Err(e) => Some(format!("Keeping current label style: {e}")),
         };
-        Ok(axial_core::Reload {
-            thumbnail_fps: config.thumbnail_fps,
-            changed,
-            warning,
-        })
+        Ok(report)
     })
 }
 

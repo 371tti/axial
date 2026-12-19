@@ -52,11 +52,17 @@ impl Notifications {
         let (title, body) = match result {
             Err(error) => ("Settings reload failed", error.to_string()),
             Ok(update) => {
-                let changes = if update.changed.is_empty() {
+                let mut changes = if update.changed.is_empty() {
                     "No live settings changed".to_string()
                 } else {
                     format!("Applied: {}", update.changed.join(", "))
                 };
+                if !update.restart.is_empty() {
+                    changes.push_str(&format!(
+                        ". Restart required: {}",
+                        update.restart.join(", ")
+                    ));
+                }
                 match update.warning {
                     Some(reason) => ("Settings reload warning", format!("{changes}. {reason}")),
                     None => ("Settings reloaded", changes),
