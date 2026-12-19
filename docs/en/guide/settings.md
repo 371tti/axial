@@ -95,6 +95,14 @@ shortcuts:
   down: K
 ```
 
+Set modifiers for the direction keys [per action](../wm.md#arrow-key-operations). This example swaps regions with **Mod + Shift + Arrow** and moves to a boundary with **Mod + Ctrl + Shift + Arrow**. Regular movement and mouse controls stay the same.
+
+```yaml
+shortcuts:
+  pan_boundary: Mod+Ctrl+Shift
+  swap: Mod+Shift
+```
+
 With Home as Mod, `Home+Enter` and `Mod+Enter` are the same shortcut. Rebind one of them or set `shortcuts.commands` to `{}` to remove the default Alacritty shortcut.
 
 `terminal` is an array containing an executable and its arguments. No shell is used. `shortcuts` uses physical key names. Letter case does not matter. Specify `Shift` explicitly to type uppercase letters. Duplicate bindings for the same operation condition are errors. For example, if you use `H` for a direction key, also change the minimize binding `Mod+H`.

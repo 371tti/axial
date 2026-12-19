@@ -115,7 +115,7 @@ pub enum InputDisposition {
     Repeat,
     /// Repeat only the last pressed direction on this axis.
     RepeatDirection(usize),
-    /// The final Mod was released. Keep press/release routing intact.
+    /// End the directional gesture without changing press/release routing.
     EndDirections,
 }
 

@@ -4,7 +4,7 @@ use axial_core::InputDisposition;
 use axial_management::WindowAction;
 use serde::Deserialize;
 
-use crate::keys::{ALT, CTRL, MOD, ModKey, SHIFT, keycode};
+use crate::keys::{ALT, CTRL, MOD, ModKey, keycode};
 use crate::media::Media;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -30,8 +30,11 @@ pub struct Shortcuts {
     pub wmc: BTreeMap<String, String>,
     pub reset_view: String,
     pub pan: String,
+    pub pan_boundary: String,
     pub carry: String,
+    pub swap: String,
     pub resize: String,
+    pub resize_boundary: String,
     pub carry_resize: String,
     pub focus: String,
     pub focus_visible: String,
@@ -64,8 +67,11 @@ impl Default for Shortcuts {
             ]),
             reset_view: "Mod+0".into(),
             pan: "Mod".into(),
+            pan_boundary: "Mod+Shift".into(),
             carry: "Mod+Ctrl".into(),
+            swap: "Mod+Ctrl+Shift".into(),
             resize: "Mod+Alt".into(),
+            resize_boundary: "Mod+Alt+Shift".into(),
             carry_resize: "Mod+Ctrl+Alt".into(),
             focus: "Mod+Ctrl+Alt".into(),
             focus_visible: "Mod+Ctrl+Alt+Shift".into(),
@@ -243,12 +249,6 @@ impl Bindings {
                 )?;
             }
         }
-        let directions = [
-            (&s.left, 0, -1),
-            (&s.right, 0, 1),
-            (&s.up, 1, 1),
-            (&s.down, 1, -1),
-        ];
         for (value, mode) in [
             (&s.pan, Mode::Pan),
             (&s.carry, Mode::Carry),
@@ -262,36 +262,34 @@ impl Bindings {
                 ));
             }
         }
-        let focus = [
-            (parse_mode(&s.focus, main)?, Step::Focus),
-            (parse_mode(&s.focus_visible, main)?, Step::FocusVisible),
+        let directions = [
+            (&s.left, trigger(&s.left, main)?, 0, -1),
+            (&s.right, trigger(&s.right, main)?, 0, 1),
+            (&s.up, trigger(&s.up, main)?, 1, 1),
+            (&s.down, trigger(&s.down, main)?, 1, -1),
         ];
-        let mut steps = focus.to_vec();
-        for (&mods, &mode) in &modes {
-            let (single, boundary) = match mode {
-                Mode::Pan => (Step::Pan, Step::PanBoundary),
-                Mode::Carry => (Step::Carry, Step::Swap),
-                Mode::Resize => (Step::Resize, Step::ResizeBoundary),
-                Mode::CarryResize => continue,
-            };
-            steps.push((mods, single));
-            // Explicit bindings take precedence over implicit Shift shortcuts.
-            let shifted = mods | SHIFT;
-            if !focus.iter().any(|&(m, _)| m == shifted)
-                && modes.get(&shifted).is_none_or(|m| *m == Mode::CarryResize)
-            {
-                steps.push((shifted, boundary));
-            }
-        }
-        for (name, axis, direction) in directions {
-            let key = trigger(name, main)?;
-            for &(modifiers, step) in &steps {
+        for (value, step) in [
+            (&s.pan, Step::Pan),
+            (&s.pan_boundary, Step::PanBoundary),
+            (&s.carry, Step::Carry),
+            (&s.swap, Step::Swap),
+            (&s.resize, Step::Resize),
+            (&s.resize_boundary, Step::ResizeBoundary),
+            (&s.focus, Step::Focus),
+            (&s.focus_visible, Step::FocusVisible),
+        ] {
+            let modifiers = parse_mode(value, main)?;
+            for (name, key, axis, direction) in directions {
                 let chord = Chord {
                     modifiers,
                     prefix: None,
                     key,
                 };
-                bind(chord, Command::Step(step, axis, direction), name)?;
+                bind(
+                    chord,
+                    Command::Step(step, axis, direction),
+                    &format!("{value}+{name}"),
+                )?;
             }
         }
         // Dedicated hardware keys remain available during grabs and with modifiers.
@@ -390,6 +388,10 @@ impl Bindings {
         }
         // Core pairs releases with the original press, even across focus or grab changes.
         if !pressed {
+            // A directional shortcut can use modifiers other than Mod.
+            if modifier != 0 && (self.held.is_empty() || modifier == MOD && !self.mod_held()) {
+                return (InputDisposition::EndDirections, None);
+            }
             return (Forward, None);
         }
         let hardware = self
@@ -549,6 +551,7 @@ mod tests {
             terminal: "Mod+Shift+Q".into(),
             right: "L".into(),
             resize: "Mod+Shift".into(),
+            pan_boundary: "Mod+Alt".into(),
             zoom: "Mod+Ctrl".into(),
             ..Default::default()
         })
@@ -588,6 +591,37 @@ mod tests {
     }
 
     #[test]
+    fn boundary_actions_are_explicit_and_do_not_reserve_shift_combinations() {
+        let mut b = Bindings::new(Shortcuts {
+            pan_boundary: "Ctrl".into(),
+            swap: "Alt".into(),
+            resize_boundary: "Ctrl+Alt".into(),
+            terminal: "Mod+Shift+Right".into(),
+            ..Default::default()
+        })
+        .expect("the old Shift shortcuts are free");
+        for (keys, step) in [
+            (&[37][..], Step::PanBoundary),
+            (&[64][..], Step::Swap),
+            (&[37, 64][..], Step::ResizeBoundary),
+        ] {
+            for &key in keys {
+                b.key(key, true, false);
+            }
+            assert_eq!(b.key(114, true, false).1, Some(Command::Step(step, 0, 1)));
+            b.key(114, false, false);
+            for (i, &key) in keys.iter().enumerate() {
+                let ended = b.key(key, false, false).0 == InputDisposition::EndDirections;
+                assert_eq!(ended, i + 1 == keys.len());
+            }
+        }
+        b.key(133, true, false);
+        b.key(50, true, false);
+        assert_eq!(b.key(114, true, false).1, Some(Command::Terminal));
+        assert_eq!(b.key(113, true, false), (Forward, None));
+    }
+
+    #[test]
     fn direction_focus_is_independent_of_mouse_carry_resize() {
         let mut b = Bindings::new(Shortcuts {
             carry_resize: "Mod+Alt+Shift".into(),
@@ -618,6 +652,9 @@ mod tests {
         for terminal in [
             "Mod",
             "Mod+Left",
+            "Mod+Shift+Right",
+            "Mod+Ctrl+Shift+Up",
+            "Mod+Alt+Shift+Down",
             "Mod+Q",
             "Ctrl+Alt+Esc",
             "Ctrl+Alt+F1",

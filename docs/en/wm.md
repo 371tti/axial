@@ -142,19 +142,22 @@ In operation descriptions, **Mod** means the modifier configured by `shortcuts.m
 
 ## Arrow-Key Operations
 
-The following are the default bindings. YAML `shortcuts` can change the physical Mod key, arrow keys, and key combinations for each operation. The two directional-focus operations are bound separately and do not depend on mouse `carry_resize`. Changing bindings does not change press, repeat, or release semantics.
+Each action combines its exact modifiers in `shortcuts` with the shared direction keys (`left`, `right`, `up`, `down`). No action implicitly adds Shift to another binding. Mouse movement also uses `pan`, `carry` and `resize`. Mouse-only `carry_resize` is independent of directional focus.
 
-| Operation | Default binding |
-|---|---|
-| Move Viewport / move to boundary | Mod + Arrow / Mod + Shift + Arrow |
-| Move Window with Viewport / swap a region or move to the outer edge | Mod + Ctrl + Arrow / Mod + Ctrl + Shift + Arrow |
-| Resize / resize to boundary | Mod + Alt + Arrow / Mod + Alt + Shift + Arrow |
-| Directional focus | Mod + Ctrl + Alt + Arrow |
-| Directional focus excluding fully hidden Windows | Mod + Ctrl + Alt + Shift + Arrow |
+| Operation | Setting | Default modifiers |
+|---|---|---|
+| Move the Viewport | `pan` | Mod |
+| Move to a boundary | `pan_boundary` | Mod + Shift |
+| Move the Window with the Viewport | `carry` | Mod + Ctrl |
+| Swap a region or move to the outer edge | `swap` | Mod + Ctrl + Shift |
+| Resize | `resize` | Mod + Alt |
+| Resize to a boundary | `resize_boundary` | Mod + Alt + Shift |
+| Directional focus | `focus` | Mod + Ctrl + Alt |
+| Directional focus excluding fully hidden Windows | `focus_visible` | Mod + Ctrl + Alt + Shift |
 
 - On each Seat, an arrow key acts once immediately on press. Holding it repeats using the configured delay and rate. Modifier changes to Ctrl, Alt, or Shift alone do not trigger an operation. The next press or repeat uses the new combination.
 - Horizontal and vertical axes are independent, and diagonal movement is allowed. If both directions on one axis are held, the most recently pressed direction takes priority. Releasing it resumes the still-held opposite direction.
-- Releasing Mod stops operations and repeats on both axes. An arrow key consumed by the WM is not forwarded to the Client after Mod is released until that key is released. The WM also consumes its release event.
+- Releasing Mod stops operations and repeats on both axes. For bindings without Mod, releasing the last modifier ends the gesture. An arrow key consumed by the WM is not forwarded to the Client after Mod is released until that key is released. The WM also consumes its release event.
 
 Boundary-based panning compares the edges on the side of travel. Resize searches both edges of each candidate from the moving edge. Candidates are non-minimized normal Windows and visible Viewports with positive overlap on the perpendicular axis. Exclude the target itself. Resize also considers the current Viewport. Choose the nearest boundary in the direction of travel and round outward to a grid unit. If no candidate exists, leave state unchanged. Grid-unit panning and combined movement use one grid unit. Resize uses the next grid line.
 

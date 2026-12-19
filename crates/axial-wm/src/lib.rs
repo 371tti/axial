@@ -449,8 +449,7 @@ impl WindowManager for AxialWm {
                 };
                 let after = seat.bindings.mode();
                 let held = seat.bindings.mod_held();
-                if mod_before && !held {
-                    response.input = InputDisposition::EndDirections;
+                if input == InputDisposition::EndDirections {
                     seat.key_edges.clear();
                 }
                 if held != mod_before {

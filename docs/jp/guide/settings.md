@@ -95,6 +95,14 @@ shortcuts:
   down: K
 ```
 
+方向キーに組み合わせる修飾キーは[操作ごとに指定](../wm.md#方向キーの操作)します。例えば次の設定では、**Mod + Shift + 矢印** で領域を交換し、**Mod + Ctrl + Shift + 矢印** で境界まで移動します。通常の移動やマウス操作は変わりません。
+
+```yaml
+shortcuts:
+  pan_boundary: Mod+Ctrl+Shift
+  swap: Mod+Shift
+```
+
 Mod に Home を使う場合、`Home+Enter` と `Mod+Enter` は同じキーです。どちらかを変更するか、`shortcuts.commands: {}` で既定の Alacritty 割り当てを外してください。
 
 `terminal` は実行ファイルと引数の配列です。シェルは介しません。`shortcuts` では物理キー名を使い、英字の大文字・小文字は区別しません。大文字の入力には `Shift` を明示します。同じ操作条件に対する二重割り当てはエラーになります。たとえば方向キーに `H` を使うなら、最小化の `Mod+H` も変更してください。

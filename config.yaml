@@ -92,14 +92,20 @@ shortcuts:
     Ctrl+Slash: ""
   reset_view: Mod+0      # Reset viewport position and zoom
 
-  # Hold these modifiers while moving the pointer or pressing arrows. No mouse button is needed.
-  pan: Mod               # Pan. Add Shift to arrows to jump to a boundary.
-  carry: Mod+Ctrl        # Pan with the focused window. Shift + arrows swap a region or move to the outer edge.
-  resize: Mod+Alt        # Resize. Shift + arrows resize to a boundary.
-  carry_resize: Mod+Ctrl+Alt  # Carry and resize with the mouse
-  focus: Mod+Ctrl+Alt        # Focus in the arrow direction
+  # Each action uses these exact modifiers plus a direction key.
+  # Pan, carry and resize also work with mouse motion, without a button.
+  pan: Mod                        # Move the viewport by one cell
+  pan_boundary: Mod+Shift         # Move to the next boundary
+  carry: Mod+Ctrl                 # Move the viewport and focused window
+  swap: Mod+Ctrl+Shift            # Swap regions or move to the outer edge
+  resize: Mod+Alt                 # Resize by one cell
+  resize_boundary: Mod+Alt+Shift  # Resize to the next boundary
+  focus: Mod+Ctrl+Alt             # Focus in the chosen direction
   focus_visible: Mod+Ctrl+Alt+Shift # Skip completely obscured windows
-  zoom: Mod              # Zoom with the wheel
+
+  # Mouse only
+  carry_resize: Mod+Ctrl+Alt      # Move and resize together
+  zoom: Mod                       # Wheel zoom also works in all mouse modes
 
   # Direction keys. Alternatives include J, L, I and K.
   left: Left
