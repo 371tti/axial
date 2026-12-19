@@ -30,7 +30,7 @@ pub struct Config {
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
-    thumbnail_fps: Option<u8>,
+    pub thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
     initial_size: [Length; 2],
     pub shortcuts: Shortcuts,
@@ -113,31 +113,54 @@ impl Config {
         }
     }
 
-    pub fn reload(self, original: &Self, wm: &mut AxialWm) -> Result<Option<u8>, Box<dyn Error>> {
-        if self.decorations != original.decorations
-            || self.keyboard != original.keyboard
-            || self.ime != original.ime
-            || self.shell != original.shell
-            || self.shell_helpers != original.shell_helpers
-            || self.clipboard_helpers != original.clipboard_helpers
-            || self.rotations != original.rotations
-            || self.grid != original.grid
-            || self.shaders != original.shaders
-            || self.preallocated_seats != original.preallocated_seats
-            || self.rd_server != original.rd_server
-            || self.xwayland != original.xwayland
-            || self.capture != original.capture
-        {
-            return Err("startup settings changed; restart Axial to apply this file".into());
+    pub fn reload(
+        &mut self,
+        next: Self,
+        wm: &mut AxialWm,
+    ) -> Result<Vec<&'static str>, Box<dyn Error>> {
+        macro_rules! changed {
+            ($($key:ident),+ $(,)?) => {
+                [$((self.$key != next.$key).then_some(stringify!($key))),+]
+                    .into_iter().flatten().collect::<Vec<_>>()
+            };
         }
-        wm.reconfigure(
-            self.shortcuts,
-            self.terminal,
-            self.animation,
-            self.initial_size,
-        )?;
-        wm.follow_appearance(self.theme == Theme::Relative);
-        Ok(self.thumbnail_fps)
+        let restart = changed!(
+            decorations,
+            keyboard,
+            ime,
+            shell,
+            shell_helpers,
+            clipboard_helpers,
+            rotations,
+            grid,
+            shaders,
+            preallocated_seats,
+            rd_server,
+            xwayland,
+            capture,
+        );
+        if !restart.is_empty() {
+            return Err(format!("Restart Axial to apply: {}", restart.join(", ")).into());
+        }
+        let changed = changed!(
+            theme,
+            shortcuts,
+            terminal,
+            initial_size,
+            animation,
+            thumbnail_fps
+        );
+        if !changed.is_empty() {
+            wm.reconfigure(
+                next.shortcuts.clone(),
+                next.terminal.clone(),
+                next.animation,
+                next.initial_size,
+            )?;
+            wm.follow_appearance(next.theme == Theme::Relative);
+            *self = next;
+        }
+        Ok(changed)
     }
 
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
@@ -260,6 +283,39 @@ mod tests {
         let parsed: Config = serde_saphyr::from_str("initial_size: [960px, 75vh]")
             .expect("pixels and viewport units");
         assert_eq!(parsed.initial_size, [Length::Pixels(960), Length::Vh(75)]);
+    }
+
+    #[test]
+    fn reload_compares_against_the_last_successful_update() {
+        let mut active = Config::default();
+        let mut wm = active
+            .clone()
+            .apply(&mut Options::default())
+            .expect("valid defaults");
+        let mut next = active.clone();
+        next.animation.duration_ms = 99;
+        assert_eq!(
+            active.reload(next.clone(), &mut wm).expect("update"),
+            ["animation"]
+        );
+        next.grid = [24, 24];
+        next.terminal = vec!["foot".into()];
+        let error = active
+            .reload(next, &mut wm)
+            .expect_err("grid needs a restart");
+        assert!(error.to_string().contains("grid"));
+
+        let original = Config::default();
+        assert_eq!(
+            active.reload(original.clone(), &mut wm).expect("revert"),
+            ["animation"]
+        );
+        assert!(
+            active
+                .reload(original, &mut wm)
+                .expect("no change")
+                .is_empty()
+        );
     }
 
     #[test]

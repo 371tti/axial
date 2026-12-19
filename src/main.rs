@@ -210,7 +210,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok((config, label))
     };
-    let (config, label) = load(explicit)?;
+    let (mut config, label) = load(explicit)?;
     let mut wm = config
         .clone()
         .apply(&mut options)
@@ -223,16 +223,28 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         println!("Configuration OK ({label})");
         return Ok(());
     }
-    let load_style = |wm: &mut axial_wm::AxialWm| match axial_wmc_ui::ui_style() {
+    match axial_wmc_ui::ui_style() {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
-    };
-    load_style(&mut wm);
+    }
     axial_core::run(wm, options, path.as_deref(), |wm| {
         let (next, _) = load(explicit)?;
-        let fps = next.reload(&config, wm)?;
-        load_style(wm);
-        Ok(fps)
+        let mut changed = config.reload(next, wm)?;
+        let warning = match axial_wmc_ui::ui_style() {
+            Ok(style) => {
+                if style != wm.ui_style {
+                    changed.push("wmc.yaml (labels)");
+                    wm.ui_style = style;
+                }
+                None
+            }
+            Err(e) => Some(format!("Keeping current label style: {e}")),
+        };
+        Ok(axial_core::Reload {
+            thumbnail_fps: config.thumbnail_fps,
+            changed,
+            warning,
+        })
     })
 }
 

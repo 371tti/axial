@@ -46,6 +46,8 @@ axial --check-config
 
 The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
 
+DMS or another desktop notification service shows the result of each reload. A successful reload lists the settings that changed since the last update (for example, `theme, animation`) or reports no changes. A failed reload shows the error or the keys that require a restart. If only the label style from `wmc.yaml` fails to load, the notification includes a warning. Results are also logged to standard error, even without a notification service.
+
 Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
 Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays.

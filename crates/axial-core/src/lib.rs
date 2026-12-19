@@ -7,7 +7,7 @@ pub use axial_renderer::{BezierSample, FADE_SHADER, GRID_SHADER, ShaderId, Shade
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
 pub use output::probe;
-pub use runtime::{Appearance, Options, run};
+pub use runtime::{Appearance, Options, Reload, run};
 
 mod desktop;
 mod draw;

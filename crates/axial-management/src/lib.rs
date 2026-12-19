@@ -131,7 +131,7 @@ impl Default for Palette {
 }
 
 /// Explicit UI settings take precedence over the current desktop palette.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct UiStyle {
     pub font: String,
     pub background: Option<[f64; 3]>,

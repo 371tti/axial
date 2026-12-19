@@ -37,6 +37,7 @@ mod clients;
 mod control;
 mod demand;
 mod management;
+mod notifications;
 #[cfg(test)]
 mod tests;
 mod xwayland;
@@ -112,11 +113,17 @@ impl Screen {
     }
 }
 
+pub struct Reload {
+    pub thumbnail_fps: Option<u8>,
+    pub changed: Vec<&'static str>,
+    pub warning: Option<String>,
+}
+
 pub fn run<W: WindowManager + 'static>(
     wm: W,
     options: Options,
     config_path: Option<&std::path::Path>,
-    reload: impl Fn(&mut W) -> Result<Option<u8>>,
+    reload: impl FnMut(&mut W) -> Result<Reload>,
 ) -> Result<()> {
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
     let mask = SigSet::thread_get_mask()?;
@@ -709,13 +716,14 @@ impl<W: WindowManager> Runtime<W> {
         duration: Option<Duration>,
         interval: Duration,
         screens: &mut Vec<Screen>,
-        reload: impl Fn(&mut W) -> Result<Option<u8>>,
+        mut reload: impl FnMut(&mut W) -> Result<Reload>,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let modifiers = self.renderer.scanout_modifiers().to_vec();
+        let mut notifications = notifications::Notifications::default();
         let mut gpu_deadline = None;
         let mut measuring: Option<(usize, Duration, Duration, Damage)> = None;
         let mut submitted_lock = None;
@@ -740,16 +748,16 @@ impl<W: WindowManager> Runtime<W> {
             }
             if self.reload && self.inputs.iter().all(Input::idle) {
                 self.reload = false;
-                match reload(&mut self.wm) {
-                    Ok(fps) => {
-                        self.refresh_labels()?;
-                        self.desktop.thumbnail_fps = fps;
-                        self.management.changed = true;
-                        self.desktop.dirty |= Damage::WM;
-                        eprintln!("axial: configuration reloaded");
-                    }
-                    Err(e) => eprintln!("axial: keeping current configuration: {e}"),
+                let result = reload(&mut self.wm);
+                if let Ok(update) = &result
+                    && !update.changed.is_empty()
+                {
+                    self.refresh_labels()?;
+                    self.desktop.thumbnail_fps = update.thumbnail_fps;
+                    self.management.changed = true;
+                    self.desktop.dirty |= Damage::WM;
                 }
+                notifications.report(result);
             }
             self.repeat_key(Instant::now())?;
             let mut active = output.as_ref().is_none_or(|kms| kms.is_active());

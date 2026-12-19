@@ -77,7 +77,8 @@ Core Surface Texture ───┘                            └─ 外部バッ
 `config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Core がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
 
 - 実行中に変更できる項目は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`。全 Seat の割り当てを一度に更新する。アニメーション設定を変えた場合は進行中の遷移を目標 Rect で完了する。
-- `keyboard`、`ime`、`grid`、`rotations`、`preallocated_seats`、`shell`、`xwayland`、`capture`、`rd_server` は起動時に確定する。これらの変更や設定エラーがある場合はファイル全体の反映を見送り、理由を記録する。
+- `keyboard`、`ime`、`grid`、`rotations`、`decorations`、`shaders`、`preallocated_seats`、`shell`、`shell_helpers`、`clipboard_helpers`、`xwayland`、`capture`、`rd_server` は起動時に確定する。これらの変更や設定エラーがある場合はファイル全体の反映を見送り、理由を記録する。
+- 成功時は直前に適用した設定との差分（項目名）か変更なしを、失敗時は理由を記録し、標準のデスクトップ通知で非同期に伝える。WMC のラベル設定の読み込みに失敗した場合は以前のスタイルを維持して警告する。通知サービスの応答をイベントループで待たない。
 - Window、Viewport、フォーカス、接続中の Seat は維持する。WMC の UI 設定は引き続きパネル起動時に読む。
 
 ## 対象範囲
