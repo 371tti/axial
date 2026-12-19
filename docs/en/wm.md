@@ -145,7 +145,7 @@ In operation descriptions, **Mod** means the modifier configured by `shortcuts.m
 
 `shortcuts.close` sends one normal close request on press. With either a shared or a separate binding, `shortcuts.force_close` starts a hold tied to the Seat and the Window focused at keydown. Both default to `Mod+Q`.
 
-After `keyboard.repeat_delay_ms`, issue a warning through the same asynchronous notification service used for settings reloads. Five seconds after the service accepts the warning, run the same operation as [WMC kill](wmc.md). Key repeat may be disabled. Cancel if delivery fails, the user releases the shortcut or presses another key, the target disappears, focus changes or input resets.
+After `keyboard.repeat_delay_ms`, issue a warning through the same asynchronous notification service used for settings reloads. Set the force-quit warning to Critical urgency and include the hold duration and action in the summary. Five seconds after the service accepts the warning, run the same operation as [WMC kill](wmc.md). Key repeat may be disabled. Cancel if delivery fails, the user releases the shortcut or presses another key, the target disappears, focus changes or input resets.
 
 ## Arrow-Key Operations
 

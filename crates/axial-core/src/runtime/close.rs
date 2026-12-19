@@ -74,8 +74,8 @@ impl<W: WindowManager> Runtime<W> {
                 .take(60)
                 .collect();
             hold.warning = Some(self.notifications.warn(
-                "Force quit application?",
-                format!("Keep holding for 5 seconds to disconnect and kill {name} (#{}). All its windows may close. Release to cancel.", window.id),
+                "Hold 5s to force quit",
+                format!("Release to cancel. Continuing will disconnect and kill {name} (#{}). All its windows may close.", window.id),
                 WARNING_TIME,
             ));
             hold.next = now + WARNING_TIME;

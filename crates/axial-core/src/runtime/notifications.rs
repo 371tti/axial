@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dbus::{arg::PropMap, blocking::Connection};
+use dbus::{
+    arg::{PropMap, Variant},
+    blocking::Connection,
+};
 
 use super::{Reload, Result};
 
@@ -128,9 +131,14 @@ fn deliver(bus: &mut Option<Connection>, message: Message) -> dbus::Result<()> {
         }
         Message::Show(title, body, None) => (title, body, None),
     };
-    let timeout = warning
-        .as_ref()
-        .map_or(-1, |w| w.duration.as_millis() as i32);
+    let mut hints = PropMap::new();
+    let timeout = if let Some(warning) = &warning {
+        const CRITICAL: u8 = 2;
+        hints.insert("urgency".into(), Variant(Box::new(CRITICAL)));
+        warning.duration.as_millis() as i32
+    } else {
+        -1
+    };
     let body = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -145,7 +153,7 @@ fn deliver(bus: &mut Option<Connection>, message: Message) -> dbus::Result<()> {
             title,
             body,
             Vec::<&str>::new(),
-            PropMap::new(),
+            hints,
             timeout,
         ),
     )?;
