@@ -111,7 +111,7 @@ impl ServerHandler for Server {
             ));
             tools.push(tool::<actions::Act>(
                 "act",
-                "Send 1–16 actions using the latest observation once. For move, click, drag and scroll use absolute viewport pixels from the top left, even for a cropped observation. Use key for shortcuts and text for UTF-8 (1–4000 bytes) in a focused text-input-v3 field. Observe after focusing before sending text. Scroll right/down is positive. Then wait or observe.",
+                "Send 1–16 actions using the latest observation once. For move, click, drag and scroll use absolute viewport pixels from the top left, even for a cropped observation. Move is instant unless duration_ms (1–1000) is supplied. Use key for shortcuts and text for UTF-8 (1–4000 bytes) in a focused text-input-v3 field. Observe after focusing before sending text. Scroll right/down is positive. Then wait or observe.",
             ));
         }
         Ok(ListToolsResult::with_all_items(tools))

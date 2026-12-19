@@ -5,7 +5,10 @@ use axial_management::keys::named_key;
 use rmcp::model::CallToolResult;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use tokio::sync::oneshot;
+use tokio::{
+    sync::oneshot,
+    time::{Duration, Instant, sleep_until},
+};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -31,11 +34,12 @@ enum Action {
     Move {
         x: u32,
         y: u32,
+        #[serde(default)]
+        #[schemars(range(max = 1000))]
+        duration_ms: u16,
     },
     /// Commit one string to the focused text-input-v3 field. No clipboard access.
-    Text {
-        text: String,
-    },
+    Text { text: String },
     Click {
         x: u32,
         y: u32,
@@ -70,6 +74,7 @@ fn one() -> u8 {
 pub enum Step {
     Input(Vec<Input>),
     Text(String),
+    MoveTo([u32; 2], Duration),
 }
 
 fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
@@ -86,7 +91,17 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
             );
             return Ok(Step::Text(text));
         }
-        Action::Move { x, y } => events.push(position(x, y)?),
+        Action::Move { x, y, duration_ms } => {
+            let point = position(x, y)?;
+            ensure!(duration_ms <= 1000, "duration_ms must be 0 to 1000");
+            if duration_ms != 0 {
+                return Ok(Step::MoveTo(
+                    [x, y],
+                    Duration::from_millis(duration_ms.into()),
+                ));
+            }
+            events.push(point);
+        }
         Action::Click {
             x,
             y,
@@ -181,6 +196,35 @@ pub async fn send(
     let events = match step {
         Step::Input(events) => events,
         Step::Text(text) => return seat.text(&text).await,
+        Step::MoveTo(to, duration) => {
+            let from = seat.info().await?.pointer;
+            let start = Instant::now();
+            let interval = Duration::from_secs_f64(1. / 60.);
+            let mut previous = from;
+            let from = from.map(f64::floor);
+            loop {
+                let next = start
+                    + interval * (1 + (start.elapsed().as_nanos() / interval.as_nanos()) as u32);
+                sleep_until(next.min(start + duration)).await;
+                if reply.is_closed() {
+                    return Ok(());
+                }
+                let elapsed = start.elapsed();
+                let point = if elapsed >= duration {
+                    to
+                } else {
+                    let t = elapsed.div_duration_f64(duration);
+                    [0, 1].map(|i| (from[i] + (f64::from(to[i]) - from[i]) * t).round() as u32)
+                };
+                if previous != point.map(f64::from) {
+                    seat.input(Move(point[0], point[1])).await?;
+                    previous = point.map(f64::from);
+                }
+                if elapsed >= duration {
+                    return Ok(());
+                }
+            }
+        }
     };
     let mut releases = Vec::new();
     for event in events {
@@ -211,6 +255,7 @@ mod tests {
     #[test]
     fn rejects_the_entire_batch_before_a_bad_drag_or_chord() {
         for bad in [
+            json!({"op":"move","x":1,"y":2,"duration_ms":1001}),
             json!({"op":"text","text":"a\0b"}),
             json!({"op":"text","text":"界".repeat(1334)}),
             json!({"op":"drag","path":[[0,0],[19,9],[20,9]]}),
