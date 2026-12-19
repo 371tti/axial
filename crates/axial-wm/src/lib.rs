@@ -388,6 +388,16 @@ impl WindowManager for AxialWm {
         self.views[&id].camera()
     }
 
+    fn render_camera(
+        &self,
+        id: usize,
+        now: Instant,
+        observer: Camera,
+        size: [u32; 2],
+    ) -> (Camera, bool) {
+        self.views[&id].observed_at(self.animation, now, observer, size)
+    }
+
     fn add_seat(&mut self) {
         self.seats
             .push(Interaction::new(self.seats[0].bindings.clone()));
@@ -622,7 +632,8 @@ impl WindowManager for AxialWm {
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
         let view = self.views[&desktop.viewport];
-        let (camera, guides, mut next_frame) = view.at(self.animation, now);
+        let (camera, guides, motion) = view.at(self.animation, now);
+        let mut next_frame = motion.is_some();
         let mut items = Vec::with_capacity(self.windows.len() + if guides > 0. { 5 } else { 0 });
         if guides > 0. && self.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
@@ -670,7 +681,7 @@ impl WindowManager for AxialWm {
         Layout {
             normal: view.normal(),
             background: self.theme().map(|theme| theme.background),
-            overview: (guides > 0.).then_some(camera),
+            overview: guides > 0.,
             overview_border: self
                 .accent()
                 .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),

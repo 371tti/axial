@@ -24,6 +24,7 @@ use smithay::{
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
 
 pub(super) struct Input {
+    pub(super) cursor_motion: Option<crate::draw::CursorMotion>,
     keys: HashMap<u32, bool>,
     pub(super) close_hold: Option<crate::runtime::CloseHold>,
     prefix: Option<(Keycode, u32, Option<WlSurface>)>,
@@ -68,6 +69,7 @@ impl Input {
         Self {
             keys: HashMap::new(),
             close_hold: None,
+            cursor_motion: None,
             prefix: None,
             buttons: HashMap::new(),
             last_hit: None,

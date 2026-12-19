@@ -182,8 +182,8 @@ impl Default for Effect {
 pub struct Layout {
     /// Unit-scale bounds before any temporary camera zoom.
     pub normal: Camera,
-    /// Animated camera used for screen-space overview guides.
-    pub overview: Option<Camera>,
+    /// Show screen-space overview guides through the render camera.
+    pub overview: bool,
     pub overview_border: [f32; 4],
     /// Solid backing below all shell layers. None uses the renderer clear.
     pub background: Option<[f32; 4]>,
@@ -303,6 +303,14 @@ pub trait WindowManager {
 
     fn viewport(&self, id: usize) -> axial_management::Rect;
     fn camera(&self, id: usize) -> Camera;
+    /// Sample a peer's projection and report whether its motion can affect the observer.
+    fn render_camera(
+        &self,
+        id: usize,
+        now: std::time::Instant,
+        observer: Camera,
+        size: [u32; 2],
+    ) -> (Camera, bool);
     fn can_switch_viewport(&self) -> bool;
 
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;

@@ -117,12 +117,40 @@ fn camera_at(mut from: Camera, to: Camera, t: f64) -> Camera {
 }
 
 impl Viewport {
-    pub(super) fn at(self, config: AnimationConfig, now: Instant) -> (Camera, f32, bool) {
+    pub(super) fn observed_at(
+        self,
+        config: AnimationConfig,
+        now: Instant,
+        observer: Camera,
+        size: [u32; 2],
+    ) -> (Camera, bool) {
+        let (camera, _, motion) = self.at(config, now);
+        // In the moving camera the observer's edges follow the same Bézier as windows.
+        let moving = motion.is_some_and(|(from, easing)| {
+            let to = self.camera();
+            from != to
+                && crosses_output(
+                    WindowTransition {
+                        from: from.viewport_rect(observer, size),
+                        easing,
+                    },
+                    to.viewport_rect(observer, size),
+                    self.rect.size(),
+                )
+        });
+        (camera, moving)
+    }
+
+    pub(super) fn at(
+        self,
+        config: AnimationConfig,
+        now: Instant,
+    ) -> (Camera, f32, Option<(Camera, BezierSample)>) {
         let Some(m) = self.motion else {
-            return (self.camera(), 0., false);
+            return (self.camera(), 0., None);
         };
         let Some(mut curve) = config.sample(m.start, now) else {
-            return (self.camera(), m.grid_to, false);
+            return (self.camera(), m.grid_to, None);
         };
         constrain_scale(&mut curve, m.from.scale, self.scale);
         let t = curve.value();
@@ -130,7 +158,7 @@ impl Viewport {
         (
             camera_at(m.from, self.camera(), f64::from(t)),
             opacity,
-            true,
+            Some((m.from, curve)),
         )
     }
 }
@@ -510,6 +538,52 @@ mod tests {
         view.scale = 1.;
         assert_eq!(view.camera().origin, [(1 << 60) + 128, -(1 << 60)]);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
+    }
+
+    #[test]
+    fn a_peer_tracks_a_crossing_camera_even_before_the_frame_enters_its_view() {
+        let start = Instant::now();
+        let config = AnimationConfig {
+            duration_ms: 100,
+            easing: [0., 0., 1., 1.],
+            ..Default::default()
+        };
+        let size = [100, 80];
+        let mut view = Viewport::new(
+            axial_management::Rect::new([200, -80], size).expect("valid viewport"),
+            [1; 2],
+        );
+        view.scale = 2.;
+        let from = Camera {
+            origin: [-400, 0],
+            ..Camera::default()
+        };
+        view.motion = Some(ViewMotion {
+            start,
+            from,
+            grid_from: 0.,
+            grid_to: 1.,
+        });
+        let observe = |ms, observer| {
+            view.observed_at(config, start + Duration::from_millis(ms), observer, size)
+        };
+        let here = Camera::default();
+        assert_eq!(observe(0, here), (from, true));
+        let (mid, moving) = observe(50, here);
+        assert!(moving);
+        assert_eq!(mid, view.at(config, start + Duration::from_millis(50)).0);
+        assert_eq!(mid.scale, 1.5);
+        assert!(
+            !observe(
+                0,
+                Camera {
+                    origin: [0, 500],
+                    ..here
+                }
+            )
+            .1
+        );
+        assert_eq!(observe(100, here), (view.camera(), false));
     }
 
     #[test]

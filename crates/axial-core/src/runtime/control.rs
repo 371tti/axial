@@ -1,7 +1,10 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
 use crate::stats::Damage;
-use crate::{desktop::label, draw::Cursor};
+use crate::{
+    desktop::label,
+    draw::{Cursor, CursorMotion, DrawList},
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
@@ -507,7 +510,57 @@ impl<W: WindowManager> Runtime<W> {
         self.wm.layout(&view, now)
     }
 
-    pub(super) fn cursors(&self, id: usize, camera: Camera) -> impl Iterator<Item = Cursor<'_>> {
+    pub(super) fn update_cursor_motions(&mut self, now: Instant) {
+        CursorMotion::update(
+            &mut self.inputs[0].cursor_motion,
+            self.desktop.active,
+            self.desktop.pointer,
+            now,
+        );
+        for (seat, input) in self.controls.seats.iter().zip(&mut self.inputs).skip(1) {
+            if let Some(id) = seat.viewport {
+                CursorMotion::update(&mut input.cursor_motion, id, seat.pointer, now);
+            } else {
+                input.cursor_motion = None;
+            }
+        }
+    }
+
+    pub(super) fn draw_viewport(
+        &self,
+        layout: &Layout,
+        id: usize,
+        cursor: bool,
+        now: Instant,
+    ) -> Result<DrawList> {
+        let mut next_frame = layout.next_frame;
+        let camera_for = |source| {
+            self.wm.render_camera(
+                source,
+                now,
+                layout.render_camera,
+                self.desktop.views[&id].size,
+            )
+        };
+        let cursors = cursor
+            .then(|| self.cursors(id, layout.render_camera, now, camera_for, &mut next_frame))
+            .into_iter()
+            .flatten();
+        let mut list = self
+            .desktop
+            .draw_viewport(layout, id, cursors, camera_for)?;
+        list.next_frame |= next_frame;
+        Ok(list)
+    }
+
+    fn cursors<'a>(
+        &'a self,
+        id: usize,
+        camera: Camera,
+        now: Instant,
+        camera_for: impl Fn(usize) -> (Camera, bool),
+        next_frame: &'a mut bool,
+    ) -> impl Iterator<Item = Cursor<'a>> {
         let desktop = &self.desktop;
         let size = desktop.views[&id].size;
         let locked = self.control.locked();
@@ -517,25 +570,38 @@ impl<W: WindowManager> Runtime<W> {
             desktop.pointer,
             &desktop.cursor,
             seats.first(),
+            self.inputs[0].cursor_motion,
         );
         let others = seats
             .iter()
+            .zip(&self.inputs)
             .skip(1)
-            .filter_map(|s| Some((s.viewport?, s.pointer, &s.cursor, Some(s))));
+            .filter_map(|(s, input)| {
+                Some((
+                    s.viewport?,
+                    s.pointer,
+                    &s.cursor,
+                    Some(s),
+                    input.cursor_motion,
+                ))
+            });
         let sources = std::iter::once(primary).chain(others);
         let shared = sources.clone().filter(|s| s.0 == id).nth(1).is_some();
-        sources.filter_map(move |(source_id, pointer, image, seat)| {
-            if locked && desktop.output_for(source_id).is_some() {
+        sources.filter_map(move |(source_id, pointer, image, seat, motion)| {
+            if (locked && desktop.output_for(source_id).is_some())
+                || matches!(image, CursorImageStatus::Hidden)
+            {
                 return None;
             }
             let position = if source_id == id {
                 // Keep each pointer fixed while its own camera is animating.
                 pointer
             } else {
-                let source = self.wm.camera(source_id);
-                let origin = camera.screen_position(source.origin, source.fractional_offset);
-                let projected =
-                    [0, 1].map(|i| origin[i] + pointer[i] * camera.scale / source.scale);
+                let (source, moving) = camera_for(source_id);
+                let (projected, changing) = motion
+                    .expect("damage processing samples assigned pointers before drawing")
+                    .project(now, source, camera, size);
+                *next_frame |= moving || changing;
                 if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
                     return None;
                 }

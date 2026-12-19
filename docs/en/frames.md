@@ -10,7 +10,9 @@ For each physical output, rendering demand is determined by Surface, WM, and Cur
 
 Only redraw Viewports affected by a change. Once rendering is possible, build Layout and DrawList from the latest state. Use the last submission for the Viewport to decide whether a redraw is needed. Determine the [partial composition](rendering.md#partial-composition) area from the contents of the selected render target. Alternating buffers have separate histories.
 
-- A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true.
+To draw another Viewport’s outline and name while Mod is held, sample both cameras at the same frame timestamp. Use those same projections for the other Viewport’s Seat cursors and labels. Interpolate pointer movement linearly over 80 ms in the source Viewport’s screen coordinates before projection. A new update starts from the current interpolated position. Cursors in the same Viewport and input hit testing use actual coordinates. Interpolation generates no input events.
+
+- A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true or while another Viewport’s moving outline or cursor can affect the display.
 - State changes after Submit set Dirty again.
 - A failed Submit or KMS Commit must not lose redraw demand. Bound retry intervals and attempts.
 - In the initial implementation, draw once to advance even when the only demand is a notifiable Frame Callback on a visible Surface. Do not count callbacks while their notification interval is pending or after they have been submitted as rendering demand.

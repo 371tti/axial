@@ -17,6 +17,9 @@ impl<W: WindowManager> Runtime<W> {
         if damage.is_empty() {
             return Ok(());
         }
+        if damage.intersects(Damage::CURSOR | Damage::OUTPUT) {
+            self.update_cursor_motions(now);
+        }
         if self.control.window_capture_enabled() {
             let changed: HashSet<_> = self
                 .desktop
@@ -75,13 +78,8 @@ impl<W: WindowManager> Runtime<W> {
             {
                 let layout = self.render_layout(id, now);
                 if !layout.next_frame {
-                    let cursors = self
-                        .cursors(id, layout.camera)
-                        .filter(|_| !view.scene.cursorless);
-                    let list = self
-                        .desktop
-                        .draw_viewport(&layout, id, cursors, |n| self.wm.camera(n))?;
-                    if view.scene.matches(&list) {
+                    let list = self.draw_viewport(&layout, id, !view.scene.cursorless, now)?;
+                    if !list.next_frame && view.scene.matches(&list) {
                         continue;
                     }
                 }

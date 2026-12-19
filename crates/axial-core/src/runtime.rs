@@ -1158,11 +1158,9 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop
                         .draw_lock(screen_id, self.control.lock_surface(screen_id))
                 } else {
-                    let cursors = self.cursors(viewport, layout.camera).filter(|_| cursor);
-                    self.desktop
-                        .draw_viewport(&layout, viewport, cursors, |id| self.wm.camera(id))?
+                    self.draw_viewport(&layout, viewport, cursor, now)?
                 };
-                let animate = !locked && layout.next_frame;
+                let animate = list.next_frame;
                 let draw_time = draw_start.map(|start| start.elapsed());
                 let scene_len = list.items.len();
                 let view = &self.desktop.views[&viewport];
@@ -1187,7 +1185,7 @@ impl<W: WindowManager> Runtime<W> {
                     );
                 let capture =
                     gpu_copy.is_none() && (self.control.begin_screencopy(source, cursor) || local);
-                let camera = (!locked).then_some(layout.camera);
+                let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {
                     if locked || self.desktop.views[&viewport].scene.camera != camera {
                         self.renderer.invalidate(target);

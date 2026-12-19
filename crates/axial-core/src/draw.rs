@@ -1,4 +1,8 @@
-use std::{cell::Cell, collections::HashSet};
+use std::{
+    cell::Cell,
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use axial_renderer::{Content, DrawItem, FULL_UV, Transition};
 use smithay::{
@@ -32,6 +36,60 @@ impl SurfaceBounds {
     // Subsurface bounds can span more than the xdg_toplevel size range.
     pub(super) fn size(self) -> [u32; 2] {
         [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
+    }
+}
+
+/// A visual transition in the source Viewport's pixels, before projection.
+#[derive(Clone, Copy)]
+pub(super) struct CursorMotion {
+    viewport: usize,
+    from: [f64; 2],
+    to: [f64; 2],
+    start: Instant,
+}
+
+impl CursorMotion {
+    pub fn update(slot: &mut Option<Self>, viewport: usize, to: [f64; 2], now: Instant) {
+        let previous = slot.filter(|m| m.viewport == viewport);
+        if previous.is_some_and(|m| m.to == to) {
+            return;
+        }
+        *slot = Some(Self {
+            viewport,
+            from: previous.map_or(to, |m| m.at(now)),
+            to,
+            start: now,
+        });
+    }
+
+    pub fn project(
+        self,
+        now: Instant,
+        source: crate::Camera,
+        observer: crate::Camera,
+        size: [u32; 2],
+    ) -> ([f64; 2], bool) {
+        let origin = observer.screen_position(source.origin, source.fractional_offset);
+        let project =
+            |point: [f64; 2]| [0, 1].map(|i| origin[i] + point[i] * observer.scale / source.scale);
+        let current = project(self.at(now));
+        let end = project(self.to);
+        // An off-screen cursor can enter the view before reaching its target.
+        let moving = current != end
+            && (0..2).all(|i| {
+                current[i].min(end[i]) < f64::from(size[i]) && current[i].max(end[i]) >= 0.
+            });
+        (current, moving)
+    }
+
+    fn at(self, now: Instant) -> [f64; 2] {
+        const DURATION: Duration = Duration::from_millis(80);
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= DURATION || self.from == self.to {
+            return self.to;
+        }
+        let t = elapsed.div_duration_f64(DURATION);
+        [0, 1].map(|i| self.from[i] + (self.to[i] - self.from[i]) * t)
     }
 }
 
@@ -72,6 +130,7 @@ impl Scene {
 
 #[derive(Default)]
 pub(super) struct DrawList {
+    pub next_frame: bool,
     pub items: Vec<DrawItem>,
     pub visible: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,
@@ -743,7 +802,7 @@ impl Desktop {
                 image: &self.cursor,
                 label: None,
             }),
-            |_| layout.camera,
+            |_| (layout.render_camera, false),
         )
     }
 
@@ -923,22 +982,22 @@ impl Desktop {
         layout: &Layout,
         id: usize,
         cursors: impl Iterator<Item = Cursor<'a>>,
-        camera_for: impl Fn(usize) -> crate::Camera,
+        camera_for: impl Fn(usize) -> (crate::Camera, bool),
     ) -> Result<DrawList> {
         let extent = self.views[&id].size;
         let mut list = DrawList::default();
         self.draw_cursors(&mut list, extent, cursors)?;
-        if let Some(camera) = layout.overview {
+        if layout.overview {
             self.overview(
                 &mut list,
                 id,
-                camera,
+                layout.render_camera,
                 extent,
                 camera_for,
                 layout.overview_border,
             )?;
         }
-        let limit_previews = self.thumbnail_fps.is_some() && layout.overview.is_some();
+        let limit_previews = self.thumbnail_fps.is_some() && layout.overview;
         self.elements(layout, id, extent, true, |element| {
             let Some(current) = visible_rect(
                 element.current_rect(),
@@ -1104,7 +1163,7 @@ impl Desktop {
         current: usize,
         camera: crate::Camera,
         extent: [u32; 2],
-        camera_for: impl Fn(usize) -> crate::Camera,
+        camera_for: impl Fn(usize) -> (crate::Camera, bool),
         border: [f32; 4],
     ) -> Result<()> {
         let mut labels: Vec<[f64; 4]> = Vec::new();
@@ -1119,7 +1178,9 @@ impl Desktop {
             if id == current {
                 continue;
             }
-            let [x, y, w, h] = camera.viewport_rect(camera_for(id), view.size);
+            let (source, moving) = camera_for(id);
+            list.next_frame |= moving;
+            let [x, y, w, h] = camera.viewport_rect(source, view.size);
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
@@ -1146,5 +1207,44 @@ impl Desktop {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Camera;
+
+    #[test]
+    fn peer_cursor_retargets_continuously_before_projection_and_resets_on_transfer() {
+        let start = Instant::now();
+        let mut motion = None;
+        let source = Camera {
+            origin: [12, -8],
+            scale: 2.,
+            ..Camera::default()
+        };
+        let observer = Camera {
+            origin: [-4, 0],
+            scale: 0.5,
+            ..Camera::default()
+        };
+        let project = |motion: Option<CursorMotion>, ms| {
+            motion.expect("sampled pointer").project(
+                start + Duration::from_millis(ms),
+                source,
+                observer,
+                [96, 64],
+            )
+        };
+        CursorMotion::update(&mut motion, 1, [8., 16.], start);
+        CursorMotion::update(&mut motion, 1, [88., 48.], start);
+        assert_eq!(project(motion, 40), ([20., 12.], true));
+        let middle = start + Duration::from_millis(40);
+        CursorMotion::update(&mut motion, 1, [56., 24.], middle);
+        assert_eq!(project(motion, 40), ([20., 12.], true));
+        assert_eq!(project(motion, 120), ([22., 10.], false));
+        CursorMotion::update(&mut motion, 2, [32., 16.], middle);
+        assert_eq!(project(motion, 40), ([16., 8.], false));
     }
 }

@@ -100,6 +100,9 @@ impl WindowManager for FixedLayout {
     fn camera(&self, _: usize) -> Camera {
         unreachable!()
     }
+    fn render_camera(&self, _: usize, _: Instant, _: Camera, _: [u32; 2]) -> (Camera, bool) {
+        (Camera::default(), false)
+    }
     fn can_switch_viewport(&self) -> bool {
         false
     }
@@ -131,7 +134,7 @@ impl WindowManager for FixedLayout {
         };
         Layout {
             normal: camera,
-            overview: None,
+            overview: false,
             overview_border: [0.; 4],
             background: None,
             camera,
