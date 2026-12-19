@@ -91,6 +91,7 @@ shortcuts:
   minimize: Mod+H
   restore: Mod+Tab
   close: Mod+Q
+  force_close: Mod+Q
   left: J
   right: L
   up: I
@@ -107,7 +108,9 @@ shortcuts:
 
 With Home as Mod, `Home+Enter` and `Mod+Enter` are the same shortcut. Rebind one of them or set `shortcuts.commands` to `{}` to remove the default Alacritty shortcut.
 
-`terminal` is an array containing an executable and its arguments. No shell is used. `shortcuts` uses physical key names. Letter case does not matter. Specify `Shift` explicitly to type uppercase letters. Duplicate bindings for the same operation condition are errors. For example, if you use `H` for a direction key, also change the minimize binding `Mod+H`.
+`terminal` is an array containing an executable and its arguments. No shell is used. `shortcuts` uses physical key names. Letter case does not matter. Specify `Shift` explicitly to type uppercase letters. Only `close` and `force_close` can share a shortcut. For example, if you use `H` for a direction key, also change the minimize binding `Mod+H`.
+
+`close` requests a normal close on press. `force_close` always requires a hold. With a shared shortcut, keep holding after the initial close request to force quit. With a separate binding such as `force_close: Mod+Shift+Q`, tapping that shortcut does nothing. Both configurations require another five seconds of holding after the warning.
 
 Volume keys and rollers that send volume keys adjust the default output in 5% increments (up to 100%) using WirePlumber's `wpctl`. Mute works for output and microphone. Playback controls go to MPRIS players on the same D-Bus session as Axial. Prefer a playing player, then a paused one. If using a dedicated bus, launch the playback application inside Axial as well.
 

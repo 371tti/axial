@@ -90,7 +90,8 @@ pub enum Action {
     Focus(Option<WindowId>),
     Minimized(WindowId, bool),
     Configure(WindowId, ConfigureRequest),
-    Close(WindowId),
+    Close(WindowId, axial_management::CloseMode),
+    HoldClose(WindowId),
     Redraw,
 }
 

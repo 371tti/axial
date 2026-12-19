@@ -481,6 +481,19 @@ impl WindowManager for AxialWm {
                         editor.into_iter().map(Into::into).collect(),
                     )),
                     Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
+                    Some(Command::ForceClose { request_close }) => {
+                        if let Some(id) = desktop.focused_window {
+                            if request_close {
+                                self.window_action(
+                                    id,
+                                    WindowAction::Close(axial_management::CloseMode::Request),
+                                    desktop,
+                                    actions,
+                                );
+                            }
+                            actions.push(Action::HoldClose(id));
+                        }
+                    }
                     Some(Command::Window(action)) => {
                         let target = if action == WindowAction::Restore {
                             self.top(desktop, true)

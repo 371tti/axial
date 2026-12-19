@@ -97,6 +97,9 @@ impl Clients {
     }
 
     pub fn role(&self, pid: u32) -> Option<ClientRole> {
+        if self.satellite == Some(pid) {
+            return Some(ClientRole::Xwayland);
+        }
         if self.shell == Some(pid) {
             return Some(ClientRole::Shell);
         }

@@ -306,7 +306,7 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let change = match request {
-            ToplevelRequest::Close => WindowChange::Close,
+            ToplevelRequest::Close => WindowChange::Close(axial_management::CloseMode::Request),
             ToplevelRequest::Minimized(v) => WindowChange::Minimized(v),
             ToplevelRequest::Maximized(v) => WindowChange::Fill {
                 maximized: Some(v),
@@ -348,7 +348,7 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let request = match change {
-            WindowChange::Close => return actions.push(Action::Close(id)),
+            WindowChange::Close(mode) => return actions.push(Action::Close(id, mode)),
             WindowChange::Minimized(value) if self.window(id).minimized == value => return,
             WindowChange::Minimized(true) => return self.hide(id, desktop, actions),
             WindowChange::Minimized(false) => {

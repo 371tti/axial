@@ -4,12 +4,14 @@ mod resize;
 mod search;
 pub use search::{complete, complete_command, complete_ranked};
 
-const WINDOW_COMMANDS: [(&str, WindowAction); 5] = [
+const WINDOW_COMMANDS: [(&str, WindowAction); 7] = [
     ("maximize", WindowAction::Maximize),
     ("fullscreen", WindowAction::Fullscreen),
     ("minimize", WindowAction::Minimize),
     ("restore", WindowAction::Restore),
-    ("close", WindowAction::Close),
+    ("close", WindowAction::Close(CloseMode::Request)),
+    ("disconnect", WindowAction::Close(CloseMode::Disconnect)),
+    ("kill", WindowAction::Close(CloseMode::Kill)),
 ];
 pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
@@ -693,7 +695,17 @@ mod tests {
             rect: s.windows[1].rect,
         });
         assert!(s.validate(&full).is_err());
-        assert!(parse("close #12 #24").is_err());
+        for (name, mode) in [
+            ("close", CloseMode::Request),
+            ("disconnect", CloseMode::Disconnect),
+            ("kill", CloseMode::Kill),
+        ] {
+            let plan = layout(&format!("{name} #12"), &s).expect("one target");
+            assert_eq!(plan.kind, PlanKind::Window(WindowAction::Close(mode)));
+            assert_eq!(plan.tiles[0].rect, original);
+            s.validate(&plan).expect("valid preview");
+            assert!(parse(&format!("{name} #12 #24")).is_err());
+        }
         s.windows[0].rect = s.view;
         s.windows[0].fill = Some(Fill {
             restore: original,

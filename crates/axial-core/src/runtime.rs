@@ -34,6 +34,8 @@ use crate::{
 mod appearance;
 pub use appearance::Appearance;
 mod clients;
+mod close;
+pub(crate) use close::CloseHold;
 mod control;
 mod demand;
 mod management;
@@ -410,6 +412,7 @@ pub(super) struct Runtime<W> {
     pub control: WaylandControl,
     pub inputs: Vec<Input>,
     clients: Clients,
+    notifications: notifications::Notifications,
     window_seats: std::collections::HashMap<WindowId, usize>,
     pub(super) management: management::Management,
     renderer: Renderer,
@@ -454,6 +457,7 @@ impl<W: WindowManager> Runtime<W> {
             control,
             inputs: vec![input],
             clients,
+            notifications: Default::default(),
             window_seats: Default::default(),
             management: Default::default(),
             renderer,
@@ -723,7 +727,6 @@ impl<W: WindowManager> Runtime<W> {
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let modifiers = self.renderer.scanout_modifiers().to_vec();
-        let mut notifications = notifications::Notifications::default();
         let mut gpu_deadline = None;
         let mut measuring: Option<(usize, Duration, Duration, Damage)> = None;
         let mut submitted_lock = None;
@@ -757,9 +760,10 @@ impl<W: WindowManager> Runtime<W> {
                     self.management.changed = true;
                     self.desktop.dirty |= Damage::WM;
                 }
-                notifications.report(result);
+                self.notifications.report(result);
             }
             self.repeat_key(Instant::now())?;
+            self.poll_close_holds(Instant::now());
             let mut active = output.as_ref().is_none_or(|kms| kms.is_active());
             if !active || self.resumed {
                 pause_deadline = None;
@@ -1315,7 +1319,7 @@ impl<W: WindowManager> Runtime<W> {
                     .filter(|_| active)
                     .min(),
                 end,
-                self.inputs.iter().filter_map(Input::repeat_at).min(),
+                self.inputs.iter().filter_map(Input::key_deadline).min(),
                 callbacks.wake,
                 idle,
                 wake,
@@ -1672,7 +1676,11 @@ impl<W: WindowManager> Runtime<W> {
                     req.fullscreen,
                     req.resizing,
                 )?,
-                Action::Close(id) => self.control.close(self.desktop.toplevel(id)?),
+                Action::Close(id, mode) => self.close_window(id, mode)?,
+                Action::HoldClose(id) => {
+                    let seat = self.control.selected_seat();
+                    self.inputs[seat].arm_close(id);
+                }
                 Action::Redraw => self.desktop.dirty |= Damage::WM,
             }
         }
@@ -1715,6 +1723,7 @@ impl<W: WindowManager> Runtime<W> {
         if old == target {
             return;
         }
+        self.inputs[self.control.selected_seat()].close_hold = None;
         for (root, active) in [(old.as_ref(), false), (target.as_ref(), true)] {
             if let Some(root) = root
                 && let Some(id) = self.desktop.id(root)

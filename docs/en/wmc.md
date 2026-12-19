@@ -44,7 +44,7 @@ Repeated completion cycles through candidates for the original search string. Ea
 
 ## WMC Search and Completion
 
-Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore` and `close`. An empty line offers all commands. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
+Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore`, `close`, `disconnect` and `kill`. An empty line offers all commands. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
 
 Typing `(` or `"` inserts the matching delimiter and places the cursor inside. Wrap selected text if present. Typing the closing delimiter just before it moves past it. Backspace inside an empty pair removes both characters. Leave parentheses inside quotes and pasted text unchanged. Set `completion: false` in `wmc.yaml` to disable suggestions and automatic pairing.
 
@@ -69,6 +69,8 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 - `place <target> x y` positions the lower-left corner at the grid point nearest the signed World pixel coordinates. Keep the camera still and snap the current size using the same constraints as `resize`.
 - `maximize <target>` toggles maximization and switches fullscreen to maximized. `fullscreen <target>` toggles fullscreen, preserving any prior maximization on exit. Both show a minimized target.
 - `minimize <target>` hides the window. `restore <target>` shows a minimized window with its state intact, or clears both maximization and fullscreen on a visible window. `close <target>` requests that the application close the window. Minimize and close preview the current target rectangle.
+- `disconnect <target>` closes the target's Wayland connection. `kill <target>` disconnects it and sends SIGKILL to the connecting process. Each command takes one window, has no effect during preview and runs immediately on confirmation. All windows sharing that connection or process may be affected.
+- Both commands exclude internal connections and the shared Xwayland server managed by Axial. If the peer cannot be identified by a pidfd obtained on connection, reject `kill` before disconnecting.
 - `resize <target> w [h]` restores, raises and focuses a window such as `Firefox#12` or `#12` without moving the camera. Snap its position and dimensions to the nearest grid lines using the top-left corner as the anchor.
   - Nonnegative integers count grid cells. Use `px` for World pixels and `vw` / `vh` for percentages of the Viewport width / height at 1:1 scale. Round once after conversion, respecting a minimum of one cell and the client minimum on each axis. Reject sizes above the client maximum.
   - A single dimension changes only the width, except that `vh` alone changes only the height and `full` alone changes both. A width of `100vw`, a height of `100vh`, or `full` on either axis aligns that axis to both edges of the Viewport's central grid area.

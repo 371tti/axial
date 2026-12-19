@@ -1,6 +1,11 @@
+//! All desktop notifications use one ordered worker. The notification daemon can
+//! itself be a Wayland client, so the event loop must never wait for its reply.
 use std::{
-    sync::mpsc::{SyncSender, sync_channel},
-    time::Duration,
+    sync::{
+        Arc, OnceLock, Weak,
+        mpsc::{SyncSender, sync_channel},
+    },
+    time::{Duration, Instant},
 };
 
 use dbus::{arg::PropMap, blocking::Connection};
@@ -8,7 +13,36 @@ use dbus::{arg::PropMap, blocking::Connection};
 use super::{Reload, Result};
 
 #[derive(Default)]
-pub(super) struct Notifications(Option<SyncSender<(&'static str, String)>>);
+pub(super) struct Notifications(Option<SyncSender<Message>>);
+
+enum Message {
+    Show(&'static str, String, Option<Weak<Warning>>),
+    Dismiss(u32),
+}
+
+/// The operation owns its warning. Dropping the last reference cancels a
+/// queued warning or closes one already accepted by the desktop.
+pub(crate) struct Warning {
+    sender: SyncSender<Message>,
+    duration: Duration,
+    shown: OnceLock<(u32, Instant)>,
+}
+
+impl Warning {
+    pub fn deadline(&self) -> Option<Instant> {
+        self.shown.get().map(|(_, at)| *at + self.duration)
+    }
+}
+
+impl Drop for Warning {
+    fn drop(&mut self) {
+        if let Some(&(id, _)) = self.shown.get()
+            && let Err(e) = self.sender.try_send(Message::Dismiss(id))
+        {
+            eprintln!("axial: dismissing notification: {e}");
+        }
+    }
+}
 
 impl Notifications {
     pub fn report(&mut self, result: Result<Reload>) {
@@ -26,8 +60,25 @@ impl Notifications {
                 }
             }
         };
-        eprintln!("axial: {title}: {body}");
+        self.show(title, body);
+    }
 
+    pub fn show(&mut self, title: &'static str, body: String) {
+        self.send(title, body, None);
+    }
+
+    pub fn warn(&mut self, title: &'static str, body: String, duration: Duration) -> Arc<Warning> {
+        let warning = Arc::new(Warning {
+            sender: self.sender().clone(),
+            duration,
+            shown: OnceLock::new(),
+        });
+        self.send(title, body, Some(Arc::downgrade(&warning)));
+        warning
+    }
+
+    fn send(&mut self, title: &'static str, body: String, warning: Option<Weak<Warning>>) {
+        eprintln!("axial: {title}: {body}");
         // YAML diagnostics can include lines of the user's configuration.
         let body = body
             .lines()
@@ -36,40 +87,55 @@ impl Notifications {
             .chars()
             .take(320)
             .collect();
+        if let Err(e) = self.sender().try_send(Message::Show(title, body, warning)) {
+            eprintln!("axial: cannot queue desktop notification: {e}");
+        }
+    }
 
-        // A notification daemon can be a client of this compositor.
-        // Never wait for its D-Bus response on the Wayland event loop.
-        let tx = self.0.get_or_insert_with(|| {
-            let (tx, rx) = sync_channel::<(&str, String)>(8);
+    fn sender(&mut self) -> &SyncSender<Message> {
+        self.0.get_or_insert_with(|| {
+            let (tx, rx) = sync_channel(8);
             std::thread::spawn(move || {
-                for (title, body) in rx {
-                    if let Err(e) = notify(title, &body) {
+                let mut bus = None;
+                for message in rx {
+                    if let Err(e) = deliver(&mut bus, message) {
                         eprintln!("axial: desktop notification unavailable: {e}");
                     }
                 }
             });
             tx
-        });
-        if let Err(e) = tx.try_send((title, body)) {
-            eprintln!("axial: cannot queue desktop notification: {e}");
-        }
+        })
     }
 }
 
-fn notify(title: &str, body: &str) -> dbus::Result<()> {
+fn deliver(bus: &mut Option<Connection>, message: Message) -> dbus::Result<()> {
     const SERVICE: &str = "org.freedesktop.Notifications";
-    let bus = Connection::new_session()?;
-    let proxy = bus.with_proxy(
+    if bus.is_none() {
+        *bus = Some(Connection::new_session()?);
+    }
+    let proxy = bus.as_ref().expect("session bus connected").with_proxy(
         SERVICE,
         "/org/freedesktop/Notifications",
         Duration::from_secs(2),
     );
-    // Notification bodies support markup. Keep parser diagnostics literal.
+    let (title, body, warning) = match message {
+        Message::Dismiss(id) => return proxy.method_call(SERVICE, "CloseNotification", (id,)),
+        Message::Show(title, body, Some(weak)) => {
+            let Some(warning) = weak.upgrade() else {
+                return Ok(());
+            };
+            (title, body, Some(warning))
+        }
+        Message::Show(title, body, None) => (title, body, None),
+    };
+    let timeout = warning
+        .as_ref()
+        .map_or(-1, |w| w.duration.as_millis() as i32);
     let body = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let _: (u32,) = proxy.method_call(
+    let (id,): (u32,) = proxy.method_call(
         SERVICE,
         "Notify",
         (
@@ -80,8 +146,11 @@ fn notify(title: &str, body: &str) -> dbus::Result<()> {
             body,
             Vec::<&str>::new(),
             PropMap::new(),
-            -1i32,
+            timeout,
         ),
     )?;
+    if let Some(warning) = warning {
+        let _ = warning.shown.set((id, Instant::now()));
+    }
     Ok(())
 }

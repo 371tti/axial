@@ -2,8 +2,15 @@ use super::Rect;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CloseMode {
+    Request,
+    Disconnect,
+    Kill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowAction {
-    Close,
+    Close(CloseMode),
     Minimize,
     Restore,
     Maximize,
@@ -34,7 +41,7 @@ impl Fill {
 
 #[derive(Clone, Copy)]
 pub enum WindowChange {
-    Close,
+    Close(CloseMode),
     Minimized(bool),
     Fill {
         maximized: Option<bool>,
@@ -46,7 +53,7 @@ impl WindowAction {
     pub fn change(self, current: Option<Fill>, minimized: bool) -> WindowChange {
         use WindowChange::*;
         match self {
-            Self::Close => Close,
+            Self::Close(mode) => Close(mode),
             Self::Minimize => Minimized(true),
             Self::Restore if minimized => Minimized(false),
             Self::Restore => Fill {

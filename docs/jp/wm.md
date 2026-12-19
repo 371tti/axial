@@ -97,7 +97,8 @@ struct WmResponse {
 enum Action {
     Focus(Option<WindowId>),
     Configure(WindowId, ConfigureRequest),
-    Close(WindowId),
+    Close(WindowId, CloseMode),
+    HoldClose(WindowId),
     Redraw,
 }
 
@@ -139,6 +140,12 @@ ACK と Buffer Commit は区別する。応答まで直近の確定済み Conten
 - マウスの Modifier 操作は組み合わせが変化した時点で終了する。Resize は `resizing=false` を送り、次のモードへ残り量や保留サイズを持ち越さない。
 - Client の XDG move / resize grab は Modifier 操作と別のライフサイクルを持つ。Grab 中は Modifier の変化で Client 操作を途中終了しない。
 - Viewport 移動と Window の移動・Resize を同時に指定するモードは、同じ相対移動サンプルから独立したグリッド蓄積値を進める。
+
+## ウィンドウの終了
+
+`shortcuts.close` は押下時に通常の終了を 1 回要求する。`shortcuts.force_close` は同じキーでも別キーでも、押下時の Seat とフォーカス中の Window を対象に長押しを開始する。既定値はどちらも `Mod+Q`。
+
+`keyboard.repeat_delay_ms` 後に設定再読み込みと共通の非同期通知処理で警告する。通知サービスが受理してから 5 秒経過すると [WMC の kill](wmc.md) と同じ処理を行う。キーリピートの有無には依存しない。警告の送信失敗、キーの解放や別キーの押下、対象の消失、フォーカス変更、入力のリセットで取り消す。
 
 ## 方向キーの操作
 

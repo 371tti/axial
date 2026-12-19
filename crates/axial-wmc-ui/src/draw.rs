@@ -59,6 +59,10 @@ impl App {
                 Some("minimize") => "MINIMIZE    /    Hide window",
                 Some("restore") => "RESTORE    /    Show or return to normal size",
                 Some("close") => "CLOSE    /    Request window close",
+                Some("disconnect") => {
+                    "DISCONNECT    /    Drop all windows on this Wayland connection"
+                }
+                Some("kill") => "KILL    /    Terminate the client process and all its windows",
                 _ => "Window command    /    Choose a command",
             },
         )?;

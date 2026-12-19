@@ -83,7 +83,8 @@ shortcuts:
   terminal: Home+Enter   # Launch the terminal
   maximize: Mod+F        # Toggle maximization
   fullscreen: Mod+Shift+F # Toggle fullscreen
-  close: Mod+Q           # Close the focused window
+  close: Mod+Q           # Request a normal close on press
+  force_close: Mod+Q     # Hold through the 5-second warning to disconnect and kill
   minimize: Mod+H        # Minimize the focused window
   restore: Mod+Tab       # Restore a minimized window
   wmc:                   # Initial command text preserves trailing spaces

@@ -239,22 +239,28 @@ impl<W: WindowManager> Runtime<W> {
         let Some(session) = self.management.sessions.remove(&seat) else {
             return Ok(());
         };
-        if let Err(error) = session.state.validate(&execution.plan) {
+        let applied = session
+            .state
+            .validate(&execution.plan)
+            .map_err(Into::into)
+            .and_then(|()| {
+                self.control.select_seat(seat);
+                let view = self.desktop.view_for(&self.control, session.state.viewport);
+                let actions = self.wm.apply_plan(&view, &execution.plan);
+                let result = self.actions(actions);
+                self.control.select_seat(0);
+                result
+            });
+        if let Err(error) = applied {
             if session
                 .replies
-                .try_send(Reply::Rejected(error.into()))
+                .try_send(Reply::Rejected(error.to_string()))
                 .is_ok()
             {
                 self.management.sessions.insert(seat, session);
             }
             return Ok(());
         }
-        self.control.select_seat(seat);
-        let view = self.desktop.view_for(&self.control, session.state.viewport);
-        let actions = self.wm.apply_plan(&view, &execution.plan);
-        let applied = self.actions(actions);
-        self.control.select_seat(0);
-        applied?;
         self.management
             .memory
             .entry(seat)

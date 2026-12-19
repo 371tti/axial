@@ -216,12 +216,15 @@ pub enum ToplevelRequest {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientRole {
+    Xwayland,
     Shell,
     Clipboard,
 }
 
 #[derive(Default)]
 struct ClientState {
+    // Only accepted client sockets have a peer. Internal socketpairs belong to Axial.
+    peer: Option<Result<OwnedFd, nix::errno::Errno>>,
     role: std::sync::OnceLock<ClientRole>,
     capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
@@ -851,10 +854,16 @@ impl WaylandControl {
                 break;
             };
             if self.clients.len() < MAX_CLIENTS {
-                let client = self
-                    .state
-                    .display
-                    .insert_client(stream, Arc::new(ClientState::default()))?;
+                // Bind the process identity to this connection. A numeric PID may be
+                // reused long before the user asks to terminate the client.
+                let data = ClientState {
+                    peer: Some(nix::sys::socket::getsockopt(
+                        &stream,
+                        nix::sys::socket::sockopt::PeerPidfd,
+                    )),
+                    ..Default::default()
+                };
+                let client = self.state.display.insert_client(stream, Arc::new(data))?;
                 if let Ok(cred) = client.get_credentials(&self.state.display) {
                     let pid = cred.pid as u32;
                     if let Some(role) = role(pid) {
@@ -915,7 +924,7 @@ impl WaylandControl {
                     if objects > MAX_PROTOCOL_OBJECTS_PER_CLIENT
                         || callbacks > MAX_CALLBACKS_PER_CLIENT
                     {
-                        self.disconnect(client, "Wayland resource limit exceeded");
+                        self.disconnect(client, no_memory("Wayland resource limit exceeded"));
                         continue;
                     }
                 }
@@ -933,16 +942,55 @@ impl WaylandControl {
     pub fn reject(&mut self, surface: &WlSurface, message: &str) {
         if let Some(client) = surface.client() {
             let id = client.id();
-            self.clients.retain(|c| c != &id);
-            self.disconnect(id, message);
+            self.disconnect(id, no_memory(message));
         }
     }
 
-    fn disconnect(&mut self, client: ClientId, message: &str) {
+    pub fn disconnect_client(
+        &mut self,
+        surface: &WlSurface,
+        kill: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let client = surface.client().ok_or("Window closed")?;
+        let state = client.get_data::<ClientState>().ok_or("Unknown client")?;
+        if state.role.get() == Some(&ClientRole::Xwayland) {
+            return Err("Cannot disconnect the shared Xwayland server".into());
+        }
+        let peer = state
+            .peer
+            .as_ref()
+            .ok_or("Cannot disconnect an internal connection")?;
+        let pidfd = if kill {
+            let credentials = client.get_credentials(&self.state.display)?;
+            if credentials.pid <= 1 || credentials.pid as u32 == std::process::id() {
+                return Err("Cannot terminate the compositor or system process".into());
+            }
+            Some(
+                peer.as_ref()
+                    .map_err(|e| format!("Cannot identify client process: {e}"))?,
+            )
+        } else {
+            None
+        };
+        self.disconnect(client.id(), DisconnectReason::ConnectionClosed);
+        if let Some(fd) = pidfd {
+            use rustix::process::{Signal, pidfd_send_signal};
+            // Closing the connection may already have caused the process to exit.
+            if let Err(e) = pidfd_send_signal(fd, Signal::KILL)
+                && e != rustix::io::Errno::SRCH
+            {
+                return Err(format!("Disconnected, but could not kill the process: {e}").into());
+            }
+        }
+        Ok(())
+    }
+
+    fn disconnect(&mut self, client: ClientId, reason: DisconnectReason) {
+        self.clients.retain(|c| c != &client);
         self.state
             .display
             .backend_handle()
-            .kill_client(client.clone(), no_memory(message));
+            .kill_client(client.clone(), reason);
         self.state.routes.remove(&client);
         // Outside request dispatch, kill_client only marks the connection dead.
         // Run the backend destructors now, even if the peer never writes again.

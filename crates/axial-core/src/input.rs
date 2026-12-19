@@ -25,6 +25,7 @@ use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, r
 
 pub(super) struct Input {
     keys: HashMap<u32, bool>,
+    pub(super) close_hold: Option<crate::runtime::CloseHold>,
     prefix: Option<(Keycode, u32, Option<WlSurface>)>,
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
@@ -66,6 +67,7 @@ impl Input {
             .then(|| Duration::from_nanos((1_000_000_000 / repeat_rate as u64).max(1)));
         Self {
             keys: HashMap::new(),
+            close_hold: None,
             prefix: None,
             buttons: HashMap::new(),
             last_hit: None,
@@ -77,10 +79,18 @@ impl Input {
         }
     }
 
-    pub(super) fn repeat_at(&self) -> Option<Instant> {
+    pub(super) fn arm_close(&mut self, id: crate::WindowId) {
+        self.close_hold = Some(crate::runtime::CloseHold::new(
+            id,
+            Instant::now() + self.repeat_delay,
+        ));
+    }
+
+    pub(super) fn key_deadline(&self) -> Option<Instant> {
         self.repeats
             .iter()
             .filter_map(|keys| keys.last().map(|r| r.next))
+            .chain(self.close_hold.as_ref().map(|hold| hold.next))
             .min()
     }
 
@@ -154,6 +164,7 @@ impl<W: WindowManager> Runtime<W> {
         input.last_hit = None;
         input.gesture = None;
         input.repeats = Default::default();
+        input.close_hold = None;
         let keys = std::mem::take(&mut input.keys);
         let buttons = std::mem::take(&mut input.buttons);
         for (code, sent) in keys {
@@ -354,6 +365,12 @@ impl<W: WindowManager> Runtime<W> {
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
+        // Only an uninterrupted chord can escalate. Repeat events must never
+        // restart a hold or issue close requests against a new focus.
+        if pressed && self.inputs[index].keys.get(&code) == Some(&false) {
+            return Ok(());
+        }
+        self.inputs[index].close_hold = None;
         if self.input_locked() {
             if self.control.any_keyboard_grab() {
                 self.control.release_grabs(time);
@@ -713,6 +730,6 @@ mod tests {
             [Some(left), Some(up), None]
         );
         input.track_repeat(133u32.into(), false, InputDisposition::EndDirections, now);
-        assert_eq!(input.repeat_at(), None);
+        assert_eq!(input.key_deadline(), None);
     }
 }

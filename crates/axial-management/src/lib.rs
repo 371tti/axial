@@ -5,7 +5,7 @@ pub mod keys;
 mod length;
 pub use length::Length;
 mod window;
-pub use window::{Fill, WindowAction, WindowChange};
+pub use window::{CloseMode, Fill, WindowAction, WindowChange};
 mod rect;
 pub use rect::Rect;
 

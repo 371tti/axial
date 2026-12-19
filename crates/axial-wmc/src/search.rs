@@ -381,7 +381,9 @@ mod tests {
                 "fullscreen",
                 "minimize",
                 "restore",
-                "close"
+                "close",
+                "disconnect",
+                "kill"
             ]
         );
         for (prefix, expected) in [
@@ -391,6 +393,8 @@ mod tests {
             ("resi", "resize "),
             ("rest", "restore "),
             ("cl", "close "),
+            ("di", "disconnect "),
+            ("ki", "kill "),
         ] {
             let candidates = complete_command(prefix, prefix.len(), &[], &[]);
             assert_eq!(candidates.len(), 1);

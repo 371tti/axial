@@ -97,7 +97,8 @@ struct WmResponse {
 enum Action {
     Focus(Option<WindowId>),
     Configure(WindowId, ConfigureRequest),
-    Close(WindowId),
+    Close(WindowId, CloseMode),
+    HoldClose(WindowId),
     Redraw,
 }
 
@@ -139,6 +140,12 @@ In operation descriptions, **Mod** means the modifier configured by `shortcuts.m
 - A mouse Modifier operation ends when its modifier combination changes. Resize sends `resizing=false` and carries neither remainder nor pending size into the next mode.
 - A Client's XDG move/resize grab has a separate lifecycle from Modifier operations. Do not interrupt a Client operation when modifiers change during a Grab.
 - Modes that move the Viewport and move/resize a Window together advance independent grid accumulators from the same relative-motion sample.
+
+## Closing windows
+
+`shortcuts.close` sends one normal close request on press. With either a shared or a separate binding, `shortcuts.force_close` starts a hold tied to the Seat and the Window focused at keydown. Both default to `Mod+Q`.
+
+After `keyboard.repeat_delay_ms`, issue a warning through the same asynchronous notification service used for settings reloads. Five seconds after the service accepts the warning, run the same operation as [WMC kill](wmc.md). Key repeat may be disabled. Cancel if delivery fails, the user releases the shortcut or presses another key, the target disappears, focus changes or input resets.
 
 ## Arrow-Key Operations
 

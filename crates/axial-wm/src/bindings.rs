@@ -25,6 +25,7 @@ pub struct Shortcuts {
     pub maximize: String,
     pub fullscreen: String,
     pub close: String,
+    pub force_close: String,
     pub minimize: String,
     pub restore: String,
     pub wmc: BTreeMap<String, String>,
@@ -58,6 +59,7 @@ impl Default for Shortcuts {
             maximize: "Mod+F".into(),
             fullscreen: "Mod+Shift+F".into(),
             close: "Mod+Q".into(),
+            force_close: "Mod+Q".into(),
             minimize: "Mod+H".into(),
             restore: "Mod+Tab".into(),
             wmc: BTreeMap::from([
@@ -111,6 +113,7 @@ pub(super) enum Command {
     Screenshot(Vec<String>),
     Custom(KeyAction),
     Window(WindowAction),
+    ForceClose { request_close: bool },
     Management(String),
     ResetView,
     Step(Step, usize, i8),
@@ -174,13 +177,28 @@ impl Bindings {
             (&s.terminal, Command::Terminal),
             (&s.maximize, Command::Window(WindowAction::Maximize)),
             (&s.fullscreen, Command::Window(WindowAction::Fullscreen)),
-            (&s.close, Command::Window(WindowAction::Close)),
             (&s.minimize, Command::Window(WindowAction::Minimize)),
             (&s.restore, Command::Window(WindowAction::Restore)),
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;
         }
+        let close = parse_chord(&s.close, main)?;
+        let force = parse_chord(&s.force_close, main)?;
+        if close != force {
+            bind(
+                close,
+                Command::Window(WindowAction::Close(axial_management::CloseMode::Request)),
+                &s.close,
+            )?;
+        }
+        bind(
+            force,
+            Command::ForceClose {
+                request_close: close == force,
+            },
+            &s.force_close,
+        )?;
         for (chord, initial) in s.wmc {
             if initial.contains(char::is_control) {
                 return Err("WMC initial input must be a single line".into());
@@ -561,7 +579,9 @@ mod tests {
         b.key(133, false, false);
         assert_eq!(
             b.key(24, true, false).1,
-            Some(Command::Window(WindowAction::Close))
+            Some(Command::ForceClose {
+                request_close: true
+            })
         );
         b.key(24, false, false);
         assert_eq!(b.key(114, true, false), (Forward, None));
@@ -645,6 +665,29 @@ mod tests {
             b.key(key, false, false);
             b.key(62, false, false);
         }
+    }
+
+    #[test]
+    fn separate_force_close_only_arms_the_hold() {
+        let mut b = Bindings::new(Shortcuts {
+            force_close: "Mod+X".into(),
+            ..Default::default()
+        })
+        .expect("separate shortcuts");
+        b.key(133, true, false);
+        assert_eq!(
+            b.key(24, true, false).1,
+            Some(Command::Window(WindowAction::Close(
+                axial_management::CloseMode::Request
+            )))
+        );
+        b.key(24, false, false);
+        assert_eq!(
+            b.key(53, true, false).1,
+            Some(Command::ForceClose {
+                request_close: false
+            })
+        );
     }
 
     #[test]

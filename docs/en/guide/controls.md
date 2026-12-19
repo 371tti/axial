@@ -101,6 +101,10 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | `maximize #12` / `fullscreen #12` | Toggle maximization / fullscreen |
 | `minimize #12` / `restore #12` | Hide / show. On a visible window, `restore` returns to normal size |
 | `close #12` | Ask the application to close the window |
+| `disconnect #12` | Close the target's Wayland connection |
+| `kill #12` | Disconnect the target and forcibly terminate its process |
+
+**Warning** Both `disconnect` and `kill` run immediately on confirmation. Other windows sharing the connection or process may close and you may lose unsaved work.
 
 ![With the camera fixed, change the width of A, use half the width and full height, fill the viewport, or change only the position.](../../assets/window-size.svg)
 
@@ -113,11 +117,13 @@ Press **Ctrl + /** to enter a command. Replace `#12` with your window ID or type
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
 | Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first |
 | Mod + F / Mod + Shift + F | Toggle maximization / fullscreen |
-| Mod + Q | Close the selected window |
+| Mod + Q | Request a normal close. Hold to force quit |
 | Mod + 0 | Reset the camera to the origin |
 | PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |
 | Ctrl + Alt + F1–F12 | Switch virtual terminals from the physical keyboard |
 | Ctrl + Alt + Esc | End the Axial session. In the remote desktop client, return to your local desktop and stay connected. |
+
+If an application stops responding, hold **Mod + Q**. Keep holding for **5 more seconds** after the warning to run `kill`. Releasing the shortcut or changing focus cancels the operation. If the notification service does not accept the warning, Axial cancels the force quit.
 
 <details>
 <summary>Open, minimize, restore and close a terminal</summary>
