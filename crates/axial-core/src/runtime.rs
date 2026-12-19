@@ -1328,6 +1328,7 @@ impl<W: WindowManager> Runtime<W> {
 
     pub fn drain_wayland(&mut self) -> Result<()> {
         let mut popups = Vec::new();
+        let mut initial = Vec::new();
         let mut updates = Vec::new();
         let mut layers_changed = false;
         // Rejecting an upload can enqueue the client's destruction events.
@@ -1365,6 +1366,10 @@ impl<W: WindowManager> Runtime<W> {
                     Some(Event::WindowCreated(window))
                 }
                 WlEvent::ToplevelCreated(_) => None,
+                WlEvent::InitialConfigure(top) => {
+                    initial.push(top);
+                    None
+                }
                 WlEvent::ToplevelDestroyed(top) => {
                     let Some(window) = id(top.wl_surface()) else {
                         continue;
@@ -1503,6 +1508,24 @@ impl<W: WindowManager> Runtime<W> {
             if seat != 0 {
                 self.control.select_seat(0);
             }
+        }
+        // Resolve launch seat, layer reservations and client size hints before
+        // the first configure, so the client can allocate the right buffer.
+        for top in initial {
+            let Some(id) = self.desktop.id(top.wl_surface()) else {
+                continue;
+            };
+            if top.is_initial_configure_sent() {
+                continue;
+            }
+            let viewport = self.seat_viewport(self.window_seat(id));
+            let desktop = self.desktop.view_for(&self.control, viewport);
+            if let Some([w, h]) = self.wm.initial_size(&desktop, id) {
+                top.with_pending_state(|state| {
+                    state.size.get_or_insert((w as i32, h as i32).into());
+                });
+            }
+            top.send_configure();
         }
         // Configure after applying this batch, including a newly mapped parent.
         for popup in popups {

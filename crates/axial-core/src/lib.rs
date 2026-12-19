@@ -292,6 +292,10 @@ pub trait WindowManager {
     fn set_viewport(&mut self, id: usize, rect: axial_management::Rect);
     fn zoom_viewport(&mut self, id: usize, scale: f64);
     fn remove_viewport(&mut self, id: usize);
+    fn initial_size(&self, _desktop: &DesktopView, _id: WindowId) -> Option<[u32; 2]> {
+        None
+    }
+
     fn viewport(&self, id: usize) -> axial_management::Rect;
     fn camera(&self, id: usize) -> Camera;
     fn can_switch_viewport(&self) -> bool;

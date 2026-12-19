@@ -275,7 +275,7 @@ impl ProtocolState {
                         *cached.current() = Default::default();
                     });
                 } else if !toplevel.is_initial_configure_sent() {
-                    toplevel.send_configure();
+                    self.events.push_back(WlEvent::InitialConfigure(toplevel));
                 }
             }
             Some(XDG_POPUP_ROLE) => {

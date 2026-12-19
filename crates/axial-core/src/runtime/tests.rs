@@ -1886,6 +1886,11 @@ fn decorations_are_configured_before_surface_even_after_recreation() -> Result<(
             root.commit();
             conn.flush()?;
             server.dispatch();
+            while let Some(event) = server.next_event() {
+                if let WlEvent::InitialConfigure(top) = event {
+                    top.send_configure();
+                }
+            }
             server.flush()?;
             read_events(&conn)?;
             queue.dispatch_pending(&mut client)?;

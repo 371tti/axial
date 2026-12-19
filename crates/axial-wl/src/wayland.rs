@@ -195,6 +195,7 @@ pub enum WlEvent {
     SurfaceDestroyed(WlSurface),
     TreeChanged,
     ToplevelCreated(ToplevelSurface),
+    InitialConfigure(ToplevelSurface),
     ToplevelDestroyed(ToplevelSurface),
     LayersChanged,
     Popup(xdg::Popup),

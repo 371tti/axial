@@ -88,15 +88,14 @@ fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Option<Rect> {
     Rect::new(origin, size)
 }
 
-pub(super) fn initial_rect(
+pub(super) fn initial_size(
     view: Rect,
     work_area: [i32; 4],
     committed: [u32; 2],
     limits: SizeLimits,
     grid: [u32; 2],
     requested: [Length; 2],
-    cascade: usize,
-) -> Rect {
+) -> (Rect, [u32; 2]) {
     let area = usable(view, work_area, grid).unwrap_or(view);
     let size = [0, 1].map(|i| {
         let [min, max] = limits.axis(i);
@@ -112,6 +111,19 @@ pub(super) fn initial_rect(
             .unwrap_or(available);
         (cells.min(available) as u32).clamp(first, last) * g
     });
+    (area, size)
+}
+
+pub(super) fn initial_rect(
+    view: Rect,
+    work_area: [i32; 4],
+    committed: [u32; 2],
+    limits: SizeLimits,
+    grid: [u32; 2],
+    requested: [Length; 2],
+    cascade: usize,
+) -> Rect {
+    let (area, size) = initial_size(view, work_area, committed, limits, grid, requested);
     let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
     let center = shape.centered_origin(area, grid, [0; 2]);
     let offset = [0, 1].map(|i| {

@@ -327,6 +327,19 @@ impl WindowManager for AxialWm {
         self.theme = appearance::Theme::from_settings(settings);
     }
 
+    fn initial_size(&self, desktop: &DesktopView, id: WindowId) -> Option<[u32; 2]> {
+        let limits = desktop.size_limits(id)?;
+        let (_, size) = geometry::initial_size(
+            self.viewport(desktop.viewport),
+            desktop.work_area,
+            limits.min,
+            limits,
+            self.grid,
+            self.initial_size,
+        );
+        Some(size)
+    }
+
     fn label_style(&self) -> (&str, Palette) {
         (&self.ui_style.font, self.ui_style.colors(self.palette()))
     }
