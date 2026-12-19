@@ -689,9 +689,6 @@ impl<W: WindowManager> Runtime<W> {
             .get_mut(&id)
             .expect("output viewport exists");
         view.size = size;
-        if !self.desktop.outputs[i].connected {
-            view.work_area = [0, 0, size[0] as i32, size[1] as i32];
-        }
         let origin = self.wm.viewport(id).origin();
         self.wm.set_viewport(
             id,
@@ -1480,7 +1477,7 @@ impl<W: WindowManager> Runtime<W> {
                     .outputs
                     .iter()
                     .position(|o| o.viewport == viewport);
-                let (layers, area) = self.control.mapped_layers(viewport, output);
+                let layers = self.control.mapped_layers(viewport, output);
                 view.layer_seats.clear();
                 for (layer, _) in &layers {
                     let root = layer.wl_surface();
@@ -1489,7 +1486,6 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 view.layer_placements = layers;
-                view.work_area = area;
             }
         }
         // The view passed to WM includes every applied member of a synchronized tree.

@@ -102,7 +102,7 @@ Output Position
 - `clipboard_helpers` は起動時に登録した実行ファイルのデバイス番号と inode で照合する。コピー元から独立して動作するため親 PID は問わない。追加で公開するのは `ext-data-control-v1` と `wlr-data-control` のみ。履歴は Shell が管理する。
 - `zwlr_layer_shell_v1` の Background、Bottom、通常ウィンドウ、Top、Overlay の順に合成する。Layer は出力の座標に固定し、WM カメラによる移動やズームを適用しない。ヒット判定は描画の逆順を用いる。
 - RD の接続時に追加した Viewport も Shell に `wl_output` として公開し、Shell がその出力に作成した Layer を合成する。実画面と同様、描画した Surface と Window の出入りを出力ごとに通知する。Shell が最初の描画後に出力をバインドした場合も、その時点で表示中の Window を通知する。
-- 通常の初期配置にはパネルの予約領域を反映する。最大化・全画面の矩形は [Window の配置規則](wm.md#window) に従う。Seat 指定のない最大化・全画面要求では、対象にフォーカスしている Seat のうち、直近の入力を対象へ届けた Seat を優先する。キーボードの対話指定と既存の Grab を尊重する。
+- 通常の初期配置、最大化、全画面の矩形は [Window の配置規則](wm.md#window) に従う。Seat 指定のない最大化・全画面要求では、対象にフォーカスしている Seat のうち、直近の入力を対象へ届けた Seat を優先する。キーボードの対話指定と既存の Grab を尊重する。
 
 ## Shell からの Window 操作
 

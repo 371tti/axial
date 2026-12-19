@@ -30,7 +30,6 @@ mod cursor;
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
-    pub work_area: [i32; 4],
     pub viewport: usize,
     pub seat: usize,
     pub pointer_position: [f64; 2],
@@ -256,7 +255,6 @@ pub(super) struct Viewport {
     pub scene: crate::draw::Scene,
     pub layer_seats: HashMap<WlSurface, usize>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
-    pub work_area: [i32; 4],
     pub name: String,
     pub label: TextureRef,
     pub size: [u32; 2],
@@ -278,7 +276,6 @@ impl Viewport {
             size,
             layer_seats: HashMap::new(),
             layer_placements: Vec::new(),
-            work_area: [0, 0, size[0] as i32, size[1] as i32],
         })
     }
     pub fn exclusive_layer(&self, seat: usize) -> Option<WlSurface> {
@@ -405,7 +402,6 @@ impl Desktop {
         DesktopView {
             desktop: self,
             output_size: view.size,
-            work_area: view.work_area,
             viewport: id,
             seat: control.selected_seat(),
             pointer_position: self.pointer,

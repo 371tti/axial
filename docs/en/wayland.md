@@ -102,7 +102,7 @@ Output Position
 - Match `clipboard_helpers` by executable device and inode recorded at startup. Clipboard providers can outlive their caller, so their parent PID is irrelevant. Only grant the additional `ext-data-control-v1` and `wlr-data-control` interfaces. The Shell owns history.
 - Composite in this order: `zwlr_layer_shell_v1` Background, Bottom, normal Windows, Top, Overlay. Pin Layers to output coordinates. Do not apply WM camera movement or zoom. Hit-test in reverse draw order.
 - Expose Viewports added when RD connects as `wl_output`s to the Shell and composite Layers created by the Shell on those outputs. As with physical displays, notify per output when drawn Surfaces and Windows enter or leave. If the Shell binds an output after its first draw, notify it of Windows currently visible then.
-- Honor panel reservations for initial normal placement. Maximize and fullscreen follow the [Window placement rules](wm.md#window). For requests without a Seat, prefer the focused Seat that most recently delivered input to the target. Respect keyboard-interactive requests and existing Grabs.
+- Initial placement, maximization and fullscreen follow the [Window placement rules](wm.md#window). For requests without a Seat, prefer the focused Seat that most recently delivered input to the target. Respect keyboard-interactive requests and existing Grabs.
 
 ## Window Operations from the Shell
 

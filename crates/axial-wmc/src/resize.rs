@@ -19,22 +19,19 @@ pub(super) fn rect(
     window: &Window,
     dimensions: [Option<Length>; 2],
 ) -> Result<Rect, String> {
-    let view = state.view.size();
-    let min = window.limits.minimum_cells(state.grid);
-    let full = state.view.grid_area(state.grid, min);
+    let lengths = [0, 1].map(|i| dimensions[i].unwrap_or(Length::Pixels(window.rect.size()[i])));
+    let requested = window
+        .limits
+        .requested_size(state.view, state.grid, lengths);
     let mut origin = window.rect.origin();
-    let mut size = window.rect.size();
-    for (i, length) in dimensions.into_iter().enumerate() {
-        let length = length.unwrap_or(Length::Pixels(size[i]));
-        let g = state.grid[i];
-        let Some(cells) = length.cells(i, view, state.grid) else {
-            let full = full.ok_or("World overflow")?;
-            origin[i] = full.origin()[i];
-            size[i] = full.size()[i];
+    let mut size = [0; 2];
+    for i in 0..2 {
+        size[i] = u32::try_from(requested[i]).map_err(|_| "Size too large")?;
+        if lengths[i].fills(i) {
+            origin[i] = state.view.grid_origin(state.grid)[i];
             continue;
-        };
-        size[i] = u32::try_from(cells.max(min[i].into()) * u128::from(g))
-            .map_err(|_| "Size too large")?;
+        }
+        let g = state.grid[i];
         // Client constraints can leave either edge between grid lines.
         let step = i128::from(g);
         let snap = |x: i64| (i128::from(x) + step / 2).div_euclid(step) * step;

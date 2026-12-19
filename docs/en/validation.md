@@ -78,7 +78,7 @@ These are future acceptance criteria, not a statement of current support. Runtim
 - Do not reuse a ScanningOut / Queued Target after a failed KMS Commit.
 - No unresolved Vulkan Validation Layer errors remain.
 - Custom Shader and Animation can produce Axial-specific visual effects.
-- Initial normal placement avoids panel reservations. Title bar maximization and fullscreen use the same area as WMC `resize <target> full`. Clearing both restores the original rectangle. Check that shell stacking matches click targets.
+- With a top panel, the default launch size matches WMC `resize <target> 50vw 100vh`. Title bar maximization and fullscreen use the same area as WMC `resize <target> full`. Clearing both restores the original rectangle. Check that shell stacking matches click targets.
 - Move local, RD, and MCP Viewports apart. Start applications from shortcuts, terminals, and the shell on each Seat. Include a launcher that exits without passing a token. Placement, maximization, and focus follow the launching Seat without moving other cameras or taking their focus.
 - Immediately after rendering another Viewport, open dialogs, menus, and submenus from a parent Window. Verify that placement and repositioning use the operating Seat’s Viewport.
 - Synchronization and rendering remain correct when reusing DMA-BUFs from EGL / Vulkan clients.

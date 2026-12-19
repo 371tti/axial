@@ -23,19 +23,44 @@ impl Length {
         }
     }
 
-    /// None fills the available axis. The caller supplies the placement area
-    /// (the whole viewport for resize, the work area for new windows).
-    pub fn cells(self, axis: usize, view: [u32; 2], grid: [u32; 2]) -> Option<u128> {
+    pub fn fills(self, axis: usize) -> bool {
+        matches!(
+            (axis, self),
+            (_, Self::Full) | (0, Self::Vw(100)) | (1, Self::Vh(100))
+        )
+    }
+
+    fn cells(self, axis: usize, view: [u32; 2], grid: [u32; 2]) -> u128 {
+        if self.fills(axis) {
+            return (view[axis] / grid[axis]).into();
+        }
         // Keep viewport fractions exact until the single rounding to cells.
-        let (pixels, divisor) = match (axis, self) {
-            (_, Self::Full) | (0, Self::Vw(100)) | (1, Self::Vh(100)) => return None,
-            (_, Self::Cells(n)) => return Some(n.into()),
-            (_, Self::Pixels(n)) => (u128::from(n), 1),
-            (_, Self::Vw(n)) => (u128::from(view[0]) * u128::from(n), 100),
-            (_, Self::Vh(n)) => (u128::from(view[1]) * u128::from(n), 100),
+        let (pixels, divisor) = match self {
+            Self::Full => unreachable!("handled by fills"),
+            Self::Cells(n) => return n.into(),
+            Self::Pixels(n) => (u128::from(n), 1),
+            Self::Vw(n) => (u128::from(view[0]) * u128::from(n), 100),
+            Self::Vh(n) => (u128::from(view[1]) * u128::from(n), 100),
         };
         let step = divisor * u128::from(grid[axis]);
-        Some((pixels + step / 2) / step)
+        (pixels + step / 2) / step
+    }
+}
+
+impl crate::SizeLimits {
+    /// Resolve both launch and resize requests before enforcing client maxima.
+    /// Commands can reject oversized values, but a new window must still open.
+    pub fn requested_size(
+        self,
+        view: crate::Rect,
+        grid: [u32; 2],
+        lengths: [Length; 2],
+    ) -> [u128; 2] {
+        let min = self.minimum_cells(grid);
+        [0, 1].map(|i| {
+            let cells = lengths[i].cells(i, view.size(), grid);
+            cells.max(min[i].into()) * u128::from(grid[i])
+        })
     }
 }
 

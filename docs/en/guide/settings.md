@@ -52,7 +52,7 @@ Axial uses defaults even when no file exists. Use `--print-config` to display a 
 
 ### Initial window size
 
-Set `initial_size` in `config.yaml` as a width and height pair. By default, new windows use half the launch viewport’s width and all available height.
+Set `initial_size` in `config.yaml` as a width and height pair. By default, new windows use half the launch viewport’s width and its full height.
 
 ```yaml
 initial_size: [50vw, 100vh]
@@ -60,7 +60,7 @@ initial_size: [50vw, 100vh]
 
 Mix the same units as [WMC `resize`](../wmc.md). Integers count grid cells, `px` measures logical pixels, and `vw` and `vh` are percentages of viewport width and height. Use `full` to fill an axis. For example, `[8, full]` gives eight columns and all available height. `[960px, 75vh]` gives 960 pixels of width and 75% of the viewport height.
 
-Changes apply to windows opened after saving. Axial rounds dimensions to grid cells and accounts for panels and application size limits. Popups and fixed-size windows retain their own dimensions.
+Changes apply to windows opened after saving. As with WMC, Axial rounds dimensions to grid cells using the entire viewport and respects application size limits. An always-visible panel can overlap the window. Popups and fixed-size windows retain their own dimensions.
 
 ### Title bars
 

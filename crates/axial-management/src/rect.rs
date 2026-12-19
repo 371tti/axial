@@ -44,14 +44,17 @@ impl Rect {
         [0, 1].map(|i| self.size()[i] % grid[i] / 2)
     }
 
+    pub fn grid_origin(self, grid: [u32; 2]) -> [i64; 2] {
+        let margin = self.margin(grid);
+        [0, 1].map(|i| self.lo[i] + i64::from(margin[i]))
+    }
+
     /// Center whole cells in this viewport. Client minima can extend the
     /// layout past the top or right edge, without moving its grid origin.
     pub fn grid_area(self, grid: [u32; 2], min_cells: [u32; 2]) -> Option<Self> {
         let size = self.size();
-        let margin = self.margin(grid);
-        let origin = [0, 1].map(|i| self.lo[i] + i64::from(margin[i]));
         let [w, h] = [0, 1].map(|i| (size[i] / grid[i]).max(min_cells[i]).checked_mul(grid[i]));
-        Self::new(origin, [w?, h?])
+        Self::new(self.grid_origin(grid), [w?, h?])
     }
 
     /// Move by whole cells. Without a direction, prefer the nearest position

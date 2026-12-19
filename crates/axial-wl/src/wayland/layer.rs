@@ -169,7 +169,7 @@ impl super::WaylandControl {
         &self,
         viewport: usize,
         physical: Option<usize>,
-    ) -> (Vec<(LayerSurface, [i32; 2])>, [i32; 4]) {
+    ) -> Vec<(LayerSurface, [i32; 2])> {
         let output = match physical {
             Some(id) => &self.state.outputs[id],
             None => &self.state.viewport_outputs[&viewport].0,
@@ -186,7 +186,6 @@ impl super::WaylandControl {
                 result.push((layer.clone(), [origin.x, origin.y]));
             }
         }
-        let zone = map.non_exclusive_zone();
-        (result, [zone.loc.x, zone.loc.y, zone.size.w, zone.size.h])
+        result
     }
 }

@@ -69,61 +69,34 @@ impl Viewport {
     }
 }
 
-/// The largest grid rectangle inside the usable part of the viewport.
-/// Work-area offsets are measured from the top left in screen coordinates.
-fn usable(view: Rect, [x, y, w, h]: [i32; 4], grid: [u32; 2]) -> Option<Rect> {
-    let lo = [
-        view.origin()[0].checked_add(x.into())?,
-        view.end()[1].checked_sub(i64::from(y) + i64::from(h))?,
-    ];
-    let area = Rect::new(lo, [w.try_into().ok()?, h.try_into().ok()?])?;
-    let mut origin = [0; 2];
-    let mut size = [0; 2];
-    for i in 0..2 {
-        let g = i64::from(grid[i]);
-        origin[i] = lo[i].checked_add((-lo[i].rem_euclid(g)).rem_euclid(g))?;
-        let end = area.end()[i].checked_sub(area.end()[i].rem_euclid(g))?;
-        size[i] = (end - origin[i]).try_into().ok()?;
-    }
-    Rect::new(origin, size)
-}
-
 pub(super) fn initial_size(
     view: Rect,
-    work_area: [i32; 4],
     committed: [u32; 2],
     limits: SizeLimits,
     grid: [u32; 2],
     requested: [Length; 2],
-) -> (Rect, [u32; 2]) {
-    let area = usable(view, work_area, grid).unwrap_or(view);
-    let size = [0, 1].map(|i| {
+) -> [u32; 2] {
+    let pixels = limits.requested_size(view, grid, requested);
+    [0, 1].map(|i| {
         let [min, max] = limits.axis(i);
-        let g = grid[i];
-        let first = min.div_ceil(g);
-        let last = max / g;
-        if first > last {
+        let last = max / grid[i] * grid[i];
+        if last < min {
             return committed[i].clamp(min, max);
         }
-        let available = u128::from(area.size()[i] / g);
-        let cells = requested[i]
-            .cells(i, view.size(), grid)
-            .unwrap_or(available);
-        (cells.min(available) as u32).clamp(first, last) * g
-    });
-    (area, size)
+        pixels[i].min(last.into()) as u32
+    })
 }
 
 pub(super) fn initial_rect(
     view: Rect,
-    work_area: [i32; 4],
     committed: [u32; 2],
     limits: SizeLimits,
     grid: [u32; 2],
     requested: [Length; 2],
     cascade: usize,
 ) -> Rect {
-    let (area, size) = initial_size(view, work_area, committed, limits, grid, requested);
+    let size = initial_size(view, committed, limits, grid, requested);
+    let area = view.grid_area(grid, [0; 2]).unwrap_or(view);
     let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
     let center = shape.centered_origin(area, grid, [0; 2]);
     let offset = [0, 1].map(|i| {
@@ -305,19 +278,10 @@ mod tests {
     fn startup_size_uses_the_launch_viewport_and_preserves_fixed_axes() {
         let view = Rect::new([-1920, 0], [1920, 1080]).expect("valid viewport");
         use Length::*;
-        let place = |requested, limits| {
-            initial_rect(
-                view,
-                [0, 32, 1920, 1048],
-                [403, 206],
-                limits,
-                [120, 135],
-                requested,
-                0,
-            )
-        };
+        let place =
+            |requested, limits| initial_rect(view, [403, 206], limits, [120, 135], requested, 0);
         let normal = place([Vw(50), Vh(100)], SizeLimits::default());
-        assert_eq!(normal.size(), [960, 945]);
+        assert_eq!(normal.size(), [960, 1080]);
         assert_eq!(normal.origin(), [-1440, 0]);
         assert_eq!(
             place([Vw(75), Vh(50)], SizeLimits::default()).size(),
@@ -325,7 +289,7 @@ mod tests {
         );
         assert_eq!(
             place([Cells(6), Full], SizeLimits::default()).size(),
-            [720, 945]
+            [720, 1080]
         );
         assert_eq!(
             place([Pixels(780), Cells(0)], SizeLimits::default()).size(),
@@ -348,24 +312,24 @@ mod tests {
     }
 
     #[test]
-    fn odd_margins_and_panel_are_outside_usable_grid() {
+    fn startup_uses_the_same_full_grid_as_resize_even_with_odd_margins() {
         let grid = [120, 135];
-        let view = Viewport::new(
-            Rect::new([0, 0], [2161, 3841]).expect("valid portrait viewport"),
-            grid,
-        );
-        assert_eq!(view.rect.origin(), [0, -30]);
-        assert_eq!(
-            usable(view.rect, [0, 0, 2161, 3841], grid)
-                .expect("whole cells fit inside the viewport"),
-            Rect::new([0, 0], [2160, 3780]).expect("valid inset grid")
-        );
-        assert_eq!(
-            usable(view.rect, [0, 32, 2161, 3809], grid)
-                .expect("panel leaves room for the grid")
-                .end(),
-            [2160, 3645]
-        );
+        for size in [[3840, 2160], [2161, 3841]] {
+            let view = Viewport::new(Rect::new([0, 0], size).expect("valid viewport"), grid).rect;
+            let limits = SizeLimits::default();
+            let full = limits.full(view, grid).expect("whole cells fit");
+            let normal = initial_rect(
+                view,
+                [403, 206],
+                limits,
+                grid,
+                [Length::Vw(50), Length::Vh(100)],
+                5,
+            );
+            assert_eq!(normal.origin()[1], full.origin()[1]);
+            assert_eq!(normal.end()[1], full.end()[1]);
+            assert_eq!(normal.size()[0], full.size()[0] / 2);
+        }
     }
 
     #[test]
