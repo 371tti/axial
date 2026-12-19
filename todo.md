@@ -30,7 +30,7 @@
   - [ ] 実機で対応クライアントのプロトコル利用を確認し、暗黙同期との混在、Acquire の遅延、VT 復帰を試す。画面破損や停止がないことを確認し、#84 の指標で比較する。
 
 - [ ] **#86 P1 画素が変わらない Frame Callback だけで合成を続けない**　[描画需要](docs/jp/frames.md)・[demand.rs](crates/axial-core/src/runtime/demand.rs)
-  - [ ] 可視 Surface の Callback 進行と再描画需要を分ける。表示済み内容に変更がなければ不要な GPU 提出・Flip を省く。通知を出力の更新間隔に合わせ、実際に提示していない更新へ Presentation Feedback を成功として返さない。
+  - [x] 可視 Surface の Callback 進行と再描画需要を分ける。表示済み内容に変更がなければ不要な GPU 提出・Flip を省く。通知を出力の更新間隔に合わせ、実際に提示していない更新へ Presentation Feedback を成功として返さない。
   - [ ] 実機で静止、Callback のみ、完全遮蔽、サムネイルのみ、複数出力への同時表示を比較。通常範囲の動画・入力を遅らせず、復帰時の更新停止・二重通知・空回りがないことを確認する。
 
 - [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)

@@ -1712,15 +1712,15 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(std::time::Duration::from_millis(123)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);
-    assert!(server.control.has_callbacks(0));
+    assert!(server.control.callbacks_requested(&list.visible));
     server.control.begin_frame(0, list.visible.clone());
     server.control.finish_frame(0, None);
-    assert!(server.control.has_callbacks(0));
+    assert!(server.control.callbacks_requested(&list.visible));
     server.control.begin_frame(0, HashSet::new());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(124)));
-    assert!(!server.control.has_callbacks(0));
+    assert!(server.control.callbacks_requested(&list.visible));
     server.control.begin_frame(0, list.visible.clone());
     server
         .control
@@ -1774,6 +1774,43 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(Duration::from_millis(3002)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames.last(), Some(&(3, 3002)));
+
+    // A new callback without pixel changes needs neither a submit nor a
+    // presentation. Advance the scheduler's clock, not the test's wall clock.
+    let mut screens = [Screen::new(MODE, TARGETS)];
+    screens[0].dirty = false;
+    server
+        .desktop
+        .views
+        .get_mut(&0)
+        .expect("primary")
+        .scene
+        .remember(&list);
+    let start = Instant::now();
+    root.frame(&qh, 4);
+    root.commit();
+    sync(&mut client, &mut server)?;
+    let period = Duration::from_nanos(1_000_000_000_000 / u64::from(MODE.refresh_millihz));
+    let deadline =
+        WaylandControl::callback_deadline(preview.iter().next().expect("root"), start, period)
+            .expect("callback on visible root");
+    assert_eq!(
+        server
+            .callbacks(&screens, deadline - Duration::from_nanos(1), None, true)
+            .wake,
+        Some(deadline)
+    );
+    screens[0].flip = Some(deadline + FRAME_TIMEOUT);
+    server.callbacks(&screens, deadline, None, true);
+    assert!(server.control.callbacks_requested(&preview));
+    screens[0].flip = None;
+    let idle = server.callbacks(&screens, deadline, None, true);
+    assert!(idle.wake.is_none() && idle.due.is_empty());
+    assert!(!screens[0].dirty && !server.control.callbacks_requested(&preview));
+    server.callbacks(&screens, deadline + period, None, true);
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.frames.iter().filter(|(id, _)| *id == 4).count(), 1);
+    assert_eq!(client.feedback.len(), 3);
 
     // Replace the same buffer ID while a submission still samples the old texture.
     server

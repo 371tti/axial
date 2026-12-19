@@ -6,7 +6,7 @@
 
 ## Rendering Demand and Event Loop
 
-For each physical output, rendering demand is determined by Surface, WM, and Cursor changes, ongoing visible animations, Frame Callbacks for visible Surfaces, and capture requests. Render to an external buffer only when a capture is requested. When both kinds of demand exist, serve them alternately. Process external capture requests in arrival order. Allow at most one GPU submission across the compositor at a time. Wait for PageFlip completion only on the physical output concerned.
+For each physical output, rendering demand is determined by Surface, WM, and Cursor changes, ongoing visible animations, and capture requests. Render to an external buffer only when a capture is requested. When both kinds of demand exist, serve them alternately. Process external capture requests in arrival order. Allow at most one GPU submission across the compositor at a time. Wait for PageFlip completion only on the physical output concerned.
 
 Only redraw Viewports affected by a change. Once rendering is possible, build Layout and DrawList from the latest state. Use the last submission for the Viewport to decide whether a redraw is needed. Determine the [partial composition](rendering.md#partial-composition) area from the contents of the selected render target. Alternating buffers have separate histories.
 
@@ -15,7 +15,7 @@ To draw another Viewport’s outline and name while Mod is held, sample both cam
 - A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true or while another Viewport’s moving outline or cursor can affect the display.
 - State changes after Submit set Dirty again.
 - A failed Submit or KMS Commit must not lose redraw demand. Bound retry intervals and attempts.
-- In the initial implementation, draw once to advance even when the only demand is a notifiable Frame Callback on a visible Surface. Do not count callbacks while their notification interval is pending or after they have been submitted as rendering demand.
+- When only Frame Callbacks remain on unchanged content, use the output refresh interval since the last notification, subject to thumbnail throttling. Use the shortest interval across physical outputs displaying the Surface. Skip GPU submission and PageFlip. Pending redraw or presentation takes precedence. An idle callback never signals successful Presentation Feedback or Buffer Release.
 - Do not keep rendering for callbacks belonging only to hidden Surfaces.
 
 ```text
@@ -54,7 +54,7 @@ Do not cap the Viewport's compositing FPS based on zoom. Continue to update came
 
 ### Selecting the Frame to Notify
 
-After determining the notification frequency, choose one source so the same Callback is not sent more than once. Use successful PageFlip as the notification point for physical outputs, and render completion for headless and virtual Viewports.
+After determining the notification frequency, choose one source so the same Callback is not sent more than once. When rendering, use successful PageFlip as the notification point for physical outputs, and render completion for headless and virtual Viewports.
 
 - If the same Surface overlaps a physical and virtual output, prefer the physical output displaying that update. A virtual capture alone must not consume a callback intended for a physical output.
 - If physical outputs overlap, the first Submission that draws the target Commit takes the Callback. Other outputs must not resend it, but retain their own GPU-use references.

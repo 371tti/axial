@@ -130,6 +130,15 @@ struct Changes {
     transform: Option<wl_output::Transform>,
 }
 
+impl Changes {
+    fn notify(&mut self, callbacks: Vec<FrameCallback>, now: Instant, time: Duration) {
+        self.last_done = Some(now);
+        for callback in callbacks {
+            callback.0.done(time.as_millis() as u32);
+        }
+    }
+}
+
 impl Cacheable for Changes {
     fn commit(&mut self, _: &DisplayHandle) -> Self {
         if self.explicit.is_none() {
@@ -589,12 +598,6 @@ pub(super) struct Frames {
 }
 
 impl WaylandControl {
-    pub fn has_callbacks(&self, output: usize) -> bool {
-        self.visible
-            .get(&self.state.outputs[output])
-            .is_some_and(|surfaces| self.callbacks_requested(surfaces))
-    }
-
     pub fn callbacks_requested(&self, surfaces: &HashSet<WlSurface>) -> bool {
         surfaces.iter().any(|surface| {
             surface.is_alive()
@@ -642,10 +645,10 @@ impl WaylandControl {
         }
     }
 
-    pub fn preview_deadline(
+    pub fn callback_deadline(
         surface: &WlSurface,
         now: Instant,
-        interval: Option<Duration>,
+        period: Duration,
     ) -> Option<Instant> {
         if !surface.is_alive() {
             return None;
@@ -656,9 +659,22 @@ impl WaylandControl {
             if current.callbacks.is_empty() {
                 return None;
             }
-            let period = interval?;
             Some(current.last_done.map_or(now, |last| last + period))
         })
+    }
+
+    /// Advance only wl_surface.frame on unchanged content. Feedback and buffer
+    /// ownership always stay with the real render/presentation path.
+    pub fn finish_idle_callbacks(surface: &WlSurface, now: Instant) {
+        let at: Duration = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .into();
+        with_states(surface, |states| {
+            let mut changes = states.cached_state.get::<Changes>();
+            let current = changes.current();
+            let callbacks = mem::take(&mut current.callbacks);
+            current.notify(callbacks, now, at);
+        });
     }
 
     pub fn begin_previews(
@@ -807,12 +823,12 @@ impl WaylandControl {
             if let Some(time) = time {
                 if !callbacks.is_empty() {
                     with_states(&surface, |states| {
-                        states.cached_state.get::<Changes>().current().last_done =
-                            Some(Instant::now())
+                        states.cached_state.get::<Changes>().current().notify(
+                            callbacks,
+                            Instant::now(),
+                            time,
+                        )
                     });
-                }
-                for callback in callbacks {
-                    callback.0.done(time.as_millis() as u32);
                 }
                 for request in feedback.callbacks.drain(..) {
                     request.presented(monitor, time, refresh, seq, flags);

@@ -1118,8 +1118,7 @@ impl<W: WindowManager> Runtime<W> {
                         .screencopy_cursor(CaptureSource::Physical(i))
                         .is_some()
             };
-            let wants_primary =
-                screens[0].dirty || self.control.has_callbacks(0) || capture_requested(0);
+            let wants_primary = screens[0].dirty || capture_requested(0);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
                 .find(|&i| {
@@ -1133,8 +1132,7 @@ impl<W: WindowManager> Runtime<W> {
                             .as_ref()
                             .is_none_or(|kms| kms.available_target(i).is_some())
                         && (capture_requested(i)
-                            || (self.desktop.outputs[i].connected
-                                && (screen.dirty || self.control.has_callbacks(i))))
+                            || (self.desktop.outputs[i].connected && screen.dirty))
                 });
             let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;

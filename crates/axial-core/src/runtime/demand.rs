@@ -125,64 +125,93 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn callbacks(
         &self,
-        screens: &mut [Screen],
+        screens: &[Screen],
         now: Instant,
         interval: Option<Duration>,
         active_outputs: bool,
     ) -> Callbacks {
         let mut schedule = Callbacks::default();
-        let mut normal = HashSet::new();
-        let mut active = Vec::new();
+        // One clock per visible surface. Physical outputs own notification when
+        // mirrored. Any normal view lifts thumbnail throttling.
+        struct Clock {
+            period: Duration,
+            normal: bool,
+            busy: bool,
+        }
+        let mut clocks = std::collections::HashMap::new();
         for (&id, view) in &self.desktop.views {
             let output = self.desktop.output_for(id);
-            if let Some(i) = output {
+            let (hz, busy) = if let Some(i) = output {
                 if !active_outputs || !self.desktop.outputs[i].connected {
                     continue;
                 }
-                schedule.physical.extend(
-                    view.scene
-                        .normal
-                        .iter()
-                        .chain(&view.scene.previews)
-                        .cloned(),
-                );
-            } else if !self.controls.pending(id)
-                && !self.control.waiting_for_copy(CaptureSource::Virtual(id))
-            {
-                continue;
-            }
-            normal.extend(&view.scene.normal);
-            active.push((id, output, &view.scene));
-        }
-        for (id, output, scene) in active {
-            let mut ready = false;
-            for surface in &scene.previews {
-                if output.is_none() && schedule.physical.contains(surface) {
+                let screen = &screens[i];
+                let rendering = self
+                    .renderer
+                    .in_flight()
+                    .is_some_and(|t| screen.targets.contains(&t));
+                (
+                    screen.mode.refresh_millihz,
+                    screen.dirty || rendering || screen.flip.is_some(),
+                )
+            } else {
+                let source = CaptureSource::Virtual(id);
+                let pending = self.controls.pending(id);
+                if !pending && !self.control.waiting_for_copy(source) {
                     continue;
                 }
-                let period = if normal.contains(surface) {
-                    Some(Duration::ZERO)
-                } else {
-                    interval
-                };
-                if let Some(at) = WaylandControl::preview_deadline(surface, now, period) {
-                    if at <= now {
-                        schedule.due.insert(surface.clone());
-                        ready = true;
-                    } else {
-                        schedule.wake = Some(schedule.wake.map_or(at, |prev| prev.min(at)));
+                (
+                    screens[0].mode.refresh_millihz,
+                    pending
+                        || self.control.gpu_copy_pending(source)
+                        || self.control.screencopy_cursor(source).is_some()
+                        || self.renderer.in_flight() == Some(RenderTargetId::VIRTUAL),
+                )
+            };
+            let period = Duration::from_nanos(1_000_000_000_000 / u64::from(hz));
+            for (set, normal) in [(&view.scene.normal, true), (&view.scene.previews, false)] {
+                for surface in set {
+                    let clock = clocks.entry(surface).or_insert(Clock {
+                        period,
+                        normal,
+                        busy,
+                    });
+                    clock.normal |= normal;
+                    if output.is_some() && schedule.physical.insert(surface.clone()) {
+                        clock.period = period;
+                        clock.busy = busy;
+                    } else if output.is_some() || !schedule.physical.contains(surface) {
+                        clock.period = clock.period.min(period);
+                        clock.busy |= busy;
                     }
                 }
             }
-            if let Some(i) = output {
-                screens[i].dirty |= ready;
-            } else if ready
-                || scene.normal.difference(&schedule.physical).any(|s| {
-                    WaylandControl::preview_deadline(s, now, Some(Duration::ZERO)).is_some()
-                })
-            {
-                self.control
-                    .damage_captures(Some(CaptureSource::Virtual(id)));
+        }
+        for (surface, clock) in clocks {
+            let limit = if clock.normal {
+                Duration::ZERO
+            } else if let Some(limit) = interval {
+                limit
+            } else {
+                continue;
+            };
+            // Busy outputs collect the callbacks into their real submission.
+            // An idle callback only opens the next opportunity to draw.
+            let period = if clock.busy {
+                limit
+            } else {
+                limit.max(clock.period)
+            };
+            if let Some(at) = WaylandControl::callback_deadline(surface, now, period) {
+                if clock.busy {
+                    if at <= now {
+                        schedule.due.insert(surface.clone());
+                    }
+                } else if at <= now {
+                    WaylandControl::finish_idle_callbacks(surface, now);
+                } else {
+                    schedule.wake = Some(schedule.wake.map_or(at, |prev| prev.min(at)));
+                }
             }
         }
         schedule
