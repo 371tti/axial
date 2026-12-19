@@ -25,7 +25,6 @@ pub(super) fn pan(camera: &mut Camera, delta: [f64; 2]) {
 pub(super) struct Viewport {
     pub rect: Rect,
     pub scale: f64,
-    zoom_offset: [f64; 2],
     pub motion: Option<ViewMotion>,
 }
 
@@ -35,7 +34,6 @@ impl Viewport {
         Self {
             rect,
             scale: 1.,
-            zoom_offset: [0.; 2],
             motion: None,
         }
     }
@@ -49,23 +47,14 @@ impl Viewport {
 
     pub fn camera(self) -> Camera {
         let mut camera = self.normal();
-        pan(&mut camera, self.zoom_offset);
-        camera.scale = self.scale;
+        if self.scale != 1. {
+            // Keep the same World point at the center of the output.
+            let [w, h] = self.rect.size().map(f64::from);
+            let offset = (1. - self.scale.recip()) * 0.5;
+            pan(&mut camera, [w * offset, -h * offset]);
+            camera.scale = self.scale;
+        }
         camera
-    }
-
-    pub fn zoom_centered(&mut self, scale: f64) {
-        self.zoom_offset = [0.; 2];
-        self.scale = 1.;
-        self.zoom_at(self.rect.size().map(|n| f64::from(n) / 2.), scale);
-    }
-
-    pub fn zoom_at(&mut self, cursor: [f64; 2], scale: f64) {
-        // Wheel input starts from the current projection, even after a centered zoom.
-        let factor = self.scale.recip() - scale.recip();
-        self.zoom_offset[0] += cursor[0] * factor;
-        self.zoom_offset[1] -= cursor[1] * factor;
-        self.scale = scale;
     }
 }
 
@@ -217,28 +206,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mod_keeps_the_center_fixed_then_the_wheel_keeps_the_pointer_fixed() {
+    fn zoom_keeps_the_center_of_an_odd_sized_viewport_fixed() {
         let rect = Rect::new([1 << 60, -(1 << 60)], [801, 601]).expect("valid distant rectangle");
         let mut view = Viewport::new(rect, [1; 2]);
         let center = [rect.origin()[0] + 400, rect.origin()[1] + 300];
-        view.zoom_centered(0.5);
-        assert_eq!(
-            view.camera().screen_position(center, [0.5; 2]),
-            [400.5, 300.5]
-        );
-        let point = rect
-            .translated([-400, -300])
-            .expect("translation stays within World bounds")
-            .origin();
-        let cursor = view.camera().screen_position(point, [0.; 2]);
-        for scale in [1., 2.75] {
-            view.zoom_at(cursor, scale);
-            let after = view.camera().screen_position(point, [0.; 2]);
-            for i in 0..2 {
-                assert!((after[i] - cursor[i]).abs() < 1e-8);
-            }
+        for scale in [0.9, 0.05, 2.75, 20., 1.] {
+            view.scale = scale;
+            let [x, y] = view.camera().screen_position(center, [0.5; 2]);
+            assert!((x - 400.5).abs() < 1e-8);
+            assert!((y - 300.5).abs() < 1e-8);
         }
-        view.zoom_centered(1.);
         assert_eq!(view.camera().origin, view.normal().origin);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
     }

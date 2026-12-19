@@ -489,15 +489,14 @@ mod tests {
             [1; 2],
         );
         let point = [(1 << 60) + 256, -(1 << 60) + 512];
-        let cursor = [1919.75, 1080.25];
         let normal = view.camera();
-        view.zoom_centered(0.9);
+        view.scale = 0.9;
         let middle = camera_at(normal, view.camera(), 0.7);
         view.rect = view
             .rect
             .translated([128, 0])
             .expect("pan stays within World bounds");
-        view.zoom_at(cursor, 2.75);
+        view.scale = 2.75;
         let end = view.camera();
         let project = |camera: Camera| camera.screen_position(point, [0.; 2]);
         let a = project(middle);
@@ -508,7 +507,7 @@ mod tests {
                 assert!((pos[i] - (a[i] + t * (b[i] - a[i]))).abs() < 1e-8);
             }
         }
-        view.zoom_centered(1.);
+        view.scale = 1.;
         assert_eq!(view.camera().origin, [(1 << 60) + 128, -(1 << 60)]);
         assert_eq!(view.camera().fractional_offset, [0.; 2]);
     }
@@ -519,37 +518,30 @@ mod tests {
             axial_management::Rect::new([100, -690], [960, 640]).expect("valid outline viewport"),
             [1; 2],
         );
-        let cursor = [320., 240.];
-        view.zoom_at(cursor, 0.9);
+        view.scale = 0.9;
         let border = Outline {
             color: [1.; 4],
             shader: ShaderId::DEFAULT,
         };
-        let outline: Vec<_> = border
-            .rectangles(view.camera().viewport_rect(view.normal(), [960, 640]))
-            .collect();
-        assert!((outline[0][0] - 32.).abs() < 1e-9);
-        assert!((outline[0][1] - 24.).abs() < 1e-9);
-        assert_eq!(&outline[0][2..], [864., 2.]);
-        assert!((outline[1][0] - 32.).abs() < 1e-9);
-        assert!((outline[1][1] - 598.).abs() < 1e-9);
-        assert_eq!(&outline[1][2..], [864., 2.]);
-        assert!((outline[2][0] - 32.).abs() < 1e-9);
-        assert!((outline[2][1] - 26.).abs() < 1e-9);
-        assert_eq!(&outline[2][2..], [2., 572.]);
-        assert_eq!(outline[3][0], 894.);
-        assert!((outline[3][1] - 26.).abs() < 1e-9);
-        assert_eq!(&outline[3][2..], [2., 572.]);
-
-        view.rect = view
-            .rect
-            .translated([40, 24])
-            .expect("pan stays within World bounds");
-        let outline: Vec<_> = border
-            .rectangles(view.camera().viewport_rect(view.normal(), [960, 640]))
-            .collect();
-        assert!((outline[0][0] - 32.).abs() < 1e-9);
-        assert!((outline[0][1] - 24.).abs() < 1e-9);
-        assert_eq!(&outline[0][2..], [864., 2.]);
+        for delta in [[0, 0], [40, 24]] {
+            view.rect = view
+                .rect
+                .translated(delta)
+                .expect("pan stays within World bounds");
+            let rect = view.camera().viewport_rect(view.normal(), [960, 640]);
+            let expected = [
+                [48., 32., 864., 2.],
+                [48., 606., 864., 2.],
+                [48., 34., 2., 572.],
+                [910., 34., 2., 572.],
+            ];
+            let outline: Vec<_> = border.rectangles(rect).collect();
+            assert_eq!(outline.len(), expected.len());
+            for (edge, target) in outline.iter().zip(expected) {
+                for (a, b) in edge.iter().zip(target) {
+                    assert!((a - b).abs() < 1e-9);
+                }
+            }
+        }
     }
 }

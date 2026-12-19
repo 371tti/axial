@@ -1628,9 +1628,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
-        let (id, pointer) = self.input_target();
-        let mut desktop = self.desktop.view_for(&self.control, id);
-        desktop.pointer_position = pointer;
+        let mut desktop = self.desktop.view_for(&self.control, self.input_target().0);
         if matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_)) {
             // The surface may already be gone by the time the WM sees the event.
             desktop.focused_window = self.wm_focus;
