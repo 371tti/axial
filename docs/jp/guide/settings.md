@@ -213,7 +213,7 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ```yaml
 shell: [dms, run]
-shell_helpers: [/usr/bin/qs]
+shell_helpers: [/usr/bin/dms]
 clipboard_helpers: [/usr/bin/dms]
 theme: relative
 
@@ -242,7 +242,9 @@ shortcuts:
 
 名前付きカーソルは Axial 起動時の環境変数 `XCURSOR_THEME`（既定は `default`）と `XCURSOR_SIZE`（既定は 24）で設定できます。アニメーションは先頭フレームのみ表示します。
 
-DMS は本体と UI の QuickShell（`qs`）が別プロセスです。`shell_helpers` には、Shell が直接起動する信頼済みの実行ファイルを絶対パスで指定します。既定の `[]` では Shell 本体だけに管理権限を与えます。変更は Axial の再起動で反映します。
+DMS 2.2 は UI を `dms qs` として起動します。以前の設定に `shell_helpers: [/usr/bin/qs]` が残っていれば、上の例のように `/usr/bin/dms` に変更してください。
+
+`shell_helpers` には、Shell が直接起動する信頼済みの実行ファイルを絶対パスで指定します。既定の `[]` では Shell 本体だけに管理権限を与えます。変更は Axial の再起動で反映します。
 
 登録した子プロセスも、ウィンドウの選択・最小化・最大化・終了、クリップボードと主選択の読み書き、ロックキー状態の取得ができます。汎用のコマンド実行環境を登録すると、その環境で実行するコードにも権限が及びます。起動スクリプトを使う場合は `exec` で Shell に置き換えてください。
 

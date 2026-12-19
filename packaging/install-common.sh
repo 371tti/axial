@@ -189,7 +189,7 @@ configure_desktop() (
     if $xwayland && [[ ! -x /usr/bin/xwayland-satellite || ! -x /usr/bin/Xwayland ]]; then
         packages+=(xwayland-satellite)
     fi
-    if $dms && [[ ! -x /usr/bin/dms || ! -x /usr/bin/qs || ! -x /usr/bin/grim ]]; then
+    if $dms && [[ ! -x /usr/bin/dms || ! -x /usr/bin/grim ]]; then
         packages+=(dux-shell grim)
     fi
     if ((${#packages[@]})); then
@@ -207,7 +207,7 @@ configure_desktop() (
     if $dms; then
         preset='
             s/^shell: .*/shell: [dms, run]/
-            s|^shell_helpers: .*|shell_helpers: [/usr/bin/qs]|
+            s|^shell_helpers: .*|shell_helpers: [/usr/bin/dms]|
             s|^clipboard_helpers: .*|clipboard_helpers: [/usr/bin/dms]|
             s/^theme: fixed/theme: relative/
             s/^  #   (Mod\+(Space|V): .*)/    \1/

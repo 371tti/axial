@@ -213,7 +213,7 @@ For manual setup, [download the example](../../../examples/dms.yaml) and merge i
 
 ```yaml
 shell: [dms, run]
-shell_helpers: [/usr/bin/qs]
+shell_helpers: [/usr/bin/dms]
 clipboard_helpers: [/usr/bin/dms]
 theme: relative
 
@@ -242,7 +242,9 @@ Only list trusted absolute executable paths in `clipboard_helpers` (default `[]`
 
 Configure named cursors using `XCURSOR_THEME` (default `default`) and `XCURSOR_SIZE` (default 24) in the environment when Axial starts. Animated cursors show only their first frame.
 
-DMS runs its QuickShell UI (`qs`) in a separate process. List trusted executables that the Shell starts directly in `shell_helpers`, using absolute paths. The default `[]` grants management access only to the Shell itself. Restart Axial to apply changes.
+DMS 2.2 launches its UI as `dms qs`. If your existing configuration still lists `shell_helpers: [/usr/bin/qs]`, change the path to `/usr/bin/dms` as shown above.
+
+List trusted executables that the Shell starts directly in `shell_helpers`, using absolute paths. The default `[]` grants management access only to the Shell itself. Restart Axial to apply changes.
 
 Registered children can select, minimize, maximize, and close windows, read and write the clipboard and primary selection, and query lock key state. Listing a general-purpose interpreter grants these permissions to the code it runs. In a startup script, use `exec` to replace the script with the Shell.
 

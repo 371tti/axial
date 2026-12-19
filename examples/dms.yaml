@@ -1,6 +1,6 @@
 # Axial with Dux Modular Shell. Log in again to apply session settings.
 shell: [dms, run]
-shell_helpers: [/usr/bin/qs]
+shell_helpers: [/usr/bin/dms]
 clipboard_helpers: [/usr/bin/dms]
 theme: relative
 
