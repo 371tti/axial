@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use crate::{Layout, draw::DrawList};
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 
@@ -9,10 +10,35 @@ pub(super) struct Callbacks {
     pub wake: Option<Instant>,
 }
 
+// Valid for one dispatch batch at one animation timestamp. Never cache across
+// input or client dispatches. Occlusion for idle inhibition still needs its own test.
+pub(super) struct Prepared {
+    pub layout: Layout,
+    pub layout_time: Option<Duration>,
+    pub draw: Option<(bool, DrawList, Option<Duration>)>,
+}
+
+pub(super) type Plans = HashMap<usize, Prepared>;
+
 impl<W: WindowManager> Runtime<W> {
+    pub(super) fn prepare(&self, id: usize, now: Instant) -> Prepared {
+        let start = self.renderer.timing().map(|_| Instant::now());
+        let layout = self.render_layout(id, now);
+        Prepared {
+            layout,
+            layout_time: start.map(|s| s.elapsed()),
+            draw: None,
+        }
+    }
+
     // Each viewport remembers the last submitted scene, not the last inspected one.
     // Thus coalescing cannot erase a move, unmap or cursor crossing before submission.
-    pub(super) fn damage_views(&mut self, screens: &mut [Screen], now: Instant) -> Result<()> {
+    pub(super) fn damage_views(
+        &mut self,
+        screens: &mut [Screen],
+        now: Instant,
+        plans: &mut Plans,
+    ) -> Result<()> {
         let damage = std::mem::take(&mut self.desktop.dirty);
         if damage.is_empty() {
             return Ok(());
@@ -76,10 +102,14 @@ impl<W: WindowManager> Runtime<W> {
                 && !view.scene.affected(&self.desktop.changed)
                 && !output.is_some_and(|i| screens[i].dirty)
             {
-                let layout = self.render_layout(id, now);
-                if !layout.next_frame {
-                    let list = self.draw_viewport(&layout, id, !view.scene.cursorless, now)?;
-                    if !list.next_frame && view.scene.matches(&list) {
+                let plan = plans.entry(id).or_insert_with(|| self.prepare(id, now));
+                if !plan.layout.next_frame {
+                    let start = self.renderer.timing().map(|_| Instant::now());
+                    let cursor = !view.scene.cursorless;
+                    let list = self.draw_viewport(&plan.layout, id, cursor, now)?;
+                    let unchanged = !list.next_frame && view.scene.matches(&list);
+                    plan.draw = Some((cursor, list, start.map(|s| s.elapsed())));
+                    if unchanged {
                         continue;
                     }
                 }
@@ -101,7 +131,7 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    pub(super) fn idle_inhibited(&self, now: Instant) -> Result<bool> {
+    pub(super) fn idle_inhibited(&self, now: Instant, plans: &Plans) -> Result<bool> {
         if !self.control.check_inhibitors() {
             return Ok(false);
         }
@@ -111,10 +141,17 @@ impl<W: WindowManager> Runtime<W> {
                 None => self.control.capture_in_use(CaptureSource::Virtual(id)),
             };
             if visible {
-                let layout = self.render_layout(id, now);
+                let fresh;
+                let layout =
+                    if let Some(plan) = plans.get(&id).filter(|_| self.desktop.dirty.is_empty()) {
+                        &plan.layout
+                    } else {
+                        fresh = self.render_layout(id, now);
+                        &fresh
+                    };
                 if self
                     .desktop
-                    .inhibitor_visible(&layout, id, |s| self.control.inhibits_idle(s))?
+                    .inhibitor_visible(layout, id, |s| self.control.inhibits_idle(s))?
                 {
                     return Ok(true);
                 }

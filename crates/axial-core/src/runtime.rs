@@ -1118,7 +1118,8 @@ impl<W: WindowManager> Runtime<W> {
             let animation_deadline = self.wm.expire_animations(now);
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
-            self.damage_views(screens, now)?;
+            let mut plans = demand::Plans::new();
+            self.damage_views(screens, now, &mut plans)?;
             let preview_interval = self
                 .desktop
                 .thumbnail_fps
@@ -1218,23 +1219,32 @@ impl<W: WindowManager> Runtime<W> {
                     };
                     Ok(screens[screen_id].targets[index])
                 };
-                let layout_start = self.renderer.timing().map(|_| Instant::now());
-                let layout = self.render_layout(viewport, now);
-                let layout_time = layout_start.map(|start| start.elapsed());
+                let plan = plans
+                    .entry(viewport)
+                    .or_insert_with(|| self.prepare(viewport, now));
+                let layout = &plan.layout;
+                let layout_time = plan.layout_time;
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
                 if !locked && viewport == self.desktop.active && !virtual_due {
-                    self.refresh_pointer(&layout)?;
+                    self.refresh_pointer(layout)?;
                     self.drain_wayland()?;
                 }
-                let draw_start = self.renderer.timing().map(|_| Instant::now());
-                let mut list = if locked {
-                    self.desktop
-                        .draw_lock(screen_id, self.control.lock_surface(screen_id))
+                let (mut list, draw_time) = if let Some((_, list, elapsed)) =
+                    plan.draw.take().filter(|(with_cursor, _, _)| {
+                        !locked && *with_cursor == cursor && self.desktop.dirty.is_empty()
+                    }) {
+                    (list, elapsed)
                 } else {
-                    self.draw_viewport(&layout, viewport, cursor, now)?
+                    let start = self.renderer.timing().map(|_| Instant::now());
+                    let list = if locked {
+                        self.desktop
+                            .draw_lock(screen_id, self.control.lock_surface(screen_id))
+                    } else {
+                        self.draw_viewport(layout, viewport, cursor, now)?
+                    };
+                    (list, start.map(|s| s.elapsed()))
                 };
                 let animate = list.next_frame;
-                let draw_time = draw_start.map(|start| start.elapsed());
                 let scene_len = list.items.len();
                 let view = &self.desktop.views[&viewport];
                 if !locked
@@ -1367,7 +1377,9 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
             }
-            let idle = self.control.idle_deadline(now, self.idle_inhibited(now)?);
+            let idle = self
+                .control
+                .idle_deadline(now, self.idle_inhibited(now, &plans)?);
             self.control.flush()?;
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
