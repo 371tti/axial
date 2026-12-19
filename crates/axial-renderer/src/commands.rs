@@ -90,21 +90,20 @@ impl Renderer {
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
         let started = self.timing.map(|_| std::time::Instant::now());
-        // Shaders can use time or move pixels outside the item. Blur reads
-        // neighboring pixels from a snapshot of the entire backdrop.
         let nonlocal = items.iter().find_map(|item| {
-            if matches!(item.content, Content::Blur(_)) {
-                Some("blur")
-            } else if item.transition.is_some() {
-                Some("transition")
-            } else if self.pipelines.get(item.shader.0).is_some_and(|p| !p.local) {
+            if self.pipelines.get(item.shader.0).is_none_or(|p| !p.bounded) {
                 Some("shader")
+            } else if item
+                .transition
+                .is_some_and(|t| t.easing.y.iter().any(|y| !(0.0..=1.).contains(y)))
+            {
+                Some("transition")
             } else {
                 None
             }
         });
         let local = nonlocal.is_none();
-        let redraw = target.damage(items, local);
+        let redraw = target.damage(items, local, &self.pipelines);
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len());
         let mut slots = HashMap::new();
@@ -115,7 +114,7 @@ impl Renderer {
                 return Err("aliased DMA-BUF capture destination".into());
             }
             let mask = if local {
-                let Some(bounds) = target.bounds(item.rect) else {
+                let Some(bounds) = target.bounds(item.coverage()) else {
                     continue;
                 };
                 redraw.iter().enumerate().fold(0u8, |mask, (i, area)| {
@@ -452,7 +451,12 @@ impl Renderer {
         );
     }
 
-    fn copy_image(&self, target: &RenderTarget, image: vk::Image) {
+    fn copy_image(&self, target: &RenderTarget, image: vk::Image, area: vk::Rect2D) {
+        let offset = vk::Offset3D {
+            x: area.offset.x,
+            y: area.offset.y,
+            z: 0,
+        };
         let layers = copy_region(target.image.extent).image_subresource;
         unsafe {
             self.vulkan.device.cmd_copy_image(
@@ -464,12 +468,18 @@ impl Renderer {
                 &[vk::ImageCopy::default()
                     .src_subresource(layers)
                     .dst_subresource(layers)
-                    .extent(target.image.extent)],
+                    .src_offset(offset)
+                    .dst_offset(offset)
+                    .extent(vk::Extent3D {
+                        width: area.extent.width,
+                        height: area.extent.height,
+                        depth: 1,
+                    })],
             );
         }
     }
 
-    fn snapshot(&self, target: &RenderTarget) {
+    fn snapshot(&self, target: &RenderTarget, area: vk::Rect2D) {
         let image = self
             .backdrop
             .as_ref()
@@ -487,7 +497,7 @@ impl Renderer {
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
         );
-        self.copy_image(target, image);
+        self.copy_image(target, image, area);
         self.barrier(
             image_barrier(image)
                 .src_stage_mask(copy)
@@ -527,7 +537,11 @@ impl Renderer {
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
         );
         // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
-        self.copy_image(target, image);
+        self.copy_image(
+            target,
+            image,
+            vk::Rect2D::default().extent(target.logical_extent()),
+        );
         self.barrier(
             image_barrier(image)
                 .src_queue_family_index(queue)
@@ -619,7 +633,7 @@ impl Renderer {
                     Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),
                     Content::Blur(_) => {
                         device.cmd_end_rendering(self.command_buffer);
-                        self.snapshot(target);
+                        self.snapshot(target, area);
                         let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
                         let resume = rendering.color_attachments(slice::from_ref(&load));
                         device.cmd_begin_rendering(self.command_buffer, &resume);
@@ -642,7 +656,7 @@ impl Renderer {
                     viewport_time: [
                         logical.width as f32,
                         logical.height as f32,
-                        if pipeline.local { 0. } else { time },
+                        if pipeline.uses_time { time } else { 0. },
                         item.transition.map_or(1., |t| t.easing.t),
                     ],
                     parameters: item.parameters,

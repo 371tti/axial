@@ -75,7 +75,7 @@ Map `damage` through the UVs at commit and combine it with `damage_buffer` in te
 
 Clip old and new bounds to the output, round outwards and rotate into physical coordinates. Merge overlaps and retain up to eight disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required output synchronization, copies and presentation.
 
-Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom vertex shaders, time-dependent shaders and backdrop blur. Discard history after frames using these effects.
+Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Rebuild affected backdrop blurs with a two-pixel margin and propagate through overlapping blurs. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 

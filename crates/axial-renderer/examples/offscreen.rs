@@ -295,6 +295,30 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             assert!(actual == renderer.render_offscreen(target, &[surface(full)], 0.)?);
             renderer.render_offscreen(target, &[surface(image.clone())], 0.)?;
         }
+
+        let mut layers = [
+            DrawItem::new([30., 20., 5., 5.], Content::Solid([1., 0., 0., 1.])),
+            DrawItem::new(
+                [21., 15., 10., 20.],
+                Content::Blur(vec![[21., 15., 10., 20.]]),
+            ),
+            DrawItem::new(
+                [29., 15., 16., 20.],
+                Content::Blur(vec![[29., 15., 16., 20.]]),
+            ),
+        ];
+        for t in [0., 0.5, 1.] {
+            layers[0].transition = Some(Transition {
+                from: [5., 20., 5., 5.],
+                easing: BezierSample { t, y: [0., 1.] },
+            });
+            let actual = renderer.render_offscreen(target, &layers, 0.)?;
+            if t > 0. {
+                assert!(renderer.timing().expect("timing enabled").redraw_pixels < 147 * 103);
+            }
+            renderer.invalidate(target);
+            assert!(actual == renderer.render_offscreen(target, &layers, 0.)?);
+        }
     }
     Ok(())
 }

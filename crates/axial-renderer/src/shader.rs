@@ -57,7 +57,8 @@ impl Renderer {
         &mut self,
         vertex_bytes: &[u8],
         fragment_bytes: &[u8],
-        local: bool,
+        bounded: bool,
+        uses_time: bool,
     ) -> Result<Pipeline> {
         let device = &self.vulkan.device;
         let vertex_words = shader_words(vertex_bytes, ExecutionModel::Vertex)?;
@@ -84,7 +85,8 @@ impl Renderer {
         }
         Ok(Pipeline {
             handle: result?,
-            local,
+            bounded,
+            uses_time,
         })
     }
 

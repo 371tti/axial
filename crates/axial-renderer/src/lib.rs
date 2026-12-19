@@ -107,7 +107,8 @@ pub struct ShaderSource {
 
 struct Pipeline {
     handle: vk::Pipeline,
-    local: bool,
+    bounded: bool,
+    uses_time: bool,
 }
 
 pub const FADE_SHADER: ShaderSource = ShaderSource {
@@ -818,7 +819,8 @@ impl Renderer {
                 .vertex_spirv
                 .unwrap_or(include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv"))),
             &shader.fragment_spirv,
-            shader.vertex_spirv.is_none() && !shader.uses_time,
+            shader.vertex_spirv.is_none(),
+            shader.uses_time || shader.vertex_spirv.is_some(),
         )
     }
 
@@ -880,6 +882,7 @@ impl Renderer {
             include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv")),
             include_bytes!(concat!(env!("OUT_DIR"), "/fragment.spv")),
             true,
+            false,
         )?;
         self.pipelines.push(standard);
         Ok(())

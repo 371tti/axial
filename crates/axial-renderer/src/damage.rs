@@ -49,6 +49,39 @@ enum Material {
     Blur(Vec<[f32; 4]>),
 }
 
+// Both endpoints bound every interpolated edge for a non-overshooting curve.
+// Compute this envelope before clipping: both endpoints can lie off screen.
+fn coverage(rect: [f32; 4], transition: Option<Transition>, blur: Option<&[[f32; 4]]>) -> [f32; 4] {
+    let mut bounds = blur
+        .and_then(|regions| regions.first().copied())
+        .unwrap_or(rect);
+    for [x, y, w, h] in blur
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(transition.map(|t| t.from))
+    {
+        let [a, b, c, d] = bounds;
+        let l = x.min(a);
+        let t = y.min(b);
+        bounds = [l, t, (x + w).max(a + c) - l, (y + h).max(b + d) - t];
+    }
+    bounds
+}
+
+impl DrawItem {
+    pub(super) fn coverage(&self) -> [f32; 4] {
+        coverage(
+            self.rect,
+            self.transition,
+            match &self.content {
+                Content::Blur(regions) => Some(regions),
+                _ => None,
+            },
+        )
+    }
+}
+
 impl Placement {
     // Only an unchanged standard quad can map changed texels directly back
     // to output pixels. Include one texel of support for linear filtering.
@@ -206,7 +239,12 @@ impl RenderTarget {
     }
 
     // Diff against this image's contents. Other buffers can have different ages.
-    pub(super) fn damage(&self, items: &[DrawItem], local: bool) -> Vec<Area> {
+    pub(super) fn damage(
+        &self,
+        items: &[DrawItem],
+        local: bool,
+        pipelines: &[super::Pipeline],
+    ) -> Vec<Area> {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         let Some(previous) = self.previous.as_ref().filter(|_| local) else {
             return vec![Area([0, 0, width, height])];
@@ -220,16 +258,18 @@ impl RenderTarget {
         };
         // Positional comparison includes reordered layers. A common suffix
         // (typically the cursor) stays unchanged across insertions and removals.
+        let unchanged =
+            |a: &Placement, b: &DrawItem| !pipelines[b.shader.0].uses_time && a.matches(b);
         let suffix = old
             .iter()
             .rev()
             .zip(items.iter().rev())
-            .take_while(|(a, b)| a.matches(b))
+            .take_while(|(a, b)| unchanged(a, b))
             .count();
         for i in 0..old.len().max(items.len()) - suffix {
             let a = old[..old.len() - suffix].get(i);
             let b = items[..items.len() - suffix].get(i);
-            if a.zip(b).is_some_and(|(a, b)| a.matches(b)) {
+            if a.zip(b).is_some_and(|(a, b)| unchanged(a, b)) {
                 continue;
             }
             if let Some(rect) = a.zip(b).and_then(|(a, b)| a.patch(b)) {
@@ -237,11 +277,34 @@ impl RenderTarget {
                 continue;
             }
             if let Some(a) = a {
-                changed(a.rect);
+                changed(coverage(
+                    a.rect,
+                    a.transition,
+                    match &a.content {
+                        Material::Blur(regions) => Some(regions),
+                        _ => None,
+                    },
+                ));
             }
             if let Some(b) = b {
-                changed(b.rect);
+                changed(b.coverage());
             }
+        }
+        // Rebuild the entire input footprint of every affected 5x5 blur.
+        // Expansion can reach another blur, even one lower in paint order.
+        let mut footprints: Vec<_> = items
+            .iter()
+            .filter(|i| matches!(i.content, Content::Blur(_)))
+            .filter_map(|item| {
+                let [x, y, w, h] = item.coverage();
+                self.bounds([x - 2., y - 2., w + 4., h + 4.])
+            })
+            .collect();
+        while let Some(i) = footprints
+            .iter()
+            .position(|f| areas.iter().any(|a| a.intersects(*f)))
+        {
+            include(&mut areas, footprints.swap_remove(i));
         }
         areas
     }
