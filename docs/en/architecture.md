@@ -81,6 +81,16 @@ Use inotify to detect saved `config.yaml` replacement in the same directory. SIG
 - Log the changed keys relative to the last applied settings, no changes, or the reason for failure. Report the same outcome asynchronously through desktop notifications. Keep the previous label style and warn if loading WMC styles fails. Never block the event loop on the notification service.
 - Preserve Windows, Viewports, focus, and connected Seats. WMC UI settings continue to be read when the panel starts.
 
+<a id="reload-plan"></a>
+### Partial reload design (#76, planned)
+
+1. The configuration owner compares against effective values only. Apply the same overrides and validation as startup to the whole candidate. Invalid settings leave all state intact.
+2. Separate live changes from changes requiring restart. Start with the six runtime settings above. Defer changes that depend on pending restart values together with their dependencies.
+3. Once all inputs are released, Core applies the prepared changes to all Seats together. Keep the previous state on preparation failure. On success, update the comparison baseline only for applied fields.
+4. Report applied and pending fields separately. For example, editing `theme` and `grid` applies only `theme`. Saving again keeps `grid` pending until it is reverted to its effective value or applied at restart.
+
+Extend live reload to `keyboard` repeat settings, then keymaps, then `shaders`. Keep all Seats and WM repeat handling consistent. Detect shader content changes at the same path on reload. Switch only after preparing the new pipelines, and retain old resources until the GPU finishes using them.
+
 ## Scope
 
 The compositor assumes a single GPU, a single Graphics Queue, and at most one GPU submission in flight. Multiple physical outputs are supported on the same DRM card. Headless has one output. The number of Viewports is independent of the number of spare Seats. Client buffers support SHM, Linux DMA-BUF, and Single Pixel.

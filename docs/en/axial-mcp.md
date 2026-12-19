@@ -30,7 +30,7 @@ Use [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/t
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `start` | `viewport` and `seat` according to launch mode | Return the names and pixel dimensions |
+| `start` | `viewport` and `seat` according to launch mode, optional `size` for temporary Viewports only (planned) | Return the names and pixel dimensions |
 | `windows` | None | Return the normal Viewport rectangle, grid and all shared World windows in back-to-front order |
 | `viewport` | `observation_id` and exactly one of `origin`, `delta`, `zoom` | Return the updated camera state |
 | `wmc` | `observation_id` and `command` | Return the applied [WMC](wmc.md) plan |
@@ -66,7 +66,33 @@ Example `act` arguments for clicking a field and selecting all text.
 | `scroll` | Scroll by integer `dx,dy` steps at `x,y`. Right and down are positive. Limit each axis to ±1000 |
 | `key` | `keys` contains any distinct modifiers from Ctrl, Alt, Shift and Super followed by one ordinary key. Use Axial key names. Press in order and release in reverse |
 
-Validate the syntax and bounds of the entire batch before dispatch. Reject out-of-bounds coordinates, unknown keys and arbitrary socket commands. Release inputs within each action. Direct Unicode entry and AT-SPI are future extensions. Do not overwrite the shared clipboard to simulate text input.
+Validate the syntax and bounds of the entire batch before dispatch. Reject out-of-bounds coordinates, unknown keys and arbitrary socket commands. Release inputs within each action. AT-SPI remains a future extension. Do not overwrite the shared clipboard to simulate text input.
+
+<a id="planned"></a>
+## Planned extensions
+
+These changes are not yet implemented. They extend `start` and `act` under the existing permissions and observation ID rules.
+
+### Resolution at creation (#77)
+
+An example `start` request is `{"viewport":"work","seat":"Writer","size":[1921,1081]}`. Use the dimensions from `--create` when omitted. Reject `size` with `--viewport` because it attaches to an existing display.
+
+- For temporary Viewports, accept positive integer dimensions up to 3840 pixels on the long side and 2160 on the short side. Use the same check for CLI and `start`. Allow portrait and odd dimensions without grid or codec rounding.
+- MCP passes the size to the existing creation request. Core checks Renderer limits before allocation. Return an error if creation fails, without reducing resolution. Use the size reported by the capture source for the response, images, crops and input bounds. The limit applies only to MCP creation. It leaves existing displays and RD unchanged.
+
+### Committing text (#78)
+
+An `act` action can specify `{"op":"text","text":"日本語 A🙂"}`. Use `key` for shortcuts and physical keys. Text entry is independent of keyboard layout and IME toggle state.
+
+- Accept 1–4000 UTF-8 bytes without NUL per action. Preserve whitespace and newlines. On the existing Seat connection, `axial-desktop` sends `target ID GENERATION text` followed by one JSON string. Bound the encoded line length at both ends. Core also checks the decoded length. Never split a submission.
+- At dispatch, Core checks the Seat assignment, target generation and lock state. WL sends one `commit_string` and `done` pair to the active `text-input-v3` matching that Seat’s keyboard focus. Never use another Seat’s input field, the clipboard or simulated keystrokes.
+- Stop at the failed action if the field is unsupported, no input target is active or an IME composition would conflict. Success confirms dispatch only. If a click enables the field, wait for the application to respond before sending text. Keep text out of errors.
+
+### Continuous pointer motion (#79)
+
+Use `{"op":"move","x":900,"y":400,"duration_ms":250}`. Omit the duration or set it to 0 for instant motion. Accept positive integers up to 1000 ms. Click, drag and scroll retain their existing behavior.
+
+At action start, MCP reads the current position with `Seat.info`, including any preceding movement in the same batch. Interpolate linearly using elapsed monotonic time and send existing absolute moves at about 60 Hz. Skip late samples and duplicate pixels. On normal completion, the last coordinate sent must be the destination. On cancellation or target invalidation, stop without jumping to the destination. Core needs no timer or motion state.
 
 ## Observations and failure handling
 

@@ -63,6 +63,13 @@ Axial manages preallocation of Seats, lending them to connections, and assigning
 
 For external exposure, prefer an existing Wayland protocol that guarantees delivery to the authorized Seat. Do not bring source-specific protocols or connection methods into common processing.
 
+<a id="ime-routing"></a>
+### RD key and IME routing (#44 and #45, under investigation)
+
+- Normalize each Windows half-width/full-width key action to one press and one release of evdev 41. [Input statistics](guide/remote-desktop.md) establish counts only. If the send counts match, check which key reaches the target Seat before deciding where to fix the issue.
+- Core owns the assignment and [lock scope](#screen-lock). WL routes a virtual keyboard using its creation Seat and the current assignment. Never redeliver keys consumed by the IME. Deliver unhandled keys once to the original Seat’s focused target.
+- Compare the same connection before, during and after physical lock. For Wayland, check the input method grab, virtual keyboard return and application delivery separately. The Fcitx5 D-Bus path in Konsole need not return events through a virtual keyboard. Keep input text and general keystroke history out of diagnostics.
+
 ### Connections using one Seat for input
 
 Count the distinct Seats with live `wl_pointer` or `wl_keyboard` objects on each Wayland connection. Binding `wl_seat` alone does not count. This rule is independent of application name, PID, Seat names and enumeration order.
