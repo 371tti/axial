@@ -3,7 +3,7 @@ package='@PACKAGE@'
 url='@URL@'
 sha256='@SHA256@'
 
-installer 'Arch Linux and CachyOS x86_64  /  v@VERSION@' /usr/share/doc/axial/examples/dms.yaml /usr/bin/axial "$@"
+installer 'Arch Linux and CachyOS x86_64  /  v@VERSION@' /usr/bin/axial "$@"
 if [[ $(uname -m) != x86_64 ]] || ! command -v pacman >/dev/null; then
     fail 'This installer requires Arch Linux or CachyOS on x86_64.'
 fi

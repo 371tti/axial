@@ -12,6 +12,8 @@ Run `bash ./install.sh --dry-run` with either installer to preview changes. Unin
 
 Both installers ask you to choose a desktop.
 
+Both options create a complete `~/.config/axial/config.yaml` on a fresh installation. Settings that require a path or listen address are shown as commented examples.
+
 - **1 — Axial + DMS** installs a panel, launcher, clipboard history and screenshot tool. DMS gets permission to manage windows and access your clipboard.
 - **2 — Axial only** is the default when you press Enter. It keeps existing settings. A fresh installation starts without a panel.
 

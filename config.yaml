@@ -34,15 +34,15 @@ ime: fcitx5
 
 # Capture and remote desktop
 capture: true           # Expose capture sockets to the current user
-rd_server: null         # Set a listen IP to start the server, e.g. 127.0.0.1 or 0.0.0.0 (all IPv4 interfaces)
-                        # Register a password first with axial-rd-server passwd USER
+# Register a password first with axial-rd-server passwd USER.
+# rd_server: 127.0.0.1  # Set a listen IP to start the server. 0.0.0.0 listens on all IPv4 interfaces.
 
 # Trusted Slang decorations, relative to this file. Restart to apply.
-# Example: focus_border: shaders/focus.slang
-shaders:
-  focus_border: null
-  viewport_border: null
-  grid: null
+# Uncomment shaders and only the entries with an existing shader file.
+# shaders:
+#   focus_border: shaders/focus.slang
+#   viewport_border: shaders/viewport.slang
+#   grid: shaders/grid.slang
 
 # Live settings — reloaded after all keys and buttons are released
 theme: fixed            # relative follows the XDG Settings portal
