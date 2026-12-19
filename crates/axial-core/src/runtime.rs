@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{RenderTargetId, Renderer, is_device_lost};
+use axial_renderer::{RenderTargetId, Renderer, Rotation, is_device_lost};
 use axial_wl::{
     CaptureSource, KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent,
 };
@@ -24,7 +24,8 @@ use smithay::{
 };
 
 use crate::{
-    Action, Event, InputDisposition, KeyboardConfig, Result, WindowId, WindowManager,
+    Action, Event, InputDisposition, KeyboardConfig, OutputTransform, Result, WindowId,
+    WindowManager,
     desktop::Desktop,
     input::Input,
     output::{TARGETS, allocate},
@@ -49,7 +50,7 @@ const MAX_ATTEMPTS: u8 = 3;
 
 #[derive(Default)]
 pub struct Options {
-    pub rotations: std::collections::BTreeMap<String, crate::Rotation>,
+    pub rotations: std::collections::BTreeMap<String, OutputTransform>,
     pub output: Option<String>,
     pub secondary: Vec<(String, u32, [i64; 2])>,
     pub hz: Option<u32>,
@@ -71,6 +72,16 @@ pub struct Options {
     pub decorations: crate::Decorations,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
+}
+
+fn scanout_rotation(transform: OutputTransform) -> Rotation {
+    match transform {
+        OutputTransform::Normal => Rotation::Normal,
+        OutputTransform::_90 => Rotation::Clockwise,
+        OutputTransform::_180 => Rotation::Half,
+        OutputTransform::_270 => Rotation::Counterclockwise,
+        _ => unreachable!("output management only accepts quarter turns"),
+    }
 }
 
 struct Screen {
@@ -145,19 +156,8 @@ pub fn run<W: WindowManager + 'static>(
         let (session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
         let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
-        let (mut renderer, targets) =
-            allocate(device.info(), options.capture || options.screencopy)?;
-        let rotation = options
-            .rotations
-            .get(&device.info().name)
-            .copied()
-            .unwrap_or_default();
-        let [width, height] = renderer.orient_scanout(TARGETS, rotation);
-        let mode = OutputMode {
-            width,
-            height,
-            ..device.info().mode
-        };
+        let (renderer, targets) = allocate(device.info(), options.capture || options.screencopy)?;
+        let mode = device.info().mode;
         screens.push(Screen::new(mode, TARGETS));
         let backend = axial_wl::input_backend(&session)?;
         let mut input = backend.context().clone();
@@ -188,12 +188,19 @@ pub fn run<W: WindowManager + 'static>(
             Some(device.bind(targets)?),
         )
     };
-    let size = [mode.width, mode.height];
     let mut control = WaylandControl::new(&primary, mode, &options.keyboard, options.decorations)?;
-    if output.is_some() {
+    let size = if output.is_some() {
         let state = dirs::state_dir().ok_or("no state directory for physical output positions")?;
-        control.enable_output_management(state.join("axial/outputs.json"));
-    }
+        let defaults = options
+            .rotations
+            .into_iter()
+            .map(|(name, transform)| (format!("{name}-Viewport"), transform))
+            .collect();
+        control.enable_output_management(state.join("axial/outputs.json"), defaults);
+        renderer.orient_scanout(TARGETS, scanout_rotation(control.output_transform(0)))
+    } else {
+        [mode.width, mode.height]
+    };
     if std::path::Path::new(Clients::BELL_PLAYER).is_file() {
         control.enable_system_bell();
     }
@@ -236,7 +243,6 @@ pub fn run<W: WindowManager + 'static>(
         )?;
         rt.stats_csv = Some(csv);
     }
-    rt.rotations = options.rotations;
     rt.auto_outputs =
         options.output.is_none() && options.secondary.is_empty() && options.hz.is_none();
     if let Some(kms) = output.as_mut() {
@@ -407,7 +413,6 @@ pub(super) struct Runtime<W> {
     resumed: bool,
     pub(super) pending_vt: Option<i32>,
     devices: Vec<UdevEvent>,
-    rotations: std::collections::BTreeMap<String, crate::Rotation>,
     auto_outputs: bool,
     controls: control::Controls,
     wm_focus: Option<WindowId>,
@@ -452,7 +457,6 @@ impl<W: WindowManager> Runtime<W> {
             resumed: false,
             pending_vt: None,
             devices: Vec::new(),
-            rotations: Default::default(),
             auto_outputs: false,
             controls: Default::default(),
             wm_focus: None,
@@ -622,13 +626,20 @@ impl<W: WindowManager> Runtime<W> {
         hz: Option<u32>,
         origin: Option<[i64; 2]>,
     ) -> Result<()> {
-        let x = i32::try_from(screens.iter().map(|s| i64::from(s.mode.width)).sum::<i64>())?;
         let label = format!("{name}-Viewport");
         if self.desktop.viewport_id(&label).is_some() {
             return Err(format!("viewport {label} already exists").into());
         }
-        let rotation = self.rotations.get(name).copied().unwrap_or_default();
-        let origin = origin.unwrap_or([i64::from(x), 0]);
+        let rotation = scanout_rotation(self.control.initial_transform(&label));
+        let origin = origin.unwrap_or_else(|| {
+            let x = self
+                .desktop
+                .outputs
+                .iter()
+                .map(|o| i64::from(self.desktop.views[&o.viewport].size[0]))
+                .sum();
+            [x, 0]
+        });
         let modifiers = self.renderer.scanout_modifiers().to_vec();
         let (mode, ids, view, rect) = kms.add_output(name, hz, &modifiers, |info, targets| {
             use crate::output::export;
@@ -636,11 +647,7 @@ impl<W: WindowManager> Runtime<W> {
                 .renderer
                 .add_scanout([export(&targets[0])?, export(&targets[1])?])?;
             let [width, height] = self.renderer.orient_scanout(ids, rotation);
-            let mode = OutputMode {
-                width,
-                height,
-                ..info.mode
-            };
+            let mode = info.mode;
             let result = (|| {
                 let view = crate::desktop::Viewport::new(
                     &self.renderer,
@@ -671,6 +678,30 @@ impl<W: WindowManager> Runtime<W> {
             connected: true,
         });
         screens.push(Screen::new(mode, ids));
+        Ok(())
+    }
+
+    fn resize_output(&mut self, i: usize, size: [u32; 2], time: u32) -> Result<()> {
+        let id = self.desktop.outputs[i].viewport;
+        let view = self
+            .desktop
+            .views
+            .get_mut(&id)
+            .expect("output viewport exists");
+        view.size = size;
+        if !self.desktop.outputs[i].connected {
+            view.work_area = [0, 0, size[0] as i32, size[1] as i32];
+        }
+        let origin = self.wm.viewport(id).origin();
+        self.wm.set_viewport(
+            id,
+            axial_management::Rect::new(origin, size).ok_or("resized viewport outside World")?,
+        );
+        self.repoint_agents(id, time)?;
+        if self.desktop.active == id {
+            self.motion(self.desktop.pointer, None, time)?;
+        }
+        self.desktop.dirty |= Damage::OUTPUT;
         Ok(())
     }
 
@@ -924,42 +955,16 @@ impl<W: WindowManager> Runtime<W> {
                     if gpu_deadline.is_none() && !kms.connected(i) {
                         let change = kms.reconfigure(i, &modifiers, |info, targets| {
                             use crate::output::export;
-                            let [width, height] = self.renderer.replace_scanout(
+                            let size = self.renderer.replace_scanout(
                                 screen.targets,
                                 [export(&targets[0])?, export(&targets[1])?],
                             )?;
-                            Ok(OutputMode {
-                                width,
-                                height,
-                                ..info.mode
-                            })
+                            Ok((info.mode, size))
                         });
                         match change {
-                            Ok(Some(mode)) => {
+                            Ok(Some((mode, size))) => {
                                 screen.mode = mode;
-                                let id = self.desktop.outputs[i].viewport;
-                                let view = self
-                                    .desktop
-                                    .views
-                                    .get_mut(&id)
-                                    .expect("output viewport exists while its mode is updated");
-                                view.size = [mode.width, mode.height];
-                                let origin = self.wm.viewport(id).origin();
-                                self.wm.set_viewport(
-                                    id,
-                                    axial_management::Rect::new(origin, view.size)
-                                        .ok_or("resized viewport outside World")?,
-                                );
-                                view.work_area = [0, 0, mode.width as i32, mode.height as i32];
-                                self.repoint_agents(id, start.elapsed().as_millis() as u32)?;
-                                if self.desktop.active == id {
-                                    self.motion(
-                                        self.desktop.pointer,
-                                        None,
-                                        start.elapsed().as_millis() as u32,
-                                    )?;
-                                }
-                                self.desktop.dirty |= Damage::OUTPUT;
+                                self.resize_output(i, size, start.elapsed().as_millis() as u32)?;
                                 eprintln!(
                                     "axial: output {i} reconfigured to {}×{} at {} mHz",
                                     mode.width, mode.height, mode.refresh_millihz
@@ -975,6 +980,14 @@ impl<W: WindowManager> Runtime<W> {
                         self.desktop.outputs[i].connected = true;
                         screen.dirty = true;
                         screen.retry = Retry::default();
+                    }
+                    if self.desktop.outputs[i].connected {
+                        let rotation = scanout_rotation(self.control.output_transform(i));
+                        if self.renderer.rotation(screen.targets[0]) != rotation {
+                            let size = self.renderer.orient_scanout(screen.targets, rotation);
+                            self.resize_output(i, size, start.elapsed().as_millis() as u32)?;
+                            screen.dirty = true;
+                        }
                     }
                 }
                 if !self.desktop.outputs[self.desktop.active_output()].connected

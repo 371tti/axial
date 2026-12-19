@@ -170,11 +170,7 @@ impl ProtocolState {
             token,
         };
         if let Some((output, layer)) = self.layer_surfaces.get(&request.root) {
-            let size = output
-                .current_mode()
-                .expect("layer output has a mode")
-                .size
-                .to_logical(1);
+            let size = super::layout::logical_size(output).to_logical(1);
             let origin = smithay::desktop::layer_map_for_output(output)
                 .layer_geometry(layer)
                 .map(|rect| layer.bbox().loc - rect.loc)

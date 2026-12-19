@@ -2312,14 +2312,20 @@ mod output_management {
     }
 
     #[test]
-    fn only_apply_persists_positions_across_reversed_discovery_order() -> Result<()> {
+    fn only_apply_persists_layout_across_reversed_discovery_order() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
-        let file = dir.path().join("state/outputs.json");
+        let file = dir.path().join("outputs.json");
+        let saved = r#"{"DP-5-Viewport":[96,0],"DP-6-Viewport":[0,0]}"#;
+        std::fs::write(&file, saved)?;
         let socket = ListeningSocket::bind_absolute(path.clone())?;
         let mut server = test_server("DP-5-Viewport")?;
-        server.enable_output_management(file.clone());
+        server.enable_output_management(file.clone(), Default::default());
         server.add_output("DP-6-Viewport", MODE)?;
+        assert_eq!(
+            server.pointer_output(0, [1., 10.], [-5., 10.]),
+            (1, [91., 10.])
+        );
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();
@@ -2335,9 +2341,11 @@ mod output_management {
             config
                 .enable_head(&client.heads[0], &qh, ())
                 .set_position(0, 0);
-            config
-                .enable_head(&client.heads[1], &qh, ())
-                .set_position(0, -64);
+            let head = config.enable_head(&client.heads[1], &qh, ());
+            head.set_position(0, -96);
+            head.set_transform(wayland_client::protocol::wl_output::Transform::_90);
+            head.set_scale(1.);
+            head.set_custom_mode(96, 64, 59_997);
             if apply {
                 config.apply();
             } else {
@@ -2345,15 +2353,25 @@ mod output_management {
             }
             conn.flush()?;
             server.dispatch();
-            assert_eq!(file.exists(), apply);
+            if !apply {
+                assert_eq!(std::fs::read_to_string(&file)?, saved);
+            }
+            assert_eq!(
+                server.output_transform(1),
+                if apply {
+                    OutputTransform::_90
+                } else {
+                    OutputTransform::Normal
+                }
+            );
         }
         drop(server);
         let mut server = test_server("DP-6-Viewport")?;
-        server.enable_output_management(file);
+        server.enable_output_management(file, Default::default());
         server.add_output("DP-5-Viewport", MODE)?;
         assert_eq!(
             server.pointer_output(1, [10., 1.], [10., -5.]),
-            (0, [10., 59.])
+            (0, [10., 91.])
         );
         Ok(())
     }
@@ -2364,7 +2382,7 @@ mod output_management {
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
         let mut server = test_server("DP-5-Viewport")?;
-        server.enable_output_management(dir.path().join("outputs.json"));
+        server.enable_output_management(dir.path().join("outputs.json"), Default::default());
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();

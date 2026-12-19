@@ -1,10 +1,9 @@
 use std::{error::Error, ffi::OsString};
 
 pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
+pub use smithay::utils::Transform as OutputTransform;
 
-pub use axial_renderer::{
-    BezierSample, FADE_SHADER, GRID_SHADER, Rotation, ShaderId, ShaderSource,
-};
+pub use axial_renderer::{BezierSample, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource};
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
 pub use output::probe;

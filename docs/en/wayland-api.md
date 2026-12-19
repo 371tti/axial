@@ -1259,7 +1259,7 @@ Publishes v4 in the validation environment. Verified with Noctalia’s panel and
 
 ### wlr-output-management-unstable-v1
 
-Supports [physical output layout](outputs.md#physical-display-arrangement) in v1. Accepts position changes only and does not expose virtual outputs.
+Supports [physical output layout](outputs.md#physical-display-arrangement) through v3. Accepts position changes and quarter turns. Virtual outputs are excluded.
 
 - [x] `zwlr_output_manager_v1` Manages reading and changing the output device configuration.
 - [x] `zwlr_output_head_v1` Represents an output device’s identity and state.

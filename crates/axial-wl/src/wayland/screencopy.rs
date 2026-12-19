@@ -113,10 +113,7 @@ impl Copies {
                     generation: self.next_generation,
                     output: Some((global, output.clone())),
                     size: {
-                        let size = output
-                            .current_mode()
-                            .expect("output has a current mode")
-                            .size;
+                        let size = super::layout::logical_size(output);
                         [size.w as u32, size.h as u32]
                     },
                     viewers,
@@ -965,6 +962,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
             .output
             .current_mode()
             .expect("output has a current mode");
+        let size = super::layout::logical_size(&view.output);
         let (x, y) = capture_position(client, &view.output);
         output.geometry(
             x,
@@ -978,8 +976,8 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         );
         output.mode(
             wl_output::Mode::Current | wl_output::Mode::Preferred,
-            mode.size.w,
-            mode.size.h,
+            size.w,
+            size.h,
             mode.refresh,
         );
         if output.version() >= 4 {
@@ -1059,7 +1057,7 @@ impl Dispatch<XdgOutputs, ()> for ProtocolState {
                     .expect("output has viewport metadata")
                     .output;
                 let xdg = init.init(id, ());
-                let size = view.current_mode().expect("output has a current mode").size;
+                let size = super::layout::logical_size(view);
                 let (x, y) = capture_position(client, view);
                 xdg.logical_position(x, y);
                 xdg.logical_size(size.w, size.h);

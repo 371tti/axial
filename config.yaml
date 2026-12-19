@@ -15,7 +15,7 @@ preallocated_seats: 1   # Spare input seats advertised at startup. Viewport coun
 # Displays and layout
 decorations: none       # none or client (application title bars)
 grid: [120, 135]         # Width and height in logical pixels
-# Clockwise rotation per connector (0, 90, 180 or 270 degrees). Example {DP-2: 270}
+# Initial clockwise rotation for connectors without a saved layout (0, 90, 180 or 270 degrees). Example {DP-2: 270}
 rotations: {}
 
 # Keyboard

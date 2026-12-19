@@ -17,6 +17,7 @@ use smithay::{
             protocol::wl_output::Transform,
         },
     },
+    utils::Transform as Orientation,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -30,25 +31,77 @@ pub(super) struct Layout {
     serial: u32,
     clients: Vec<Binding>,
     path: Option<PathBuf>,
-    positions: BTreeMap<String, (i32, i32)>,
+    placements: BTreeMap<String, Placement>,
+    defaults: BTreeMap<String, Orientation>,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Placement {
+    x: i32,
+    y: i32,
+    #[serde(default, with = "rotation")]
+    transform: Orientation,
+}
+
+mod rotation {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn parse(value: u32) -> Option<Orientation> {
+        match value {
+            0 => Some(Orientation::Normal),
+            1 => Some(Orientation::_90),
+            2 => Some(Orientation::_180),
+            3 => Some(Orientation::_270),
+            _ => None,
+        }
+    }
+
+    pub fn serialize<S: Serializer>(t: &Orientation, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u32(Transform::from(*t) as u32)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Orientation, D::Error> {
+        parse(u32::deserialize(d)?)
+            .ok_or_else(|| serde::de::Error::custom("invalid output transform"))
+    }
+}
+
+pub(super) fn logical_size(output: &Output) -> smithay::utils::Size<i32, smithay::utils::Physical> {
+    let mode = output.current_mode().expect("output has a current mode");
+    output.current_transform().transform_size(mode.size)
 }
 
 impl Layout {
     pub(super) fn position(&self, name: &str) -> Option<(i32, i32)> {
-        self.positions.get(name).copied()
+        self.placements.get(name).map(|p| (p.x, p.y))
+    }
+
+    pub(super) fn orientation(&self, name: &str) -> Orientation {
+        self.placements
+            .get(name)
+            .map(|p| p.transform)
+            .or_else(|| self.defaults.get(name).copied())
+            .unwrap_or_default()
     }
 
     fn save(&mut self, heads: &HashMap<usize, Change>) -> io::Result<()> {
         // Preserve disconnected connectors. Commit the whole proposal before
         // announcing success or changing any live wl_output.
-        let mut next = self.positions.clone();
+        let mut next = self.placements.clone();
         for h in heads.values() {
-            let position = h
+            let (x, y) = h
                 .position
                 .unwrap_or_else(|| h.output.current_location().into());
-            next.insert(h.output.name(), position);
+            next.insert(
+                h.output.name(),
+                Placement {
+                    x,
+                    y,
+                    transform: h.transform.unwrap_or_else(|| h.output.current_transform()),
+                },
+            );
         }
-        if next == self.positions {
+        if next == self.placements {
             return Ok(());
         }
         let path = self
@@ -60,7 +113,7 @@ impl Layout {
         let file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(file.as_file(), &next)?;
         file.persist(path)?;
-        self.positions = next;
+        self.placements = next;
         Ok(())
     }
 }
@@ -98,29 +151,44 @@ impl Binding {
         head.current_mode(&mode);
         let p = output.current_location();
         head.position(p.x, p.y);
-        head.transform(Transform::Normal);
+        head.transform(output.current_transform().into());
         head.scale(1.);
         self.heads.insert(i, (head, mode));
     }
 }
 
 impl ProtocolState {
-    fn apply_positions(&mut self, heads: &HashMap<usize, Change>) {
+    fn apply_layout(&mut self, heads: &HashMap<usize, Change>) {
         let mut changed = false;
         for (&i, h) in heads {
-            if let Some((x, y)) = h.position
-                && h.output.current_location() != (x, y).into()
-            {
-                h.output
-                    .change_current_state(None, None, None, Some((x, y).into()));
-                for b in &self.layout.clients {
-                    let head = &b.heads[&i].0;
-                    if head.is_alive() {
+            let position = h
+                .position
+                .filter(|&p| h.output.current_location() != p.into());
+            let transform = h.transform.filter(|&t| t != h.output.current_transform());
+            if position.is_none() && transform.is_none() {
+                continue;
+            }
+            h.output
+                .change_current_state(None, transform, None, position.map(Into::into));
+            if transform.is_some() {
+                smithay::desktop::layer_map_for_output(&h.output).arrange();
+                self.events.push_back(super::WlEvent::LayersChanged);
+                let source = super::CaptureSource::Physical(i);
+                self.stop_source(source);
+                self.copies.publish(&self.display, source, &h.output);
+            }
+            for b in &self.layout.clients {
+                let head = &b.heads[&i].0;
+                if head.is_alive() {
+                    if let Some((x, y)) = position {
                         head.position(x, y);
                     }
+                    if let Some(t) = transform {
+                        head.transform(t.into());
+                    }
                 }
-                changed = true;
             }
+            changed = true;
         }
         if changed {
             self.layout.serial = self.layout.serial.wrapping_add(1);
@@ -157,18 +225,35 @@ impl ProtocolState {
 }
 
 impl WaylandControl {
-    pub fn enable_output_management(&mut self, path: PathBuf) {
+    pub fn output_transform(&self, i: usize) -> Orientation {
+        self.state.outputs[i].current_transform()
+    }
+
+    pub fn initial_transform(&self, name: &str) -> Orientation {
+        self.state.layout.orientation(name)
+    }
+
+    pub fn enable_output_management(
+        &mut self,
+        path: PathBuf,
+        defaults: BTreeMap<String, Orientation>,
+    ) {
         let layout = &mut self.state.layout;
         match fs::read(&path).and_then(|data| Ok(serde_json::from_slice(&data)?)) {
-            Ok(positions) => layout.positions = positions,
+            Ok(placements) => layout.placements = placements,
             Err(err) if err.kind() == io::ErrorKind::NotFound => (),
             Err(err) => eprintln!("Axial: cannot load {}: {err}", path.display()),
         }
         layout.path = Some(path);
+        layout.defaults = defaults;
         for output in &self.state.outputs {
-            if let Some(position) = layout.position(&output.name()) {
-                output.change_current_state(None, None, None, Some(position.into()));
-            }
+            let name = output.name();
+            output.change_current_state(
+                None,
+                Some(layout.orientation(&name)),
+                None,
+                layout.position(&name).map(Into::into),
+            );
         }
         self.state
             .display
@@ -185,7 +270,7 @@ impl WaylandControl {
         let bounds = |i: usize| {
             let o = &self.state.outputs[i];
             let p = o.current_location();
-            let s = o.current_mode().expect("output has a current mode").size;
+            let s = logical_size(o);
             (
                 [f64::from(p.x), f64::from(p.y)],
                 [f64::from(s.w), f64::from(s.h)],
@@ -319,9 +404,9 @@ struct Change {
     output: Output,
     position: Option<(i32, i32)>,
     mode: bool,
-    transform: bool,
+    transform: Option<Orientation>,
     scale: bool,
-    supported: bool,
+    unsupported: Option<&'static str>,
 }
 
 impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
@@ -364,13 +449,13 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                     None
                 };
                 let change = Change {
+                    unsupported: id.is_none().then_some("disabling an output"),
                     id,
                     output,
                     position: None,
                     mode: false,
-                    transform: false,
+                    transform: None,
                     scale: false,
-                    supported: true,
                 };
                 if p.heads.insert(i, change).is_some() {
                     config.post_error(config::Error::AlreadyConfiguredHead, "duplicate head");
@@ -386,18 +471,23 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                     config.cancelled();
                 } else if p.heads.len() != state.output_globals.iter().flatten().count() {
                     config.post_error(config::Error::UnconfiguredHead, "missing head");
-                } else if state.lock.is_some()
-                    || p.heads.values().any(|h| h.id.is_none() || !h.supported)
+                } else if state.lock.is_some() {
+                    config.failed();
+                } else if let Some((name, reason)) = p
+                    .heads
+                    .values()
+                    .find_map(|h| h.unsupported.map(|reason| (h.output.name(), reason)))
                 {
+                    eprintln!("Axial: rejected layout for {name}: {reason} is unsupported");
                     config.failed();
                 } else if matches!(request, Test) {
                     config.succeeded();
                 } else if let Err(err) = state.layout.save(&p.heads) {
-                    eprintln!("Axial: cannot save output positions: {err}");
+                    eprintln!("Axial: cannot save display layout: {err}");
                     config.failed();
                 } else {
                     config.succeeded();
-                    state.apply_positions(&p.heads);
+                    state.apply_layout(&p.heads);
                 }
             }
             _ => unreachable!(),
@@ -452,22 +542,31 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
                     );
                 }
                 let m = h.output.current_mode().expect("output has a current mode");
-                h.supported &= (width, height) == (m.size.w, m.size.h)
-                    && (refresh == 0 || refresh == m.refresh);
+                // Clients may round the displayed rate to hundredths of a Hz.
+                if (width, height) != (m.size.w, m.size.h) {
+                    h.unsupported = Some("changing resolution");
+                } else if refresh != 0 && refresh.abs_diff(m.refresh) > 5 {
+                    h.unsupported = Some("changing refresh rate");
+                }
                 std::mem::replace(&mut h.mode, true)
             }
             SetTransform { transform } => {
                 if matches!(transform, WEnum::Unknown(_)) {
                     head.post_error(prop::Error::InvalidTransform, "unknown transform");
                 }
-                h.supported &= transform == WEnum::Value(Transform::Normal);
-                std::mem::replace(&mut h.transform, true)
+                let Some(orientation) = rotation::parse(u32::from(transform)) else {
+                    h.unsupported = Some("a reflected transform");
+                    return;
+                };
+                h.transform.replace(orientation).is_some()
             }
             SetScale { scale } => {
                 if scale <= 0. {
                     head.post_error(prop::Error::InvalidScale, "invalid scale");
                 }
-                h.supported &= scale == 1.;
+                if scale != 1. {
+                    h.unsupported = Some("changing scale");
+                }
                 std::mem::replace(&mut h.scale, true)
             }
             _ => unreachable!(),

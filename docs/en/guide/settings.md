@@ -255,10 +255,19 @@ target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 1
 
 `--secondary connector Hz X Y` may be specified repeatedly. X and Y are the additional display's lower-left World coordinates. Right and up are positive. Negative coordinates are allowed. The central grid area aligns to the nearest intersection. Specify `0 0` to show the same area as the primary display. Each display has its own refresh cycle and Buffers.
 
-By default, Axial places new displays to the right of the primary, in argument order. Change physical display positions with a command such as `wlr-randr --output DP-6-Viewport --pos 0,-2160`. Negative Y is above. Axial saves positions by output name in `$XDG_STATE_HOME/axial/outputs.json` (normally `~/.local/state/axial/outputs.json`) and restores them on restart or reconnect. To reset the layout, exit Axial and delete that file. Camera positions do not change. Display mode changes are not supported.
+By default, new displays appear to the right of the primary. Use a Wayland output manager such as DMS, wdisplays or wlr-randr to position and rotate physical displays. To place a second 4K display in portrait orientation to the left of the primary, adjust the output name and rotation for your setup.
+
+```sh
+wlr-randr
+wlr-randr --output DP-6-Viewport --transform 270 --pos -2160,0
+```
+
+Negative coordinates place displays to the left or above. Keep all outputs enabled at scale 1 with their current resolution and refresh rate. An unsupported setting rejects the entire change. If you were sharing a display that you rotated, select it again.
+
+Axial saves positions and rotations by output name in `$XDG_STATE_HOME/axial/outputs.json` (normally `~/.local/state/axial/outputs.json`) and restores them on restart or reconnect. To reset the layout, exit Axial and delete that file. Rearranging displays leaves the cameras in place in the World.
 
 All physical displays share seat0. Move the pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
 
 If `--output`, `--secondary`, and `--hz` are all omitted, add displays connected to free connectors on the same card at the right after startup. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 
-Specify portrait displays in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.
+Set the initial rotation for displays without a saved layout in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.

@@ -671,14 +671,14 @@ impl WaylandControl {
                 .zip(&self.state.output_globals)
                 .filter(|(_, g)| g.is_some())
                 .map(|(o, _)| {
-                    i64::from(o.current_location().x)
-                        + i64::from(o.current_mode().expect("output has a current mode").size.w)
+                    i64::from(o.current_location().x) + i64::from(layout::logical_size(o).w)
                 })
                 .max()
                 .unwrap_or(0);
             (x.try_into()?, 0)
         };
         let output = Self::make_output(name, mode, position)?;
+        output.change_current_state(None, Some(self.initial_transform(name)), None, None);
         let global = output.create_global::<ProtocolState>(&self.state.display);
         self.state
             .copies
@@ -717,6 +717,12 @@ impl WaylandControl {
             mode,
             state.outputs[index].current_location().into(),
         )?;
+        output.change_current_state(
+            None,
+            Some(state.outputs[index].current_transform()),
+            None,
+            None,
+        );
         state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
         state
             .copies

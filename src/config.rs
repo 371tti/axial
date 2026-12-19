@@ -176,12 +176,12 @@ impl Config {
             }
         }
         for (name, degrees) in self.rotations {
-            use axial_core::Rotation;
+            use axial_core::OutputTransform;
             let rotation = match degrees {
-                0 => Rotation::Normal,
-                90 => Rotation::Clockwise,
-                180 => Rotation::Half,
-                270 => Rotation::Counterclockwise,
+                0 => OutputTransform::Normal,
+                90 => OutputTransform::_90,
+                180 => OutputTransform::_180,
+                270 => OutputTransform::_270,
                 _ => return Err(format!("rotations.{name} must be 0, 90, 180 or 270").into()),
             };
             options.rotations.insert(name, rotation);

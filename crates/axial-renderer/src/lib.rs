@@ -597,7 +597,11 @@ impl Renderer {
         self.targets.truncate(ids[0].index());
     }
 
-    /// Configure both scanout buffers before first use and return the logical viewport size.
+    pub fn rotation(&self, id: RenderTargetId) -> Rotation {
+        self.targets[id.index()].rotation
+    }
+
+    /// Set the transform for future submissions. In-flight readbacks retain their rotation.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
             self.invalidate(id);

@@ -50,8 +50,8 @@ Advertise output management up to v3 and create heads and modes at the version n
 
 - Represent arrangement by each physical display's top-left position and logical dimensions after rotation and scale. Use Wayland's rightward, downward-positive coordinates and allow negative positions. `wl_output`, `xdg-output`, and pointer transitions between displays all use the same arrangement.
 - `set_position` changes only the relative positions of physical displays. Preserve World `Viewport.rect`s, Windows, and Seat assignments. Camera panning and zoom do not affect physical display arrangement.
-- Initially support position changes only. `test` validates without changing arrangement. `apply` applies all displays together. Return `cancelled` if the configuration is stale, or `failed` if it contains unsupported changes, and preserve the existing arrangement.
-- On physical output `apply`, atomically save positions by output name to `$XDG_STATE_HOME/axial/outputs.json`. Keep entries for disconnected connectors. Restore saved positions at startup and when adding a display. Return `failed` and retain the live layout on write failure. Never save on `test`.
+- Accept position changes and rotations of 0, 90, 180 and 270 degrees. Keep the physical Mode and use the rotated logical size for the Viewport, panels, pointer and screen sharing. Reject changes to resolution, refresh rate or scale, mirrored transforms and requests to disable an output. `test` validates without changing arrangement. `apply` applies all displays together. Return `cancelled` if the configuration is stale, or `failed` if it contains unsupported changes, and preserve the existing arrangement.
+- On physical output `apply`, atomically save positions and rotations by output name to `$XDG_STATE_HOME/axial/outputs.json`. Keep entries for disconnected connectors. Restore saved positions at startup and when adding a display. Return `failed` and retain the live layout on write failure. Never save on `test`.
 
 ## Output Hotplug
 
