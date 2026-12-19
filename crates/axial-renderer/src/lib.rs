@@ -210,17 +210,16 @@ struct PushConstants {
 }
 
 enum CopyTo {
-    Host(Buffer),
-    Dmabuf(TextureRef),
+    Host(Buffer, [u32; 4]),
+    Dmabuf(TextureRef, vk::Rect2D),
 }
 
 struct Submission {
     target: RenderTargetId,
-    frame_id: u64,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
     textures: Vec<TextureRef>,
-    readback: Option<Buffer>,
+    readback: Option<Readback>,
     sync_semaphores: Vec<vk::Semaphore>,
 }
 
@@ -256,6 +255,20 @@ impl Rotation {
 }
 
 impl RenderTarget {
+    fn validate_region(&self, [x, y, w, h]: [u32; 4]) -> Result<()> {
+        let size = self.logical_extent();
+        if x >= size.width
+            || y >= size.height
+            || w == 0
+            || h == 0
+            || w > size.width - x
+            || h > size.height - y
+        {
+            return Err("invalid capture region".into());
+        }
+        Ok(())
+    }
+
     fn logical_extent(&self) -> vk::Extent2D {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         match self.rotation {
@@ -269,7 +282,7 @@ impl RenderTarget {
 }
 
 struct RenderTarget {
-    previous: Option<DrawSnapshot>,
+    previous: Option<Rc<DrawSnapshot>>,
     rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
@@ -354,7 +367,7 @@ pub struct CompletedFrame {
 /// Completed GPU buffer. Keep it separate from the next submission until consumed.
 pub struct Readback {
     rotation: Rotation,
-    width: usize,
+    pub region: [u32; 4],
     frame_id: u64,
     buffer: Buffer,
 }
@@ -903,12 +916,19 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
         destination: TextureRef,
+        region: [u32; 4],
     ) -> Result<()> {
+        let target = &self.targets[RenderTargetId::VIRTUAL.index()];
+        target.validate_region(region)?;
+        let area = target
+            .bounds(region.map(|v| v as f32))
+            .expect("validated capture region")
+            .rect();
         self.submit(
             RenderTargetId::VIRTUAL,
             items,
             time,
-            Some(CopyTo::Dmabuf(destination)),
+            Some(CopyTo::Dmabuf(destination, area)),
         )
         .map(|_| ())
     }
@@ -921,13 +941,24 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
     ) -> Result<u64> {
-        let extent = self
+        self.read_region(id, items, time, None)
+    }
+
+    pub fn read_region(
+        &mut self,
+        id: RenderTargetId,
+        items: &[DrawItem],
+        time: f32,
+        region: Option<[u32; 4]>,
+    ) -> Result<u64> {
+        let target = self
             .targets
             .get(id.index())
-            .ok_or("render target is not enabled")?
-            .image
-            .extent;
-        let len = byte_len(extent.width, extent.height)?;
+            .ok_or("render target is not enabled")?;
+        let extent = target.logical_extent();
+        let region = region.unwrap_or([0, 0, extent.width, extent.height]);
+        target.validate_region(region)?;
+        let len = byte_len(region[2], region[3])?;
         if id != RenderTargetId::VIRTUAL && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture)
         {
             return Err("scanout capture was not enabled".into());
@@ -936,7 +967,7 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(id, items, time, Some(CopyTo::Host(buffer)))
+        self.submit(id, items, time, Some(CopyTo::Host(buffer, region)))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
@@ -1021,17 +1052,10 @@ impl Renderer {
         for semaphore in &submission.sync_semaphores {
             unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
         }
-        let target = &self.targets[submission.target.index()];
-        let readback = submission.readback.map(|buffer| Readback {
-            rotation: target.rotation,
-            width: target.logical_extent().width as usize,
-            frame_id: submission.frame_id,
-            buffer,
-        });
         CompletedFrame {
             gpu_time: None,
             target: submission.target,
-            readback,
+            readback: submission.readback,
         }
     }
 
@@ -1044,9 +1068,12 @@ impl Renderer {
         if !frame.buffer.belongs_to(&self.vulkan) {
             return Err("readback belongs to another renderer".into());
         }
-        let result = frame
-            .buffer
-            .read(|pixels| consume(frame.frame_id, &frame.rotation.upright(frame.width, pixels)));
+        let result = frame.buffer.read(|pixels| {
+            consume(
+                frame.frame_id,
+                &frame.rotation.upright(frame.region[2] as usize, pixels),
+            )
+        });
         const MAX_CACHED_READBACK_BUFFERS: usize = 4;
         if self.readback_buffers.len() < MAX_CACHED_READBACK_BUFFERS
             || self.readback_buffers.contains_key(&frame.buffer.len)

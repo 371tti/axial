@@ -226,10 +226,25 @@ impl CaptureSource {
     }
 }
 
+// Advance the session baseline only when the client actually receives ready.
+struct Progress {
+    dirty: AtomicBool,
+    previous: Mutex<Option<Arc<()>>>,
+}
+
+impl Progress {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            dirty: AtomicBool::new(true),
+            previous: Mutex::default(),
+        })
+    }
+}
+
 struct FrameData {
     viewport: SourceBinding,
     cursor: bool,
-    dirty: Arc<AtomicBool>,
+    progress: Arc<Progress>,
     attachment: Mutex<Attachment>,
 }
 
@@ -240,7 +255,7 @@ fn full_region([w, h]: [u32; 2]) -> Region {
 }
 
 enum CopyFrame {
-    Ext(Frame, Arc<AtomicBool>),
+    Ext(Frame, Arc<Progress>),
     Wlr(wlr::Frame, Region),
 }
 
@@ -254,14 +269,14 @@ impl CopyFrame {
 
     fn dirty(&self) -> bool {
         match self {
-            Self::Ext(_, dirty) => dirty.load(Relaxed),
+            Self::Ext(_, progress) => progress.dirty.load(Relaxed),
             Self::Wlr(..) => true,
         }
     }
 
     fn set_dirty(&self, value: bool) {
-        if let Self::Ext(_, dirty) = self {
-            dirty.store(value, Relaxed);
+        if let Self::Ext(_, progress) = self {
+            progress.dirty.store(value, Relaxed);
         }
     }
 
@@ -272,14 +287,17 @@ impl CopyFrame {
         }
     }
 
-    fn ready(self, [w, h]: [u32; 2], now: Duration) {
+    fn ready(self, update: Update, now: Duration) {
         let hi = (now.as_secs() >> 32) as u32;
         let lo = now.as_secs() as u32;
         let nsec = now.subsec_nanos();
         match self {
-            Self::Ext(frame, _) => {
+            Self::Ext(frame, progress) => {
+                *progress.previous.lock().expect("capture history") = update.next;
                 frame.transform(wl_output::Transform::Normal);
-                frame.damage(0, 0, w as i32, h as i32);
+                if let Some(region) = update.source {
+                    frame.damage(region.loc.x, region.loc.y, region.size.w, region.size.h);
+                }
                 frame.presentation_time(hi, lo, nsec);
                 frame.ready();
             }
@@ -288,7 +306,15 @@ impl CopyFrame {
     }
 }
 
+#[derive(Default)]
+struct Update {
+    next: Option<Arc<()>>,
+    source: Option<Region>,
+    buffer: Option<Region>,
+}
+
 struct CopyRequest {
+    update: Update,
     cursor: bool,
     viewport: CaptureSource,
     frame: CopyFrame,
@@ -310,7 +336,8 @@ impl CopyRequest {
         self.viewport == source
             && self.destination.is_none()
             && self.frame.is_alive()
-            && (!matches!(source, CaptureSource::Window(_)) || self.frame.dirty())
+            && (self.frame.dirty()
+                || (!matches!(source, CaptureSource::Window(_)) && self.update.buffer.is_some()))
     }
 
     fn needs_gpu_copy(&self, source: CaptureSource) -> bool {
@@ -322,13 +349,14 @@ impl CopyRequest {
 }
 
 struct Capture {
-    dirty: Arc<AtomicBool>,
+    progress: Arc<Progress>,
     cursor: bool,
     viewport: SourceBinding,
     current: Mutex<Option<Frame>>,
 }
 #[derive(Default)]
 struct Attachment {
+    damage: Option<Region>,
     buffer: Option<WlBuffer>,
     captured: bool,
 }
@@ -452,7 +480,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                         cursor: options.contains(manager::Options::PaintCursors),
                         viewport: viewport.clone(),
                         current: Mutex::default(),
-                        dirty: Arc::new(AtomicBool::new(true)),
+                        progress: Progress::new(),
                     },
                 );
                 let Some((viewport, _)) = viewport.filter(|(v, g)| state.current_source(*v, g))
@@ -492,7 +520,7 @@ impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
                     viewport: None,
                     cursor: false,
                     current: Mutex::default(),
-                    dirty: Arc::new(AtomicBool::new(true)),
+                    progress: Progress::new(),
                 },
             );
             if std::mem::replace(
@@ -542,7 +570,7 @@ impl Dispatch<Session, Capture> for ProtocolState {
                 FrameData {
                     viewport: data.viewport.clone(),
                     cursor: data.cursor,
-                    dirty: data.dirty.clone(),
+                    progress: data.progress.clone(),
                     attachment: Mutex::default(),
                 },
             ));
@@ -558,7 +586,7 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
         FrameData {
             viewport,
             cursor,
-            dirty,
+            progress,
             attachment,
         }: &FrameData,
         _: &DisplayHandle,
@@ -583,6 +611,18 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 height,
             } if x < 0 || y < 0 || width <= 0 || height <= 0 => {
                 frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage")
+            }
+            frame::Request::DamageBuffer {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let region = Region::new(
+                    (x, y).into(),
+                    (width.min(i32::MAX - x), height.min(i32::MAX - y)).into(),
+                );
+                data.damage = Some(data.damage.map_or(region, |old| old.merge(region)));
             }
             frame::Request::Capture => {
                 data.captured = true;
@@ -613,9 +653,13 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                     None
                 };
                 state.copies.enqueue(CopyRequest {
+                    update: Update {
+                        buffer: data.damage,
+                        ..Default::default()
+                    },
                     viewport: *viewport,
                     cursor: *cursor,
-                    frame: CopyFrame::Ext(frame.clone(), dirty.clone()),
+                    frame: CopyFrame::Ext(frame.clone(), progress.clone()),
                     buffer,
                     destination,
                     generation: generation.clone(),
@@ -771,6 +815,7 @@ impl WaylandControl {
                     session
                         .data::<Capture>()
                         .expect("capture session has capture state")
+                        .progress
                         .dirty
                         .store(true, Relaxed);
                 }
@@ -824,7 +869,7 @@ impl WaylandControl {
         if !self.state.current_source(req.viewport, &req.generation) {
             req.frame.failed(frame::FailureReason::Stopped);
         } else if let Some(now) = timestamp.filter(|_| req.buffer.is_alive()) {
-            req.frame.ready(req.size, now);
+            req.frame.ready(req.update, now);
         } else {
             req.frame.set_dirty(true);
             req.frame.failed(frame::FailureReason::Unknown);
@@ -853,7 +898,66 @@ impl WaylandControl {
         copies.submitted.len() > before
     }
 
-    pub fn finish_screencopy(&mut self, output: usize, pixels: Option<&[u8]>, now: Duration) {
+    // ext clients report accumulated damage since this particular destination
+    // was last used. Its union with session damage is sufficient even for a pool.
+    pub fn copy_region(
+        &mut self,
+        source: CaptureSource,
+        gpu: bool,
+        next: &Arc<()>,
+        mut changes: impl FnMut(&Arc<()>, [u32; 2]) -> Option<[u32; 4]>,
+    ) -> Option<[u32; 4]> {
+        let copies = &mut self.state.copies;
+        let jobs = if gpu {
+            copies.gpu.as_mut_slice()
+        } else {
+            &mut copies.submitted[..]
+        };
+        jobs.iter_mut()
+            .filter(|job| job.viewport == source)
+            .map(|job| {
+                let CopyFrame::Ext(_, progress) = &job.frame else {
+                    return job.region();
+                };
+                let full = full_region(job.size);
+                // Only ready() installs the replacement. An interrupted copy
+                // leaves no usable baseline for the next destination.
+                let previous = progress.previous.lock().expect("capture history").take();
+                job.update.next = Some(next.clone());
+                job.update.source = match previous.as_ref() {
+                    None => Some(full),
+                    Some(token) => changes(token, job.size).map(|[x, y, w, h]| {
+                        Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into())
+                    }),
+                };
+                let area = job
+                    .update
+                    .buffer
+                    .and_then(|r| full.intersection(r))
+                    .into_iter()
+                    .chain(job.update.source)
+                    .reduce(Region::merge)
+                    .unwrap_or(full);
+                job.update.buffer = Some(area);
+                area
+            })
+            .reduce(Region::merge)
+            .map(|r| {
+                [
+                    r.loc.x as u32,
+                    r.loc.y as u32,
+                    r.size.w as u32,
+                    r.size.h as u32,
+                ]
+            })
+    }
+
+    pub fn finish_screencopy(
+        &mut self,
+        output: usize,
+        pixels: Option<([u32; 4], &[u8])>,
+        now: Duration,
+    ) {
         for req in self
             .state
             .copies
@@ -864,25 +968,30 @@ impl WaylandControl {
                 req.frame.set_dirty(true);
                 continue;
             }
-            let [w, h] = req.size;
-            let pitch = w as usize * 4;
-            let Some(src) =
-                pixels.filter(|src| req.buffer.is_alive() && src.len() == pitch * h as usize)
-            else {
+            let destination = req.region();
+            let region = req.update.buffer.unwrap_or(destination);
+            let Some(([sx, sy, w, _], src)) = pixels.filter(|&([x, y, w, h], src)| {
+                let source = Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into());
+                req.buffer.is_alive()
+                    && source.contains_rect(region)
+                    && destination.contains_rect(region)
+                    && src.len() == w as usize * h as usize * 4
+            }) else {
                 req.frame.failed(frame::FailureReason::Unknown);
                 req.frame.set_dirty(true);
                 continue;
             };
-            let region = req.region();
+            let pitch = w as usize * 4;
             let row = region.size.w as usize * 4;
-            let x = region.loc.x as usize * 4;
+            let x = (region.loc.x as usize - sx as usize) * 4;
+            let y = region.loc.y as usize - sy as usize;
+            let offset = region.loc - destination.loc;
             let copied = with_buffer_contents_mut(&req.buffer, |dst, _, data| {
-                let lines = src
-                    .chunks_exact(pitch)
-                    .skip(region.loc.y as usize)
-                    .take(region.size.h as usize);
+                let lines = src.chunks_exact(pitch).skip(y).take(region.size.h as usize);
                 for (y, line) in lines.enumerate() {
-                    let offset = data.offset as usize + y * data.stride as usize;
+                    let offset = data.offset as usize
+                        + (offset.y as usize + y) * data.stride as usize
+                        + offset.x as usize * 4;
                     // SAFETY: Smithay validates the pool extent at creation. Enqueue
                     // matched immutable SHM dimensions to the clipped source region.
                     unsafe {
@@ -906,7 +1015,7 @@ impl WaylandControl {
                     now.as_nanos()
                 );
             }
-            req.frame.ready(req.size, now);
+            req.frame.ready(req.update, now);
         }
     }
 }

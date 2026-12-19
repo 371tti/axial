@@ -100,13 +100,17 @@ Core に実画面・仮想画面で共通の取得処理を設ける。公開側
 
 Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_v1` を使う。取得を許可された Toplevel 自体を取得元とし、他の Window が重なってもその内容を混ぜない。許可された Portal にだけ公開する。Window Geometry 内の本体とサブサーフェスを合成し、サイズ変更時は取得先の寸法を再通知する。アンマップ時に取得を終了する。転送は Viewport 取得と共通にする。個別 Window は物理出力に紐づかないので[画面ロック](wayland.md#画面ロック)中も取得できる。
 
+範囲撮影では指定した論理矩形を出力回転に合わせて変換し、GPU から該当部分だけを読み戻す。同時に処理する複数の要求は外接矩形にまとめ、取得先ごとに切り出す。
+
+連続取得ではセッションが最後に `ready` を返した画像を基準に差分を求め、`damage` で知らせる。クライアントは取得先ごとに前回使用後の変更を `damage_buffer` で申告し、初回は全面を指定する。SHM と DMA-BUF は両方の差分を含む矩形を転送する。基準がない場合と転送失敗後は全面を転送する。
+
 ### 現行の読み戻しと Headless
 
 物理出力 ID と仮想 Viewport ID を区別する。物理出力の取得要求は対象の Mode で受け付ける。実画面と共有する画像は当該出力の PageFlip 完了時に返す。カーソル除外の取得専用画像は画面へ提出せず、GPU 完了時に返す。異なる出力の完了順序には依存しない。
 
 `render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に読み取れるデータは Frame ID と上から下に詰めた BGRA8 である。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
 
-Headless は DRM、VT、libinput を開かず、同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
+Headless は KMS、VT、libinput を使わず、Explicit Sync には DRM Render Node を使う。通常と同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
 Wayland の取得先は XRGB8888 の `wl_shm` と単一 plane の DMA-BUF に対応する。DMA-BUF は [取り込み](buffers.md#linux-dma-buf) と GPU 転送先の両方に対応する modifier を通知する。実画面・仮想画面ともに正立した取得用 Target から GPU 内でコピーする。出力先の先行読み書きを待ち、外部への所有権返却と GPU 完了後にだけ `ready` を返す。次の要求は画面に変化があるまで保留できる。
 

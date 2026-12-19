@@ -467,22 +467,34 @@ impl Desktop {
         let mut pixels = vec![0; (w * h * 3) as usize];
         let mut changed = false;
         loop {
-            timeout(Duration::from_secs(3), self.screen(source).capture.next())
+            if let Some(end) = deadline {
+                tokio::select! {
+                    biased;
+                    _ = reply.closed() => return Ok(None),
+                    _ = sleep_until(end) => {
+                        pixels.copy_from_slice(&self.last.as_ref().expect("validated observation").pixels);
+                        break;
+                    }
+                    result = self.screen(source).capture.next() => result?,
+                }
+            } else {
+                timeout(
+                    Duration::from_secs(3),
+                    self.screen(source).capture.snapshot(),
+                )
                 .await
                 .context("capture timed out")??;
+            }
             if reply.is_closed() {
                 return Ok(None);
             }
             read_rgb(&self.screen(source).file, width, region, &mut pixels)?;
-            let Some(end) = deadline else { break };
-            changed = self.last.as_ref().expect("validated observation").pixels != pixels;
-            if changed || Instant::now() >= end {
+            if deadline.is_none() {
                 break;
             }
-            let next = end.min(Instant::now() + Duration::from_millis(50));
-            tokio::select! {
-                _ = reply.closed() => return Ok(None),
-                _ = sleep_until(next) => {}
+            changed = self.last.as_ref().expect("validated observation").pixels != pixels;
+            if changed {
+                break;
             }
         }
         let mut encoding = tokio::task::spawn_blocking(move || encode(pixels, w, h));

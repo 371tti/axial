@@ -9,8 +9,8 @@ use std::{
 use ash::vk;
 
 use super::{
-    Buffer, Content, CopyTo, DrawItem, MAX_DRAW_ITEMS, PushConstants, RenderTarget, RenderTargetId,
-    Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
+    Buffer, Content, CopyTo, DrawItem, MAX_DRAW_ITEMS, PushConstants, Readback, RenderTarget,
+    RenderTargetId, Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
 };
 
 fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
@@ -38,6 +38,21 @@ struct Draw<'a> {
 }
 
 impl Renderer {
+    pub(super) fn nonlocal(&self, items: &[DrawItem]) -> Option<&'static str> {
+        items.iter().find_map(|item| {
+            if self.pipelines.get(item.shader.0).is_none_or(|p| !p.bounded) {
+                Some("shader")
+            } else if item
+                .transition
+                .is_some_and(|t| t.easing.y.iter().any(|y| !(0.0..=1.).contains(y)))
+            {
+                Some("transition")
+            } else {
+                None
+            }
+        })
+    }
+
     pub(super) fn submit(
         &mut self,
         id: RenderTargetId,
@@ -90,27 +105,21 @@ impl Renderer {
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
         let started = self.timing.map(|_| std::time::Instant::now());
-        let nonlocal = items.iter().find_map(|item| {
-            if self.pipelines.get(item.shader.0).is_none_or(|p| !p.bounded) {
-                Some("shader")
-            } else if item
-                .transition
-                .is_some_and(|t| t.easing.y.iter().any(|y| !(0.0..=1.).contains(y)))
-            {
-                Some("transition")
-            } else {
-                None
-            }
-        });
+        let nonlocal = self.nonlocal(items);
         let local = nonlocal.is_none();
-        let redraw = target.damage(items, local, &self.pipelines);
+        let redraw = target.damage(
+            items,
+            target.previous.as_deref().filter(|_| local),
+            &self.pipelines,
+        );
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len());
         let mut slots = HashMap::new();
         let mut aliases = Vec::new();
         for item in items {
             let texture = self.validate_item(item)?;
-            if matches!(&copy, Some(CopyTo::Dmabuf(dst)) if dst.image.view == texture.image.view) {
+            if matches!(&copy, Some(CopyTo::Dmabuf(dst, _)) if dst.image.view == texture.image.view)
+            {
                 return Err("aliased DMA-BUF capture destination".into());
             }
             let mask = if local {
@@ -147,7 +156,7 @@ impl Renderer {
         }
 
         let destination = match &copy {
-            Some(CopyTo::Dmabuf(dst)) => {
+            Some(CopyTo::Dmabuf(dst, _)) => {
                 if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
                     return Err("invalid DMA-BUF capture destination".into());
                 }
@@ -183,8 +192,8 @@ impl Renderer {
                 self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
             }
             match &copy {
-                Some(CopyTo::Host(buffer)) => self.copy_readback(target, buffer),
-                Some(CopyTo::Dmabuf(dst)) => self.copy_dmabuf(target, dst),
+                Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, *region),
+                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(target, dst, *area),
                 None => {}
             }
             if foreign {
@@ -231,7 +240,13 @@ impl Renderer {
                             .map(|(buffer, _)| buffer.len as u64)
                     })
                     .sum(),
-                copy_bytes: if copy.is_some() { pixels * 4 } else { 0 },
+                copy_bytes: match &copy {
+                    Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
+                    Some(CopyTo::Dmabuf(_, area)) => {
+                        u64::from(area.extent.width) * u64::from(area.extent.height) * 4
+                    }
+                    None => 0,
+                },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }
@@ -248,8 +263,13 @@ impl Renderer {
             };
             self.next_frame_id = self.next_frame_id.wrapping_add(1);
             let readback = match copy {
-                Some(CopyTo::Host(buffer)) => Some(buffer),
-                Some(CopyTo::Dmabuf(dst)) => {
+                Some(CopyTo::Host(buffer, region)) => Some(Readback {
+                    buffer,
+                    region,
+                    rotation: self.targets[id.index()].rotation,
+                    frame_id,
+                }),
+                Some(CopyTo::Dmabuf(dst, _)) => {
                     textures.push(dst);
                     None
                 }
@@ -258,7 +278,6 @@ impl Renderer {
             textures.extend(aliases);
             self.in_flight = Some(Submission {
                 target: id,
-                frame_id,
                 _image: target_image,
                 textures,
                 readback,
@@ -275,9 +294,12 @@ impl Renderer {
         }
         let snapshot_start = self.timing.map(|_| std::time::Instant::now());
         if local {
-            self.targets[id.index()]
-                .previous
-                .get_or_insert_default()
+            let previous = self.targets[id.index()].previous.get_or_insert_default();
+            if Rc::get_mut(previous).is_none() {
+                *previous = Rc::default();
+            }
+            Rc::get_mut(previous)
+                .expect("unshared draw snapshot")
                 .remember(items);
         } else {
             self.invalidate(id);
@@ -521,7 +543,7 @@ impl Renderer {
         );
     }
 
-    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture) {
+    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture, area: vk::Rect2D) {
         self.prepare_copy(target);
         let image = dst.image.handle;
         let queue = self.vulkan.queue_family;
@@ -537,11 +559,7 @@ impl Renderer {
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
         );
         // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
-        self.copy_image(
-            target,
-            image,
-            vk::Rect2D::default().extent(target.logical_extent()),
-        );
+        self.copy_image(target, image, area);
         self.barrier(
             image_barrier(image)
                 .src_queue_family_index(queue)
@@ -553,7 +571,11 @@ impl Renderer {
         );
     }
 
-    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer) {
+    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, region: [u32; 4]) {
+        let area = target
+            .bounds(region.map(|v| v as f32))
+            .expect("validated capture region")
+            .rect();
         self.prepare_copy(target);
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
@@ -571,7 +593,16 @@ impl Renderer {
                 target.image.handle,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 buffer.handle,
-                &[copy_region(target.image.extent)],
+                &[copy_region(vk::Extent3D {
+                    width: area.extent.width,
+                    height: area.extent.height,
+                    depth: 1,
+                })
+                .image_offset(vk::Offset3D {
+                    x: area.offset.x,
+                    y: area.offset.y,
+                    z: 0,
+                })],
             );
             device.cmd_pipeline_barrier2(
                 self.command_buffer,

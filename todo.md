@@ -8,65 +8,7 @@
 
 実機確認は **#45 → #78 → #81** を優先する。#77・#80・#79 は同じ MCP 接続で、#82・#83 は複数画面でまとめて確認できる。#76 は独立して確認する。#44 は Windows の計測結果が揃い次第 P1 として再開する。
 
-### 省電力環境での描画と応答性
-
-**#84 で基準を取る → #85・#86 で起床と不要な提出を減らす → #87 で変更範囲を確定 → #88・#89 で転送と合成を削減 → #90・#91・#92・#93 は計測上の負荷順**。#94 は #84 と並行し、比較中は GPU を固定する。#95 は #85 と並行して設計し、#87・#90 より先にクライアント画像の同期と解放条件を確定する。
-
-省電力時も前面の入力応答と出力ごとの更新頻度を維持する。合成 FPS・解像度・画質の一律引き下げは行わない。単一 GPU・単一 Graphics Queue・同時提出 1 件を維持し、GPU 完了と PageFlip を区別する。初期仕様を変更する項目は実装と同時に日英の仕様書も更新する。
-
-- [ ] **#84 P1 電力と応答性を同じ操作で比較できるようにする**　[既存の計測](docs/jp/guide/testing.md)・[stats.rs](crates/axial-core/src/stats.rs)
-  - [x] `--stats-csv` の CPU・GPU 時間、再描画理由、画素数を活用し、起床理由と回数、提出・表示件数、転送バイト数、全面描画の理由を補う。描画ゼロの区間も集計し、計測自体で定期起床させない。
-  - [ ] 実機で Release・同じ輝度・出力設定と操作列を使い、通常／省電力の各モードで改修前後を比較。静止、カーソル、端末の部分更新、パン・ズーム、動画＋静止画面、画面共有を分ける。平均電力、出力別の入力→表示 p95・更新期限超過率を比較し、計測不能は N/A。電力の測定対象と GPU・ドライバも残す。応答性を維持でき、消費電力または対象処理の削減が測定のばらつきを超える変更を採用する。
-
-- [ ] **#85 P1 GPU 完了待ちの定周期起床を削減**　[イベントループ](crates/axial-core/src/runtime.rs)・[同期条件](docs/jp/buffers.md)
-  - [x] 提出後だけ専用スレッドで Fence を待ち、完了時に EventLoop を起こす。2 ms タイマーと他のイベントごとの Fence 照会を廃止。タイムアウトでは再利用しない。
-  - [ ] 実機で軽負荷・低クロック動作・異なるリフレッシュレートの同時出力 の起床数と提出→PageFlip 遅延を比較。VT 切替・終了・完了遅延でも通知の取りこぼしや早期解放がないことを確認する。
-
-- [ ] **#95 P1 Wayland Explicit Sync（`linux-drm-syncobj-v1`）**　[同期仕様](docs/jp/buffers.md#explicit-sync)・[対応表](docs/jp/wayland-api.md#linux-drm-syncobj-v1)
-  - [x] 選択した GPU で DRM Timeline の取り込み・待機・通知を確認する。Smithay の対応機能を調べ、Axial の Surface Commit と Buffer 寿命に接続する。全経路が揃うまで Global を公開しない。
-  - [x] 非 NULL の Attach に限り Acquire／Release の両点を要求する。同一 Timeline の順序違反、重複作成、無効な FD、未対応 Buffer を検証する。明示同期を使わない Surface では従来の暗黙同期を維持する。
-  - [x] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
-  - [ ] 再 Attach、複数画面・キャプチャ、描画前の差し替え、Surface 破棄・切断で Commit ごとの Release 点に早期通知・欠落がないことを確認する。#87・#90 の描画省略時も同じ条件を守る。
-  - [ ] 実機で対応クライアントのプロトコル利用を確認し、暗黙同期との混在、Acquire の遅延、VT 復帰を試す。画面破損や停止がないことを確認し、#84 の指標で比較する。
-
-- [ ] **#86 P1 画素が変わらない Frame Callback だけで合成を続けない**　[描画需要](docs/jp/frames.md)・[demand.rs](crates/axial-core/src/runtime/demand.rs)
-  - [x] 可視 Surface の Callback 進行と再描画需要を分ける。表示済み内容に変更がなければ不要な GPU 提出・Flip を省く。通知を出力の更新間隔に合わせ、実際に提示していない更新へ Presentation Feedback を成功として返さない。
-  - [ ] 実機で静止、Callback のみ、完全遮蔽、サムネイルのみ、複数出力への同時表示を比較。通常範囲の動画・入力を遅らせず、復帰時の更新停止・二重通知・空回りがないことを確認する。
-
-- [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)
-  - [x] `damage` と `damage_buffer` を Commit 単位で確定する。Surface 座標と Buffer 座標を区別し、Scale・Transform・切り出し・ズーム・出力回転を反映して外側に丸める。移動・削除では旧領域も含める。
-  - [x] 各描画先が前回使われてからの変更を累積する。複数 Commit の統合、交互バッファ、再 Attach、未提出・失敗時に差分を失わない。初回や履歴が無効な場合は全域を更新する。
-  - [ ] 全面合成と画素比較し、実機でも負座標・端の 1 px・縦横混在・VT 復帰で残像がないことを確認する。
-
-- [ ] **#88 P1 SHM の CPU コピーと GPU Upload を部分更新する**　#87 依存・[バッファ寿命](docs/jp/buffers.md)
-  - [x] 前の確定内容を保持できる場合だけ変更行・領域を Staging にコピーし、対応範囲を GPU に転送する。Stride・Offset・非 Coherent メモリの Flush を正しく扱う。提出中・他 Surface・終了アニメーションが参照する画像は上書きしない。
-  - [ ] 実機で端末の点滅カーソルとスクロールの CPU／GPU 転送量を比較。異なる SHM バッファの交互利用・再利用でも未変更部分と Release の時点を保証する。
-
-- [ ] **#89 P1 離れた変更を巨大な一矩形にまとめない**　#87 依存・[damage.rs](crates/axial-renderer/src/damage.rs)
-  - [x] 重複しない少数の矩形で合成し、矩形数・面積と描画コストに応じて統合する。交差しない描画項目を除き、半透明の重複描画を防ぐ。
-  - [ ] 実機で全面更新が安い場合の切替点を測る。
-  - [ ] 実機で 4K の対角にある時計とカーソル、複数 Seat、重なった半透明 Window を比較。全面合成と一致し、再描画率の低下が CPU 記録時間の悪化で相殺されないことを確認する。
-
-- [ ] **#90 P2 描画に使わない GPU リソースの準備と同期を省く**　#89 依存・[commands.rs](crates/axial-renderer/src/commands.rs)
-  - [x] 差分判定より前に全項目から作る Texture 一覧を見直す。実際に読む画像に合わせて Descriptor 更新・Upload・DMA-BUF の sync file 取得と Semaphore 生成を絞る。転送先の待機と FOREIGN 所有権移譲は別途維持する。
-  - [ ] 実機で多数の静止 Window 上のポインター移動と動画再生を比較。未使用画像の初回利用、再 Attach、切断時の同期と寿命を Synchronization Validation でも確認する。
-
-- [ ] **#91 P2 画面取得の全面コピーと不要な再取得を削減**　#87 依存・[screencopy.rs](crates/axial-wl/src/wayland/screencopy.rs)・[取得側](crates/axial-desktop/src/capture.rs)
-  - [ ] 範囲指定の撮影では GPU 読み戻しから対象を絞る。連続取得は取得先バッファごとの有効範囲と前回取得以降の変更を合わせ、SHM・DMA-BUF のコピーと Damage 通知に反映する。合成先の差分だけで転送範囲を決めない。
-  - [ ] 実機で範囲撮影、MCP の待機、Portal・RD の静止／再開を比較。カーソル有無、初回・複数の取得先、切断・ロック時の画像と権限を保ち、手元の表示を遅らせない。
-
-- [ ] **#92 P2 変化のない Viewport の CPU 再計算を削減**　[demand.rs](crates/axial-core/src/runtime/demand.rs)
-  - [x] 同一イベント処理内で Layout と DrawList を共有し、カーソル条件や状態が変わったら再計算する。Idle Inhibitor は Layout を共有し、被覆を別途判定する。
-  - [ ] 実機で複数画面の片側のみ更新し、非更新側の CPU 時間・提出数、Idle Inhibitor の可視性判定コスト、画面消灯の抑止と解除を確認する。
-
-- [ ] **#93 P2 局所的な効果が全面合成を引き起こす範囲を絞る**　#89 依存・[Renderer](docs/jp/rendering.md#renderer)
-  - [x] 変位・参照範囲を特定できる効果だけ旧位置と新位置、周辺画素の依存範囲を更新する。範囲不明の効果やカメラ全体の変更は全面合成を維持する。
-  - [ ] 実機で補間中の Window、時刻依存 Shader、背景 Blur を別々に計測する。DMS のパネル、透過と Blur の重なり、起動・終了アニメーションを比較。動作中の欠けと終了後の不要な再描画がないことを確認する。
-
-- [ ] **#94 P2 ハイブリッド GPU 機で選択結果と電力への影響を確認**　[KMS](crates/axial-wl/src/kms.rs)・[Vulkan](crates/axial-renderer/src/device.rs)
-  - [x] DRM カードと Vulkan デバイスの選択理由・識別情報を記録する。物理出力は対象コネクターを駆動できる同一 GPU を維持する。
-  - [x] Headless の GPU を `--headless-gpu` で明示選択できるようにする。
-  - [ ] 実機で内蔵パネルのみ、外部出力接続、Headless の各条件で GPU 選択とアイドル電力を確認する。別 GPU に配線された出力を同一カードとして扱わない。
+実機確認や追加情報なしで着手できる項目はありません。
 
 ## 情報待ち
 
@@ -121,6 +63,67 @@
 - [ ] **#79 P3 MCP の連続移動オプション**　[移動の設計](docs/jp/axial-mcp.md#work)
   - [x] `move.duration_ms` を追加する。#77 の任意寸法で座標を検証し、途中キャンセルで終点へ飛ばないようにする。既定は即時移動。
   - [ ] 実機でホバーと連続操作を確認し、将来的に連続移動を既定にするか判断する。
+
+### 4. 省電力環境での描画と応答性
+
+#84・#94 で比較条件と GPU を揃え、#85・#86・#95 の同期と通知、#87〜#93 の転送量と描画負荷を確認する。
+
+省電力時も前面の入力応答と出力ごとの更新頻度を維持する。合成 FPS・解像度・画質の一律引き下げは行わない。単一 GPU・単一 Graphics Queue・同時提出 1 件を維持し、GPU 完了と PageFlip を区別する。初期仕様を変更する項目は実装と同時に日英の仕様書も更新する。
+
+- [ ] **#84 P1 電力と応答性を同じ操作で比較できるようにする**　[既存の計測](docs/jp/guide/testing.md)・[stats.rs](crates/axial-core/src/stats.rs)
+  - [x] `--stats-csv` の CPU・GPU 時間、再描画理由、画素数を活用し、起床理由と回数、提出・表示件数、転送バイト数、全面描画の理由を補う。描画ゼロの区間も集計し、計測自体で定期起床させない。
+  - [ ] 実機で Release・同じ輝度・出力設定と操作列を使い、通常／省電力の各モードで改修前後を比較。静止、カーソル、端末の部分更新、パン・ズーム、動画＋静止画面、画面共有を分ける。平均電力、出力別の入力→表示 p95・更新期限超過率を比較し、計測不能は N/A。電力の測定対象と GPU・ドライバも残す。応答性を維持でき、消費電力または対象処理の削減が測定のばらつきを超える変更を採用する。
+
+- [ ] **#85 P1 GPU 完了待ちの定周期起床を削減**　[イベントループ](crates/axial-core/src/runtime.rs)・[同期条件](docs/jp/buffers.md)
+  - [x] 提出後だけ専用スレッドで Fence を待ち、完了時に EventLoop を起こす。2 ms タイマーと他のイベントごとの Fence 照会を廃止。タイムアウトでは再利用しない。
+  - [ ] 実機で軽負荷・低クロック動作・異なるリフレッシュレートの同時出力の起床数と提出→PageFlip 遅延を比較。VT 切替・終了・完了遅延でも通知の取りこぼしや早期解放がないことを確認する。
+
+- [ ] **#95 P1 Wayland Explicit Sync（`linux-drm-syncobj-v1`）**　[同期仕様](docs/jp/buffers.md#explicit-sync)・[対応表](docs/jp/wayland-api.md#linux-drm-syncobj-v1)
+  - [x] 選択した GPU で DRM Timeline の取り込み・待機・通知を確認する。Smithay の対応機能を調べ、Axial の Surface Commit と Buffer 寿命に接続する。全経路が揃うまで Global を公開しない。
+  - [x] 非 NULL の Attach に限り Acquire／Release の両点を要求する。同一 Timeline の順序違反、重複作成、無効な FD、未対応 Buffer を検証する。明示同期を使わない Surface では従来の暗黙同期を維持する。
+  - [x] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
+  - [ ] 実機で再 Attach、複数画面・キャプチャ、描画前の差し替え、Surface 破棄・切断で Commit ごとの Release 点に早期通知・欠落がないことを確認する。#87・#90 の描画省略時も同じ条件を守る。
+  - [ ] 実機で対応クライアントのプロトコル利用を確認し、暗黙同期との混在、Acquire の遅延、VT 復帰を試す。画面破損や停止がないことを確認し、#84 の指標で比較する。
+
+- [ ] **#86 P1 画素が変わらない Frame Callback だけで合成を続けない**　[描画需要](docs/jp/frames.md)・[demand.rs](crates/axial-core/src/runtime/demand.rs)
+  - [x] 可視 Surface の Callback 進行と再描画需要を分ける。表示済み内容に変更がなければ不要な GPU 提出・Flip を省く。通知を出力の更新間隔に合わせ、実際に提示していない更新へ Presentation Feedback を成功として返さない。
+  - [ ] 実機で静止、Callback のみ、完全遮蔽、サムネイルのみ、複数出力への同時表示を比較。通常範囲の動画・入力を遅らせず、復帰時の更新停止・二重通知・空回りがないことを確認する。
+
+- [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)
+  - [x] `damage` と `damage_buffer` を Commit 単位で確定する。Surface 座標と Buffer 座標を区別し、Scale・Transform・切り出し・ズーム・出力回転を反映して外側に丸める。移動・削除では旧領域も含める。
+  - [x] 各描画先が前回使われてからの変更を累積する。複数 Commit の統合、交互バッファ、再 Attach、未提出・失敗時に差分を失わない。初回や履歴が無効な場合は全域を更新する。
+  - [x] オフスクリーンで部分合成と全面合成の画素を比較する。
+  - [ ] 実機で負座標・端の 1 px・縦横混在・VT 復帰で残像がないことを確認する。
+
+- [ ] **#88 P1 SHM の CPU コピーと GPU Upload を部分更新する**　#87 依存・[バッファ寿命](docs/jp/buffers.md)
+  - [x] 前の確定内容を保持できる場合だけ変更行・領域を Staging にコピーし、対応範囲を GPU に転送する。Stride・Offset・非 Coherent メモリの Flush を正しく扱う。提出中・他 Surface・終了アニメーションが参照する画像は上書きしない。
+  - [ ] 実機で端末の点滅カーソルとスクロールの CPU／GPU 転送量を比較。異なる SHM バッファの交互利用・再利用でも未変更部分と Release の時点を保証する。
+
+- [ ] **#89 P1 離れた変更を巨大な一矩形にまとめない**　#87 依存・[damage.rs](crates/axial-renderer/src/damage.rs)
+  - [x] 重複しない少数の矩形で合成し、矩形数・面積と描画コストに応じて統合する。交差しない描画項目を除き、半透明の重複描画を防ぐ。
+  - [ ] 実機で全面更新が安い場合の切替点を測る。
+  - [ ] 実機で 4K の対角にある時計とカーソル、複数 Seat、重なった半透明 Window を比較。全面合成と一致し、再描画率の低下が CPU 記録時間の悪化で相殺されないことを確認する。
+
+- [ ] **#90 P2 描画に使わない GPU リソースの準備と同期を省く**　#89 依存・[commands.rs](crates/axial-renderer/src/commands.rs)
+  - [x] 差分判定より前に全項目から作る Texture 一覧を見直す。実際に読む画像に合わせて Descriptor 更新・Upload・DMA-BUF の sync file 取得と Semaphore 生成を絞る。転送先の待機と FOREIGN 所有権移譲は別途維持する。
+  - [ ] 実機で多数の静止 Window 上のポインター移動と動画再生を比較。未使用画像の初回利用、再 Attach、切断時の同期と寿命を Synchronization Validation でも確認する。
+
+- [ ] **#91 P2 画面取得の全面コピーと不要な再取得を削減**　#87 依存・[screencopy.rs](crates/axial-wl/src/wayland/screencopy.rs)・[取得側](crates/axial-desktop/src/capture.rs)
+  - [x] 範囲指定の撮影では GPU 読み戻しから対象を絞る。連続取得は取得先バッファごとの有効範囲と前回取得以降の変更を合わせ、SHM・DMA-BUF のコピーと Damage 通知に反映する。合成先の差分だけで転送範囲を決めない。
+  - [ ] 実機で範囲撮影、MCP の待機、Portal・RD の静止／再開を比較。カーソル有無、初回・複数の取得先、切断・ロック時の画像と権限を保ち、手元の表示を遅らせない。
+
+- [ ] **#92 P2 変化のない Viewport の CPU 再計算を削減**　[demand.rs](crates/axial-core/src/runtime/demand.rs)
+  - [x] 同一イベント処理内で Layout と DrawList を共有し、カーソル条件や状態が変わったら再計算する。Idle Inhibitor は Layout を共有し、被覆を別途判定する。
+  - [ ] 実機で複数画面の片側のみ更新し、非更新側の CPU 時間・提出数、Idle Inhibitor の可視性判定コスト、画面消灯の抑止と解除を確認する。
+
+- [ ] **#93 P2 局所的な効果が全面合成を引き起こす範囲を絞る**　#89 依存・[Renderer](docs/jp/rendering.md#renderer)
+  - [x] 変位・参照範囲を特定できる効果だけ旧位置と新位置、周辺画素の依存範囲を更新する。範囲不明の効果やカメラ全体の変更は全面合成を維持する。
+  - [ ] 実機で補間中の Window、時刻依存 Shader、背景 Blur を別々に計測する。DMS のパネル、透過と Blur の重なり、起動・終了アニメーションを比較。動作中の欠けと終了後の不要な再描画がないことを確認する。
+
+- [ ] **#94 P2 ハイブリッド GPU 機で選択結果と電力への影響を確認**　[KMS](crates/axial-wl/src/kms.rs)・[Vulkan](crates/axial-renderer/src/device.rs)
+  - [x] DRM カードと Vulkan デバイスの選択理由・識別情報を記録する。物理出力は対象コネクターを駆動できる同一 GPU を維持する。
+  - [x] Headless の GPU を `--headless-gpu` で明示選択できるようにする。
+  - [ ] 実機で内蔵パネルのみ、外部出力接続、Headless の各条件で GPU 選択とアイドル電力を確認する。別 GPU に配線された出力を同一カードとして扱わない。
 
 ## 新規報告
 

@@ -184,7 +184,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     let texture =
         renderer.upload_texture(2, 1, TextureFormat::Xrgb8888, &[255, 0, 0, 0, 0, 255, 0, 0])?;
     for rotation in [Normal, Clockwise, Half, Counterclockwise] {
-        renderer.orient_scanout(ids, rotation);
+        let [width, _] = renderer.orient_scanout(ids, rotation);
         for i in 0..14 {
             let target = ids[i % 2];
             let mut items = vec![DrawItem::new(
@@ -319,6 +319,24 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             renderer.invalidate(target);
             assert!(actual == renderer.render_offscreen(target, &layers, 0.)?);
         }
+
+        let source = renderer.render_offscreen(target, &layers, 0.)?;
+        let area = [12, 17, 19, 9];
+        renderer.read_region(target, &layers, 0., Some(area))?;
+        let frame = loop {
+            if let Some(done) = renderer.poll_completion()? {
+                break done.readback.expect("region requested");
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(frame.region, area);
+        renderer.with_readback(frame, |_, cropped| {
+            assert_eq!(cropped.len(), 19 * 9 * 4);
+            for (y, row) in cropped.as_chunks::<{ 19 * 4 }>().0.iter().enumerate() {
+                let offset = ((17 + y) * width as usize + 12) * 4;
+                assert_eq!(row, &source[offset..offset + row.len()]);
+            }
+        })?;
     }
     Ok(())
 }

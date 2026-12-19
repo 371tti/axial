@@ -100,13 +100,17 @@ Single-viewport capture connections also expose `wlr-screencopy` v1 for screensh
 
 Use `ext_foreign_toplevel_image_capture_source_manager_v1` for per-Window capture. Use the authorized Toplevel itself as the source and do not mix in overlapping Windows. Expose it only to authorized Portals. Composite the body and Subsurfaces within Window Geometry, and notify the capture destination of dimension changes. End capture on unmap. Share the transfer path with Viewport capture. Since an individual Window is not tied to a physical output, it remains capturable during [screen lock](wayland.md#screen-lock).
 
+For a region capture, map the logical rectangle through the output rotation and read back only those pixels from the GPU. Combine simultaneous requests into one bounding rectangle and crop each result separately.
+
+For continuous capture, report source `damage` relative to the last image delivered with `ready` in that session. The client uses `damage_buffer` to report accumulated changes since each destination was last used, including the entire buffer on first use. SHM and DMA-BUF transfers cover the bounding rectangle of both sets of changes. Copy the entire frame when there is no baseline or the last transfer failed.
+
 ### Current Readback and Headless
 
 Distinguish physical Output IDs from virtual Viewport IDs. Accept physical output capture requests in the target's Mode. Return an image shared with a physical display when that Output's PageFlip completes. A cursor-excluded capture-only image is not submitted to the display and is returned on GPU completion. Do not depend on completion ordering between different Outputs.
 
 `render` and `render_with_readback` use the same DrawList and drawing commands. Only when requested, synchronize color attachment writes to transfer reads and transfer the final image before returning ownership to KMS. After Fence completion, readable data consists of a Frame ID and top-to-bottom packed BGRA8. Capture results are composited images and do not indicate physical panel presentation. Return host-copy failures to the capture request. Device Lost remains a fatal session error.
 
-Headless does not open DRM, VT, or libinput. It uses the same Wayland server and Vulkan. Use GPU completion as presentation completion and limit continuous updates to the main display's specified Hz. Reuse one offscreen Target in sequence for external capture Viewports. Additional images do not change physical output Enter/Leave events or KMS ownership.
+Headless skips KMS, VT and libinput. Explicit Sync uses a DRM render node. It uses the same Wayland server and Vulkan. Use GPU completion as presentation completion and limit continuous updates to the main display's specified Hz. Reuse one offscreen Target in sequence for external capture Viewports. Additional images do not change physical output Enter/Leave events or KMS ownership.
 
 Wayland capture destinations support XRGB8888 `wl_shm` and single-plane DMA-BUF. For DMA-BUF, advertise Modifiers supported by both [import](buffers.md#linux-dma-buf) and GPU transfer destinations. For physical and virtual displays alike, copy on the GPU from an upright capture Target. Wait for prior destination reads and writes, and send `ready` only after external ownership is returned and GPU work completes. The next request may remain pending until the display changes.
 

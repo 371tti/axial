@@ -242,11 +242,11 @@ impl RenderTarget {
     pub(super) fn damage(
         &self,
         items: &[DrawItem],
-        local: bool,
+        previous: Option<&DrawSnapshot>,
         pipelines: &[super::Pipeline],
     ) -> Vec<Area> {
         let vk::Extent3D { width, height, .. } = self.image.extent;
-        let Some(previous) = self.previous.as_ref().filter(|_| local) else {
+        let Some(previous) = previous else {
             return vec![Area([0, 0, width, height])];
         };
         let old = &previous.0;
@@ -307,5 +307,39 @@ impl RenderTarget {
             include(&mut areas, footprints.swap_remove(i));
         }
         areas
+    }
+}
+
+// Capture sessions can alternate targets and destination buffers. Compare with
+// the last successful capture independently of the scanout image's age.
+impl super::Renderer {
+    pub fn capture_snapshot(
+        &self,
+        id: super::RenderTargetId,
+    ) -> Option<([u32; 2], Rc<DrawSnapshot>)> {
+        let target = &self.targets[id.index()];
+        let extent = target.logical_extent();
+        Some(([extent.width, extent.height], target.previous.clone()?))
+    }
+
+    pub fn capture_damage(
+        &self,
+        id: super::RenderTargetId,
+        items: &[DrawItem],
+        previous: &DrawSnapshot,
+    ) -> Option<[u32; 4]> {
+        let target = &self.targets[id.index()];
+        let previous = self.nonlocal(items).is_none().then_some(previous);
+        let Area([l, t, r, b]) = target
+            .damage(items, previous, &self.pipelines)
+            .into_iter()
+            .reduce(Area::union)?;
+        let vk::Extent3D { width, height, .. } = target.image.extent;
+        Some(match target.rotation {
+            Rotation::Normal => [l, t, r - l, b - t],
+            Rotation::Clockwise => [t, width - r, b - t, r - l],
+            Rotation::Half => [width - r, height - b, r - l, b - t],
+            Rotation::Counterclockwise => [height - b, l, b - t, r - l],
+        })
     }
 }

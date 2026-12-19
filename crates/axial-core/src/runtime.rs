@@ -464,6 +464,11 @@ pub(super) struct Runtime<W> {
     controls: control::Controls,
     wm_focus: Option<WindowId>,
     stats_csv: Option<Trace>,
+    captures: Vec<(
+        std::sync::Weak<()>,
+        [u32; 2],
+        std::rc::Rc<axial_renderer::DrawSnapshot>,
+    )>,
     wake: Wake,
 }
 
@@ -510,6 +515,7 @@ impl<W: WindowManager> Runtime<W> {
             controls: Default::default(),
             wm_focus: None,
             stats_csv: None,
+            captures: Vec::new(),
             wake: Wake::empty(),
         })
     }
@@ -569,19 +575,42 @@ impl<W: WindowManager> Runtime<W> {
         items: &[axial_renderer::DrawItem],
         time: f32,
         gpu_copy: Option<&(bool, std::sync::Arc<axial_wl::DmabufContent>)>,
-        readback: bool,
+        capture: Option<(CaptureSource, bool)>,
     ) -> Result<()> {
+        let Some((source, local)) = capture else {
+            return self.renderer.render(target, items, time);
+        };
+        let token = std::sync::Arc::new(());
+        self.captures.retain(|(id, ..)| id.strong_count() != 0);
+        let region =
+            self.control
+                .copy_region(source, gpu_copy.is_some(), &token, |previous, size| {
+                    let Some((_, _, snapshot)) = self.captures.iter().find(|(key, extent, _)| {
+                        key.as_ptr() == std::sync::Arc::as_ptr(previous) && size == *extent
+                    }) else {
+                        return Some([0, 0, size[0], size[1]]);
+                    };
+                    self.renderer.capture_damage(target, items, snapshot)
+                });
         if let Some((_, dst)) = gpu_copy {
             let imported = &self.desktop.imports[&dst.dmabuf.weak()];
-            self.renderer
-                .render_to_dmabuf(items, time, imported.attach(dst.clone(), false, None))
-        } else if readback {
-            self.renderer
-                .render_with_readback(target, items, time)
-                .map(|_| ())
+            self.renderer.render_to_dmabuf(
+                items,
+                time,
+                imported.attach(dst.clone(), false, None),
+                region.expect("GPU copy has a destination"),
+            )?;
         } else {
-            self.renderer.render(target, items, time)
+            self.renderer
+                .read_region(target, items, time, if local { None } else { region })?;
         }
+        if std::sync::Arc::strong_count(&token) > 1
+            && let Some((extent, snapshot)) = self.renderer.capture_snapshot(target)
+        {
+            self.captures
+                .push((std::sync::Arc::downgrade(&token), extent, snapshot));
+        }
+        Ok(())
     }
 
     fn capture_window(
@@ -614,7 +643,13 @@ impl<W: WindowManager> Runtime<W> {
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
             let target = self.renderer.ensure_virtual_target(size)?;
-            self.submit_image(target, &list.items, time, gpu.as_ref(), gpu.is_none())?;
+            self.submit_image(
+                target,
+                &list.items,
+                time,
+                gpu.as_ref(),
+                Some((source, false)),
+            )?;
             self.control
                 .begin_window_frame(&list.visible, &callbacks.physical);
             Ok(())
@@ -654,10 +689,11 @@ impl<W: WindowManager> Runtime<W> {
         frame: axial_renderer::Readback,
         timestamp: Option<Duration>,
     ) -> Result<()> {
+        let region = frame.region;
         let result = self.renderer.with_readback(frame, |id, pixels| {
             self.control.finish_screencopy(
                 output,
-                timestamp.map(|_| pixels),
+                timestamp.map(|_| (region, pixels)),
                 timestamp.unwrap_or_default(),
             );
             self.controls.local_readback(output, id, pixels)
@@ -1103,6 +1139,7 @@ impl<W: WindowManager> Runtime<W> {
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
                 {
+                    self.captures.clear();
                     self.refresh_labels()?;
                     self.desktop.thumbnail_fps = update.thumbnail_fps;
                     self.management.changed = true;
@@ -1273,7 +1310,13 @@ impl<W: WindowManager> Runtime<W> {
                     if locked || self.desktop.views[&viewport].scene.camera != camera {
                         self.renderer.invalidate(target);
                     }
-                    self.submit_image(target, &list.items, time, gpu_copy.as_ref(), capture)
+                    self.submit_image(
+                        target,
+                        &list.items,
+                        time,
+                        gpu_copy.as_ref(),
+                        (capture || gpu_copy.is_some()).then_some((source, local)),
+                    )
                 });
                 match submission {
                     Ok(()) => {

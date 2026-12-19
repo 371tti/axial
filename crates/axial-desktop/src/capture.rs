@@ -38,6 +38,8 @@ struct State {
     device: Option<u64>,
     modifier: Option<u64>,
     stopped: bool,
+    frame: Option<frame::ExtImageCopyCaptureFrameV1>,
+    valid: bool,
     result: Option<Result<()>>,
 }
 impl Dispatch<WlRegistry, GlobalListContents> for State {
@@ -88,12 +90,15 @@ impl Dispatch<session::ExtImageCopyCaptureSessionV1, ()> for State {
 impl Dispatch<frame::ExtImageCopyCaptureFrameV1, ()> for State {
     fn event(
         s: &mut Self,
-        _: &frame::ExtImageCopyCaptureFrameV1,
+        frame: &frame::ExtImageCopyCaptureFrameV1,
         e: frame::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if s.frame.as_ref() != Some(frame) {
+            return;
+        }
         match e {
             frame::Event::Ready => s.result = Some(Ok(())),
             frame::Event::Failed { reason } => {
@@ -224,18 +229,36 @@ impl Capture {
         ))
     }
 
-    pub async fn next(&mut self) -> Result<()> {
-        let frame = self.session.create_frame(&self.queue.handle(), ());
-        frame.attach_buffer(&self.buffer);
-        frame.damage_buffer(0, 0, self.extent[0] as i32, self.extent[1] as i32);
-        frame.capture();
-        loop {
-            self.dispatch().await?;
-            if let Some(result) = self.state.result.take() {
-                frame.destroy();
-                return result;
-            }
+    /// Request fresh pixels even if the session is idle. A timed-out wait
+    /// may still own a frame, which must be destroyed before creating another.
+    pub async fn snapshot(&mut self) -> Result<()> {
+        if let Some(frame) = self.state.frame.take() {
+            frame.destroy();
+            self.state.result = None;
         }
+        self.state.valid = false;
+        self.next().await
+    }
+
+    /// A single destination persists across frames. Cancellation keeps the
+    /// request alive so the next wait can consume it without losing a change.
+    pub async fn next(&mut self) -> Result<()> {
+        if self.state.frame.is_none() {
+            let frame = self.session.create_frame(&self.queue.handle(), ());
+            frame.attach_buffer(&self.buffer);
+            if !self.state.valid {
+                frame.damage_buffer(0, 0, self.extent[0] as i32, self.extent[1] as i32);
+            }
+            frame.capture();
+            self.state.frame = Some(frame);
+        }
+        while self.state.result.is_none() {
+            self.dispatch().await?;
+        }
+        self.state.frame.take().expect("capture pending").destroy();
+        let result = self.state.result.take().expect("capture finished");
+        self.state.valid = result.is_ok();
+        result
     }
 
     pub async fn dispatch(&mut self) -> Result<()> {

@@ -113,6 +113,7 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
             return;
         }
         state.copies.enqueue(CopyRequest {
+            update: Default::default(),
             viewport: offer.viewport,
             generation: offer.generation,
             cursor: offer.cursor,
