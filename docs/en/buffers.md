@@ -40,7 +40,7 @@ When a new SHM Buffer is committed, copy client memory into Renderer-owned Stagi
 - Use Smithay's SHM reading mechanism and validate Format, Extent, Stride, Offset, and memory range.
 - Initially support ARGB8888 / XRGB8888 formats.
 - An SHM pool may store multiple images. Limit the valid pixels copied to 64 MiB per image and total queued copies to 128 MiB. These limits are distinct from the total pool size.
-- Initially copy the entire newly committed Buffer. Do not optimize copying using partial Damage.
+- Update only the changed region of an existing image when dimensions and format match, the previous upload completed, no other references remain and damage is known. Otherwise upload the entire buffer into a new image.
 - Re-attaching the same `wl_buffer` is also new Content. Do not skip copying based on matching IDs alone.
 - A Commit without a new Buffer Attach preserves existing copied Content and applies the committed Surface State.
 - When a NULL Buffer Attach is committed, remove the Content.

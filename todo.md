@@ -34,12 +34,12 @@
   - [ ] 実機で静止、Callback のみ、完全遮蔽、サムネイルのみ、複数出力への同時表示を比較。通常範囲の動画・入力を遅らせず、復帰時の更新停止・二重通知・空回りがないことを確認する。
 
 - [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)
-  - [ ] 現在破棄している `damage` と `damage_buffer` を Commit 単位で確定する。Surface 座標と Buffer 座標を区別し、Scale・Transform・切り出し・ズーム・出力回転を反映して外側に丸める。移動・削除では旧領域も含める。
-  - [ ] 各描画先が前回使われてからの変更を累積する。複数 Commit の統合、交互バッファ、再 Attach、未提出・失敗時に差分を失わない。初回や履歴が無効な場合は全域を更新する。
+  - [x] `damage` と `damage_buffer` を Commit 単位で確定する。Surface 座標と Buffer 座標を区別し、Scale・Transform・切り出し・ズーム・出力回転を反映して外側に丸める。移動・削除では旧領域も含める。
+  - [x] 各描画先が前回使われてからの変更を累積する。複数 Commit の統合、交互バッファ、再 Attach、未提出・失敗時に差分を失わない。初回や履歴が無効な場合は全域を更新する。
   - [ ] 全面合成と画素比較し、実機でも負座標・端の 1 px・縦横混在・VT 復帰で残像がないことを確認する。
 
 - [ ] **#88 P1 SHM の CPU コピーと GPU Upload を部分更新する**　#87 依存・[バッファ寿命](docs/jp/buffers.md)
-  - [ ] 前の確定内容を保持できる場合だけ変更行・領域を Staging にコピーし、対応範囲を GPU に転送する。Stride・Offset・非 Coherent メモリの Flush を正しく扱う。提出中・他 Surface・終了アニメーションが参照する画像は上書きしない。
+  - [x] 前の確定内容を保持できる場合だけ変更行・領域を Staging にコピーし、対応範囲を GPU に転送する。Stride・Offset・非 Coherent メモリの Flush を正しく扱う。提出中・他 Surface・終了アニメーションが参照する画像は上書きしない。
   - [ ] 実機で端末の点滅カーソルとスクロールの CPU／GPU 転送量を比較。異なる SHM バッファの交互利用・再利用でも未変更部分と Release の時点を保証する。
 
 - [ ] **#89 P1 離れた変更を巨大な一矩形にまとめない**　#87 依存・[damage.rs](crates/axial-renderer/src/damage.rs)

@@ -31,7 +31,7 @@ pub const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 pub const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 
 #[repr(u32)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum TextureFormat {
     Argb8888Premultiplied = 0,
     Xrgb8888 = 1,
@@ -40,7 +40,8 @@ pub enum TextureFormat {
 pub struct Texture {
     image: Rc<Image>,
     format: TextureFormat,
-    staging: RefCell<Option<Buffer>>,
+    staging: RefCell<Option<(Buffer, vk::BufferImageCopy)>>,
+    history: damage::History,
     // Holds the client's buffer lease until the last GPU submission retires.
     dmabuf: Option<Arc<dyn AsFd>>,
     explicit_sync: bool,
@@ -52,11 +53,22 @@ pub struct ImportedTexture {
 }
 
 impl ImportedTexture {
-    pub fn attach(&self, lease: Arc<dyn AsFd>, explicit_sync: bool) -> TextureRef {
+    pub fn attach(
+        &self,
+        lease: Arc<dyn AsFd>,
+        explicit_sync: bool,
+        previous: Option<(&TextureRef, [u32; 4])>,
+    ) -> TextureRef {
         Rc::new(Texture {
             image: self.image.clone(),
             format: self.format,
             staging: RefCell::new(None),
+            history: previous
+                .filter(|(old, _)| {
+                    old.image.extent == self.image.extent && old.format == self.format
+                })
+                .map(|(old, area)| old.history.next(area))
+                .unwrap_or_default(),
             dmabuf: Some(lease),
             explicit_sync,
         })
@@ -390,7 +402,15 @@ impl Texture {
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
-            staging: RefCell::new(Some(staging)),
+            staging: RefCell::new(Some((
+                staging,
+                commands::copy_region(vk::Extent3D {
+                    width,
+                    height,
+                    depth: 1,
+                }),
+            ))),
+            history: Default::default(),
             dmabuf: None,
             explicit_sync: false,
         }))
@@ -511,16 +531,59 @@ impl Renderer {
         Ok(renderer)
     }
 
-    /// Fill the mapped staging allocation and return its fully initialized slice.
-    /// An error drops both allocations without scheduling an upload.
+    /// Reuse the image only when the previous upload completed and no other
+    /// consumer (including an in-flight draw or closing animation) holds it.
     pub fn upload_shm(
         &self,
         width: u32,
         height: u32,
         format: TextureFormat,
-        fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
+        previous: Option<(&mut TextureRef, [u32; 4])>,
+        fill: impl FnOnce([u32; 4], &mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
     ) -> Result<TextureRef> {
-        Texture::new(&self.vulkan, width, height, format, fill)
+        let full = [0, 0, width, height];
+        let Some((old, area)) = previous.filter(|(t, area)| {
+            t.size() == [width, height]
+                && t.format == format
+                && *area != full
+                && t.image.belongs_to(&self.vulkan)
+        }) else {
+            return Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst));
+        };
+        let [x, y, r, b] = area;
+        if x >= r || y >= b || r > width || b > height {
+            return Err("invalid SHM damage".into());
+        }
+        let history = old.history.next(area);
+        if let Some(texture) = Rc::get_mut(old)
+            && texture.dmabuf.is_none()
+            && texture.staging.get_mut().is_none()
+        {
+            let mut staging = Buffer::new(
+                &self.vulkan,
+                byte_len(r - x, b - y)?,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+            )?;
+            staging.fill(|dst| fill(area, dst))?;
+            let region = commands::copy_region(vk::Extent3D {
+                width: r - x,
+                height: b - y,
+                depth: 1,
+            })
+            .image_offset(vk::Offset3D {
+                x: x as i32,
+                y: y as i32,
+                z: 0,
+            });
+            texture.staging.replace(Some((staging, region)));
+            texture.history = history;
+            Ok(old.clone())
+        } else {
+            let mut next =
+                Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst))?;
+            Rc::get_mut(&mut next).expect("fresh texture").history = history;
+            Ok(next)
+        }
     }
 
     pub fn upload_texture(
@@ -533,7 +596,7 @@ impl Renderer {
         if pixels.len() != byte_len(width, height)? {
             return Err("texture pixels must contain exactly width * height * 4 bytes".into());
         }
-        self.upload_shm(width, height, format, |dest| {
+        Texture::new(&self.vulkan, width, height, format, |dest| {
             Ok(dest.write_copy_of_slice(pixels))
         })
     }

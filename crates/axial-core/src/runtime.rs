@@ -574,7 +574,7 @@ impl<W: WindowManager> Runtime<W> {
         if let Some((_, dst)) = gpu_copy {
             let imported = &self.desktop.imports[&dst.dmabuf.weak()];
             self.renderer
-                .render_to_dmabuf(items, time, imported.attach(dst.clone(), false))
+                .render_to_dmabuf(items, time, imported.attach(dst.clone(), false, None))
         } else if readback {
             self.renderer
                 .render_with_readback(target, items, time)

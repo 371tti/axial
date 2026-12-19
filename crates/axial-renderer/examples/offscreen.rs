@@ -259,6 +259,42 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         items[3].rect[0] = 1.;
         renderer.render_offscreen(target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);
+
+        // Two backing images of different ages must each see all intervening edits.
+        let format = TextureFormat::Xrgb8888;
+        let mut pixels = [0; 16 * 16 * 4];
+        let mut image = renderer.upload_texture(16, 16, format, &pixels)?;
+        let surface = |t| DrawItem {
+            uv: [UV[3], UV[0], UV[1], UV[2]],
+            ..DrawItem::new([-2., 1., 96., 96.], Content::Texture(t, 1.))
+        };
+        for i in 0..6 {
+            if i >= 2 {
+                let x = 2 + i;
+                let y = 15 - i;
+                let start = (y * 16 + x) as usize * 4;
+                pixels[start..start + 4].fill(255);
+                image = renderer.upload_shm(
+                    16,
+                    16,
+                    format,
+                    Some((&mut image, [x, y, x + 1, y + 1])),
+                    |_, dest| Ok(dest.write_copy_of_slice(&pixels[start..start + 4])),
+                )?;
+            }
+            let target = ids[i as usize % 2];
+            let actual = renderer.render_offscreen(target, &[surface(image.clone())], 0.)?;
+            if i >= 2 {
+                let timing = renderer.timing().expect("timing enabled");
+                assert_eq!(timing.upload_bytes, 4);
+                assert!(timing.redraw_pixels < 96 * 96);
+            }
+            // Compare against the full client contents, keeping the other target intact.
+            renderer.invalidate(target);
+            let full = renderer.upload_texture(16, 16, format, &pixels)?;
+            assert!(actual == renderer.render_offscreen(target, &[surface(full)], 0.)?);
+            renderer.render_offscreen(target, &[surface(image.clone())], 0.)?;
+        }
     }
     Ok(())
 }

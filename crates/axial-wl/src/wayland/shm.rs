@@ -134,8 +134,17 @@ impl ShmContent {
 
     /// Copy each row directly into tightly packed renderer staging. No client
     /// pointer or reference outlives Smithay’s SIGBUS-protected access.
-    pub fn copy_to(self, dest: &mut [MaybeUninit<u8>]) -> Result<&mut [u8], Box<dyn Error>> {
-        if dest.len() != self.lease.size {
+    pub fn copy_to(
+        self,
+        [x, y, r, b]: [u32; 4],
+        dest: &mut [MaybeUninit<u8>],
+    ) -> Result<&mut [u8], Box<dyn Error>> {
+        if x >= r
+            || y >= b
+            || r > self.width
+            || b > self.height
+            || dest.len() != ((r - x) * (b - y) * 4) as usize
+        {
             return Err("SHM staging size mismatch".into());
         }
         if let Some(pixel) = self.pixel {
@@ -143,9 +152,9 @@ impl ShmContent {
         }
         // Attach checked the last byte. Buffer metadata is immutable and pools only grow.
         with_buffer_contents(&self.lease.buffer, |source, _, data| {
-            let offset = data.offset as usize;
             let stride = data.stride as usize;
-            let row = data.width as usize * 4;
+            let offset = data.offset as usize + y as usize * stride + x as usize * 4;
+            let row = (r - x) as usize * 4;
             for (y, target) in dest.chunks_exact_mut(row).enumerate() {
                 // SAFETY: the immutable buffer metadata was checked at pool creation
                 // and the last row fits the mapping. Staging is a distinct allocation.

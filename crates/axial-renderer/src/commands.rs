@@ -21,7 +21,7 @@ fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
         .subresource_range(COLOR_RANGE)
 }
 
-fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
+pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
     vk::BufferImageCopy::default()
         .image_subresource(
             vk::ImageSubresourceLayers::default()
@@ -79,6 +79,7 @@ impl Renderer {
                     image: Rc::new(image),
                     format: super::TextureFormat::Xrgb8888,
                     staging: Default::default(),
+                    history: Default::default(),
                     dmabuf: None,
                     explicit_sync: false,
                 }));
@@ -224,7 +225,12 @@ impl Renderer {
                 }),
                 upload_bytes: textures
                     .iter()
-                    .filter_map(|t| t.staging.borrow().as_ref().map(|buffer| buffer.len as u64))
+                    .filter_map(|t| {
+                        t.staging
+                            .borrow()
+                            .as_ref()
+                            .map(|(buffer, _)| buffer.len as u64)
+                    })
                     .sum(),
                 copy_bytes: if copy.is_some() { pixels * 4 } else { 0 },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
@@ -678,14 +684,22 @@ impl Renderer {
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some(staging) = staging.as_ref() else {
+        let Some((staging, region)) = staging.as_ref() else {
             return;
         };
+        let (layout, stage) = if region.image_extent == texture.image.extent {
+            (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
+        } else {
+            (
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            )
+        };
         let image_to_transfer = image_barrier(texture.image.handle)
-            .src_stage_mask(vk::PipelineStageFlags2::NONE)
+            .src_stage_mask(stage)
             .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
             .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .old_layout(vk::ImageLayout::UNDEFINED)
+            .old_layout(layout)
             .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL);
         let buffer_to_transfer = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::HOST)
@@ -709,7 +723,7 @@ impl Renderer {
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &[copy_region(texture.image.extent)],
+                slice::from_ref(region),
             );
             let to_sample = image_barrier(texture.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)

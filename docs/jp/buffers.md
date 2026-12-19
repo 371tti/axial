@@ -40,7 +40,7 @@ Client SHM
 - Smithay の SHM 読み取り機構を利用し、Format・Extent・Stride・Offset・メモリ範囲を検証する。
 - ARGB8888 / XRGB8888 を初期対応 Format とする。
 - SHM プールは複数画像を格納できる。コピー対象の有効画素を1画像 64 MiB、コピー待ち合計 128 MiB までとし、プール全体のサイズと区別する。
-- 初期実装では新たに確定した Buffer を全体コピーする。部分 Damage によるコピー最適化は行わない。
+- 同じ寸法・形式で、直前の Upload が完了し、他の参照がなく、変更範囲が確定している場合だけ既存 Image の該当領域を更新する。それ以外は新規 Image に全体を転送する。
 - 同じ `wl_buffer` の再 Attach も新たな Content として扱い、ID の一致だけでコピーを省略しない。
 - 新たな Buffer の Attach を伴わない Commit は、既存のコピー済み Content を維持して確定した Surface State を反映する。
 - NULL Buffer の Attach が確定した場合は Content を除去する。

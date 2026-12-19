@@ -506,6 +506,7 @@ impl Desktop {
         let SurfaceCommit {
             surface,
             buffer,
+            damage,
             opacity,
             blur,
             size,
@@ -516,27 +517,41 @@ impl Desktop {
             self.detach(&surface);
             return Ok(());
         };
-        let current = self.surfaces.get_mut(&surface);
+        let mut current = self.surfaces.get_mut(&surface);
         let mut origin = current.as_deref().map_or([0; 2], |s| s.origin);
         if let Some(offset) = delta {
             for (dst, add) in origin.iter_mut().zip([offset.x, offset.y]) {
                 *dst = dst.checked_add(add).ok_or("surface offset overflow")?;
             }
         }
+        let previous = current
+            .as_deref_mut()
+            .zip(damage)
+            .filter(|(old, _)| old.size == size && old.uv == uv);
         let texture = match buffer {
             BufferUpdate::Content(shm) => {
                 let format = match shm.format {
                     ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
                     ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
                 };
-                renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?
+                renderer.upload_shm(
+                    shm.width,
+                    shm.height,
+                    format,
+                    previous.map(|(old, area)| (&mut old.texture, area)),
+                    |area, dest| shm.copy_to(area, dest),
+                )?
             }
             BufferUpdate::Dmabuf(content) => {
                 let explicit = content.explicit_sync();
                 self.imports
                     .get(&content.dmabuf.weak())
                     .ok_or("DMA-BUF import was rejected")?
-                    .attach(content, explicit)
+                    .attach(
+                        content,
+                        explicit,
+                        previous.map(|(old, area)| (&old.texture, area)),
+                    )
             }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),

@@ -2,10 +2,35 @@ use std::rc::{Rc, Weak};
 
 use ash::vk;
 
-use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Texture, Transition};
+use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
 
-// An attachment has a fresh Texture even when its DMA-BUF allocation is reused.
-// A snapshot must never extend the client's buffer lease.
+// Snapshots own just a revision token. Carry the cumulative texel damage for
+// revisions still visible in a snapshot, never their images or client leases.
+#[derive(Default)]
+pub(super) struct History {
+    revision: Rc<()>,
+    prior: Vec<(Weak<()>, Area)>,
+}
+
+impl History {
+    pub fn next(&self, damage: [u32; 4]) -> Self {
+        let damage = Area(damage);
+        let mut prior: Vec<_> = self
+            .prior
+            .iter()
+            .filter(|(id, _)| id.strong_count() != 0)
+            .map(|(id, area)| (id.clone(), area.union(damage)))
+            .collect();
+        if Rc::strong_count(&self.revision) > 1 {
+            prior.push((Rc::downgrade(&self.revision), damage));
+        }
+        Self {
+            revision: Rc::new(()),
+            prior,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct DrawSnapshot(Vec<Placement>);
 
@@ -20,11 +45,49 @@ struct Placement {
 
 enum Material {
     Solid([f32; 4]),
-    Texture(Weak<Texture>, f32),
+    Texture(Rc<()>, f32),
     Blur(Vec<[f32; 4]>),
 }
 
 impl Placement {
+    // Only an unchanged standard quad can map changed texels directly back
+    // to output pixels. Include one texel of support for linear filtering.
+    fn patch(&self, item: &DrawItem) -> Option<[f32; 4]> {
+        let (Material::Texture(old, a), Content::Texture(texture, b)) =
+            (&self.content, &item.content)
+        else {
+            return None;
+        };
+        if a != b
+            || self.rect != item.rect
+            || self.uv != item.uv
+            || self.transition.is_some()
+            || item.transition.is_some()
+            || self.shader != ShaderId::DEFAULT
+            || item.shader != ShaderId::DEFAULT
+        {
+            return None;
+        }
+        let (_, area) = texture
+            .history
+            .prior
+            .iter()
+            .find(|(id, _)| id.as_ptr() == Rc::as_ptr(old))?;
+        let axis = |corner: usize| {
+            let i = usize::from(self.uv[corner][0] == self.uv[0][0]);
+            let n = texture.size()[i] as f32;
+            let origin = self.uv[0][i] * n;
+            let span = self.uv[corner][i] * n - origin;
+            let start = (area.0[i] as f32 - 1. - origin) / span;
+            let end = (area.0[i + 2] as f32 + 1. - origin) / span;
+            [start.min(end).clamp(0., 1.), start.max(end).clamp(0., 1.)]
+        };
+        let [l, r] = axis(1);
+        let [t, b] = axis(3);
+        let [x, y, w, h] = item.rect;
+        Some([x + l * w, y + t * h, (r - l) * w, (b - t) * h])
+    }
+
     fn matches(&self, item: &DrawItem) -> bool {
         self.rect == item.rect
             && self.uv == item.uv
@@ -34,7 +97,7 @@ impl Placement {
             && match (&self.content, &item.content) {
                 (Material::Solid(a), Content::Solid(b)) => a == b,
                 (Material::Texture(old, a), Content::Texture(t, b)) => {
-                    old.as_ptr() == Rc::as_ptr(t) && a == b
+                    Rc::ptr_eq(old, &t.history.revision) && a == b
                 }
                 (Material::Blur(a), Content::Blur(b)) => a == b,
                 _ => false,
@@ -57,7 +120,7 @@ impl DrawSnapshot {
             parameters: item.parameters,
             content: match &item.content {
                 Content::Solid(c) => Material::Solid(*c),
-                Content::Texture(t, a) => Material::Texture(Rc::downgrade(t), *a),
+                Content::Texture(t, a) => Material::Texture(t.history.revision.clone(), *a),
                 Content::Blur(regions) => Material::Blur(regions.clone()),
             },
         }));
@@ -167,6 +230,10 @@ impl RenderTarget {
             let a = old[..old.len() - suffix].get(i);
             let b = items[..items.len() - suffix].get(i);
             if a.zip(b).is_some_and(|(a, b)| a.matches(b)) {
+                continue;
+            }
+            if let Some(rect) = a.zip(b).and_then(|(a, b)| a.patch(b)) {
+                changed(rect);
                 continue;
             }
             if let Some(a) = a {

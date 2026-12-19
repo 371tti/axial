@@ -71,11 +71,11 @@ Required Uploads
 
 ### Partial composition
 
-For ordinary windows, subsurfaces and cursors, track each draw item's rectangle. Each target remembers the paint order, geometry, color, texture identity, UVs and opacity from its last successful submission. Weak texture references allow the client buffer to be released. Reattaching the same DMA-BUF counts as new content.
+Map `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Each target remembers the order, geometry, color, UVs, opacity and revision tokens of its last successful submission. Accumulate edits since each retained revision without retaining client images. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing history repaint the entire item.
 
 Clip old and new bounds to the output, round outwards and rotate into physical coordinates. Merge overlaps and retain up to eight disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required output synchronization, copies and presentation.
 
-Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom vertex shaders, time-dependent shaders and backdrop blur. Discard history after frames using these effects. SHM uploads and capture copies still cover the entire image.
+Repaint in full on first use, rotation changes, VT resume, physical screen lock, camera movement or zoom, transitions, custom vertex shaders, time-dependent shaders and backdrop blur. Discard history after frames using these effects.
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 

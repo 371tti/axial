@@ -49,6 +49,7 @@ use super::{
     ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent, reject,
 };
 mod children;
+mod damage;
 pub(super) use children::ChildUpdate;
 pub use children::surface_position;
 
@@ -88,6 +89,8 @@ pub enum BufferUpdate {
 pub struct SurfaceCommit {
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
+    /// Half-open texel bounds. None requires a full update on attach.
+    pub damage: Option<[u32; 4]>,
     pub opacity: f32,
     pub blur: Option<Arc<RegionAttributes>>,
     pub size: Option<[u32; 2]>,
@@ -121,6 +124,7 @@ struct Changes {
     changed: bool,
     blur: Option<Arc<RegionAttributes>>,
     buffer: BufferUpdate,
+    damage: damage::Damage,
     delta: Option<Point<i32, Logical>>,
     callbacks: Vec<FrameCallback>,
     children: Vec<(ChildUpdate, Arc<()>)>,
@@ -155,6 +159,13 @@ impl Cacheable for Changes {
 
     fn merge_into(mut self, current: &mut Self, _: &DisplayHandle) {
         if !matches!(self.buffer, BufferUpdate::Unchanged) {
+            // A superseded synchronized attachment may have used a different
+            // transform. Its intermediate state is gone, so copy the final one in full.
+            current.damage = if matches!(current.buffer, BufferUpdate::Unchanged) {
+                self.damage
+            } else {
+                Default::default()
+            };
             current.buffer = self.buffer;
         }
         if self.blur.is_some() {
@@ -311,6 +322,9 @@ impl CompositorHandler for ProtocolState {
                     surface: surface.clone(),
                     opacity: alpha,
                     blur: changes.blur.clone(),
+                    damage: size.zip(buffer).and_then(|(size, buffer)| {
+                        mem::take(&mut changes.damage).resolve(size, buffer, uv)
+                    }),
                     buffer: mem::take(&mut changes.buffer),
                     size,
                     uv,
@@ -423,8 +437,29 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             return;
         }
         match request {
-            // All committed buffers are copied in full, so never retain damage lists.
-            Request::Damage { .. } | Request::DamageBuffer { .. } => return,
+            Request::Damage {
+                x,
+                y,
+                width,
+                height,
+            }
+            | Request::DamageBuffer {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let buffer = matches!(request, Request::DamageBuffer { .. });
+                with_states(surface, |states| {
+                    states
+                        .cached_state
+                        .get::<Changes>()
+                        .pending()
+                        .damage
+                        .add(buffer, x, y, width, height);
+                });
+                return;
+            }
             Request::Attach { buffer, x, y } => {
                 if surface.version() >= 5 && (x != 0 || y != 0) {
                     surface.post_error(wl_surface::Error::InvalidOffset, "use wl_surface.offset");
