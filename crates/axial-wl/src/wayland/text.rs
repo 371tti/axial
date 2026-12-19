@@ -32,7 +32,12 @@ type Input = Seat<ProtocolState>;
 pub(super) struct TextState {
     pub with_ime: bool,
     fields: Vec<Field>,
-    composing: std::collections::HashSet<Input>,
+    // An entry blocks direct text while an IME edit is pending or a preedit is visible.
+    edits: std::collections::HashMap<Input, ImeEdit>,
+}
+#[derive(Default)]
+struct ImeEdit {
+    pending_preedit: bool,
 }
 struct Field {
     seat: Input,
@@ -58,7 +63,7 @@ impl Field {
 }
 impl TextState {
     pub fn focus(&mut self, seat: &Input, surface: Option<&WlSurface>) {
-        self.composing.remove(seat);
+        self.edits.remove(seat);
         for field in self.fields.iter_mut().filter(|f| &f.seat == seat) {
             field.focus(surface);
         }
@@ -74,7 +79,7 @@ impl WaylandControl {
             .filter(|s| s.is_alive() && self.state.destination(s, seat).is_some())
             .ok_or(missing)?;
         let state = &self.state.text;
-        if state.composing.contains(seat) {
+        if state.edits.contains_key(seat) {
             return Err("input method is composing");
         }
         if state.with_ime {
@@ -211,13 +216,29 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        if let method::Request::SetPreeditString { ref text, .. } = req
-            && let Some(seat) = state.ime_devices.get(&object.id())
-        {
-            if text.is_empty() {
-                state.text.composing.remove(seat);
-            } else {
-                state.text.composing.insert(seat.clone());
+        if let Some(seat) = state.ime_devices.get(&object.id()) {
+            match &req {
+                method::Request::SetPreeditString { text, .. } => {
+                    state
+                        .text
+                        .edits
+                        .entry(seat.clone())
+                        .or_default()
+                        .pending_preedit = !text.is_empty();
+                }
+                method::Request::CommitString { .. }
+                | method::Request::DeleteSurroundingText { .. } => {
+                    state.text.edits.entry(seat.clone()).or_default();
+                }
+                // Each commit replaces the preedit, even without an explicit clear.
+                method::Request::Commit { .. } => {
+                    if let Some(edit) = state.text.edits.get_mut(seat)
+                        && !std::mem::take(&mut edit.pending_preedit)
+                    {
+                        state.text.edits.remove(seat);
+                    }
+                }
+                _ => {}
             }
         }
         <IM as Dispatch<_, _, Self>>::request(state, client, object, req, data, display, init);
@@ -229,7 +250,7 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         data: &InputMethodUserData<Self>,
     ) {
         if let Some(seat) = state.ime_devices.remove(&object.id()) {
-            state.text.composing.remove(&seat);
+            state.text.edits.remove(&seat);
         }
         <IM as Dispatch<_, _, Self>>::destroyed(state, client, object, data);
     }

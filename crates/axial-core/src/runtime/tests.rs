@@ -2519,6 +2519,12 @@ mod text_input {
         zwp_text_input_manager_v3::ZwpTextInputManagerV3 as TextManager,
         zwp_text_input_v3::{self as text, ZwpTextInputV3 as Text},
     };
+    use wayland_protocols_misc::zwp_input_method_v2::client::{
+        zwp_input_method_manager_v2::ZwpInputMethodManagerV2 as MethodManager,
+        zwp_input_method_v2::ZwpInputMethodV2 as Method,
+    };
+    delegate_noop!(Client: ignore MethodManager);
+    delegate_noop!(Client: ignore Method);
     delegate_noop!(Client: ignore TextManager);
     impl Dispatch<Text, ()> for Client {
         fn event(
@@ -2532,7 +2538,9 @@ mod text_input {
             match event {
                 text::Event::CommitString { text } => s.text.push((text, 0)),
                 text::Event::Done { serial } => {
-                    s.text.last_mut().expect("commit before done").1 = serial
+                    if let Some(last) = s.text.last_mut() {
+                        last.1 = serial;
+                    }
                 }
                 _ => {}
             }
@@ -2541,11 +2549,29 @@ mod text_input {
 
     #[test]
     fn commit_targets_only_the_enabled_field_on_the_selected_seat() -> Result<()> {
+        check_field(false)?;
+        check_field(true)
+    }
+
+    fn check_field(with_ime: bool) -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
         let mut server = test_server("test")?;
         server.add_seat("other", &Default::default())?;
+        let ime = if with_ime {
+            let peer = server.input_method_socket()?;
+            let (conn, qh, registry, client) = registry_for(&mut server, peer.into())?;
+            let manager: MethodManager =
+                registry.bind(client.globals["zwp_input_method_manager_v2"], 1, &qh, ());
+            let seat: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
+            let method = manager.get_input_method(&seat, &qh, ());
+            conn.flush()?;
+            server.dispatch();
+            Some((conn, method))
+        } else {
+            None
+        };
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();
@@ -2585,6 +2611,21 @@ mod text_input {
         server.focus(Some(surface));
         assert!(server.commit_text("wrong seat".into()).is_err());
         server.select_seat(1);
+        if let Some((peer, method)) = &ime {
+            method.set_preedit_string("あ".into(), 3, 3);
+            method.commit(1);
+            peer.flush()?;
+            server.dispatch();
+            assert!(server.commit_text("preedit".into()).is_err());
+            method.commit_string("亜".into());
+            peer.flush()?;
+            server.dispatch();
+            assert!(server.commit_text("pending".into()).is_err());
+            method.commit(1);
+            peer.flush()?;
+            sync(&mut server, &mut client)?;
+            assert_eq!(client.text.remove(0).0.as_deref(), Some("亜"));
+        }
         let message = "  日本語 A🙂\n  B ";
         server.commit_text(message.into())?;
         field.disable();
