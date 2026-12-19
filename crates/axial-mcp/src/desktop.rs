@@ -7,7 +7,7 @@ use axial_desktop::{CameraCommand, Seat, SeatInfo, View, capture::Capture};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult as Reply, ContentBlock};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, json};
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 use tokio::{
@@ -19,7 +19,8 @@ use tokio::{
 #[serde(deny_unknown_fields)]
 pub struct Start {
     /// Name for a newly created camera only.
-    viewport: Option<String>,
+    viewport: String,
+    size: Option<[u32; 2]>,
     /// Name shown beside the AI cursor. Required with input.
     seat: Option<String>,
 }
@@ -52,6 +53,7 @@ fn camera_info(info: SeatInfo) -> Value {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Observe {
+    source: Option<Source>,
     region: Option<[u32; 4]>,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -63,18 +65,53 @@ pub struct Wait {
     timeout_ms: Option<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Source {
+    Work,
+    Shared,
+}
+
 struct Observation {
+    source: Source,
     id: String,
     region: [u32; 4],
     pixels: Vec<u8>,
     used: bool,
 }
 
-pub struct Desktop {
+struct Screen {
     name: String,
     size: [u32; 2],
     capture: Capture,
     file: File,
+}
+
+impl Screen {
+    fn new(view: View) -> Result<Self> {
+        let name = view.name.clone();
+        let size = view.extent;
+        let (capture, file) = Capture::shm(view)?;
+        Ok(Self {
+            name,
+            size,
+            capture,
+            file,
+        })
+    }
+
+    async fn dispatch(screen: &mut Option<Self>) -> Result<()> {
+        match screen {
+            Some(s) => s.capture.dispatch().await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Desktop {
+    work: Option<Screen>,
+    shared: Option<Screen>,
     seat: Option<Seat>,
     serial: u64,
     last: Option<Observation>,
@@ -93,6 +130,9 @@ pub fn action_error(completed: usize, failed_index: usize, reason: impl ToString
 impl Desktop {
     // Tool discovery must not create outputs or reserve input devices.
     pub async fn serve(args: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
+        let Some(default_size) = args.create else {
+            return Self::default().run(args, calls).await;
+        };
         while let Some((request, mut reply)) = calls.recv().await {
             if request.name != "start" {
                 let _ = reply.send(error("call start first to name your session"));
@@ -101,12 +141,15 @@ impl Desktop {
             let params = Value::Object(request.arguments.unwrap_or_default());
             let result = tokio::select! {
                 _ = reply.closed() => continue,
-                result = Self::open(&args, params) => result,
+                result = Self::open(default_size,args.input, params) => result,
             };
             match result {
-                Ok(desktop) => {
-                    if reply.send(Reply::structured(desktop.identity())).is_ok() {
-                        return desktop.run(calls).await;
+                Ok(mut desktop) => {
+                    if reply
+                        .send(Reply::structured(desktop.identity(Source::Work)))
+                        .is_ok()
+                    {
+                        return desktop.run(args, calls).await;
                     }
                 }
                 Err(e) => {
@@ -117,44 +160,63 @@ impl Desktop {
         Ok(())
     }
 
-    async fn open(args: &Args, params: Value) -> Result<Self> {
+    async fn open(default_size: [u32; 2], input: bool, params: Value) -> Result<Self> {
         let Start {
             viewport,
+            size,
             seat: owner,
         } = from_value(params)?;
-        match (args.input, &owner) {
+        match (input, &owner) {
             (true, Some(name)) => axial_desktop::check_name(name)?,
             (true, None) => anyhow::bail!("name your input seat"),
             (false, Some(_)) => anyhow::bail!("omit seat in read-only mode"),
             (false, None) => {}
         }
-        let name = match (&args.viewport, viewport) {
-            (Some(fixed), None) => fixed.clone(),
-            (None, Some(name)) => name,
-            (Some(_), Some(_)) => anyhow::bail!("omit viewport for a host-selected camera"),
-            (None, None) => anyhow::bail!("name the new viewport"),
-        };
-        let view = View::open(name.clone(), args.create)?;
-        let size = view.extent;
+        let size = size
+            .map(crate::valid_size)
+            .transpose()
+            .map_err(anyhow::Error::msg)?
+            .unwrap_or(default_size);
+        let view = View::open(viewport, Some(size))?;
         let seat = match &owner {
             Some(name) => Some(timeout(Duration::from_secs(3), Seat::claim(name, &view)).await??),
             None => None,
         };
-        let (capture, file) = Capture::shm(view)?;
         Ok(Self {
-            name,
-            size,
-            capture,
-            file,
+            work: Some(Screen::new(view)?),
             seat,
-            serial: 0,
-            last: None,
+            ..Default::default()
         })
     }
 
-    fn identity(&self) -> Value {
-        let seat = self.seat.as_ref().map(|s| &s.name);
-        json!({"viewport":self.name, "seat":seat, "size":self.size})
+    fn screen(&mut self, source: Source) -> &mut Screen {
+        match source {
+            Source::Work => &mut self.work,
+            Source::Shared => &mut self.shared,
+        }
+        .as_mut()
+        .expect("validated capture source")
+    }
+
+    fn identity(&mut self, source: Source) -> Value {
+        let seat = self
+            .seat
+            .as_ref()
+            .filter(|_| source == Source::Work)
+            .map(|s| s.name.clone());
+        let screen = self.screen(source);
+        json!({"viewport":screen.name,"seat":seat,"source":source,"size":screen.size})
+    }
+
+    fn stop_sharing(&mut self) {
+        self.shared = None;
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|o| o.source == Source::Shared)
+        {
+            self.last = None;
+        }
     }
 
     fn take_input(&mut self, id: &str) -> Result<&mut Seat> {
@@ -164,6 +226,10 @@ impl Desktop {
             .as_mut()
             .filter(|o| o.id == id)
             .context("stale observation_id; observe again")?;
+        ensure!(
+            last.source == Source::Work,
+            "read-only observation; observe work again"
+        );
         ensure!(!last.used, "observation already used; observe again");
         last.used = true;
         Ok(seat)
@@ -210,10 +276,15 @@ impl Desktop {
     }
 
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.
-    async fn run(mut self, mut calls: mpsc::Receiver<Call>) -> Result<()> {
+    async fn run(mut self, mut host: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
         'calls: loop {
             let (request, mut reply) = tokio::select! {
-                result = self.capture.dispatch() => { result?; continue; },
+                biased;
+                result = Screen::dispatch(&mut self.work) => { result?; continue; },
+                result = Screen::dispatch(&mut self.shared) => {
+                    if result.is_err() { self.stop_sharing(); }
+                    continue;
+                },
                 call = calls.recv() => match call { Some(call) => call, None => return Ok(()) },
             };
             if reply.is_closed() {
@@ -249,7 +320,10 @@ impl Desktop {
                 let mut failed_index = 0;
                 let plan = (|| {
                     let act: Act = from_value(args)?;
-                    let (id, plan) = act.plan(self.size, &mut failed_index)?;
+                    let (id, plan) = act.plan(
+                        self.work.as_ref().context("no work viewport")?.size,
+                        &mut failed_index,
+                    )?;
                     failed_index = 0;
                     Ok::<_, anyhow::Error>((self.take_input(&id)?, plan))
                 })();
@@ -287,75 +361,108 @@ impl Desktop {
                 let _ = reply.send(Reply::structured(json!({"completed":count})));
                 continue;
             }
-            let (region, deadline) = match self.region(&request.name, args) {
+            let (source, region, deadline) = match self.region(&mut host, &request.name, args) {
                 Ok(params) => params,
                 Err(e) => {
                     let _ = reply.send(error(e));
                     continue;
                 }
             };
-            match self.observe(region, deadline, &mut reply).await {
+            match self.observe(source, region, deadline, &mut reply).await {
                 Ok(Some(image)) => {
                     let _ = reply.send(image);
                 }
                 Ok(None) => {}
                 Err(e) => {
                     let _ = reply.send(error(e));
-                    return Ok(());
+                    if source == Source::Work {
+                        return Ok(());
+                    }
+                    self.stop_sharing();
                 }
             }
         }
     }
 
-    fn region(&self, tool: &str, args: Value) -> Result<([u32; 4], Option<Instant>)> {
-        ensure!(matches!(tool, "observe" | "wait"), "unknown tool");
-        let [width, height] = self.size;
-        let (region, deadline) = if tool == "wait" {
+    fn region(
+        &mut self,
+        host: &mut Args,
+        tool: &str,
+        args: Value,
+    ) -> Result<(Source, [u32; 4], Option<Instant>)> {
+        if tool == "wait" {
             let Wait {
                 observation_id,
                 timeout_ms,
             } = from_value(args)?;
             let ms = timeout_ms.unwrap_or(1000);
             ensure!((1..=5000).contains(&ms), "timeout_ms must be 1 to 5000");
-            (
-                self.last
-                    .as_ref()
-                    .filter(|o| o.id == observation_id)
-                    .context("stale observation_id; observe again")?
-                    .region,
+            let last = self
+                .last
+                .as_ref()
+                .filter(|o| o.id == observation_id)
+                .context("stale observation_id; observe again")?;
+            return Ok((
+                last.source,
+                last.region,
                 Some(Instant::now() + Duration::from_millis(ms)),
-            )
+            ));
+        }
+        ensure!(tool == "observe", "unknown tool");
+        let Observe { source, region } = from_value(args)?;
+        let source = source.unwrap_or(if self.work.is_some() {
+            Source::Work
         } else {
-            let Observe { region } = from_value(args)?;
-            let rect = region.unwrap_or([0, 0, width, height]);
-            let [x, y, w, h] = rect;
-            ensure!(
-                w > 0 && h > 0 && x < width && y < height && w <= width - x && h <= height - y,
-                "invalid region"
-            );
-            (rect, None)
-        };
-        Ok((region, deadline))
+            Source::Shared
+        });
+        match source {
+            Source::Work => ensure!(self.work.is_some(), "no work viewport"),
+            Source::Shared if self.shared.is_none() => {
+                // Consume the host authorization once. Never reopen a revoked
+                // source by name or follow the pointer to a different display.
+                let view = if std::mem::take(&mut host.share_current) {
+                    View::current()?
+                } else {
+                    View::open(
+                        host.viewport
+                            .take()
+                            .context("sharing disabled or stopped")?,
+                        None,
+                    )?
+                };
+                self.shared = Some(Screen::new(view)?);
+            }
+            _ => {}
+        }
+        let [width, height] = self.screen(source).size;
+        let rect = region.unwrap_or([0, 0, width, height]);
+        let [x, y, w, h] = rect;
+        ensure!(
+            w > 0 && h > 0 && x < width && y < height && w <= width - x && h <= height - y,
+            "invalid region"
+        );
+        Ok((source, rect, None))
     }
 
     async fn observe(
         &mut self,
+        source: Source,
         region: [u32; 4],
         deadline: Option<Instant>,
         reply: &mut oneshot::Sender<Reply>,
     ) -> Result<Option<Reply>> {
-        let width = self.size[0];
+        let width = self.screen(source).size[0];
         let [_, _, w, h] = region;
         let mut pixels = vec![0; (w * h * 3) as usize];
         let mut changed = false;
         loop {
-            timeout(Duration::from_secs(3), self.capture.next())
+            timeout(Duration::from_secs(3), self.screen(source).capture.next())
                 .await
                 .context("capture timed out")??;
             if reply.is_closed() {
                 return Ok(None);
             }
-            read_rgb(&self.file, width, region, &mut pixels)?;
+            read_rgb(&self.screen(source).file, width, region, &mut pixels)?;
             let Some(end) = deadline else { break };
             changed = self.last.as_ref().expect("validated observation").pixels != pixels;
             if changed || Instant::now() >= end {
@@ -372,16 +479,18 @@ impl Desktop {
             tokio::select! {
                 biased;
                 _ = reply.closed() => return Ok(None),
-                status = self.capture.dispatch() => status?,
+                status = self.screen(source).capture.dispatch() => status?,
                 result = &mut encoding => break result??,
             }
         };
         self.serial += 1;
         let id = self.serial.to_string();
-        let mut metadata = self.identity();
+        let mut metadata = self.identity(source);
         metadata["observation_id"] = json!(id);
         metadata["region"] = json!(region);
-        if let Some(seat) = &mut self.seat {
+        if source == Source::Work
+            && let Some(seat) = &mut self.seat
+        {
             metadata["camera"] = camera_info(timeout(Duration::from_secs(3), seat.info()).await??);
         }
         if deadline.is_some() {
@@ -390,6 +499,7 @@ impl Desktop {
         let mut result = Reply::structured(metadata);
         result.content.push(ContentBlock::image(png, "image/png"));
         self.last = Some(Observation {
+            source,
             id,
             region,
             pixels,

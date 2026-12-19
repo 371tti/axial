@@ -357,6 +357,7 @@ impl<W: WindowManager> Runtime<W> {
         let words = line.split_ascii_whitespace().collect::<Vec<_>>();
         let id = match words.as_slice() {
             ["list"] => return Ok(Reply::Line(format!("OK {}", self.view_names()))),
+            ["current"] => self.desktop.active,
             ["open", name] => self.desktop.viewport_id(name).ok_or("unknown viewport")?,
             ["create", name, extent] => {
                 let (w, h) = extent.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
@@ -369,7 +370,9 @@ impl<W: WindowManager> Runtime<W> {
                 self.controls.temporary.insert(id);
                 id
             }
-            _ => return Err("expected list, open NAME or create NAME WIDTHxHEIGHT".into()),
+            _ => {
+                return Err("expected list, current, open NAME or create NAME WIDTHxHEIGHT".into());
+            }
         };
         let source = self.desktop.capture_source(id);
         let (fd, output) = self.control.viewport_socket(source)?;
@@ -380,7 +383,10 @@ impl<W: WindowManager> Runtime<W> {
         let [width, height] = self.desktop.views[&id].size;
         Ok(Reply::Wayland(
             fd,
-            format!("{id} {output} {width}x{height} {generation}"),
+            format!(
+                "{id} {output} {width}x{height} {generation} {}",
+                self.desktop.views[&id].name
+            ),
         ))
     }
 

@@ -57,12 +57,21 @@ pub struct View {
 impl View {
     pub fn open(name: String, create: Option<[u32; 2]>) -> Result<Self> {
         check_name(&name)?;
-        let mut socket = views()?;
-        if let Some([width, height]) = create {
-            writeln!(socket, "create {name} {width}x{height}")?;
+        let command = if let Some([width, height]) = create {
+            format!("create {name} {width}x{height}")
         } else {
-            writeln!(socket, "open {name}")?;
-        }
+            format!("open {name}")
+        };
+        Self::request(&command)
+    }
+
+    pub fn current() -> Result<Self> {
+        Self::request("current")
+    }
+
+    fn request(command: &str) -> Result<Self> {
+        let mut socket = views()?;
+        writeln!(socket, "{command}")?;
         let mut marker = [0u8];
         let mut iov = [IoSliceMut::new(&mut marker)];
         let mut ancillary = nix::cmsg_space!([i32; 1]);
@@ -77,7 +86,7 @@ impl View {
                 // SCM_RIGHTS transfers a fresh descriptor owned by this process.
                 unsafe { UnixStream::from_raw_fd(fds[0]) }
             }
-            _ if create.is_some() => {
+            _ if command.starts_with("create ") => {
                 bail!("could not create viewport; choose a unique name and a supported size")
             }
             _ => bail!("viewport was rejected or disappeared"),
@@ -98,7 +107,7 @@ impl View {
         Ok(Self {
             id,
             generation,
-            name,
+            name: fields.next().context("missing viewport name")?.into(),
             extent: [w.parse()?, h.parse()?],
             display,
         })
