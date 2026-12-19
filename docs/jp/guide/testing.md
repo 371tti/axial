@@ -4,9 +4,14 @@
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 
-**ベンチマーク**では `--stats` の代わりに `--stats-csv run.csv` を使います。統計欄を描かず、GPU 完了ごとに新規ファイルに 1 行記録します。既存ファイルは上書きしません。Release ビルドで同じ操作を繰り返し、起動直後を除いて Viewport と操作ごとに比較します。
+**ベンチマーク**では `--stats` の代わりに `--stats-csv run.csv` を使います。既存ファイルは上書きしません。Release ビルドで同じ操作を繰り返し、起動直後を除いて Viewport と操作ごとに比較します。標準エラーに出る Vulkan デバイス名・ドライバー・選択理由と、物理出力では DRM カードと端子も記録してください。
 
-`submitted_ns` は単調時計の提出時刻、`layout_ns`、`list_ns`、`record_ns` は CPU の各区間、`gpu_ns` は GPU 時間（取得不能時は空欄）です。`redraw_pixels` は合成した領域の画素数です。これを Viewport の総画素数で割ると再描画率が分かります。`reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
+`event` ごとの行数を数え、`at_ns`（単調時計）で区間を切ります。`start` から `end` まで、行のない区間の件数はゼロです。計測用のタイマーはありません。空欄は対象外または取得不能です。
+
+- `wake` はイベントループの dispatch 1 回です。`wake` 列は Wayland 1、入力 2、DRM 4、制御 8、期限到達 16、GPU 通知 32、システム 64 のビット和です。初回や待ち時間ゼロの処理も含み、CPU のスリープ復帰回数とは異なります。
+- `submit`、`gpu`、`flip` は同じ `frame` で結びます。提出時刻、GPU 完了を処理した時刻、物理 PageFlip 時刻を示します。個別ウィンドウ取得では `viewport` に `window-ID` が入ります。
+- `layout_ns`、`list_ns`、`record_ns` は CPU 時間、`gpu_ns` は GPU 時間です。`redraw_pixels` は合成画素数、`full_redraw` は全面描画の理由（初回・無効化、変更範囲、遷移、シェーダー、ぼかし）です。`upload_bytes` はステージング転送量、`copy_bytes` は画面取得のコピー量です。
+- `reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
 
 ## 画面を切り替えない検証
 

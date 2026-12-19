@@ -1,4 +1,9 @@
-use std::time::{Duration, Instant};
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use axial_renderer::{Content, DrawItem, Renderer, SubmissionTime};
 
@@ -110,5 +115,96 @@ impl Stats {
             [0., 0., width as f32 * scale, height as f32 * scale],
             Content::Texture(texture, 1.),
         ))
+    }
+}
+
+bitflags::bitflags! {
+    #[derive(Default, Clone, Copy)]
+    pub(crate) struct Wake: u8 {
+        const WAYLAND = 1;
+        const INPUT = 2;
+        const DRM = 4;
+        const CONTROL = 8;
+        const DEADLINE = 16;
+        const GPU = 32;
+        const SYSTEM = 64;
+    }
+}
+
+// Event rows share CLOCK_MONOTONIC. No sampling timer, including while idle.
+pub(crate) struct Trace(BufWriter<File>);
+
+impl Trace {
+    pub fn create(path: &Path) -> Result<Self> {
+        let mut trace = Self(BufWriter::new(File::create_new(path)?));
+        writeln!(
+            trace.0,
+            "event,at_ns,viewport,frame,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels,full_redraw,upload_bytes,copy_bytes,wake"
+        )?;
+        trace.event("start", Wake::empty())?;
+        Ok(trace)
+    }
+
+    fn now() -> u128 {
+        let time: Duration = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .into();
+        time.as_nanos()
+    }
+
+    pub fn event(&mut self, event: &str, wake: Wake) -> Result<()> {
+        writeln!(self.0, "{event},{},,,,,,,,,,,,{}", Self::now(), wake.bits())?;
+        Ok(())
+    }
+
+    pub fn submit(
+        &mut self,
+        view: impl std::fmt::Display,
+        time: SubmissionTime,
+        cpu: Option<(Duration, Duration)>,
+        reasons: Damage,
+    ) -> Result<()> {
+        write!(
+            self.0,
+            "submit,{},{view},{},",
+            time.submitted.as_nanos(),
+            time.frame_id
+        )?;
+        if let Some((layout, list)) = cpu {
+            write!(self.0, "{},{}", layout.as_nanos(), list.as_nanos())?;
+        } else {
+            write!(self.0, ",")?;
+        }
+        writeln!(
+            self.0,
+            ",{},,{},{},{},{},{},",
+            time.recording.as_nanos(),
+            reasons.bits(),
+            time.redraw_pixels,
+            time.full_redraw.unwrap_or_default(),
+            time.upload_bytes,
+            time.copy_bytes
+        )?;
+        Ok(())
+    }
+
+    pub fn complete(&mut self, frame: u64, gpu: Option<Duration>) -> Result<()> {
+        write!(self.0, "gpu,{},,{frame},,,,", Self::now())?;
+        if let Some(time) = gpu {
+            write!(self.0, "{}", time.as_nanos())?;
+        }
+        writeln!(self.0, ",,,,,,")?;
+        Ok(())
+    }
+
+    pub fn flip(&mut self, view: usize, frame: u64, time: Duration) -> Result<()> {
+        writeln!(self.0, "flip,{},{view},{frame},,,,,,,,,,", time.as_nanos())?;
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> Result<()> {
+        self.event("end", Wake::empty())?;
+        self.0.flush()?;
+        Ok(())
     }
 }

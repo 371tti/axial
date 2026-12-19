@@ -146,6 +146,13 @@ impl KmsDevice {
             let card = device.card();
             match Config::find(&card, id, name, hz) {
                 Ok(config) => {
+                    eprintln!(
+                        "Axial KMS: {} {} ({}:{}) first matching connected output",
+                        path.display(),
+                        config.info.name,
+                        config.info.device.0,
+                        config.info.device.1
+                    );
                     // libseat ignores OFlags. A stale readiness event must never block dispatch.
                     fcntl_setfl(&card, fcntl_getfl(&card)? | OFlags::NONBLOCK)?;
                     return Ok(Self {

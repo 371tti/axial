@@ -195,6 +195,7 @@ impl<W: WindowManager> Runtime<W> {
         let handle = event_loop.handle();
         let (tx, rx) = channel::channel::<Request>();
         handle.insert_source(rx, |msg, _, rt| {
+            rt.wake |= super::Wake::CONTROL;
             if let channel::Event::Msg((index, line, answer)) = msg {
                 rt.process(|rt| match index {
                     Some(index) => rt.request(index, &line, answer),
@@ -285,7 +286,8 @@ impl<W: WindowManager> Runtime<W> {
         let tx = tx.clone();
         event_loop.handle().insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
-            move |_, listener, _| {
+            move |_, listener, rt| {
+                rt.wake |= super::Wake::CONTROL;
                 if let Some(stream) = listener.accept()? {
                     let slot = seats
                         .iter()

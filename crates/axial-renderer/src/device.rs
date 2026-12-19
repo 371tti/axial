@@ -251,6 +251,18 @@ fn select(
         capture_modifiers.retain(|&m| import_formats.contains(&(DRM_FORMAT_XRGB8888, m)));
         let render_device = (node.has_render != vk::FALSE)
             .then_some((node.render_major as u32, node.render_minor as u32));
+        let reason = if drm.is_some() {
+            "matches KMS card"
+        } else {
+            "first compatible offscreen device"
+        };
+        eprintln!(
+            "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={render_device:?} ({reason})",
+            props.device_name_as_c_str()?.to_string_lossy(),
+            props.vendor_id,
+            props.device_id,
+            props.driver_version
+        );
         return Ok(Selected {
             physical: gpu,
             queue_family: queue_family as u32,

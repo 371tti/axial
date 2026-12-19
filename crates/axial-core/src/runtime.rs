@@ -1,7 +1,6 @@
-use crate::stats::Damage;
+use crate::stats::{Damage, Trace, Wake};
 use std::{
     ffi::OsString,
-    io::{BufWriter, Write},
     time::{Duration, Instant},
 };
 
@@ -201,6 +200,7 @@ pub fn run<W: WindowManager + 'static>(
         let backend = axial_wl::input_backend(&session)?;
         let mut input = backend.context().clone();
         handle.insert_source(notifier, move |event, _, rt| {
+            rt.wake |= Wake::SYSTEM;
             rt.process(|rt| match event {
                 SessionEvent::PauseSession => {
                     rt.pending_vt = None;
@@ -215,11 +215,15 @@ pub fn run<W: WindowManager + 'static>(
             });
         })?;
         handle.insert_source(backend, move |event, _, rt| {
+            rt.wake |= Wake::INPUT;
             if session.is_active() {
                 rt.process(|rt| rt.input_event(event));
             }
         })?;
-        handle.insert_source(udev, |event, _, rt| rt.devices.push(event))?;
+        handle.insert_source(udev, |event, _, rt| {
+            rt.wake |= Wake::SYSTEM;
+            rt.devices.push(event)
+        })?;
         (
             format!("{}-Viewport", device.info().name),
             mode,
@@ -275,12 +279,7 @@ pub fn run<W: WindowManager + 'static>(
     )?;
     rt.clients.clipboard_helpers = options.clipboard_helpers;
     if let Some(path) = options.stats_csv {
-        let mut csv = BufWriter::new(std::fs::File::create_new(path)?);
-        writeln!(
-            csv,
-            "viewport,frame,submitted_ns,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels"
-        )?;
-        rt.stats_csv = Some(csv);
+        rt.stats_csv = Some(Trace::create(&path)?);
     }
     rt.auto_outputs =
         options.output.is_none() && options.secondary.is_empty() && options.hz.is_none();
@@ -327,6 +326,7 @@ pub fn run<W: WindowManager + 'static>(
             Generic::new(kms.event_fd()?, Interest::READ, Mode::Level),
             |_, _, rt| {
                 rt.drm_ready = true;
+                rt.wake |= Wake::DRM;
                 Ok(PostAction::Continue)
             },
         )?)
@@ -370,13 +370,16 @@ pub fn run<W: WindowManager + 'static>(
     if !options.command.is_empty() {
         rt.clients.startup = Some(rt.clients.launch(&options.command)?);
     }
-    handle.insert_source(signals, |event, _, rt| match event.signal() {
-        Signal::SIGCHLD => rt.process(|rt| {
-            rt.stop |= rt.clients.reap()?;
-            Ok(())
-        }),
-        Signal::SIGHUP => rt.reload = true,
-        _ => rt.stop = true,
+    handle.insert_source(signals, |event, _, rt| {
+        rt.wake |= Wake::SYSTEM;
+        match event.signal() {
+            Signal::SIGCHLD => rt.process(|rt| {
+                rt.stop |= rt.clients.reap()?;
+                Ok(())
+            }),
+            Signal::SIGHUP => rt.reload = true,
+            _ => rt.stop = true,
+        }
     })?;
     if let Some(path) = config_path {
         // Watch the directory so editors can replace the file by rename.
@@ -392,6 +395,7 @@ pub fn run<W: WindowManager + 'static>(
                 handle.insert_source(
                     Generic::new(watch, Interest::READ, Mode::Level),
                     move |_, fd, rt| {
+                        rt.wake |= Wake::SYSTEM;
                         rt.reload |= fd.read_events()?.iter().any(|e| {
                             e.name.as_deref() == path.file_name()
                                 || e.name.as_deref() == Some(std::ffi::OsStr::new("wmc.yaml"))
@@ -419,7 +423,7 @@ pub fn run<W: WindowManager + 'static>(
     );
     let result = result.and_then(|()| {
         if let Some(csv) = &mut rt.stats_csv {
-            csv.flush()?;
+            csv.finish()?;
         }
         Ok(())
     });
@@ -456,7 +460,8 @@ pub(super) struct Runtime<W> {
     auto_outputs: bool,
     controls: control::Controls,
     wm_focus: Option<WindowId>,
-    stats_csv: Option<BufWriter<std::fs::File>>,
+    stats_csv: Option<Trace>,
+    wake: Wake,
 }
 
 impl<W: WindowManager> Runtime<W> {
@@ -502,6 +507,7 @@ impl<W: WindowManager> Runtime<W> {
             controls: Default::default(),
             wm_focus: None,
             stats_csv: None,
+            wake: Wake::empty(),
         })
     }
 
@@ -514,6 +520,7 @@ impl<W: WindowManager> Runtime<W> {
         self.register_management(event_loop)?;
         let display = Generic::new(self.control.event_fd()?, Interest::READ, Mode::Level);
         handle.insert_source(display, |_, _, rt| {
+            rt.wake |= Wake::WAYLAND;
             rt.process(|rt| {
                 rt.control.dispatch();
                 rt.management.changed = true;
@@ -525,6 +532,7 @@ impl<W: WindowManager> Runtime<W> {
         handle.insert_source(
             Generic::new(clients, Interest::READ, Mode::Level),
             |_, socket, rt| {
+                rt.wake |= Wake::WAYLAND;
                 rt.process(|rt| Ok(rt.control.accept(socket, |pid| rt.clients.role(pid))?));
                 Ok(PostAction::Continue)
             },
@@ -775,7 +783,15 @@ impl<W: WindowManager> Runtime<W> {
                 appearance::subscribe(event_loop)?;
                 watching_appearance = true;
             }
+            let before = self.stats_csv.as_ref().map(|_| Instant::now());
             event_loop.dispatch(timeout, self)?;
+            if let (Some(csv), Some(before)) = (&mut self.stats_csv, before) {
+                let mut sources = std::mem::take(&mut self.wake);
+                if timeout.is_some_and(|delay| before.elapsed() >= delay) {
+                    sources |= Wake::DEADLINE;
+                }
+                csv.event("wake", sources)?;
+            }
             if let Some(error) = self.error.take() {
                 return Err(error);
             }
@@ -826,6 +842,9 @@ impl<W: WindowManager> Runtime<W> {
                 for (index, timestamp, sequence) in kms.receive_page_flips()? {
                     if let Some(submission) = screens[index].pending_time.take() {
                         let id = self.desktop.outputs[index].viewport;
+                        if let Some(csv) = &mut self.stats_csv {
+                            csv.flip(id, submission.frame_id, timestamp)?;
+                        }
                         self.desktop
                             .views
                             .get_mut(&id)
@@ -851,6 +870,12 @@ impl<W: WindowManager> Runtime<W> {
             {
                 gpu_deadline = None;
                 let id = completed.target;
+                if let Some(csv) = &mut self.stats_csv {
+                    csv.complete(
+                        self.renderer.timing().expect("CSV enables timing").frame_id,
+                        completed.gpu_time,
+                    )?;
+                }
                 if let Some((view, layout, draw, reasons)) = measuring.take()
                     && let Some(stats) = self
                         .desktop
@@ -862,23 +887,6 @@ impl<W: WindowManager> Runtime<W> {
                         .renderer
                         .timing()
                         .expect("renderer timing is enabled while frame statistics are collected");
-                    if let Some(csv) = &mut self.stats_csv {
-                        writeln!(
-                            csv,
-                            "{view},{},{},{},{},{},{},{},{}",
-                            timing.frame_id,
-                            timing.submitted.as_nanos(),
-                            layout.as_nanos(),
-                            draw.as_nanos(),
-                            timing.recording.as_nanos(),
-                            completed
-                                .gpu_time
-                                .map(|t| t.as_nanos().to_string())
-                                .unwrap_or_default(),
-                            reasons.bits(),
-                            timing.redraw_pixels
-                        )?;
-                    }
                     stats.complete(timing, completed.gpu_time, layout, draw, reasons);
                 }
                 if let Some(index) = copy_only.take() {
@@ -1151,6 +1159,14 @@ impl<W: WindowManager> Runtime<W> {
                 && (!last_window || pending_view.is_none())
             {
                 if self.capture_window(id, now, start.elapsed().as_secs_f32(), &callbacks)? {
+                    if let Some(csv) = &mut self.stats_csv {
+                        csv.submit(
+                            format_args!("window-{id}"),
+                            self.renderer.timing().expect("CSV enables timing"),
+                            None,
+                            Damage::CAPTURE,
+                        )?;
+                    }
                     gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
                 }
                 last_virtual = true;
@@ -1264,6 +1280,14 @@ impl<W: WindowManager> Runtime<W> {
                                 || self.control.callbacks_requested(&list.previews)
                             {
                                 reasons |= Damage::CALLBACK;
+                            }
+                            if let Some(csv) = &mut self.stats_csv {
+                                csv.submit(
+                                    viewport,
+                                    self.renderer.timing().expect("CSV enables timing"),
+                                    layout_time.zip(draw_time),
+                                    reasons,
+                                )?;
                             }
                             stats.submitted += 1;
                             measuring = Some((

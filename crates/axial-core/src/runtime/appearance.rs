@@ -47,6 +47,7 @@ impl Appearance {
 pub(super) fn subscribe<W: WindowManager>(events: &EventLoop<'_, Runtime<W>>) -> Result<()> {
     let (tx, rx) = channel::sync_channel(1);
     events.handle().insert_source(rx, |event, _, rt| {
+        rt.wake |= super::Wake::CONTROL;
         if let channel::Event::Msg(settings) = event {
             let previous = rt.wm.palette();
             rt.wm.appearance_changed(settings);

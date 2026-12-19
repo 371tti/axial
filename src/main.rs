@@ -76,7 +76,7 @@ struct Args {
         help_heading = "Diagnostics"
     )]
     stats: bool,
-    /// Write per-frame timings to a new file
+    /// Write wakeups, frame timings and PageFlip events to a new CSV file
     #[arg(
         long,
         value_name = "FILE",

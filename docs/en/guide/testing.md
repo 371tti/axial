@@ -4,9 +4,14 @@
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
-**Benchmarks** can use `--stats-csv run.csv` instead of `--stats`. This writes one row per measured GPU completion to a new file without drawing the overlay. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately.
+**Benchmarks** use `--stats-csv run.csv` instead of `--stats`. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately. Record the Vulkan device, driver and selection reason from stderr, plus the DRM card and connector for physical outputs.
 
-`submitted_ns` is the monotonic submission timestamp. The CPU phases are `layout_ns`, `list_ns` and `record_ns`. GPU time is `gpu_ns` (empty if unavailable). Divide `redraw_pixels` by the total number of pixels in the Viewport to get the fraction recomposited. The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
+Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals between `start` and `end` without events count as zero. No timer is scheduled for measurement. Empty fields are unavailable or inapplicable.
+
+- A `wake` row represents one event loop dispatch. The `wake` bitmask combines Wayland 1, input 2, DRM 4, control 8, elapsed deadline 16, GPU notification 32 and system 64. This includes initial and zero-timeout dispatches, so counts can differ from CPU wakeups.
+- Join `submit`, `gpu` and `flip` on `frame`. Their timestamps mark submission, processing GPU completion and physical PageFlip respectively. Window captures have a `window-ID` value in `viewport`.
+- `layout_ns`, `list_ns` and `record_ns` are CPU timings and `gpu_ns` is GPU time. `redraw_pixels` counts composited pixels. `full_redraw` identifies first use or invalidation, damage, transition, shader or blur. `upload_bytes` counts staging transfers and `copy_bytes` counts capture copies.
+- The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
 
 ## Verification Without Switching the Screen
 

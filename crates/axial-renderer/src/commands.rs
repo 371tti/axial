@@ -112,11 +112,18 @@ impl Renderer {
         let started = self.timing.map(|_| std::time::Instant::now());
         // Shaders can use time or move pixels outside the item. Blur reads
         // neighboring pixels from a snapshot of the entire backdrop.
-        let local = items.iter().all(|item| {
-            self.pipelines[item.shader.0].local
-                && item.transition.is_none()
-                && !matches!(item.content, Content::Blur(_))
+        let nonlocal = items.iter().find_map(|item| {
+            if matches!(item.content, Content::Blur(_)) {
+                Some("blur")
+            } else if item.transition.is_some() {
+                Some("transition")
+            } else if !self.pipelines[item.shader.0].local {
+                Some("shader")
+            } else {
+                None
+            }
         });
+        let local = nonlocal.is_none();
         let redraw = target.damage(items, local);
         unsafe {
             device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
@@ -167,12 +174,27 @@ impl Renderer {
             .command_buffer_infos(slice::from_ref(&command))
             .wait_semaphore_infos(&waits);
         if let Some(recording) = recording {
+            let extent = target.image.extent;
+            let pixels = u64::from(extent.width) * u64::from(extent.height);
+            let redraw_pixels = redraw.map_or(0, |r| {
+                u64::from(r.extent.width) * u64::from(r.extent.height)
+            });
             self.timing = Some(super::SubmissionTime {
                 frame_id: self.next_frame_id,
                 recording,
-                redraw_pixels: redraw.map_or(0, |r| {
-                    u64::from(r.extent.width) * u64::from(r.extent.height)
+                redraw_pixels,
+                full_redraw: (redraw_pixels == pixels).then(|| {
+                    nonlocal.unwrap_or(if target.previous.is_none() {
+                        "invalidated"
+                    } else {
+                        "damage"
+                    })
                 }),
+                upload_bytes: textures
+                    .iter()
+                    .filter_map(|t| t.staging.borrow().as_ref().map(|buffer| buffer.len as u64))
+                    .sum(),
+                copy_bytes: if copy.is_some() { pixels * 4 } else { 0 },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }

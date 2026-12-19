@@ -86,6 +86,7 @@ impl<W: WindowManager> Runtime<W> {
         let (tx, rx) = channel::channel();
         self.management.requests = Some(tx);
         events.handle().insert_source(rx, |event, _, rt| {
+            rt.wake |= super::Wake::CONTROL;
             if let channel::Event::Msg((seat, pid, plan)) = event {
                 rt.process(|rt| rt.management_request(seat, pid, plan));
             }

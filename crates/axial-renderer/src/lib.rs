@@ -321,6 +321,9 @@ pub struct SubmissionTime {
     pub frame_id: u64,
     pub recording: Duration,
     pub redraw_pixels: u64,
+    pub full_redraw: Option<&'static str>,
+    pub upload_bytes: u64,
+    pub copy_bytes: u64,
     pub submitted: Duration,
 }
 
