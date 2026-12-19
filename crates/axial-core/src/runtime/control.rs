@@ -624,19 +624,27 @@ impl<W: WindowManager> Runtime<W> {
     fn command(&mut self, index: usize, line: &str) -> Result<String> {
         let now = Clock::<Monotonic>::new().now();
         let time = now.as_millis();
-        let mut args = line.split_ascii_whitespace();
-        let mut op = args.next().unwrap_or("");
-        if op == "target" {
-            let id = args.next().ok_or("missing viewport ID")?.parse()?;
-            let generation = args.next().ok_or("missing capture generation")?.parse()?;
-            op = args.next().ok_or("missing input command")?;
+        let (target, command) = if let Some(header) = line.strip_prefix("target ") {
+            let mut fields = header.splitn(3, ' ');
+            let id = fields.next().ok_or("missing viewport ID")?.parse()?;
+            let generation = fields.next().ok_or("missing capture generation")?.parse()?;
+            (
+                Some((id, generation)),
+                fields.next().ok_or("missing input command")?,
+            )
+        } else {
+            (None, line)
+        };
+        let mut args = command.split_ascii_whitespace();
+        let op = args.next().unwrap_or("");
+        if let Some((id, generation)) = target {
             let assigned = match op {
                 "attach" => args
                     .clone()
                     .next()
                     .and_then(|name| self.desktop.viewport_id(name)),
                 "key" | "button" | "move" | "motion" | "scroll" | "info" | "view" | "pan"
-                | "zoom" | "windows" | "wmc" => self.controls.seats[index].viewport,
+                | "zoom" | "windows" | "wmc" | "text" => self.controls.seats[index].viewport,
                 _ => return Err("expected attach or input".into()),
             };
             if index == 0
@@ -648,6 +656,18 @@ impl<W: WindowManager> Runtime<W> {
             {
                 return Err("viewport changed or unavailable".into());
             }
+        }
+        if op == "text" {
+            if target.is_none() || self.input_locked() {
+                return Err("text requires an unlocked target".into());
+            }
+            let text: String = serde_json::from_str(command[op.len()..].trim_start())
+                .map_err(|_| "invalid text payload")?;
+            if !axial_management::valid_text(&text) {
+                return Err("expected 1–4000 UTF-8 bytes without NUL".into());
+            }
+            self.control.commit_text(text)?;
+            return Ok(String::new());
         }
         let args: Vec<_> = args.collect();
         let primary = index == 0;
@@ -894,7 +914,12 @@ fn serve(
     let mut stream = BufReader::new(stream);
     loop {
         let mut line = String::new();
-        if stream.by_ref().take(256).read_line(&mut line)? == 0 {
+        if stream
+            .by_ref()
+            .take(axial_management::SEAT_LINE_LIMIT as u64)
+            .read_line(&mut line)?
+            == 0
+        {
             return Ok(());
         }
         if !line.ends_with('\n') {

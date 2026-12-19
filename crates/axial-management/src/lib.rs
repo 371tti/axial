@@ -2,6 +2,13 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
 pub mod keys;
+// A byte can expand to six bytes in a JSON string. Include the target header.
+pub const SEAT_LINE_LIMIT: usize = 6 * 4000 + 128;
+
+pub fn valid_text(text: &str) -> bool {
+    (1..=4000).contains(&text.len()) && !text.contains('\0')
+}
+
 mod length;
 pub use length::Length;
 mod window;

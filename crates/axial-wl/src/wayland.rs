@@ -36,6 +36,7 @@ mod routing;
 mod screencopy;
 mod shm;
 mod surface;
+mod text;
 mod toplevel_list;
 mod warp;
 mod workspace;
@@ -271,7 +272,8 @@ struct ProtocolState {
     wlr_control: wlr_data_control::DataControlState,
     foreign: foreign::Foreign,
     seats: SeatState<Self>,
-    virtual_keyboards: HashMap<ObjectId, Seat<Self>>,
+    text: text::TextState,
+    ime_devices: HashMap<ObjectId, Seat<Self>>,
     independent_seats: HashSet<Seat<Self>>,
     routes: HashMap<ClientId, routing::Route>,
     pointer_enters: HashMap<Seat<Self>, warp::Enter>,
@@ -355,6 +357,8 @@ impl SeatHandler for ProtocolState {
         let client = focused
             .filter(|t| self.destination(&t.0, seat).is_some())
             .and_then(|t| t.0.client());
+        self.text
+            .focus(seat, focused.filter(|_| client.is_some()).map(|t| &t.0));
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
     }
@@ -495,6 +499,7 @@ impl WaylandControl {
         workspace::register(&handle);
         foreign::register(&handle);
         idle::register(&handle);
+        smithay::wayland::text_input::TextInputManagerState::new::<ProtocolState>(&handle);
         keystate::register(&handle);
         warp::register(&handle);
         smithay::wayland::pointer_gestures::PointerGesturesState::new::<ProtocolState>(&handle);
@@ -590,7 +595,8 @@ impl WaylandControl {
             wlr_control,
             foreign: Default::default(),
             seats,
-            virtual_keyboards: HashMap::new(),
+            text: Default::default(),
+            ime_devices: HashMap::new(),
             independent_seats: HashSet::new(),
             routes: HashMap::new(),
             pointer_enters: HashMap::new(),

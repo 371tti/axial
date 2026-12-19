@@ -32,6 +32,10 @@ enum Action {
         x: u32,
         y: u32,
     },
+    /// Commit one string to the focused text-input-v3 field. No clipboard access.
+    Text {
+        text: String,
+    },
     Click {
         x: u32,
         y: u32,
@@ -63,13 +67,25 @@ fn one() -> u8 {
     1
 }
 
-fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Vec<Input>> {
+pub enum Step {
+    Input(Vec<Input>),
+    Text(String),
+}
+
+fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
     let position = |x, y| {
         ensure!(x < w && y < h, "point outside viewport");
         Ok::<_, anyhow::Error>(Move(x, y))
     };
     let mut events = Vec::new();
-    match serde_json::from_value::<Action>(value)? {
+    match serde_json::from_value::<Action>(value).map_err(|_| anyhow::anyhow!("invalid action"))? {
+        Action::Text { text } => {
+            ensure!(
+                axial_management::valid_text(&text),
+                "expected 1–4000 UTF-8 bytes without NUL"
+            );
+            return Ok(Step::Text(text));
+        }
         Action::Move { x, y } => events.push(position(x, y)?),
         Action::Click {
             x,
@@ -133,15 +149,11 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Vec<Input>> {
             events.extend(codes.iter().map(|&k| Key(k, true)));
         }
     }
-    Ok(events)
+    Ok(Step::Input(events))
 }
 
 impl Act {
-    pub fn plan(
-        self,
-        size: [u32; 2],
-        failed_index: &mut usize,
-    ) -> Result<(String, Vec<Vec<Input>>)> {
+    pub fn plan(self, size: [u32; 2], failed_index: &mut usize) -> Result<(String, Vec<Step>)> {
         ensure!(
             (1..=16).contains(&self.actions.len()),
             "expected 1 to 16 actions"
@@ -163,9 +175,13 @@ impl Act {
 // On any I/O failure the owner closes the Seat, letting Core release it.
 pub async fn send(
     seat: &mut Seat,
-    events: Vec<Input>,
+    step: Step,
     reply: &oneshot::Sender<CallToolResult>,
 ) -> Result<()> {
+    let events = match step {
+        Step::Input(events) => events,
+        Step::Text(text) => return seat.text(&text).await,
+    };
     let mut releases = Vec::new();
     for event in events {
         if reply.is_closed() {
@@ -195,6 +211,8 @@ mod tests {
     #[test]
     fn rejects_the_entire_batch_before_a_bad_drag_or_chord() {
         for bad in [
+            json!({"op":"text","text":"a\0b"}),
+            json!({"op":"text","text":"界".repeat(1334)}),
             json!({"op":"drag","path":[[0,0],[19,9],[20,9]]}),
             json!({"op":"key","keys":["Ctrl","LeftCtrl","A"]}),
             json!({"op":"key","keys":["Shift","Shift","A"]}),

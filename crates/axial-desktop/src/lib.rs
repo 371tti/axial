@@ -166,7 +166,7 @@ impl Seat {
 
     async fn command(&mut self, mut cmd: String) -> Result<String> {
         ensure!(
-            cmd.len() < 256 && !cmd.contains(['\n', '\r']),
+            cmd.len() < axial_management::SEAT_LINE_LIMIT && !cmd.contains(['\n', '\r']),
             "expected a single short command"
         );
         cmd.push('\n');
@@ -221,6 +221,16 @@ impl Seat {
             .command(format!("{} wmc {command}", self.target))
             .await?;
         Ok(serde_json::from_str(&reply)?)
+    }
+
+    pub async fn text(&mut self, text: &str) -> Result<()> {
+        self.command(format!(
+            "{} text {}",
+            self.target,
+            serde_json::to_string(text)?
+        ))
+        .await?;
+        Ok(())
     }
 
     pub async fn input(&mut self, event: Input) -> Result<()> {

@@ -211,7 +211,7 @@ impl Desktop {
 
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.
     async fn run(mut self, mut calls: mpsc::Receiver<Call>) -> Result<()> {
-        loop {
+        'calls: loop {
             let (request, mut reply) = tokio::select! {
                 result = self.capture.dispatch() => { result?; continue; },
                 call = calls.recv() => match call { Some(call) => call, None => return Ok(()) },
@@ -265,14 +265,23 @@ impl Desktop {
                     if reply.is_closed() {
                         break;
                     }
-                    if let Err(e) =
-                        timeout(Duration::from_secs(3), actions::send(seat, events, &reply))
-                            .await
-                            .context("input timed out")
-                            .and_then(|r| r)
-                    {
-                        let _ = reply.send(action_error(i, i, e));
-                        return Ok(());
+                    let text = matches!(events, actions::Step::Text(_));
+                    let outcome =
+                        timeout(Duration::from_secs(3), actions::send(seat, events, &reply)).await;
+                    match outcome {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            let rejected = text && !e.is::<std::io::Error>();
+                            let _ = reply.send(action_error(i, i, e));
+                            if rejected {
+                                continue 'calls;
+                            }
+                            return Ok(());
+                        }
+                        Err(_) => {
+                            let _ = reply.send(action_error(i, i, "input timed out"));
+                            return Ok(());
+                        }
                     }
                 }
                 let _ = reply.send(Reply::structured(json!({"completed":count})));

@@ -162,6 +162,7 @@ impl WindowManager for FixedLayout {
 
 #[derive(Default)]
 struct Client {
+    text: Vec<(Option<String>, u32)>,
     keymap: Option<(std::os::fd::OwnedFd, u32)>,
     finished_modes: usize,
     workspace_outputs: Vec<bool>,
@@ -2507,6 +2508,89 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     sync(&mut server, &mut client)?;
     assert_eq!(client.key_devices.len(), 2);
     Ok(())
+}
+
+mod text_input {
+    use super::*;
+    use wayland_protocols::wp::text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3 as TextManager,
+        zwp_text_input_v3::{self as text, ZwpTextInputV3 as Text},
+    };
+    delegate_noop!(Client: ignore TextManager);
+    impl Dispatch<Text, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &Text,
+            event: text::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                text::Event::CommitString { text } => s.text.push((text, 0)),
+                text::Event::Done { serial } => {
+                    s.text.last_mut().expect("commit before done").1 = serial
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn commit_targets_only_the_enabled_field_on_the_selected_seat() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = test_server("test")?;
+        server.add_seat("other", &Default::default())?;
+        let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let mut sync = |server: &mut WaylandControl, client: &mut Client| -> Result<()> {
+            conn.display().sync(&qh, 0);
+            conn.flush()?;
+            server.dispatch();
+            server.flush()?;
+            read_events(&conn)?;
+            queue.dispatch_pending(client)?;
+            Ok(())
+        };
+        let manager: TextManager =
+            registry.bind(client.globals["zwp_text_input_manager_v3"], 1, &qh, ());
+        let seat: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
+        let field = manager.get_text_input(&seat, &qh, ());
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let window = comp.create_surface(&qh, ());
+        window.offset(1, 0);
+        window.commit();
+        sync(&mut server, &mut client)?;
+        let surface = std::iter::from_fn(|| server.next_event())
+            .find_map(|e| match e {
+                WlEvent::SurfaceCommitted(c) => Some(c.surface),
+                _ => None,
+            })
+            .expect("test commits the focused surface");
+        server.select_seat(1);
+        server.focus(Some(surface.clone()));
+        field.enable();
+        sync(&mut server, &mut client)?;
+        assert!(server.commit_text("uncommitted".into()).is_err());
+        field.commit();
+        sync(&mut server, &mut client)?;
+        server.select_seat(0);
+        server.focus(Some(surface));
+        assert!(server.commit_text("wrong seat".into()).is_err());
+        server.select_seat(1);
+        let message = "  日本語 A🙂\n  B ";
+        server.commit_text(message.into())?;
+        field.disable();
+        field.commit();
+        sync(&mut server, &mut client)?;
+        assert_eq!(client.text, [(Some(message.into()), 1)]);
+        assert!(server.commit_text("disabled".into()).is_err());
+        Ok(())
+    }
 }
 
 mod workspace {

@@ -1,7 +1,6 @@
 use std::{io, os::fd::OwnedFd, os::unix::net::UnixStream, sync::Arc};
 
 use smithay::{
-    delegate_input_method_manager, delegate_text_input_manager,
     desktop::{PopupKind, PopupManager, find_popup_root_surface},
     reexports::wayland_server::{Client, protocol::wl_surface::WlSurface},
     utils::{Logical, Rectangle},
@@ -11,15 +10,12 @@ use smithay::{
             InputMethodHandler, InputMethodKeyboardGrab, InputMethodManagerState, PopupSurface,
         },
         shell::xdg::SurfaceCachedState,
-        text_input::TextInputManagerState,
         virtual_keyboard::VirtualKeyboardManagerState,
     },
 };
 
 use super::{CaptureSource, ClientState, ProtocolState, Seat, WaylandControl, WlEvent};
 
-delegate_text_input_manager!(ProtocolState);
-delegate_input_method_manager!(ProtocolState);
 use smithay::{
     reexports::{
         wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
@@ -36,6 +32,27 @@ use smithay::{
     wayland::virtual_keyboard::{VirtualKeyboardManagerGlobalData, VirtualKeyboardUserData},
 };
 delegate_global_dispatch!(ProtocolState:[Manager:VirtualKeyboardManagerGlobalData]=>VirtualKeyboardManagerState);
+impl ProtocolState {
+    pub(super) fn register_ime_device<T: Resource>(
+        &mut self,
+        client: &Client,
+        seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+    ) {
+        let seat = Seat::from_resource(seat).expect("request seat is live");
+        // Smithay keeps the Seat private. During this request the new object
+        // is the only one on the trusted connection not yet in our map.
+        let devices = &mut self.ime_devices;
+        self.display
+            .backend_handle()
+            .with_all_objects_for(client.id(), |id| {
+                if id.interface().name == T::interface().name {
+                    devices.entry(id).or_insert_with(|| seat.clone());
+                }
+            })
+            .expect("dispatching a live input method");
+    }
+}
+
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -49,18 +66,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
         let manager::Request::CreateVirtualKeyboard { ref seat, .. } = req else {
             unreachable!()
         };
-        let seat = Seat::from_resource(seat).expect("request seat is live");
-        // Smithay keeps the Seat private. During this request the new keyboard
-        // is the only one on the trusted connection not yet in our map.
-        let keyboards = &mut state.virtual_keyboards;
-        display
-            .backend_handle()
-            .with_all_objects_for(client.id(), |id| {
-                if id.interface().name == VirtualKeyboard::interface().name {
-                    keyboards.entry(id).or_insert_with(|| seat.clone());
-                }
-            })
-            .expect("dispatching a live input method");
+        state.register_ime_device::<VirtualKeyboard>(client, seat);
         <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
             state, client, manager, req, data, display, init,
         );
@@ -78,7 +84,7 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
         init: &mut DataInit<'_, Self>,
     ) {
         if !matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy) {
-            let Some(source) = state.virtual_keyboards.get(&keyboard.id()) else {
+            let Some(source) = state.ime_devices.get(&keyboard.id()) else {
                 return;
             };
             if state.lock.is_some() && !state.independent_seats.contains(source) {
@@ -132,7 +138,7 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
         keyboard: &VirtualKeyboard,
         _: &VirtualKeyboardUserData<Self>,
     ) {
-        state.virtual_keyboards.remove(&keyboard.id());
+        state.ime_devices.remove(&keyboard.id());
     }
 }
 
@@ -162,7 +168,7 @@ impl WaylandControl {
         let is_ime = move |client: &Client| client.id() == trusted;
         InputMethodManagerState::new::<ProtocolState, _>(display, is_ime.clone());
         VirtualKeyboardManagerState::new::<ProtocolState, _>(display, is_ime);
-        TextInputManagerState::new::<ProtocolState>(display);
+        self.state.text.with_ime = true;
         Ok(peer.into())
     }
 
