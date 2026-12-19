@@ -92,7 +92,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
 
-クライアントの DMA-BUF には [Explicit Sync](buffers.md#explicit-sync) を導入予定。現時点では暗黙同期を使う。
+クライアントの DMA-BUF には [Explicit Sync](buffers.md#explicit-sync) をサポートする。未使用時は暗黙同期を維持する。
 
 ### 非対応・非導入事項
 

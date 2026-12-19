@@ -16,7 +16,7 @@ Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組
 
 ### Explicit Sync
 
-[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) を実装予定。現在は未公開。選択した DRM デバイスで Timeline の取り込み、非同期の待機と通知を保証できる場合にだけ公開する。
+[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) は選択した GPU の Render Node で Timeline の取り込み、通知登録、Signal と完了通知の受信を確認してから公開する。Acquire は eventfd で Smithay のトランザクションを解除し、同期サブサーフェスをまとめて適用する。
 
 - WL は明示同期を選んだ Surface の非 NULL の DMA-BUF Attach ごとに、Acquire と Release の同期点を Commit と一緒に確定する。未対応の Buffer や不正な同期点はプロトコルエラーとする。明示同期を使わない Surface は既存の暗黙同期を維持する。
 - Acquire 完了までは該当する更新を読み取らず、他のクライアントの描画や入力を止めない。明示同期の画像に暗黙同期の待機を重ねない。Vulkan のメモリ依存と外部所有権の移譲は維持する。

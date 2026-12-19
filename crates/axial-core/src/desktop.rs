@@ -531,11 +531,13 @@ impl Desktop {
                 };
                 renderer.upload_shm(shm.width, shm.height, format, |dest| shm.copy_to(dest))?
             }
-            BufferUpdate::Dmabuf(content) => self
-                .imports
-                .get(&content.dmabuf.weak())
-                .ok_or("DMA-BUF import was rejected")?
-                .attach(content),
+            BufferUpdate::Dmabuf(content) => {
+                let explicit = content.explicit_sync();
+                self.imports
+                    .get(&content.dmabuf.weak())
+                    .ok_or("DMA-BUF import was rejected")?
+                    .attach(content, explicit)
+            }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };

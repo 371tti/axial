@@ -23,9 +23,9 @@
   - [ ] 実機で軽負荷・低クロック動作・異なるリフレッシュレートの同時出力 の起床数と提出→PageFlip 遅延を比較。VT 切替・終了・完了遅延でも通知の取りこぼしや早期解放がないことを確認する。
 
 - [ ] **#95 P1 Wayland Explicit Sync（`linux-drm-syncobj-v1`）**　[同期仕様](docs/jp/buffers.md#explicit-sync)・[対応表](docs/jp/wayland-api.md#linux-drm-syncobj-v1)
-  - [ ] 選択した GPU で DRM Timeline の取り込み・待機・通知を確認する。Smithay の対応機能を調べ、Axial の Surface Commit と Buffer 寿命に接続する。全経路が揃うまで Global を公開しない。
-  - [ ] 非 NULL の Attach に限り Acquire／Release の両点を要求する。同一 Timeline の順序違反、重複作成、無効な FD、未対応 Buffer を検証する。明示同期を使わない Surface では従来の暗黙同期を維持する。
-  - [ ] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
+  - [x] 選択した GPU で DRM Timeline の取り込み・待機・通知を確認する。Smithay の対応機能を調べ、Axial の Surface Commit と Buffer 寿命に接続する。全経路が揃うまで Global を公開しない。
+  - [x] 非 NULL の Attach に限り Acquire／Release の両点を要求する。同一 Timeline の順序違反、重複作成、無効な FD、未対応 Buffer を検証する。明示同期を使わない Surface では従来の暗黙同期を維持する。
+  - [x] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
   - [ ] 再 Attach、複数画面・キャプチャ、描画前の差し替え、Surface 破棄・切断で Commit ごとの Release 点に早期通知・欠落がないことを確認する。#87・#90 の描画省略時も同じ条件を守る。
   - [ ] 実機で対応クライアントのプロトコル利用を確認し、暗黙同期との混在、Acquire の遅延、VT 復帰を試す。画面破損や停止がないことを確認し、#84 の指標で比較する。
 

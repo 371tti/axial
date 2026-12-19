@@ -11,13 +11,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**126 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+**129 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 38 / 76 |
+| [Staging](#staging) | 31 | 41 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -31,7 +31,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
-実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は計画中。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
+実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は対応 GPU で公開。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
 
 ## 対応順
 
@@ -546,11 +546,11 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### linux-drm-syncobj-v1
 
-計画中。公開条件と Buffer の寿命は [Explicit Sync](buffers.md#explicit-sync) を参照。
+公開条件と Buffer の寿命は [Explicit Sync](buffers.md#explicit-sync) を参照。
 
-- [ ] `wp_linux_drm_syncobj_manager_v1` 明示的同期用DRM syncobj機能を提供する。
-- [ ] `wp_linux_drm_syncobj_timeline_v1` 同期オブジェクトのタイムラインを表す。
-- [ ] `wp_linux_drm_syncobj_surface_v1` サーフェスのバッファ同期点を設定する。
+- [x] `wp_linux_drm_syncobj_manager_v1` 明示的同期用DRM syncobj機能を提供する。
+- [x] `wp_linux_drm_syncobj_timeline_v1` 同期オブジェクトのタイムラインを表す。
+- [x] `wp_linux_drm_syncobj_surface_v1` サーフェスのバッファ同期点を設定する。
 
 <details>
 <summary>要求とイベント</summary>

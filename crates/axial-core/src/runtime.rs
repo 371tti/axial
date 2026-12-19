@@ -521,6 +521,20 @@ impl<W: WindowManager> Runtime<W> {
     ) -> Result<()> {
         let handle = event_loop.handle();
         self.register_management(event_loop)?;
+        if let Some(sync) = self.control.sync_fd()? {
+            handle.insert_source(
+                Generic::new(sync, Interest::READ, Mode::Level),
+                |_, _, rt| {
+                    rt.wake |= Wake::WAYLAND;
+                    rt.process(|rt| {
+                        rt.control.dispatch_sync()?;
+                        rt.management.changed = true;
+                        rt.drain_wayland()
+                    });
+                    Ok(PostAction::Continue)
+                },
+            )?;
+        }
         let display = Generic::new(self.control.event_fd()?, Interest::READ, Mode::Level);
         handle.insert_source(display, |_, _, rt| {
             rt.wake |= Wake::WAYLAND;
@@ -560,7 +574,7 @@ impl<W: WindowManager> Runtime<W> {
         if let Some((_, dst)) = gpu_copy {
             let imported = &self.desktop.imports[&dst.dmabuf.weak()];
             self.renderer
-                .render_to_dmabuf(items, time, imported.attach(dst.clone()))
+                .render_to_dmabuf(items, time, imported.attach(dst.clone(), false))
         } else if readback {
             self.renderer
                 .render_with_readback(target, items, time)

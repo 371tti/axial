@@ -16,9 +16,23 @@ pub struct DmabufContent {
     pub dmabuf: Dmabuf,
     buffer: WlBuffer,
     committed: AtomicBool,
+    release: Option<super::syncobj::Point>,
 }
 
 impl DmabufContent {
+    pub fn explicit_sync(&self) -> bool {
+        self.release.is_some()
+    }
+
+    pub(super) fn explicit(&self, release: super::syncobj::Point) -> Arc<Self> {
+        Arc::new(Self {
+            dmabuf: self.dmabuf.clone(),
+            buffer: self.buffer.clone(),
+            committed: AtomicBool::new(false),
+            release: Some(release),
+        })
+    }
+
     pub(super) fn size(&self) -> [u32; 2] {
         let size = self.dmabuf.size();
         [size.w as u32, size.h as u32]
@@ -40,7 +54,12 @@ impl AsFd for DmabufContent {
 
 impl Drop for DmabufContent {
     fn drop(&mut self) {
-        if *self.committed.get_mut() && self.buffer.is_alive() {
+        if let Some(release) = &self.release {
+            if let Err(e) = release.signal() {
+                super::reject(&self.buffer, &format!("DRM release failed: {e}"));
+                eprintln!("axial: DRM release failed: {e}");
+            }
+        } else if *self.committed.get_mut() && self.buffer.is_alive() {
             self.buffer.release();
         }
     }
@@ -65,6 +84,7 @@ impl DmabufLeases {
             dmabuf,
             buffer,
             committed: AtomicBool::new(false),
+            release: None,
         });
         *slot = Arc::downgrade(&lease);
         lease

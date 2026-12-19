@@ -92,7 +92,7 @@ The compositor assumes a single GPU, a single Graphics Queue, and at most one GP
 
 These restrictions apply to the compositor itself. The separate-process [RD video pipeline](remote-desktop.md#rd-video-pipeline) uses its own Vulkan device and video Queue.
 
-[Explicit Sync](buffers.md#explicit-sync) is planned for client DMA-BUFs. Axial currently uses implicit synchronization.
+[Explicit Sync](buffers.md#explicit-sync) is available for client DMA-BUFs on supported devices. Other surfaces retain implicit synchronization.
 
 ### Unsupported and Excluded Features
 

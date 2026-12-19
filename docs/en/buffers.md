@@ -16,7 +16,7 @@ Committed Surfaces and in-progress Submissions share Textures. Retain the corres
 
 ### Explicit Sync
 
-[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) is planned and is not advertised yet. Advertise it only when the selected DRM device supports timeline import, asynchronous waiting and reliable signaling.
+[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) is advertised after verifying timeline import, eventfd registration, signaling and notification on the selected GPU’s render node. Acquire notifications unblock Smithay transactions, applying synchronized subsurfaces together.
 
 - For a Surface using explicit synchronization, WL commits the acquire and release points with each non-null DMA-BUF attachment. Reject unsupported buffers and invalid points with protocol errors. Keep implicit synchronization for Surfaces that do not opt in.
 - Defer reads until acquire completes without blocking input or rendering for other clients. Avoid a second implicit wait for the same explicit attachment. Preserve Vulkan memory dependencies and external ownership transfers.

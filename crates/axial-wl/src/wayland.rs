@@ -36,6 +36,7 @@ mod routing;
 mod screencopy;
 mod shm;
 mod surface;
+mod syncobj;
 mod text;
 mod toplevel_list;
 mod warp;
@@ -266,6 +267,7 @@ struct ProtocolState {
     decorations: Decorations,
     layer_shell: WlrLayerShellState,
     shm: ShmState,
+    sync: Option<syncobj::Sync>,
     dmabuf: DmabufState,
     dmabuf_global: Option<DmabufGlobal>,
     dmabuf_leases: dmabuf::DmabufLeases,
@@ -480,6 +482,13 @@ impl WaylandControl {
         let display = &self.state.display;
         let dmabuf = &mut self.state.dmabuf;
         self.state.dmabuf_global = Some(if let Some((major, minor)) = device {
+            match syncobj::Sync::open(major, minor) {
+                Ok(sync) => {
+                    self.state.sync = Some(sync);
+                    syncobj::register(display);
+                }
+                Err(e) => eprintln!("axial: explicit synchronization unavailable: {e}"),
+            }
             let feedback =
                 DmabufFeedbackBuilder::new(libc::makedev(major, minor), formats).build()?;
             dmabuf.create_global_with_default_feedback::<ProtocolState>(display, &feedback)
@@ -590,6 +599,7 @@ impl WaylandControl {
             layer_shell,
             shm,
             dmabuf,
+            sync: None,
             dmabuf_global: None,
             dmabuf_leases: Default::default(),
             data_device,

@@ -71,7 +71,7 @@ impl OutputInfo {
     }
 }
 
-struct Card<'a>(BorrowedFd<'a>);
+pub(crate) struct Card<'a>(pub(crate) BorrowedFd<'a>);
 
 impl AsFd for Card<'_> {
     fn as_fd(&self) -> BorrowedFd<'_> {

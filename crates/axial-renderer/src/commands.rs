@@ -80,6 +80,7 @@ impl Renderer {
                     format: super::TextureFormat::Xrgb8888,
                     staging: Default::default(),
                     dmabuf: None,
+                    explicit_sync: false,
                 }));
             }
         }
@@ -106,6 +107,7 @@ impl Renderer {
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len());
         let mut slots = HashMap::new();
+        let mut aliases = Vec::new();
         for item in items {
             let texture = self.validate_item(item)?;
             if matches!(&copy, Some(CopyTo::Dmabuf(dst)) if dst.image.view == texture.image.view) {
@@ -128,6 +130,15 @@ impl Renderer {
                 textures.push(Rc::clone(texture));
                 textures.len() - 1
             });
+            // Share descriptors and FOREIGN transitions, never the per-commit release.
+            let first = &mut textures[*index];
+            if !Rc::ptr_eq(first, texture) {
+                if first.explicit_sync && !texture.explicit_sync {
+                    aliases.push(std::mem::replace(first, texture.clone()));
+                } else {
+                    aliases.push(texture.clone());
+                }
+            }
             draws.push(Draw {
                 item,
                 slot: *index,
@@ -239,6 +250,7 @@ impl Renderer {
                 }
                 None => None,
             };
+            textures.extend(aliases);
             self.in_flight = Some(Submission {
                 target: id,
                 frame_id,
@@ -757,6 +769,7 @@ impl Renderer {
         let build = (|| -> Result<()> {
             let reads = textures
                 .iter()
+                .filter(|texture| !texture.explicit_sync)
                 .filter_map(|texture| texture.dmabuf.as_deref().map(|fd| (fd, 1)));
             let write = destination.map(|fd| (fd, 2));
             for (fd, flags) in reads.chain(write) {

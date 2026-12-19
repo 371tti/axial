@@ -43,6 +43,7 @@ pub struct Texture {
     staging: RefCell<Option<Buffer>>,
     // Holds the client's buffer lease until the last GPU submission retires.
     dmabuf: Option<Arc<dyn AsFd>>,
+    explicit_sync: bool,
 }
 
 pub struct ImportedTexture {
@@ -51,12 +52,13 @@ pub struct ImportedTexture {
 }
 
 impl ImportedTexture {
-    pub fn attach(&self, lease: Arc<dyn AsFd>) -> TextureRef {
+    pub fn attach(&self, lease: Arc<dyn AsFd>, explicit_sync: bool) -> TextureRef {
         Rc::new(Texture {
             image: self.image.clone(),
             format: self.format,
             staging: RefCell::new(None),
             dmabuf: Some(lease),
+            explicit_sync,
         })
     }
 }
@@ -390,6 +392,7 @@ impl Texture {
             format,
             staging: RefCell::new(Some(staging)),
             dmabuf: None,
+            explicit_sync: false,
         }))
     }
 }

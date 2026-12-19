@@ -339,6 +339,9 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        if let Some(sync) = &mut self.sync {
+            sync.destroyed(surface);
+        }
         self.idle.forget(surface);
         self.foreign.remove_surface(surface);
         with_states(surface, |states| {
@@ -523,6 +526,19 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 let Some(slot) = pending_slot(surface) else {
                     return;
                 };
+                if let Some(sync) = &mut state.sync {
+                    let Ok(barrier) = with_states(surface, |states| {
+                        sync.commit(
+                            surface,
+                            &mut states.cached_state.get::<Changes>().pending().buffer,
+                        )
+                    }) else {
+                        return;
+                    };
+                    if let Some(barrier) = barrier {
+                        smithay::wayland::compositor::add_blocker(surface, barrier);
+                    }
+                }
                 with_states(surface, |states| {
                     // Smithay 0.7 keeps its size check after layer.destroy resets
                     // the anchors. Let the remaining wl_surface commits through
