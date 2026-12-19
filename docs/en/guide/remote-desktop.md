@@ -6,20 +6,20 @@
 
 Download `axial-rd-client.exe` for Windows x64 or `axial-rd-client-linux-x86_64` for Linux x86_64 from [Releases](https://github.com/371tti/axial/releases). In PowerShell, run `.\axial-rd-client.exe alice@192.168.1.10`. On Linux, run `chmod +x axial-rd-client-linux-x86_64` followed by `./axial-rd-client-linux-x86_64 alice@192.168.1.10`.
 
-The [prebuilt package](../guide.md) includes both the server and client. In the examples below, replace `cargo run -p axial-rd-server --` with `axial-rd-server` and the client’s `cargo run … --` prefix with `axial-rd-client`.
+[Both installers](../guide.md) include the server and client.
 
 ## Host Setup
 
-On the host, run `cargo run -p axial-rd-server -- passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. To start the server automatically, set the following in `~/.config/axial/config.yaml` and restart Axial.
+On the host, run `axial-rd-server passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. To start the server automatically, set the following in `~/.config/axial/config.yaml` and restart Axial.
 
 ```yaml
 capture: true
 rd_server: 192.168.1.10
 ```
 
-Specify the host's listening IP. `127.0.0.1` listens on the same PC. `0.0.0.0` listens on all IPv4 interfaces. The default `rd_server: null` does not start the server automatically. To start it manually, run `cargo run -p axial-rd-server -- 192.168.1.10` after Axial starts.
+Specify the host's listening IP. `127.0.0.1` listens on the same PC. `0.0.0.0` listens on all IPv4 interfaces. The default `rd_server: null` does not start the server automatically. To start it manually, run `axial-rd-server 192.168.1.10` after Axial starts.
 
-`./run.sh` and `./install.sh` build the compositor and server together. A server started automatically exits when Axial exits.
+A server started automatically exits when Axial exits.
 
 Connections to independent Viewports continue while the [screen is locked](sharing.md#screen-locking).
 
@@ -28,10 +28,10 @@ Connections to independent Viewports continue while the [screen is locked](shari
 Specify the server address from the client. On first connection, confirm that the SHA-256 fingerprints match on both sides, then enter `yes`.
 
 ```sh
-cargo run -p axial-rd-client -- alice@192.168.1.10 --list
-cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
-cargo run -p axial-rd-client --release -- alice@192.168.1.10
-cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Viewport --view-only
+axial-rd-client alice@192.168.1.10 --list
+axial-rd-client alice@192.168.1.10 --probe --size 1920x1080
+axial-rd-client alice@192.168.1.10
+axial-rd-client alice@192.168.1.10 --viewport DP-5-Viewport --view-only
 ```
 
 A new connection uses the resolution of your primary monitor, or the first monitor if no primary is defined. Odd dimensions round down by one pixel. Use an option such as `--size 1920x1080` to override this or if your display exceeds the AV1 limits. `--viewport` keeps the shared resolution. `--probe` runs without a window and defaults to 1920×1080.
@@ -51,13 +51,13 @@ The defaults target 5 Mbps of video at up to 30 fps on a roughly 6 Mbps connecti
 Use the following command to select the defaults for this session even if your existing `rd.yaml` still forces maximum quality.
 
 ```sh
-cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 5M --fps 30 --max-q-index 200 --stats
+axial-rd-client alice@192.168.1.10 --bitrate 5M --fps 30 --max-q-index 200 --stats
 ```
 
 On a fast LAN, use the following settings to prioritize maximum quality.
 
 ```sh
-cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
+axial-rd-client alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
 ```
 
 | Client option | Range and effect |
@@ -91,7 +91,7 @@ If no video appears, run `--probe` at the same resolution to see whether decodin
 - On Windows, `probe: D3D11 AV1` reports the value ranges of decoded YUV and converted RGB from a maximum 64×64-pixel region at the center of the screen. If every YUV value is 0, diagnosis has failed.
 - On Linux, `probe: decode status` samples 64×64 points across the screen and reports YUV and RGB value ranges. It prints `unsupported` if the driver cannot provide decode status.
 
-If input is slow, add `--stats` to an interactive connection. For example, connect with `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count keyboard=count keyboard_received=count keyboard_down=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
+If input is slow, add `--stats` to an interactive connection. For example, connect with `axial-rd-client alice@192.168.1.10 --stats` and move the pointer for a few seconds. During input, the terminal prints approximately once per second `input number queued=count total=count keyboard=count keyboard_received=count keyboard_down=count`, followed by `acknowledged` with the same number. The latter is round-trip time until the server finishes processing input for the Seat. It does not include application response or screen update time.
 
 The `keyboard` counter totals key presses and releases queued for the server. The `keyboard_received` counter counts events received by the client before translation. Neither records which keys were used.
 

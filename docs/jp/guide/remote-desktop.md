@@ -6,20 +6,20 @@
 
 [Releases](https://github.com/371tti/axial/releases) の Windows x64 版は `axial-rd-client.exe`、Linux x86_64 版は `axial-rd-client-linux-x86_64` です。Windows では PowerShell で `.\axial-rd-client.exe alice@192.168.1.10`、Linux では `chmod +x axial-rd-client-linux-x86_64` の後に `./axial-rd-client-linux-x86_64 alice@192.168.1.10` で接続します。
 
-[ビルド済みパッケージ](../guide.md) にはサーバーとクライアントが含まれます。以下の例では `cargo run -p axial-rd-server --` を `axial-rd-server`、クライアントの `cargo run … --` を `axial-rd-client` に置き換えてください。
+[どちらのインストーラー](../guide.md)にもサーバーとクライアントが含まれます。
 
 ## ホストの設定
 
-ホストで初回登録またはパスワード変更時に `cargo run -p axial-rd-server -- passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
+ホストで初回登録またはパスワード変更時に `axial-rd-server passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
 
 ```yaml
 capture: true
 rd_server: 192.168.1.10
 ```
 
-ホストの待受 IP を指定します。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `cargo run -p axial-rd-server -- 192.168.1.10` を実行します。
+ホストの待受 IP を指定します。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `axial-rd-server 192.168.1.10` を実行します。
 
-`./run.sh` と `./install.sh` は本体とサーバーを一緒にビルドします。自動起動したサーバーは Axial と同時に終了します。
+自動起動したサーバーは Axial と同時に終了します。
 
 [画面ロック中](sharing.md#画面ロック)も独立した Viewport への接続は継続します。
 
@@ -28,10 +28,10 @@ rd_server: 192.168.1.10
 クライアントからサーバーのアドレスを指定します。初回は双方の SHA-256 が一致することを確認してから `yes` を入力します。
 
 ```sh
-cargo run -p axial-rd-client -- alice@192.168.1.10 --list
-cargo run -p axial-rd-client -- alice@192.168.1.10 --probe --size 1920x1080
-cargo run -p axial-rd-client --release -- alice@192.168.1.10
-cargo run -p axial-rd-client --release -- alice@192.168.1.10 --viewport DP-5-Viewport --view-only
+axial-rd-client alice@192.168.1.10 --list
+axial-rd-client alice@192.168.1.10 --probe --size 1920x1080
+axial-rd-client alice@192.168.1.10
+axial-rd-client alice@192.168.1.10 --viewport DP-5-Viewport --view-only
 ```
 
 新規接続では手元の主画面の解像度に合わせます。主画面の指定がない環境では最初の画面を使います。奇数の辺は 1 ピクセル切り下げます。解像度を指定する場合や画面が AV1 の上限を超える場合は `--size 1920x1080` などを付けてください。`--viewport` は共有先の解像度を維持します。`--probe` は画面を開かず、指定がなければ 1920×1080 で診断します。
@@ -51,13 +51,13 @@ Windows 版は前面に戻るたびにキーの物理位置を自動取得しま
 以前の `rd.yaml` に最高画質の設定が残っている場合も、次の指定で今回の接続だけ既定の帯域と画質にできます。
 
 ```sh
-cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 5M --fps 30 --max-q-index 200 --stats
+axial-rd-client alice@192.168.1.10 --bitrate 5M --fps 30 --max-q-index 200 --stats
 ```
 
 高速な LAN で最高画質を優先する場合は次のように指定します。
 
 ```sh
-cargo run --release -p axial-rd-client -- alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
+axial-rd-client alice@192.168.1.10 --bitrate 100M --fps 60 --max-q-index 1 --stats
 ```
 
 | クライアント指定 | 範囲と効果 |
@@ -91,7 +91,7 @@ AV1 は直近のキーフレームから差分を圧縮します。最高画質�
 - Windows の `probe: D3D11 AV1` は画面中央の最大 64×64 ピクセルで、復号後の YUV と変換後の RGB の値域を示します。YUV がすべて 0 なら診断は失敗します。
 - Linux の `probe: decode status` は画面全体から 64×64 点を抜き取り、YUV と RGB の値域を示します。ドライバーが復号ステータスの取得に対応しない場合は `unsupported` と表示します。
 
-入力が遅い場合は対話接続に `--stats` を追加します。例として `cargo run -p axial-rd-client --release -- alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数 keyboard=送信数 keyboard_received=受信数 keyboard_down=押下数` と同じ番号の `acknowledged` が出ます。`keyboard` は送信キューに入ったキーの押下と解放の合計です。`keyboard_received` はキー変換前にクライアントが受け取ったイベント数です。キーの内容は記録しません。`acknowledged` はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
+入力が遅い場合は対話接続に `--stats` を追加します。例として `axial-rd-client alice@192.168.1.10 --stats` で接続し、ポインタを数秒動かします。入力中は約 1 秒ごとに端末に `input 番号 queued=待ち件数 total=累積入力数 keyboard=送信数 keyboard_received=受信数 keyboard_down=押下数` と同じ番号の `acknowledged` が出ます。`keyboard` は送信キューに入ったキーの押下と解放の合計です。`keyboard_received` はキー変換前にクライアントが受け取ったイベント数です。キーの内容は記録しません。`acknowledged` はサーバーが Seat への入力処理を終えるまでの往復時間です。アプリの応答や画面更新までの時間は含みません。
 
 半角／全角の切り分けでは、ポインタを動かして基準値を確認し、対象キーだけを 1 回押して離します。1 秒後に再びポインタを動かし、各カウンターの増分を比べます。Windows の専有開始ログにある `kanji` は、DirectInput が報告した半角／全角キーの種類です。
 

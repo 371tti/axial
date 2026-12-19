@@ -1,4 +1,4 @@
-"""Prepare the source archive and stable Arch package for a GitHub release."""
+"""Prepare the same Arch package from a local checkout or a GitHub release."""
 
 import hashlib
 import os
@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from pathlib import Path
 
@@ -43,12 +44,20 @@ def release_version():
     return version
 
 
-def stage(version, out):
+def stage(version, out, *, local=False):
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f"axial-{version}.tar.gz"
-    git("archive", "--prefix=axial/", "-o", archive, "HEAD", "--",
-        ".cargo", "Cargo.toml", "Cargo.lock", "LICENSE", "src", "crates", "session",
-        "config.yaml", "rd.yaml", "wmc.yaml", "examples")
+    inputs = [".cargo/config.toml", "Cargo.toml", "Cargo.lock", "LICENSE", "src",
+              "crates", "session", "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
+    if local:
+        # Include local edits without requiring a Git checkout or a published tag.
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in inputs:
+                tar.add(path, arcname=f"axial/{path}")
+        source = archive.name
+    else:
+        git("archive", "--prefix=axial/", "-o", archive, "HEAD", "--", *inputs)
+        source = "$url/releases/download/v$pkgver/axial-$pkgver.tar.gz"
 
     vcs = Path("packaging/aur/axial-git")
     for filename in ("LICENSE", "axial-session", "axial.desktop"):
@@ -63,7 +72,7 @@ def stage(version, out):
     hashes = "\n            ".join(f"'{hashlib.sha256(p.read_bytes()).hexdigest()}'" for p in sources)
     (out / "PKGBUILD").write_text(
         f"{header}pkgname=axial\npkgver={version}\npkgrel=1\n{metadata}"
-        'source=("$url/releases/download/v$pkgver/axial-$pkgver.tar.gz" axial-session axial.desktop)\n'
+        f'source=("{source}" axial-session axial.desktop)\n'
         f"sha256sums=({hashes})\n\n{functions}"
     )
 
@@ -72,5 +81,9 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["version"]:
         if version := release_version():
             print(f"version={version}")
+    elif sys.argv[1:2] == ["local"]:
+        version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+        number(version)
+        stage(version, Path(sys.argv[2]), local=True)
     else:
         stage(os.environ["VERSION"], Path(os.environ["RELEASE_DIR"]))

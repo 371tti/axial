@@ -3,21 +3,10 @@ package='@PACKAGE@'
 url='@URL@'
 sha256='@SHA256@'
 
-installer 'Arch Linux and CachyOS x86_64  /  v@VERSION@' /usr/bin/axial "$@"
-if [[ $(uname -m) != x86_64 ]] || ! command -v pacman >/dev/null; then
-    fail 'This installer requires Arch Linux or CachyOS on x86_64.'
-fi
-if [[ $action == uninstall ]]; then
-    pacman -Q axial >/dev/null 2>&1 || fail 'No axial package found. For a source installation run ./install.sh uninstall in its repository.'
-    echo 'Remove       axial package and login entry via pacman'
-    begin_changes
-    sudo pacman -R axial
-    echo 'Axial removed. Your settings are unchanged.'
-    exit 0
-fi
+installer 'Arch Linux and CachyOS x86_64  /  v@VERSION@' "$@"
 
 local_package="$(dirname -- "${BASH_SOURCE[0]}")/$package"
-printf 'Package      %s\nIncludes     Axial session, RD server and client, MCP server\n' "$package"
+printf 'Package      %s\n' "$package"
 if [[ -f $local_package ]]; then
     printf 'Local file   %s\n' "$local_package"
 else
@@ -25,9 +14,6 @@ else
 fi
 echo 'Review the package and dependencies in pacman before confirming.'
 begin_changes
-if [[ -f /usr/share/wayland-sessions/axial.desktop ]] && ! pacman -Qqo /usr/share/wayland-sessions/axial.desktop >/dev/null 2>&1; then
-    fail 'A source installation already exists. In the original repository run ./install.sh uninstall, then retry here.'
-fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 if [[ -f $local_package ]]; then

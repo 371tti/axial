@@ -8,7 +8,9 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 
 You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
 
-Run `bash ./install.sh --dry-run` with either installer to preview changes. Uninstalling keeps your personal settings.
+On Arch Linux and CachyOS (x86_64), both installers use `pacman` to install the same `axial` package. It places `axial`, `axial-session`, `axial-rd-server`, `axial-rd-client` and `axial-mcp` in `/usr/bin/`. You can move or remove the repository after installation.
+
+Preview changes with `bash ./install.sh --dry-run`. If the installer detects the old login entry pointing to `/usr/local/bin/axial-session`, run `bash ./install.sh uninstall` first. Your personal settings are preserved.
 
 Both installers ask you to choose a desktop.
 
@@ -19,9 +21,11 @@ Both options create a complete `~/.config/axial/config.yaml` on a fresh installa
 
 If you already have a `config.yaml`, selecting 1 prompts you before replacing it. Press Enter to keep it or type `y` to save a numbered backup such as `config.yaml.~1~` and apply the [DMS preset](guide/settings.md#dux-modular-shell-dms-example).
 
+If prompted to register Axial with ChatGPT or Codex, press **Enter** to skip. Registering lets the AI view and control existing windows.
+
 ### Prebuilt package (Arch Linux / CachyOS, x86_64)
 
-Download `install.sh` from **Assets** on the [Releases page](https://github.com/371tti/axial/releases). Run it as a regular user in the download directory. If switching from a source installation, run `./install.sh uninstall` in the original repository first.
+Download `install.sh` from **Assets** on the [Releases page](https://github.com/371tti/axial/releases). Run it as a regular user in the download directory.
 
 ```bash
 sudo pacman -S --needed alacritty
@@ -32,22 +36,14 @@ The script downloads the matching package, checks its SHA-256 digest and install
 
 ### Build from source
 
-On Arch Linux or CachyOS, install Rust and Cargo (`sudo pacman -S rust` if needed), then run the following command.
+Run the installer as a regular user. It uses `makepkg` to build the package from your local source. Review the prompts from `pacman` to install missing dependencies and the finished package.
 
 ```bash
-sudo pacman -S --needed git base-devel shader-slang vulkan-icd-loader vulkan-headers \
-  mesa seatd libinput libevdev systemd-libs dbus libxkbcommon cairo wayland alacritty
-```
-
-Run the installer as your regular user. Keep the repository in place because the login session starts from this directory.
-
-```bash
+sudo pacman -S --needed git base-devel python alacritty
 git clone https://github.com/371tti/axial.git
 cd axial
 ./install.sh
 ```
-
-If prompted to register Axial with ChatGPT or Codex, press **Enter** to skip. Registering lets the AI view and control existing windows.
 
 ## First login
 
@@ -75,6 +71,6 @@ Configure shortcuts and displays in `~/.config/axial/config.yaml` using the [exa
 
 - **Try it** by logging in on a separate virtual terminal (TTY) and running `./run.sh` from the repository. Closing the initial Alacritty window ends the session.
 - **Update** by running `git pull --ff-only` followed by `./install.sh` in the repository, then log in again.
-- **Uninstall** with `./install.sh uninstall` to remove the login entry, launcher and MCP server.
+- **Uninstall** with `bash ./install.sh uninstall` from either installer. This removes the package and login entry, plus any unchanged MCP registration created by the installer.
 
 </details>

@@ -20,7 +20,7 @@ The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for proces
 
 ## axial-mcp
 
-For the prebuilt package, use `/usr/bin/axial-mcp` in the example below and register it manually. The source installer offers automatic registration.
+Both installers provide `/usr/bin/axial-mcp` and offer registration with ChatGPT or Codex.
 
 Register the following command and arguments with an MCP host running as the same user and with the same `XDG_RUNTIME_DIR` as Axial. The host starts a separate process on demand and communicates over stdio. No startup entry in Axial is needed.
 
@@ -34,7 +34,7 @@ For manual registration, use the following settings. If the host does not pass t
 {
   "mcpServers": {
     "axial": {
-      "command": "/usr/local/bin/axial-mcp",
+      "command": "/usr/bin/axial-mcp",
       "args": ["--create", "1280x720", "--input"]
     }
   }

@@ -8,7 +8,9 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 
 Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面が必要です。
 
-どちらのインストーラーも `bash ./install.sh --dry-run` で変更内容を事前に確認できます。削除するときも個人設定は残ります。
+Arch Linux / CachyOS（x86_64）では、ビルド済み版もソース版も `pacman` で同じ `axial` パッケージをインストールします。`axial`、`axial-session`、`axial-rd-server`、`axial-rd-client`、`axial-mcp` は `/usr/bin/` に入ります。インストール後はリポジトリを移動・削除できます。
+
+`bash ./install.sh --dry-run` で変更内容を確認できます。旧インストーラーのログイン項目（`/usr/local/bin/axial-session`）が検出された場合だけ、先に `bash ./install.sh uninstall` を実行してください。個人設定は残ります。
 
 通常のインストール中にデスクトップを選びます。
 
@@ -19,9 +21,11 @@ Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べ�
 
 既存の `config.yaml` がある場合、1 を選んでも上書きの確認で Enter を押すと設定は変わりません。`y` を選ぶと以前の設定を `config.yaml.~1~` などに退避し、[DMS の初期設定](guide/settings.md#dux-modular-shelldmsの設定例)に置き換えます。
 
+ChatGPT / Codex への登録を聞かれたら、**Enter** で見送れます。許可すると AI が既存のウィンドウを閲覧・操作できます。
+
 ### ビルド済みパッケージ（Arch Linux / CachyOS、x86_64）
 
-[Releases](https://github.com/371tti/axial/releases) の **Assets** から `install.sh` をダウンロードし、保存先で一般ユーザーとして実行します。ソース版から切り替える場合は、先に元のリポジトリで `./install.sh uninstall` を実行してください。
+[Releases](https://github.com/371tti/axial/releases) の **Assets** から `install.sh` をダウンロードし、保存先で一般ユーザーとして実行します。
 
 ```bash
 sudo pacman -S --needed alacritty
@@ -32,22 +36,14 @@ bash ./install.sh
 
 ### ソースからビルドする
 
-Arch Linux / CachyOS では、Rust と Cargo（未導入なら `sudo pacman -S rust`）を用意してから次を実行します。
+一般ユーザーで実行します。`makepkg` が手元のソースからパッケージを作成します。不足している依存パッケージのインストールと、完成したパッケージの導入は `pacman` で確認してください。
 
 ```bash
-sudo pacman -S --needed git base-devel shader-slang vulkan-icd-loader vulkan-headers \
-  mesa seatd libinput libevdev systemd-libs dbus libxkbcommon cairo wayland alacritty
-```
-
-一般ユーザーで実行します。ログイン時にこのディレクトリを使うので、インストール後も残してください。
-
-```bash
+sudo pacman -S --needed git base-devel python alacritty
 git clone https://github.com/371tti/axial.git
 cd axial
 ./install.sh
 ```
-
-ChatGPT / Codex への登録を聞かれたら、**Enter** で見送れます。許可すると AI が既存のウィンドウを閲覧・操作できます。
 
 ## 最初の操作
 
@@ -75,6 +71,6 @@ ChatGPT / Codex への登録を聞かれたら、**Enter** で見送れます。
 
 - **試す**　別の仮想端末（TTY）にログインし、リポジトリで `./run.sh` を実行します。最初に開く Alacritty を閉じると終了します。
 - **更新**　リポジトリで `git pull --ff-only` → `./install.sh` の順に実行し、ログインし直します。
-- **削除**　`./install.sh uninstall` でログイン項目、ランチャー、MCP サーバーを削除します。
+- **削除**　どちらのインストーラーでも `bash ./install.sh uninstall` でパッケージとログイン項目を削除します。自動登録した MCP の設定は、登録時から変更していない場合に解除します。
 
 </details>

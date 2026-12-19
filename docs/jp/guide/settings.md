@@ -30,9 +30,9 @@
 各コマンドの `--help` に利用可能な引数が表示されます。設定を読む 3 コマンドでは `--print-config` で既定の YAML を出力し、`--check-config` で設定を検証します。`--config FILE` はそのコマンドの設定ファイルだけを差し替えます。明示したファイルが存在しない場合はエラーです。検証時には画面、通信ポート、アカウントを開きません。
 
 ```bash
-target/debug/axial --check-config --config ./config.yaml
-target/debug/axial wmc --check-config --config ./wmc.yaml
-target/debug/axial-rd-server --check-config --config ./rd.yaml
+axial --check-config --config ./config.yaml
+axial wmc --check-config --config ./wmc.yaml
+axial-rd-server --check-config --config ./rd.yaml
 ```
 
 ## セッションの設定
@@ -40,8 +40,8 @@ target/debug/axial-rd-server --check-config --config ./rd.yaml
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
 mkdir -p "$dir"
-cp -n config.yaml "$dir/config.yaml"
-target/debug/axial --check-config
+cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
+axial --check-config
 ```
 
 **保存すると自動で反映される項目** は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps` です。キーやボタンを押している間は、すべての Seat で離すまで反映を待ちます。ほかの項目も変更した場合はファイル全体の反映に再起動が必要です。設定に誤りがある場合は現在の設定を維持し、理由を標準エラーに出します。
@@ -177,7 +177,7 @@ shaders:
   grid: null
 ```
 
-パスは設定ファイルのあるディレクトリが基準です。省略または `null` で標準の描画を使います。指定した場合は起動時に `slangc` が必要です。信頼できるファイルだけを指定してください。`target/release/axial --check-config` でコンパイルとインターフェイスを確認し、Axial を再起動して反映します。Slang の変更だけでも再起動が必要です。
+パスは設定ファイルのあるディレクトリが基準です。省略または `null` で標準の描画を使います。指定した場合は起動時に `slangc` が必要です。信頼できるファイルだけを指定してください。`axial --check-config` でコンパイルとインターフェイスを確認し、Axial を再起動して反映します。Slang の変更だけでも再起動が必要です。
 
 各ファイルに次の関数を定義します。
 
@@ -258,7 +258,7 @@ microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX"
 出力指定を省略すると自動選択します。`--output` だけなら対象の1台を最高解像度・最高 Hz で起動します。`--hz` は希望の Hz を推奨解像度で探します。主画面と追加画面を指定する例です。端子名は実機に合わせます。
 
 ```bash
-target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
 ```
 
 `--secondary 端子名 Hz X Y` は繰り返し指定できます。X、Y は追加画面の左下を示す World 座標です。右と上が正で、負の座標も使えます。中央のグリッド領域が最寄りの交点に揃います。主画面と同じ領域を見る場合は `0 0` を指定します。各画面は独立した表示周期とバッファを使います。

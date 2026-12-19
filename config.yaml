@@ -1,7 +1,7 @@
 # Axial settings — ~/.config/axial/config.yaml
 # Saving reloads theme, shortcuts, terminal, initial_size, animation and thumbnail_fps.
 # If other settings change, restart Axial to apply the entire file.
-# Validate with target/debug/axial --check-config --config ./config.yaml
+# Validate with axial --check-config --config ./config.yaml
 
 # Session — restart to apply
 # See examples/dms.yaml for DMS, clipboard history and grim screenshots.

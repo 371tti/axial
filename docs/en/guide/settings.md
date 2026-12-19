@@ -30,9 +30,9 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 Use `--help` on each command for available arguments. The three commands that read settings accept `--print-config` to print default YAML and `--check-config` to validate it. `--config FILE` selects only that command's settings. A missing explicit file is an error. Validation does not open a display, bind a port or access credentials.
 
 ```bash
-target/debug/axial --check-config --config ./config.yaml
-target/debug/axial wmc --check-config --config ./wmc.yaml
-target/debug/axial-rd-server --check-config --config ./rd.yaml
+axial --check-config --config ./config.yaml
+axial wmc --check-config --config ./wmc.yaml
+axial-rd-server --check-config --config ./rd.yaml
 ```
 
 ## Session settings
@@ -40,8 +40,8 @@ target/debug/axial-rd-server --check-config --config ./rd.yaml
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial"
 mkdir -p "$dir"
-cp -n config.yaml "$dir/config.yaml"
-target/debug/axial --check-config
+cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
+axial --check-config
 ```
 
 The settings **applied automatically when saved** are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, and `thumbnail_fps`. If any key or button is held, application waits until it is released on every Seat. Changes to other settings require a restart to apply the whole file. If the configuration is invalid, Axial keeps the current settings and prints the reason to standard error.
@@ -177,7 +177,7 @@ shaders:
   grid: null
 ```
 
-Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc` at startup. Use only trusted files. Run `target/release/axial --check-config` to check compilation and the interface. Restart Axial to apply changes, including edits to the Slang source.
+Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc` at startup. Use only trusted files. Run `axial --check-config` to check compilation and the interface. Restart Axial to apply changes, including edits to the Slang source.
 
 Define this function in each file.
 
@@ -258,7 +258,7 @@ After confirming it opens correctly this way, to use your usual settings, close 
 If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. Replace both connector names in this example with your own.
 
 ```bash
-target/debug/axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
 ```
 
 `--secondary connector Hz X Y` may be specified repeatedly. X and Y are the additional display's lower-left World coordinates. Right and up are positive. Negative coordinates are allowed. The central grid area aligns to the nearest intersection. Specify `0 0` to show the same area as the primary display. Each display has its own refresh cycle and Buffers.

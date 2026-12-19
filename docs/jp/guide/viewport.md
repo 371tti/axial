@@ -20,7 +20,7 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 
 ## axial-mcp
 
-ビルド済みパッケージの場合は `/usr/bin/axial-mcp` を次の設定例に指定し、手動で登録します。自動登録はソース版のインストーラーで利用できます。
+どちらのインストーラーでも `/usr/bin/axial-mcp` が入り、ChatGPT / Codex に登録できます。
 
 Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホストに、次のコマンドと引数を登録します。ホストが必要なときに別プロセスとして起動し、標準入出力で通信します。Axial の起動設定に常駐コマンドを追加する必要はありません。
 
@@ -34,7 +34,7 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 {
   "mcpServers": {
     "axial": {
-      "command": "/usr/local/bin/axial-mcp",
+      "command": "/usr/bin/axial-mcp",
       "args": ["--create", "1280x720", "--input"]
     }
   }
