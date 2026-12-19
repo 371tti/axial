@@ -279,7 +279,7 @@ impl AxialWm {
                     .focused_window
                     .map_or(view, |id| self.window(id).rect);
                 if let Some(i) = self.focus_target(from, axis, dir, step == Step::FocusVisible) {
-                    self.raise(self.windows[i].id, desktop, Some((axis, dir)), actions);
+                    self.raise_in_direction(self.windows[i].id, desktop, (axis, dir), actions);
                 }
             }
             Step::Pan | Step::Carry | Step::PanBoundary => {

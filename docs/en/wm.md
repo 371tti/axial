@@ -193,3 +193,5 @@ In both cases apply the [directional focus](#directional-focus) visibility rules
 5. If the Window's size or grid alignment prevents showing both edges on an axis, prioritize the requested edge on the axis of travel and center the Window as closely as possible on the perpendicular axis. Limit movement to the World bounds.
 
 Clicking to change focus, selecting a taskbar entry, and running WMC `move` use the same visibility rule. With no direction, maximize the visible span on each axis and choose the shortest movement among equivalent positions. Only the operating Seat’s Viewport moves.
+
+A left button press raises and focuses the Window immediately. To keep pointer coordinates stable through a click or drag, adjust the Viewport only after delivering that Seat’s last button release to the application. If the newly focused Window still has focus, use its current Rect. Directional keys and WMC adjust the Viewport immediately.

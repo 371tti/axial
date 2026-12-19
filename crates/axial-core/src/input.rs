@@ -179,16 +179,13 @@ impl<W: WindowManager> Runtime<W> {
                 grabbed: true,
             })?;
         }
-        for (button, sent) in buttons {
-            if sent {
-                self.control.pointer_button(button, false, time);
+        if !buttons.is_empty() {
+            for (button, sent) in buttons {
+                if sent {
+                    self.control.pointer_button(button, false, time);
+                }
             }
-            self.update(Event::PointerButton {
-                button,
-                pressed: false,
-                window: None,
-                grabbed: true,
-            })?;
+            self.update(Event::PointerCancel)?;
         }
         self.control.select_seat(0);
         Ok(())
@@ -576,16 +573,28 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         let target = self.hit()?;
+        if !pressed {
+            // The original press decides delivery. Finish the client grab before
+            // the WM can move the camera, then hit-test the new scene.
+            if forward(&mut self.inputs[index].buttons, button, false, false) {
+                self.point(target, time);
+                self.control.pointer_button(button, false, time);
+            }
+            self.update(Event::PointerButtonRelease {
+                button,
+                last: self.inputs[index].buttons.is_empty(),
+            })?;
+            self.point(self.hit()?, time);
+            return Ok(());
+        }
         let grabbed = self.control.pointer_is_grabbed();
-        let disposition = self.update(Event::PointerButton {
+        let disposition = self.update(Event::PointerButtonPress {
             button,
-            pressed,
             window: target.as_ref().and_then(|hit| hit.window),
             grabbed,
         })?;
         let deliver = grabbed || (disposition == InputDisposition::Forward && target.is_some());
         let allowed = if deliver
-            && pressed
             && !grabbed
             && let Some(hit) = target.as_ref().filter(|hit| hit.window.is_some())
         {
@@ -594,11 +603,10 @@ impl<W: WindowManager> Runtime<W> {
         } else {
             deliver
         };
-        let send = forward(&mut self.inputs[index].buttons, button, pressed, allowed);
+        let send = forward(&mut self.inputs[index].buttons, button, true, allowed);
         if send {
             self.point(target.clone(), time);
-            if pressed
-                && !grabbed
+            if !grabbed
                 && !self.control.keyboard_is_grabbed()
                 && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
                 && self.desktop.views[&self.input_target().0].focusable_layer(root)
@@ -609,10 +617,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.remember_focus(Some(root.clone()));
                 self.set_focus(Some(root.clone()));
             }
-            self.control.pointer_button(button, pressed, time);
-        }
-        if !pressed {
-            self.point(self.hit()?, time);
+            self.control.pointer_button(button, true, time);
         }
         Ok(())
     }

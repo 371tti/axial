@@ -81,6 +81,7 @@ struct Interaction {
     bindings: Bindings,
     mod_view: Option<usize>,
     gesture: Gesture,
+    pending_reveal: Option<WindowId>,
     key_edges: std::collections::HashMap<WindowId, [i8; 2]>,
 }
 
@@ -90,6 +91,7 @@ impl Interaction {
             bindings,
             mod_view: None,
             gesture: Gesture::default(),
+            pending_reveal: None,
             key_edges: Default::default(),
         }
     }
@@ -97,6 +99,9 @@ impl Interaction {
         self.key_edges.remove(&id);
         if self.gesture.target == Some(id) {
             self.gesture = Gesture::default();
+        }
+        if self.pending_reveal == Some(id) {
+            self.pending_reveal = None;
         }
     }
 }
@@ -237,7 +242,7 @@ impl AxialWm {
         if edges.is_some() {
             actions.push(self.window(id).configure(resizing(true)));
         }
-        self.raise(id, desktop, None, actions);
+        self.raise_for_pointer(id, desktop, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
@@ -553,34 +558,42 @@ impl WindowManager for AxialWm {
                     response.input = InputDisposition::Consume;
                 }
             }
-            Event::PointerButton {
+            Event::PointerButtonPress {
                 button,
-                pressed,
-                grabbed,
+                grabbed: false,
                 window,
             } => {
-                if !pressed
-                    && self.seats[desktop.seat]
-                        .gesture
-                        .drag
-                        .is_some_and(|d| d.button == button)
-                {
-                    self.finish(desktop, actions);
-                    response.input = InputDisposition::Consume;
-                } else if !grabbed
-                    && pressed
-                    && let Some(action) = self.seats[desktop.seat].bindings.button(button)
-                {
+                if let Some(action) = self.seats[desktop.seat].bindings.button(button) {
                     self.custom(action, actions);
                     response.input = InputDisposition::Consume;
-                } else if !grabbed && self.seats[desktop.seat].bindings.mode().is_some() {
+                } else if self.seats[desktop.seat].bindings.mode().is_some() {
                     response.input = InputDisposition::Consume;
-                } else if !grabbed
-                    && pressed
-                    && button == LEFT
+                } else if button == LEFT
                     && let Some(id) = window
                 {
-                    self.raise(id, desktop, None, actions);
+                    self.raise_for_pointer(id, desktop, actions);
+                }
+            }
+            Event::PointerButtonRelease { button, last } => {
+                if self.seats[desktop.seat]
+                    .gesture
+                    .drag
+                    .is_some_and(|d| d.button == button)
+                {
+                    self.finish(desktop, actions);
+                }
+                if last
+                    && let Some(id) = self.seats[desktop.seat].pending_reveal.take()
+                    && desktop.focused_window == Some(id)
+                {
+                    let rect = self.window(id).rect;
+                    self.reveal_window(desktop, rect, None, actions);
+                }
+            }
+            Event::PointerCancel => {
+                self.seats[desktop.seat].pending_reveal = None;
+                if self.seats[desktop.seat].gesture.drag.is_some() {
+                    self.finish(desktop, actions);
                 }
             }
             Event::PointerAxis {

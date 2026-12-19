@@ -57,12 +57,17 @@ pub enum Event {
         delta: Option<[f64; 2]>,
         grabbed: bool,
     },
-    PointerButton {
+    PointerButtonPress {
         button: u32,
-        pressed: bool,
         window: Option<WindowId>,
         grabbed: bool,
     },
+    /// Delivered after the client has received the matching release.
+    PointerButtonRelease {
+        button: u32,
+        last: bool,
+    },
+    PointerCancel,
     PointerAxis {
         horizontal: f64,
         vertical: f64,

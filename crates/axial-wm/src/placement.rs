@@ -177,16 +177,29 @@ impl AxialWm {
         actions.push(Action::Focus(id));
     }
 
-    pub(super) fn raise(
+    pub(super) fn raise_for_pointer(
         &mut self,
         id: WindowId,
         desktop: &DesktopView<'_>,
-        direction: Option<(usize, i8)>,
         actions: &mut Vec<Action>,
     ) {
         let focus = self.stack(id, desktop, actions);
         if desktop.focused_window != Some(focus) {
-            self.focus(Some(focus), desktop, direction, actions);
+            actions.push(Action::Focus(Some(focus)));
+            self.seats[desktop.seat].pending_reveal = Some(focus);
+        }
+    }
+
+    pub(super) fn raise_in_direction(
+        &mut self,
+        id: WindowId,
+        desktop: &DesktopView<'_>,
+        direction: (usize, i8),
+        actions: &mut Vec<Action>,
+    ) {
+        let focus = self.stack(id, desktop, actions);
+        if desktop.focused_window != Some(focus) {
+            self.focus(Some(focus), desktop, Some(direction), actions);
         }
     }
 
