@@ -12,7 +12,9 @@ Arch Linux / CachyOS（x86_64）では、ビルド済み版もソース版も `p
 
 `bash ./install.sh --dry-run` で変更内容を確認できます。旧インストーラーのログイン項目（`/usr/local/bin/axial-session`）が検出された場合だけ、先に `bash ./install.sh uninstall` を実行してください。個人設定は残ります。
 
-通常のインストール中にデスクトップを選びます。
+どちらのインストーラーも標準で `xwayland-satellite` を導入し、新規設定で X11 アプリを有効にします。Wayland だけで使う場合は `bash ./install.sh --no-xwayland` で省けます。既存の設定を使う場合は [X11 アプリの設定](guide/settings.md#x11-アプリを使う)を確認してください。
+
+インストール中にデスクトップを選びます。
 
 新規インストールでは、どちらを選んでも `~/.config/axial/config.yaml` に全設定項目を書き出します。ファイルのパスや接続先などを指定してから使う項目はコメントにしています。
 

@@ -68,13 +68,13 @@ The default `decorations: none` hides title bars in applications that support de
 
 ### Run X11 applications
 
-Install `xwayland-satellite` with `-listenfd` support and `Xwayland`. Enable the following top-level setting in `config.yaml`, then log back into Axial.
+Both installers include `xwayland-satellite` and `Xwayland` by default and enable the following setting in a new `config.yaml`. To add X11 support later, run `sudo pacman -S --needed xwayland-satellite`, enable this top-level setting in your existing `config.yaml` and log back into Axial.
 
 ```yaml
 xwayland: true
 ```
 
-The default is `false`. When enabled, Axial reserves a free `DISPLAY` and starts Satellite on the first X11 connection. No separate service is needed. Run `echo "$DISPLAY"` in an Axial terminal to see the assigned display. If installed, `xdpyinfo` can test the connection.
+When enabled, Axial reserves a free `DISPLAY` and starts Satellite on the first X11 connection. No separate service is needed. Run `echo "$DISPLAY"` in an Axial terminal to see the assigned display. If installed, `xdpyinfo` can test the connection. Set `xwayland` to `false` or omit the key to disable X11 support.
 
 ## Shortcuts
 

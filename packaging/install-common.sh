@@ -16,15 +16,18 @@ installer() {
     action=
     preview=false
     dms=false
+    xwayland=true
     for arg in "$@"; do
         case $arg in
             install|uninstall)
                 [[ -z $action ]] || fail 'Choose one action. Use --help for usage.'
                 action=$arg ;;
             --dms) dms=true ;;
+            --no-xwayland) xwayland=false ;;
             --dry-run) preview=true ;;
             --help|-h)
-                echo "Usage: bash $0 [install [--dms] | uninstall] [--dry-run]"
+                echo "Usage: bash $0 [install [--dms] [--no-xwayland] | uninstall] [--dry-run]"
+                echo 'X11 support via xwayland-satellite is included by default. Use --no-xwayland to skip it.'
                 echo 'Choose a desktop during setup or pass --dms to include Dux Modular Shell.'
                 echo 'DMS adds a panel, launcher, clipboard history and grim screenshots. Existing settings are kept unless you choose to replace them.'
                 echo 'Run install again to update. Use --dry-run to preview changes without downloading or writing files.'
@@ -41,12 +44,18 @@ installer() {
     printf 'Action       %s\nSettings     %s\n' "$action" "$config_dir"
     if [[ $action == uninstall ]]; then
         ! $dms || fail 'Cannot use --dms with uninstall.'
-        echo 'Keep         Personal settings and any installed DMS packages'
+        $xwayland || fail 'Cannot use --no-xwayland with uninstall.'
+        echo 'Keep         Personal settings, Xwayland and DMS packages'
         uninstall
         exit 0
     fi
     echo 'Install      axial package via pacman (Axial, session, RD server and client, MCP server)'
     echo 'Commands     /usr/bin/'
+    if $xwayland; then
+        echo 'X11          xwayland-satellite (on demand, skip with --no-xwayland)'
+    else
+        echo 'X11          Skip xwayland-satellite'
+    fi
     if legacy_session; then
         echo 'Detected an old checkout-based login session. Run this installer with uninstall first.'
         $preview || exit 1
@@ -175,12 +184,17 @@ configure_mcp() {
 }
 
 configure_desktop() (
-    local config=$config_dir/config.yaml answer='' staged
-    if $dms; then
-        step DMS 'Setting up Dux Modular Shell and grim'
-        if [[ ! -x /usr/bin/dms || ! -x /usr/bin/qs || ! -x /usr/bin/grim ]]; then
-            sudo pacman -S --needed dux-shell grim || fail 'DMS setup stopped before changing your settings.'
-        fi
+    local config=$config_dir/config.yaml answer='' staged preset=''
+    local -a packages=()
+    if $xwayland && [[ ! -x /usr/bin/xwayland-satellite || ! -x /usr/bin/Xwayland ]]; then
+        packages+=(xwayland-satellite)
+    fi
+    if $dms && [[ ! -x /usr/bin/dms || ! -x /usr/bin/qs || ! -x /usr/bin/grim ]]; then
+        packages+=(dux-shell grim)
+    fi
+    if ((${#packages[@]})); then
+        step Desktop "Installing ${packages[*]}"
+        sudo pacman -S --needed "${packages[@]}" || fail 'Desktop setup stopped before changing your settings.'
     fi
     if ! $dms && [[ -e $config || -L $config ]]; then
         echo "Keeping $config"
@@ -191,16 +205,15 @@ configure_desktop() (
     trap 'if [[ -e $staged ]]; then unlink "$staged"; fi' EXIT
     # Only edit the bundled template, never parse or rewrite the user's YAML.
     if $dms; then
-        /usr/bin/axial --print-config | sed -E '
+        preset='
             s/^shell: .*/shell: [dms, run]/
             s|^shell_helpers: .*|shell_helpers: [/usr/bin/qs]|
             s|^clipboard_helpers: .*|clipboard_helpers: [/usr/bin/dms]|
             s/^theme: fixed/theme: relative/
             s/^  #   (Mod\+(Space|V): .*)/    \1/
-        ' > "$staged"
-    else
-        /usr/bin/axial --print-config > "$staged"
+        '
     fi
+    /usr/bin/axial --print-config | sed -E -e "s/^xwayland: (true|false)/xwayland: $xwayland/" -e "$preset" > "$staged"
     /usr/bin/axial --check-config --config "$staged"
     if ! cmp -s "$staged" "$config"; then
         if [[ -e $config || -L $config ]]; then

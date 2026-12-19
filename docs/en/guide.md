@@ -12,7 +12,9 @@ On Arch Linux and CachyOS (x86_64), both installers use `pacman` to install the 
 
 Preview changes with `bash ./install.sh --dry-run`. If the installer detects the old login entry pointing to `/usr/local/bin/axial-session`, run `bash ./install.sh uninstall` first. Your personal settings are preserved.
 
-Both installers ask you to choose a desktop.
+Both installers include `xwayland-satellite` by default and enable X11 apps in new configurations. For a Wayland-only setup, run `bash ./install.sh --no-xwayland`. If you keep an existing configuration, check your [X11 settings](guide/settings.md#run-x11-applications).
+
+Choose a desktop during installation.
 
 Both options create a complete `~/.config/axial/config.yaml` on a fresh installation. Settings that require a path or listen address are shown as commented examples.
 
