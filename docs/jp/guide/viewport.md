@@ -44,7 +44,9 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 - `capture: true` が必要です。手元の画面を見せるだけなら `"args": ["--share-current"]` で起動し、`observe` から始めます。最初の共有時の画面に固定され、Seat は使いません。名前で選ぶ場合は代わりに `["--viewport", "DP-5-Viewport"]` を指定します。
 - `--create` と併用する `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
 - 上の設定では `start` に `{"viewport":"docs-review","seat":"Editor"}` を渡して作業画面を作ります。入力を許可しない場合は `seat` を省きます。推奨は 1280×720 です。必要なら作成時に `"size":[1921,1081]` のように指定できます。長辺 3840、短辺 2160 ピクセルまでで、縦画面にも対応します。
-- [ツール](../axial-mcp.md)の `observe` で画像を取得し、`windows` で対象 ID を調べます。`viewport` で移動・ズーム、`wmc` で配置・リサイズ、`act` で画面左上を原点とする絶対座標の操作ができます。操作ごとに `wait` または `observe` で結果と次の観察 ID を取得します。
+- `--input` では `viewports` で各画面の名前、解像度、位置、倍率、表示範囲が分かります。`work` が操作中の画面です。一覧の名前から他の画面を開くことはできません。
+- `windows` で ID を調べ、`wmc` の `move #12` で対象を表示します。目で探すなら `viewport` で 0.5 倍に縮小し、目的の場所に移動して 1 倍に戻します。[ズームの操作例](../axial-mcp.md#ズームで目的の場所を探す)も参照してください。
+- 操作前に `observe` で画面を取得します。`act` には拡縮後の画像の左上を基準とするピクセル座標を渡します。操作ごとに `wait` または `observe` で結果と次の観察 ID を取得します。
 - 作業画面に加えて手元も見せるには引数に `--share-current` を加え、`observe` に `{"source":"shared"}` を渡します。`wait` は同じ画面を待ちます。共有画像の ID では操作できません。`observe({})` で作業画面を見直してから操作します。
 - `act` の `actions` には、対応する入力欄に確定する `{"op":"text","text":"日本語 🙂"}` や、時間をかけて移動する `{"op":"move","x":400,"y":300,"duration_ms":250}` も指定できます。
 - 一時 Viewport も既存の Window を共有します。ホストに画面を渡せる環境でのみ使い、外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
@@ -74,6 +76,7 @@ python3 tools/viewport.py --claim bob
 | 要求 | 内容 |
 |---|---|
 | `list` | Viewport 名を空白区切りで取得 |
+| `target ID GENERATION viewports` | 操作先を照合し、ロック中の物理画面を除く Viewport の情報を JSON 配列で返す |
 | `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない |
 | `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
 | `attach NAME` | 追加 Seat の入力先を選択。物理画面は `DP-5-Viewport` など |

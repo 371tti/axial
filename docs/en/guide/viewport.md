@@ -44,7 +44,9 @@ For manual registration, use the following settings. If the host does not pass t
 - Enable `capture: true`. To share your screen for viewing only, set `"args": ["--share-current"]` and begin with `observe`. This pins the active display at the first shared capture and uses no seat. To select by name, use `["--viewport", "DP-5-Viewport"]` instead.
 - `--input` requires `--create` and uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
 - With the example above, call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. We recommend 1280×720. To override the size at creation, add e.g. `"size":[1921,1081]`. The long side can be up to 3840 pixels and the short side up to 2160, including portrait orientation.
-- Use [the tools](../axial-mcp.md) to capture the screen with `observe` and find IDs with `windows`. Pan or zoom with `viewport`, position or resize with `wmc`, and use `act` for absolute pointer coordinates from the full image's top left. After each action use `wait` or `observe` to verify the result and get a fresh observation ID.
+- With `--input`, use `viewports` to check camera names, resolutions, positions, zoom and visible areas. The `work` field identifies your camera. Listing another camera gives no permission to open it.
+- Find a window ID with `windows` and reveal it with `move #12` in `wmc`. To search visually, use `viewport` to zoom out to 0.5×, pan toward the target, then restore 1×. See the [zoom example](../axial-mcp.md#finding-a-target-with-zoom).
+- Call `observe` before acting. Use pixels from the top left of the current zoomed image for `act`. After each action use `wait` or `observe` to verify the result and get a fresh observation ID.
 - To share your screen alongside work, add `--share-current` and pass `{"source":"shared"}` to `observe`. `wait` follows the same source. Shared IDs cannot authorize actions. Call `observe({})` to return to work before acting.
 - In the `actions` list for `act`, use `{"op":"text","text":"日本語 🙂"}` to commit text to a compatible field or `{"op":"move","x":400,"y":300,"duration_ms":250}` for a timed move.
 - Temporary viewports share existing windows. Use only where you can share the screen with your host. Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
@@ -74,6 +76,7 @@ For a fixed seat, start Axial with `--agent alice` and run `python3 tools/viewpo
 | Request | Effect |
 |---|---|
 | `list` | List viewport names separated by spaces |
+| `target ID GENERATION viewports` | Verify the work target and return a JSON array of viewport metadata excluding locked physical outputs |
 | `create NAME` | Create a viewport for external capture at the primary resolution without changing the attachment |
 | `destroy NAME` | Remove an external viewport with no attached seats and stop its streams |
 | `attach NAME` | Route an additional seat to a viewport, e.g. `DP-5-Viewport` |

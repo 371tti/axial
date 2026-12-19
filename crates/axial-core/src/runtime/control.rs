@@ -343,14 +343,37 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    fn visible_views(&self) -> impl Iterator<Item = (usize, &crate::desktop::Viewport, bool)> {
+        self.desktop.views.iter().filter_map(|(&id, view)| {
+            let physical = self.desktop.output_for(id).is_some();
+            (!physical || !self.control.locked()).then_some((id, view, physical))
+        })
+    }
+
     fn view_names(&self) -> String {
-        self.desktop
-            .views
-            .iter()
-            .filter(|(id, _)| !self.control.locked() || self.desktop.output_for(**id).is_none())
-            .map(|(_, v)| v.name.as_str())
+        self.visible_views()
+            .map(|(_, view, _)| view.name.as_str())
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    fn viewports(&self) -> Vec<axial_management::ViewportInfo> {
+        self.visible_views()
+            .map(|(id, view, physical)| {
+                let camera = self.wm.camera(id);
+                let [left, top] =
+                    [0, 1].map(|i| camera.origin[i] as f64 + camera.fractional_offset[i]);
+                let size = view.size.map(|n| f64::from(n) / camera.scale);
+                axial_management::ViewportInfo {
+                    name: view.name.clone(),
+                    physical,
+                    size: view.size,
+                    origin: self.wm.viewport(id).origin(),
+                    zoom: camera.scale,
+                    visible: [[left, top - size[1]], size],
+                }
+            })
+            .collect()
     }
 
     fn view_request(&mut self, line: &str) -> Result<Reply> {
@@ -716,7 +739,9 @@ impl<W: WindowManager> Runtime<W> {
                     .next()
                     .and_then(|name| self.desktop.viewport_id(name)),
                 "key" | "button" | "move" | "motion" | "scroll" | "info" | "view" | "pan"
-                | "zoom" | "windows" | "wmc" | "text" => self.controls.seats[index].viewport,
+                | "zoom" | "viewports" | "windows" | "wmc" | "text" => {
+                    self.controls.seats[index].viewport
+                }
                 _ => return Err("expected attach or input".into()),
             };
             if index == 0
@@ -838,6 +863,7 @@ impl<W: WindowManager> Runtime<W> {
                     camera.scale
                 ));
             }
+            ("viewports", []) if !primary => return Ok(serde_json::to_string(&self.viewports())?),
             ("windows", []) | ("wmc", _) if !primary => {
                 let id = self.input_target().0;
                 let view = self.desktop.view_for(&self.control, id);

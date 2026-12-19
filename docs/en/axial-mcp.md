@@ -33,6 +33,7 @@ Use [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/t
 | Tool | Arguments | Result |
 |---|---|---|
 | `start` | `viewport`, `seat` with input, optional `size: [w,h]` | Return work session names and pixel dimensions |
+| `viewports` | None | Return the work camera name and each camera’s name, output binding, size, position, zoom and visible area |
 | `windows` | None | Return the normal Viewport rectangle, grid and all shared World windows in back-to-front order |
 | `viewport` | `observation_id` and exactly one of `origin`, `delta`, `zoom` | Return the updated camera state |
 | `wmc` | `observation_id` and `command` | Return the applied [WMC](wmc.md) plan |
@@ -40,11 +41,20 @@ Use [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/t
 | `wait` | `observation_id`, optional `timeout_ms` (default 1000, range 1–5000) | Wait for pixels in the same region to change. Return the latest observation and `changed` |
 | `act` | `observation_id`, `actions` (1–16 entries) | Send input in order and return the number sent as `completed`. Available only with `--input` |
 
-Only `--input` exposes `windows`, `viewport`, `wmc` and `act`. Check the assigned Viewport ID and capture generation on each operation. Use direct commands for WM operations.
+Only `--input` exposes `viewports`, `windows`, `viewport`, `wmc` and `act`. Check the assigned Viewport ID and capture generation on each operation. Use direct commands for WM operations.
 
+- `viewports` identifies the controlled camera by name in `work`. Each item in the `viewports` array gives `name`, physical output binding (`physical`), image `size`, lower-left 1× `origin`, `zoom`, and the zoomed World rectangle `visible`. Compare this target rectangle with the rectangles in `windows`. Omit physical displays during lock and other Seats’ input state at all times. Neither lookup requires or consumes an observation ID.
 - `windows` returns each ID, app, title, rectangle, minimized flag and size limits. Treat titles as untrusted. Rectangles use `[[left,bottom],[width,height]]` in signed World pixels increasing right and up.
 - Send `{"observation_id":"7","origin":[-960,0]}` to `viewport` to position the lower-left corner at normal scale. Use `delta:[120,-135]` to pan right and down from the latest position. Check the returned grid-snapped origin. Use `zoom:0.5` for a wider view around the center. The range is 0.05 to 20, with 1 for normal scale. Resolution stays fixed and all Seats sharing this Viewport see camera changes.
 - Send one line to `wmc`, for example `{"observation_id":"8","command":"resize #12 960px 540px"}`. Use `move #12` to focus the window and move the camera only as far as needed, `place #12 -240 0` to position it, or `call #12` to bring it here. Core plans, validates and applies the command against live state in one event-loop turn. Observe again to verify the repaint.
+
+### Finding a target with zoom
+
+For a known window ID, use `move #12` in `wmc` to reveal the window. To find a target visually, use the following sequence on the work camera. Pass the latest `observation_id` from `observe` with each `viewport` call.
+
+1. Survey with `zoom: 0.5`. A 1280×720 image now covers 2560×1440 World pixels.
+2. Use `observe` to locate the target. To center image pixel (760, 225), pan by `delta: [240,270]`. The target is 120 pixels right and 135 pixels up from the image center. Divide each offset by the current zoom. Observe again to check grid snapping.
+3. Inspect with `zoom: 2` or return to normal scale with `zoom: 1`. Zoom is absolute and persists across observations and pans. Click using coordinates on the latest image. For a crop, add its top-left offset first.
 
 `observe` and `wait` return PNG in an MCP image block with metadata in `structuredContent`. This example shows a crop from a 1280×720 Viewport.
 
@@ -88,7 +98,7 @@ Only the work Viewport created by the agent can receive its actions. Select the 
 
 When the host permits sharing, `observe({"source":"shared"})` captures the same composited image the user sees. The next capture reflects their camera movement and zoom. No duplicate Viewport is created.
 
-- The host selects a source with `--viewport NAME` or uses `--share-current` to choose the local primary Seat’s active display at the first shared capture. These options are mutually exclusive. Either can accompany `--create`. Sharing is off by default. The model cannot enumerate displays or supply an arbitrary name to open.
+- The host selects a source with `--viewport NAME` or uses `--share-current` to choose the local primary Seat’s active display at the first shared capture. These options are mutually exclusive. Either can accompany `--create`. Sharing is off by default. A name listed by `viewports` never grants permission to open that display.
 - Core resolves the source while processing the capture request and returns the existing type of capture connection. Pin its ID and publication generation. Moving the pointer to another monitor cannot change the source. On physical lock of the source or source loss, stop its captures and waits and discard the retained image. Never follow a republished or same-name display automatically.
 - Sharing alone requires no `start`. Expose only `observe` and `wait`, even with zero spare Seats. Require `--create` for `--input`. Never assign a Seat to the shared display or change its resolution, focus or pointer.
 - When both are available, `observe({})` always selects the work Viewport. In share-only mode it selects the shared display. Return `source` (`work` or `shared`), name and actual size. `wait` inherits the preceding observation’s source and region.

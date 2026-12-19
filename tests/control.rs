@@ -157,9 +157,24 @@ fn camera_commands_share_a_view_but_never_retarget_a_seat() -> io::Result<()> {
     assert_eq!(alice.request("zoom 1.5")?, "OK");
     let state = "OK 96 64 48 32 -144 -32 1.5 0";
     assert_eq!(bob.request("info")?, state);
+    let reply = bob.request("viewports")?;
+    let views: Vec<serde_json::Value> =
+        serde_json::from_str(reply.strip_prefix("OK ").expect("viewport metadata"))?;
+    let view = views
+        .iter()
+        .find(|v| v["name"] == "alice")
+        .expect("shared camera");
+    assert_eq!(view["origin"], serde_json::json!([-144, -32]));
+    assert_eq!(view["zoom"], 1.5);
+    let [[x, y], [w, h]]: [[f64; 2]; 2] = serde_json::from_value(view["visible"].clone())?;
+    assert_eq!([w, h], [96. / 1.5, 64. / 1.5]);
+    assert_eq!(x + w / 2., -96.);
+    assert!((y + h / 2.).abs() < 1e-10);
+    assert!(view.get("pointer").is_none() && view.get("focused_window").is_none());
     for command in [
         "target 0 0 view 0 0",
         "target 0 0 windows",
+        "target 0 0 viewports",
         "zoom NaN",
         "pan -9223372036854775808 0",
     ] {

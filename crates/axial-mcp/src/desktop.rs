@@ -27,7 +27,7 @@ pub struct Start {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Windows {}
+pub struct NoArgs {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -40,8 +40,11 @@ pub struct Wmc {
 #[serde(deny_unknown_fields)]
 pub struct Viewport {
     observation_id: String,
+    /// Lower-left World position of the 1× view, even when zoomed.
     origin: Option<[i64; 2]>,
+    /// World pixels to pan from the current origin. Right and up are positive.
     delta: Option<[i64; 2]>,
+    /// Absolute centered scale. Use 0.5 for overview, 1 to reset, 2 for detail.
     #[schemars(range(min = 0.05, max = 20.0))]
     zoom: Option<f64>,
 }
@@ -54,6 +57,7 @@ fn camera_info(info: SeatInfo) -> Value {
 #[serde(deny_unknown_fields)]
 pub struct Observe {
     source: Option<Source>,
+    /// Crop [x, y, width, height] in full image pixels. Add [x,y] to crop-local coordinates for act.
     region: Option<[u32; 4]>,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -236,14 +240,18 @@ impl Desktop {
     }
 
     async fn manage(&mut self, tool: &str, args: Value) -> Result<Value> {
-        if tool == "windows" {
-            let _: Windows = from_value(args)?;
-            let state = self
-                .seat
-                .as_mut()
-                .context("input disabled")?
-                .windows()
-                .await?;
+        if matches!(tool, "windows" | "viewports") {
+            let _: NoArgs = from_value(args)?;
+            let seat = self.seat.as_mut().context("input disabled")?;
+            if tool == "viewports" {
+                let work = &self
+                    .work
+                    .as_ref()
+                    .expect("input requires a work viewport")
+                    .name;
+                return Ok(json!({"work":work, "viewports":seat.viewports().await?}));
+            }
+            let state = seat.windows().await?;
             let windows: Vec<_> = state
                 .windows
                 .iter()
@@ -297,7 +305,10 @@ impl Desktop {
                 ));
                 continue;
             }
-            if matches!(request.name.as_ref(), "windows" | "viewport" | "wmc") {
+            if matches!(
+                request.name.as_ref(),
+                "viewports" | "windows" | "viewport" | "wmc"
+            ) {
                 let operation = self.manage(&request.name, args);
                 match timeout(Duration::from_secs(3), operation).await {
                     Ok(Ok(value)) => {

@@ -220,6 +220,11 @@ impl Seat {
         self.info().await
     }
 
+    pub async fn viewports(&mut self) -> Result<Vec<axial_management::ViewportInfo>> {
+        let reply = self.command(format!("{} viewports", self.target)).await?;
+        Ok(serde_json::from_str(&reply)?)
+    }
+
     pub async fn windows(&mut self) -> Result<axial_management::State> {
         let reply = self.command(format!("{} windows", self.target)).await?;
         Ok(serde_json::from_str(&reply)?)

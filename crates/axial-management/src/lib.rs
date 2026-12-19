@@ -68,6 +68,18 @@ impl SizeLimits {
     }
 }
 
+/// Camera metadata only. No Seat state or capture authority is included.
+#[derive(Serialize, Deserialize)]
+pub struct ViewportInfo {
+    pub name: String,
+    pub physical: bool,
+    pub size: [u32; 2],
+    pub origin: [i64; 2],
+    pub zoom: f64,
+    /// [[left, bottom], [width, height]] in World coordinates at the target zoom.
+    pub visible: [[f64; 2]; 2],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub revision: u64,
