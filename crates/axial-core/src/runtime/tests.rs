@@ -610,6 +610,30 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 2]);
     assert_eq!(client.keys[0].0, 30);
 
+    // An IME returns unconsumed keys via the source virtual keyboard. The
+    // app only has a keyboard on the wire seat. The other source is inactive.
+    let peer = server.input_method_socket()?;
+    let (ime, iq, reg, globals) = registry_for(&mut server, peer.into())?;
+    let manager: VirtualKeys = reg.bind(
+        globals.globals["zwp_virtual_keyboard_manager_v1"],
+        1,
+        &iq,
+        (),
+    );
+    let (fd, size) = client.keymap.as_ref().expect("wire keymap");
+    for (i, name) in globals.seats.iter().enumerate() {
+        let seat: wl_seat::WlSeat = reg.bind(*name, 5, &iq, ());
+        let vk = manager.create_virtual_keyboard(&seat, &iq, ());
+        vk.keymap(1, fd.as_fd(), *size);
+        vk.key(8, 40 + i as u32, 1);
+        vk.key(9, 40 + i as u32, 0);
+    }
+    ime.flush()?;
+    server.dispatch();
+    sync(&mut server, &mut client)?;
+    assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 4]);
+    assert_eq!([client.keys[2].0, client.keys[3].0], [40; 2]);
+
     let serial = client
         .pointer_enter
         .expect("test client must have entered the pointer surface");
@@ -670,7 +694,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     sync(&mut server, &mut client)?;
     let a = first_keyboard.id().protocol_id();
     let b = second_keyboard.id().protocol_id();
-    assert_eq!(&client.key_devices[2..], &[a, a, b, b]);
+    assert_eq!(&client.key_devices[4..], &[a, a, b, b]);
     // Losing focus invalidates the input serial, not the launcher identity.
     server.focus(None);
     assert_eq!(server.recent_input_seat(std::process::id()), Some(1));
@@ -2423,7 +2447,7 @@ delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
 fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
-    server.set_independent_seat(1, true);
+    server.set_seat_source(1, Some(CaptureSource::Virtual(7)));
     let peer = server.input_method_socket()?;
     let (conn, _, registry, mut client) = registry_for(&mut server, peer.into())?;
     let mut queue = conn.new_event_queue::<Client>();
@@ -2478,7 +2502,7 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     sync(&mut server, &mut client)?;
     assert!(server.locked());
     assert_eq!(client.key_devices, [keyboards[1].0.id().protocol_id(); 2]);
-    server.set_independent_seat(1, false);
+    server.set_seat_source(1, None);
     keyboards[1].1.key(3, 30, 1);
     sync(&mut server, &mut client)?;
     assert_eq!(client.key_devices.len(), 2);

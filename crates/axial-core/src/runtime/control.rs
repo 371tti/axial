@@ -232,7 +232,7 @@ impl<W: WindowManager> Runtime<W> {
                 label: (!pooled)
                     .then(|| label(&self.renderer, &name, self.wm.label_style()))
                     .transpose()?,
-                viewport,
+                viewport: None,
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
                 focus: None,
@@ -241,7 +241,9 @@ impl<W: WindowManager> Runtime<W> {
             });
             if index != 0 {
                 self.control.add_seat(&name, keyboard)?;
-                self.control.set_independent_seat(index, !pooled);
+            }
+            self.assign_viewport(index, viewport);
+            if index != 0 {
                 self.inputs.push(crate::input::Input::new(
                     keyboard.repeat_delay_ms,
                     keyboard.repeat_rate,
@@ -309,20 +311,19 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    fn physical_seat(&self, index: usize) -> bool {
-        index == 0
-            || self.controls.seats[index]
-                .viewport
-                .is_some_and(|id| self.desktop.output_for(id).is_some())
+    fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) {
+        self.controls.seats[index].viewport = viewport;
+        self.control
+            .set_seat_source(index, viewport.map(|id| self.desktop.capture_source(id)));
     }
 
     pub(crate) fn input_locked(&self) -> bool {
-        self.control.locked() && self.physical_seat(self.control.selected_seat())
+        self.control.locked() && !self.control.independent_seat(self.control.selected_seat())
     }
 
     pub(super) fn lock_changed(&mut self) -> Result<()> {
         for index in 0..self.inputs.len() {
-            if self.physical_seat(index) {
+            if !self.control.independent_seat(index) {
                 self.reset_input(index)?;
                 self.management.disconnect(index, false);
                 if let Some(seat) = self.controls.seats.get_mut(index) {
@@ -691,11 +692,9 @@ impl<W: WindowManager> Runtime<W> {
                 if target == seat.viewport {
                     return Ok(String::new());
                 }
-                self.control.set_independent_seat(
-                    index,
-                    target.is_some_and(|id| self.desktop.output_for(id).is_none()),
-                );
-                seat.viewport = target;
+                self.set_focus(None);
+                self.assign_viewport(index, target);
+                let seat = &mut self.controls.seats[index];
                 seat.focus = None;
                 self.control.pointer_motion(seat.pointer, None, time, None);
                 self.desktop.dirty |= Damage::CURSOR;
@@ -723,11 +722,10 @@ impl<W: WindowManager> Runtime<W> {
                             self.desktop.dirty |= Damage::CURSOR;
                         }
                         seat.label = None;
-                        self.control.set_independent_seat(index, false);
-                        seat.viewport = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
                         self.control.pointer_motion(seat.pointer, None, time, None);
+                        self.assign_viewport(index, None);
                     }
                 }
             }

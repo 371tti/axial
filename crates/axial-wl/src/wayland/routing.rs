@@ -100,7 +100,7 @@ impl WaylandControl {
             if (i == next
                 || keyboard.current_focus().as_ref().is_some_and(same)
                 || pointer.current_focus().as_ref().is_some_and(same))
-                && (!idle(i) || pointer.is_grabbed() || keyboard.is_grabbed())
+                && (!idle(i) || pointer.is_grabbed() || super::ime::blocks_focus(&keyboard))
             {
                 return false;
             }

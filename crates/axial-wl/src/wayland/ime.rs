@@ -16,7 +16,7 @@ use smithay::{
     },
 };
 
-use super::{ClientState, ProtocolState, Seat, WaylandControl, WlEvent};
+use super::{CaptureSource, ClientState, ProtocolState, Seat, WaylandControl, WlEvent};
 
 delegate_text_input_manager!(ProtocolState);
 delegate_input_method_manager!(ProtocolState);
@@ -77,17 +77,54 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        if state.lock.is_none()
-            || matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy)
-            || state
-                .virtual_keyboards
-                .get(&keyboard.id())
-                .is_some_and(|seat| state.independent_seats.contains(seat))
-        {
-            <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
-                state, client, keyboard, req, data, display, init,
-            );
+        if !matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy) {
+            let Some(source) = state.virtual_keyboards.get(&keyboard.id()) else {
+                return;
+            };
+            if state.lock.is_some() && !state.independent_seats.contains(source) {
+                return;
+            }
+            if let vk::Request::Key {
+                time,
+                key,
+                state: value,
+            } = req
+            {
+                let Some(target) = source.get_keyboard().and_then(|k| k.current_focus()) else {
+                    return;
+                };
+                let Some(wire) = state.destination(&target.0, source) else {
+                    return;
+                };
+                // Smithay sends virtual keys directly to the source wl_keyboards,
+                // bypassing KeyboardTarget::key. A single-seat client has none there.
+                if wire != *source {
+                    use smithay::{
+                        reexports::wayland_server::protocol::wl_keyboard::KeyState,
+                        utils::SERIAL_COUNTER,
+                    };
+                    if let Some(client) = target.0.client() {
+                        let serial = SERIAL_COUNTER.next_serial();
+                        let key_state = if value == 1 {
+                            KeyState::Pressed
+                        } else {
+                            KeyState::Released
+                        };
+                        for kbd in wire
+                            .get_keyboard()
+                            .expect("seat provides a keyboard")
+                            .client_keyboards(&client)
+                        {
+                            kbd.key(serial.into(), time, key, key_state);
+                        }
+                    }
+                    return;
+                }
+            }
         }
+        <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
+            state, client, keyboard, req, data, display, init,
+        );
     }
     fn destroyed(
         state: &mut Self,
@@ -100,9 +137,13 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
 }
 
 impl WaylandControl {
-    pub fn set_independent_seat(&mut self, index: usize, independent: bool) {
+    pub fn independent_seat(&self, index: usize) -> bool {
+        self.state.independent_seats.contains(&self.inputs[index])
+    }
+
+    pub fn set_seat_source(&mut self, index: usize, source: Option<CaptureSource>) {
         let seat = &self.inputs[index];
-        if independent {
+        if matches!(source, Some(CaptureSource::Virtual(_))) {
             self.state.independent_seats.insert(seat.clone());
         } else {
             self.state.independent_seats.remove(seat);
@@ -131,10 +172,14 @@ impl WaylandControl {
         self.keyboard.is_grabbed()
     }
     pub fn keyboard_is_grabbed(&self) -> bool {
-        self.keyboard
-            .with_grab(|_, grab| !grab.is::<InputMethodKeyboardGrab>())
-            .unwrap_or(false)
+        blocks_focus(&self.keyboard)
     }
+}
+
+pub(super) fn blocks_focus(keyboard: &super::KeyboardHandle<ProtocolState>) -> bool {
+    keyboard
+        .with_grab(|_, grab| !grab.is::<InputMethodKeyboardGrab>())
+        .unwrap_or(false)
 }
 
 impl InputMethodHandler for ProtocolState {
