@@ -15,7 +15,7 @@ Connect to `$XDG_RUNTIME_DIR/axial-pool.sock` and send `claim alice` followed by
 The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for processes of the same user. Set `capture: false` to disable it. `--capture` and `--no-capture` override this at startup. Terminate each command with a newline.
 
 - `list` returns `OK` followed by viewport names.
-- `create work 1920x1080` creates a temporary viewport. `open work` shares an existing camera and resolution. Both send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT GENERATION`. Errors begin with `ERR`.
+- `create work 1920x1080` creates a temporary viewport. `open work` shares an existing camera and resolution. `current` opens the local primary seat’s active viewport. All three send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT GENERATION NAME`. Errors begin with `ERR`.
 - Only the selected output is visible on this connection. Capture it with `ext-image-copy-capture-v1` and close the connection when done. For input, claim a seat separately and send `target ID GENERATION attach work`. Prefix each subsequent input with `target ID GENERATION` so Core rejects it when the capture source changes. A temporary viewport disappears once its last viewer, recorder and seat have left. Its windows remain.
 
 ## axial-mcp
@@ -41,10 +41,12 @@ For manual registration, use the following settings. If the host does not pass t
 }
 ```
 
-- Enable `capture: true`. For read-only access to an existing display, use e.g. `"args": ["--viewport", "DP-5-Viewport"]`. Check names with `list` above.
-- `--input` uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
-- The agent chooses names with `start` first. With the settings above, try `{"viewport":"docs-review","seat":"Editor"}`. Omit `viewport` for an existing camera and `seat` for read-only access.
+- Enable `capture: true`. To share your screen for viewing only, set `"args": ["--share-current"]` and begin with `observe`. This pins the active display at the first shared capture and uses no seat. To select by name, use `["--viewport", "DP-5-Viewport"]` instead.
+- `--input` requires `--create` and uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
+- With the example above, call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. We recommend 1280×720. To override the size at creation, add e.g. `"size":[1921,1081]`. The long side can be up to 3840 pixels and the short side up to 2160, including portrait orientation.
 - Use [the tools](../axial-mcp.md) to capture the screen with `observe` and find IDs with `windows`. Pan or zoom with `viewport`, position or resize with `wmc`, and use `act` for absolute pointer coordinates from the full image's top left. After each action use `wait` or `observe` to verify the result and get a fresh observation ID.
+- To share your screen alongside work, add `--share-current` and pass `{"source":"shared"}` to `observe`. `wait` follows the same source. Shared IDs cannot authorize actions. Call `observe({})` to return to work before acting.
+- In the `actions` list for `act`, use `{"op":"text","text":"日本語 🙂"}` to commit text to a compatible field or `{"op":"move","x":400,"y":300,"duration_ms":250}` for a timed move.
 - Temporary viewports share existing windows. Use only where you can share the screen with your host. Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
 ## Viewport control GUI
@@ -67,7 +69,7 @@ For a fixed seat, start Axial with `--agent alice` and run `python3 tools/viewpo
 - `preallocated_seats: 0` disables the pool socket. The default `seat0` socket grants read-only access to the primary viewport. `--agent NAME` creates an additional seat and attaches it to a new viewport of the same name. In headless mode only, `--agent seat0` enables input and capture on the primary viewport.
 - Seats share windows and application state. Enable these sockets only in a trusted environment because other processes running as your user can connect. For [applications using one Seat for input](workarounds.md#electron-seat), click the window from the Seat you want to use.
 - Connect via a Unix stream socket at `$XDG_RUNTIME_DIR/axial-NAME.sock`. The primary name is `seat0`. Other names consist of 1–32 alphanumeric characters, underscores or hyphens. Each seat accepts one connection at a time. Disconnecting releases held keys and buttons.
-- Send one request per line, up to 256 bytes including the newline. Replies are one line beginning with `OK` and values or `ERR` and a reason. A successful `capture` instead returns `BGRA8 WIDTH HEIGHT FRAME_ID` and then `width × height × 4` tightly packed bytes starting at the top left. This does not confirm presentation on a physical display.
+- Send one request per line, up to 24128 bytes including the newline. Replies are one line beginning with `OK` and values or `ERR` and a reason. A successful `capture` instead returns `BGRA8 WIDTH HEIGHT FRAME_ID` and then `width × height × 4` tightly packed bytes starting at the top left. This does not confirm presentation on a physical display.
 
 | Request | Effect |
 |---|---|
@@ -84,3 +86,4 @@ For a fixed seat, start Axial with `--agent alice` and run `python3 tools/viewpo
 | `button 272 down` / `button 272 up` | Send an evdev mouse button (272 left, 273 right) |
 | `key 30 down` / `key 30 up` | Send an evdev key (30 is A) |
 | `scroll DX DY` | Send horizontal and vertical wheel steps. Right and down are positive. |
+| `target ID GENERATION text JSON_STRING` | Verify the target and generation and commit to the active text-input-v3 field. Use 1–4000 UTF-8 bytes without NUL. |

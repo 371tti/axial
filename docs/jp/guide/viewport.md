@@ -15,7 +15,7 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
 
 - `list` は `OK` に続けて Viewport 名を返します。
-- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。どちらも成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION` の行を返します。失敗時は `ERR` で始まる行を返します。
+- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
 - 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
 
 ## axial-mcp
@@ -41,10 +41,12 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 }
 ```
 
-- `capture: true` が必要です。既存画面を閲覧するだけなら `"args": ["--viewport", "DP-5-Viewport"]` のように指定します。画面名は上の `list` で確認できます。
-- `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
-- AI は最初に `start` で名前を選びます。上の設定なら `{"viewport":"docs-review","seat":"Editor"}` が一例です。既存画面の場合は `viewport`、閲覧専用の場合は `seat` を省きます。
+- `capture: true` が必要です。手元の画面を見せるだけなら `"args": ["--share-current"]` で起動し、`observe` から始めます。最初の共有時の画面に固定され、Seat は使いません。名前で選ぶ場合は代わりに `["--viewport", "DP-5-Viewport"]` を指定します。
+- `--create` と併用する `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
+- 上の設定では `start` に `{"viewport":"docs-review","seat":"Editor"}` を渡して作業画面を作ります。入力を許可しない場合は `seat` を省きます。推奨は 1280×720 です。必要なら作成時に `"size":[1921,1081]` のように指定できます。長辺 3840、短辺 2160 ピクセルまでで、縦画面にも対応します。
 - [ツール](../axial-mcp.md)の `observe` で画像を取得し、`windows` で対象 ID を調べます。`viewport` で移動・ズーム、`wmc` で配置・リサイズ、`act` で画面左上を原点とする絶対座標の操作ができます。操作ごとに `wait` または `observe` で結果と次の観察 ID を取得します。
+- 作業画面に加えて手元も見せるには引数に `--share-current` を加え、`observe` に `{"source":"shared"}` を渡します。`wait` は同じ画面を待ちます。共有画像の ID では操作できません。`observe({})` で作業画面を見直してから操作します。
+- `act` の `actions` には、対応する入力欄に確定する `{"op":"text","text":"日本語 🙂"}` や、時間をかけて移動する `{"op":"move","x":400,"y":300,"duration_ms":250}` も指定できます。
 - 一時 Viewport も既存の Window を共有します。ホストに画面を渡せる環境でのみ使い、外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
 
 ## Viewport 操作 GUI
@@ -67,7 +69,7 @@ python3 tools/viewport.py --claim bob
 - 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。既定の `seat0` ソケットは主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含みます。
 - 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。[入力に一つの Seat しか使わないアプリ](workarounds.md#electron-seat)は、操作したい Seat からウィンドウをクリックして切り替えます。
 - `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
-- 1 行 1 要求、改行込み 256 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。
+- 1 行 1 要求、改行込み 24128 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。
 
 | 要求 | 内容 |
 |---|---|
@@ -84,3 +86,4 @@ python3 tools/viewport.py --claim bob
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
 | `key 30 down` / `key 30 up` | evdev キー。30 は A |
 | `scroll DX DY` | 水平・垂直のホイール刻み数。正は右・下 |
+| `target ID GENERATION text JSON_STRING` | 対象と世代を照合し、有効な text-input-v3 の入力欄に確定。NUL を含まない UTF-8 で 1〜4000 バイト |

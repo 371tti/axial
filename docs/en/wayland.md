@@ -68,6 +68,7 @@ For external exposure, prefer an existing Wayland protocol that guarantees deliv
 
 - Normalize each Windows half-width/full-width key action to one press and one release of evdev 41. [Input statistics](guide/remote-desktop.md) establish counts only. If the send counts match, check which key reaches the target Seat before deciding where to fix the issue.
 - Core owns the assignment and [lock scope](#screen-lock). WL routes a virtual keyboard using its creation Seat and the current assignment. Never redeliver keys consumed by the IME. Deliver unhandled keys once to the original Seat’s focused target.
+- An independent Viewport can receive unhandled IME keys during physical lock. For a single-Seat application, send each returned key once to its actual keyboard. Reject returns after detachment.
 - Compare the same connection before, during and after physical lock. For Wayland, check the input method grab, virtual keyboard return and application delivery separately. The Fcitx5 D-Bus path in Konsole need not return events through a virtual keyboard. Keep input text and general keystroke history out of diagnostics.
 
 ### Connections using one Seat for input

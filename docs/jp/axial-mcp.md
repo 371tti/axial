@@ -6,22 +6,22 @@
 
 `axial-mcp` はローカルの MCP ホストから起動し、作業用 Viewport を操作したり、許可された画面を観察したりする別プロセスとする。モデルの選択、推論、ユーザーへの確認はホストが担当する。Axial 本体は MCP、モデルの API キー、ネットワーク待受を持たない。
 
-## 現行の起動と所有権
+## 起動と所有権
 
-以下は現在の単一画面の動作。作業画面と共有画面を併用する設計は[計画中の拡張](#planned)を参照。
+作業用の一時 Viewport と、閲覧専用の既存 Viewport を一つずつ利用できる。[併用時の操作](#work)も参照。
 
 初期化時の `instructions` とツールの説明に、共有 World、カメラに相当する Viewport、独立した入力とフォーカスを持つ Seat、座標系、操作手順を含める。初期化とツール一覧取得ではまだ Axial に接続しない。
 
-最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、カーソルに表示する Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は接続終了まで対象を固定する。予約済みの Wayland Seat 名は維持する。
+`--create` を指定した場合だけ、最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、カーソルに表示する Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は接続終了まで対象を固定する。予約済みの Wayland Seat 名は維持する。
 
 ```sh
 axial-mcp --viewport DP-5-Viewport
-axial-mcp --viewport work --input
+axial-mcp --create 1280x720 --input --share-current
 axial-mcp --create 1280x720 --input
 ```
 
-- `--viewport NAME` と `--create WIDTHxHEIGHT` のいずれか一つを必須とする。前者は既存のカメラを共有し、後者は一意な名前で一時 Viewport を作る。作業中にモデルが対象を変更する手段は設けない。
-- [共通の取得経路](outputs.md#viewport-取得の内部インターフェイス)を使う。`capture: true` が必要。`axial-views.sock` の `open` または `create` で取得した Wayland 接続と Viewport ID を保持する。画像は `ext-image-copy-capture-v1` と SHM で要求時に取得する。RD の映像エンコードや常時配信は行わない。
+- `--create WIDTHxHEIGHT` で作業画面を作る。既存の画面は `--share-current` か `--viewport NAME` で共有する。作成と共有の少なくとも一方を指定する。共有だけの場合は `observe` から始める。
+- [共通の取得経路](outputs.md#viewport-取得の内部インターフェイス)を使う。`capture: true` が必要。`axial-views.sock` の `current`、`open`、`create` で取得した Wayland 接続と Viewport ID を保持する。画像は `ext-image-copy-capture-v1` と SHM で要求時に取得する。RD の映像エンコードや常時配信は行わない。
 - 既定は閲覧専用で Seat を消費しない。`--input` 指定時だけ `axial-pool.sock` で予備 Seat を一つ借り、同じ Viewport に割り当てる。名前の再利用で別の画面を操作しないよう、割り当てと入力時に Core が対象 ID を照合する。RD と共通の `axial-desktop` が、各要求に Viewport ID と取得元の公開世代を付ける。予備がなければ取得接続を閉じて`start` を失敗として返す。手元の Seat を代用しない。
 - 同じ Viewport を複数 Seat が操作できる。フォーカスと押下状態は Seat ごとに持ち、カメラと Window は共有する。一時 Viewport も同じ World を見るため、機密データの隔離には別セッションを使う。
 - EOF、異常切断、対象消失で押下を解放し、Seat と取得接続を返す。一時 Viewport は最後の利用者が離れたときに Core が回収する。既存 Viewport や Window は破棄しない。
@@ -32,11 +32,11 @@ axial-mcp --create 1280x720 --input
 
 | ツール | 引数 | 結果 |
 |---|---|---|
-| `start` | 起動条件に応じて `viewport`、`seat`。一時作成時のみ任意の `size`（計画中） | 名前とピクセル寸法を返す |
+| `start` | `viewport`、入力時は `seat`、任意の `size: [w,h]` | 作業画面の名前とピクセル寸法を返す |
 | `windows` | なし | 操作先の等倍矩形、グリッド、共有 World の全ウィンドウを背面から順に返す |
 | `viewport` | `observation_id` と `origin`、`delta`、`zoom` のうち一つ | カメラの操作後の状態を返す |
 | `wmc` | `observation_id` と `command` | [WMC](wmc.md) の配置結果を返す |
-| `observe` | 任意の `region: [x,y,w,h]` | 現在の合成画像と観察情報。省略時は全域 |
+| `observe` | 任意の `source` (`work` / `shared`)、`region: [x,y,w,h]` | 現在の合成画像と観察情報。省略時は全域 |
 | `wait` | `observation_id`、任意の `timeout_ms`（既定 1000、1〜5000） | 同じ領域の画素が変わるまで待ち、最新の観察と `changed` を返す |
 | `act` | `observation_id`、`actions`（1〜16 件） | 入力を順に送り、送信済みの件数 `completed` を返す。`--input` 専用 |
 
@@ -62,7 +62,8 @@ axial-mcp --create 1280x720 --input
 
 | `op` | 引数と動作 |
 |---|---|
-| `move` | `x,y` に移動 |
+| `move` | `x,y` に移動。任意の `duration_ms` は 0〜1000、既定は 0 |
+| `text` | `text` の文字列をフォーカス中の対応欄に確定 |
 | `click` | `x,y` に移動し、`button`（既定 left、right、middle も可）を `count` 回（既定 1、最大 2）クリック |
 | `drag` | `path`（2〜100 個の座標対）の始点で左ボタンを押し、順に移動し終点で離す |
 | `scroll` | `x,y` で整数の `dx,dy` 刻みを送る。右・下が正、各軸 ±1000 以内 |
@@ -70,10 +71,10 @@ axial-mcp --create 1280x720 --input
 
 全件の構文・範囲を実行前に検証する。画面外、未知のキー、任意のソケット要求は拒否する。各操作内で押下を完結させる。AT-SPI は後続の拡張とし、初版では公開しない。共有クリップボードの上書きで文字入力を代用しない。
 
-<a id="planned"></a>
-## 計画中の拡張
+<a id="work"></a>
+## 作業画面と共有画面の操作
 
-以下は未実装。操作対象は自分で作った作業画面一つに固定する。共有画面は観察時だけ選ぶ。操作対象を切り替えるコマンドや Seat の付け替えは設けない。
+操作対象は自分で作った作業画面一つに固定する。共有画面は観察時だけ選ぶ。操作対象を切り替えるコマンドや Seat の付け替えは設けない。
 
 ### 作成時の解像度（#77）
 
@@ -109,7 +110,7 @@ MCP は操作の開始時に `Seat.info` から現在位置を取得する。同
 
 ## 観察と失敗時の規則
 
-1. 最新の観察一件だけを保持する。`observation_id` はプロセス内の観察を指す文字列で、GPU の Frame ID とは独立する。`act`、`viewport`、`wmc` のいずれかで未使用の最新 ID を一度だけ使える。入力後も `wait` の比較元として保持する。新たな観察で前の ID を失効させる。
+1. 最新の観察一件だけを保持する。`observation_id` はプロセス内の観察を指す文字列で、GPU の Frame ID とは独立する。`act`、`viewport`、`wmc` のいずれかで作業画面の未使用の最新 ID を一度だけ使える。入力後も `wait` の比較元として保持する。新たな観察で前の ID を失効させる。
 2. 入力の受理とアプリの再描画を区別する。`wait` はカーソルを除いた同一領域を比較する。カーソルを画像に含めず、観察は同じ条件で取得する。Frame ID の更新だけで成功にしない。期限まで変化がなければ `changed: false` を返す。変化は目的達成の保証にならないため、ホストが結果を確認する。
 3. サイズ変更時は古い ID を拒否して再観察を要求する。物理画面のロックや対象消失で保留中の取得・入力を中断し、保持画像を破棄する。取得元が再公開された場合は MCP ホストからプロセスを再起動し、新たに観察する。同名の画面に自動で再接続しない。独立 Viewport は物理画面のロック後も利用できる。
 4. 操作失敗は `isError: true` と理由、`act` では完了件数と失敗位置（0 始まり）を返す。途中まで届いた操作を再送しない。キャンセル時も押下を解放し、解放を確認できなければ Seat 接続を閉じる。取得や待機でコンポジタの EventLoop を止めない。
