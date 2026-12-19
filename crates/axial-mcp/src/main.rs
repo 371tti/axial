@@ -70,7 +70,7 @@ impl ServerHandler for Server {
                 r#"
 Orient yourself with viewports({}) for camera names and visible World areas and windows({}) for window IDs. These lookups leave the observation ID valid. Only your work camera accepts input. Windows are shared, so moving or resizing a window affects others.
 Use observe({}) before acting. Pass its latest observation_id once to act, viewport or wmc, then observe again to verify. Use wait for a delayed repaint. Use viewport and wmc directly for WM operations.
-For a known window, use wmc with "move #7" to focus and reveal it. To explore, use viewport with {"observation_id":"7","zoom":0.5}, then observe. This shows twice the width and height around the same center. Pan toward the target, observe, then set zoom to 1 for normal interaction or 2 for detail. Use a fresh ID each time. Zoom persists across pans and observations until changed. Restore 1 when done.
+For a known window, use wmc with "move #7" to focus and reveal it. To explore, compare your camera's size and visible area in viewports with the target in windows. Zoom out only if you need more context. Pan to center the target before zooming in for detail. To fit a centered World area of width w and height h in a W×H image, use zoom = min(W/w, H/h) within the supported range. Observe after each change. Zoom persists across pans and observations. Restore the original zoom when done.
 World coordinates increase right/up. Pointer actions use full-image pixels right/down from the top left at the current zoom. Click where you see the target without scaling the coordinates. For a crop add the crop origin first."#,
             );
         } else {
@@ -123,7 +123,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
             ));
             tools.push(tool::<Viewport>(
                 "viewport",
-                "Change the work camera using the latest work observation_id. Set exactly one of origin [left,bottom] at 1×, delta [dx,dy] in World pixels (+Y up, grid snapped), or absolute zoom (0.05–20). Zoom keeps the center and image dimensions fixed. Use 0.5 to survey, 2 to inspect, 1 to reset. Pan preserves zoom. To center pixel (x,y) on a W×H image, pan by delta [(x-W/2)/zoom,(H/2-y)/zoom] rounded to integers. Check the snapped result with observe before clicking.",
+                "Change the work camera using the latest work observation_id. Set exactly one of origin [left,bottom] at 1×, delta [dx,dy] in World pixels (+Y up, grid snapped), or absolute zoom (0.05–20). Zoom keeps the center and image dimensions fixed. Choose zoom for the area you need to see. Pan preserves zoom. Set zoom to 1 to reset. To center pixel (x,y) on a W×H image, pan by delta [(x-W/2)/zoom,(H/2-y)/zoom] rounded to integers. Check the snapped result with observe before clicking.",
             ));
             tools.push(tool::<Wmc>(
                 "wmc",

@@ -44,7 +44,7 @@ pub struct Viewport {
     origin: Option<[i64; 2]>,
     /// World pixels to pan from the current origin. Right and up are positive.
     delta: Option<[i64; 2]>,
-    /// Absolute centered scale. Use 0.5 for overview, 1 to reset, 2 for detail.
+    /// Absolute centered scale. Lower it for more context or raise it for detail. 1 resets to native scale.
     #[schemars(range(min = 0.05, max = 20.0))]
     zoom: Option<f64>,
 }
