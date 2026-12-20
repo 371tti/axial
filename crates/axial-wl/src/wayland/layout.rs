@@ -376,22 +376,8 @@ impl Dispatch<Manager, ()> for ProtocolState {
 }
 
 type OutputKey = (usize, Output);
-smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Head: OutputKey] => Ignore);
-smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Mode: Output] => Ignore);
-struct Ignore;
-impl<I: Resource, D> Dispatch<I, D, ProtocolState> for Ignore {
-    fn request(
-        _: &mut ProtocolState,
-        _: &Client,
-        _: &I,
-        _: I::Request,
-        _: &D,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, ProtocolState>,
-    ) {
-    }
-}
-
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Head: OutputKey] => super::Ignore);
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Mode: Output] => super::Ignore);
 #[derive(Default)]
 struct Proposal {
     serial: u32,

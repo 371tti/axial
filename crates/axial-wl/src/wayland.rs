@@ -20,6 +20,21 @@ macro_rules! bind_global {
     };
 }
 
+// Delegate only resources without request handling or destruction side effects.
+struct Ignore;
+impl<I: Resource, D> Dispatch<I, D, ProtocolState> for Ignore {
+    fn request(
+        _: &mut ProtocolState,
+        _: &Client,
+        _: &I,
+        _: I::Request,
+        _: &D,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, ProtocolState>,
+    ) {
+    }
+}
+
 mod activation;
 mod constraints;
 mod decoration;
@@ -75,7 +90,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
         wayland_server::{
-            Display, DisplayHandle, ListeningSocket, Resource,
+            Client, DataInit, Dispatch, Display, DisplayHandle, ListeningSocket, Resource,
             backend::{
                 ClientData, ClientId, DisconnectReason, GlobalId, ObjectId, protocol::ProtocolError,
             },

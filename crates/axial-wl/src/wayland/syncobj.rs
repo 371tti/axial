@@ -291,18 +291,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<TimelineResource, Arc<Timeline>> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &TimelineResource,
-        _: <TimelineResource as Resource>::Request,
-        _: &Arc<Timeline>,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [TimelineResource: Arc<Timeline>] => super::Ignore);
 
 impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
     fn request(

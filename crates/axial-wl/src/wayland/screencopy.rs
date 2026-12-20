@@ -11,7 +11,7 @@ use smithay::{
                     self as window_manager,
                     ExtForeignToplevelImageCaptureSourceManagerV1 as Windows,
                 },
-                ext_image_capture_source_v1::{self as source, ExtImageCaptureSourceV1 as Source},
+                ext_image_capture_source_v1::ExtImageCaptureSourceV1 as Source,
                 ext_output_image_capture_source_manager_v1::{
                     self as output_manager, ExtOutputImageCaptureSourceManagerV1 as Outputs,
                 },
@@ -440,18 +440,7 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         }
     }
 }
-impl Dispatch<Source, SourceBinding> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Source,
-        _: source::Request,
-        _: &SourceBinding,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Source: SourceBinding] => super::Ignore);
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -1113,24 +1102,13 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     }
 }
 
-impl Dispatch<WlOutput, Viewport> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &WlOutput,
-        _: wl_output::Request,
-        _: &Viewport,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [WlOutput: Viewport] => super::Ignore);
 
 use smithay::{
     reexports::{
         wayland_protocols::xdg::xdg_output::zv1::server::{
             zxdg_output_manager_v1::{self as xdg, ZxdgOutputManagerV1 as XdgOutputs},
-            zxdg_output_v1::{self, ZxdgOutputV1},
+            zxdg_output_v1::ZxdgOutputV1,
         },
         wayland_server::{delegate_dispatch, delegate_global_dispatch},
     },
@@ -1199,18 +1177,7 @@ impl Dispatch<XdgOutputs, ()> for ProtocolState {
         }
     }
 }
-impl Dispatch<ZxdgOutputV1, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &ZxdgOutputV1,
-        _: zxdg_output_v1::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [ZxdgOutputV1: ()] => super::Ignore);
 
 pub(super) fn desktop_outputs(handle: &DisplayHandle) {
     handle.create_global::<ProtocolState, XdgOutputs, _>(3, ());

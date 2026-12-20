@@ -199,15 +199,4 @@ impl Dispatch<Group, ()> for ProtocolState {
         state.desktop.groups.retain(|(_, g)| g != group);
     }
 }
-impl Dispatch<Workspace, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Workspace,
-        _: workspace::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Workspace: ()] => super::Ignore);
