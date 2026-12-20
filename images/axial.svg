@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128">
   <title>Axial</title>
-  <rect width="64" height="64" rx="16" fill="#20242b"/>
+  <path d="M32 1 63 32 32 63 1 32Z" fill="#20242b" stroke="#626b78" stroke-width="1.25"/>
   <path d="M8 32H56 M32 8V56
            M18 22L8 32L18 42
            M46 22L56 32L46 42

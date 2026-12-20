@@ -98,9 +98,14 @@ pub fn run(
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     register_fonts()?;
+    let (app_id, title) = if page == Page::Info {
+        ("axial", "Axial")
+    } else {
+        ("axial-settings", "Axial Settings")
+    };
     App::new()
-        .app_id("axial")
-        .title("Axial")
+        .app_id(app_id)
+        .title(title)
         .size(1120, 820)
         .run(move || view(page, Some(path), defaults, edit))
 }

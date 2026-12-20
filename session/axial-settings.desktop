@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Axial Settings
+Name[ja]=Axial 設定
+Comment=Customize the appearance, keyboard and window controls
+Comment[ja]=外観、キーボード、ウィンドウ操作を設定
+Icon=axial
+StartupWMClass=axial-settings
+Exec=axial settings
+Terminal=false
+Categories=Settings;DesktopSettings;

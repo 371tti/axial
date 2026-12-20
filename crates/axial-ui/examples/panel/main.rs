@@ -114,6 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("usage: panel [COMMAND OUTPUT.png]".into()),
     }
     App::new()
+        .app_id("axial-wmc")
         .title("WMC preview   ·   Tab Complete   ·   Esc Close")
         .size(860, 520)
         .run(|| preview(EXAMPLES[0]))?;

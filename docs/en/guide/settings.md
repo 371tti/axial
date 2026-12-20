@@ -135,7 +135,9 @@ Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pa
 
 ## Settings window
 
-Open **Axial → Settings** in the app launcher or press **Mod + /**, type `settings` and press **Enter**. WMC opens the session’s own `config.yaml`. To edit a different file, run `axial settings --config FILE`.
+In the app launcher, open **Axial Settings** to edit preferences or **Axial** to see the version and project details. Both use the same diamond icon.
+
+Press **Mod + /**, type `settings` and press **Enter** to edit the session’s own `config.yaml`. To edit a different file, run `axial settings --config FILE`.
 
 Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
 

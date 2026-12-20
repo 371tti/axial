@@ -3,6 +3,8 @@ use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, components::sized_icon, icons};
 use axial_wm::command::{Candidate, Plan, Rect, State};
 
+const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
+
 fn row() -> Div {
     div().flex().flex_row().items_center()
 }
@@ -26,16 +28,6 @@ impl Panel {
         request_frame(move |_| {
             input.focus();
             input.select_end()
-        });
-        let prompt = dyn_view(move || {
-            let c = colors();
-            row()
-                .justify_center()
-                .size(38.)
-                .rounded(19_f32)
-                .bg(c.primary.with_alpha(0.13))
-                .text_color(c.primary)
-                .child(sized_icon(icons::TERMINAL, 22.))
         });
         let hints = dyn_view(move || {
             let c = colors();
@@ -71,7 +63,7 @@ impl Panel {
             .pl(15_f32)
             .pr(22_f32)
             .gap(14_f32)
-            .child(prompt)
+            .child(img(ICON).w(38.).h(38.))
             .child(
                 field
                     .flex_1()

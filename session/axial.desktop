@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Axial
-Comment=About Axial and appearance settings
-Comment[ja]=Axial の情報と外観の設定
+Comment=About the Axial window manager
+Comment[ja]=ウィンドウマネージャー Axial の情報
 Icon=axial
+StartupWMClass=axial
 Exec=axial info
 Terminal=false
 Categories=Settings;DesktopSettings;
@@ -12,4 +13,5 @@ Actions=Settings;
 [Desktop Action Settings]
 Name=Settings
 Name[ja]=設定
+Icon=axial
 Exec=axial settings
