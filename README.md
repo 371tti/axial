@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/axial-badge.svg" width="420" alt="Axial">
+  <img src="images/axial-banner.svg" width="100%" alt="Axial">
 </p>
 
 <p align="center">

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 230" width="1000" height="230">
+  <title>Axial</title>
+  <style>
+    svg { color: #242427; }
+    .canvas { fill: #f6f6f7; }
+    .mid { fill: #dedee1; }
+    .strong { fill: #c4c4c9; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f6f6f7; }
+      .canvas { fill: #191a1e; }
+      .mid { fill: #33343a; }
+      .strong { fill: #484950; }
+    }
+  </style>
+  <!-- Material 3 shapes: Sunny, Slanted, Gem, Clover4Leaf, Circle and Arrow. -->
+  <defs>
+    <path id="sunny" d="M188 90.7A14.4 14.4 0 0 1 188 109.3
+    L174 125.8A14.4 14.4 0 0 0 170.6 134
+    L168.9 155.6A14.4 14.4 0 0 1 155.6 168.9
+    L134 170.6A14.4 14.4 0 0 0 125.8 174
+    L109.3 188A14.4 14.4 0 0 1 90.7 188
+    L74.2 174A14.4 14.4 0 0 0 66 170.6
+    L44.4 168.9A14.4 14.4 0 0 1 31.1 155.6
+    L29.4 134A14.4 14.4 0 0 0 26 125.8
+    L12 109.3A14.4 14.4 0 0 1 12 90.7
+    L26 74.2A14.4 14.4 0 0 0 29.4 66
+    L31.1 44.4A14.4 14.4 0 0 1 44.4 31.1
+    L66 29.4A14.4 14.4 0 0 0 74.2 26
+    L90.7 12A14.4 14.4 0 0 1 109.3 12
+    L125.8 26A14.4 14.4 0 0 0 134 29.4
+    L155.6 31.1A14.4 14.4 0 0 1 168.9 44.4
+    L170.6 66A14.4 14.4 0 0 0 174 74.2Z"/>
+    <path id="arrow" d="M6.9 40.8A31.3 31.3 0 0 0 -6.91 40.73
+      L-25.09 44.74A20.7 20.7 0 0 1 -47.37 13.99
+      L-36.99 -3.57C-20.54 -31.41 -12.31 -45.33 -0.07 -45.35C12.18 -45.37 20.45 -31.47 36.98 -3.69
+      L47.2 13.49A21.1 21.1 0 0 1 24.31 44.83Z"/>
+    <path id="slanted" d="M45.73 16.13C44.43 28.99 43.77 35.43 40.36 39.75A18.9 18.9 0 0 1 35.62 44.02C30.97 46.96 24.5 46.94 11.57 46.9
+      L-30.3 46.77C-31.26 46.77 -31.75 46.76 -32.02 46.76A18.7 18.7 0 0 1 -50.07 26.72C-50.05 26.45 -50 25.97 -49.9 25.01
+      L-45.73 -16.13C-44.43 -28.99 -43.77 -35.43 -40.36 -39.75A18.9 18.9 0 0 1 -35.62 -44.02C-30.97 -46.96 -24.5 -46.94 -11.57 -46.9
+      L30.3 -46.77C31.26 -46.77 31.75 -46.76 32.02 -46.76A18.7 18.7 0 0 1 50.07 -26.72C50.05 -26.45 50 -25.97 49.9 -25.01Z"/>
+    <path id="gem" d="M17.73 44.16C10.11 47.64 6.3 49.38 2.34 49.78A24.1 24.1 0 0 1 -2.53 49.77C-6.5 49.37 -10.3 47.62 -17.92 44.13
+      L-36.33 35.69A20.8 20.8 0 0 1 -48.25 13.78
+      L-44.1 -14.61A22.8 22.8 0 0 1 -34.82 -29.85
+      L-12.15 -46.1A20.85 20.85 0 0 1 12.15 -46.1
+      L34.82 -29.85A22.8 22.8 0 0 1 44.1 -14.61
+      L48.24 13.75A20.8 20.8 0 0 1 36.3 35.68Z"/>
+    <path id="clover4" d="M0 -42.6L1.53 -43.78A30.13 30.13 0 0 1 43.78 -1.53L42.6 0
+      L43.78 1.53A30.13 30.13 0 0 1 1.53 43.78L0 42.6
+      L-1.53 43.78A30.13 30.13 0 0 1 -43.78 1.53L-42.6 0
+      L-43.78 -1.53A30.13 30.13 0 0 1 -1.53 -43.78Z"/>
+    <clipPath id="bounds"><rect width="1000" height="230" rx="32"/></clipPath>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <rect class="canvas" width="1000" height="230"/>
+    <use href="#sunny" class="mid" transform="translate(57 30) rotate(15) scale(1.52) translate(-100 -100)"/>
+    <use href="#slanted" class="strong" transform="translate(163 241) rotate(-29) scale(1.82)"/>
+    <circle class="strong" cx="269" cy="94" r="11"/>
+    <use href="#gem" class="mid" transform="translate(707 15) rotate(-19) scale(.98)"/>
+    <use href="#clover4" class="mid" transform="translate(984 202) rotate(21) scale(3.03)"/>
+    <use href="#slanted" class="strong" transform="translate(911 2) rotate(24) scale(1.42)"/>
+    <use href="#arrow" class="strong" transform="translate(738 168) rotate(-36) scale(.78)"/>
+  </g>
+  <g transform="translate(308 59) scale(1.7)">
+    <path d="M8 32H56 M32 8V56
+             M18 22L8 32L18 42
+             M46 22L56 32L46 42
+             M22 18L32 8L42 18
+             M22 46L32 56L42 46" fill="none" stroke="currentColor" stroke-width="4"/>
+    <text x="76" y="32" dominant-baseline="central" font-family="UDEV Gothic, monospace" font-size="48" font-weight="400" fill="currentColor">Axial</text>
+  </g>
+</svg>
