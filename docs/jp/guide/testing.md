@@ -2,6 +2,59 @@
 
 [English](../../en/guide/testing.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
 
+## 自動検証
+
+リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例をスキップします。
+
+```bash
+./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic --gpu            # + offscreen, runtime, control
+./test.sh case --list
+./test.sh case                   # All cases
+./test.sh case live-config seat-isolation
+./test.sh case --failed
+./test.sh bench                  # Release build
+./test.sh bench --save target/before
+./test.sh bench --compare target/before
+./test.sh all                    # basic --gpu, case, bench
+```
+
+`all` も画面を切り替えません。物理出力と AV1 ハードウェア固有の試験は別に行います。
+結果は `target/verification/<basic|case|bench>/report.json`、個別ログは同じ階層の `<名前>/run.log` に保存します。`CARGO_TARGET_DIR` を指定すると保存先も変わります。各分類のレポートは実行ごとに置き換わり、`--failed` は直前の失敗分を再実行します。`FAIL`・`ERROR`・`TIMEOUT` があれば終了コードは非ゼロです。`SKIP` は未検証です。
+
+### ケースを追加する
+
+`tests/cases/<名前>/` に以下の2ファイルを置きます。実際の Axial 設定を指定する場合は同じ場所に `config.yaml` も置きます。省略時は `ime: inherit` を使います。
+
+`session.yaml` には環境だけを記述します。`headless` は必須です。ほかに `hz`、`headless-gpu`、`seats`、`timeout`（秒、既定30）、`env`（文字列の組）を指定できます。
+
+```yaml
+headless: 1280x720
+seats: [alice]
+timeout: 15
+env:
+  GDK_BACKEND: wayland
+```
+
+`test.py` には操作と判定を書きます。
+
+```python
+def test(axial):
+    alice = axial.seat("alice")
+    alice.command("move 120 100")
+    assert alice.info().pointer == (120, 100)
+```
+
+- `axial.launch(...)` でクライアントを起動し、非同期の状態変化は `axial.wait_until(lambda: ...)` で待ちます。`axial.config` は実行用コピーのパスです。
+- Seat の `command()` は[制御ソケット](viewport.md#ソケット仕様)への要求です。`capture()` は BGRA8 画像、追加 Seat の `windows()`、`viewports()`、`wmc(...)` は JSON をデコードした値を返します。`seat0` に入力するには `seats` に含めます。
+- 各スクリプトに一時 HOME と専用の Wayland ソケットを用意し、終了時に破棄します。スクリプトは実行ユーザーの権限を持つので、信頼できるものだけを実行してください。
+
+### 性能を比較する
+
+`tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに提出数と各指標の p95（Nearest Rank）を算出します。描画がない区間は `views` が空になります。
+
+`--save` は新規ディレクトリにレポートと生データを保存します。`--compare` は GPU・ドライバー・ケースファイルが一致した場合に「今回 − 保存値」を表示します。時間は ns です。短い単発計測なので、合否は計測の成否を示し、性能差は参考値です。
+
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 
 **ベンチマーク**では `--stats` の代わりに `--stats-csv run.csv` を使います。既存ファイルは上書きしません。Release ビルドで同じ操作を繰り返し、起動直後を除いて Viewport と操作ごとに比較します。標準エラーに出る Vulkan デバイス名・ドライバー・選択理由と、物理出力では DRM カードと端子も記録してください。
@@ -46,7 +99,7 @@ target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
 
 **Home + Enter** で端末を開けます。既定の端末は Konsole です。**Mod + Q** で端末を閉じても Axial は動作を続けます。**Ctrl + Alt + Esc** で Axial を終了します。`--config` を省くとユーザーの設定、`--duration` を省くと時間制限なしで起動します。
 
-ログ付きで 30 秒試す場合は `./test.sh DP-5 60 30` を実行します。端子名と Hz は実機に合わせてください。起動時にログの保存先を表示します。
+ログ付きで 30 秒試す場合は `./test.sh display DP-5 60 30` を実行します。端子名と Hz は実機に合わせてください。起動時にログの保存先を表示します。
 
 サイズ変更を試す場合は、次のように Zenity のテキスト表示を起動できます。`--` の後に指定したクライアントを閉じると Axial も終了します。
 

@@ -8,6 +8,8 @@ import queue
 import socket
 import threading
 
+from axial_socket import Frame, exchange
+
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -89,8 +91,7 @@ class Controller(Gtk.ApplicationWindow):
                     if claim is not None:
                         if not claim or any(c.isspace() for c in claim):
                             raise ValueError("Expected a single Seat name")
-                        sock.sendall(f"claim {claim}\n".encode())
-                        reply = stream.readline().decode().strip()
+                        reply = exchange(sock, stream, f"claim {claim}")
                         if not reply.startswith("OK "):
                             raise RuntimeError(reply or "Seat pool unavailable")
                     self.exchange(sock, stream)
@@ -106,17 +107,9 @@ class Controller(Gtk.ApplicationWindow):
             if len(line) >= 256 or b"\n" in line:
                 self.replies.put(("line", command, "ERR invalid command line"))
                 continue
-            sock.sendall(line + b"\n")
-            reply = stream.readline().decode().strip()
-            if not reply:
-                raise ConnectionError("Viewport socket closed")
-            if reply.startswith("BGRA8 "):
-                _, w, h, _ = reply.split()
-                w, h = int(w), int(h)
-                data = stream.read(w * h * 4)
-                if len(data) != w * h * 4:
-                    raise ConnectionError("Incomplete viewport frame")
-                self.replies.put(("frame", command, w, h, data))
+            reply = exchange(sock, stream, command)
+            if isinstance(reply, Frame):
+                self.replies.put(("frame", command, reply.width, reply.height, reply.pixels))
             else:
                 self.replies.put(("line", command, reply))
 

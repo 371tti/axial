@@ -2,6 +2,59 @@
 
 [日本語](../../jp/guide/testing.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
 
+## Automated verification
+
+Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize example skips when Zenity is unavailable.
+
+```bash
+./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic --gpu            # + offscreen, runtime, control
+./test.sh case --list
+./test.sh case                   # All cases
+./test.sh case live-config seat-isolation
+./test.sh case --failed
+./test.sh bench                  # Release build
+./test.sh bench --save target/before
+./test.sh bench --compare target/before
+./test.sh all                    # basic --gpu, case, bench
+```
+
+Even `all` leaves physical displays alone. Physical output and hardware-specific AV1 tests run separately.
+Find results in `target/verification/<basic|case|bench>/report.json` and individual logs in `<name>/run.log` next to the report. Setting `CARGO_TARGET_DIR` also changes the output location. Each run replaces its suite's report. Use `--failed` to repeat failures from the previous run. A `FAIL`, `ERROR` or `TIMEOUT` yields a nonzero exit code. `SKIP` indicates an unverified case.
+
+### Adding a case
+
+Place the following two files in `tests/cases/<name>/`. Add an optional Axial `config.yaml` there to replace the default test configuration of `ime: inherit`.
+
+Use `session.yaml` for the environment only. It requires `headless`. Optional fields are `hz`, `headless-gpu`, `seats`, `timeout` (seconds, default 30) and `env` (string pairs).
+
+```yaml
+headless: 1280x720
+seats: [alice]
+timeout: 15
+env:
+  GDK_BACKEND: wayland
+```
+
+Write actions and assertions in `test.py`.
+
+```python
+def test(axial):
+    alice = axial.seat("alice")
+    alice.command("move 120 100")
+    assert alice.info().pointer == (120, 100)
+```
+
+- Launch clients with `axial.launch(...)` and wait for asynchronous changes with `axial.wait_until(lambda: ...)`. `axial.config` is the path to the working copy.
+- Use a Seat's `command()` to send a [control socket](viewport.md#socket-protocol) request. `capture()` returns a BGRA8 frame. Additional Seats expose `windows()`, `viewports()` and `wmc(...)` with decoded JSON results. Include `seat0` in `seats` to enable input on it.
+- Each script gets a temporary HOME and a private Wayland socket, both removed on exit. Run trusted scripts only because they have your user privileges.
+
+### Comparing performance
+
+Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. Results include submission counts and nearest-rank p95 metrics per Viewport. An idle interval with no submissions has an empty `views` mapping.
+
+`--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
+
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
 **Benchmarks** use `--stats-csv run.csv` instead of `--stats`. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately. Record the Vulkan device, driver and selection reason from stderr, plus the DRM card and connector for physical outputs.
@@ -46,7 +99,7 @@ target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
 
 Press **Home + Enter** to open a terminal. The default terminal is Konsole. Axial continues running after **Mod + Q** closes the terminal. Press **Ctrl + Alt + Esc** to exit Axial. If `--config` is omitted, the user's configuration is used. If `--duration` is omitted, there is no time limit.
 
-To run a 30-second test with a log, run `./test.sh DP-5 60 30`. Set the connector name and Hz for the actual device. The log path is printed at startup.
+To run a 30-second test with a log, run `./test.sh display DP-5 60 30`. Set the connector name and Hz for the actual device. The log path is printed at startup.
 
 To test resizing, launch Zenity's text viewer as follows. Axial also exits when the client specified after `--` is closed.
 
