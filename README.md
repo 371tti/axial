@@ -1,9 +1,7 @@
 <p align="center">
   <img src="images/axial-banner.svg" width="720" alt="Axial">
-</p>
-
-<p align="center">
-  A Wayland compositor for Linux with an infinite desktop you can pan and zoom.
+  <br>
+  <img src="images/axial-description.svg" width="720" alt="A Wayland compositor for Linux with an infinite desktop you can pan and zoom.">
 </p>
 
 <br>
