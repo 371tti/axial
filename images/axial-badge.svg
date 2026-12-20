@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 200" width="420" height="150">
+  <title>Axial</title>
+  <style>
+    svg { color: #242426; }
+    .surface { fill: #e8e8ea; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f4f4f5; }
+      .surface { fill: #323235; }
+    }
+  </style>
+  <path class="surface" d="M100 20
+    q36 -24 72 0 36 -24 72 0 36 -24 72 0 36 -24 72 0 36 -24 72 0
+    Q511 4 521 45 562 57 546 100 562 143 521 155 511 196 460 180
+    q-36 24 -72 0 -36 24 -72 0 -36 24 -72 0 -36 24 -72 0 -36 24 -72 0
+    Q49 196 39 155 -2 143 14 100 -2 57 39 45 49 4 100 20Z"/>
+  <g transform="translate(98 48.8) scale(1.6)">
+    <path d="M8 32H56 M32 8V56
+             M18 22L8 32L18 42
+             M46 22L56 32L46 42
+             M22 18L32 8L42 18
+             M22 46L32 56L42 46" fill="none" stroke="currentColor" stroke-width="4"/>
+    <text x="76" y="32" dominant-baseline="central" font-family="UDEV Gothic, monospace"
+          font-size="48" font-weight="400" fill="currentColor">Axial</text>
+  </g>
+</svg>

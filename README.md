@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="images/logo.svg" width="320" alt="Axial">
+  <img src="images/axial-badge.svg" width="420" alt="Axial">
 </p>
 
 <p align="center">
-  <strong>One infinite grid. As many views as you like.</strong>
+  A Wayland compositor for Linux with an infinite desktop you can pan and zoom.
 </p>
 
 **Axial** は、Vulkan で描画する Linux 向けの Wayland コンポジタです。
