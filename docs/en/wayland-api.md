@@ -321,7 +321,7 @@ Axial stores the requested type without changing output modes.
 
 ### cursor-shape-v1
 
-For pointers, map the requested shape to a built-in AOSP cursor in the source viewport’s color. Tablet support is unavailable.
+For pointers, map the requested shape to a built-in AOSP cursor [colored for the viewing viewport](wm.md). Tablet support is unavailable.
 
 - [x] `wp_cursor_shape_manager_v1` Create cursor shape controls for pointers.
 - [x] `wp_cursor_shape_device_v1` Select the cursor shape displayed for a pointer.

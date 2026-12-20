@@ -27,6 +27,7 @@ use crate::{Event, Result, WindowId, WindowView};
 
 mod cursor;
 mod style;
+pub(super) use cursor::Cursors;
 pub(super) use style::{ViewStyle, ViewportIcon};
 
 pub struct DesktopView<'a> {
@@ -307,6 +308,7 @@ pub(super) struct Desktop {
     pub size: [u32; 2],
     pub pointer: [f64; 2],
     pub cursor: CursorImageStatus,
+    pub local_cursors: Cursors,
     pub dirty: Damage,
     pub changed: std::collections::HashSet<WlSurface>,
 }
@@ -336,6 +338,7 @@ impl Desktop {
             size,
             pointer: size.map(|p| f64::from(p) / 2.0),
             cursor: CursorImageStatus::default_named(),
+            local_cursors: Cursors::new(renderer, [0; 3], [255; 3])?,
             dirty: Damage::OUTPUT,
             changed: Default::default(),
         };

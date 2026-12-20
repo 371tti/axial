@@ -21,7 +21,7 @@ use smithay::{
 
 use crate::{
     Effect, Layout, LayoutItem, Result, WindowId, WindowPlacement, WindowTransition,
-    desktop::{Desktop, DrawnSurface, SnapshotPart, Surface},
+    desktop::{Cursors, Desktop, DrawnSurface, SnapshotPart, Surface},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -96,7 +96,7 @@ impl CursorMotion {
 pub(super) struct Cursor<'a> {
     pub position: [f64; 2],
     pub image: &'a CursorImageStatus,
-    pub viewport: usize,
+    pub sprites: &'a Cursors,
     pub tag: Option<&'a axial_renderer::TextureRef>,
 }
 
@@ -978,7 +978,7 @@ impl Desktop {
             Some(std::iter::once(Cursor {
                 position: self.pointer,
                 image: &self.cursor,
-                viewport: self.active,
+                sprites: &self.local_cursors,
                 tag: None,
             })),
             |_| (layout.render_camera, false),
@@ -1004,9 +1004,7 @@ impl Desktop {
         });
         if self.active_output() == output {
             list.items.push(
-                self.active_view()
-                    .style
-                    .cursors
+                self.local_cursors
                     .item(smithay::input::pointer::CursorIcon::Default, self.pointer),
             );
         }
@@ -1026,10 +1024,11 @@ impl Desktop {
         for cursor in cursors {
             let start = list.items.len();
             let pointer = cursor.position.map(f64::floor);
-            let sprites = &self.views[&cursor.viewport].style.cursors;
             match cursor.image {
                 CursorImageStatus::Hidden => continue,
-                CursorImageStatus::Named(icon) => list.items.push(sprites.item(*icon, pointer)),
+                CursorImageStatus::Named(icon) => {
+                    list.items.push(cursor.sprites.item(*icon, pointer))
+                }
                 CursorImageStatus::Surface(root) => {
                     let hotspot = with_states(root, |states| {
                         states
@@ -1066,7 +1065,7 @@ impl Desktop {
             }
             if list.items.len() > start
                 && let Some(texture) = cursor.tag
-                && let Some(item) = sprites.tag(texture, pointer, extent, &tags)
+                && let Some(item) = cursor.sprites.tag(texture, pointer, extent, &tags)
             {
                 tags.push(item);
             }
@@ -1104,7 +1103,7 @@ impl Desktop {
                 cursor = Some(Cursor {
                     position: [0, 1].map(|i| p.position[i] + hit.local[i]),
                     image: &self.cursor,
-                    viewport: self.active,
+                    sprites: &self.local_cursors,
                     tag: None,
                 });
             }

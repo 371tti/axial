@@ -51,7 +51,7 @@ Settings and Info use the current draft and subscribe to [desktop colors](guide/
 
 Axial sends the fixed or desktop palette over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the Axial palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
 
-Axial uses the same precedence in the default `wmc.yaml` for the font for name tabs and cursor tags and the accent that determines viewport colors. Configuration reloads and desktop palette changes also update existing outlines, tabs and standard cursors.
+Axial uses the same precedence in the default `wmc.yaml` for the font for name tabs and cursor tags and the accent that determines viewport colors. Configuration reloads and desktop palette changes also update existing outlines, tabs, seat tags and colored cursors.
 
 ## WMC Input
 

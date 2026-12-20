@@ -671,9 +671,15 @@ impl<W: WindowManager> Runtime<W> {
                     input.cursor_motion,
                 ))
             });
-        let sources = std::iter::once(primary).chain(others);
-        let shared = sources.clone().filter(|s| s.0 == id).nth(1).is_some();
-        sources.filter_map(move |(source_id, pointer, image, tag, motion)| {
+        // A shared viewport has one image. Give its first seat (seat0 first)
+        // the black pointer, independent of the most recent input event.
+        let sources = std::iter::once(primary).chain(others).enumerate();
+        let mut local = sources
+            .clone()
+            .filter_map(|(i, (source, ..))| (source == id).then_some(i));
+        let own = local.next();
+        let shared = local.next().is_some();
+        sources.filter_map(move |(i, (source_id, pointer, image, tag, motion))| {
             if (locked && desktop.output_for(source_id).is_some())
                 || matches!(image, CursorImageStatus::Hidden)
             {
@@ -696,7 +702,11 @@ impl<W: WindowManager> Runtime<W> {
             Some(Cursor {
                 position,
                 image,
-                viewport: source_id,
+                sprites: if Some(i) == own {
+                    &desktop.local_cursors
+                } else {
+                    &desktop.views[&source_id].style.cursors
+                },
                 tag: tag.filter(|_| shared || source_id != id),
             })
         })

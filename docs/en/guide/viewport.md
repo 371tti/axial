@@ -6,7 +6,7 @@ A **viewport** is a camera onto part of the desktop. A **seat** groups input dev
 
 ![Holding Mod reveals the Design and Editor viewports and the cursors for Iris and Atlas](../../assets/screenshots/mcp-cursors.png)
 
-Hold **Mod** to reveal the other viewports. In this example **Iris** operates **Design** on the left, while **Atlas** operates **Editor** on the right. The tab names the viewport and the cursor tag names the seat. Your own cursor shows a name only when several seats operate your viewport.
+Hold **Mod** to reveal the other viewports. In this example **Iris** operates **Design** on the left, while **Atlas** operates **Editor** on the right. The tab names the viewport and the cursor tag names the seat. Your standard pointer is the black arrow with a white outline. It also shows a name when several seats operate your viewport.
 
 The robot marks a viewport created by MCP. A monitor marks a physical display, a monitor with an arrow marks RD, and overlapping squares mark other virtual displays. Sharing an existing viewport keeps its icon.
 
