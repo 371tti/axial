@@ -202,7 +202,11 @@ impl<W: WindowManager> Runtime<W> {
                     pending
                         || self.control.gpu_copy_pending(source)
                         || self.control.screencopy_cursor(source).is_some()
-                        || self.renderer.in_flight() == Some(RenderTargetId::VIRTUAL),
+                        || self.renderer.in_flight().is_some_and(|target| {
+                            self.offscreens
+                                .get(&source)
+                                .is_some_and(|t| t.target == target)
+                        }),
                 )
             };
             let period = Duration::from_nanos(1_000_000_000_000 / u64::from(hz));

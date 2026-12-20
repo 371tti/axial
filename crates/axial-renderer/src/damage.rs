@@ -317,7 +317,7 @@ impl super::Renderer {
         &self,
         id: super::RenderTargetId,
     ) -> Option<([u32; 2], Rc<DrawSnapshot>)> {
-        let target = &self.targets[id.index()];
+        let target = &self.targets[&id];
         let extent = target.logical_extent();
         Some(([extent.width, extent.height], target.previous.clone()?))
     }
@@ -328,7 +328,7 @@ impl super::Renderer {
         items: &[DrawItem],
         previous: &DrawSnapshot,
     ) -> Option<[u32; 4]> {
-        let target = &self.targets[id.index()];
+        let target = &self.targets[&id];
         let previous = self.nonlocal(items).is_none().then_some(previous);
         let Area([l, t, r, b]) = target
             .damage(items, previous, &self.pipelines)

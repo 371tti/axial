@@ -13,6 +13,7 @@ use resource::{Buffer, Image};
 use std::{
     borrow::Cow,
     cell::RefCell,
+    collections::HashMap,
     error::Error,
     mem::MaybeUninit,
     os::fd::{AsFd, OwnedFd},
@@ -174,15 +175,17 @@ impl DrawItem {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct RenderTargetId(u8);
+pub enum RenderTargetId {
+    Output(u64),
+    Offscreen(u64),
+}
 
 impl RenderTargetId {
-    pub const FIRST: Self = Self(0);
-    pub const SECOND: Self = Self(1);
-    pub const VIRTUAL: Self = Self(2);
+    pub const FIRST: Self = Self::Output(0);
+    pub const SECOND: Self = Self::Output(1);
 
-    const fn index(self) -> usize {
-        self.0 as usize
+    pub fn is_offscreen(self) -> bool {
+        matches!(self, Self::Offscreen(_))
     }
 }
 
@@ -255,6 +258,15 @@ impl Rotation {
 }
 
 impl RenderTarget {
+    fn new(gpu: &Rc<Vulkan>, extent: vk::Extent2D, buffer: Option<DmabufInfo>) -> Result<Self> {
+        Ok(Self {
+            image: Rc::new(Image::target(gpu, extent, buffer)?),
+            rotation: Rotation::Normal,
+            previous: None,
+            layout: vk::ImageLayout::UNDEFINED,
+        })
+    }
+
     fn validate_region(&self, [x, y, w, h]: [u32; 4]) -> Result<()> {
         let size = self.logical_extent();
         if x >= size.width
@@ -301,11 +313,7 @@ impl PendingShaders<'_> {
         renderer.pipelines.append(&mut self.custom);
         self.custom = old;
         // A shader index can now refer to different SPIR-V.
-        for target in renderer
-            .targets
-            .iter_mut()
-            .chain(&mut renderer.virtual_targets)
-        {
+        for target in renderer.targets.values_mut() {
             target.previous = None;
         }
     }
@@ -326,8 +334,8 @@ impl Drop for PendingShaders<'_> {
 
 pub struct Renderer {
     vulkan: Rc<Vulkan>,
-    targets: Vec<RenderTarget>,
-    virtual_targets: Vec<RenderTarget>,
+    targets: HashMap<RenderTargetId, RenderTarget>,
+    next_target: u64,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<Pipeline>,
     descriptor_set_layout: vk::DescriptorSetLayout,
@@ -343,7 +351,7 @@ pub struct Renderer {
     next_frame_id: u64,
     timestamps: Option<vk::QueryPool>,
     timing: Option<SubmissionTime>,
-    readback_buffers: std::collections::HashMap<usize, Buffer>,
+    readback_buffers: HashMap<usize, Buffer>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -510,17 +518,13 @@ impl Renderer {
         extent: vk::Extent2D,
         buffers: [Option<DmabufInfo>; 2],
     ) -> Result<Self> {
-        let [first, second] = buffers.map(|buffer| -> Result<RenderTarget> {
-            Ok(RenderTarget {
-                image: Rc::new(Image::target(&vulkan, extent, buffer)?),
-                rotation: Rotation::Normal,
-                previous: None,
-                layout: vk::ImageLayout::UNDEFINED,
-            })
-        });
+        let [first, second] = buffers.map(|buffer| RenderTarget::new(&vulkan, extent, buffer));
         let mut renderer = Self {
-            targets: vec![first?, second?],
-            virtual_targets: Vec::new(),
+            targets: HashMap::from([
+                (RenderTargetId::FIRST, first?),
+                (RenderTargetId::SECOND, second?),
+            ]),
+            next_target: 2,
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
@@ -642,7 +646,14 @@ impl Renderer {
 
     /// Add another double-buffered physical output using the device's negotiated DRM format.
     pub fn add_scanout(&mut self, buffers: [DmabufInfo; 2]) -> Result<[RenderTargetId; 2]> {
-        let [first, second] = buffers;
+        let ids = [self.next_target, self.next_target + 1].map(RenderTargetId::Output);
+        self.bind_scanout(ids, buffers)?;
+        self.next_target += 2;
+        Ok(ids)
+    }
+
+    fn bind_scanout(&mut self, ids: [RenderTargetId; 2], buffers: [DmabufInfo; 2]) -> Result<()> {
+        let [first, second] = &buffers;
         if self.vulkan.scanout.is_none() {
             return Err("renderer was not created for physical scanout".into());
         }
@@ -662,33 +673,11 @@ impl Renderer {
             return Err("scanout extent exceeds Vulkan device limits".into());
         }
 
-        if self.targets.len() == RenderTargetId::VIRTUAL.index() {
-            let extent = self.targets[0].logical_extent();
-            self.ensure_virtual_target([extent.width, extent.height])?;
-        }
-        let index = self.targets.len();
-        let first_id = u8::try_from(index)
-            .map(RenderTargetId)
-            .map_err(|_| "render target limit exceeded")?;
-        let second_id = u8::try_from(index + 1)
-            .map(RenderTargetId)
-            .map_err(|_| "render target limit exceeded")?;
         let extent = vk::Extent2D { width, height };
-        let first = RenderTarget {
-            image: Rc::new(Image::target(&self.vulkan, extent, Some(first))?),
-            rotation: Rotation::Normal,
-            previous: None,
-            layout: vk::ImageLayout::UNDEFINED,
-        };
-        let second = RenderTarget {
-            image: Rc::new(Image::target(&self.vulkan, extent, Some(second))?),
-            rotation: Rotation::Normal,
-            previous: None,
-            layout: vk::ImageLayout::UNDEFINED,
-        };
-        self.targets.push(first);
-        self.targets.push(second);
-        Ok([first_id, second_id])
+        let [first, second] =
+            buffers.map(|buffer| RenderTarget::new(&self.vulkan, extent, Some(buffer)));
+        self.targets.extend(ids.into_iter().zip([first?, second?]));
+        Ok(())
     }
 
     /// Import the allocation once. Each attach carries its own release lifetime.
@@ -718,35 +707,30 @@ impl Renderer {
         buffers: [DmabufInfo; 2],
     ) -> Result<[u32; 2]> {
         assert!(self.in_flight.is_none());
-        let rotation = self.targets[ids[0].index()].rotation;
-        let new = self.add_scanout(buffers)?;
-        for (old, replacement) in ids.into_iter().zip(new) {
-            self.targets.swap(old.index(), replacement.index());
-        }
-        self.discard_new_scanout(new);
+        let rotation = self.targets[&ids[0]].rotation;
+        self.bind_scanout(ids, buffers)?;
         Ok(self.orient_scanout(ids, rotation))
     }
 
     /// Roll back a new pair before publishing it to the frame scheduler.
     pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
-        assert_eq!(
-            ids.map(RenderTargetId::index),
-            [self.targets.len() - 2, self.targets.len() - 1]
-        );
-        self.targets.truncate(ids[0].index());
+        for id in ids {
+            self.targets.remove(&id);
+        }
     }
 
     pub fn rotation(&self, id: RenderTargetId) -> Rotation {
-        self.targets[id.index()].rotation
+        self.targets[&id].rotation
     }
 
     /// Set the transform for future submissions. In-flight readbacks retain their rotation.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
-            self.invalidate(id);
-            self.targets[id.index()].rotation = rotation;
+            let target = self.targets.get_mut(&id).expect("scanout target");
+            target.previous = None;
+            target.rotation = rotation;
         }
-        let size = self.targets[ids[0].index()].logical_extent();
+        let size = self.targets[&ids[0]].logical_extent();
         [size.width, size.height]
     }
 
@@ -763,41 +747,18 @@ impl Renderer {
         Ok(())
     }
 
-    /// Reserve one stable index before secondary scanouts and cache up to three idle sizes.
-    pub fn ensure_virtual_target(&mut self, [width, height]: [u32; 2]) -> Result<RenderTargetId> {
-        let id = RenderTargetId::VIRTUAL;
-        let extent = vk::Extent2D { width, height };
-        if self
-            .targets
-            .get(id.index())
-            .is_some_and(|t| t.image.extent == extent.into())
-        {
-            return Ok(id);
-        }
-        let target = if let Some(i) = self
-            .virtual_targets
-            .iter()
-            .position(|t| t.image.extent == extent.into())
-        {
-            self.virtual_targets.remove(i)
-        } else {
-            byte_len(width, height)?;
-            if self.virtual_targets.len() == 3 {
-                self.virtual_targets.remove(0);
-            }
-            RenderTarget {
-                image: Rc::new(Image::target(&self.vulkan, extent, None)?),
-                rotation: Rotation::Normal,
-                previous: None,
-                layout: vk::ImageLayout::UNDEFINED,
-            }
-        };
-        if let Some(active) = self.targets.get_mut(id.index()) {
-            self.virtual_targets.push(std::mem::replace(active, target));
-        } else {
-            self.targets.push(target);
-        }
+    /// Each allocation starts with no known pixels, even at an existing size.
+    pub fn create_offscreen(&mut self, [width, height]: [u32; 2]) -> Result<RenderTargetId> {
+        let target = RenderTarget::new(&self.vulkan, vk::Extent2D { width, height }, None)?;
+        let id = RenderTargetId::Offscreen(self.next_target);
+        self.next_target += 1;
+        self.targets.insert(id, target);
         Ok(id)
+    }
+
+    pub fn remove_offscreen(&mut self, id: RenderTargetId) {
+        assert!(id.is_offscreen() && self.in_flight() != Some(id));
+        self.targets.remove(&id);
     }
 
     pub fn prepare_shaders(&mut self, shaders: &[ShaderSource]) -> Result<PendingShaders<'_>> {
@@ -903,7 +864,10 @@ impl Renderer {
 
     /// Invalidate composition history without changing image ownership or layout.
     pub fn invalidate(&mut self, id: RenderTargetId) {
-        self.targets[id.index()].previous = None;
+        self.targets
+            .get_mut(&id)
+            .expect("registered target")
+            .previous = None;
     }
 
     pub fn render(&mut self, id: RenderTargetId, items: &[DrawItem], time: f32) -> Result<()> {
@@ -913,24 +877,21 @@ impl Renderer {
     /// The destination is an imported XRGB8888 buffer negotiated for transfer.
     pub fn render_to_dmabuf(
         &mut self,
+        id: RenderTargetId,
         items: &[DrawItem],
         time: f32,
         destination: TextureRef,
         region: [u32; 4],
     ) -> Result<()> {
-        let target = &self.targets[RenderTargetId::VIRTUAL.index()];
+        assert!(id.is_offscreen());
+        let target = &self.targets[&id];
         target.validate_region(region)?;
         let area = target
             .bounds(region.map(|v| v as f32))
             .expect("validated capture region")
             .rect();
-        self.submit(
-            RenderTargetId::VIRTUAL,
-            items,
-            time,
-            Some(CopyTo::Dmabuf(destination, area)),
-        )
-        .map(|_| ())
+        self.submit(id, items, time, Some(CopyTo::Dmabuf(destination, area)))
+            .map(|_| ())
     }
 
     /// Render and request a single GPU-to-host readback for this frame.
@@ -953,14 +914,13 @@ impl Renderer {
     ) -> Result<u64> {
         let target = self
             .targets
-            .get(id.index())
+            .get(&id)
             .ok_or("render target is not enabled")?;
         let extent = target.logical_extent();
         let region = region.unwrap_or([0, 0, extent.width, extent.height]);
         target.validate_region(region)?;
         let len = byte_len(region[2], region[3])?;
-        if id != RenderTargetId::VIRTUAL && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture)
-        {
+        if !id.is_offscreen() && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture) {
             return Err("scanout capture was not enabled".into());
         }
         let buffer = match self.readback_buffers.remove(&len) {

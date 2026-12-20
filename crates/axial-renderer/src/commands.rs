@@ -68,10 +68,10 @@ impl Renderer {
         }
         let target = self
             .targets
-            .get(id.index())
+            .get(&id)
             .ok_or("render target is not enabled")?;
         if items.iter().any(|i| matches!(i.content, Content::Blur(_))) {
-            if id != RenderTargetId::VIRTUAL && !self.supports_backdrop() {
+            if !id.is_offscreen() && !self.supports_backdrop() {
                 return Err("blur requires a transfer source render target".into());
             }
             let extent = target.image.extent;
@@ -100,7 +100,7 @@ impl Renderer {
                 }));
             }
         }
-        let foreign = self.vulkan.scanout.is_some() && id != RenderTargetId::VIRTUAL;
+        let foreign = self.vulkan.scanout.is_some() && !id.is_offscreen();
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
@@ -254,7 +254,7 @@ impl Renderer {
         // Device loss on submit must be treated as pending for resource lifetime.
         let frame_id = self.next_frame_id;
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            self.targets[id.index()].layout = if foreign {
+            self.targets.get_mut(&id).expect("submitted target").layout = if foreign {
                 vk::ImageLayout::GENERAL
             } else if copy.is_some() {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
@@ -266,7 +266,7 @@ impl Renderer {
                 Some(CopyTo::Host(buffer, region)) => Some(Readback {
                     buffer,
                     region,
-                    rotation: self.targets[id.index()].rotation,
+                    rotation: self.targets[&id].rotation,
                     frame_id,
                 }),
                 Some(CopyTo::Dmabuf(dst, _)) => {
@@ -294,7 +294,12 @@ impl Renderer {
         }
         let snapshot_start = self.timing.map(|_| std::time::Instant::now());
         if local {
-            let previous = self.targets[id.index()].previous.get_or_insert_default();
+            let previous = self
+                .targets
+                .get_mut(&id)
+                .expect("submitted target")
+                .previous
+                .get_or_insert_default();
             if Rc::get_mut(previous).is_none() {
                 *previous = Rc::default();
             }

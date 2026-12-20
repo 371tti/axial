@@ -924,6 +924,65 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 
 #[test]
 #[ignore = "requires Vulkan 1.3, no active display required"]
+fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
+    use axial_renderer::{Content, DrawItem};
+    let size = [MODE.width, MODE.height];
+    let mut server = Runtime::new(
+        FixedLayout::default(),
+        Renderer::new(size[0], size[1], None)?,
+        size,
+        test_server("DP-5-Viewport")?,
+        Input::new(600, 25),
+        Clients::new("test".into(), SigSet::thread_get_mask()?, None),
+    )?;
+    server.renderer.enable_timing()?;
+    let red = [DrawItem::new(
+        [0., 0., 2., 2.],
+        Content::Solid([1., 0., 0., 1.]),
+    )];
+    let a = CaptureSource::Virtual(1);
+    let b = CaptureSource::Virtual(2);
+    let first = server.offscreen_target(a, size)?;
+    let original = server.renderer.render_offscreen(first, &red, 0.)?;
+    let other = server.offscreen_target(b, size)?;
+    assert_ne!(first, other);
+    let blank = server.renderer.render_offscreen(other, &[], 0.)?;
+    assert_ne!(original, blank);
+
+    let resumed = server.offscreen_target(a, size)?;
+    assert_eq!(
+        server.renderer.render_offscreen(resumed, &red, 0.)?,
+        original
+    );
+    assert_eq!(
+        server
+            .renderer
+            .timing()
+            .expect("timing enabled")
+            .redraw_pixels,
+        0
+    );
+
+    // Returning to a previous size must start from an invalidated image.
+    server.offscreen_target(a, [8, 8])?;
+    let resized = server.offscreen_target(a, size)?;
+    assert_eq!(
+        server.renderer.render_offscreen(resized, &red, 0.)?,
+        original
+    );
+    assert_eq!(
+        server
+            .renderer
+            .timing()
+            .expect("timing enabled")
+            .redraw_pixels,
+        u64::from(size[0]) * u64::from(size[1])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let size = [MODE.width, MODE.height];
     let mut control = test_server("DP-5-Viewport")?;
@@ -1109,7 +1168,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .expect("test server has a mapped window");
     let (window, size) = server.desktop.draw_window(id, None)?;
     assert_eq!(size, [3, 3]);
-    let target = server.renderer.ensure_virtual_target(size)?;
+    let target = server.offscreen_target(CaptureSource::Window(id.get()), size)?;
     let capture = server
         .renderer
         .render_offscreen(target, &window.items, 0.)?;

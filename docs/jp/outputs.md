@@ -110,7 +110,7 @@ Window 単位の取得には `ext_foreign_toplevel_image_capture_source_manager_
 
 `render` と `render_with_readback` は同じ DrawList と描画コマンドを使う。要求時だけ色添付の書き込みから転送読み取りに同期し、KMS に所有権を返す前に最終画像を転送する。Fence 完了後に読み取れるデータは Frame ID と上から下に詰めた BGRA8 である。取得結果は合成画像であり、物理パネルの表示完了を表さない。ホストへのコピー失敗は取得要求に返す。Device Lost は引き続きセッションの致命的エラーとする。
 
-Headless は KMS、VT、libinput を使わず、Explicit Sync には DRM Render Node を使う。通常と同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の Viewport は単一のオフスクリーン Target を順に再利用する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
+Headless は KMS、VT、libinput を使わず、Explicit Sync には DRM Render Node を使う。通常と同じ Wayland サーバーと Vulkan に接続する。GPU 完了を表示完了に用い、主画面の連続更新を指定 Hz に制限する。外部取得用の画像は Viewport または個別 Window ごとに必要時に確保する。解像度が等しくても取得元をまたいで共有しない。サイズ変更・再公開時は画像を作り直し、不要な画像は GPU 完了後に解放する。追加画像で物理出力の Enter / Leave や KMS 所有権を変更しない。
 
 Wayland の取得先は XRGB8888 の `wl_shm` と単一 plane の DMA-BUF に対応する。DMA-BUF は [取り込み](buffers.md#linux-dma-buf) と GPU 転送先の両方に対応する modifier を通知する。実画面・仮想画面ともに正立した取得用 Target から GPU 内でコピーする。出力先の先行読み書きを待ち、外部への所有権返却と GPU 完了後にだけ `ready` を返す。次の要求は画面に変化があるまで保留できる。
 

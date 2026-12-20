@@ -1,5 +1,6 @@
 use crate::stats::{Damage, Trace, Wake};
 use std::{
+    collections::HashMap,
     ffi::OsString,
     time::{Duration, Instant},
 };
@@ -86,6 +87,12 @@ fn scanout_rotation(transform: OutputTransform) -> Rotation {
     }
 }
 
+struct Offscreen {
+    publication: Option<u64>,
+    size: [u32; 2],
+    target: RenderTargetId,
+}
+
 struct Screen {
     mode: OutputMode,
     targets: [RenderTargetId; 2],
@@ -94,7 +101,6 @@ struct Screen {
     flip_lock: Option<smithay::reexports::wayland_server::backend::ObjectId>,
     readback: Option<axial_renderer::Readback>,
     dirty: bool,
-    copied_without_cursor: bool,
     retry: Retry,
 }
 
@@ -108,7 +114,6 @@ impl Screen {
             flip_lock: None,
             readback: None,
             dirty: true,
-            copied_without_cursor: false,
             retry: Retry::default(),
         }
     }
@@ -464,6 +469,7 @@ pub(super) struct Runtime<W> {
     controls: control::Controls,
     wm_focus: Option<WindowId>,
     stats_csv: Option<Trace>,
+    offscreens: HashMap<CaptureSource, Offscreen>,
     captures: Vec<(
         std::sync::Weak<()>,
         [u32; 2],
@@ -515,6 +521,7 @@ impl<W: WindowManager> Runtime<W> {
             controls: Default::default(),
             wm_focus: None,
             stats_csv: None,
+            offscreens: HashMap::new(),
             captures: Vec::new(),
             wake: Wake::empty(),
         })
@@ -569,6 +576,51 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
+    // Only called from the single submission point, with no GPU work pending.
+    fn offscreen_target(
+        &mut self,
+        source: CaptureSource,
+        size: [u32; 2],
+    ) -> Result<RenderTargetId> {
+        let publication = self.control.capture_generation(source);
+        if let Some(entry) = self.offscreens.get(&source)
+            && entry.size == size
+            && entry.publication == publication
+        {
+            return Ok(entry.target);
+        }
+        if let Some(old) = self.offscreens.remove(&source) {
+            self.renderer.remove_offscreen(old.target);
+        }
+        let target = self.renderer.create_offscreen(size)?;
+        self.offscreens.insert(
+            source,
+            Offscreen {
+                publication,
+                size,
+                target,
+            },
+        );
+        Ok(target)
+    }
+
+    fn collect_offscreens(&mut self) {
+        self.offscreens.retain(|&source, entry| {
+            // A local control socket can capture a Viewport without a Wayland publication.
+            let live = match source {
+                CaptureSource::Virtual(id) => self.desktop.views.contains_key(&id),
+                source => {
+                    self.control.capture_in_use(source)
+                        && self.control.capture_generation(source) == entry.publication
+                }
+            };
+            if !live {
+                self.renderer.remove_offscreen(entry.target);
+            }
+            live
+        });
+    }
+
     fn submit_image(
         &mut self,
         target: RenderTargetId,
@@ -595,6 +647,7 @@ impl<W: WindowManager> Runtime<W> {
         if let Some((_, dst)) = gpu_copy {
             let imported = &self.desktop.imports[&dst.dmabuf.weak()];
             self.renderer.render_to_dmabuf(
+                target,
                 items,
                 time,
                 imported.attach(dst.clone(), false, None),
@@ -642,7 +695,7 @@ impl<W: WindowManager> Runtime<W> {
             };
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
-            let target = self.renderer.ensure_virtual_target(size)?;
+            let target = self.offscreen_target(source, size)?;
             self.submit_image(
                 target,
                 &list.items,
@@ -671,15 +724,19 @@ impl<W: WindowManager> Runtime<W> {
 
     fn finish_offscreen(
         &mut self,
-        index: usize,
+        physical_copy: Option<usize>,
         frame: Option<axial_renderer::Readback>,
     ) -> Result<()> {
-        let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
-        self.control.finish_gpu_copy(Some(timestamp.into()));
+        let now = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .into();
+        self.control.finish_gpu_copy(Some(now));
         if let Some(result) = frame {
-            self.complete_capture(index, result, Some(timestamp.into()))?;
+            self.complete_capture(physical_copy.unwrap_or(0), result, Some(now))?;
         }
-        self.control.finish_frame(index, Some(timestamp.into()));
+        if physical_copy.is_none() {
+            self.control.finish_frame(0, Some(now));
+        }
         Ok(())
     }
 
@@ -824,9 +881,9 @@ impl<W: WindowManager> Runtime<W> {
         let mut pause_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
-        let mut last_virtual = false;
+        let mut last_offscreen = false;
         let mut last_window = false;
-        let mut copy_only = None;
+        let mut capture_output = None;
         let mut last_view = 0;
 
         let mut watching_appearance = false;
@@ -942,14 +999,7 @@ impl<W: WindowManager> Runtime<W> {
                         .expect("renderer timing is enabled while frame statistics are collected");
                     stats.complete(timing, completed.gpu_time, layout, draw, reasons);
                 }
-                if let Some(index) = copy_only.take() {
-                    let timestamp = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
-                    self.complete_capture(
-                        index,
-                        completed.readback.ok_or("missing capture")?,
-                        Some(timestamp.into()),
-                    )?;
-                } else if id != RenderTargetId::VIRTUAL
+                if !id.is_offscreen()
                     && let Some(kms) = output.as_deref_mut()
                 {
                     let index = screens
@@ -1008,8 +1058,8 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                 } else {
-                    self.finish_offscreen(0, completed.readback)?;
-                    if output.is_none() && id != RenderTargetId::VIRTUAL {
+                    self.finish_offscreen(capture_output.take(), completed.readback)?;
+                    if output.is_none() && !id.is_offscreen() {
                         self.control.covered(0, submitted_lock.take());
                     }
                 }
@@ -1152,6 +1202,9 @@ impl<W: WindowManager> Runtime<W> {
                 self.notifications.report(result);
             }
             self.collect_temporary_views();
+            if gpu_deadline.is_none() {
+                self.collect_offscreens();
+            }
             let animation_deadline = self.wm.expire_animations(now);
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
@@ -1165,10 +1218,7 @@ impl<W: WindowManager> Runtime<W> {
             let callbacks = self.callbacks(screens, now, preview_interval, active);
             let capture_requested = |i: usize| {
                 self.controls.pending(self.desktop.outputs[i].viewport)
-                    || self
-                        .control
-                        .screencopy_cursor(CaptureSource::Physical(i))
-                        .is_some()
+                    || self.control.screencopy_cursor(CaptureSource::Physical(i)) == Some(true)
             };
             let wants_primary = screens[0].dirty || capture_requested(0);
             let due = (next_screen..screens.len())
@@ -1195,19 +1245,28 @@ impl<W: WindowManager> Runtime<W> {
                 .find(|&id| {
                     let source = self.desktop.capture_source(id);
                     self.control.gpu_copy_pending(source)
-                        || (matches!(source, CaptureSource::Virtual(_))
-                            && screens[0].readback.is_none()
-                            && (self.controls.pending(id)
-                                || self.control.screencopy_cursor(source).is_some()))
+                        || match source {
+                            CaptureSource::Physical(i) => {
+                                active
+                                    && self.pending_vt.is_none()
+                                    && screens[i].readback.is_none()
+                                    && self.control.screencopy_cursor(source) == Some(false)
+                            }
+                            _ => {
+                                screens[0].readback.is_none()
+                                    && (self.controls.pending(id)
+                                        || self.control.screencopy_cursor(source).is_some())
+                            }
+                        }
                 });
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
             let window = self.control.pending_window(screens[0].readback.is_none());
-            let virtual_due =
-                (pending_view.is_some() || window.is_some()) && (due.is_none() || !last_virtual);
+            let offscreen_due =
+                (pending_view.is_some() || window.is_some()) && (due.is_none() || !last_offscreen);
             let can_submit = !self.stop && gpu_deadline.is_none();
             if can_submit
-                && virtual_due
+                && offscreen_due
                 && let Some(id) = window
                 && (!last_window || pending_view.is_none())
             {
@@ -1222,31 +1281,35 @@ impl<W: WindowManager> Runtime<W> {
                     }
                     gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
                 }
-                last_virtual = true;
+                last_offscreen = true;
                 last_window = true;
-            } else if can_submit && (due.is_some() || virtual_due) {
-                let viewport = if virtual_due {
+            } else if can_submit && (due.is_some() || offscreen_due) {
+                let viewport = if offscreen_due {
                     pending_view.expect("virtual output is due only when a pending viewport exists")
                 } else {
                     self.desktop.outputs[screen_id].viewport
                 };
-                let output_id = if virtual_due { 0 } else { screen_id };
                 let source = self.desktop.capture_source(viewport);
-                let gpu_copy = if virtual_due {
-                    self.control.begin_gpu_copy(source)
+                let physical_copy = match source {
+                    CaptureSource::Physical(i) if offscreen_due => Some(i),
+                    _ => None,
+                };
+                let output_id = if offscreen_due {
+                    physical_copy.unwrap_or(0)
                 } else {
-                    None
+                    screen_id
                 };
-                let cursor = match &gpu_copy {
-                    Some((cursor, _)) => *cursor,
-                    None => {
-                        (!virtual_due && screens[screen_id].copied_without_cursor)
-                            || self.control.screencopy_cursor(source).unwrap_or(true)
-                    }
-                };
-                let target = if virtual_due {
-                    self.renderer
-                        .ensure_virtual_target(self.desktop.views[&viewport].size)
+                let gpu_copy = offscreen_due
+                    .then(|| self.control.begin_gpu_copy(source))
+                    .flatten();
+                let cursor = !offscreen_due
+                    || gpu_copy
+                        .as_ref()
+                        .map(|(cursor, _)| *cursor)
+                        .or_else(|| self.control.screencopy_cursor(source))
+                        .unwrap_or(true);
+                let target = if offscreen_due {
+                    self.offscreen_target(source, self.desktop.views[&viewport].size)
                 } else {
                     let index = match output.as_ref() {
                         Some(kms) => kms
@@ -1262,7 +1325,7 @@ impl<W: WindowManager> Runtime<W> {
                 let layout = &plan.layout;
                 let layout_time = plan.layout_time;
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
-                if !locked && viewport == self.desktop.active && !virtual_due {
+                if !locked && viewport == self.desktop.active && !offscreen_due {
                     self.refresh_pointer(layout)?;
                     self.drain_wayland()?;
                 }
@@ -1296,7 +1359,8 @@ impl<W: WindowManager> Runtime<W> {
                         .push(stats.overlay(&self.renderer, viewport, view.size, hz)?);
                 }
                 let time = start.elapsed().as_secs_f32();
-                let local = gpu_copy.is_none()
+                let local = physical_copy.is_none()
+                    && gpu_copy.is_none()
                     && cursor
                     && self.controls.begin_capture(
                         viewport,
@@ -1326,13 +1390,12 @@ impl<W: WindowManager> Runtime<W> {
                             .views
                             .get_mut(&viewport)
                             .expect("rendered viewport remains registered during submission");
-                        let copy = matches!(source, CaptureSource::Physical(_))
-                            && (virtual_due || !cursor);
+                        capture_output = physical_copy;
                         let mut reasons = view.reasons;
                         if capture || gpu_copy.is_some() {
                             reasons |= Damage::CAPTURE;
                         }
-                        if !copy {
+                        if physical_copy.is_none() {
                             list.items.truncate(scene_len);
                             view.scene.remember(&list);
                             view.scene.camera = camera;
@@ -1365,17 +1428,11 @@ impl<W: WindowManager> Runtime<W> {
                                 reasons,
                             ));
                         }
-                        last_virtual = virtual_due;
+                        last_offscreen = offscreen_due;
                         if animate {
                             self.control.damage_captures(Some(source));
                         }
-                        if !virtual_due && !cursor {
-                            // Read the free target without replacing the scanout with a cursorless image.
-                            copy_only = Some(screen_id);
-                            screens[screen_id].copied_without_cursor = true;
-                            screens[screen_id].dirty = true;
-                            next_screen = (screen_id + 1) % screens.len();
-                        } else if virtual_due {
+                        if offscreen_due {
                             last_window = false;
                             last_view = viewport;
                             if let CaptureSource::Virtual(id) = source {
@@ -1388,7 +1445,6 @@ impl<W: WindowManager> Runtime<W> {
                                 );
                             }
                         } else {
-                            screens[screen_id].copied_without_cursor = false;
                             self.control.begin_frame(screen_id, list.visible);
                             self.control
                                 .begin_previews(screen_id, &list.previews, &callbacks.due);
@@ -1427,7 +1483,7 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
             let wake = if gpu_deadline.is_none() && !self.stop {
-                if virtual_due || due.is_some() {
+                if offscreen_due || due.is_some() {
                     Some(now)
                 } else if wants_primary && output.is_none() && screens[0].retry.after.is_none() {
                     Some(next_frame)
