@@ -11,8 +11,8 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | 調べたいこと | 参照先 |
 |---|---|
 | Window の配置、グリッド、同時操作 | [World と Rect](wm.md) · [Seat](wm.md#seat-と-layout) · [方向キー](wm.md#方向キーの操作) · [Swap](wm.md#swap) |
-| コマンドで探す、移動する、呼び出す | [WMC](wmc.md) · [補完](wmc.md#wmc-の検索と補完) · [実行](wmc.md#wmc-の配置と実行) |
-| アプリ・Shell と入力をやり取りする | [Wayland と入力](wayland.md) · [入力位置の判定](wayland.md#入力位置の判定) · [画面ロック](wayland.md#画面ロック) |
+| コマンドで探す、移動する、呼び出す | [WMC](wmc.md) · [展開式パネル](wmc.md#panel) · [補完](wmc.md#wmc-の検索と補完) · [実行](wmc.md#wmc-の配置と実行) |
+| アプリ・Shell と入力をやり取りする | [Wayland と入力](wayland.md) · [単一 Seat への配送](wayland.md#入力に使う-seat-が一つの接続) · [入力位置の判定](wayland.md#入力位置の判定) · [画面ロック](wayland.md#画面ロック) |
 | クライアントの画像を取り込み、安全に再利用する | [DMA-BUF](buffers.md#linux-dma-buf) · [SHM](buffers.md#shm) · [GPU 同期](buffers.md#gpu-synchronization--lifetime) |
 | 矩形を合成し、移動や変形を描く | [描画](rendering.md) · [アニメーション](rendering.md#animation) · [色と透過](rendering.md#color--alpha) |
 | 実画面に表示する、外部から画像を取得する | [出力と KMS](outputs.md) · [実画面の配置](outputs.md#実画面の配置) · [画面取得](outputs.md#capture-と-headless) |

@@ -11,8 +11,8 @@ This document describes the agreed target design. See the [user guide](guide.md)
 | Topic | Reference |
 |---|---|
 | Window placement, grids, and concurrent interaction | [World and Rect](wm.md) · [Seat](wm.md#seat-and-layout) · [Arrow-key operations](wm.md#arrow-key-operations) · [Swap](wm.md#swap) |
-| Find, move, and invoke by command | [WMC](wmc.md) · [Completion](wmc.md#wmc-search-and-completion) · [Execution](wmc.md#wmc-placement-and-execution) |
-| App and Shell interaction and input | [Wayland and input](wayland.md) · [Input hit-testing](wayland.md#input-hit-testing) · [Screen lock](wayland.md#screen-lock) |
+| Find, move, and invoke by command | [WMC](wmc.md) · [Expanding panel](wmc.md#panel) · [Completion](wmc.md#wmc-search-and-completion) · [Execution](wmc.md#wmc-placement-and-execution) |
+| App and Shell interaction and input | [Wayland and input](wayland.md) · [Single-Seat routing](wayland.md#connections-using-one-seat-for-input) · [Input hit-testing](wayland.md#input-hit-testing) · [Screen lock](wayland.md#screen-lock) |
 | Importing client images and safe reuse | [DMA-BUF](buffers.md#linux-dma-buf) · [SHM](buffers.md#shm) · [GPU synchronization](buffers.md#gpu-synchronization-and-lifetime) |
 | Composite rectangles and render movement or transformations | [Rendering](rendering.md) · [Animation](rendering.md#animation) · [Color and alpha](rendering.md#color--alpha) |
 | Physical display and external image capture | [Outputs and KMS](outputs.md) · [Physical display layout](outputs.md#physical-display-arrangement) · [Screen capture](outputs.md#capture-and-headless) |

@@ -17,6 +17,24 @@ All launch keys open the same command input field. By default, Mod + M opens it 
 
 The entire command, including its name, can be edited. Completion, preview, and execution are always determined from the current input. For example, even if opened with Mod + M, changing `move` to `call` switches to a call operation. The initial input alone does not execute anything.
 
+<a id="panel"></a>
+## Expanding panel (#108, design approved, implementation pending)
+
+Replace rendering in `axial-wmc-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wmc`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
+
+Use one dedicated Wayland connection and one Overlay per launch. Select the target output explicitly. [Owner Seat routing](wayland.md#connections-using-one-seat-for-input) accepts typing without a click. Keep Seat selection out of the UI. Open at most one panel per Seat. On cancellation restore valid focus on the launching Seat. After execution respect the focus chosen by the command.
+
+| Input state | Presentation |
+|---|---|
+| Empty | Show only the field. Tab / Shift + Tab still complete from the full command set. |
+| Nonempty | Show up to six matches below the field, keeping the selected row visible. Identify windows by name, title and ID even without an icon. Apply the same rules to the initial `move ` and `call ` strings. |
+| Valid plan | Show the placement preview to the right of the matches, or on its own when there are none. Discard stale plans on input or revision changes. Give a brief reason for invalid input. |
+
+- Keep the same field, caret, selection and IME composition through expansion and collapse. Enter during composition must not execute a command. `completion: false` hides suggestions and `preview: false` hides the diagram. Always validate before applying.
+- Center horizontally with a fixed top edge and expand downward. Keep a stable width that fits the output and let content determine height. On narrow outputs stack the preview below the matches and reduce visible rows as needed. Leave input outside the panel unobstructed.
+- Resize once to the expanded height and animate clipping and opacity inside the panel. Shrink after the transition. Follow the latest input without resizing the Surface every frame. Avoid unnecessary redraws at rest.
+- Map background, text, accent and selection colors to M3 roles using the precedence below. Honor the font in `wmc.yaml` and use bundled UDEV Gothic NFLG when unspecified. Keep the existing theme files.
+
 ## Colors
 
 With `theme: relative`, Axial sends the [desktop colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the desktop palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
