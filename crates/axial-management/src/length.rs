@@ -7,6 +7,18 @@ pub enum Length {
     Vh(u32),
 }
 
+impl std::fmt::Display for Length {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Full => f.write_str("full"),
+            Self::Cells(n) => write!(f, "{n}"),
+            Self::Pixels(n) => write!(f, "{n}px"),
+            Self::Vw(n) => write!(f, "{n}vw"),
+            Self::Vh(n) => write!(f, "{n}vh"),
+        }
+    }
+}
+
 impl Length {
     pub fn parse(s: &str) -> Result<Self, String> {
         if s == "full" {

@@ -4,7 +4,7 @@ mod view;
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
 use axial_ui::pages::{self, Page, Preferences};
-use axial_wm::command::{Rect, State, Window, complete_command, resolve};
+use axial_wm::command::{Rect, State, Window, complete_command};
 use std::rc::Rc;
 
 const EXAMPLES: [&str; 4] = [
@@ -48,14 +48,18 @@ fn preview(initial: &str) -> Div {
         let page = if initial == "info" {
             Page::Info
         } else {
-            Page::Settings
+            Page::Appearance
         };
         let mock = signal(Preferences {
             accent: None,
             relative: false,
-            easing: axial_wm::AnimationConfig::default().easing,
+            animation: axial_wm::AnimationConfig::default(),
+            initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
+            thumbnail_fps: None,
+            repeat_delay_ms: 600,
+            repeat_rate: 25,
         });
-        return pages::view(page, move |change| {
+        return pages::view(page, "config.yaml".into(), move |change| {
             if let Some((_, new)) = change {
                 mock.set(new);
             }
@@ -77,44 +81,48 @@ fn preview(initial: &str) -> Div {
         cycle.set(example_cycle(EXAMPLES[i]));
         show(EXAMPLES[i].to_owned());
     };
-    let choices = {
+    let base = memo(move || cycle.get().map_or_else(|| command.get(), |(base, ..)| base));
+    let selected = memo(move || cycle.with(|c| c.as_ref().map(|&(_, i)| i)));
+    let candidates = {
         let state = state.clone();
-        move || {
-            let (base, index) = cycle.get().unwrap_or_else(|| (command.get(), 0));
-            let candidates = complete_command(&base, base.len(), &state.windows, &[]);
-            (base, index, candidates)
-        }
+        memo(move || {
+            base.with(|line| {
+                let mut items = complete_command(line, line.len(), &state.windows, &[]);
+                items.retain(|item| line[item.range.clone()] != item.reference);
+                items
+            })
+        })
     };
-    let pick = {
-        let choices = choices.clone();
-        move |index: Option<usize>, backwards: bool| {
-            let (base, current, items) = choices();
+    let pick = move |index: Option<usize>, backwards: bool| {
+        candidates.with(|items| {
             let n = items.len();
             if n == 0 {
                 return;
             }
             let i = index.unwrap_or_else(|| {
                 let next = if backwards { n - 1 } else { 1 };
-                if cycle.get().is_some() {
-                    (current + next) % n
+                if let Some(i) = selected.get() {
+                    (i + next) % n
                 } else if backwards {
                     n - 1
                 } else {
                     0
                 }
             });
-            let mut line = base.clone();
+            let mut line = base.get();
             let item = &items[i];
             line.replace_range(item.range.clone(), &item.reference);
-            cycle.set((n > 1).then_some((base, i)));
+            if index.is_some() && item.id != 0 && item.range.end == base.with(String::len) {
+                line.push(' ');
+            }
+            cycle.set((index.is_none() && n > 1).then(|| (base.get(), i)));
             show(line);
-        }
+        });
     };
     request_frame(move |_| {
         input.focus();
         input.select_end();
     });
-    let by_key = pick.clone();
     let field = text_input()
         .node_ref(input)
         .value(command)
@@ -122,7 +130,7 @@ fn preview(initial: &str) -> Div {
         .on_key_down(move |event| match event.key {
             Key::Named(NamedKey::Tab) => {
                 event.prevent_default();
-                by_key(None, event.modifiers.shift);
+                pick(None, event.modifiers.shift);
             }
             Key::Named(NamedKey::Escape) => quit(),
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
@@ -140,27 +148,22 @@ fn preview(initial: &str) -> Div {
     let width = signal(760.0f32);
     let colors = axial_ui::pages::scheme(axial_management::Palette::default());
     let results = dyn_view(move || {
-        let line = command.get();
-        if line.trim().is_empty() {
-            return div();
-        }
-        let (_, index, items) = choices();
-        let result = resolve(&line, &state);
-        let click = pick.clone();
-        view::results(
-            &state,
-            &items,
-            index,
-            result,
-            width.get(),
-            colors,
-            move |i| click(Some(i), false),
-        )
+        candidates.with(|items| {
+            view::results(
+                state.clone(),
+                items,
+                selected,
+                command,
+                width.get(),
+                colors,
+                move |i| pick(Some(i), false),
+            )
+        })
     });
 
     anti_webui_md3e::set_color_scheme(colors);
     let presets = connected_button_group(
-        ["Empty", "Search", "Split", "Nested"],
+        ["Commands", "Search", "Split", "Nested"],
         ButtonStyle::tonal().size(ButtonSize::ExtraSmall),
         move |i| command.with(|s| s == EXAMPLES[i]),
         preset,
@@ -197,7 +200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [line, file] => {
             let (w, h) = if matches!(line.as_str(), "info" | "settings") {
-                (680, 560)
+                (920, 680)
             } else {
                 (860, 520)
             };
@@ -209,6 +212,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     App::new()
         .title("WMC preview   ·   ↑ ↓ Examples   ·   Tab Complete   ·   Esc Close")
         .size(860, 520)
-        .run(|| preview(EXAMPLES[2]))?;
+        .run(|| preview(EXAMPLES[0]))?;
     Ok(())
 }

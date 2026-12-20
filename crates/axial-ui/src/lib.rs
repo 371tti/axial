@@ -41,8 +41,29 @@ use wayland_client::{
 
 const WIDTH: u32 = 1120;
 const HEIGHT: u32 = 680;
+const VISIBLE_ROWS: usize = 6;
 
 pub use config::EXAMPLE;
+
+pub fn command_help(verb: &str) -> Option<&'static str> {
+    Some(match verb {
+        "call" => "Bring windows here and arrange them",
+        "move" => "Move the viewport to a window",
+        "place" => "Position a window at World coordinates X Y",
+        "resize" => "Set width and optional height, or use full",
+        "maximize" => "Toggle maximization",
+        "fullscreen" => "Toggle fullscreen",
+        "minimize" => "Hide a window",
+        "restore" => "Show a window or restore its size",
+        "close" => "Ask a window to close",
+        "disconnect" => "Disconnect the client and all its windows",
+        "kill" => "Terminate the client and all its windows",
+        "info" => "Show Axial version and project information",
+        "settings" => "Edit appearance, motion, viewport and input",
+        "reload" => "Reload the running session’s settings",
+        _ => return None,
+    })
+}
 
 pub fn ui_style() -> Result<axial_management::UiStyle, Box<dyn std::error::Error>> {
     Ok(Config::load(None)?.style)
@@ -96,6 +117,7 @@ pub fn run(
         diagnostic: None,
         candidates: Vec::new(),
         selected: 0,
+        first_row: 0,
         dirty: true,
         pending: false,
         ipc_error: None,
@@ -207,6 +229,7 @@ struct App {
     diagnostic: Option<String>,
     candidates: Vec<Candidate>,
     selected: usize,
+    first_row: usize,
     dirty: bool,
     pending: bool,
     ipc_error: Option<String>,
@@ -221,6 +244,7 @@ impl App {
         let line = &self.editor.line;
         if self.cycling.is_none() {
             self.selected = 0;
+            self.first_row = 0;
             self.candidates.clear();
             if self.config.completion {
                 self.candidates =
@@ -284,6 +308,10 @@ impl App {
                     self.selected = if backwards { n - 1 } else { 0 };
                     self.cycling = (n > 1).then(|| self.editor.line.clone());
                 }
+                self.first_row = self.first_row.clamp(
+                    self.selected.saturating_sub(VISIBLE_ROWS - 1),
+                    self.selected,
+                );
                 let c = &self.candidates[self.selected];
                 self.editor.replace(c.range.clone(), &c.reference);
                 self.ipc_error = None;

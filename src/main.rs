@@ -108,7 +108,7 @@ enum Operation {
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
     },
-    /// Edit appearance and animation settings
+    /// Edit appearance, motion, viewport and keyboard settings
     Settings {
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
@@ -153,7 +153,9 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     use axial_ui::pages::Page;
     match args.operation {
         Some(Operation::Info { config }) => return config::pages::open(Page::Info, config),
-        Some(Operation::Settings { config }) => return config::pages::open(Page::Settings, config),
+        Some(Operation::Settings { config }) => {
+            return config::pages::open(Page::Appearance, config);
+        }
         Some(Operation::Panel {
             initial,
             output,

@@ -26,6 +26,7 @@ pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
 pub use animation::AnimationConfig;
+pub use appearance::{desktop_palette, fixed_palette};
 use axial_management::Palette;
 pub use bindings::Shortcuts;
 
@@ -153,10 +154,7 @@ impl AxialWm {
 
     pub fn set_theme(&mut self, relative: bool, accent: Option<[f64; 3]>) {
         self.relative = relative;
-        self.fixed = appearance::Theme::from_settings(axial_core::Appearance {
-            accent,
-            ..Default::default()
-        });
+        self.fixed = appearance::Theme::fixed(accent);
     }
 
     fn theme(&self) -> Option<&appearance::Theme> {

@@ -1,6 +1,7 @@
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, components::sized_icon, icons};
-use axial_wm::command::{Candidate, Plan, Rect, State};
+use axial_wm::command::{Candidate, Plan, Rect, State, resolve};
+use std::rc::Rc;
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -49,7 +50,7 @@ pub fn panel(field: TextInput, results: impl IntoView, c: ColorScheme) -> Div {
                         .min_w(0.0)
                         .text_size(19_f32)
                         .caret_color(c.primary)
-                        .placeholder("Window command"),
+                        .placeholder("Type a command"),
                 )
                 .child(esc),
         )
@@ -57,10 +58,10 @@ pub fn panel(field: TextInput, results: impl IntoView, c: ColorScheme) -> Div {
 }
 
 pub fn results(
-    state: &State,
+    state: Rc<State>,
     items: &[Candidate],
-    selected: usize,
-    result: Result<Plan, String>,
+    selected: Memo<Option<usize>>,
+    command: Signal<String>,
     width: f32,
     c: ColorScheme,
     pick: impl Fn(usize) + Clone + 'static,
@@ -77,44 +78,49 @@ pub fn results(
         if split {
             list = list.flex_1().min_w(0.0);
         }
-        for (i, item) in items
-            .iter()
-            .enumerate()
-            .skip(selected.saturating_sub(5))
-            .take(6)
-        {
+        list = list.max_h(304.0).overflow_y_scroll();
+        let rows: Vec<_> = items.iter().map(|_| node_ref()).collect();
+        for (i, item) in items.iter().enumerate() {
             let choose = pick.clone();
-            list =
-                list.child(candidate(state, item, i == selected, c).on_click(move |_| choose(i)));
-        }
-        body = body.child(list);
-    }
-    match result {
-        Ok(plan) if plan.tiles.is_empty() => {}
-        Ok(plan) => {
-            if items.is_empty() {
-                body = body.justify_center();
-            }
-            let w = if split && !items.is_empty() {
-                330.0
-            } else {
-                (width - 22.0).min(480.0)
-            };
-            let preview = diagram(state, &plan, w.max(50.0), c);
-            body = body.child(row().flex_none().justify_center().child(preview));
-        }
-        Err(message) if items.is_empty() => {
-            body = body.child(
-                row()
-                    .p(12_f32)
-                    .gap(10_f32)
-                    .text_color(c.error)
-                    .child(sized_icon(icons::ERROR, 20.0))
-                    .child(text(message)),
+            list = list.child(
+                candidate(&state, item, move || selected.get().unwrap_or(0) == i, c)
+                    .node_ref(rows[i])
+                    .on_click(move |_| choose(i)),
             );
         }
-        _ => {}
+        effect(move || {
+            if let Some(index) = selected.get() {
+                rows[index].scroll_into_view();
+            }
+        });
+        body = body.child(list);
     }
+    let empty = items.is_empty();
+    let w = if split && !empty {
+        330.
+    } else {
+        (width - 22.).clamp(50., 480.)
+    };
+    if empty {
+        body = body.justify_center();
+    }
+    body = body.child(dyn_view(move || match resolve(&command.get(), &state) {
+        Ok(plan) if !plan.tiles.is_empty() => row()
+            .flex_none()
+            .justify_center()
+            .child(diagram(&state, &plan, w, c)),
+        Ok(_) if empty => row()
+            .p(12_f32)
+            .text_color(c.on_surface_variant)
+            .child("Preview only · Commands are not executed"),
+        Err(message) if empty => row()
+            .p(12_f32)
+            .gap(10_f32)
+            .text_color(c.error)
+            .child(sized_icon(icons::ERROR, 20.0))
+            .child(text(message)),
+        _ => div().hidden(),
+    }));
     div()
         .flex()
         .flex_col()
@@ -122,7 +128,12 @@ pub fn results(
         .child(body)
 }
 
-fn candidate(state: &State, item: &Candidate, active: bool, c: ColorScheme) -> Div {
+fn candidate(
+    state: &State,
+    item: &Candidate,
+    active: impl Fn() -> bool + Copy + 'static,
+    c: ColorScheme,
+) -> Div {
     let window = state.window(item.id);
     let icon = if window.is_some() {
         icons::WEB_ASSET
@@ -131,18 +142,25 @@ fn candidate(state: &State, item: &Candidate, active: bool, c: ColorScheme) -> D
     };
     let mut r = row()
         .h(49.0)
+        .flex_none()
         .px(14_f32)
         .gap(12_f32)
         .rounded(16_f32)
+        .dyn_style(move |s| {
+            if active() {
+                s.bg(c.secondary_container)
+            } else {
+                s
+            }
+        })
         .hover(move |s| s.bg(c.surface_container_high))
-        .child(sized_icon(icon, 20.0).text_color(if active {
-            c.primary
-        } else {
-            c.on_surface_variant
+        .child(sized_icon(icon, 20.0).dyn_style(move |s| {
+            s.text_color(if active() {
+                c.primary
+            } else {
+                c.on_surface_variant
+            })
         }));
-    if active {
-        r = r.bg(c.secondary_container);
-    }
     if let Some(win) = window {
         let detail = match item.label.split_once(" → ") {
             Some((matched, _)) if !matched.starts_with('#') => {
@@ -173,11 +191,28 @@ fn candidate(state: &State, item: &Candidate, active: bool, c: ColorScheme) -> D
             .child(
                 text(format!("#{}", win.id))
                     .text_size(14_f32)
-                    .text_color(if active {
-                        c.primary
-                    } else {
-                        c.on_surface_variant
+                    .dyn_style(move |s| {
+                        s.text_color(if active() {
+                            c.primary
+                        } else {
+                            c.on_surface_variant
+                        })
                     }),
+            );
+    } else if let Some(help) = axial_ui::command_help(&item.label) {
+        r = r
+            .child(
+                div()
+                    .w(118.)
+                    .child(text(item.label.clone()).text_size(16_f32)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(0.)
+                    .text_size(14_f32)
+                    .text_color(c.on_surface_variant)
+                    .child(help),
             );
     } else {
         r = r.child(text(item.label.clone()).text_size(16_f32));

@@ -44,30 +44,17 @@ impl App {
         let line = &self.editor.line;
         let command = line.text.split_whitespace().next();
         rgb(c, colors.accent);
+        let heading = command.and_then(|verb| {
+            super::command_help(verb).map(|help| format!("{}    /    {help}", verb.to_uppercase()))
+        });
         text(
             c,
             32.,
             44.,
             20.,
-            match command {
-                Some("info") => "INFO    /    About Axial",
-                Some("settings") => "SETTINGS    /    Appearance and animation",
-                Some("reload") => "RELOAD    /    Reload Axial configuration",
-                Some("move") => "MOVE    /    Go to window",
-                Some("call") => "CALL    /    Arrange in this viewport",
-                Some("resize") => "RESIZE    /    Window  width  [height]",
-                Some("place") => "PLACE    /    Window  x  y",
-                Some("maximize") => "MAXIMIZE    /    Toggle maximization",
-                Some("fullscreen") => "FULLSCREEN    /    Toggle fullscreen",
-                Some("minimize") => "MINIMIZE    /    Hide window",
-                Some("restore") => "RESTORE    /    Show or return to normal size",
-                Some("close") => "CLOSE    /    Request window close",
-                Some("disconnect") => {
-                    "DISCONNECT    /    Drop all windows on this Wayland connection"
-                }
-                Some("kill") => "KILL    /    Terminate the client process and all its windows",
-                _ => "Window command    /    Choose a command",
-            },
+            heading
+                .as_deref()
+                .unwrap_or("Window command    /    Choose a command"),
         )?;
         rgba(c, colors.text, 0.08);
         c.rectangle(30., 66., 1060., 60.);
@@ -93,8 +80,14 @@ impl App {
         text(c, 32., 172., 15., "COMPLETIONS")?;
         text(c, 538., 172., 15., "PREVIEW")?;
         if let Some(state) = &self.state {
-            let skip = self.selected.saturating_sub(5);
-            for (row, item) in self.candidates.iter().skip(skip).take(6).enumerate() {
+            let skip = self.first_row;
+            for (row, item) in self
+                .candidates
+                .iter()
+                .skip(skip)
+                .take(super::VISIBLE_ROWS)
+                .enumerate()
+            {
                 let y = 189. + row as f64 * 59.;
                 c.save()?;
                 c.rectangle(30., y, 475., 56.);
@@ -105,9 +98,13 @@ impl App {
                 }
                 rgb(c, colors.text);
                 text(c, 44., y + 23., 17., &item.label)?;
-                if let Some(w) = state.windows.iter().find(|w| w.id == item.id) {
+                if let Some(detail) = state
+                    .window(item.id)
+                    .map(|w| w.title.as_str())
+                    .or_else(|| super::command_help(&item.label))
+                {
                     rgba(c, colors.text, 0.74);
-                    text(c, 44., y + 44., 14., &w.title)?;
+                    text(c, 44., y + 44., 14., detail)?;
                 }
                 c.restore()?;
             }

@@ -177,7 +177,18 @@ impl Config {
         Ok((next, candidate, report))
     }
 
+    fn validate_accent(&self) -> Result<(), Box<dyn Error>> {
+        if self
+            .accent
+            .is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v)))
+        {
+            return Err("accent must contain three RGB values in 0..=1".into());
+        }
+        Ok(())
+    }
+
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
+        self.validate_accent()?;
         if self.shell.first().is_some_and(|s| s.trim().is_empty())
             || self.shell.iter().any(|s| s.contains('\0'))
         {
@@ -247,12 +258,6 @@ impl Config {
             self.animation,
             self.shaders,
         )?;
-        if self
-            .accent
-            .is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v)))
-        {
-            return Err("accent must contain three RGB values in 0..=1".into());
-        }
         wm.set_theme(self.theme == Theme::Relative, self.accent);
         Ok(wm)
     }

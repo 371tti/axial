@@ -24,7 +24,7 @@ The entire command, including its name, can be edited. Completion, preview, and 
 <a id="panel"></a>
 ## Expanding panel (#108, standalone preview)
 
-Run `cargo run -p axial-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between empty, search, split and nested examples. Use Tab / Shift + Tab or click to select a suggestion. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
+Run `cargo run -p axial-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between the command list, search, split and nested examples. Use Tab / Shift + Tab to cycle through suggestions. Clicking accepts a suggestion and advances to the next argument. For example, clicking `move` brings up the window list. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
 
 Replace rendering in `axial-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wm::command`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
 
@@ -32,7 +32,7 @@ Use one dedicated Wayland connection and one Overlay per launch. Select the targ
 
 | Input state | Presentation |
 |---|---|
-| Empty | Show only the field. Tab / Shift + Tab still complete from the full command set. |
+| Empty | Show all command names and descriptions below the field, up to six rows at a time. |
 | Nonempty | Show up to six matches below the field, keeping the selected row visible. Identify windows by name, title and ID even without an icon. Apply the same rules to the initial `move ` and `call ` strings. |
 | Valid plan | Show the placement preview to the right of the matches, or on its own when there are none. Discard stale plans on input or revision changes. Give a brief reason for invalid input. |
 
@@ -68,7 +68,7 @@ Repeated completion cycles through candidates for the original search string. Ea
 
 ## WMC Search and Completion
 
-Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore`, `close`, `disconnect` and `kill`. An empty line offers all commands. Insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
+Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore`, `close`, `disconnect`, `kill`, `info`, `settings` and `reload`. An empty line offers all commands. Keep the list in place while the selection is visible. Scroll just enough to reveal the selected row when it crosses either edge. For commands that take arguments, insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
 
 Typing `(` or `"` inserts the matching delimiter and places the cursor inside. Wrap selected text if present. Typing the closing delimiter just before it moves past it. Backspace inside an empty pair removes both characters. Leave parentheses inside quotes and pasted text unchanged. Set `completion: false` in `wmc.yaml` to disable suggestions and automatic pairing.
 

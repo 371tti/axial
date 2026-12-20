@@ -95,13 +95,13 @@ The same rules apply vertically. Minimized, maximized and fullscreen windows do 
 
 ## WMC
 
-Press **Mod + M** and type part of the app name or window title. Cycle through matches with **Tab / Shift + Tab**. Press **Enter** to apply the preview or **Esc** to cancel. Use **↑ / ↓** for command history. An empty command bar also offers command name completion.
+Press **Mod + M** and type part of the app name or window title. Cycle through matches with **Tab / Shift + Tab**. Press **Enter** to apply the preview or **Esc** to cancel. Use **↑ / ↓** for command history. Press **Mod + /** to see command names and descriptions before typing. The list scrolls when the selection moves out of view.
 
 | Keys | What moves |
 |---|---|
 | Mod + M (`move`) | The camera moves only as far as needed to show the whole window. |
 | Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
-| Mod + / | Open an empty command bar. |
+| Mod + / | Open the command list. |
 
 Press **Mod + /**, type `info` (about Axial), `settings` ([colors and animation](settings.md#settings-window)) or `reload` (reload the session configuration), then press **Enter**.
 

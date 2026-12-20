@@ -23,6 +23,18 @@ pub struct Appearance {
 }
 
 impl Appearance {
+    /// Read the desktop palette off the UI thread. The compositor reuses its subscription bus.
+    pub fn read() -> Result<Self> {
+        Self::read_from(&Connection::new_session()?)
+    }
+
+    fn read_from(bus: &Connection) -> Result<Self> {
+        let portal = bus.with_proxy(PORTAL, PATH, Duration::from_secs(5));
+        let (groups,): (HashMap<String, PropMap>,) =
+            portal.method_call(SETTINGS, "ReadAll", (vec![APPEARANCE],))?;
+        Ok(groups.get(APPEARANCE).map(Self::parse).unwrap_or_default())
+    }
+
     fn parse(values: &PropMap) -> Self {
         let accent = values.get("accent-color").and_then(|v| {
             if &*v.0.signature() != "(ddd)" {
@@ -76,18 +88,11 @@ fn watch(tx: channel::SyncSender<Appearance>) -> Result<()> {
     bus.add_match_no_cb(&format!(
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{PORTAL}'"
     ))?;
-    let portal = bus.with_proxy(PORTAL, PATH, Duration::from_secs(5));
     // Subscribe before reading. Re-read the whole group so a burst of signals
     // or a new portal owner cannot mix values from different snapshots.
     loop {
-        let result: dbus::Result<(HashMap<String, PropMap>,)> =
-            portal.method_call(SETTINGS, "ReadAll", (vec![APPEARANCE],));
-        match result {
-            Ok((groups,)) => {
-                let appearance = groups
-                    .get(APPEARANCE)
-                    .map(Appearance::parse)
-                    .unwrap_or_default();
+        match Appearance::read_from(&bus) {
+            Ok(appearance) => {
                 if tx.send(appearance).is_err() {
                     return Ok(());
                 }

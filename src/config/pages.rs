@@ -11,7 +11,7 @@ use yaml_edit::{Document, Mapping, Sequence};
 
 pub fn open(page: Page, path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     let path = path.or_else(user_path).ok_or("Cannot locate config.yaml")?;
-    pages::run(page, move |change| {
+    pages::run(page, std::path::absolute(&path)?, move |change| {
         update(&path, change).map_err(|e| e.to_string())
     })
 }
@@ -20,6 +20,16 @@ fn read(path: &Path) -> io::Result<String> {
     match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         result => result,
+    }
+}
+
+fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
+    if let Some(mapping) = doc.get_mapping(name) {
+        edit(&mapping);
+    } else {
+        let mapping = Mapping::new();
+        edit(&mapping);
+        doc.set(name, mapping);
     }
 }
 
@@ -33,16 +43,22 @@ fn update(
     } else {
         serde_saphyr::from_str(&source)?
     };
+    cfg.validate_accent()?;
+    cfg.animation.validate()?;
     let current = Preferences {
         relative: cfg.theme == Theme::Relative,
         accent: cfg.accent,
-        easing: cfg.animation.easing,
+        animation: cfg.animation,
+        initial_size: cfg.initial_size,
+        thumbnail_fps: cfg.thumbnail_fps,
+        repeat_delay_ms: cfg.keyboard.repeat_delay_ms,
+        repeat_rate: cfg.keyboard.repeat_rate,
     };
     let Some((original, next)) = change else {
         return Ok(current);
     };
     if original != current {
-        return Err("Appearance changed on disk. Reload before saving.".into());
+        return Err("Settings changed on disk. Reload before saving.".into());
     }
     if current == next {
         return Ok(current);
@@ -72,19 +88,52 @@ fn update(
             doc.remove("accent");
         }
     }
-    if current.easing != next.easing {
-        cfg.animation.easing = next.easing;
-        let easing = Sequence::new_flow();
-        for value in next.easing {
-            easing.push(value);
+    if current.animation != next.animation {
+        let old = current.animation;
+        let new = next.animation;
+        cfg.animation = new;
+        section(&doc, "animation", |map| {
+            if old.easing != new.easing {
+                let easing = Sequence::new_flow();
+                for value in new.easing {
+                    easing.push(value);
+                }
+                map.set("easing", easing);
+            }
+            if old.duration_ms != new.duration_ms {
+                map.set("duration_ms", new.duration_ms);
+            }
+            if old.mod_zoom != new.mod_zoom {
+                map.set("mod_zoom", new.mod_zoom);
+            }
+            if old.grid_opacity != new.grid_opacity {
+                map.set("grid_opacity", new.grid_opacity);
+            }
+        });
+    }
+    if current.initial_size != next.initial_size {
+        cfg.initial_size = next.initial_size;
+        let size = Sequence::new_flow();
+        for length in next.initial_size {
+            size.push(length.to_string());
         }
-        if let Some(animation) = doc.get_mapping("animation") {
-            animation.set("easing", easing);
-        } else {
-            let animation = Mapping::new();
-            animation.set("easing", easing);
-            doc.set("animation", animation);
-        }
+        doc.set("initial_size", size);
+    }
+    if current.thumbnail_fps != next.thumbnail_fps {
+        cfg.thumbnail_fps = next.thumbnail_fps;
+        doc.set("thumbnail_fps", next.thumbnail_fps);
+    }
+    if current.repeat_rate != next.repeat_rate || current.repeat_delay_ms != next.repeat_delay_ms {
+        cfg.keyboard.repeat_delay_ms = next.repeat_delay_ms;
+        cfg.keyboard.repeat_rate = next.repeat_rate;
+        section(&doc, "keyboard", |map| {
+            if current.repeat_rate != next.repeat_rate {
+                map.set("repeat_rate", next.repeat_rate);
+            }
+            if current.repeat_delay_ms != next.repeat_delay_ms {
+                map.set("repeat_delay_ms", next.repeat_delay_ms);
+            }
+        });
     }
     let output = doc.to_string();
     // Never replace a hand-written file if the lossless edit changed other settings.
@@ -100,9 +149,9 @@ fn update(
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(output.as_bytes())?;
-    Config::load(Some(temp.path()), true)?
-        .0
-        .apply(&mut Options::default())?;
+    let (candidate, _) = Config::load(Some(temp.path()), true)?;
+    candidate.keyboard.check_keymap()?;
+    candidate.apply(&mut Options::default())?;
     if read(&path)? != source {
         return Err("Configuration changed on disk. Reload before saving.".into());
     }
@@ -123,12 +172,37 @@ mod tests {
         let new = Preferences {
             relative: !old.relative,
             accent: Some([0.5, 0.25, 1.]),
-            easing: [0.2, -0.2, 0.9, 1.1],
+            animation: axial_wm::AnimationConfig {
+                easing: [0.2, -0.2, 0.9, 1.1],
+                grid_opacity: 0.15,
+                mod_zoom: 0.75,
+                duration_ms: 320,
+            },
+            initial_size: [axial_wm::Length::Full; 2],
+            repeat_delay_ms: 450,
+            repeat_rate: 32,
+            thumbnail_fps: Some(10),
         };
         update(&path, Some((old, new))).expect("edit");
         let saved = read(&path).expect("saved config");
         assert!(saved.contains("# relative follows the XDG Settings portal"));
-        assert!(saved.contains("duration_ms:"));
+        assert!(saved.contains("# Move, zoom, resize and visibility transitions"));
+        let initial: Config = serde_saphyr::from_str(super::super::EXAMPLE).expect("original");
+        let wm = initial.clone().apply(&mut Options::default()).expect("WM");
+        let (written, _) = Config::load(Some(&path), true).expect("edited YAML");
+        let (live, _, report) = initial.prepare(written.clone(), &wm).expect("hot reload");
+        assert!(report.restart.is_empty());
+        assert_eq!(live, written);
+        for key in [
+            "theme",
+            "accent",
+            "initial_size",
+            "animation",
+            "thumbnail_fps",
+            "keyboard",
+        ] {
+            assert!(report.changed.contains(&key), "missing live setting {key}");
+        }
         assert!(update(&path, Some((old, old))).is_err());
         assert_eq!(update(&path, None).expect("reread"), new);
         update(&path, Some((new, old))).expect("reset");
@@ -141,7 +215,11 @@ mod tests {
         let path = dir.path().join("sub/config.yaml");
         let old = update(&path, None).expect("defaults");
         let new = Preferences {
-            easing: [0., 0., 1., 1.],
+            animation: axial_wm::AnimationConfig {
+                easing: [0., 0., 1., 1.],
+                ..old.animation
+            },
+            repeat_rate: 0,
             ..old
         };
         update(&path, Some((old, new))).expect("write");

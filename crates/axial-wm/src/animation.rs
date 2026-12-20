@@ -32,7 +32,7 @@ impl Default for AnimationConfig {
 }
 
 impl AnimationConfig {
-    pub(super) fn validate(self) -> Result<(), String> {
+    pub fn validate(self) -> Result<(), String> {
         if self.duration_ms > 2000 {
             return Err("animation.duration_ms must be between 0 and 2000".into());
         }
@@ -51,7 +51,7 @@ impl AnimationConfig {
         Ok(())
     }
 
-    fn sample(self, start: Instant, now: Instant) -> Option<BezierSample> {
+    pub fn sample(self, start: Instant, now: Instant) -> Option<BezierSample> {
         let elapsed = now.saturating_duration_since(start);
         let duration = Duration::from_millis(self.duration_ms.into());
         if elapsed >= duration {

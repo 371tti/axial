@@ -3,24 +3,34 @@ use anti_webui::prelude::*;
 use anti_webui_md3e::{
     ColorScheme,
     components::{
-        ButtonSize, ButtonStyle, SliderStyle, button, connected_button_group, styled_slider,
-        text_button,
+        ButtonSize, ButtonStyle, SliderStyle, button, connected_button_group, drawer_item,
+        styled_slider, text_button,
     },
+    icons,
 };
-use axial_management::Palette;
-use std::{process::Command, rc::Rc};
+use axial_management::{Length, Palette};
+use axial_wm::AnimationConfig;
+mod settings;
+use std::{path::PathBuf, process::Command, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Appearance,
+    Motion,
+    Viewport,
+    Keyboard,
     Info,
-    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preferences {
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
-    pub easing: [f32; 4],
+    pub animation: AnimationConfig,
+    pub initial_size: [Length; 2],
+    pub thumbnail_fps: Option<u8>,
+    pub repeat_delay_ms: i32,
+    pub repeat_rate: i32,
 }
 
 type Edit = Option<(Preferences, Preferences)>;
@@ -61,70 +71,94 @@ pub fn scheme(palette: Palette) -> ColorScheme {
 
 pub fn run(
     page: Page,
+    path: PathBuf,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     register_fonts()?;
     App::new()
         .app_id("axial")
         .title("Axial")
-        .size(680, 560)
-        .run(move || view(page, edit))
+        .size(920, 680)
+        .run(move || view(page, path, edit))
 }
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
 }
 
-pub fn view(page: Page, edit: impl Fn(Edit) -> Result<Preferences, String> + 'static) -> Div {
+pub fn view(
+    page: Page,
+    path: PathBuf,
+    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
+) -> Div {
     let edit = Rc::new(edit);
     let loaded = edit(None);
     let initial = loaded.as_ref().ok().copied();
     let base = signal(initial);
-    let relative = signal(initial.is_some_and(|v| v.relative));
-    let accent = signal(initial.and_then(|v| v.accent));
-    let points = initial
-        .map_or_else(|| axial_wm::AnimationConfig::default().easing, |v| v.easing)
-        .map(signal);
+    let draft = signal(initial);
     let message = signal(loaded.err().unwrap_or_default());
-    let mut palette = Palette::default();
-    if !relative.get()
-        && let Some(rgb) = accent.get()
-    {
-        palette.accent = rgb;
-    }
-    let c = scheme(palette);
+    let edits = settings::Draft {
+        base,
+        values: draft,
+        message,
+    };
+    let ready = memo(move || base.get().is_some());
+    let c = scheme(Palette::default());
     anti_webui_md3e::set_color_scheme(c);
     let page = signal(page);
-    let tabs = connected_button_group(
-        ["Info", "Settings"],
-        ButtonStyle::tonal().size(ButtonSize::Small),
-        move |i| (page.get() == Page::Settings) == (i == 1),
-        move |i| page.set(if i == 0 { Page::Info } else { Page::Settings }),
+    let sections = [
+        (Page::Appearance, "Appearance", icons::PALETTE),
+        (Page::Motion, "Motion", icons::ANIMATION),
+        (Page::Viewport, "Viewport", icons::DESKTOP_WINDOWS),
+        (Page::Keyboard, "Keyboard", icons::KEYBOARD),
+        (Page::Info, "Info", icons::INFO),
+    ];
+    let mut menu = div()
+        .w(212.)
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .overflow_y_scroll()
+        .bg(c.surface_container)
+        .p(12_f32)
+        .gap(4_f32)
+        .child(div().flex_none().p(16_f32).child(img(LOGO).w(124.).h(34.)));
+    for (id, label, icon) in sections {
+        menu = menu.child(
+            drawer_item(icon, label, move || page.get() == id).on_click(move |_| page.set(id)),
+        );
+    }
+    let open_error = shared_signal(String::new());
+    let status = open_error.clone();
+    let edit_file = drawer_item(icons::EDIT_DOCUMENT, "Edit config.yaml", || false)
+        .pr(6_f32)
+        .whitespace_nowrap()
+        .on_click(move |_| {
+            if !path.exists() {
+                return status.set("Save a change to create the file first.".into());
+            }
+            open(path.clone(), status.clone());
+        });
+    menu = menu.child(div().flex_1()).child(edit_file).child(
+        div()
+            .text_size(13_f32)
+            .text_color(c.error)
+            .child(text(move || open_error.get())),
     );
     let apply = move |save| {
         let change = if save {
             let Some(old) = base.get() else {
                 return message.set("Reload a valid configuration before saving.".into());
             };
-            Some((
-                old,
-                Preferences {
-                    relative: relative.get(),
-                    accent: accent.get(),
-                    easing: points.map(|v| v.get()),
-                },
-            ))
+            Some((old, edits.get()))
         } else {
             None
         };
         match edit(change) {
             Ok(prefs) => {
                 base.set(Some(prefs));
-                relative.set(prefs.relative);
-                accent.set(prefs.accent);
-                for (point, value) in points.into_iter().zip(prefs.easing) {
-                    point.set(value);
-                }
+                draft.set(Some(prefs));
                 message.set(
                     if save {
                         "Saved to config.yaml"
@@ -137,176 +171,89 @@ pub fn view(page: Page, edit: impl Fn(Edit) -> Result<Preferences, String> + 'st
             Err(error) => message.set(error),
         }
     };
-    div()
+    let content = dyn_view(move || {
+        let section = page.get();
+        let title = sections
+            .iter()
+            .find(|(id, _, _)| *id == section)
+            .expect("page title")
+            .1;
+        let panel = div()
+            .w_full()
+            .max_w(660.)
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(16_f32)
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(24_f32)
+                    .child(if section == Page::Info {
+                        concat!("Axial  ", env!("CARGO_PKG_VERSION"))
+                    } else {
+                        title
+                    }),
+            );
+        if section == Page::Info {
+            return panel.overflow_y_scroll().child(info(c));
+        }
+        let reload = apply.clone();
+        let save = apply.clone();
+        let footer = row()
+            .flex_none()
+            .gap(8_f32)
+            .child(
+                div()
+                    .flex_1()
+                    .max_h(84.)
+                    .overflow_y_scroll()
+                    .text_color(c.on_surface_variant)
+                    .child(text(move || message.get())),
+            )
+            .child(text_button("Reload").on_click(move |_| reload(false)))
+            .child(button("Save").on_click(move |_| save(true)));
+        let body = if ready.get() {
+            settings::editor(c, edits, section)
+        } else {
+            div().flex_1().child("Fix config.yaml, then choose Reload.")
+        };
+        panel.child(body).child(footer)
+    });
+    row()
         .size_full()
         .bg(c.surface)
         .text_color(c.on_surface)
         .font_family(FONT)
         .text_size(15_f32)
-        .flex()
-        .flex_col()
-        .items_center()
-        .overflow_y_scroll()
-        .p(20_f32)
+        .child(menu)
         .child(
             div()
-                .flex_none()
-                .w_full()
-                .max_w(620.0)
+                .flex_1()
+                .min_w(0.)
+                .h_full()
                 .flex()
                 .flex_col()
-                .gap(18_f32)
-                .child(
-                    row()
-                        .gap(10_f32)
-                        .child(div().flex_1().child(dyn_view(move || {
-                            if page.get() == Page::Info {
-                                div()
-                                    .text_color(c.on_surface_variant)
-                                    .child(concat!("Version ", env!("CARGO_PKG_VERSION")))
-                            } else {
-                                div().child(img(LOGO).w(120.).h(32.))
-                            }
-                        })))
-                        .child(tabs),
-                )
-                .child(dyn_view(move || {
-                    if page.get() == Page::Info {
-                        return info(c);
-                    }
-                    let reload = apply.clone();
-                    let save = apply.clone();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(12_f32)
-                        .child(colors(c, relative, accent))
-                        .child(easing(c, points))
-                        .child(
-                            row()
-                                .gap(8_f32)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_color(c.on_surface_variant)
-                                        .child(text(move || message.get())),
-                                )
-                                .child(text_button("Reload").on_click(move |_| reload(false)))
-                                .child(button("Save").on_click(move |_| save(true))),
-                        )
-                })),
+                .items_center()
+                .p(24_f32)
+                .child(content),
         )
 }
 
-fn card(c: ColorScheme, title: &'static str, control: Div) -> Div {
-    let heading = div().flex_1().text_size(18_f32).child(title);
-    div()
-        .flex()
-        .flex_col()
-        .bg(c.surface_container)
-        .p(18_f32)
-        .rounded(22_f32)
-        .gap(12_f32)
-        .child(row().flex_wrap().gap(8_f32).child(heading).child(control))
-}
-
-fn colors(c: ColorScheme, relative: Signal<bool>, accent: Signal<Option<[f64; 3]>>) -> Div {
-    let mut swatches = row().gap(8_f32).flex_wrap();
-    for color in [
-        None,
-        Some([0.48, 0.65, 1.]),
-        Some([0.75, 0.62, 1.]),
-        Some([1., 0.58, 0.68]),
-        Some([1., 0.74, 0.45]),
-        Some([0.41, 0.87, 0.66]),
-    ] {
-        let [r, g, b] = color.unwrap_or(Palette::default().accent);
-        let dot = row()
-            .justify_center()
-            .rounded(19_f32)
-            .size(38.0)
-            .bg(Color::new(r as f32, g as f32, b as f32, 1.))
-            .text_size(20_f32)
-            .text_color(rgb(0x17202b))
-            .child(text(move || {
-                if !relative.get() && accent.get() == color {
-                    "✓"
-                } else {
-                    ""
-                }
-            }))
-            .on_click(move |_| {
-                relative.set(false);
-                accent.set(color);
-            });
-        swatches = swatches.child(dot);
-    }
-    let modes = connected_button_group(
-        ["Fixed", "Desktop"],
-        ButtonStyle::tonal().size(ButtonSize::ExtraSmall),
-        move |i| relative.get() == (i == 1),
-        move |i| relative.set(i == 1),
+fn open(target: PathBuf, status: SharedSignal<String>) {
+    status.set(String::new());
+    std::thread::spawn(
+        move || match Command::new("xdg-open").arg(&target).status() {
+            Ok(result) if result.success() => (),
+            Ok(result) => status.set(format!("Could not open {} ({result})", target.display())),
+            Err(error) => status.set(format!("xdg-open failed. {error}")),
+        },
     );
-
-    card(c, "Accent color", modes).child(swatches)
-}
-
-fn easing(c: ColorScheme, points: [Signal<f32>; 4]) -> Div {
-    let mut sliders = div().flex().flex_col().flex_1().min_w(218.0);
-    for (i, point) in points.into_iter().enumerate() {
-        let range = if i % 2 == 0 { 0.0..=1.0 } else { -1.0..=2.0 };
-        sliders = sliders.child(
-            row()
-                .gap(10_f32)
-                .child(["X1", "Y1", "X2", "Y2"][i])
-                .child(styled_slider(point, SliderStyle::new().range(range).track(6.0)).flex_1())
-                .child(
-                    div()
-                        .w(49.0)
-                        .child(text(move || format!("{:.2}", point.get()))),
-                ),
-        );
-    }
-    let curve = svg()
-        .view_box(-4., -24., 168., 148.)
-        .w(174.)
-        .h(160.)
-        .child(
-            svg::path("M0 0 H160 V100 H0 Z M0 100 L160 0")
-                .stroke(c.outline_variant)
-                .stroke_width(1.0_f32)
-                .fill_none(),
-        )
-        .child(
-            svg::path(move || {
-                let [x1, y1, x2, y2] = points.map(|v| v.get());
-                format!(
-                    "M0 100 C{} {} {} {} 160 0",
-                    160. * x1,
-                    100. - 100. * y1,
-                    160. * x2,
-                    100. - 100. * y2
-                )
-            })
-            .stroke(c.primary)
-            .stroke_width(3.0_f32)
-            .fill_none(),
-        );
-
-    let reset = text_button("Reset").on_click(move |_| {
-        for (point, value) in points
-            .into_iter()
-            .zip(axial_wm::AnimationConfig::default().easing)
-        {
-            point.set(value);
-        }
-    });
-    card(c, "Animation easing", reset)
-        .child(row().flex_wrap().gap(22_f32).child(curve).child(sliders))
 }
 
 fn info(c: ColorScheme) -> Div {
-    let error = signal(String::new());
+    let error = shared_signal(String::new());
+    let status = error.clone();
     div()
         .flex()
         .flex_col()
@@ -335,12 +282,7 @@ fn info(c: ColorScheme) -> Div {
                 .child(div().w(25.0).text_size(24_f32).child("\u{f09b}"))
                 .child("View on GitHub")
                 .on_click(move |_| {
-                    if let Err(e) = Command::new("xdg-open")
-                        .arg("https://github.com/371tti/axial")
-                        .spawn()
-                    {
-                        error.set(e.to_string());
-                    }
+                    open("https://github.com/371tti/axial".into(), status.clone());
                 }),
         )
         .child(

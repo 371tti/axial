@@ -1,6 +1,16 @@
 use axial_core::Appearance;
 use axial_management::Palette;
 
+pub fn desktop_palette() -> Result<Palette, Box<dyn std::error::Error>> {
+    Ok(Theme::from_settings(Appearance::read()?)
+        .map(|t| t.palette)
+        .unwrap_or_default())
+}
+
+pub fn fixed_palette(accent: Option<[f64; 3]>) -> Palette {
+    Theme::fixed(accent).map(|t| t.palette).unwrap_or_default()
+}
+
 pub(super) struct Theme {
     pub palette: Palette,
     pub accent: [f32; 3],
@@ -8,6 +18,13 @@ pub(super) struct Theme {
 }
 
 impl Theme {
+    pub fn fixed(accent: Option<[f64; 3]>) -> Option<Self> {
+        Self::from_settings(Appearance {
+            accent,
+            ..Default::default()
+        })
+    }
+
     pub fn from_settings(settings: Appearance) -> Option<Self> {
         fn linear(v: f64) -> f32 {
             if v <= 0.04045 {
