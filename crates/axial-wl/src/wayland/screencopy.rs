@@ -220,11 +220,16 @@ impl ProtocolState {
 }
 
 impl CaptureSource {
-    pub fn output(self) -> usize {
+    pub fn physical(self) -> Option<usize> {
         match self {
-            Self::Physical(i) => i,
-            Self::Virtual(_) | Self::Window(_) => 0,
+            Self::Physical(i) => Some(i),
+            Self::Virtual(_) | Self::Window(_) => None,
         }
+    }
+
+    // Virtual and window readbacks use the primary output's copy slot.
+    pub fn output(self) -> usize {
+        self.physical().unwrap_or(0)
     }
 }
 
@@ -334,19 +339,16 @@ impl CopyRequest {
         }
     }
 
-    fn needs_shm_copy(&self, source: CaptureSource) -> bool {
-        self.viewport == source
-            && self.destination.is_none()
-            && self.frame.is_alive()
+    fn ready_to_copy(&self) -> bool {
+        self.frame.is_alive()
             && (self.frame.dirty()
-                || (!matches!(source, CaptureSource::Window(_)) && self.update.buffer.is_some()))
+                || (self.destination.is_none()
+                    && !matches!(self.viewport, CaptureSource::Window(_))
+                    && self.update.buffer.is_some()))
     }
 
-    fn needs_gpu_copy(&self, source: CaptureSource) -> bool {
-        self.viewport == source
-            && self.destination.is_some()
-            && self.frame.is_alive()
-            && self.frame.dirty()
+    fn readback(&self, source: CaptureSource) -> bool {
+        self.viewport == source && self.destination.is_none() && self.ready_to_copy()
     }
 }
 
@@ -736,9 +738,7 @@ impl WaylandControl {
             .iter()
             .find_map(|r| match r.viewport {
                 CaptureSource::Window(id)
-                    if r.frame.is_alive()
-                        && r.frame.dirty()
-                        && (r.destination.is_some() || shm_available) =>
+                    if r.ready_to_copy() && (r.destination.is_some() || shm_available) =>
                 {
                     Some(id)
                 }
@@ -833,31 +833,66 @@ impl WaylandControl {
             .any(|r| r.viewport == source && r.frame.is_alive())
     }
 
-    pub fn gpu_copy_pending(&self, source: CaptureSource) -> bool {
+    pub fn offscreen_pending(&self, source: CaptureSource, can_read: bool) -> bool {
+        self.state.copies.pending.iter().any(|r| {
+            r.viewport == source
+                && r.ready_to_copy()
+                && (r.destination.is_some()
+                    || can_read && !(r.cursor && source.physical().is_some()))
+        })
+    }
+
+    pub fn scanout_pending(&self, index: usize) -> bool {
         self.state
             .copies
             .pending
             .iter()
-            .any(|r| r.needs_gpu_copy(source))
+            .any(|r| r.cursor && r.readback(CaptureSource::Physical(index)))
     }
 
-    pub fn begin_gpu_copy(&mut self, source: CaptureSource) -> Option<(bool, Arc<DmabufContent>)> {
+    // Called once after scheduling. The single GPU submission owns at most one
+    // DMA-BUF destination. Readbacks may share pixels only with matching cursors.
+    pub fn begin_copy(&mut self, source: CaptureSource, offscreen: bool) -> Option<bool> {
         let copies = &mut self.state.copies;
-        let index = copies
-            .pending
-            .iter()
-            .position(|r| r.needs_gpu_copy(source))?;
-        let req = copies.pending.remove(index);
-        // Consume damage at submission. Changes while the GPU is busy remain pending.
-        req.frame.set_dirty(false);
-        let destination = req
-            .destination
-            .as_ref()
-            .expect("capture frame has a destination")
-            .clone();
-        let cursor = req.cursor;
-        copies.gpu = Some(req);
-        Some((cursor, destination))
+        if offscreen
+            && let Some(index) = copies
+                .pending
+                .iter()
+                .position(|r| r.viewport == source && r.destination.is_some() && r.ready_to_copy())
+        {
+            let req = copies.pending.remove(index);
+            req.frame.set_dirty(false);
+            let cursor = req.cursor;
+            copies.gpu = Some(req);
+            return Some(cursor);
+        }
+        let mut cursor = match source {
+            CaptureSource::Physical(_) => Some(!offscreen),
+            _ => None,
+        };
+        let mut selected = None;
+        for req in copies.pending.extract_if(.., |r| {
+            r.readback(source) && *cursor.get_or_insert(r.cursor) == r.cursor
+        }) {
+            req.frame.set_dirty(false);
+            selected = Some(req.cursor);
+            copies.submitted.push(req);
+        }
+        selected
+    }
+
+    pub fn gpu_destination(&self) -> Option<&Arc<DmabufContent>> {
+        self.state.copies.gpu.as_ref()?.destination.as_ref()
+    }
+
+    // Only for a rejected submission. A pending flip can still own the SHM
+    // recipients on this output while an unrelated DMA-BUF copy fails.
+    pub fn fail_copy(&mut self, source: CaptureSource) {
+        if self.state.copies.gpu.is_some() {
+            self.finish_gpu_copy(None);
+        } else {
+            self.finish_screencopy(source.output(), None);
+        }
     }
 
     pub fn finish_gpu_copy(&mut self, timestamp: Option<Duration>) {
@@ -878,39 +913,16 @@ impl WaylandControl {
         }
     }
 
-    pub fn screencopy_cursor(&self, viewport: CaptureSource) -> Option<bool> {
-        self.state
-            .copies
-            .pending
-            .iter()
-            .find(|r| r.needs_shm_copy(viewport))
-            .map(|r| r.cursor)
-    }
-
-    pub fn begin_screencopy(&mut self, viewport: CaptureSource, cursor: bool) -> bool {
-        let copies = &mut self.state.copies;
-        let before = copies.submitted.len();
-        for req in copies
-            .pending
-            .extract_if(.., |r| r.needs_shm_copy(viewport) && r.cursor == cursor)
-        {
-            req.frame.set_dirty(false);
-            copies.submitted.push(req);
-        }
-        copies.submitted.len() > before
-    }
-
     // ext clients report accumulated damage since this particular destination
     // was last used. Its union with session damage is sufficient even for a pool.
     pub fn copy_region(
         &mut self,
         source: CaptureSource,
-        gpu: bool,
         next: Revision,
         changes: impl Fn(Revision) -> Option<[u32; 4]>,
     ) -> Option<[u32; 4]> {
         let copies = &mut self.state.copies;
-        let jobs = if gpu {
+        let jobs = if copies.gpu.is_some() {
             copies.gpu.as_mut_slice()
         } else {
             &mut copies.submitted[..]
@@ -957,8 +969,7 @@ impl WaylandControl {
     pub fn finish_screencopy(
         &mut self,
         output: usize,
-        pixels: Option<([u32; 4], &[u8])>,
-        now: Duration,
+        pixels: Option<([u32; 4], &[u8], Duration)>,
     ) {
         for req in self
             .state
@@ -972,7 +983,7 @@ impl WaylandControl {
             }
             let destination = req.region();
             let region = req.update.buffer.unwrap_or(destination);
-            let Some(([sx, sy, w, _], src)) = pixels.filter(|&([x, y, w, h], src)| {
+            let Some(([sx, sy, w, _], src, now)) = pixels.filter(|&([x, y, w, h], src, _)| {
                 let source = Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into());
                 req.buffer.is_alive()
                     && source.contains_rect(region)

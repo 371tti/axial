@@ -128,11 +128,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         self.desktop.changed.clear();
         for id in affected {
-            self.desktop
-                .views
-                .get_mut(&id)
-                .expect("damaged viewport remains registered during damage propagation")
-                .reasons |= damage;
+            self.desktop.viewport_mut(id).reasons |= damage;
         }
         Ok(())
     }
@@ -206,8 +202,7 @@ impl<W: WindowManager> Runtime<W> {
                 (
                     screens[0].mode.refresh_millihz,
                     pending
-                        || self.control.gpu_copy_pending(source)
-                        || self.control.screencopy_cursor(source).is_some()
+                        || self.control.offscreen_pending(source, true)
                         || self.renderer.in_flight().is_some_and(|target| {
                             self.offscreens
                                 .get(&source)

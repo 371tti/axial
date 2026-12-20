@@ -1891,7 +1891,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .wake,
         Some(deadline)
     );
-    screens[0].flip = Some(deadline + FRAME_TIMEOUT);
+    screens[0].flip = Some(Flip {
+        deadline: Some(deadline + FRAME_TIMEOUT),
+        timing: None,
+        lock: None,
+        readback: None,
+    });
     server.callbacks(&screens, deadline, None, true);
     assert!(server.control.callbacks_requested(&preview));
     screens[0].flip = None;

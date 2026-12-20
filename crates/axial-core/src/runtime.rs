@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{RenderTargetId, Renderer, Rotation, is_device_lost};
+use axial_renderer::{
+    CompletedFrame, Readback, RenderTargetId, Renderer, Rotation, SubmissionTime, is_device_lost,
+};
 use axial_wl::{
     CaptureSource, KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent,
 };
@@ -20,7 +22,9 @@ use smithay::{
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent},
     },
-    reexports::wayland_server::{ListeningSocket, Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::{
+        ListeningSocket, Resource, backend::ObjectId, protocol::wl_surface::WlSurface,
+    },
 };
 
 use crate::{
@@ -94,26 +98,43 @@ struct Offscreen {
     target: RenderTargetId,
 }
 
+// One render is outstanding per device. Only a successful commit transfers
+// the lock acknowledgement and readback to the output's pending flip.
+struct Submission {
+    deadline: Instant,
+    source: CaptureSource,
+    lock: Option<ObjectId>,
+    measure: Option<(usize, Duration, Duration, Damage)>,
+}
+
+struct Flip {
+    // Disconnect cancels the timeout, not KMS ownership.
+    deadline: Option<Instant>,
+    timing: Option<SubmissionTime>,
+    lock: Option<ObjectId>,
+    readback: Option<Readback>,
+}
+
 struct Screen {
     mode: OutputMode,
     targets: [RenderTargetId; 2],
-    flip: Option<Instant>,
-    pending_time: Option<axial_renderer::SubmissionTime>,
-    flip_lock: Option<smithay::reexports::wayland_server::backend::ObjectId>,
-    readback: Option<axial_renderer::Readback>,
+    flip: Option<Flip>,
     dirty: bool,
     retry: Retry,
 }
 
 impl Screen {
+    fn can_read(&self) -> bool {
+        self.flip
+            .as_ref()
+            .is_none_or(|flip| flip.readback.is_none())
+    }
+
     fn new(mode: OutputMode, targets: [RenderTargetId; 2]) -> Self {
         Self {
             mode,
             targets,
             flip: None,
-            pending_time: None,
-            flip_lock: None,
-            readback: None,
             dirty: true,
             retry: Retry::default(),
         }
@@ -623,12 +644,12 @@ impl<W: WindowManager> Runtime<W> {
         target: RenderTargetId,
         list: &crate::draw::DrawList,
         time: f32,
-        gpu_copy: Option<&(bool, std::sync::Arc<axial_wl::DmabufContent>)>,
         local: bool,
     ) -> Result<()> {
-        let destination = gpu_copy.map(|(_, dst)| {
-            self.desktop.imports[&dst.dmabuf.weak()].attach(dst.clone(), false, None)
-        });
+        let destination = self
+            .control
+            .gpu_destination()
+            .map(|dst| self.desktop.imports[&dst.dmabuf.weak()].attach(dst.clone(), false, None));
         let composition = match source {
             CaptureSource::Window(_) => self
                 .offscreens
@@ -637,20 +658,19 @@ impl<W: WindowManager> Runtime<W> {
                 .window
                 .get_or_insert_default()
                 .as_mut(),
-            CaptureSource::Virtual(id) => &mut self.desktop.scene_mut(id).composition,
+            CaptureSource::Virtual(id) => &mut self.desktop.viewport_mut(id).scene.composition,
             CaptureSource::Physical(i) => {
                 &mut self
                     .desktop
-                    .scene_mut(self.desktop.outputs[i].viewport)
+                    .viewport_mut(self.desktop.outputs[i].viewport)
+                    .scene
                     .composition
             }
         };
         let frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
         let region = self
             .control
-            .copy_region(source, gpu_copy.is_some(), frame.revision, |old| {
-                frame.capture_damage(old)
-            });
+            .copy_region(source, frame.revision, |old| frame.capture_damage(old));
         if let Some(dst) = destination {
             self.renderer.render_to_dmabuf(
                 frame,
@@ -675,18 +695,10 @@ impl<W: WindowManager> Runtime<W> {
         callbacks: &demand::Callbacks,
     ) -> Result<bool> {
         let source = CaptureSource::Window(id);
-        let gpu = self.control.begin_gpu_copy(source);
-        let cursor = match &gpu {
-            Some((cursor, _)) => *cursor,
-            None => {
-                let cursor = self
-                    .control
-                    .screencopy_cursor(source)
-                    .expect("window capture requires an available screencopy cursor");
-                self.control.begin_screencopy(source, cursor);
-                cursor
-            }
-        };
+        let cursor = self
+            .control
+            .begin_copy(source, true)
+            .expect("scheduled window capture");
         let submit: Result<()> = (|| {
             let hit = if cursor && !self.control.locked() {
                 let layout = self.wm.layout(&self.desktop.view(&self.control), now);
@@ -697,7 +709,7 @@ impl<W: WindowManager> Runtime<W> {
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
-            self.submit_image(source, target, &list, time, gpu.as_ref(), false)?;
+            self.submit_image(source, target, &list, time, false)?;
             self.control
                 .begin_window_frame(&list.visible, &callbacks.physical);
             Ok(())
@@ -706,11 +718,7 @@ impl<W: WindowManager> Runtime<W> {
             Ok(()) => Ok(true),
             Err(e) if is_device_lost(e.as_ref()) => Err(e),
             Err(e) => {
-                if gpu.is_some() {
-                    self.control.finish_gpu_copy(None);
-                } else {
-                    self.control.finish_screencopy(0, None, Duration::ZERO);
-                }
+                self.control.fail_copy(source);
                 eprintln!("axial: window capture failed: {e}");
                 Ok(false)
             }
@@ -743,18 +751,15 @@ impl<W: WindowManager> Runtime<W> {
     ) -> Result<()> {
         let region = frame.region;
         let result = self.renderer.with_readback(frame, |id, pixels| {
-            self.control.finish_screencopy(
-                output,
-                timestamp.map(|_| (region, pixels)),
-                timestamp.unwrap_or_default(),
-            );
+            self.control
+                .finish_screencopy(output, timestamp.map(|at| (region, pixels, at)));
             self.controls.local_readback(output, id, pixels)
         });
         match result {
             Ok(Some(local)) => self.controls.complete(output, Ok(local)),
             Ok(None) => Ok(()),
             Err(e) => {
-                self.control.finish_screencopy(output, None, Duration::ZERO);
+                self.control.finish_screencopy(output, None);
                 self.controls.complete(output, Err(e))
             }
         }
@@ -837,11 +842,7 @@ impl<W: WindowManager> Runtime<W> {
 
     fn resize_output(&mut self, i: usize, size: [u32; 2], time: u32) -> Result<()> {
         let id = self.desktop.outputs[i].viewport;
-        let view = self
-            .desktop
-            .views
-            .get_mut(&id)
-            .expect("output viewport exists");
+        let view = self.desktop.viewport_mut(id);
         view.size = size;
         let origin = self.wm.viewport(id).origin();
         self.wm.set_viewport(
@@ -853,6 +854,62 @@ impl<W: WindowManager> Runtime<W> {
             self.motion(self.desktop.pointer, None, time)?;
         }
         self.desktop.dirty |= Damage::OUTPUT;
+        Ok(())
+    }
+
+    fn present(
+        &mut self,
+        kms: &mut KmsOutput,
+        index: usize,
+        screen: &mut Screen,
+        active: bool,
+        lock: Option<ObjectId>,
+        frame: CompletedFrame,
+    ) -> Result<()> {
+        let error = if active && self.pending_vt.is_none() && kms.connected(index) {
+            match kms.present(index, usize::from(frame.target == screen.targets[1])) {
+                Ok(()) => {
+                    self.control.queue_flip(index);
+                    screen.flip = Some(Flip {
+                        deadline: Some(Instant::now() + FRAME_TIMEOUT),
+                        timing: self.renderer.timing(),
+                        lock,
+                        readback: frame.readback,
+                    });
+                    return Ok(());
+                }
+                Err(e) => Some(e),
+            }
+        } else {
+            None
+        };
+
+        let viewport = self.desktop.outputs[index].viewport;
+        if let Some(stats) = &mut self.desktop.viewport_mut(viewport).stats {
+            stats.discarded += 1;
+        }
+        self.control.finish_frame(index, None);
+        if let Some(result) = frame.readback {
+            self.complete_capture(index, result, None)?;
+        }
+        if let Some(error) = error {
+            screen.dirty = true;
+            // Permission can be revoked just before libseat reports pause.
+            if !matches!(
+                Errno::from_raw(error.raw_os_error().unwrap_or(0)),
+                Errno::EBUSY | Errno::EAGAIN | Errno::EACCES | Errno::EPERM
+            ) {
+                kms.refresh_connector(index)?;
+                if kms.connected(index) {
+                    return Err(format!(
+                        "atomic KMS commit failed on output {index} ({}x{}): {error}",
+                        screen.mode.width, screen.mode.height
+                    )
+                    .into());
+                }
+            }
+            screen.retry.failed(error.into())?;
+        }
         Ok(())
     }
 
@@ -870,15 +927,12 @@ impl<W: WindowManager> Runtime<W> {
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let modifiers = self.renderer.scanout_modifiers().to_vec();
-        let mut gpu_deadline = None;
-        let mut measuring: Option<(usize, Duration, Duration, Damage)> = None;
-        let mut submitted_lock = None;
+        let mut gpu: Option<Submission> = None;
         let mut pause_deadline = None;
         let mut next_screen = 0;
         let mut next_frame = start;
         let mut last_offscreen = false;
         let mut last_window = false;
-        let mut capture_output = None;
         let mut last_view = 0;
 
         let mut watching_appearance = false;
@@ -923,7 +977,9 @@ impl<W: WindowManager> Runtime<W> {
                             self.renderer.invalidate(target);
                         }
                         screen.dirty = true;
-                        screen.flip = screen.flip.map(|_| Instant::now() + FRAME_TIMEOUT);
+                        if let Some(flip) = &mut screen.flip {
+                            flip.deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                        }
                         screen.retry = Retry::default();
                     }
                 }
@@ -945,15 +1001,17 @@ impl<W: WindowManager> Runtime<W> {
                 && let Some(kms) = output.as_deref_mut()
             {
                 for (index, timestamp, sequence) in kms.receive_page_flips()? {
-                    if let Some(submission) = screens[index].pending_time.take() {
+                    let flip = screens[index]
+                        .flip
+                        .take()
+                        .expect("KMS retired a queued flip");
+                    if let Some(submission) = flip.timing {
                         let id = self.desktop.outputs[index].viewport;
                         if let Some(csv) = &mut self.stats_csv {
                             csv.flip(id, submission.frame_id, timestamp)?;
                         }
                         self.desktop
-                            .views
-                            .get_mut(&id)
-                            .expect("output viewport remains registered while recording page flips")
+                            .viewport_mut(id)
                             .stats
                             .as_mut()
                             .expect(
@@ -961,110 +1019,54 @@ impl<W: WindowManager> Runtime<W> {
                             )
                             .flip(submission, timestamp);
                     }
-                    self.control.covered(index, screens[index].flip_lock.take());
+                    self.control.covered(index, flip.lock);
                     self.control.finish_flip(index, timestamp, sequence);
-                    if let Some(result) = screens[index].readback.take() {
+                    if let Some(result) = flip.readback {
                         self.complete_capture(index, result, Some(timestamp))?;
                     }
-                    screens[index].flip = None;
                     screens[index].retry = Retry::default();
                 }
             }
             if sources.contains(Wake::GPU)
                 && let Some(completed) = self.renderer.poll_completion()?
             {
-                gpu_deadline = None;
-                let id = completed.target;
-                if let Some(csv) = &mut self.stats_csv {
-                    csv.complete(
-                        self.renderer.timing().expect("CSV enables timing").frame_id,
-                        completed.gpu_time,
-                    )?;
-                }
-                if let Some((view, layout, draw, reasons)) = measuring.take()
-                    && let Some(stats) = self
-                        .desktop
-                        .views
-                        .get_mut(&view)
-                        .and_then(|v| v.stats.as_mut())
-                {
-                    let timing = self
-                        .renderer
-                        .timing()
-                        .expect("renderer timing is enabled while frame statistics are collected");
-                    stats.complete(timing, completed.gpu_time, layout, draw, reasons);
-                }
-                if !id.is_offscreen()
-                    && let Some(kms) = output.as_deref_mut()
-                {
-                    let index = screens
-                        .iter()
-                        .position(|s| s.targets.contains(&id))
-                        .ok_or("unknown scanout target")?;
-                    let screen = &mut screens[index];
-                    let stats = &mut self
-                        .desktop
-                        .views
-                        .get_mut(&self.desktop.outputs[index].viewport)
-                        .expect(
-                            "scanout viewport remains registered for the completed render target",
-                        )
-                        .stats;
-                    if !active || self.pending_vt.is_some() || !kms.connected(index) {
-                        if let Some(stats) = stats {
-                            stats.discarded += 1;
-                        }
-                        self.control.finish_frame(index, None);
-                        if let Some(result) = completed.readback {
-                            self.complete_capture(index, result, None)?;
-                        }
-                    } else {
-                        match kms.present(index, usize::from(id == screen.targets[1])) {
-                            Ok(()) => {
-                                screen.pending_time = self.renderer.timing();
-                                screen.flip_lock = submitted_lock.take();
-                                self.control.queue_flip(index);
-                                screen.readback = completed.readback;
-                                screen.flip = Some(now + FRAME_TIMEOUT);
-                            }
-                            Err(error) => {
-                                if let Some(stats) = stats {
-                                    stats.discarded += 1;
-                                }
-                                self.control.finish_frame(index, None);
-                                if let Some(result) = completed.readback {
-                                    self.complete_capture(index, result, None)?;
-                                }
-                                screen.dirty = true;
-                                // Permission can be revoked just before libseat reports pause.
-                                if !matches!(
-                                    Errno::from_raw(error.raw_os_error().unwrap_or(0)),
-                                    Errno::EBUSY | Errno::EAGAIN | Errno::EACCES | Errno::EPERM
-                                ) {
-                                    kms.refresh_connector(index)?;
-                                    if kms.connected(index) {
-                                        return Err(
-                                            format!("atomic KMS commit failed on output {index} ({}x{}): {error}", screen.mode.width, screen.mode.height).into()
-                                        );
-                                    }
-                                }
-                                screen.retry.failed(error.into())?;
-                            }
-                        }
+                let job = gpu.take().expect("GPU completed an outstanding submission");
+                if let Some(timing) = self.renderer.timing() {
+                    if let Some(csv) = &mut self.stats_csv {
+                        csv.complete(timing.frame_id, completed.gpu_time)?;
                     }
-                } else {
-                    self.finish_offscreen(capture_output.take(), completed.readback)?;
-                    if output.is_none() && !id.is_offscreen() {
-                        self.control.covered(0, submitted_lock.take());
+                    if let Some((view, layout, draw, reasons)) = job.measure
+                        && let Some(stats) = self
+                            .desktop
+                            .views
+                            .get_mut(&view)
+                            .and_then(|v| v.stats.as_mut())
+                    {
+                        stats.complete(timing, completed.gpu_time, layout, draw, reasons);
+                    }
+                }
+                match (completed.target, output.as_deref_mut()) {
+                    (RenderTargetId::Output(_), Some(kms)) => {
+                        let index = job.source.output();
+                        self.present(kms, index, &mut screens[index], active, job.lock, completed)?;
+                    }
+                    (RenderTargetId::Output(_), None) => {
+                        self.finish_offscreen(None, completed.readback)?;
+                        self.control.covered(0, job.lock);
+                    }
+                    (RenderTargetId::Offscreen(_), _) => {
+                        self.finish_offscreen(job.source.physical(), completed.readback)?;
                     }
                 }
             }
-            if gpu_deadline.is_some_and(|at| now >= at) {
+            if gpu.as_ref().is_some_and(|job| now >= job.deadline) {
                 return Err("GPU completion timed out, refusing to reuse the target".into());
             }
             if active && let Some(kms) = output.as_deref_mut() {
                 for (i, screen) in screens.iter_mut().enumerate() {
-                    if screen.flip.is_some_and(|at| now >= at) {
+                    if let Some(flip) = &mut screen.flip
+                        && flip.deadline.is_some_and(|at| now >= at)
+                    {
                         kms.refresh_connector(i)?;
                         if kms.connected(i) {
                             return Err(format!(
@@ -1072,9 +1074,9 @@ impl<W: WindowManager> Runtime<W> {
                             ).into());
                         }
                         // Keep the scanout queued until a real flip arrives.
-                        screen.flip = None;
+                        flip.deadline = None;
                         eprintln!("axial: output {i} disconnected with an outstanding flip");
-                        if let Some(result) = screen.readback.take() {
+                        if let Some(result) = flip.readback.take() {
                             self.complete_capture(i, result, None)?;
                         }
                     }
@@ -1084,7 +1086,7 @@ impl<W: WindowManager> Runtime<W> {
                         self.drain_wayland()?;
                         screen.retry = Retry::default();
                     }
-                    if gpu_deadline.is_none() && !kms.connected(i) {
+                    if gpu.is_none() && !kms.connected(i) {
                         let change = kms.reconfigure(i, &modifiers, |info, targets| {
                             use crate::output::export;
                             let size = self.renderer.replace_scanout(
@@ -1142,7 +1144,10 @@ impl<W: WindowManager> Runtime<W> {
                 }
             }
             let flip_deadline = if active {
-                screens.iter().filter_map(|s| s.flip).min()
+                screens
+                    .iter()
+                    .filter_map(|s| s.flip.as_ref()?.deadline)
+                    .min()
             } else {
                 None
             };
@@ -1151,7 +1156,7 @@ impl<W: WindowManager> Runtime<W> {
             // Keep dispatching until submitted flips really retire.
             if active
                 && !self.stop
-                && gpu_deadline.is_none()
+                && gpu.is_none()
                 && flip_deadline.is_none()
                 && let Some(vt) = self.pending_vt.take()
                 && let Some(kms) = output.as_deref_mut()
@@ -1167,11 +1172,11 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
             }
-            if gpu_deadline.is_none() {
+            if gpu.is_none() {
                 self.control.confirm_lock();
             }
             // A completed submission no longer references the old shader set.
-            if self.reload && gpu_deadline.is_none() && self.inputs.iter().all(Input::idle) {
+            if self.reload && gpu.is_none() && self.inputs.iter().all(Input::idle) {
                 self.reload = false;
                 let result = reload(
                     &mut self.wm,
@@ -1196,7 +1201,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.notifications.report(result);
             }
             self.collect_temporary_views();
-            if gpu_deadline.is_none() {
+            if gpu.is_none() {
                 self.collect_offscreens();
             }
             let animation_deadline = self.wm.expire_animations(now);
@@ -1212,25 +1217,27 @@ impl<W: WindowManager> Runtime<W> {
             let callbacks = self.callbacks(screens, now, preview_interval, active);
             let capture_requested = |i: usize| {
                 self.controls.pending(self.desktop.outputs[i].viewport)
-                    || self.control.screencopy_cursor(CaptureSource::Physical(i)) == Some(true)
+                    || self.control.scanout_pending(i)
             };
             let wants_primary = screens[0].dirty || capture_requested(0);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
-                .find(|&i| {
+                .filter(|&i| {
                     let screen = &mut screens[i];
                     active
                         && self.pending_vt.is_none()
                         && screen.flip.is_none()
                         && screen.retry.ready(now)
                         && (output.is_some() || now >= next_frame)
-                        && output
-                            .as_ref()
-                            .is_none_or(|kms| kms.available_target(i).is_some())
                         && (capture_requested(i)
                             || (self.desktop.outputs[i].connected && screen.dirty))
+                })
+                .find_map(|i| {
+                    let slot = output
+                        .as_ref()
+                        .map_or(Some(0), |kms| kms.available_target(i))?;
+                    Some((i, slot))
                 });
-            let screen_id = due.unwrap_or(0);
             let views = &self.desktop.views;
             let pending_view = views
                 .range(last_view + 1..)
@@ -1238,27 +1245,17 @@ impl<W: WindowManager> Runtime<W> {
                 .map(|(&id, _)| id)
                 .find(|&id| {
                     let source = self.desktop.capture_source(id);
-                    self.control.gpu_copy_pending(source)
-                        || match source {
-                            CaptureSource::Physical(i) => {
-                                active
-                                    && self.pending_vt.is_none()
-                                    && screens[i].readback.is_none()
-                                    && self.control.screencopy_cursor(source) == Some(false)
-                            }
-                            _ => {
-                                screens[0].readback.is_none()
-                                    && (self.controls.pending(id)
-                                        || self.control.screencopy_cursor(source).is_some())
-                            }
-                        }
+                    let can_read = screens[source.output()].can_read()
+                        && (source.physical().is_none() || active && self.pending_vt.is_none());
+                    self.control.offscreen_pending(source, can_read)
+                        || can_read && source.physical().is_none() && self.controls.pending(id)
                 });
             // Cursor-free copies must not change the physical scanout.
             // A primary readback owns the capture recipients until its page flip.
-            let window = self.control.pending_window(screens[0].readback.is_none());
+            let window = self.control.pending_window(screens[0].can_read());
             let offscreen_due =
                 (pending_view.is_some() || window.is_some()) && (due.is_none() || !last_offscreen);
-            let can_submit = !self.stop && gpu_deadline.is_none();
+            let can_submit = !self.stop && gpu.is_none();
             if can_submit
                 && offscreen_due
                 && let Some(id) = window
@@ -1273,11 +1270,17 @@ impl<W: WindowManager> Runtime<W> {
                             Damage::CAPTURE,
                         )?;
                     }
-                    gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                    gpu = Some(Submission {
+                        deadline: Instant::now() + FRAME_TIMEOUT,
+                        source: CaptureSource::Window(id),
+                        lock: None,
+                        measure: None,
+                    });
                 }
                 last_offscreen = true;
                 last_window = true;
             } else if can_submit && (due.is_some() || offscreen_due) {
+                let (screen_id, slot) = due.unwrap_or_default();
                 let viewport = if offscreen_due {
                     pending_view.expect("pending offscreen capture")
                 } else {
@@ -1285,27 +1288,11 @@ impl<W: WindowManager> Runtime<W> {
                 };
                 let source = self.desktop.capture_source(viewport);
                 let output_id = source.output();
-                let physical_copy = (offscreen_due && matches!(source, CaptureSource::Physical(_)))
-                    .then_some(output_id);
-                let gpu_copy = offscreen_due
-                    .then(|| self.control.begin_gpu_copy(source))
-                    .flatten();
-                let cursor = !offscreen_due
-                    || gpu_copy
-                        .as_ref()
-                        .map(|(cursor, _)| *cursor)
-                        .or_else(|| self.control.screencopy_cursor(source))
-                        .unwrap_or(true);
+                let physical_copy = source.physical().filter(|_| offscreen_due);
                 let target = if offscreen_due {
                     self.offscreen_target(source, self.desktop.views[&viewport].size)
                 } else {
-                    let index = match output.as_ref() {
-                        Some(kms) => kms
-                            .available_target(screen_id)
-                            .ok_or("no free scanout after flip")?,
-                        None => 0,
-                    };
-                    Ok(screens[screen_id].targets[index])
+                    Ok(screens[screen_id].targets[slot])
                 };
                 let plan = plans
                     .entry(viewport)
@@ -1317,6 +1304,9 @@ impl<W: WindowManager> Runtime<W> {
                     self.refresh_pointer(layout)?;
                     self.drain_wayland()?;
                 }
+                let copy = self.control.begin_copy(source, offscreen_due);
+                let cursor = copy.unwrap_or(true);
+                let gpu_copy = self.control.gpu_destination().is_some();
                 let (mut list, draw_time) = if let Some(prepared) =
                     plan.draw.take().filter(|(list, _)| {
                         !locked
@@ -1353,31 +1343,24 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 let time = start.elapsed().as_secs_f32();
                 let local = physical_copy.is_none()
-                    && gpu_copy.is_none()
+                    && !gpu_copy
                     && cursor
                     && self.controls.begin_capture(viewport, output_id, view.size);
-                let capture =
-                    gpu_copy.is_none() && (self.control.begin_screencopy(source, cursor) || local);
+                let capture = local || copy.is_some();
                 let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {
-                    let scene = self.desktop.scene_mut(viewport);
+                    let scene = &mut self.desktop.viewport_mut(viewport).scene;
                     if locked || scene.camera != camera {
                         scene.composition = Default::default();
                         scene.camera = camera;
                     }
-                    self.submit_image(source, target, &list, time, gpu_copy.as_ref(), local)
+                    self.submit_image(source, target, &list, time, local)
                 });
                 match submission {
                     Ok(()) => {
-                        submitted_lock = self.control.lock_id();
-                        let view = self
-                            .desktop
-                            .views
-                            .get_mut(&viewport)
-                            .expect("rendered viewport remains registered during submission");
-                        capture_output = physical_copy;
+                        let view = self.desktop.viewport_mut(viewport);
                         let mut reasons = view.reasons;
-                        if capture || gpu_copy.is_some() {
+                        if capture {
                             reasons |= Damage::CAPTURE;
                         }
                         if physical_copy.is_none() {
@@ -1388,7 +1371,7 @@ impl<W: WindowManager> Runtime<W> {
                                 Damage::empty()
                             };
                         }
-                        if let Some(stats) = &mut view.stats {
+                        let measure = if let Some(stats) = &mut view.stats {
                             if self.control.callbacks_requested(&list.visible)
                                 || self.control.callbacks_requested(&list.previews)
                             {
@@ -1403,13 +1386,12 @@ impl<W: WindowManager> Runtime<W> {
                                 )?;
                             }
                             stats.submitted += 1;
-                            measuring = Some((
-                                viewport,
-                                layout_time.expect("frame statistics have a layout duration"),
-                                draw_time.expect("frame statistics have a draw duration"),
-                                reasons,
-                            ));
-                        }
+                            let (layout, draw) =
+                                layout_time.zip(draw_time).expect("timed viewport");
+                            Some((viewport, layout, draw, reasons))
+                        } else {
+                            None
+                        };
                         last_offscreen = offscreen_due;
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
@@ -1434,24 +1416,24 @@ impl<W: WindowManager> Runtime<W> {
                             next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
-                        gpu_deadline = Some(Instant::now() + FRAME_TIMEOUT);
+                        gpu = Some(Submission {
+                            deadline: Instant::now() + FRAME_TIMEOUT,
+                            source,
+                            lock: self.control.lock_id(),
+                            measure,
+                        });
                     }
-                    Err(e) if gpu_copy.is_some() && !is_device_lost(e.as_ref()) => {
-                        eprintln!("axial: failed to copy into DMA-BUF: {e}");
-                        self.control.finish_gpu_copy(None);
-                    }
+                    Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) if capture => {
-                        self.control
-                            .finish_screencopy(output_id, None, Duration::ZERO);
-                        if local {
+                        self.control.fail_copy(source);
+                        if gpu_copy {
+                            eprintln!("axial: failed to copy into DMA-BUF: {e}");
+                        } else if local {
                             self.controls.complete(output_id, Err(e))?;
-                        } else if is_device_lost(e.as_ref()) {
-                            return Err(e);
                         } else {
                             screens[output_id].retry.failed(e)?;
                         }
                     }
-                    Err(e) if is_device_lost(e.as_ref()) => return Err(e),
                     Err(e) => {
                         screens[screen_id].dirty = true;
                         screens[screen_id].retry.failed(e)?;
@@ -1464,7 +1446,7 @@ impl<W: WindowManager> Runtime<W> {
             self.control.flush()?;
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
-            let wake = if gpu_deadline.is_none() && !self.stop {
+            let wake = if gpu.is_none() && !self.stop {
                 if offscreen_due || due.is_some() {
                     Some(now)
                 } else if wants_primary && output.is_none() && screens[0].retry.after.is_none() {
@@ -1475,12 +1457,12 @@ impl<W: WindowManager> Runtime<W> {
             } else {
                 None
             };
-            if self.stop && gpu_deadline.is_none() && flip_deadline.is_none() {
+            if self.stop && gpu.is_none() && flip_deadline.is_none() {
                 return Ok(());
             }
             timeout = [
                 animation_deadline,
-                gpu_deadline,
+                gpu.as_ref().map(|job| job.deadline),
                 flip_deadline,
                 pause_deadline,
                 screens
