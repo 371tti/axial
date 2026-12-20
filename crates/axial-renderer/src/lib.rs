@@ -78,11 +78,12 @@ impl ImportedTexture {
 
 pub type TextureRef = Rc<Texture>;
 
-pub enum Content {
+#[derive(PartialEq)]
+pub enum Content<T = TextureRef> {
     Solid([f32; 4]),
-    Texture(TextureRef, f32),
+    Texture(T, f32),
     /// Disjoint rectangles in logical output pixels, sampled from one snapshot.
-    Blur(Vec<[f32; 4]>),
+    Blur(Rc<[[f32; 4]]>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -150,11 +151,12 @@ pub struct Transition {
     pub easing: BezierSample,
 }
 
-pub struct DrawItem {
+#[derive(PartialEq)]
+pub struct DrawItem<T = TextureRef> {
     pub rect: [f32; 4],
     pub transition: Option<Transition>,
     pub uv: [[f32; 2]; 4],
-    pub content: Content,
+    pub content: Content<T>,
     pub shader: ShaderId,
     pub parameters: [f32; 4],
 }

@@ -83,20 +83,8 @@ pub struct Frame<'a> {
     pub revision: Revision,
 }
 
-struct Placement {
-    rect: [f32; 4],
-    uv: [[f32; 2]; 4],
-    transition: Option<Transition>,
-    shader: ShaderId,
-    parameters: [f32; 4],
-    content: Material,
-}
-
-enum Material {
-    Solid([f32; 4]),
-    Texture(u64, f32),
-    Blur(Vec<[f32; 4]>),
-}
+// Retain geometry and immutable blur regions, never a texture or its buffer lease.
+type Placement = DrawItem<u64>;
 
 // Both endpoints bound every interpolated edge for a non-overshooting curve.
 // Compute this envelope before clipping: both endpoints can lie off screen.
@@ -119,6 +107,23 @@ fn coverage(rect: [f32; 4], transition: Option<Transition>, blur: Option<&[[f32;
 }
 
 impl DrawItem {
+    fn placement(&self) -> Placement {
+        Placement {
+            rect: self.rect,
+            uv: self.uv,
+            transition: self.transition,
+            shader: self.shader,
+            parameters: self.parameters,
+            content: match &self.content {
+                Content::Solid(c) => Content::Solid(*c),
+                Content::Texture(t, a) => Content::Texture(t.history.revision, *a),
+                Content::Blur(regions) => Content::Blur(regions.clone()),
+            },
+        }
+    }
+}
+
+impl<T> DrawItem<T> {
     pub(super) fn coverage(&self) -> [f32; 4] {
         coverage(
             self.rect,
@@ -135,7 +140,7 @@ impl Placement {
     // Only an unchanged standard quad can map changed texels directly back
     // to output pixels. Include one texel of support for linear filtering.
     fn patch(&self, item: &DrawItem) -> Option<[f32; 4]> {
-        let (Material::Texture(old, a), Content::Texture(texture, b)) =
+        let (Content::Texture(old, a), Content::Texture(texture, b)) =
             (&self.content, &item.content)
         else {
             return None;
@@ -165,44 +170,21 @@ impl Placement {
         let [x, y, w, h] = item.rect;
         Some([x + l * w, y + t * h, (r - l) * w, (b - t) * h])
     }
-
-    fn matches(&self, item: &DrawItem) -> bool {
-        self.rect == item.rect
-            && self.uv == item.uv
-            && self.transition == item.transition
-            && self.shader == item.shader
-            && self.parameters == item.parameters
-            && match (&self.content, &item.content) {
-                (Material::Solid(a), Content::Solid(b)) => a == b,
-                (Material::Texture(old, a), Content::Texture(t, b)) => {
-                    *old == t.history.revision && a == b
-                }
-                (Material::Blur(a), Content::Blur(b)) => a == b,
-                _ => false,
-            }
-    }
 }
 
 impl Layer {
     fn matches(&self, items: &[DrawItem], overlay: bool) -> bool {
         self.snapshot.len() == items.len() + usize::from(overlay)
-            && self.snapshot.iter().zip(items).all(|(a, b)| a.matches(b))
+            && self
+                .snapshot
+                .iter()
+                .zip(items)
+                .all(|(a, b)| *a == b.placement())
     }
 
     fn remember(&mut self, items: &[DrawItem]) {
         self.snapshot.clear();
-        self.snapshot.extend(items.iter().map(|item| Placement {
-            rect: item.rect,
-            uv: item.uv,
-            transition: item.transition,
-            shader: item.shader,
-            parameters: item.parameters,
-            content: match &item.content {
-                Content::Solid(c) => Material::Solid(*c),
-                Content::Texture(t, a) => Material::Texture(t.history.revision, *a),
-                Content::Blur(regions) => Material::Blur(regions.clone()),
-            },
-        }));
+        self.snapshot.extend(items.iter().map(DrawItem::placement));
     }
 }
 
@@ -303,7 +285,7 @@ impl Layer {
         };
         // Retain a common suffix across insertions and removals.
         let unchanged = |a: &Placement, b: &DrawItem| {
-            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && a.matches(b)
+            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && *a == b.placement()
         };
         let suffix = old
             .iter()
@@ -325,14 +307,7 @@ impl Layer {
                 continue;
             }
             if let Some(a) = a {
-                changed(coverage(
-                    a.rect,
-                    a.transition,
-                    match &a.content {
-                        Material::Blur(regions) => Some(regions),
-                        _ => None,
-                    },
-                ));
+                changed(a.coverage());
             }
             if let Some(b) = b {
                 changed(b.coverage());

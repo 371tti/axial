@@ -1237,7 +1237,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let modified = server.desktop.draw(&layout)?;
-    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects == &[[11.,10.,4.,4.]])));
+    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects.as_ref() == [[11.,10.,4.,4.]])));
     let image = server.renderer.render_offscreen(
         &mut source_state,
         RenderTargetId::SECOND,
@@ -1272,7 +1272,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let panel = server.desktop.draw(&layout)?;
-    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects == &[[11.,10.,4.,4.]])));
+    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects.as_ref() == [[11.,10.,4.,4.]])));
     kde.unset(&child);
     child.commit();
     root.commit();

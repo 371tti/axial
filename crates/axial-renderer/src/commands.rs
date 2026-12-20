@@ -688,7 +688,7 @@ impl Renderer {
                     &[],
                 );
                 let rects = match &item.content {
-                    Content::Blur(regions) => regions.as_slice(),
+                    Content::Blur(regions) => regions.as_ref(),
                     _ => slice::from_ref(&item.rect),
                 };
                 for &rect in rects {

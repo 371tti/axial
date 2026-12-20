@@ -90,11 +90,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..quad(white.clone(), 0.)
         },
         DrawItem {
-            content: Content::Blur(vec![[1916., 0., 8., 8.]]),
+            content: Content::Blur([[1916., 0., 8., 8.]].into()),
             ..quad(white.clone(), 0.)
         },
         DrawItem {
-            content: Content::Blur(vec![[1916., 8., 8., 8.]]),
+            content: Content::Blur([[1916., 8., 8., 8.]].into()),
             ..quad(white, 0.)
         },
     ];
@@ -375,11 +375,11 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             DrawItem::new([30., 20., 5., 5.], Content::Solid([1., 0., 0., 1.])),
             DrawItem::new(
                 [21., 15., 10., 20.],
-                Content::Blur(vec![[21., 15., 10., 20.]]),
+                Content::Blur([[21., 15., 10., 20.]].into()),
             ),
             DrawItem::new(
                 [29., 15., 16., 20.],
-                Content::Blur(vec![[29., 15., 16., 20.]]),
+                Content::Blur([[29., 15., 16., 20.]].into()),
             ),
         ];
         for t in [0., 0.5, 1.] {
