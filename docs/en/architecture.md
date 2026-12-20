@@ -81,7 +81,8 @@ Use inotify to detect saved `config.yaml` replacement in the same directory. SIG
 
 Apply startup overrides and validation to the entire file and compare it with the running configuration. Keep the previous settings if preparation fails. Only applied changes update the baseline for the next comparison.
 
-- Live settings are `theme`, `accent`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders`. Preserve Windows, Viewports, focus, and connected Seats. Changing animation settings finishes active transitions at their target Rects.
+- Keep existing windows and focus when applying [live settings](guide/settings.md#session-settings). Finish active transitions at their target Rects when animation settings change.
+- The session sets `capture` at startup. With capture enabled, stopping [RD](remote-desktop.md) or changing its listen address disconnects clients of the managed server. Disabling [MCP](axial-mcp.md) releases its capture connections and seats. Keep viewports that still have other users.
 - Update keymaps and repeat settings on every Seat together with WM repeat handling. Compare recompiled shaders even when paths stay the same. Switch to the prepared pipelines once the GPU finishes its work.
 - Other settings take effect at restart. Saving `theme` and `grid` together applies `theme` and keeps `grid` pending across saves. Reverting it to the running value clears the pending change.
 - Log the applied and pending fields, unchanged status, or failure reason and send an asynchronous desktop notification. If the label style in `wmc.yaml` fails to load, keep the previous style and warn. WMC reads UI settings when the panel opens.

@@ -2,13 +2,51 @@
 
 [日本語](../../jp/guide/settings.md) · [User Guide](../guide.md)
 
+[Settings window](#settings-window) · [Configuration files](#choosing-a-configuration-file) · [Shortcuts](#shortcuts) · [Remote access](#remote-access) · [Keyboard](#keyboard-and-japanese-input) · [Displays](#multiple-physical-outputs)
+
+## Settings window
+
+Press **Super + /**, type `settings` and press **Enter**. If you changed Mod, use that key instead of Super. You can also run `axial settings` or choose **Axial Settings** in the app launcher.
+
+<img src="../../assets/screenshots/settings.png" width="720" alt="Previewing borders and corner radius in Appearance">
+
+Each Wayland session has one Settings window. Run `settings` again to return to your current page or `info` to see the version and project details. To edit a different file, close the window first and run `axial settings --config FILE`.
+
+Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
+
+Select **Guide** in the upper right to open the relevant section on GitHub. On the **Shaders** page, **Shader guide** opens the [configuration example and Slang function reference](#border-and-grid-shaders).
+
+| Section | Controls |
+|---|---|
+| Appearance | **Fixed** lets you choose the accent and unfocused border colors separately. **Desktop** takes the accent from the [Shell colors](#follow-the-shell-colors). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
+| Motion | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
+| Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
+| Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
+| Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
+| Applications | Choose [applications and launch keys](#applications-and-launch-keys) for the terminal, screenshots, media controls and command palette. |
+| [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
+| Shaders | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
+
+Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+
+**Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
+
+### Applications and launch keys
+
+In **Applications**, select a row and choose **Apply** to confirm. **Cancel** or **Esc** discards the edit. To delete a binding, open its row and choose **Remove**.
+
+- **Terminal** changes the terminal and its shortcut together. The default **Mod + Enter** binding is separate. Edit it under **Launch and media keys**.
+- **Screenshot editor** accepts a command that reads PNG from standard input. Choose **Save directly** for automatic saving. A custom Print Screen binding takes precedence.
+- Under **Launch and media keys → Add**, enter a key such as `Mod+E`. With **Launch**, type the start of an executable name for suggestions. Enter arguments as in `foot --title "My terminal"`. Quote arguments that contain spaces or start with `#`. There is no shell expansion. Choose **Media** for volume and playback controls or **Unbind** to disable a media key’s default action.
+- Under **Command palette → Add**, choose a shortcut and the initial text. Presets such as **Move** include a trailing space so you can type a target immediately.
+
 ## Choosing a configuration file
 
 Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or relative. Create only the files you need. Omitted fields use defaults.
 
 | File | Settings | Read at |
 |---|---|---|
-| [config.yaml](../../../config.yaml) | Outputs, input, Seats, Shell, capture, RD autostart, WM controls and drawing | Session startup, with selected settings reloaded on save |
+| [config.yaml](../../../config.yaml) | Outputs, input, Seats, Shell, capture, RD, MCP, WM controls and drawing | Session startup, with selected settings reloaded on save |
 | [wmc.yaml](../../../wmc.yaml) | Panel keys and history, shared font and colors for the panel and labels | Each panel launch. Labels update at session startup and on reload |
 | [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
 
@@ -140,40 +178,7 @@ shortcuts:
 
 Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pause`, `play`, `pause`, `stop`, `previous`, and `next`. Devices that send only custom HID reports or `REL_DIAL` are not supported.
 
-## Settings window
-
-In the app launcher, open **Axial Settings** to edit preferences or **Axial** to see the version and project details. Both use the same diamond icon.
-
-Info and Settings share one window per Wayland session. Press **Mod + /**, type `settings` and press **Enter** to bring that window forward without leaving the settings page you are editing. Use `info` to switch to the Info page.
-
-By default, Settings edits the session’s `config.yaml`. To edit a different file, close the window first, then run `axial settings --config FILE` in a terminal.
-
-Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
-
-Select **Guide** in the upper right to open the relevant section on GitHub. On the **Shaders** page, **Shader guide** opens the [configuration example and Slang function reference](#border-and-grid-shaders).
-
-| Section | Controls |
-|---|---|
-| Appearance | **Fixed** lets you choose the accent and unfocused border colors separately. **Desktop** takes the accent from the [Shell colors](#follow-the-shell-colors). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
-| Motion | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
-| Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
-| Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
-| Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
-| Applications | Choose [applications and launch keys](#applications-and-launch-keys) for the terminal, screenshots, media controls and command palette. |
-| Shaders | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
-
-Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once modifiers are released. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
-
-**Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
-
-### Applications and launch keys
-
-In **Applications**, select a row and choose **Apply** to confirm. **Cancel** or **Esc** discards the edit. To delete a binding, open its row and choose **Remove**.
-
-- **Terminal** changes the terminal and its shortcut together. The default **Mod + Enter** binding is separate. Edit it under **Launch and media keys**.
-- **Screenshot editor** accepts a command that reads PNG from standard input. Choose **Save directly** for automatic saving. A custom Print Screen binding takes precedence.
-- Under **Launch and media keys → Add**, enter a key such as `Mod+E`. With **Launch**, type the start of an executable name for suggestions. Enter arguments as in `foot --title "My terminal"`. Quote arguments that contain spaces or start with `#`. There is no shell expansion. Choose **Media** for volume and playback controls or **Unbind** to disable a media key’s default action.
-- Under **Command palette → Add**, choose a shortcut and the initial text. Presets such as **Move** include a trailing space so you can type a target immediately.
+## Window appearance
 
 ### Window corners
 

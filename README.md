@@ -17,3 +17,23 @@ Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインスト�
 <p align="center">
   <a href="docs/README.md"><strong>ドキュメント / Documentation →</strong></a>
 </p>
+
+[![Super を押して見渡したデスクトップ。左の設定画面は Iris、右の端末は Atlas が別々の MCP 接続から操作している](docs/assets/screenshots/overview.png)](docs/assets/screenshots/overview.png)
+
+**Super** を押すと、ほかの Viewport の枠が見えます。左の **Design** と右の **Editor** は MCP で開いた作業画面です。[枠と同じ色のカーソル](docs/assets/screenshots/mcp-cursors.png)に、それぞれを操作する Seat の名前（Iris、Atlas）が付きます。
+
+<table>
+  <tr>
+    <th width="50%">設定画面 / Settings</th>
+    <th width="50%">コマンドパレット / WMC</th>
+  </tr>
+  <tr>
+    <td>
+      <a href="docs/assets/screenshots/settings.png"><img src="docs/assets/screenshots/settings.png" alt="枠の色と角の丸みをプレビューする Appearance 画面"></a>
+    </td>
+    <td>
+      <a href="docs/assets/screenshots/command-palette.png"><img src="docs/assets/screenshots/command-palette.png" alt="Super + / で開くコマンドの補完候補"></a>
+      <a href="docs/assets/screenshots/layout-preview.png"><img src="docs/assets/screenshots/layout-preview.png" alt="call で設定画面と端末を左右に並べるプレビュー"></a>
+    </td>
+  </tr>
+</table>

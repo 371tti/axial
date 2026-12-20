@@ -95,28 +95,38 @@ The same rules apply vertically. Minimized, maximized and fullscreen windows do 
 
 ## WMC
 
-Press **Mod + M** and type part of the app name or window title. Cycle through matches with **Tab / Shift + Tab**. Press **Enter** to apply the preview or **Esc** to cancel. Use **↑ / ↓** for command history. Press **Mod + /** to see command names and descriptions before typing. The list scrolls when the selection moves out of view.
+Press **Mod + /** to open the command palette. Commands and descriptions appear before you type. Search for a window by part of its app name or title.
 
-You can also click suggestions. Press **Mod + /**, click `resize`, choose a window and type `50vw 100vh` to preview a half-width, full-height window. The diagram shows the number of grid columns and rows. Press **Enter** to apply the change.
+![The command palette with call selected](../../assets/screenshots/command-palette.png)
 
-| Keys | What moves |
+| Keys | Action |
 |---|---|
-| Mod + M (`move`) | The camera moves only as far as needed to show the whole window. |
-| Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
-| Mod + / | Open the command list. |
+| **Mod + M** (`move`) | Move the camera just enough to show the whole window |
+| **Mod + C** (`call`) | Bring windows to the current viewport. One window fills the grid |
+| **Tab** / **Shift + Tab** | Select the next or previous match. You can also click a suggestion |
+| **↑** / **↓** | Browse command history |
+| **Enter** / **Esc** | Apply the preview or cancel |
 
-Press **Mod + /**, type `info` (about Axial), `settings` ([colors and animation](settings.md#settings-window)) or `reload` (reload the session configuration), then press **Enter**.
+**Place Settings and a terminal side by side**
 
-In the diagram, A is `#12` and B is `#24`. To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to place the first window below the second.
+1. Open Axial Settings and Alacritty, then press **Mod + C**.
+2. Type `axial` and press **Tab** to select Settings. Type `|`, then `ala` and press **Tab** to select the terminal. If several windows match, cycle through them with **Tab**.
+3. Check the layout and press **Enter**. Each box shows its width and height in grid cells.
 
-Each window gets at least about 30% of the viewport width. If the row does not fit, it extends to the right.
+![A call preview with Axial Settings on the left and Alacritty on the right](../../assets/screenshots/layout-preview.png)
+
+Replace `|` with `/` to place the first window below the second. Each window in a row gets at least about 30% of the viewport width. If the row does not fit, it extends to the right.
 
 ![Move the camera to B, call B to the current viewport, or arrange A and B side by side or vertically.](../../assets/window-wmc.svg)
+
+From **Mod + /** you can also run `settings` ([Settings](settings.md#settings-window)), `info` (about Axial) or `reload` (reload the session configuration).
 
 <details>
 <summary>Set a position, size or window state, or close an application</summary>
 
-Press **Mod + /** to enter a command. Replace `#12` with the window ID. To distinguish windows of the same app, type `title:` or `pid:` and press **Tab**. See [search and completion](../wmc.md#wmc-search-and-completion).
+Press **Mod + /**, click `resize`, choose a window and type `50vw 100vh` to preview a half-width, full-height window.
+
+Replace `#12` with the window ID. To distinguish windows of the same app, type `title:` or `pid:` and press **Tab**. See [search and completion](../wmc.md#wmc-search-and-completion).
 
 | Command | Result |
 |---|---|

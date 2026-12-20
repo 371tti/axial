@@ -4,13 +4,14 @@
 
 | 日本語 | English |
 |---|---|
-| [インストールと最初の操作](jp/guide.md) | [Installation and first steps](en/guide.md) |
-| [ウィンドウ操作とコマンド](jp/guide/controls.md) | [Window controls and commands](en/guide/controls.md) |
-| [矢印キーの早見表](jp/guide/controls.md#矢印キーの早見表) · [マウス操作](jp/guide/controls.md#マウス操作) · [WMC](jp/guide/controls.md#wmc) | [Arrow keys](en/guide/controls.md#arrow-key-reference) · [Mouse controls](en/guide/controls.md#mouse-controls) · [WMC](en/guide/controls.md#wmc) |
-| [キー・画面・パネルの設定](jp/guide/settings.md) | [Shortcuts, displays and panels](en/guide/settings.md) |
+| [インストール](jp/guide.md) · [最初の操作](jp/guide.md#最初の操作) | [Install Axial](en/guide.md) · [First login](en/guide.md#first-login) |
+| [ウィンドウ操作](jp/guide/controls.md) · [矢印キー](jp/guide/controls.md#矢印キーの早見表) · [マウス](jp/guide/controls.md#マウス操作) | [Window controls](en/guide/controls.md) · [Arrow keys](en/guide/controls.md#arrow-key-reference) · [Mouse](en/guide/controls.md#mouse-controls) |
+| [コマンドパレットで探す・並べる](jp/guide/controls.md#wmc) | [Find and arrange windows with WMC](en/guide/controls.md#wmc) |
+| [設定画面](jp/guide/settings.md) · [キー割り当て](jp/guide/settings.md#ショートカット) · [設定ファイル](jp/guide/settings.md#設定ファイルの選び方) | [Settings](en/guide/settings.md) · [Shortcuts](en/guide/settings.md#shortcuts) · [Configuration files](en/guide/settings.md#choosing-a-configuration-file) |
+| [日本語入力](jp/guide/settings.md#キーボードと日本語入力) · [DMS](jp/guide/settings.md#dux-modular-shelldmsの設定例) · [複数画面](jp/guide/settings.md#複数の物理出力) | [Keyboard and IME](en/guide/settings.md#keyboard-and-japanese-input) · [DMS](en/guide/settings.md#dux-modular-shell-dms-example) · [Displays](en/guide/settings.md#multiple-physical-outputs) |
 | [画面共有とスクリーンショット](jp/guide/sharing.md) | [Screen sharing and screenshots](en/guide/sharing.md) |
-| [リモートデスクトップ](jp/guide/remote-desktop.md) | [Remote desktop](en/guide/remote-desktop.md) |
-| [Viewport・Seat・MCP](jp/guide/viewport.md) | [Viewports, seats and MCP](en/guide/viewport.md) |
+| [Viewport と Seat](jp/guide/viewport.md) · [AI から操作する](jp/guide/viewport.md#axial-mcp) | [Viewports and seats](en/guide/viewport.md) · [Control Axial with MCP](en/guide/viewport.md#axial-mcp) |
+| [リモートデスクトップ](jp/guide/remote-desktop.md) · [接続設定](jp/guide/settings.md#リモートアクセス) | [Remote desktop](en/guide/remote-desktop.md) · [Remote access settings](en/guide/settings.md#remote-access) |
 | [既知の問題と回避策](jp/guide/workarounds.md) | [Known issues and workarounds](en/guide/workarounds.md) |
 
 ## 開発者向け / Development

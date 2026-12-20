@@ -2,37 +2,33 @@
 
 [English](../../en/guide/viewport.md) · [利用ガイド](../guide.md)
 
-Viewport は作業空間の表示範囲、Seat はキーボードやポインターなどの入力をまとめた単位です。複数の Seat で同じ Viewport を操作できます。入力先を割り当てずに Seat だけを確保することもできます。
+**Viewport** はデスクトップのどこを見るかを決めるカメラです。**Seat** はキーボードやポインターなどの入力をまとめた単位です。同じ Viewport を複数の Seat で操作できます。入力先を決めずに Seat だけを確保することもできます。
 
-**Mod を押すと、他の Viewport の枠に名前とアイコンが表示されます。** モニターは物理画面、ロボットは MCP、矢印付きモニターは RD、重なった四角はその他の仮想画面です。既存の画面を共有してもアイコンは変わりません。カーソルの色を枠と見比べると、どの Viewport から操作しているか分かります。
+![Mod を押して見える Design と Editor の枠と、Iris と Atlas のカーソル](../../assets/screenshots/mcp-cursors.png)
 
-ほかの Viewport から見えるカーソルには、操作している Seat の名前が付きます。同じ Viewport を複数の Seat で操作するときは自分の名前も表示されます。
+**Mod** を押すと、ほかの Viewport の枠が表示されます。図では、左の **Design** を **Iris** が、右の **Editor** を **Atlas** が操作しています。画面の名前は枠に、操作している Seat の名前はカーソルに付きます。自分のカーソルにも名前が付くのは、同じ画面を複数の Seat で操作しているときです。
 
-起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は1です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
+ロボットのアイコンは MCP が作った画面です。物理画面はモニター、RD は矢印付きモニター、その他の仮想画面は重なった四角で表示します。既存画面を共有してもアイコンは変わりません。
 
-## Seat の割り当て
-
-予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
-
-## Viewport の取得
-
-既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
-
-- `list` は `OK` に続けて Viewport 名を返します。
-- `create work 1920x1080` は一時 Viewport を作成します。末尾に `mcp` または `rd` を付けると作成元のアイコンを指定できます。入力や取得の権限には影響しません。`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
-- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
+起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を 2 個公開できます。既定は 1 個です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
 
 ## axial-mcp
 
-どちらのインストーラーでも `/usr/bin/axial-mcp` が入り、ChatGPT / Codex に登録できます。
+一時 Viewport も同じデスクトップを映します。**`--input` を許可すると、AI は既存のウィンドウも操作できます。** 画面を見せるだけなら読み取り専用の共有を選びます。
 
-Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホストに、次のコマンドと引数を登録します。ホストが必要なときに別プロセスとして起動し、標準入出力で通信します。Axial の起動設定に常駐コマンドを追加する必要はありません。
+| 目的 | `axial-mcp` の引数 | 最初の操作 |
+|---|---|---|
+| 手元の画面を見せる | `--share-current` | `observe` で最初に共有した画面に固定 |
+| 画面名を選んで見せる | `--viewport DP-5-Viewport` | `observe` |
+| AI に専用のカメラと入力を渡す | `--create 1280x720 --input` | `start` で画面と Seat に名前を付ける |
 
-`./install.sh` で登録に同意すると、実行ユーザーの ChatGPT Desktop と Codex の共有設定に、以下と同じ引数で `axial` が追加されます。自動登録には対話端末、`jq`、Codex CLI（ChatGPT 同梱版も可）が必要です。**一時 Viewport からも既存のウィンドウを閲覧・操作できます。** 更新した Axial にログインし直してからホストを起動してください。
+`capture: true` と `mcp: true` が必要です（いずれも既定）。[設定画面の Remote access](settings.md#リモートアクセス) で MCP をオフにすると、MCP が使用中の画面と Seat を解放します。オンに戻したら操作用には `start` をやり直します。共有済みの画面を再び見せるには `axial-mcp` を起動し直します。
 
-ホストが環境変数を制限すると、`missing XDG_RUNTIME_DIR` で起動に失敗します。`./install.sh` はログイン中の `XDG_RUNTIME_DIR` を明示的に登録します。再実行すると、インストーラーが登録したままの設定に限り、このパスを更新します。登録を変更したらホストで MCP サーバーを再起動してください。
+### ホストに登録する
 
-手動登録には以下の設定を使えます。ホストから `XDG_RUNTIME_DIR` が引き継がれない場合は、サーバーの環境変数に `printenv XDG_RUNTIME_DIR` の出力を設定してください。開発ビルドを使う場合は `command` を `target/release/axial-mcp` の絶対パスに変更してください。Axial 本体と RD サーバーも同じビルドに更新してからセッションを開始します。
+どちらのインストーラーでも `/usr/bin/axial-mcp` が入ります。ChatGPT Desktop と Codex の共有設定への登録を許可すると、下の例と同じ引数で登録されます。自動登録には対話端末、`jq`、Codex CLI（ChatGPT 同梱版も可）が必要です。
+
+手動で登録する場合は、Axial と同じユーザーで動く MCP ホストに次の設定を追加します。ホストが必要なときにプロセスを起動し、標準入出力で通信します。
 
 ```json
 {
@@ -45,16 +41,18 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 }
 ```
 
-- 既定の `capture: true` と `mcp: true` が必要です。設定で MCP を再度有効にした後は、操作用には `start` をやり直します。一度共有した既存画面を再び見せるには `axial-mcp` を起動し直します。
-- 手元の画面を見せるだけなら `"args": ["--share-current"]` で起動し、`observe` から始めます。最初の共有時の画面に固定され、Seat は使いません。名前で選ぶ場合は代わりに `["--viewport", "DP-5-Viewport"]` を指定します。
+登録後、Axial にログインした状態でホストの MCP サーバーを再起動します。`missing XDG_RUNTIME_DIR` と表示されたら、Axial 内の端末で `printenv XDG_RUNTIME_DIR` を実行し、その値をホストのサーバー環境変数に設定してください。インストーラーを再実行すると、手動変更していない自動登録のパスを更新できます。
+
+### 操作用の画面を使う
+
 - `--create` と併用する `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
 - 上の設定では `start` に `{"viewport":"docs-review","seat":"Editor"}` を渡して作業画面を作ります。入力を許可しない場合は `seat` を省きます。推奨は 1280×720 です。必要なら作成時に `"size":[1921,1081]` のように指定できます。長辺 3840、短辺 2160 ピクセルまでで、縦画面にも対応します。
 - `--input` では `viewports` で各画面の名前、解像度、位置、倍率、表示範囲が分かります。`work` が操作中の画面です。一覧の名前から他の画面を開くことはできません。
-- `windows` で ID を調べ、`wmc` の `move #12` で対象を表示します。目で探すなら 画面の解像度と見たい範囲に合わせて `viewport` で倍率を調整します。[ズームの操作例](../axial-mcp.md#ズームで目的の場所を探す)も参照してください。
+- `windows` で ID を調べ、`wmc` の `move #12` で対象を表示します。目で探すなら画面の解像度と見たい範囲に合わせて `viewport` で倍率を調整します。[ズームの操作例](../axial-mcp.md#ズームで目的の場所を探す)も参照してください。
 - 操作前に `observe` で画面を取得します。`act` には拡縮後の画像の左上を基準とするピクセル座標を渡します。操作ごとに `wait` または `observe` で結果と次の観察 ID を取得します。
 - 作業画面に加えて手元も見せるには引数に `--share-current` を加え、`observe` に `{"source":"shared"}` を渡します。`wait` は同じ画面を待ちます。共有画像の ID では操作できません。`observe({})` で作業画面を見直してから操作します。
 - `act` の `actions` には、対応する入力欄に確定する `{"op":"text","text":"日本語 🙂"}` や、時間をかけて移動する `{"op":"move","x":400,"y":300,"duration_ms":250}` も指定できます。
-- 一時 Viewport も既存の Window を共有します。ホストに画面を渡せる環境でのみ使い、外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
+- 外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
 
 ## Viewport 操作 GUI
 
@@ -70,6 +68,18 @@ python3 tools/viewport.py --claim bob
 3. もう一つの端末から別名で起動し、同じ `work` に **Attach** すると複数 Seat を試せます。終了時は各 Seat を **Detach** し、不要な画面を **Destroy** します。
 
 固定 Seat を使う場合は `--agent alice` で起動した環境で `python3 tools/viewport.py --socket axial-alice.sock` を実行します。プレビューは確認用で、約 150 ms ごとに最新画像を要求します。
+
+## Seat の割り当て
+
+予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
+
+## Viewport の取得
+
+既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
+
+- `list` は `OK` に続けて Viewport 名を返します。
+- `create work 1920x1080` は一時 Viewport を作成します。末尾に `mcp` または `rd` を付けると作成元のアイコンを指定できます。入力や取得の権限には影響しません。`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
+- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
 
 ## ソケット仕様
 
@@ -88,7 +98,7 @@ python3 tools/viewport.py --claim bob
 | `detach` | 入力先を外し、Seat と Viewport は残す |
 | `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
 | `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
-| `view X Y` | 割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
+| `view X Y` | 追加 Seat で割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
 | `move X Y` | 画面内の絶対座標に移動 |
 | `motion DX DY` | Seat に相対移動量を送信。右・下が正で小数も指定可能 |
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
