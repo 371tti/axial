@@ -1,6 +1,5 @@
-use std::{io::Write, ops::Range};
+use std::ops::Range;
 
-mod resize;
 mod search;
 pub use search::{complete, complete_command, complete_ranked};
 
@@ -51,6 +50,20 @@ pub enum Layout {
     Horizontal(Vec<Element>),
     Vertical(Vec<Element>),
     Overlay(Vec<Element>),
+}
+
+fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
+    let mut args = args.split_whitespace();
+    let width = Length::parse(args.next().ok_or("Expected width or full")?)?;
+    let height = args.next().map(Length::parse).transpose()?;
+    if args.next().is_some() {
+        return Err("Expected resize <window> <width> [height]".into());
+    }
+    Ok(match (width, height) {
+        (Length::Full, None) => [Some(Length::Full); 2],
+        (Length::Vh(_), None) => [None, Some(width)],
+        _ => [Some(width), height],
+    })
 }
 
 pub fn parse(input: &str) -> Result<Command, String> {
@@ -125,7 +138,7 @@ impl<'a> Parser<'a> {
                 if !self.peek().is_some_and(char::is_whitespace) {
                     return self.fail("expected width or full");
                 }
-                Ok(Command::Resize(id, resize::dimensions(&self.s[self.i..])?))
+                Ok(Command::Resize(id, dimensions(&self.s[self.i..])?))
             }
             Some("call") => {
                 let root = self.layout(0)?;
@@ -311,7 +324,6 @@ fn has_window(x: &Layout) -> bool {
 pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
     let mut plan = Plan {
         revision: state.revision,
-        viewport: state.viewport,
         view: state.view,
         kind: PlanKind::Layout,
         tiles: vec![],
@@ -319,41 +331,56 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
     if state.grid.contains(&0) {
         return Err("grid dimensions must be positive".into());
     }
-    match command {
+    match *command {
         Command::Move(id) => {
-            let w = window(state, *id)?;
-            plan.kind = PlanKind::Move(state.view.revealing(w.rect, state.grid, None));
+            let (_, focus) = activation_group(
+                id,
+                state.windows.iter().filter_map(|w| {
+                    let (parent, modal) = w.parent?;
+                    (!w.minimized).then_some((parent, w.id, modal))
+                }),
+            );
+            plan.kind = PlanKind::Move(state.view.revealing(
+                window(state, focus)?.rect,
+                state.grid,
+                None,
+            ));
             plan.tiles.push(Tile {
-                id: Some(*id),
-                rect: w.rect,
+                id: Some(id),
+                rect: window(state, id)?.rect,
             });
         }
         Command::Window(id, action) => {
-            let w = window(state, *id)?;
-            plan.kind = PlanKind::Window(*action);
+            plan.kind = PlanKind::Window(action);
             plan.tiles.push(Tile {
-                id: Some(*id),
-                rect: state.action_rect(w, *action)?,
+                id: Some(id),
+                rect: state.action_rect(window(state, id)?, action)?,
             });
         }
         Command::Place(id, origin) => {
             plan.kind = PlanKind::Place;
-            let w = window(state, *id)?;
-            let size = resize::rect(state, w, [None; 2])?.size();
-            let target = Rect::new(*origin, size).ok_or("World overflow")?;
-            plan.tiles.push(Tile {
-                id: Some(*id),
-                rect: target.centered_on(target, state.grid),
-            });
+            let w = window(state, id)?;
+            let size = w
+                .limits
+                .resize(w.rect, state.view, state.grid, [None; 2])?
+                .size();
+            let target = Rect::new(origin, size).ok_or("World overflow")?;
+            let rect = target.centered_on(target, state.grid);
+            if let Some(fill) = w.fill
+                && (size != w.rect.size() || fill.moved(w.rect, rect).is_none())
+            {
+                return Err("Invalid move of a maximized or fullscreen window".into());
+            }
+            plan.tiles.push(Tile { id: Some(id), rect });
         }
         Command::Resize(id, dimensions) => {
-            let w = window(state, *id)?;
-            plan.tiles.push(Tile {
-                id: Some(*id),
-                rect: resize::rect(state, w, *dimensions)?,
-            });
+            let w = window(state, id)?;
+            let rect = w
+                .limits
+                .resize(w.rect, state.view, state.grid, dimensions)?;
+            plan.tiles.push(Tile { id: Some(id), rect });
         }
-        Command::Call(layout) => {
+        Command::Call(ref layout) => {
             let measured = Measured::new(layout, state)?;
             let area = state
                 .view
@@ -362,7 +389,24 @@ pub fn plan(command: &Command, state: &State) -> Result<Plan, String> {
             measured.emit(state.grid, area, &mut plan.tiles);
         }
     }
-    state.validate(&plan)?;
+    if matches!(plan.kind, PlanKind::Place | PlanKind::Layout) {
+        let mut ids = std::collections::HashSet::new();
+        for tile in &plan.tiles {
+            if !tile.rect.aligned(state.grid) {
+                return Err("Invalid grid rectangle".into());
+            }
+            let Some(id) = tile.id else { continue };
+            if !ids.insert(id) {
+                return Err("Duplicate window".into());
+            }
+            if !window(state, id)?.limits.accepts(tile.rect) {
+                return Err("Window size outside client constraints".into());
+            }
+        }
+        if ids.is_empty() {
+            return Err("Select a window".into());
+        }
+    }
     Ok(plan)
 }
 fn window(s: &State, id: u64) -> Result<&Window, String> {
@@ -495,20 +539,8 @@ fn distribute(children: &[Measured], axis: usize, mut remaining: u32) -> Vec<u32
     sizes
 }
 
-pub fn execute(
-    plan: &Plan,
-    command: &str,
-    history_limit: usize,
-    writer: impl Write,
-) -> std::io::Result<()> {
-    axial_management::send(
-        writer,
-        &Execution {
-            plan: plan.clone(),
-            command: command.to_owned(),
-            history_limit,
-        },
-    )
+pub fn resolve(command: &str, state: &State) -> Result<Plan, String> {
+    plan(&parse(command)?, state)
 }
 
 #[cfg(test)]
@@ -665,6 +697,9 @@ mod tests {
         let p = layout("call Firefox#12:4 | Alacritty#24", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect.size()[0], 40);
         assert!(layout("call Firefox#12 | Firefox#12", &s).is_err());
+        let mut limited = s.clone();
+        limited.windows[1].limits.max[0] = 50;
+        assert!(resolve("call #12 | #24", &limited).is_err());
         assert!(layout("call Firefox#12:1 | Alacritty#24", &s).is_err());
 
         let mut overflow = s.clone();
@@ -681,20 +716,16 @@ mod tests {
         let moved = layout("move #12", &outside).expect("valid move");
         assert_eq!(moved.destination(), Rect::new([20, -20], s.view.size()));
         assert_eq!(moved.tiles[0].rect, outside.windows[0].rect);
-        outside.validate(&moved).expect("preview matches execution");
     }
 
     #[test]
     fn window_actions_preview_only_the_named_target_and_reject_extra_tiles() {
         let mut s = state();
         let original = s.windows[0].rect;
-        let mut full = layout("fullscreen Firefox#12", &s).expect("window fits");
+        let full = layout("fullscreen Firefox#12", &s).expect("window fits");
         assert_eq!(full.tiles[0].rect, s.view);
-        full.tiles.push(Tile {
-            id: Some(24),
-            rect: s.windows[1].rect,
-        });
-        assert!(s.validate(&full).is_err());
+        assert_eq!(full.tiles.len(), 1);
+        assert!(parse("fullscreen #12 #24").is_err());
         for (name, mode) in [
             ("close", CloseMode::Request),
             ("disconnect", CloseMode::Disconnect),
@@ -703,7 +734,7 @@ mod tests {
             let plan = layout(&format!("{name} #12"), &s).expect("one target");
             assert_eq!(plan.kind, PlanKind::Window(WindowAction::Close(mode)));
             assert_eq!(plan.tiles[0].rect, original);
-            s.validate(&plan).expect("valid preview");
+
             assert!(parse(&format!("{name} #12 #24")).is_err());
         }
         s.windows[0].rect = s.view;
@@ -719,23 +750,18 @@ mod tests {
     }
 
     #[test]
-    fn stale_or_modified_transaction_is_rejected_as_a_whole() {
+    fn move_reveals_the_frontmost_modal_descendant_without_changing_the_named_target() {
         let mut s = state();
-        let mut moved =
-            plan(&Command::Move(12), &s).expect("test command must produce a layout plan");
-        moved.kind = PlanKind::Move(rect([0; 2], [1; 2]));
-        assert!(s.validate(&moved).is_err());
-        let mut p = layout("call A#12 | B#24", &s).expect("valid layout");
-        s.revision += 1;
-        assert!(s.validate(&p).is_err());
-        p.revision = s.revision;
-        let origin = p.tiles[1].rect.origin();
-        p.tiles[1].rect = rect([origin[0] + 1, origin[1]], p.tiles[1].rect.size());
-        assert!(s.validate(&p).is_err());
-        let origin = p.tiles[1].rect.origin();
-        p.tiles[1].rect = rect([origin[0] - 1, origin[1]], p.tiles[1].rect.size());
-        s.windows[1].limits.min[0] = 70;
-        assert!(s.validate(&p).is_err());
+        s.windows[1].parent = Some((12, true));
+        s.windows[1].rect = rect([130, 0], [20, 20]);
+        let p = layout("move #12", &s).expect("dialog");
+        assert_eq!(p.destination(), Some(rect([30, 0], [120, 80])));
+        assert_eq!(p.tiles[0].id, Some(12));
+        s.windows[1].minimized = true;
+        assert_eq!(
+            layout("move #12", &s).expect("parent").destination(),
+            Some(s.view)
+        );
     }
 
     #[test]

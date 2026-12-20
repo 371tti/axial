@@ -80,6 +80,8 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 
 ## Preview and Commit Consistency
 
-Interprocess communication uses a private pipe inherited as standard input/output, with one JSON object per line. When state changes during input, Core increments the revision and sends Windows in back-to-front order, Viewport, and Grid. The UI renders the same Plan produced by `complete`, `parse`, and `plan`, then passes it to `execute`. Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` holds the resulting Viewport Rect. Preview and execution share this Rect and preserve the Viewport size.
+The UI communicates over inherited private pipes using one JSON object per line. Core binds the session to the Seat and Viewport at launch. When placement state changes, Core advances the revision and sends the stacking order, parent relationships, Viewport and Grid. The UI previews the command and submits its text, the displayed revision and the history limit.
 
-Immediately before applying, Core fetches current state and validates revision, targets, duplicates, coordinate range, grid, and size constraints. If the plan has expired, return the latest state and rejection reason and wait for a new confirmation. On success, WM updates everything in one event handling step and receives Configure responses asynchronously. Do not retain a layout tree.
+Core refreshes the state before committing. A stale revision causes no changes. Core sends the new state and rejection reason and waits for confirmation. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
+
+Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` is the resulting Rect with unchanged dimensions. When a modal child takes focus, `move` reveals that child. No layout tree is retained.

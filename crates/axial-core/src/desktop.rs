@@ -124,6 +124,7 @@ impl DesktopView<'_> {
         } else {
             "Window".into()
         };
+        let parent = self.parent(id).map(|(id, modal)| (id.get(), modal));
         Some(axial_management::Window {
             id: id.get(),
             name,
@@ -131,7 +132,8 @@ impl DesktopView<'_> {
             app,
             process,
             pid,
-            kind: if self.parent(id).is_some_and(|(_, modal)| modal) {
+            parent,
+            kind: if parent.is_some_and(|(_, modal)| modal) {
                 "dialog"
             } else {
                 "normal"

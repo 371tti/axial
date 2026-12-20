@@ -279,7 +279,12 @@ impl AxialWm {
                     .focused_window
                     .map_or(view, |id| self.window(id).rect);
                 if let Some(i) = self.focus_target(from, axis, dir, step == Step::FocusVisible) {
-                    self.raise_in_direction(self.windows[i].id, desktop, (axis, dir), actions);
+                    self.activate(
+                        self.windows[i].id,
+                        desktop,
+                        Activation::Direction(axis, dir),
+                        actions,
+                    );
                 }
             }
             Step::Pan | Step::Carry | Step::PanBoundary => {
@@ -311,8 +316,10 @@ impl AxialWm {
                 let now = Instant::now();
                 for (index, next) in std::iter::once((i, plan.target)).chain(plan.group) {
                     let window = &mut self.windows[index];
-                    window.retarget(self.animation, now);
-                    window.rect = next;
+                    assert!(
+                        window.reposition(next, self.animation, now),
+                        "swap only moves normal windows"
+                    );
                 }
                 actions.push(Action::Redraw);
                 self.reveal_window(desktop, plan.target, Some((axis, dir)), actions);

@@ -4,7 +4,7 @@ mod bindings;
 mod geometry;
 mod keys;
 mod placement;
-use placement::Window;
+use placement::{Activation, Window};
 mod media;
 mod navigation;
 
@@ -239,7 +239,7 @@ impl AxialWm {
         if edges.is_some() {
             actions.push(self.window(id).configure(resizing(true)));
         }
-        self.raise_for_pointer(id, desktop, actions);
+        self.activate(id, desktop, Activation::Pointer, actions);
     }
 
     fn finish(&mut self, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
@@ -578,7 +578,7 @@ impl WindowManager for AxialWm {
                 } else if button == LEFT
                     && let Some(id) = window
                 {
-                    self.raise_for_pointer(id, desktop, actions);
+                    self.activate(id, desktop, Activation::Pointer, actions);
                 }
             }
             Event::PointerButtonRelease { button, last } => {

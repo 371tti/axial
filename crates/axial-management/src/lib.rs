@@ -25,6 +25,8 @@ pub struct Window {
     pub process: String,
     pub pid: Option<u32>,
     pub kind: String,
+    /// Transient parent and whether the parent must yield focus to this window.
+    pub parent: Option<(u64, bool)>,
     pub tag: String,
     pub rect: Rect,
     #[serde(flatten)]
@@ -98,7 +100,6 @@ pub struct Tile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub revision: u64,
-    pub viewport: usize,
     pub view: Rect,
     pub kind: PlanKind,
     pub tiles: Vec<Tile>,
@@ -123,7 +124,7 @@ impl Plan {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Execution {
-    pub plan: Plan,
+    pub revision: u64,
     pub command: String,
     pub history_limit: usize,
 }
@@ -201,10 +202,6 @@ pub fn send(mut writer: impl std::io::Write, value: &impl Serialize) -> std::io:
     writer.flush()
 }
 
-pub fn decode_execution(line: &[u8]) -> std::io::Result<Execution> {
-    Ok(serde_json::from_slice(line)?)
-}
-
 impl State {
     pub fn window(&self, id: u64) -> Option<&Window> {
         self.windows.iter().find(|w| w.id == id)
@@ -217,54 +214,32 @@ impl State {
             .map(|(rect, _)| rect)
             .ok_or("Window cannot fill this viewport")
     }
+}
 
-    /// Check the whole transaction before the WM touches placement or stacking.
-    pub fn validate(&self, plan: &Plan) -> Result<(), &'static str> {
-        if (plan.revision, plan.viewport, plan.view) != (self.revision, self.viewport, self.view) {
-            return Err("Windows changed. Review the new preview and press Enter again.");
-        }
-        if plan.kind != PlanKind::Layout {
-            let [Tile { id: Some(id), rect }] = plan.tiles.as_slice() else {
-                return Err("Expected one window");
-            };
-            let w = self.window(*id).ok_or("Window closed")?;
-            match plan.kind {
-                PlanKind::Move(dest) => {
-                    return (*rect == w.rect
-                        && dest == self.view.revealing(w.rect, self.grid, None))
-                    .then_some(())
-                    .ok_or("Invalid camera movement");
-                }
-                PlanKind::Window(action) => {
-                    return (*rect == self.action_rect(w, action)?)
-                        .then_some(())
-                        .ok_or("Invalid window operation");
-                }
-                _ => {
-                    if let Some(fill) = w.fill
-                        && (rect.size() != w.rect.size() || fill.moved(w.rect, *rect).is_none())
-                    {
-                        return Err("Invalid move of a maximized or fullscreen window");
-                    }
-                }
-            }
-        }
-        let mut ids = std::collections::HashSet::new();
-        for &Tile { id, rect } in &plan.tiles {
-            if !rect.aligned(self.grid) {
-                return Err("Invalid grid rectangle");
-            }
-            let Some(id) = id else { continue };
-            if !ids.insert(id) {
-                return Err("Duplicate window");
-            }
-            if !self.window(id).ok_or("Window closed")?.limits.accepts(rect) {
-                return Err("Window size outside client constraints");
-            }
-        }
-        if ids.is_empty() {
-            return Err("Select a window");
-        }
-        Ok(())
+/// Back-to-front transient family and the topmost modal descendant.
+/// Remove each family once, including for malformed cyclic client relationships.
+pub fn activation_group<I: Copy + Eq + std::hash::Hash>(
+    id: I,
+    links: impl Iterator<Item = (I, I, bool)>,
+) -> (Vec<I>, I) {
+    let mut children = std::collections::HashMap::<_, Vec<_>>::new();
+    for (parent, child, modal) in links {
+        children.entry(parent).or_default().push((child, modal));
     }
+    let mut focus = id;
+    let mut group = vec![id];
+    let mut i = 0;
+    while i < group.len() {
+        let parent = group[i];
+        if let Some(kids) = children.remove(&parent) {
+            if focus == parent
+                && let Some(&(modal, _)) = kids.iter().rev().find(|(_, modal)| *modal)
+            {
+                focus = modal;
+            }
+            group.extend(kids.into_iter().map(|(child, _)| child));
+        }
+        i += 1;
+    }
+    (group, focus)
 }

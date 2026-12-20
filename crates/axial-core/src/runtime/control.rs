@@ -873,11 +873,8 @@ impl<W: WindowManager> Runtime<W> {
                 if op == "windows" {
                     return Ok(serde_json::to_string(&state)?);
                 }
-                // Resolve and validate against this turn's live state, with no UI session.
-                let cmd = axial_wmc::parse(&args.join(" "))?;
-                let plan = axial_wmc::plan(&cmd, &state)?;
-                let actions = self.wm.apply_plan(&view, &plan);
-                self.actions(actions)?;
+                let plan =
+                    self.execute_command(&state, command.trim_start()[op.len()..].trim_start())?;
                 return Ok(serde_json::to_string(&plan)?);
             }
             ("view" | "pan", [_, _]) | ("zoom", [_]) if !primary => {

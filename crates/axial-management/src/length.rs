@@ -62,6 +62,38 @@ impl crate::SizeLimits {
             cells.max(min[i].into()) * u128::from(grid[i])
         })
     }
+
+    pub fn resize(
+        self,
+        rect: crate::Rect,
+        view: crate::Rect,
+        grid: [u32; 2],
+        dimensions: [Option<Length>; 2],
+    ) -> Result<crate::Rect, &'static str> {
+        let lengths = [0, 1].map(|i| dimensions[i].unwrap_or(Length::Pixels(rect.size()[i])));
+        let requested = self.requested_size(view, grid, lengths);
+        let mut origin = rect.origin();
+        let mut size = [0; 2];
+        for i in 0..2 {
+            size[i] = u32::try_from(requested[i]).map_err(|_| "Size too large")?;
+            if lengths[i].fills(i) {
+                origin[i] = view.grid_origin(grid)[i];
+                continue;
+            }
+            let g = grid[i];
+            // Client constraints can leave either edge between grid lines.
+            let step = i128::from(g);
+            let snap = |x: i64| (i128::from(x) + step / 2).div_euclid(step) * step;
+            let lo = if i == 0 {
+                snap(origin[i])
+            } else {
+                // World Y grows upwards. Keep the top edge fixed.
+                snap(rect.end()[i]) - i128::from(size[i])
+            };
+            origin[i] = i64::try_from(lo).map_err(|_| "World overflow")?;
+        }
+        crate::Rect::new(origin, size).ok_or("World overflow")
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for Length {

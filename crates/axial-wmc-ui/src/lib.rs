@@ -1,5 +1,5 @@
 use axial_management::{Plan, Reply, State};
-use axial_wmc::{Candidate, complete_command, execute, parse, plan};
+use axial_wmc::{Candidate, complete_command, resolve};
 use smithay_client_toolkit::reexports::{
     calloop::{EventLoop, channel},
     calloop_wayland_source::WaylandSource,
@@ -227,8 +227,7 @@ impl App {
             }
         }
         self.diagnostic = self.ipc_error.clone();
-        self.plan = parse(&line.text)
-            .and_then(|cmd| plan(&cmd, state))
+        self.plan = resolve(&line.text, state)
             .map_err(|e| {
                 if self.diagnostic.is_none()
                     && !axial_wmc::commands().any(|name| name.starts_with(line.text.trim()))
@@ -253,12 +252,12 @@ impl App {
                 if !self.dirty
                     && let Some(plan) = &self.plan
                 {
-                    match execute(
-                        plan,
-                        &self.editor.line.text,
-                        self.config.history_limit,
-                        io::stdout().lock(),
-                    ) {
+                    let request = axial_management::Execution {
+                        revision: plan.revision,
+                        command: self.editor.line.text.clone(),
+                        history_limit: self.config.history_limit,
+                    };
+                    match axial_management::send(io::stdout().lock(), &request) {
                         Ok(()) => self.pending = true,
                         Err(error) => {
                             self.ipc_error = Some(error.to_string());

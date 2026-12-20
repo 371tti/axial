@@ -1,6 +1,6 @@
 //! Each UI inherits a private pair of pipes. No listening socket or global authority.
 use super::*;
-use axial_management::{Execution, Reply, State, decode_execution, send};
+use axial_management::{Execution, Plan, Reply, State, send};
 use calloop::channel;
 use std::{
     collections::HashMap,
@@ -18,8 +18,7 @@ struct Memory {
 }
 
 impl Memory {
-    fn record(&mut self, execution: Execution) {
-        let ids = execution.plan.tiles.iter().filter_map(|t| t.id).collect();
+    fn record(&mut self, execution: Execution, ids: Vec<u64>) {
         self.history.retain(|(s, _)| *s != execution.command);
         self.history.insert(0, (execution.command, ids));
         self.history.truncate(execution.history_limit);
@@ -141,10 +140,10 @@ impl<W: WindowManager> Runtime<W> {
                     {
                         break;
                     }
-                    let Ok(plan) = decode_execution(&line) else {
+                    let Ok(request) = serde_json::from_slice(&line) else {
                         break;
                     };
-                    if tx.send((seat, pid, Some(plan))).is_err() {
+                    if tx.send((seat, pid, Some(request))).is_err() {
                         return;
                     }
                 }
@@ -217,6 +216,14 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(selected);
     }
 
+    pub(super) fn execute_command(&mut self, state: &State, command: &str) -> Result<Plan> {
+        let plan = axial_wmc::resolve(command, state)?;
+        let view = self.desktop.view_for(&self.control, state.viewport);
+        let actions = self.wm.apply_plan(&view, &plan);
+        self.actions(actions)?;
+        Ok(plan)
+    }
+
     fn management_request(
         &mut self,
         seat: usize,
@@ -240,34 +247,34 @@ impl<W: WindowManager> Runtime<W> {
         let Some(session) = self.management.sessions.remove(&seat) else {
             return Ok(());
         };
-        let applied = session
-            .state
-            .validate(&execution.plan)
-            .map_err(Into::into)
-            .and_then(|()| {
-                self.control.select_seat(seat);
-                let view = self.desktop.view_for(&self.control, session.state.viewport);
-                let actions = self.wm.apply_plan(&view, &execution.plan);
-                let result = self.actions(actions);
-                self.control.select_seat(0);
-                result
-            });
-        if let Err(error) = applied {
-            if session
-                .replies
-                .try_send(Reply::Rejected(error.to_string()))
-                .is_ok()
-            {
-                self.management.sessions.insert(seat, session);
+        let applied = if execution.revision != session.state.revision {
+            Err("Windows changed. Review the new preview and press Enter again.".into())
+        } else {
+            let previous = self.control.selected_seat();
+            self.control.select_seat(seat);
+            let result = self.execute_command(&session.state, &execution.command);
+            self.control.select_seat(previous);
+            result
+        };
+        match applied {
+            Ok(plan) => {
+                self.management
+                    .memory
+                    .entry(seat)
+                    .or_default()
+                    .record(execution, plan.tiles.iter().filter_map(|t| t.id).collect());
+                let _ = session.replies.try_send(Reply::Applied);
             }
-            return Ok(());
+            Err(error) => {
+                if session
+                    .replies
+                    .try_send(Reply::Rejected(error.to_string()))
+                    .is_ok()
+                {
+                    self.management.sessions.insert(seat, session);
+                }
+            }
         }
-        self.management
-            .memory
-            .entry(seat)
-            .or_default()
-            .record(execution);
-        let _ = session.replies.try_send(Reply::Applied);
         Ok(())
     }
 }
@@ -275,23 +282,20 @@ impl<W: WindowManager> Runtime<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axial_management::{Plan, Rect, Tile};
+
     #[test]
     fn history_is_seat_local_bounded_and_invalidated_on_destroy() {
         let mut wm = Management::default();
-        let rect = Rect::default();
+
         for (seat, id) in [(0, 1), (0, 2), (0, 1), (0, 3), (1, 1)] {
-            wm.memory.entry(seat).or_default().record(Execution {
-                plan: Plan {
+            wm.memory.entry(seat).or_default().record(
+                Execution {
                     revision: 1,
-                    viewport: 0,
-                    view: rect,
-                    kind: axial_management::PlanKind::Layout,
-                    tiles: vec![Tile { id: Some(id), rect }],
+                    command: format!("call app#{id}"),
+                    history_limit: 2,
                 },
-                command: format!("call app#{id}"),
-                history_limit: 2,
-            });
+                vec![id],
+            );
         }
         assert_eq!(wm.memory[&0].history[1].0, "call app#1");
         wm.forget(1);

@@ -2,6 +2,12 @@
 use super::*;
 use axial_management::{Fill, Plan, PlanKind, State};
 
+pub(super) enum Activation {
+    Show,
+    Pointer,
+    Direction(usize, i8),
+}
+
 pub(super) struct Window {
     pub(super) id: WindowId,
     pub(super) rect: Rect,
@@ -22,16 +28,9 @@ impl Window {
         }
     }
 
-    fn place(
-        &mut self,
-        rect: Rect,
-        request: ConfigureRequest,
-        animation: AnimationConfig,
-        now: Instant,
-    ) -> Action {
+    fn set_rect(&mut self, rect: Rect, animation: AnimationConfig, now: Instant) {
         self.retarget(animation, now);
         self.rect = rect;
-        self.configure(request)
     }
 
     pub(super) fn configure(&self, mut request: ConfigureRequest) -> Action {
@@ -47,15 +46,44 @@ impl Window {
         !self.minimized && self.fill.is_none()
     }
 
-    fn reposition(&mut self, rect: Rect, animation: AnimationConfig, now: Instant) -> bool {
+    fn arrange(
+        &mut self,
+        rect: Rect,
+        kind: PlanKind,
+        animation: AnimationConfig,
+        now: Instant,
+        actions: &mut Vec<Action>,
+    ) {
+        if kind == PlanKind::Place && self.fill.is_some() {
+            assert!(
+                self.reposition(rect, animation, now),
+                "validated restore rectangle"
+            );
+        } else {
+            let configure = self.fill.take().is_some() || self.rect.size() != rect.size();
+            self.set_rect(rect, animation, now);
+            if configure {
+                actions.push(self.configure(normal_state()));
+            }
+        }
+        if self.minimized {
+            self.set_minimized(false, actions);
+        }
+    }
+
+    pub(super) fn reposition(
+        &mut self,
+        rect: Rect,
+        animation: AnimationConfig,
+        now: Instant,
+    ) -> bool {
         if let Some(fill) = self.fill {
             let Some(moved) = fill.moved(self.rect, rect) else {
                 return false;
             };
             self.fill = Some(moved);
         }
-        self.retarget(animation, now);
-        self.rect = rect;
+        self.set_rect(rect, animation, now);
         true
     }
 
@@ -177,71 +205,36 @@ impl AxialWm {
         actions.push(Action::Focus(id));
     }
 
-    pub(super) fn raise_for_pointer(
-        &mut self,
-        id: WindowId,
-        desktop: &DesktopView<'_>,
-        actions: &mut Vec<Action>,
-    ) {
-        let focus = self.stack(id, desktop, actions);
-        if desktop.focused_window != Some(focus) {
-            actions.push(Action::Focus(Some(focus)));
-            self.seats[desktop.seat].pending_reveal = Some(focus);
-        }
-    }
-
-    pub(super) fn raise_in_direction(
-        &mut self,
-        id: WindowId,
-        desktop: &DesktopView<'_>,
-        direction: (usize, i8),
-        actions: &mut Vec<Action>,
-    ) {
-        let focus = self.stack(id, desktop, actions);
-        if desktop.focused_window != Some(focus) {
-            self.focus(Some(focus), desktop, Some(direction), actions);
-        }
-    }
-
-    fn stack(
+    pub(super) fn activate(
         &mut self,
         id: WindowId,
         desktop: &DesktopView,
+        how: Activation,
         actions: &mut Vec<Action>,
-    ) -> WindowId {
-        // Keep transient children above their parent, including cross-client dialogs.
-        let mut children = std::collections::HashMap::<_, Vec<_>>::new();
-        for w in &self.windows {
-            if !w.minimized
-                && let Some((parent, modal)) = desktop.parent(w.id)
-                && desktop.window(w.id).is_some_and(|v| v.mapped)
-            {
-                children.entry(parent).or_default().push((w.id, modal));
-            }
+    ) {
+        let (group, focus) = axial_management::activation_group(
+            id,
+            self.windows.iter().filter_map(|w| {
+                let (parent, modal) = desktop.parent(w.id)?;
+                (!w.minimized && desktop.window(w.id)?.mapped).then_some((parent, w.id, modal))
+            }),
+        );
+        if self.raise_group(group) {
+            actions.push(Action::Redraw);
         }
-        if !children.contains_key(&id) {
-            if self.raise_one(id) {
-                actions.push(Action::Redraw);
-            }
-            return id;
+        if desktop.focused_window == Some(focus) && !matches!(how, Activation::Show) {
+            return;
         }
-        let mut focus = id;
-        let mut group = vec![id];
-        let mut i = 0;
-        while i < group.len() {
-            let parent = group[i];
-            if let Some(kids) = children.remove(&parent) {
-                if focus == parent
-                    && let Some(&(modal, _)) = kids.iter().rev().find(|(_, modal)| *modal)
-                {
-                    focus = modal;
-                }
-                group.extend(kids.into_iter().map(|(child, _)| child));
+        match how {
+            Activation::Pointer => {
+                actions.push(Action::Focus(Some(focus)));
+                self.seats[desktop.seat].pending_reveal = Some(focus);
             }
-            i += 1;
+            Activation::Direction(axis, dir) => {
+                self.focus(Some(focus), desktop, Some((axis, dir)), actions)
+            }
+            Activation::Show => self.focus(Some(focus), desktop, None, actions),
         }
-        self.raise_group(group, actions);
-        focus
     }
 
     // Back to front. Only the selected window changes rank relative to the others.
@@ -258,14 +251,17 @@ impl AxialWm {
         true
     }
 
-    fn raise_group(&mut self, group: Vec<WindowId>, actions: &mut Vec<Action>) {
+    fn raise_group(&mut self, group: Vec<WindowId>) -> bool {
+        if let [id] = group.as_slice() {
+            return self.raise_one(*id);
+        }
         let rank: std::collections::HashMap<_, _> = group
             .into_iter()
             .enumerate()
             .map(|(index, id)| (id, index))
             .collect();
         self.windows.sort_by_key(|w| rank.get(&w.id).copied());
-        actions.push(Action::Redraw);
+        true
     }
 
     pub(super) fn top(&self, desktop: &DesktopView<'_>, minimized: bool) -> Option<WindowId> {
@@ -302,8 +298,7 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         self.start_window(id, actions).set_minimized(false, actions);
-        let focus = self.stack(id, desktop, actions);
-        self.focus(Some(focus), desktop, None, actions);
+        self.activate(id, desktop, Activation::Show, actions);
     }
 
     pub(super) fn focused_normal_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
@@ -402,11 +397,10 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let animation = self.animation;
-        actions.push(
-            self.window(id)
-                .place(rect, request, animation, Instant::now()),
-        );
+        let window = self.window(id);
+        window.set_rect(rect, animation, Instant::now());
         actions.push(Action::Redraw);
+        actions.push(window.configure(request));
     }
 
     pub(super) fn move_window(
@@ -486,32 +480,16 @@ impl AxialWm {
                 self.window_action(id, action, desktop, &mut actions);
                 return actions;
             }
-            if let PlanKind::Move(target) = plan.kind {
-                if target != plan.view {
-                    self.start_view(desktop).rect = target;
-                }
-                self.start_window(id, &mut actions)
-                    .set_minimized(false, &mut actions);
-                let focus = self.stack(id, desktop, &mut actions);
-                actions.push(Action::Focus(Some(focus)));
+            if let PlanKind::Move(_) = plan.kind {
+                self.show(id, desktop, &mut actions);
                 return actions;
             }
-            if plan.kind == PlanKind::Place && window.fill.is_some() {
-                assert!(
-                    window.reposition(tile.rect, self.animation, now),
-                    "validated restore rectangle"
-                );
-            } else {
-                window.fill = None;
-                actions.push(window.place(tile.rect, normal_state(), self.animation, now));
-            }
-            if window.minimized {
-                window.set_minimized(false, &mut actions);
-            }
+            window.arrange(tile.rect, plan.kind, self.animation, now, &mut actions);
             group.push(id);
         }
         let focus = *group.last().expect("validated layout includes a window");
-        self.raise_group(group, &mut actions);
+        self.raise_group(group);
+        actions.push(Action::Redraw);
         actions.push(Action::Focus(Some(focus)));
         actions
     }
