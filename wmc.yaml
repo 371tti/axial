@@ -1,6 +1,6 @@
 # ~/.config/axial/wmc.yaml
-# WMC reads this file on launch. Axial uses the font for viewport tabs
-# and the accent for viewport outlines, tabs and standard cursors.
+# WMC reads this file on launch. Axial uses the font for viewport tabs and seat tags
+# and the accent for viewport outlines, tabs, seat tags and standard cursors.
 
 font: UDEV Gothic NFLG
 history_limit: 100

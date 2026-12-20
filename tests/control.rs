@@ -100,19 +100,10 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
         "ERR command unavailable"
     );
     let initial = primary.request("info")?;
-    // The projected pointer retains its source viewport's color. Once
-    // interpolation finishes, all three cameras at this origin see the same image.
-    assert_eq!(alice.request("move 16 20")?, "OK");
-    let with_alice = alice.frame("capture")?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while primary.frame("capture")? != with_alice {
-        assert!(
-            Instant::now() < deadline,
-            "projected pointer did not converge"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(with_alice, bob.frame("capture")?);
+    // Coincident cameras see different tags. Only projected seats are named
+    // until a second seat joins the same viewport.
+    let with_alice = primary.frame("capture")?;
+    assert_ne!(with_alice, bob.frame("capture")?);
     assert_eq!(alice.request("view 100 -50")?, "OK");
     let primary_pixels = primary.frame("capture")?;
     let bob_pixels = bob.frame("capture")?;

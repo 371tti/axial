@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::FrameReadback;
+use axial_renderer::{FrameReadback, TextureRef};
 use axial_wl::CaptureSource;
 use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
@@ -42,6 +42,7 @@ struct Agent {
     viewport: Option<usize>,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
+    tag: Option<TextureRef>,
     focus: Option<WlSurface>,
     keys: HashSet<u32>,
     buttons: HashSet<u32>,
@@ -159,7 +160,22 @@ impl<W: WindowManager> Runtime<W> {
         for (&id, view) in &mut self.desktop.views {
             view.style = ViewStyle::new(&self.renderer, id, &view.name, view.icon, style)?;
         }
+        for index in 1..self.controls.seats.len() {
+            let seat = &self.controls.seats[index];
+            self.controls.seats[index].tag = self.seat_tag(seat, seat.viewport)?;
+        }
         Ok(())
+    }
+
+    fn seat_tag(&self, seat: &Agent, viewport: Option<usize>) -> Result<Option<TextureRef>> {
+        let name = seat.owner.as_ref().unwrap_or(&seat.name);
+        viewport
+            .map(|id| {
+                self.desktop.views[&id]
+                    .style
+                    .tag(&self.renderer, self.wm.label_style().0, name)
+            })
+            .transpose()
     }
 
     fn create_viewport(&mut self, name: &str, size: [u32; 2], icon: ViewportIcon) -> Result<usize> {
@@ -254,6 +270,7 @@ impl<W: WindowManager> Runtime<W> {
                 viewport: None,
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
+                tag: None,
                 focus: None,
                 keys: HashSet::new(),
                 buttons: HashSet::new(),
@@ -261,7 +278,7 @@ impl<W: WindowManager> Runtime<W> {
             if index != 0 {
                 self.control.add_seat(&name, keyboard)?;
             }
-            self.assign_viewport(index, viewport);
+            self.assign_viewport(index, viewport)?;
             if index != 0 {
                 self.inputs.push(crate::input::Input::new(
                     keyboard.repeat_delay_ms,
@@ -331,11 +348,16 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) {
+    fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) -> Result<()> {
+        if index != 0 {
+            self.controls.seats[index].tag =
+                self.seat_tag(&self.controls.seats[index], viewport)?;
+        }
         self.controls.seats[index].viewport = viewport;
         self.desktop.dirty |= Damage::WM;
         self.control
             .set_seat_source(index, viewport.map(|id| self.desktop.capture_source(id)));
+        Ok(())
     }
 
     pub(crate) fn input_locked(&self) -> bool {
@@ -633,6 +655,7 @@ impl<W: WindowManager> Runtime<W> {
             desktop.active,
             desktop.pointer,
             &desktop.cursor,
+            desktop.views[&desktop.active].style.primary_tag.as_ref(),
             self.inputs[0].cursor_motion,
         );
         let others = seats
@@ -640,36 +663,43 @@ impl<W: WindowManager> Runtime<W> {
             .zip(&self.inputs)
             .skip(1)
             .filter_map(|(s, input)| {
-                Some((s.viewport?, s.pointer, &s.cursor, input.cursor_motion))
+                Some((
+                    s.viewport?,
+                    s.pointer,
+                    &s.cursor,
+                    s.tag.as_ref(),
+                    input.cursor_motion,
+                ))
             });
-        std::iter::once(primary).chain(others).filter_map(
-            move |(source_id, pointer, image, motion)| {
-                if (locked && desktop.output_for(source_id).is_some())
-                    || matches!(image, CursorImageStatus::Hidden)
-                {
+        let sources = std::iter::once(primary).chain(others);
+        let shared = sources.clone().filter(|s| s.0 == id).nth(1).is_some();
+        sources.filter_map(move |(source_id, pointer, image, tag, motion)| {
+            if (locked && desktop.output_for(source_id).is_some())
+                || matches!(image, CursorImageStatus::Hidden)
+            {
+                return None;
+            }
+            let position = if source_id == id {
+                // Keep each pointer fixed while its own camera is animating.
+                pointer
+            } else {
+                let (source, moving) = camera_for(source_id);
+                let (projected, changing) = motion
+                    .expect("damage processing samples assigned pointers before drawing")
+                    .project(now, source, camera, size);
+                *next_frame |= moving || changing;
+                if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
                     return None;
                 }
-                let position = if source_id == id {
-                    // Keep each pointer fixed while its own camera is animating.
-                    pointer
-                } else {
-                    let (source, moving) = camera_for(source_id);
-                    let (projected, changing) = motion
-                        .expect("damage processing samples assigned pointers before drawing")
-                        .project(now, source, camera, size);
-                    *next_frame |= moving || changing;
-                    if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
-                        return None;
-                    }
-                    projected
-                };
-                Some(Cursor {
-                    position,
-                    image,
-                    viewport: source_id,
-                })
-            },
-        )
+                projected
+            };
+            Some(Cursor {
+                position,
+                image,
+                viewport: source_id,
+                tag: tag.filter(|_| shared || source_id != id),
+            })
+        })
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
@@ -834,7 +864,7 @@ impl<W: WindowManager> Runtime<W> {
                     return Ok(String::new());
                 }
                 self.set_focus(None);
-                self.assign_viewport(index, target);
+                self.assign_viewport(index, target)?;
                 let seat = &mut self.controls.seats[index];
                 seat.focus = None;
                 self.control.pointer_motion(seat.pointer, None, time, None);
@@ -865,7 +895,7 @@ impl<W: WindowManager> Runtime<W> {
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
                         self.control.pointer_motion(seat.pointer, None, time, None);
-                        self.assign_viewport(index, None);
+                        self.assign_viewport(index, None)?;
                     }
                 }
             }

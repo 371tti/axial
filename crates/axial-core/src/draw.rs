@@ -97,6 +97,7 @@ pub(super) struct Cursor<'a> {
     pub position: [f64; 2],
     pub image: &'a CursorImageStatus,
     pub viewport: usize,
+    pub tag: Option<&'a axial_renderer::TextureRef>,
 }
 
 // Keep only identities and placement between frames. In particular a snapshot
@@ -978,6 +979,7 @@ impl Desktop {
                 position: self.pointer,
                 image: &self.cursor,
                 viewport: self.active,
+                tag: None,
             })),
             |_| (layout.render_camera, false),
         )
@@ -1020,16 +1022,14 @@ impl Desktop {
         let first = list.items.len();
         list.cursor_start = Some(first);
         let effect = Effect::default();
+        let mut tags = Vec::new();
         for cursor in cursors {
+            let start = list.items.len();
             let pointer = cursor.position.map(f64::floor);
+            let sprites = &self.views[&cursor.viewport].style.cursors;
             match cursor.image {
                 CursorImageStatus::Hidden => continue,
-                CursorImageStatus::Named(icon) => list.items.push(
-                    self.views[&cursor.viewport]
-                        .style
-                        .cursors
-                        .item(*icon, pointer),
-                ),
+                CursorImageStatus::Named(icon) => list.items.push(sprites.item(*icon, pointer)),
                 CursorImageStatus::Surface(root) => {
                     let hotspot = with_states(root, |states| {
                         states
@@ -1064,7 +1064,14 @@ impl Desktop {
                     result?;
                 }
             }
+            if list.items.len() > start
+                && let Some(texture) = cursor.tag
+                && let Some(item) = sprites.tag(texture, pointer, extent, &tags)
+            {
+                tags.push(item);
+            }
         }
+        list.items.extend(tags);
         list.items[first..].reverse();
         Ok(())
     }
@@ -1098,6 +1105,7 @@ impl Desktop {
                     position: [0, 1].map(|i| p.position[i] + hit.local[i]),
                     image: &self.cursor,
                     viewport: self.active,
+                    tag: None,
                 });
             }
             list.surface(surface, content, rect.map(|v| v as f32));

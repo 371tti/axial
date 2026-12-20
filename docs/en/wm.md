@@ -63,7 +63,7 @@ While Mod is held, attach each peer viewport’s name tab to the top left of its
 
 The outline, tab and standard cursor share a color. The first viewport uses the theme accent. Rotate the OKLCH hue by the golden angle (about 137.5°) per internal viewport ID. Only for near-neutral themes, give additional viewports enough chroma and a lightness range to distinguish them. Choose light or dark ink for tab text and cursor outlines based on luminance.
 
-A projected cursor keeps the color of its source viewport. Seats on the same viewport use the same color. Cursors have no seat labels. Keep the image and hotspot of any custom cursor surface provided by a client.
+A projected cursor keeps the color of its source viewport. Seats on the same viewport use the same color. Show the seat’s chosen name in a matching tag on projected cursors and on all local cursors when multiple seats operate the same viewport. Prefer the lower right, avoiding screen edges and other tags. Leave the corner nearest the pointer square. Keep the image and hotspot of any custom cursor surface provided by a client.
 
 A Seat tracks its Viewport assignment separately from its focused Window. Each Seat operates at most one Viewport. Multiple Seats may operate the same Viewport, and unassigned Seats and Viewports without a Seat are allowed. Changing an assignment does not initialize the camera. Keep pointer, modifier keys, and in-progress state independent per Seat.
 

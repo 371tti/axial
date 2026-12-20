@@ -15,6 +15,9 @@ pub(crate) struct ViewStyle {
     pub color: [f32; 3],
     pub cursors: Cursors,
     tabs: TextureRef,
+    fill: [u8; 3],
+    ink: [u8; 3],
+    pub primary_tag: Option<TextureRef>,
 }
 
 // Consecutive IDs are separated by the golden angle. Opening or closing a
@@ -51,17 +54,22 @@ impl ViewStyle {
         } else {
             [250, 252, 255]
         };
-        let mut tabs = tabs(family, name, icon, fill, ink)?;
+        // Cache seat0 on the outputs it can cross without rasterizing on motion.
+        let primary_tag = (id == 0 || matches!(icon, ViewportIcon::Physical))
+            .then(|| seat_tag(renderer, family, "seat0", fill, ink))
+            .transpose()?;
         Ok(Self {
             color: [r, g, b],
             cursors: Cursors::new(renderer, fill, ink)?,
-            tabs: renderer.upload_texture(
-                tabs.width() as u32,
-                tabs.height() as u32,
-                TextureFormat::Argb8888Premultiplied,
-                &tabs.data()?,
-            )?,
+            tabs: upload(renderer, tabs(family, name, icon, fill, ink)?)?,
+            fill,
+            ink,
+            primary_tag,
         })
+    }
+
+    pub(crate) fn tag(&self, renderer: &Renderer, family: &str, name: &str) -> Result<TextureRef> {
+        seat_tag(renderer, family, name, self.fill, self.ink)
     }
 
     pub(crate) fn tab(
@@ -120,6 +128,58 @@ fn placement(
         })
 }
 
+fn upload(renderer: &Renderer, mut image: ImageSurface) -> Result<TextureRef> {
+    renderer.upload_texture(
+        image.width() as u32,
+        image.height() as u32,
+        TextureFormat::Argb8888Premultiplied,
+        &image.data()?,
+    )
+}
+
+fn text(family: &str, size: f64, name: &str) -> Result<(cairo::ScaledFont, f64)> {
+    let metrics = Context::new(&ImageSurface::create(Format::ARgb32, 1, 1)?)?;
+    metrics.select_font_face(family, FontSlant::Normal, FontWeight::Normal);
+    metrics.set_font_size(size);
+    let font = metrics.scaled_font();
+    let e = font.text_extents(name);
+    Ok((font, (e.x_bearing() + e.width()).max(e.x_advance()).ceil()))
+}
+
+fn color(ctx: &Context, rgb: [u8; 3]) {
+    let [r, g, b] = rgb.map(|v| f64::from(v) / 255.);
+    ctx.set_source_rgb(r, g, b);
+}
+
+fn seat_tag(
+    renderer: &Renderer,
+    family: &str,
+    name: &str,
+    fill: [u8; 3],
+    ink: [u8; 3],
+) -> Result<TextureRef> {
+    // Seat names are ASCII. Keep the distinguishing suffix of generated names.
+    let short;
+    let name = if name.len() > 23 {
+        short = format!("{}…{}", &name[..13], &name[name.len() - 5..]);
+        &short
+    } else {
+        name
+    };
+    let (font, width) = text(family, 15., name)?;
+    let image = ImageSurface::create(Format::ARgb32, width as i32 + 20, 26)?;
+    {
+        let ctx = Context::new(&image)?;
+        color(&ctx, fill);
+        ctx.paint()?;
+        color(&ctx, ink);
+        ctx.set_scaled_font(&font);
+        ctx.move_to(10., 18.);
+        ctx.show_text(name)?;
+    }
+    upload(renderer, image)
+}
+
 // Cache both orientations in one image. Only the silhouette flips; the
 // lettering and glyph stay upright when attached to the lower right.
 fn tabs(
@@ -129,30 +189,19 @@ fn tabs(
     fill: [u8; 3],
     ink: [u8; 3],
 ) -> Result<ImageSurface> {
-    let metrics = Context::new(&ImageSurface::create(Format::ARgb32, 1, 1)?)?;
-    metrics.select_font_face(family, FontSlant::Normal, FontWeight::Normal);
-    metrics.set_font_size(17.);
-    let font = metrics.scaled_font();
-    let text = font.text_extents(name);
-    let body = (text.x_bearing() + text.width())
-        .max(text.x_advance())
-        .ceil()
-        + 56.;
+    let (font, length) = text(family, 17., name)?;
+    let body = length + 56.;
     let width = body + TAIL;
     let image = ImageSurface::create(Format::ARgb32, width as i32, 2 * HEIGHT as i32)?;
     let ctx = Context::new(&image)?;
     ctx.set_scaled_font(&font);
-    let color = |rgb: [u8; 3]| {
-        let [r, g, b] = rgb.map(|v| f64::from(v) / 255.);
-        ctx.set_source_rgb(r, g, b);
-    };
     for inverted in [false, true] {
         ctx.save()?;
         if inverted {
             ctx.translate(width, HEIGHT * 2.);
             ctx.scale(-1., -1.);
         }
-        color(fill);
+        color(&ctx, fill);
         ctx.move_to(0., HEIGHT);
         ctx.line_to(0., 16.);
         ctx.curve_to(0., 5., 5., 0., 16., 0.);
@@ -167,7 +216,7 @@ fn tabs(
         if inverted {
             ctx.translate(TAIL, HEIGHT);
         }
-        color(ink);
+        color(&ctx, ink);
         ctx.move_to(42., 24.);
         ctx.show_text(name)?;
         ctx.translate(11., 6.);

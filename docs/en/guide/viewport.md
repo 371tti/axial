@@ -6,6 +6,8 @@ A viewport shows part of the workspace. A seat groups input devices such as a ke
 
 **Hold Mod to see the names and icons on other viewport outlines.** A monitor marks a physical display, a robot marks MCP, a monitor with an arrow marks RD, and overlapping rectangles mark other virtual displays. Sharing an existing viewport keeps its icon. Match a cursor to the outline of the same color to identify its source viewport.
 
+Cursors from other viewports carry the name of the seat operating them. Your own name appears when multiple seats operate your viewport.
+
 For GUI applications that discover seats only at startup, `preallocated_seats: 2` advertises two spare seats. The default is one. Reserving seats neither creates more shared screens nor limits the number of viewports.
 
 ## Assign a seat

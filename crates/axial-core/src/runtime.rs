@@ -1188,6 +1188,8 @@ impl<W: WindowManager> Runtime<W> {
             // A completed submission no longer references the old shader set.
             if self.reload && gpu.is_none() && self.inputs.iter().all(Input::idle) {
                 self.reload = false;
+                let (font, palette) = self.wm.label_style();
+                let old_font = font.to_owned();
                 let result = reload(
                     &mut self.wm,
                     &mut LiveSettings {
@@ -1204,7 +1206,10 @@ impl<W: WindowManager> Runtime<W> {
                         self.clients
                             .set_rd(update.rd_server, &mut self.notifications);
                     }
-                    self.refresh_view_styles()?;
+                    let (font, current) = self.wm.label_style();
+                    if font != old_font || current.accent != palette.accent {
+                        self.refresh_view_styles()?;
+                    }
                     self.desktop.thumbnail_fps = update.thumbnail_fps;
                     self.management.changed = true;
                     self.desktop.dirty |= if update.changed.contains(&"shaders") {

@@ -1,5 +1,5 @@
 use super::{Renderer, Result, TextureFormat, TextureRef};
-use axial_renderer::{Content, DrawItem};
+use axial_renderer::{Content, DrawItem, RoundedClip};
 use resvg::{tiny_skia, usvg};
 use smithay::input::pointer::CursorIcon;
 
@@ -70,6 +70,49 @@ impl Cursors {
             TextureFormat::Argb8888Premultiplied,
             pixels.data(),
         )?))
+    }
+
+    pub(crate) fn tag(
+        &self,
+        texture: &TextureRef,
+        pointer: [f64; 2],
+        extent: [u32; 2],
+        placed: &[DrawItem],
+    ) -> Option<DrawItem> {
+        let [x, y] = pointer.map(|p| p as f32);
+        let [w, h] = texture.size().map(|n| n as f32);
+        let right = extent[0] as f32 - w;
+        let bottom = extent[1] as f32 - h;
+        if right < 0. || bottom < 0. {
+            return None;
+        }
+        // Prefer the pointer's tail. Flip at edges or when another tag is there.
+        let offset = (self.0.size()[1] as f32 * 0.52).round();
+        let xs = [x + offset, x - w - 7.];
+        let ys = [y + offset, y - h - 7.];
+        let (left, top) = ys
+            .into_iter()
+            .flat_map(|t| xs.map(|l| (l, t)))
+            .find(|&(l, t)| {
+                (0.0..=right).contains(&l)
+                    && (0.0..=bottom).contains(&t)
+                    && placed.iter().all(|item| {
+                        let [a, b, c, d] = item.rect;
+                        l + w <= a || a + c <= l || t + h <= b || b + d <= t
+                    })
+            })
+            .unwrap_or_else(|| {
+                let fit = |[after, before]: [f32; 2], max| {
+                    if after <= max { after } else { before.max(0.) }
+                };
+                (fit(xs, right), fit(ys, bottom))
+            });
+        let frame = [left, top, w, h];
+        let mut corners = [11.; 4];
+        corners[usize::from(x > left + w * 0.5) + 2 * usize::from(y > top + h * 0.5)] = 0.;
+        let mut item = DrawItem::new(frame, Content::Texture(texture.clone(), 1.));
+        item.clip = Some(RoundedClip { frame, corners });
+        Some(item)
     }
 
     pub(crate) fn item(&self, icon: CursorIcon, pointer: [f64; 2]) -> DrawItem {

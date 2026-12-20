@@ -12,7 +12,7 @@
 
 初期化時の `instructions` とツールの説明に、共有 World、カメラに相当する Viewport、独立した入力とフォーカスを持つ Seat、座標系、操作手順を含める。初期化とツール一覧取得ではまだ Axial に接続しない。
 
-`--create` を指定した場合だけ、最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、入力用 Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は接続終了まで対象を固定する。予約済みの Wayland Seat 名は維持する。
+`--create` を指定した場合だけ、最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、入力用 Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は接続終了まで対象を固定する。カーソルの名前タグには `seat` の利用名を表示する。予約済みの Wayland Seat 名は維持する。
 
 ```sh
 axial-mcp --viewport DP-5-Viewport

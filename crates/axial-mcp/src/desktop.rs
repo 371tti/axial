@@ -22,7 +22,7 @@ pub struct Start {
     /// Name for a newly created camera only.
     viewport: String,
     size: Option<[u32; 2]>,
-    /// Name for the AI input seat. Required with input.
+    /// Name shown on the cursor to other viewers. Required with input.
     seat: Option<String>,
 }
 
