@@ -139,6 +139,8 @@ Open **Axial → Settings** in the app launcher or press **Mod + /**, type `sett
 
 Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
 
+Select **Guide** in the upper right to open the relevant section on GitHub. On the **Shaders** page, **Shader guide** opens the [configuration example and Slang function reference](#border-and-grid-shaders).
+
 | Section | Controls |
 |---|---|
 | Appearance | Choose **Desktop** to [follow Shell colors](#follow-the-shell-colors). In **Fixed**, use the hue bar and shade picker, swatches, or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
@@ -187,6 +189,8 @@ Set `theme: relative` in `config.yaml` to follow the light or dark preference, a
 Axial chooses background and text colors based on the color scheme and contrast. It draws the background below the wallpaper. The accent applies to focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open WMC panels update in place.
 
 Shell-specific colors may differ. If the accent is unset, Axial picks a default for the color scheme. If the portal cannot be read, Axial keeps its current colors.
+
+While **Desktop** colors are unavailable, the **Appearance** and **Viewport** previews use default colors. You can still adjust zoom and grid opacity.
 
 ## Border and grid shaders
 

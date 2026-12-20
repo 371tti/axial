@@ -14,7 +14,7 @@ pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
         Page::Keyboard => "Key repeat",
         Page::Shortcuts => "General",
         Page::Programs => "Programs and bindings",
-        Page::Shaders => "Trusted Slang files · paths are relative to config.yaml",
+        Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
     let mut body = div()
@@ -562,7 +562,9 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
         let palette = shared_signal(None);
         let portal = palette.clone();
         std::thread::spawn(move || {
-            portal.set(Some(axial_wm::desktop_palette().map_err(|e| e.to_string())))
+            portal.set(Some(axial_wm::desktop_palette().map_err(|e| {
+                eprintln!("axial-ui: desktop colors unavailable: {e}")
+            })))
         });
         palette
     });
@@ -642,20 +644,29 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
     });
     let sample = div().w_full().child(dyn_view(move || {
         let (relative, accent, zoom, opacity) = scene.get();
-        let palette = if relative {
+        let (palette, note) = if relative {
             match desktop.get() {
-                Some(Ok(value)) => value,
-                Some(Err(reason)) => {
-                    return div()
-                        .text_color(c.error)
-                        .child(text(format!("Desktop colors unavailable. {reason}")));
-                }
-                None => return div().child("Reading desktop colors…"),
+                Some(Ok(value)) => (value, None),
+                Some(Err(())) => (
+                    Palette::default(),
+                    Some("Desktop colors unavailable. Preview uses default colors."),
+                ),
+                None => (Palette::default(), Some("Reading desktop colors…")),
             }
         } else {
-            axial_wm::fixed_palette(accent)
+            (axial_wm::fixed_palette(accent), None)
         };
-        scene_view(scheme(palette), zoom, opacity, position)
+        div()
+            .flex()
+            .flex_col()
+            .gap(8_f32)
+            .child(scene_view(scheme(palette), zoom, opacity, position))
+            .children(note.map(|label| {
+                div()
+                    .text_size(13_f32)
+                    .text_color(c.on_surface_variant)
+                    .child(label)
+            }))
     }));
     card(c)
         .p(14_f32)

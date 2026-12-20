@@ -2,7 +2,7 @@
 use anti_webui::prelude::*;
 use anti_webui_md3e::{
     ColorScheme,
-    components::{SliderStyle, sized_icon, styled_slider, text_button},
+    components::{ButtonStyle, SliderStyle, sized_icon, styled_button, styled_slider, text_button},
     icons,
 };
 use axial_management::{Length, Palette};
@@ -40,6 +40,25 @@ type Edit = Option<(Preferences, Preferences)>;
 pub const FONT: &str = "UDEV Gothic NFLG";
 const LOGO: &[u8] = include_bytes!("../../../images/logo.svg");
 const BANNER: &[u8] = include_bytes!("../../../images/axial-banner.svg");
+const PROJECT: &str = "https://github.com/371tti/axial";
+
+fn guide(section: Page) -> String {
+    let (jp, en) = match section {
+        Page::Appearance => ("shell-の配色に合わせる", "follow-the-shell-colors"),
+        Page::Motion => ("アニメーション", "animation"),
+        Page::Viewport => ("ウィンドウの起動サイズ", "initial-window-size"),
+        Page::Keyboard => ("キーボードと日本語入力", "keyboard-and-japanese-input"),
+        Page::Shortcuts | Page::Programs => ("ショートカット", "shortcuts"),
+        Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
+        Page::Info => unreachable!("Info links to the project"),
+    };
+    let japanese = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok().filter(|s| !s.is_empty()))
+        .is_some_and(|s| s.starts_with("ja"));
+    let (lang, anchor) = if japanese { ("jp", jp) } else { ("en", en) };
+    format!("{PROJECT}/blob/master/docs/{lang}/guide/settings.md#{anchor}")
+}
 
 pub fn register_fonts() -> Result<(), NotAFont> {
     const UDEV: &[u8] =
@@ -204,8 +223,8 @@ pub fn view(
         }
         menu = menu.child(item);
     }
+    let open_error = shared_signal(String::new());
     if let Some(path) = path {
-        let open_error = shared_signal(String::new());
         let status = open_error.clone();
         let edit_file = row()
             .focusable()
@@ -224,13 +243,15 @@ pub fn view(
                 }
                 open(path.clone(), status.clone());
             });
-        menu = menu.child(div().flex_1()).child(edit_file).child(
-            div()
-                .text_size(13_f32)
-                .text_color(c.error)
-                .child(text(move || open_error.get())),
-        );
+        menu = menu.child(div().flex_1()).child(edit_file);
     }
+    let error = open_error.clone();
+    menu = menu.child(
+        div()
+            .text_size(13_f32)
+            .text_color(c.error)
+            .child(text(move || error.get())),
+    );
     let ready = memo(move || edits.values.get().is_some());
     let panel = move |(section, ready): (Page, bool)| {
         let title = sections
@@ -263,6 +284,7 @@ pub fn view(
             .text_size(13_f32)
             .text_color(c.on_surface_variant)
             .child(text(move || edits.message.get()));
+        let error = open_error.clone();
         let header = row()
             .flex_none()
             .gap(20_f32)
@@ -274,7 +296,18 @@ pub fn view(
                 } else {
                     div().hidden()
                 }
-            }));
+            }))
+            .child(
+                styled_button(
+                    if section == Page::Shaders {
+                        "Shader guide"
+                    } else {
+                        "Guide"
+                    },
+                    ButtonStyle::text().trailing_icon(icons::OPEN_IN_NEW),
+                )
+                .on_click(move |_| open(guide(section).into(), error.clone())),
+            );
         let body = if ready {
             settings::editor(c, edits, section)
         } else {
@@ -350,7 +383,7 @@ fn info(c: ColorScheme) -> Div {
                 .child(div().w(25.0).text_size(24_f32).child("\u{f09b}"))
                 .child("View on GitHub")
                 .on_click(move |_| {
-                    open("https://github.com/371tti/axial".into(), status.clone());
+                    open(PROJECT.into(), status.clone());
                 }),
         )
         .child(

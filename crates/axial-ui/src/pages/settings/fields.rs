@@ -115,17 +115,21 @@ pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
             );
         }
         Page::Shaders => {
+            list = list.child(
+                div().text_size(14_f32).text_color(c.on_surface_variant).px(8_f32).mb(12_f32)
+                    .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
+            );
             item!(
                 "Focused window",
-                "Focus border shader",
+                "Outline around the active window",
                 shaders.focus_border
             );
             item!(
                 "Viewport",
-                "Viewport border shader",
+                "Normal view boundary while zoomed out",
                 shaders.viewport_border
             );
-            item!("Grid", "Grid overlay shader", shaders.grid);
+            item!("Grid", "Grid shown while holding Mod", shaders.grid);
         }
         Page::Shortcuts => {
             item!("Mod", "Modifier for window controls", shortcuts.modifier);
