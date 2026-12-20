@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 230" width="1000" height="230">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" width="720" height="240">
   <title>Axial</title>
   <style>
     svg { color: #242427; }
@@ -48,19 +48,19 @@
       L43.78 1.53A30.13 30.13 0 0 1 1.53 43.78L0 42.6
       L-1.53 43.78A30.13 30.13 0 0 1 -43.78 1.53L-42.6 0
       L-43.78 -1.53A30.13 30.13 0 0 1 -1.53 -43.78Z"/>
-    <clipPath id="bounds"><rect width="1000" height="230" rx="32"/></clipPath>
+    <clipPath id="bounds"><rect width="720" height="240" rx="32"/></clipPath>
   </defs>
   <g clip-path="url(#bounds)">
-    <rect class="canvas" width="1000" height="230"/>
-    <use href="#sunny" class="mid" transform="translate(57 30) rotate(15) scale(1.52) translate(-100 -100)"/>
-    <use href="#slanted" class="strong" transform="translate(163 241) rotate(-29) scale(1.82)"/>
-    <circle class="strong" cx="269" cy="94" r="11"/>
-    <use href="#gem" class="mid" transform="translate(707 15) rotate(-19) scale(.98)"/>
-    <use href="#clover4" class="mid" transform="translate(984 202) rotate(21) scale(3.03)"/>
-    <use href="#slanted" class="strong" transform="translate(911 2) rotate(24) scale(1.42)"/>
-    <use href="#arrow" class="strong" transform="translate(738 168) rotate(-36) scale(.78)"/>
+    <rect class="canvas" width="720" height="240"/>
+    <use href="#sunny" class="mid" transform="translate(9 31) rotate(15) scale(1.24) translate(-100 -100)"/>
+    <use href="#slanted" class="strong" transform="translate(53 233) rotate(-29) scale(1.42)"/>
+    <circle class="strong" cx="144" cy="85" r="9"/>
+    <use href="#gem" class="mid" transform="translate(518 4) rotate(-19) scale(.86)"/>
+    <use href="#clover4" class="mid" transform="translate(754 213) rotate(21) scale(2.45)"/>
+    <use href="#slanted" class="strong" transform="translate(662 4) rotate(24) scale(1.24)"/>
+    <use href="#arrow" class="strong" transform="translate(570 190) rotate(-36) scale(.65)"/>
   </g>
-  <g transform="translate(308 59) scale(1.7)">
+  <g transform="translate(168 64) scale(1.7)">
     <path d="M8 32H56 M32 8V56
              M18 22L8 32L18 42
              M46 22L56 32L46 42
