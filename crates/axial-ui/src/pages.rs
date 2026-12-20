@@ -28,6 +28,7 @@ pub enum Page {
 pub struct Preferences {
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
+    pub unfocused_border_color: Option<[f64; 3]>,
     pub animation: AnimationConfig,
     pub initial_size: [Length; 2],
     pub thumbnail_fps: Option<u8>,
@@ -136,7 +137,7 @@ pub fn view(
         (
             Page::Appearance,
             "Appearance",
-            "Theme and accent color",
+            "Theme, accent and borders",
             icons::PALETTE,
         ),
         (

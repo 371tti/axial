@@ -29,7 +29,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 | Case | What it checks |
 | --- | --- |
 | `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
-| `shm-damage` | Frame callback progress, single-pixel updates at negative World coordinates, alternating two padded SHM buffers and waiting for release |
+| `shm-damage` | Per-Viewport border colors and live reload, frame callback progress, single-pixel updates at negative World coordinates, alternating two padded SHM buffers and waiting for release |
 | `mcp-size` | PNG dimensions and pointer coordinates at all four corners in landscape and portrait 4K and at odd dimensions, rejection of oversized requests |
 | `mcp-share` | Read-only sharing without spare seats, idle waits and updates after pan and zoom |
 | `mcp-text` | Unicode and newline delivery to a seat with an enabled `text-input-v3` field |

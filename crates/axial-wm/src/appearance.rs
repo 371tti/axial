@@ -1,6 +1,23 @@
 use axial_core::Appearance;
 use axial_management::Palette;
 
+pub const DEFAULT_UNFOCUSED_BORDER_COLOR: [f64; 3] = [0.32, 0.35, 0.40];
+
+fn linear(v: f64) -> f32 {
+    if v <= 0.04045 {
+        (v / 12.92) as f32
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4) as f32
+    }
+}
+
+pub(super) fn unfocused_border(rgb: [f64; 3]) -> axial_core::Outline {
+    axial_core::Outline {
+        color: super::animation::tint(rgb.map(linear), 1.),
+        shader: axial_core::ShaderId::DEFAULT,
+    }
+}
+
 pub fn desktop_palette() -> Result<Palette, Box<dyn std::error::Error>> {
     Ok(Theme::from_settings(Appearance::read()?)
         .map(|t| t.palette)
@@ -26,14 +43,6 @@ impl Theme {
     }
 
     pub fn from_settings(settings: Appearance) -> Option<Self> {
-        fn linear(v: f64) -> f32 {
-            if v <= 0.04045 {
-                (v / 12.92) as f32
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4) as f32
-            }
-        }
-
         if settings == Appearance::default() {
             return None;
         }

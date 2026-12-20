@@ -29,6 +29,7 @@ pub struct Config {
     clipboard_helpers: Vec<PathBuf>,
     theme: Theme,
     accent: Option<[f64; 3]>,
+    unfocused_border_color: Option<[f64; 3]>,
     pub capture: bool,
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
@@ -61,6 +62,7 @@ impl Default for Config {
             clipboard_helpers: Vec::new(),
             theme: Theme::Fixed,
             accent: None,
+            unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
             capture: true,
             xwayland: false,
             rd_server: None,
@@ -158,6 +160,7 @@ impl Config {
         live!(
             theme,
             accent,
+            unfocused_border_color,
             shortcuts,
             terminal,
             initial_size,
@@ -177,18 +180,20 @@ impl Config {
         Ok((next, candidate, report))
     }
 
-    fn validate_accent(&self) -> Result<(), Box<dyn Error>> {
-        if self
-            .accent
-            .is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v)))
-        {
-            return Err("accent must contain three RGB values in 0..=1".into());
+    fn validate_colors(&self) -> Result<(), Box<dyn Error>> {
+        for (name, color) in [
+            ("accent", self.accent),
+            ("unfocused_border_color", self.unfocused_border_color),
+        ] {
+            if color.is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v))) {
+                return Err(format!("{name} must contain three RGB values in 0..=1").into());
+            }
         }
         Ok(())
     }
 
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
-        self.validate_accent()?;
+        self.validate_colors()?;
         if self.shell.first().is_some_and(|s| s.trim().is_empty())
             || self.shell.iter().any(|s| s.contains('\0'))
         {
@@ -258,7 +263,11 @@ impl Config {
             self.animation,
             self.shaders,
         )?;
-        wm.set_theme(self.theme == Theme::Relative, self.accent);
+        wm.set_theme(
+            self.theme == Theme::Relative,
+            self.accent,
+            self.unfocused_border_color,
+        );
         Ok(wm)
     }
 }

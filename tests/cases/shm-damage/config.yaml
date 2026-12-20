@@ -2,3 +2,5 @@ ime: inherit
 grid: [16, 16]
 initial_size: [256px, 128px]
 animation: {duration_ms: 0}
+accent: [0, 1, 0]
+unfocused_border_color: [0, 0, 1]

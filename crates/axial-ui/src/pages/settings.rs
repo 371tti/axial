@@ -646,12 +646,13 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
         (
             p.relative,
             p.accent,
+            p.unfocused_border_color,
             p.animation.mod_zoom,
             p.animation.grid_opacity,
         )
     });
     let sample = div().w_full().child(dyn_view(move || {
-        let (relative, accent, zoom, opacity) = scene.get();
+        let (relative, accent, unfocused, zoom, opacity) = scene.get();
         let (palette, note) = if relative {
             match desktop.get() {
                 Some(Ok(value)) => (value, None),
@@ -668,7 +669,13 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
             .flex()
             .flex_col()
             .gap(8_f32)
-            .child(scene_view(scheme(palette), zoom, opacity, position))
+            .child(scene_view(
+                scheme(palette),
+                unfocused,
+                zoom,
+                opacity,
+                position,
+            ))
             .children(note.map(|label| {
                 div()
                     .text_size(13_f32)
@@ -682,7 +689,13 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
         .child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
 }
 
-fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) -> Div {
+fn scene_view(
+    c: ColorScheme,
+    unfocused: Option<[f64; 3]>,
+    zoom: f64,
+    opacity: f32,
+    position: Signal<f32>,
+) -> Div {
     use std::fmt::Write;
     let mut grid = String::new();
     let step = (22. * zoom).max(5.);
@@ -725,7 +738,11 @@ fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) ->
             )
         })
         .fill(c.surface_container_high)
-        .stroke(if active { c.primary } else { c.outline_variant })
+        .stroke(if active {
+            c.primary
+        } else {
+            unfocused.map_or(Color::TRANSPARENT, colors::paint)
+        })
         .stroke_width(2_f32);
         let lines = svg::path(move || {
             let left = x() + 16. * zoom;

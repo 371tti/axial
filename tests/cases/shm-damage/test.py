@@ -7,9 +7,25 @@ def test(axial):
                           stdin=PIPE, stdout=PIPE, text=True)
     assert client.stdout.readline().strip() == "mapped"
     win = axial.wait_until(lambda: seat.windows()["windows"])[0]
-    axial.seat("mover").wmc(f"place #{win['id']} -128 -64")
-    seat.command("view -192 -128")
-    seat.command("move 16 16")
+    mover = axial.seat("mover")
+    mover.wmc(f"place #{win['id']} -128 -64")
+    mover.wmc(f"move #{win['id']}")
+    for view in (seat, mover):
+        view.command("view -192 -128")
+
+    # The same Window is focused only in the mover's Viewport.
+    def corner(view):
+        frame = view.capture()
+        offset = (64 * frame.width + 64) * 4
+        return frame.pixels[offset:offset + 4]
+
+    assert corner(mover) == bytes((0, 255, 0, 255))
+    assert corner(seat) == bytes((255, 0, 0, 255))
+    # Removing just the unfocused outline must uncover the unchanged client pixels.
+    axial.config.write_text(axial.config.read_text().replace("unfocused_border_color: [0, 0, 1]",
+                                                            "unfocused_border_color: null"))
+    axial.wait_until(lambda: corner(seat) == bytes((0, 0, 255, 255)))
+    assert corner(mover) == bytes((0, 255, 0, 255))
     image = seat.capture()
     expected = bytearray(image.pixels)
     # With a 64 px margin, each opposite corner must change in exactly one pixel.

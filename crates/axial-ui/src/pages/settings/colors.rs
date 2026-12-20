@@ -1,8 +1,37 @@
 use super::*;
 use palette::{FromColor, Hsl, Hsv, Oklch, Srgb, convert::FromColorUnclamped};
 
-fn accent(p: &Preferences) -> [f64; 3] {
-    p.accent.unwrap_or(Palette::default().accent)
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Accent,
+    Unfocused,
+}
+
+impl Target {
+    fn get(self, p: &Preferences) -> Option<[f64; 3]> {
+        match self {
+            Self::Accent => p.accent,
+            Self::Unfocused => p.unfocused_border_color,
+        }
+    }
+
+    fn set(self, p: &mut Preferences, color: Option<[f64; 3]>) {
+        match self {
+            Self::Accent => p.accent = color,
+            Self::Unfocused => p.unfocused_border_color = color,
+        }
+    }
+
+    fn default_rgb(self) -> [f64; 3] {
+        match self {
+            Self::Accent => Palette::default().accent,
+            Self::Unfocused => axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR,
+        }
+    }
+
+    fn rgb(self, p: &Preferences) -> [f64; 3] {
+        self.get(p).unwrap_or_else(|| self.default_rgb())
+    }
 }
 
 fn hex(rgb: [f64; 3]) -> String {
@@ -23,6 +52,8 @@ fn parse_hex(text: &str) -> Result<[f64; 3], String> {
 
 pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
     let relative = memo(move || draft.get().relative);
+    let selected = signal(Target::Accent);
+    let hidden = memo(move || draft.get().unfocused_border_color.is_none());
     let modes = group(
         &["Fixed", "Desktop"],
         move |i| relative.get() == (i == 1),
@@ -53,14 +84,34 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(4_f32)
-        .child(card(c).child(theme))
-        .child(dyn_view(move || {
+        .gap(12_f32)
+        .child(card(c).child(theme).child(dyn_view(move || {
             if relative.get() {
-                div().hidden()
-            } else {
-                picker(c, draft)
+                return div().hidden();
             }
+            let targets = [Target::Accent, Target::Unfocused];
+            group(
+                &["Accent", "Unfocused border"],
+                move |i| selected.get() == targets[i],
+                move |i| selected.set(targets[i]),
+            )
+        })))
+        .child(dyn_view(move || {
+            let target = if relative.get() {
+                Target::Unfocused
+            } else {
+                selected.get()
+            };
+            if target == Target::Unfocused && hidden.get() {
+                return card(c).child(
+                    row()
+                        .child(div().flex_1().child("Unfocused border hidden"))
+                        .child(text_button("Show border").on_click(move |_| {
+                            draft.change(|p| target.set(p, Some(target.default_rgb())))
+                        })),
+                );
+            }
+            picker(c, draft, target)
         }))
 }
 
@@ -122,7 +173,7 @@ impl Format {
     }
 }
 
-fn paint([r, g, b]: [f64; 3]) -> Color {
+pub(super) fn paint([r, g, b]: [f64; 3]) -> Color {
     Color::new(r as f32, g as f32, b as f32, 1.)
 }
 
@@ -135,12 +186,13 @@ fn clip(rgb: [f64; 3]) -> [f64; 3] {
 #[derive(Clone, Copy)]
 struct Picker {
     draft: Draft,
+    target: Target,
     edit: Signal<Option<(Format, [f64; 3])>>,
 }
 
 impl Picker {
     fn read(self, format: Format) -> [f64; 3] {
-        let rgb = accent(&self.draft.get());
+        let rgb = self.target.rgb(&self.draft.get());
         if let Some((source, coords)) = self.edit.get()
             && clip(source.rgb(coords)) == rgb
         {
@@ -163,7 +215,7 @@ impl Picker {
         batch(|| {
             self.edit.set(Some((format, coords)));
             self.draft
-                .change(|p| p.accent = Some(clip(format.rgb(coords))));
+                .change(|p| self.target.set(p, Some(clip(format.rgb(coords)))));
         });
     }
 
@@ -174,17 +226,14 @@ impl Picker {
     }
 }
 
-fn picker(c: ColorScheme, draft: Draft) -> Div {
+fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
     use Format::*;
     let picker = Picker {
         draft,
+        target,
         edit: signal(None),
     };
-    let original = draft
-        .values
-        .get_untracked()
-        .expect("loaded settings")
-        .accent;
+    let original = target.get(&draft.values.get_untracked().expect("loaded settings"));
     let format = signal(Rgb);
     let switch = group(
         &["RGB", "HEX", "HSV", "HSL", "OKLCH"],
@@ -197,41 +246,46 @@ fn picker(c: ColorScheme, draft: Draft) -> Div {
         .child(
             div()
                 .size(34.)
-                .bg(paint(original.unwrap_or(Palette::default().accent)))
+                .bg(paint(original.unwrap_or_else(|| target.default_rgb())))
                 .cursor(CursorIcon::Pointer)
-                .on_click(move |_| draft.change(|p| p.accent = original)),
+                .on_click(move |_| draft.change(|p| target.set(p, original))),
         )
         .child(
             div()
                 .size(34.)
-                .dyn_style(move |s| s.bg(paint(accent(&draft.get())))),
+                .dyn_style(move |s| s.bg(paint(target.rgb(&draft.get())))),
         );
-    let heading =
-        row()
-            .flex_wrap()
-            .gap(8_f32)
-            .child("Accent color")
-            .child(reset(
-                draft,
-                |p, d| p.accent != d.accent,
-                |p, d| p.accent = d.accent,
-            ))
-            .child(div().flex_1())
-            .child(text(move || hex(accent(&draft.get()))).text_color(c.on_surface_variant))
-            .child(sample)
-            .child(text_button("Copy HEX").on_click(move |_| {
-                set_clipboard(ClipboardKind::Clipboard, hex(accent(&draft.get())))
-            }));
+    let heading = row()
+        .flex_wrap()
+        .gap(8_f32)
+        .child(match target {
+            Target::Accent => "Accent color",
+            Target::Unfocused => "Unfocused border",
+        })
+        .child(reset(
+            draft,
+            move |p, d| target.get(p) != target.get(d),
+            move |p, d| target.set(p, target.get(d)),
+        ))
+        .children((target == Target::Unfocused).then(|| {
+            text_button("Hide border").on_click(move |_| draft.change(|p| target.set(p, None)))
+        }))
+        .child(div().flex_1())
+        .child(text(move || hex(target.rgb(&draft.get()))).text_color(c.on_surface_variant))
+        .child(sample)
+        .child(text_button("Copy HEX").on_click(move |_| {
+            set_clipboard(ClipboardKind::Clipboard, hex(target.rgb(&draft.get())))
+        }));
     let controls = dyn_view(move || {
         let mode = format.get();
         let mut list = div().flex().flex_col().gap(10_f32);
         if mode == Hex {
             let field = entry(
                 draft,
-                |p| hex(accent(p)),
+                move |p| hex(target.rgb(p)),
                 move |text| {
                     let rgb = parse_hex(text)?;
-                    draft.change(|p| p.accent = Some(rgb));
+                    draft.change(|p| target.set(p, Some(rgb)));
                     Ok(())
                 },
             )
@@ -284,7 +338,7 @@ fn picker(c: ColorScheme, draft: Draft) -> Div {
     });
     let mut swatches = row().gap(10_f32).flex_wrap();
     for color in [
-        Palette::default().accent,
+        target.default_rgb(),
         [0.48, 0.65, 1.],
         [0.75, 0.62, 1.],
         [1., 0.58, 0.68],
@@ -293,6 +347,11 @@ fn picker(c: ColorScheme, draft: Draft) -> Div {
         [0.41, 0.87, 0.66],
         [0.79, 0.84, 0.90],
     ] {
+        let value = if color == target.default_rgb() {
+            target.get(&draft.defaults.get_untracked())
+        } else {
+            Some(color)
+        };
         swatches = swatches.child(
             row()
                 .size(30.)
@@ -302,17 +361,13 @@ fn picker(c: ColorScheme, draft: Draft) -> Div {
                 .text_color(c.surface)
                 .cursor(CursorIcon::Pointer)
                 .child(text(move || {
-                    if hex(accent(&draft.get())) == hex(color) {
+                    if hex(target.rgb(&draft.get())) == hex(color) {
                         "✓"
                     } else {
                         ""
                     }
                 }))
-                .on_click(move |_| {
-                    draft.change(|p| {
-                        p.accent = (color != Palette::default().accent).then_some(color)
-                    })
-                }),
+                .on_click(move |_| draft.change(|p| target.set(p, value))),
         );
     }
     let palette = div()

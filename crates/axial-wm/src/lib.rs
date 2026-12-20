@@ -26,7 +26,7 @@ pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
 pub use animation::AnimationConfig;
-pub use appearance::{desktop_palette, fixed_palette};
+pub use appearance::{DEFAULT_UNFOCUSED_BORDER_COLOR, desktop_palette, fixed_palette};
 use axial_management::Palette;
 pub use bindings::Shortcuts;
 
@@ -64,6 +64,7 @@ pub struct AxialWm {
     pub ui_style: axial_management::UiStyle,
     shaders: Vec<ShaderSource>,
     focus_border: ShaderId,
+    unfocused_border: Option<axial_core::Outline>,
     fixed: Option<appearance::Theme>,
     relative: bool,
     theme: Option<appearance::Theme>,
@@ -134,6 +135,7 @@ impl AxialWm {
         };
         Ok(Self {
             focus_border: border(config.focus_border)?,
+            unfocused_border: Some(appearance::unfocused_border(DEFAULT_UNFOCUSED_BORDER_COLOR)),
             ui_style: Default::default(),
             relative: false,
             fixed: None,
@@ -152,9 +154,15 @@ impl AxialWm {
         })
     }
 
-    pub fn set_theme(&mut self, relative: bool, accent: Option<[f64; 3]>) {
+    pub fn set_theme(
+        &mut self,
+        relative: bool,
+        accent: Option<[f64; 3]>,
+        unfocused_border_color: Option<[f64; 3]>,
+    ) {
         self.relative = relative;
         self.fixed = appearance::Theme::fixed(accent);
+        self.unfocused_border = unfocused_border_color.map(appearance::unfocused_border);
     }
 
     fn theme(&self) -> Option<&appearance::Theme> {
@@ -195,6 +203,7 @@ impl AxialWm {
         }
         self.shaders = next.shaders;
         self.focus_border = next.focus_border;
+        self.unfocused_border = next.unfocused_border;
         self.viewport_border = next.viewport_border;
         self.relative = next.relative;
         self.fixed = next.fixed;
@@ -667,9 +676,17 @@ impl WindowManager for AxialWm {
         if guides > 0. && self.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
-        let focus = axial_core::Outline {
-            color: animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.),
-            shader: self.focus_border,
+        let outline = |window: &Window| {
+            if window.fullscreen() || window.minimized {
+                None
+            } else if desktop.viewport_focus.contains(&window.id) {
+                Some(axial_core::Outline {
+                    color: animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.),
+                    shader: self.focus_border,
+                })
+            } else {
+                self.unfocused_border
+            }
         };
         let mut closing = self.closing.iter().peekable();
         for index in 0..=self.windows.len() {
@@ -678,7 +695,7 @@ impl WindowManager for AxialWm {
                     desktop,
                     camera,
                     self.animation,
-                    focus,
+                    None,
                     now,
                     Some(&c.snapshot),
                 ) {
@@ -688,7 +705,7 @@ impl WindowManager for AxialWm {
             }
             if let Some(window) = self.windows.get(index)
                 && let Some((placement, active)) =
-                    window.layout(desktop, camera, self.animation, focus, now, None)
+                    window.layout(desktop, camera, self.animation, outline(window), now, None)
             {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;

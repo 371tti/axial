@@ -46,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
@@ -147,7 +147,7 @@ shortcuts:
 
 | 項目 | 設定できること |
 |---|---|
-| Appearance | **Desktop** で [Shell の配色](#shell-の配色に合わせる)に合わせます。**Fixed** では色相バーと明暗の面、色見本、または RGB・HEX・HSV・HSL・OKLCH の数値で色を選べます。**Copy HEX** で色コードをコピーします。 |
+| Appearance | **Fixed** ではアクセント色と非フォーカス枠の色を個別に選べます。**Desktop** ではアクセント色が [Shell の配色](#shell-の配色に合わせる)に従います。色見本や RGB・HEX・HSV・HSL・OKLCH の数値で色を選び、**Copy HEX** で色コードをコピーできます。 |
 | Motion | 所要時間と曲線の 4 座標を調整します。プリセットは Default、Linear、Ease in、Ease out、Ease in-out、Overshoot の 6 種類です。上の矢印はクリックするたびに反対側まで動きます。 |
 | Viewport | Mod 押下時の倍率とグリッドの濃さ、新しいウィンドウの幅と高さ、サムネイルの FPS を指定します。幅と高さには WMC の `resize` と同じ単位が使えます。 |
 | Keyboard | キーボードの配列・モデル・バリアント・オプション、キーリピートの開始時間と毎秒の回数を指定します。回数が 0 ならリピートしません。 |
@@ -158,6 +158,16 @@ shortcuts:
 変更は操作が止まると自動保存されます。セッションが使うファイルを編集した場合は、修飾キーを離すと WM にも反映されます。色は sRGB の各成分を 0〜1 で保存します。色域外の OKLCH の値は sRGB の範囲に収めて保存します。
 
 **Edit config.yaml** で同じファイルを既定のアプリで開けます。外部の変更は自動で読み直します。未保存の変更と競合した場合は、**Discard edits** で画面の変更を破棄してファイルを読み直せます。
+
+### 非フォーカス枠
+
+**Appearance → Unfocused border** でフォーカスのないウィンドウの枠色を選べます。**Desktop** ではこの色の編集欄が直接開きます。**Hide border** で非表示にし、**Show border** で既定色に戻せます。
+
+`config.yaml` では sRGB の各成分を 0〜1 で指定します。既定は次の青みがかったグレーです。`null` を指定すると非フォーカス枠だけが消えます。
+
+```yaml
+unfocused_border_color: [0.32, 0.35, 0.40]
+```
 
 ## アニメーション
 

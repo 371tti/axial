@@ -46,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**Saving applies** `theme`, `accent`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
+**Saving applies** `theme`, `accent`, `unfocused_border_color`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
 Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
@@ -147,7 +147,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 
 | Section | Controls |
 |---|---|
-| Appearance | Choose **Desktop** to [follow Shell colors](#follow-the-shell-colors). In **Fixed**, use the hue bar and shade picker, swatches, or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
+| Appearance | **Fixed** lets you choose the accent and unfocused border colors separately. **Desktop** takes the accent from the [Shell colors](#follow-the-shell-colors). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
 | Motion | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
 | Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
 | Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
@@ -158,6 +158,16 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once modifiers are released. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
+
+### Unfocused border
+
+Open **Appearance → Unfocused border** to choose a border color for windows without focus. **Desktop** mode opens this picker directly. **Hide border** hides it and **Show border** restores the default color.
+
+In `config.yaml`, specify each sRGB channel from 0 to 1. The default is a muted blue-gray. Set the value to `null` to hide only the unfocused border.
+
+```yaml
+unfocused_border_color: [0.32, 0.35, 0.40]
+```
 
 ## Animation
 

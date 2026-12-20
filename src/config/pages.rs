@@ -40,6 +40,7 @@ fn preferences(cfg: &Config) -> Preferences {
     Preferences {
         relative: cfg.theme == Theme::Relative,
         accent: cfg.accent,
+        unfocused_border_color: cfg.unfocused_border_color,
         animation: cfg.animation,
         initial_size: cfg.initial_size,
         thumbnail_fps: cfg.thumbnail_fps,
@@ -82,7 +83,7 @@ fn update(
     } else {
         serde_saphyr::from_str(&source)?
     };
-    cfg.validate_accent()?;
+    cfg.validate_colors()?;
     cfg.animation.validate()?;
     let current = preferences(&cfg);
     let Some((original, next)) = change else {
@@ -107,17 +108,27 @@ fn update(
         };
         doc.set("theme", if next.relative { "relative" } else { "fixed" });
     }
+    let color = |rgb: [f64; 3]| {
+        let values = Sequence::new_flow();
+        for channel in rgb {
+            values.push(channel);
+        }
+        values
+    };
     if current.accent != next.accent {
         cfg.accent = next.accent;
         if let Some(rgb) = next.accent {
-            let accent = Sequence::new_flow();
-            for channel in rgb {
-                accent.push(channel);
-            }
-            doc.set("accent", accent);
+            doc.set("accent", color(rgb));
         } else {
             doc.remove("accent");
         }
+    }
+    if current.unfocused_border_color != next.unfocused_border_color {
+        cfg.unfocused_border_color = next.unfocused_border_color;
+        doc.set(
+            "unfocused_border_color",
+            next.unfocused_border_color.map(color),
+        );
     }
     if current.animation != next.animation {
         let old = current.animation;
@@ -210,6 +221,7 @@ mod tests {
         let new = Preferences {
             relative: !old.relative,
             accent: Some([0.5, 0.25, 1.]),
+            unfocused_border_color: Some([0.2, 0.3, 0.4]),
             animation: axial_wm::AnimationConfig {
                 easing: [0.2, -0.2, 0.9, 1.1],
                 grid_opacity: 0.15,
@@ -246,6 +258,7 @@ mod tests {
         for key in [
             "theme",
             "accent",
+            "unfocused_border_color",
             "initial_size",
             "animation",
             "thumbnail_fps",
@@ -268,6 +281,10 @@ mod tests {
         let source = "theme: fixed # original\n";
         fs::write(&path, source).expect("write settings");
         let old = update(&path, None).expect("read settings");
+        let mut next = old.clone();
+        next.unfocused_border_color = Some([0.0, 1.1, 1.0]);
+        assert!(update(&path, Some((old.clone(), next))).is_err());
+        assert_eq!(read(&path).expect("unchanged file"), source);
         let mut next = old.clone();
         next.shortcuts.terminal = next.shortcuts.close.clone();
         assert!(update(&path, Some((old.clone(), next))).is_err());
@@ -294,6 +311,7 @@ mod tests {
         new.shortcuts.commands.insert("Calc".into(), None);
         new.shortcuts.screenshot_editor = vec!["my-editor".into(), "--file".into(), "-".into()];
         new.accent = Some([33. / 255., 137. / 255., 227. / 255.]);
+        new.unfocused_border_color = None;
         update(&path, Some((old.clone(), new.clone()))).expect("save");
         assert_eq!(update(&path, None).expect("reload"), new);
         update(&path, Some((new, old.clone()))).expect("restore defaults");

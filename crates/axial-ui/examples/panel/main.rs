@@ -50,6 +50,7 @@ fn preview(initial: &str) -> Div {
         };
         let mock = signal(Preferences {
             accent: None,
+            unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
             relative: false,
             animation: axial_wm::AnimationConfig::default(),
             initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],

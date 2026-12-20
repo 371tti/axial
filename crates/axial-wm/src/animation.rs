@@ -364,7 +364,7 @@ impl Window {
         desktop: &DesktopView<'_>,
         camera: Camera,
         config: AnimationConfig,
-        focus_border: Outline,
+        outline: Option<Outline>,
         now: Instant,
         snapshot: Option<&WindowSnapshot>,
     ) -> Option<(WindowPlacement, bool)> {
@@ -384,10 +384,7 @@ impl Window {
             window: self.id,
             accepts_input: !self.minimized,
             scale_to_fit: snapshot.is_some(),
-            outline: (!self.fullscreen()
-                && !self.minimized
-                && desktop.viewport_focus.contains(&self.id))
-            .then_some(focus_border),
+            outline,
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),
