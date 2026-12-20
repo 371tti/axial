@@ -78,6 +78,10 @@ pub fn complete_ranked(
         return Vec::new();
     }
     let (start, end) = leaf_bounds(input, cursor);
+    // A closed group needs an operator before another window can follow.
+    if input[..start].ends_with(')') {
+        return Vec::new();
+    }
     let range = leaf_value_range(input, start, end);
     let tokens = terms(input, range.start, range.end);
     let active = tokens
@@ -360,6 +364,11 @@ mod tests {
         assert_eq!(line, "  resize #12 50vw 100vh");
         let inside = complete_command("call ()", 6, &windows(), &[]);
         assert!(inside.iter().any(|c| c.id == 12 && c.range == (6..6)));
+        let grouped = "call (#12 / _) | ";
+        let after = grouped.find('|').expect("split operator");
+        assert!(complete_command(grouped, after, &windows(), &[]).is_empty());
+        let next = complete_command(grouped, grouped.len(), &windows(), &[]);
+        assert!(next.iter().any(|c| c.id == 18));
     }
 
     fn windows() -> Vec<Window> {
