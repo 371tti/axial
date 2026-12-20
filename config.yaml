@@ -89,7 +89,7 @@ shortcuts:
   wmc:                   # Initial command text preserves trailing spaces
     Mod+M: "move "
     Mod+C: "call "
-    Ctrl+Slash: ""
+    Mod+Slash: ""
   reset_view: Mod+0      # Reset viewport position and zoom
 
   # Each action uses these exact modifiers plus a direction key.

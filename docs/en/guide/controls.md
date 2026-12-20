@@ -101,7 +101,7 @@ Press **Mod + M** and type part of the app name or window title. Cycle through m
 |---|---|
 | Mod + M (`move`) | The camera moves only as far as needed to show the whole window. |
 | Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
-| Ctrl + / | Open an empty command bar. |
+| Mod + / | Open an empty command bar. |
 
 In the diagram, A is `#12` and B is `#24`. To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to place the first window below the second.
 
@@ -112,7 +112,7 @@ Each window gets at least about 30% of the viewport width. If the row does not f
 <details>
 <summary>Set a position, size or window state, or close an application</summary>
 
-Press **Ctrl + /** to enter a command. Replace `#12` with the window ID. To distinguish windows of the same app, type `title:` or `pid:` and press **Tab**. See [search and completion](../wmc.md#wmc-search-and-completion).
+Press **Mod + /** to enter a command. Replace `#12` with the window ID. To distinguish windows of the same app, type `title:` or `pid:` and press **Tab**. See [search and completion](../wmc.md#wmc-search-and-completion).
 
 | Command | Result |
 |---|---|

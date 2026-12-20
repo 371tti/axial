@@ -63,7 +63,7 @@ impl Default for Shortcuts {
             wmc: BTreeMap::from([
                 ("Mod+M".into(), "move ".into()),
                 ("Mod+C".into(), "call ".into()),
-                ("Ctrl+Slash".into(), String::new()),
+                ("Mod+Slash".into(), String::new()),
             ]),
             reset_view: "Mod+0".into(),
             pan: "Mod".into(),

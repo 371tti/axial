@@ -13,7 +13,7 @@ By default, configuration files are in `~/.config/axial/`.
 - `shortcuts` in `config.yaml` specifies the launch keys accepted by Axial and the initial input string for each key.
 - `wmc.yaml` configures input-field key bindings, fonts and colors, search and completion, history, and preview. Read it each time WMC starts so changes take effect without restarting Axial.
 
-All launch keys open the same command input field. By default, Mod + M opens it with `"move "`, Mod + C with `"call "`, and Ctrl + / with an empty field. Preserve the trailing space and place the cursor at the end.
+All launch keys open the same command input field. By default, Mod + M opens it with `"move "`, Mod + C with `"call "`, and Mod + / with an empty field. Preserve the trailing space and place the cursor at the end.
 
 The entire command, including its name, can be edited. Completion, preview, and execution are always determined from the current input. For example, even if opened with Mod + M, changing `move` to `call` switches to a call operation. The initial input alone does not execute anything.
 
