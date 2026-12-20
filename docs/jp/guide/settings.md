@@ -169,6 +169,8 @@ window_corner_radius: 10
 
 画面の角に接したところは直角のままです。例えば左半分いっぱいに配置すると、右上と右下だけが丸くなります。グリッドの端に残るわずかな余白は無視します。全画面では四隅とも直角です。
 
+移動やリサイズで画面の角に接したり離れたりすると、該当する角だけが滑らかに変化します。速さと動き方はほかの操作と同じ `animation.duration_ms` と `animation.easing` に従います。時間を 0 にすると即座に切り替わります。
+
 ### 非フォーカス枠
 
 **Appearance → Unfocused border** でフォーカスのないウィンドウの枠色を選べます。**Desktop** ではこの色の編集欄が直接開きます。**Hide border** で非表示にし、**Show border** で既定色に戻せます。
@@ -256,7 +258,7 @@ float4 decorate(Decoration d) {
 | 入力 | 意味 |
 | --- | --- |
 | `pixel`, `size`, `uv` | 矩形左上からの位置と寸法（画面 px）、矩形内の相対位置（0〜1）。`edgeDistance()` は角丸を含む輪郭までの内側の距離（px） |
-| `radius` | 描画中の位置に最も近い角の半径（px）。直角では 0。輪郭の外は Axial が自動で切り取ります |
+| `radius` | 描画中の位置に最も近い角の現在の半径（0.25 px 刻み）。直角では 0。輪郭の外は Axial が自動で切り取ります |
 | `origin`, `viewportSize` | Viewport 内の矩形左上と Viewport 全体の寸法（出力回転前の画面 px） |
 | `baseColor`, `activeColor`, `color` | 非フォーカス色、フォーカス色、現在の補間色。Viewport 枠とグリッドは透明から設定色へ変化 |
 | `active` | フォーカスを得る側、または Mod のガイドを表示する側で真 |

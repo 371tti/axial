@@ -44,7 +44,7 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         if damage.intersects(Damage::WM | Damage::OUTPUT) {
-            self.sync_focus(now);
+            self.sync_decorations(now);
         }
         if damage.intersects(Damage::CURSOR | Damage::OUTPUT) {
             self.update_cursor_motions(now);

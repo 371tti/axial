@@ -177,18 +177,12 @@ pub struct Transition {
     pub easing: BezierSample,
 }
 
-/// Corners in row order (top left, top right, bottom left, bottom right).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Corners {
-    pub radius: u8,
-    pub rounded: [bool; 4],
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoundedClip<T = f32> {
     /// Shared clipping bounds in unrotated output pixels.
     pub frame: [T; 4],
-    pub corners: Corners,
+    /// Screen radii in row order (top left, top right, bottom left, bottom right).
+    pub corners: [f32; 4],
 }
 
 #[derive(PartialEq)]
@@ -278,7 +272,7 @@ struct PushConstants {
     parameters: [f32; 4],
     from_rect: [f32; 4],
     easing_y: [f32; 2],
-    opacity: f32,
+    radii: u32,
     flags: u32,
 }
 

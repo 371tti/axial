@@ -53,7 +53,9 @@ Each Viewport determines focus independently. If any Seat assigned to the Viewpo
 
 Axial draws one border inside each Window. The default width stays at two screen pixels during zoom. The border follows the visible Window during moves and resizes. It stays visible on maximized Windows and disappears in fullscreen. Popups and IME candidates appear above it. Borders do not affect hit testing, Window dimensions or individual Window captures.
 
-Each Viewport determines corners independently of border visibility. Keep a corner square when both of its target edges align with the corresponding edges of the normal Viewport or its centered grid area. A single shared edge is insufficient. Temporary zoom does not change this decision. Maximized Windows follow the same rule. Fullscreen Windows always have square corners. Limit the radius in screen pixels to half the shorter side.
+Each Viewport determines corners independently of border visibility. Keep a corner square when both of its target edges align with the corresponding edges of the normal Viewport or its centered grid area. A single shared edge is insufficient. Temporary zoom does not change this decision. Maximized Windows follow the same rule. Fullscreen Windows target a radius of zero at every corner. Limit the radius in screen pixels to half the shorter side.
+
+Interpolate the four radii independently in each Viewport. Start with square corners when opening a Window and return to square corners when closing it. When a layout or settings change alters a target radius, continue from its current value. Apply the same radii to the border and content.
 
 Hit-test the target outline. A pointer in a cutout can reach the surface behind it. Preserve existing grabs. Popups, IME candidates, layers and individual Window captures do not inherit the parent clip.
 

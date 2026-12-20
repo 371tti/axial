@@ -1357,8 +1357,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // The child and root share one frame. Only the top left is rounded.
     w.size = [12., 12.];
     w.corners = crate::Corners {
-        radius: 10,
-        rounded: [true, false, false, false],
+        target: [10, 0, 0, 0],
+        animated: None,
     };
     let corner = [7.5, 6.5];
     assert!(server.desktop.hit_at(&layout, None, corner)?.is_none());
@@ -1379,6 +1379,30 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(at(7, 6), [0, 0, 0, 255]);
     assert_eq!(at(10, 9), [255; 4]); // On the arc, outside the old 2 px strips.
     assert_eq!(at(30, 6), [255; 4]);
+
+    // A radius-only update changes the rendered corners, not the input outline.
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.corners.animated = Some([1.75, 10., 10., 0.]);
+    assert!(server.desktop.hit_at(&layout, None, corner)?.is_none());
+    assert!(server.desktop.hit_at(&layout, None, [30.5, 6.5])?.is_some());
+    let animated = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &server.desktop.draw(&layout)?.items,
+        0.,
+    )?;
+    let at = |x: usize, y: usize| animated.as_chunks::<4>().0[y * 96 + x];
+    // A 1.75 px arc partially covers the first pixel, even with the border on.
+    assert!((1..255).contains(&at(7, 6)[0]));
+    assert_eq!(at(30, 6), [0, 0, 0, 255]);
+    assert_eq!(at(7, 29), [0, 0, 0, 255]);
+    assert_eq!(at(30, 29), [255; 4]);
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.corners.animated = None;
 
     // A custom border must reach both the toplevel and a peer viewport.
     let shader_path = dir.path().join("border.slang");

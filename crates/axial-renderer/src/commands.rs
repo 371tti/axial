@@ -682,7 +682,9 @@ impl Renderer {
                 );
                 let logical = target.logical_extent();
                 let mut push = PushConstants {
-                    flags: kind | ((target.rotation as u32) << 3),
+                    flags: kind
+                        | ((target.rotation as u32) << 3)
+                        | (((color[3] * 65535.).round() as u32) << 16),
                     rect: item.rect,
                     uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
                     uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
@@ -696,7 +698,7 @@ impl Renderer {
                     parameters: item.parameters,
                     from_rect: item.transition.map_or(item.rect, |t| t.from),
                     easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
-                    opacity: color[3],
+                    radii: 0,
                 };
                 if let Some(clip) = item.clip {
                     // Keep the push block at 128 bytes. Textures and blur need no
@@ -706,10 +708,14 @@ impl Renderer {
                     } else {
                         push.color = clip.frame;
                     }
-                    for (i, rounded) in clip.corners.rounded.into_iter().enumerate() {
-                        push.flags |= u32::from(rounded) << (5 + i);
+                    // Four independent 8.2 px radii. Store the whole pixels in
+                    // byte order and the fractional pairs above the clip bit.
+                    push.flags |= 1 << 5;
+                    for (i, radius) in clip.corners.into_iter().enumerate() {
+                        let quarters = (radius * 4.).round() as u32;
+                        push.radii |= (quarters >> 2) << (8 * i);
+                        push.flags |= (quarters & 3) << (6 + 2 * i);
                     }
-                    push.flags |= u32::from(clip.corners.radius) << 9;
                 }
                 if let Content::Decoration(d) = &item.content {
                     // Guides already have their sampled screen rect. Reuse the

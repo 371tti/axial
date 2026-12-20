@@ -361,7 +361,7 @@ impl Interface<'_> {
             offset_of!(PushConstants, parameters),
             offset_of!(PushConstants, from_rect),
             offset_of!(PushConstants, easing_y),
-            offset_of!(PushConstants, opacity),
+            offset_of!(PushConstants, radii),
             offset_of!(PushConstants, flags),
         ];
         let Some(members) = self.ty(id, Op::TypeStruct) else {
@@ -375,9 +375,7 @@ impl Interface<'_> {
                 .enumerate()
                 .all(|(i, (member, offset))| {
                     let IdRef(ty) = member else { return false };
-                    let valid = if offset == offset_of!(PushConstants, opacity) {
-                        self.float(*ty)
-                    } else if offset == offset_of!(PushConstants, flags) {
+                    let valid = if offset >= offset_of!(PushConstants, radii) {
                         self.ty(*ty, Op::TypeInt) == Some(&[N(32), N(0)])
                     } else if offset == offset_of!(PushConstants, easing_y) {
                         self.vector(*ty, 2)

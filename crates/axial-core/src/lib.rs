@@ -4,7 +4,7 @@ pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
 pub use smithay::utils::Transform as OutputTransform;
 
 pub use axial_renderer::{
-    BezierSample, Corners, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
+    BezierSample, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
 };
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
@@ -219,10 +219,10 @@ pub struct Outline {
 impl Outline {
     /// Custom decorations get one continuous coordinate system. For a solid
     /// border, skip the interior and avoid double blending at the corners.
-    pub fn rectangles(self, rect: [f64; 4], radius: u8) -> impl Iterator<Item = [f64; 4]> {
+    pub fn rectangles(self, rect: [f64; 4], radius: f32) -> impl Iterator<Item = [f64; 4]> {
         let [x, y, w, h] = rect;
         // A curved segment can extend further inwards than the 2 px stroke.
-        let line = f64::from(radius.max(2)).min(w / 2.).min(h / 2.);
+        let line = f64::from(radius.max(2.)).min(w / 2.).min(h / 2.);
         let edges = [
             [x, y, w, line],
             [x, y + h - line, w, line],
@@ -236,6 +236,14 @@ impl Outline {
         };
         rects.into_iter().take(count).filter(|r| r[3] > 0.)
     }
+}
+
+/// Input uses the destination even when the visible outline is in flight.
+/// Row order: top left, top right, bottom left, bottom right.
+#[derive(Default)]
+pub struct Corners {
+    pub target: [u8; 4],
+    pub animated: Option<[f32; 4]>,
 }
 
 pub struct WindowPlacement {
@@ -323,8 +331,8 @@ pub trait WindowManager {
 
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 
-    /// Actual keyboard focus after dispatch, shared by all consumers of a frame.
-    fn sync_focus(&mut self, _focused: &[(usize, WindowId)], _now: std::time::Instant) {}
+    /// Sample decoration targets after dispatch, before any consumer prepares a frame.
+    fn sync_decorations(&mut self, _focused: &[(usize, WindowId)], _now: std::time::Instant) {}
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;
 

@@ -7,8 +7,8 @@ struct PushConstants {
     float4 parameters;
     float4 fromRect;
     float2 easingY;
-    float opacity;
-    uint flags; // kind:3, rotation:2, rounded corners:4, radius:8
+    uint radii; // four whole-pixel radii in row order
+    uint flags; // kind:3, rotation:2, clip:1, quarter pixels:8, unused:2, opacity:16
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pushData;
@@ -29,8 +29,9 @@ float insideEdge(float2 pixel, float2 size, float radius) {
 
 float cornerRadius(float2 pixel, float2 size) {
     uint corner = (pixel.x >= size.x * 0.5 ? 1u : 0u) + (pixel.y >= size.y * 0.5 ? 2u : 0u);
-    if ((pushData.flags & (32u << corner)) == 0) return 0.0;
-    return min(float(pushData.flags >> 9), 0.5 * min(size.x, size.y));
+    uint whole = (pushData.radii >> (8 * corner)) & 255u;
+    uint fraction = (pushData.flags >> (6 + 2 * corner)) & 3u;
+    return min(float(whole) + 0.25 * fraction, 0.5 * min(size.x, size.y));
 }
 
 // Public input to decorate(). Coordinates are in unrotated output pixels.
@@ -105,7 +106,7 @@ float3 decodeSrgb(float3 encoded) {
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
     uint kind = pushData.flags & 7u;
-    bool clipped = (pushData.flags >> 9) != 0;
+    bool clipped = (pushData.flags & 32u) != 0;
     float4 frame = kind == 4 ? pushData.parameters : pushData.color;
     float2 pixel = input.uvPixel.zw - frame.xy;
     float radius = 0.0;
@@ -178,7 +179,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         } else {
             result = float4(decodeSrgb(encoded.rgb), 1.0);
         }
-        result *= pushData.opacity * coverage;
+        result *= (float(pushData.flags >> 16) / 65535.0) * coverage;
     }
 #if defined(AXIAL_FADE)
     result *= saturate(lerp(pushData.parameters.x, pushData.parameters.y, easing()));

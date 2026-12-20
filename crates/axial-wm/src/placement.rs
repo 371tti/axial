@@ -14,6 +14,7 @@ pub(super) struct Window {
     pub(super) minimized: bool,
     fill: Option<Fill>,
     pub(super) motion: Option<animation::WindowMotion>,
+    pub(super) corners: BTreeMap<usize, animation::CornerMotion>,
 }
 
 impl Window {
@@ -25,6 +26,7 @@ impl Window {
             minimized: true,
             fill: None,
             motion: None,
+            corners: BTreeMap::new(),
         }
     }
 

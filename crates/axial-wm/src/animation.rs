@@ -327,7 +327,7 @@ pub(super) fn viewport_frame(
 ) {
     let [w, h] = output.map(f64::from);
     let margin = (1. - scale) * 0.5;
-    for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale], 0) {
+    for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale], 0.) {
         items.push(LayoutItem::Guide {
             rect,
             decoration: outline.decoration,
@@ -396,6 +396,9 @@ impl AxialWm {
         // Reverse the map transition from its current sample, even mid-open.
         window.retarget(self.animation, now);
         window.minimized = true;
+        for corners in window.corners.values_mut() {
+            corners.retarget([0; 4], self.animation, now);
+        }
         let until = now + Duration::from_millis(self.animation.duration_ms.into());
         let slot = self.closing.partition_point(|c| c.index <= index);
         self.closing.insert(
@@ -415,7 +418,73 @@ pub(super) struct WindowMotion {
     from: Sample,
 }
 
+// A window can touch a corner of one viewport while floating inside another.
+pub(super) struct CornerMotion {
+    start: Instant,
+    from: [f32; 4],
+    target: [u8; 4],
+}
+
+impl CornerMotion {
+    fn sample(&self, config: AnimationConfig, now: Instant) -> Option<[f32; 4]> {
+        let target = self.target.map(f32::from);
+        if self.from == target {
+            return None;
+        }
+        let amount = config.sample(self.start, now)?.value().clamp(0., 1.);
+        Some(std::array::from_fn(|i| {
+            self.from[i] + (target[i] - self.from[i]) * amount
+        }))
+    }
+
+    fn retarget(&mut self, target: [u8; 4], config: AnimationConfig, now: Instant) {
+        if self.target != target {
+            self.from = self
+                .sample(config, now)
+                .unwrap_or_else(|| self.target.map(f32::from));
+            self.target = target;
+            self.start = now;
+        }
+    }
+}
+
 impl Window {
+    pub(super) fn corner_target(&self, view: Viewport, grid: [u32; 2], radius: u8) -> [u8; 4] {
+        if self.minimized || self.fullscreen() || radius == 0 {
+            [0; 4]
+        } else {
+            view.corners(self.rect, grid, radius)
+        }
+    }
+
+    pub(super) fn sync_corners(
+        &mut self,
+        id: usize,
+        target: [u8; 4],
+        config: AnimationConfig,
+        now: Instant,
+    ) {
+        if config.duration_ms == 0 {
+            return;
+        }
+        self.corners
+            .entry(id)
+            .and_modify(|state| state.retarget(target, config, now))
+            .or_insert_with(|| {
+                // An existing window seen by a new camera is already open.
+                let opening = self.motion.as_ref().filter(|m| m.from.opacity == 0.);
+                CornerMotion {
+                    start: opening.map_or(now, |m| m.start),
+                    from: if opening.is_some() {
+                        [0.; 4]
+                    } else {
+                        target.map(f32::from)
+                    },
+                    target,
+                }
+            });
+    }
+
     fn target(&self) -> Sample {
         let mut sample = Sample {
             origin: [self.rect.origin()[0], self.rect.end()[1]],
@@ -482,27 +551,36 @@ impl Window {
             let committed = desktop.window(self.id)?.size?;
             desktop.pending_size(self.id).unwrap_or(committed)
         };
+        let corners = axial_core::Corners {
+            target: self.corner_target(wm.views[&desktop.viewport], wm.grid, wm.corner_radius),
+            animated: self
+                .corners
+                .get(&desktop.viewport)
+                .and_then(|c| c.sample(config, now)),
+        };
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,
             scale_to_fit: snapshot.is_some(),
             outline,
-            corners: if self.fullscreen() {
-                Default::default()
-            } else {
-                wm.views[&desktop.viewport].corners(self.rect, wm.grid, wm.corner_radius)
-            },
+            corners,
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),
             transition: None,
             effect: Effect::default(),
         };
+        let end = placement.target_rect(camera);
+        let [x, y, w, h] = end;
+        let rounding = placement.corners.animated.is_some()
+            && x < f64::from(desktop.output_size[0])
+            && x + w > 0.
+            && y < f64::from(desktop.output_size[1])
+            && y + h > 0.;
         let Some((from, easing, progress)) = transition else {
-            return Some((placement, false));
+            return Some((placement, rounding));
         };
         let [x, y] = camera.screen_position(from.origin, from.fraction);
-        let end = placement.target_rect(camera);
         let [w, h] = from
             .content_size(requested, content)
             .map(|n| n * camera.scale);
@@ -515,7 +593,7 @@ impl Window {
             placement.effect.shader = ShaderId::custom(0);
             placement.effect.parameters = [from.opacity, target.opacity, 0., 0.];
         } else if t.from == end {
-            return Some((placement, false));
+            return Some((placement, rounding));
         }
         if let Some(outline) = &mut placement.outline {
             let d = &mut outline.decoration;
@@ -552,6 +630,46 @@ fn crosses_output(motion: WindowTransition, target: [f64; 4], output: [u32; 2]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opposite_corners_can_reverse_mid_flight_without_a_jump() {
+        let start = Instant::now();
+        let config = AnimationConfig {
+            duration_ms: 100,
+            easing: [0., 0., 1., 1.],
+            ..Default::default()
+        };
+        let mut motion = CornerMotion {
+            start,
+            from: [0., 9., 0., 9.],
+            target: [9, 0, 9, 0],
+        };
+        let mid = start + Duration::from_millis(50);
+        // A repeated layout must not restart an unchanged transition.
+        motion.retarget(motion.target, config, mid);
+        let sample = motion.sample(config, mid);
+        assert_eq!(sample, Some([4.5; 4]));
+        motion.retarget([0, 9, 0, 9], config, mid);
+        assert_eq!(motion.sample(config, mid), sample);
+        assert_eq!(
+            motion.sample(config, mid + Duration::from_millis(50)),
+            Some([2.25, 6.75, 2.25, 6.75])
+        );
+        assert_eq!(
+            motion.sample(config, mid + Duration::from_millis(100)),
+            None
+        );
+        assert_eq!(
+            motion.sample(
+                AnimationConfig {
+                    duration_ms: 0,
+                    ..config
+                },
+                mid
+            ),
+            None
+        );
+    }
 
     #[test]
     fn focus_reversal_keeps_the_visible_mix_and_restarts_linear_progress() {

@@ -223,6 +223,7 @@ impl AxialWm {
             self.focus.retain(|_, state| state.finish());
             for window in &mut self.windows {
                 window.motion = None;
+                window.corners.clear();
             }
             for view in self.views.values_mut() {
                 view.motion = None;
@@ -416,6 +417,9 @@ impl WindowManager for AxialWm {
     fn remove_viewport(&mut self, id: usize) {
         self.views.remove(&id);
         self.focus.retain(|&(view, _), _| view != id);
+        for window in &mut self.windows {
+            window.corners.remove(&id);
+        }
     }
 
     fn viewport(&self, id: usize) -> Rect {
@@ -673,7 +677,13 @@ impl WindowManager for AxialWm {
         response
     }
 
-    fn sync_focus(&mut self, focused: &[(usize, WindowId)], now: Instant) {
+    fn sync_decorations(&mut self, focused: &[(usize, WindowId)], now: Instant) {
+        for window in &mut self.windows {
+            for (&id, &view) in &self.views {
+                let target = window.corner_target(view, self.grid, self.corner_radius);
+                window.sync_corners(id, target, self.animation, now);
+            }
+        }
         for (key, state) in &mut self.focus {
             state.retarget(focused.contains(key), self.animation, now);
         }

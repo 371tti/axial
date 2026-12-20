@@ -525,7 +525,7 @@ impl<W: WindowManager> Runtime<W> {
             .layout(&self.desktop.view_for(&self.control, id), now)
     }
 
-    pub(super) fn sync_focus(&mut self, now: Instant) {
+    pub(super) fn sync_decorations(&mut self, now: Instant) {
         // The selected Seat belongs to the current input dispatch. A frame
         // can be scheduled later, after that selection has been restored.
         let others = self
@@ -542,7 +542,7 @@ impl<W: WindowManager> Runtime<W> {
                 Some((viewport, self.desktop.id(&root)?))
             })
             .collect();
-        self.wm.sync_focus(&focused, now);
+        self.wm.sync_decorations(&focused, now);
     }
 
     pub(super) fn update_cursor_motions(&mut self, now: Instant) {

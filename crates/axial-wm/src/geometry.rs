@@ -39,7 +39,7 @@ impl Viewport {
     }
 
     /// Test the destination against the normal view, independent of transient zoom.
-    pub fn corners(self, window: Rect, grid: [u32; 2], radius: u8) -> axial_core::Corners {
+    pub fn corners(self, window: Rect, grid: [u32; 2], radius: u8) -> [u8; 4] {
         let area = self.rect.grid_area(grid, [0; 2]).unwrap_or(self.rect);
         let touches = |edge: fn(Rect) -> [i64; 2], i: usize| {
             let n = edge(window)[i];
@@ -49,15 +49,8 @@ impl Viewport {
         let right = touches(Rect::end, 0);
         let top = touches(Rect::end, 1);
         let bottom = touches(Rect::origin, 1);
-        axial_core::Corners {
-            radius,
-            rounded: [
-                !(top && left),
-                !(top && right),
-                !(bottom && left),
-                !(bottom && right),
-            ],
-        }
+        [top && left, top && right, bottom && left, bottom && right]
+            .map(|square| if square { 0 } else { radius })
     }
 
     pub fn normal(self) -> Camera {
@@ -237,15 +230,12 @@ mod tests {
         let area = view.rect.grid_area(grid, [0; 2]).expect("whole cells");
         let left = Rect::new(area.origin(), [480, area.size()[1]]).expect("left half");
         view.scale = 0.6;
-        assert_eq!(view.corners(area, grid, 10).rounded, [false; 4]);
-        assert_eq!(
-            view.corners(left, grid, 10).rounded,
-            [false, true, false, true]
-        );
+        assert_eq!(view.corners(area, grid, 10), [0; 4]);
+        assert_eq!(view.corners(left, grid, 10), [0, 10, 0, 10]);
         let middle = left.translated([120, 0]).expect("inside");
-        assert_eq!(view.corners(middle, grid, 10).rounded, [true; 4]);
+        assert_eq!(view.corners(middle, grid, 10), [10; 4]);
         let top = left.translated([0, 135]).expect("one corner off screen");
-        assert_eq!(view.corners(top, grid, 10).rounded, [true; 4]);
+        assert_eq!(view.corners(top, grid, 10), [10; 4]);
     }
 
     #[test]

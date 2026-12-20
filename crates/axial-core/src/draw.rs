@@ -259,9 +259,11 @@ impl WindowProjection {
         } else {
             (target, None)
         };
-        let corners = w.corners;
-        let clip = (corners.radius != 0 && corners.rounded.contains(&true))
-            .then_some(RoundedClip { frame, corners });
+        let corners = match (drawing, w.corners.animated) {
+            (true, Some(sample)) => sample,
+            _ => w.corners.target.map(f32::from),
+        };
+        let clip = (corners != [0.; 4]).then_some(RoundedClip { frame, corners });
         Ok(Self {
             frame,
             clip,
@@ -622,9 +624,11 @@ impl Desktop {
                                 shader: outline.shader,
                                 ..Effect::default()
                             };
-                            for rect in outline
-                                .rectangles(part.frame, part.clip.map_or(0, |c| c.corners.radius))
-                            {
+                            for rect in outline.rectangles(
+                                part.frame,
+                                part.clip
+                                    .map_or(0., |c| c.corners.into_iter().fold(0., f32::max)),
+                            ) {
                                 let mut edge = Element::guide(rect, outline.decoration, effect);
                                 edge.clip = part.clip;
                                 if visit(edge)? {
@@ -832,14 +836,13 @@ impl Desktop {
                             return;
                         };
                         let [x, y, w, h] = mask.frame;
-                        let r = f64::from(mask.corners.radius).min(w.min(h) / 2.);
                         let corners = mask
                             .corners
-                            .rounded
                             .into_iter()
                             .enumerate()
-                            .filter(|&(_, rounded)| rounded)
-                            .map(|(i, _)| {
+                            .filter(|&(_, radius)| radius > 0.)
+                            .map(|(i, radius)| {
+                                let r = f64::from(radius).min(w.min(h) / 2.);
                                 let l = if i & 1 == 0 { x } else { x + w - r };
                                 let t = if i < 2 { y } else { y + h - r };
                                 clip(l, t, l + r, t + r)
@@ -1325,10 +1328,7 @@ fn inside_window(clip: RoundedClip<f64>, pointer: [f64; 2]) -> bool {
     let [x, y, w, h] = clip.frame;
     let [px, py] = [pointer[0] - x, pointer[1] - y];
     let corner = usize::from(px >= w / 2.) + 2 * usize::from(py >= h / 2.);
-    if !clip.corners.rounded[corner] {
-        return true;
-    }
-    let r = f64::from(clip.corners.radius).min(w.min(h) / 2.);
+    let r = f64::from(clip.corners[corner]).min(w.min(h) / 2.);
     let dx = (r - px.min(w - px)).max(0.);
     let dy = (r - py.min(h - py)).max(0.);
     dx * dx + dy * dy <= r * r
@@ -1402,7 +1402,7 @@ impl Desktop {
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
-            for rect in border.rectangles([x, y, w, h], 0) {
+            for rect in border.rectangles([x, y, w, h], 0.) {
                 paint(rect, Content::Decoration(border.decoration), border.shader)?;
             }
             let [width, height] = view.label.size().map(f64::from);

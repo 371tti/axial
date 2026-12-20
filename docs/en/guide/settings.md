@@ -167,7 +167,9 @@ Set **Appearance → Corner radius** to change the radius in screen pixels. The 
 window_corner_radius: 10
 ```
 
-Corners touching a Viewport corner stay square. A window filling the left half of the screen has rounded corners only on its right. Small margins left by the grid do not matter. Fullscreen windows keep all four corners square.
+Corners touching a Viewport corner stay square. A window filling the left half of the screen has rounded corners only on its right. Small margins left by the grid do not matter. All four corners are square in fullscreen.
+
+When you move or resize a window into or out of a screen corner, only the affected corners change shape. They use the same `animation.duration_ms` and `animation.easing` as other window motions. Set the duration to 0 for an instant change.
 
 ### Unfocused border
 
@@ -256,7 +258,7 @@ float4 decorate(Decoration d) {
 | Input | Meaning |
 | --- | --- |
 | `pixel`, `size`, `uv` | Position from the top left and rectangle size in screen pixels, plus relative position (0–1). `edgeDistance()` measures the distance in pixels to the outline, including its curves |
-| `radius` | Radius of the nearest corner in pixels, or 0 for a square corner. Axial clips the result to the outline |
+| `radius` | Current radius of the nearest corner in quarter-pixel increments, or 0 for a square corner. Axial clips the result to the outline |
 | `origin`, `viewportSize` | Rectangle origin in the Viewport and the full Viewport size in screen pixels before output rotation |
 | `baseColor`, `activeColor`, `color` | Unfocused, focused and current blended colors. Viewport borders and grids blend from transparent to their configured color |
 | `active` | True when the target is focused or the Mod guides are being shown |
