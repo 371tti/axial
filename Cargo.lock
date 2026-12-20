@@ -662,9 +662,11 @@ dependencies = [
  "dirs",
  "nix",
  "palette",
+ "roxmltree",
  "serde",
  "serde-saphyr",
  "serde_json",
+ "xkbcommon 0.9.0",
  "xkeysym",
 ]
 

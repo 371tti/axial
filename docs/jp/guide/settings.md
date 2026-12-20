@@ -223,6 +223,12 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ## キーボードと日本語入力
 
+**Keyboard** で **Choose** を押すと、この環境の XKB に登録された候補を選べます。名前やコード（`Japanese`、`jp106` など）を入力し、**↑ / ↓** と **Enter** またはクリックで選びます。コードの直接入力もできます。
+
+- **Layout** は配列、**Model** は物理キーボードです。**Variant** にはその配列用の候補が並びます。配列を変更すると、変更した位置のバリアントが標準に戻ります。
+- 複数の配列は **Layout** に `us,jp` のように入力し、**Choose** で編集する位置を選びます。対応する **Variant** の例は `,kana`（英語は標準、日本語はかな）です。
+- **Options** は選択するたびに有効・無効を切り替えます。排他的なグループでは新しい選択が優先されます。**Done** で一覧を閉じます。
+
 - 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
 - 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に専用の Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
 - Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。

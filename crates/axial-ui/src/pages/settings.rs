@@ -1,9 +1,11 @@
 use super::*;
+use anti_webui::core::tree::{NodeId, with_doc};
 use std::time::{Duration, Instant};
 
 use super::live::Draft;
 mod colors;
 mod fields;
+mod xkb;
 use colors::colors;
 
 pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
@@ -144,23 +146,29 @@ fn group(
 
 // MD3E exposes submit on the field, but focus belongs to its inner editor.
 // Attach to that editor without relying on the number or ordering of wrappers.
-fn watch_editor(field: View, on_focus: impl Fn(bool) + 'static) {
-    use anti_webui::core::tree::with_doc;
+fn field_editor(field: View) -> NodeId {
     with_doc(|doc| {
         let mut nodes = vec![field.0];
         while let Some(id) = nodes.pop() {
-            let node = doc.get_mut(id).expect("mounted field");
+            let node = doc.get(id).expect("mounted field");
             if node.is_edit() {
-                let focus = node.listeners.focus.take().expect("MD3E focus listener");
-                node.listeners.focus = Some(Rc::new(move |focused| {
-                    focus(focused);
-                    on_focus(focused);
-                }));
-                return;
+                return id;
             }
             nodes.extend_from_slice(&node.children);
         }
         unreachable!("a text field contains an editor");
+    })
+}
+
+fn watch_editor(field: View, on_focus: impl Fn(bool) + 'static) {
+    let id = field_editor(field);
+    with_doc(|doc| {
+        let node = doc.get_mut(id).expect("mounted editor");
+        let focus = node.listeners.focus.take().expect("MD3E focus listener");
+        node.listeners.focus = Some(Rc::new(move |focused| {
+            focus(focused);
+            on_focus(focused);
+        }));
     });
 }
 
@@ -527,7 +535,7 @@ fn keyboard(c: ColorScheme, draft: Draft) -> Div {
         .gap(14_f32)
         .child(repeat)
         .child(caption(c, "Keyboard layout"))
-        .child(fields::section(c, draft, Page::Keyboard))
+        .child(xkb::section(c, draft))
 }
 
 // Keep the destination on screen. Reverse the arrow only after reaching it.

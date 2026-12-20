@@ -223,6 +223,12 @@ float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
 
 ## Keyboard and Japanese Input
 
+On **Keyboard**, select **Choose** to browse the system XKB registry. Search by name or code (such as `Japanese` or `jp106`), then click a result or use **↑ / ↓** and **Enter**. You can also type codes directly.
+
+- **Layout** sets the key mapping. **Model** identifies the physical keyboard. **Variant** lists choices for the selected layout. Changing a layout resets the variant at that position to its default.
+- For multiple layouts, enter a list such as `us,jp` in **Layout**, then select the position to edit in **Choose**. The corresponding **Variant** value `,kana` uses the US default and Japanese Kana.
+- In **Options**, select an item to toggle it. In an exclusive group, the new choice replaces the previous one. Select **Done** to close the list.
+
 - For a Japanese keyboard, use `keyboard.layout: jp` and `model: jp106`. An English layout example is `us` and `pc105`. The default repeat starts after a 600 ms hold and repeats 25 times per second. Set `repeat_rate: 0` to disable it.
 - With the default `ime: fcitx5`, `gdbus` passes a dedicated Wayland connection to Fcitx5 on the session bus. D-Bus starts Fcitx5 if needed. If the TTY has no session bus, prefix the launch command with `dbus-run-session --`.
 - GTK and Qt applications launched by Axial receive `GTK_IM_MODULE=fcitx` and `QT_IM_MODULE=fcitx`. Install Fcitx5, Mozc, and the input modules for each application, then add Mozc as an Fcitx5 input method. `ime: ibus` sets `ibus` for both. `ime: inherit` inherits the launcher's environment.

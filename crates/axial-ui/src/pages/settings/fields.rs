@@ -78,20 +78,6 @@ pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
     }
     let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(c, title));
     match page {
-        Page::Keyboard => {
-            item!("Layout", "XKB layout, e.g. jp or us", keyboard.layout);
-            item!(
-                "Model",
-                "Physical keyboard, e.g. jp106 or pc105",
-                keyboard.model
-            );
-            item!(
-                "Variant",
-                "Leave empty for the layout default",
-                keyboard.variant
-            );
-            item!("Options", "XKB options, e.g. ctrl:nocaps", keyboard.options);
-        }
         Page::Programs => {
             item!(
                 "Terminal",
