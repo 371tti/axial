@@ -8,7 +8,7 @@
 
 For each physical output, rendering demand is determined by Surface, WM, and Cursor changes, ongoing visible animations, and capture requests. Render to an external buffer only when a capture is requested. When both kinds of demand exist, serve them alternately. Process external capture requests in arrival order. Allow at most one GPU submission across the compositor at a time. Wait for PageFlip completion only on the physical output concerned.
 
-Only redraw Viewports affected by a change. Once rendering is possible, build Layout and DrawList from the latest state. Use the last submission for the Viewport to decide whether a redraw is needed. Determine the [partial composition](rendering.md#partial-composition) area from the contents of the selected render target. Alternating buffers have separate histories.
+Only redraw Viewports affected by a change. Once rendering is possible, build Layout and DrawList from the latest state. Checking demand leaves history intact. Alternating targets share the source’s [partial composition](rendering.md#partial-composition) history. Each target records its own generations on GPU completion and accumulates changes since those generations on its next use.
 
 To draw another Viewport’s outline and name while Mod is held, sample both cameras at the same frame timestamp. Use those same projections for the other Viewport’s Seat cursors and labels. Interpolate pointer movement linearly over 80 ms in the source Viewport’s screen coordinates before projection. A new update starts from the current interpolated position. Cursors in the same Viewport and input hit testing use actual coordinates. Interpolation generates no input events.
 

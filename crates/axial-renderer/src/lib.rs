@@ -5,7 +5,7 @@ mod device;
 mod resource;
 mod shader;
 
-pub use damage::DrawSnapshot;
+pub use damage::{Composition, Frame, Revision};
 
 use ash::vk;
 use device::{DrmDevice, Target, Vulkan};
@@ -218,6 +218,7 @@ enum CopyTo {
 }
 
 struct Submission {
+    revision: Option<Revision>,
     target: RenderTargetId,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
@@ -262,7 +263,7 @@ impl RenderTarget {
         Ok(Self {
             image: Rc::new(Image::target(gpu, extent, buffer)?),
             rotation: Rotation::Normal,
-            previous: None,
+            revision: None,
             layout: vk::ImageLayout::UNDEFINED,
         })
     }
@@ -294,7 +295,7 @@ impl RenderTarget {
 }
 
 struct RenderTarget {
-    previous: Option<Rc<DrawSnapshot>>,
+    revision: Option<Revision>,
     rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
@@ -313,9 +314,7 @@ impl PendingShaders<'_> {
         renderer.pipelines.append(&mut self.custom);
         self.custom = old;
         // A shader index can now refer to different SPIR-V.
-        for target in renderer.targets.values_mut() {
-            target.previous = None;
-        }
+        renderer.shader_epoch += 1;
     }
 }
 
@@ -335,6 +334,7 @@ impl Drop for PendingShaders<'_> {
 pub struct Renderer {
     vulkan: Rc<Vulkan>,
     targets: HashMap<RenderTargetId, RenderTarget>,
+    shader_epoch: u64,
     next_target: u64,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<Pipeline>,
@@ -520,6 +520,7 @@ impl Renderer {
     ) -> Result<Self> {
         let [first, second] = buffers.map(|buffer| RenderTarget::new(&vulkan, extent, buffer));
         let mut renderer = Self {
+            shader_epoch: 0,
             targets: HashMap::from([
                 (RenderTargetId::FIRST, first?),
                 (RenderTargetId::SECOND, second?),
@@ -572,7 +573,6 @@ impl Renderer {
         if x >= r || y >= b || r > width || b > height {
             return Err("invalid SHM damage".into());
         }
-        let history = old.history.next(area);
         if let Some(texture) = Rc::get_mut(old)
             && texture.dmabuf.is_none()
             && texture.staging.get_mut().is_none()
@@ -594,12 +594,12 @@ impl Renderer {
                 z: 0,
             });
             texture.staging.replace(Some((staging, region)));
-            texture.history = history;
+            texture.history.advance(damage::Area(area));
             Ok(old.clone())
         } else {
             let mut next =
                 Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst))?;
-            Rc::get_mut(&mut next).expect("fresh texture").history = history;
+            Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(area);
             Ok(next)
         }
     }
@@ -727,7 +727,7 @@ impl Renderer {
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
             let target = self.targets.get_mut(&id).expect("scanout target");
-            target.previous = None;
+            target.revision = None;
             target.rotation = rotation;
         }
         let size = self.targets[&ids[0]].logical_extent();
@@ -864,25 +864,28 @@ impl Renderer {
 
     /// Invalidate composition history without changing image ownership or layout.
     pub fn invalidate(&mut self, id: RenderTargetId) {
+        if let Some(job) = self.in_flight.as_mut().filter(|s| s.target == id) {
+            job.revision = None;
+        }
         self.targets
             .get_mut(&id)
             .expect("registered target")
-            .previous = None;
+            .revision = None;
     }
 
-    pub fn render(&mut self, id: RenderTargetId, items: &[DrawItem], time: f32) -> Result<()> {
-        self.submit(id, items, time, None).map(|_| ())
+    pub fn render(&mut self, frame: Frame<'_>, time: f32) -> Result<()> {
+        self.submit(frame, time, None).map(|_| ())
     }
 
     /// The destination is an imported XRGB8888 buffer negotiated for transfer.
     pub fn render_to_dmabuf(
         &mut self,
-        id: RenderTargetId,
-        items: &[DrawItem],
+        frame: Frame<'_>,
         time: f32,
         destination: TextureRef,
         region: [u32; 4],
     ) -> Result<()> {
+        let id = frame.id;
         assert!(id.is_offscreen());
         let target = &self.targets[&id];
         target.validate_region(region)?;
@@ -890,28 +893,17 @@ impl Renderer {
             .bounds(region.map(|v| v as f32))
             .expect("validated capture region")
             .rect();
-        self.submit(id, items, time, Some(CopyTo::Dmabuf(destination, area)))
+        self.submit(frame, time, Some(CopyTo::Dmabuf(destination, area)))
             .map(|_| ())
-    }
-
-    /// Render and request a single GPU-to-host readback for this frame.
-    /// `poll_completion` returns the pixels once the submission fence signals.
-    pub fn render_with_readback(
-        &mut self,
-        id: RenderTargetId,
-        items: &[DrawItem],
-        time: f32,
-    ) -> Result<u64> {
-        self.read_region(id, items, time, None)
     }
 
     pub fn read_region(
         &mut self,
-        id: RenderTargetId,
-        items: &[DrawItem],
+        frame: Frame<'_>,
         time: f32,
         region: Option<[u32; 4]>,
     ) -> Result<u64> {
+        let id = frame.id;
         let target = self
             .targets
             .get(&id)
@@ -927,13 +919,14 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(id, items, time, Some(CopyTo::Host(buffer, region)))
+        self.submit(frame, time, Some(CopyTo::Host(buffer, region)))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
     /// Only this standalone verification path waits synchronously.
     pub fn render_offscreen(
         &mut self,
+        source: &mut Composition,
         id: RenderTargetId,
         items: &[DrawItem],
         time: f32,
@@ -941,7 +934,8 @@ impl Renderer {
         if self.vulkan.scanout.is_some() {
             return Err("cannot read back externally owned scanout images".into());
         }
-        self.render_with_readback(id, items, time)?;
+        let frame = source.prepare(self, id, items, None);
+        self.read_region(frame, time, None)?;
         self.wait_for_submission()?;
         let readback = self
             .complete()
@@ -1006,6 +1000,10 @@ impl Renderer {
             .in_flight
             .take()
             .expect("completion requires a pending submission");
+        self.targets
+            .get_mut(&submission.target)
+            .expect("pending target")
+            .revision = submission.revision;
         for texture in &submission.textures {
             texture.staging.take();
         }

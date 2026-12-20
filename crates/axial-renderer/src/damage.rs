@@ -29,7 +29,7 @@ impl<T> Default for History<T> {
 }
 
 impl<T> History<T> {
-    fn advance(&mut self, change: T) {
+    pub(super) fn advance(&mut self, change: T) {
         if self.changes.len() == 8 {
             self.changes.pop_front();
         }
@@ -56,7 +56,32 @@ impl History {
 }
 
 #[derive(Default)]
-pub struct DrawSnapshot(Vec<Placement>);
+struct Layer {
+    snapshot: Vec<Placement>,
+    history: History<Vec<Area>>,
+}
+
+/// One logical scene, shared by the scanout and capture images of this source.
+#[derive(Default)]
+pub struct Composition {
+    content: Layer,
+    cursors: Layer,
+    extent: vk::Extent2D,
+    shaders: u64,
+    unbounded: bool,
+}
+
+/// The capture protocol stores this opaque pair without retaining GPU resources.
+pub type Revision = (u64, Option<u64>);
+
+pub struct Frame<'a> {
+    pub(super) id: super::RenderTargetId,
+    pub(super) items: &'a [DrawItem],
+    source: &'a Composition,
+    pub(super) nonlocal: Option<&'static str>,
+    pub(super) started: Option<std::time::Instant>,
+    pub revision: Revision,
+}
 
 struct Placement {
     rect: [f32; 4],
@@ -158,14 +183,15 @@ impl Placement {
     }
 }
 
-impl DrawSnapshot {
-    pub fn matches(&self, items: &[DrawItem]) -> bool {
-        self.0.len() == items.len() && self.0.iter().zip(items).all(|(a, b)| a.matches(b))
+impl Layer {
+    fn matches(&self, items: &[DrawItem], overlay: bool) -> bool {
+        self.snapshot.len() == items.len() + usize::from(overlay)
+            && self.snapshot.iter().zip(items).all(|(a, b)| a.matches(b))
     }
 
-    pub fn remember(&mut self, items: &[DrawItem]) {
-        self.0.clear();
-        self.0.extend(items.iter().map(|item| Placement {
+    fn remember(&mut self, items: &[DrawItem]) {
+        self.snapshot.clear();
+        self.snapshot.extend(items.iter().map(|item| Placement {
             rect: item.rect,
             uv: item.uv,
             transition: item.transition,
@@ -180,10 +206,10 @@ impl DrawSnapshot {
     }
 }
 
-// Half-open, clipped physical pixel bounds. Each bit of a draw mask names one
+// Half-open pixel bounds, logical until the final rotation. Each bit of a draw mask names one
 // disjoint area. Coalesce overlaps before recording so alpha is applied once.
 #[derive(Clone, Copy)]
-pub(super) struct Area([u32; 4]);
+pub(super) struct Area(pub(super) [u32; 4]);
 
 impl Area {
     fn union(self, other: Self) -> Self {
@@ -239,53 +265,55 @@ fn include(areas: &mut Vec<Area>, mut next: Area) {
     }
 }
 
+fn bounds(size: vk::Extent2D, [x, y, w, h]: [f32; 4]) -> Option<Area> {
+    let x0 = (x.floor() as u32).min(size.width);
+    let x1 = ((x + w).ceil() as u32).min(size.width);
+    let y0 = (y.floor() as u32).min(size.height);
+    let y1 = ((y + h).ceil() as u32).min(size.height);
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    Some(Area([x0, y0, x1, y1]))
+}
+
 impl RenderTarget {
-    pub(super) fn bounds(&self, [x, y, w, h]: [f32; 4]) -> Option<Area> {
-        let size = self.logical_extent();
-        let x0 = (x.floor() as u32).min(size.width);
-        let x1 = ((x + w).ceil() as u32).min(size.width);
-        let y0 = (y.floor() as u32).min(size.height);
-        let y1 = ((y + h).ceil() as u32).min(size.height);
-        if x0 >= x1 || y0 >= y1 {
-            return None;
-        }
+    pub(super) fn bounds(&self, rect: [f32; 4]) -> Option<Area> {
+        bounds(self.logical_extent(), rect).map(|area| self.rotate(area))
+    }
+
+    fn rotate(&self, Area([x0, y0, x1, y1]): Area) -> Area {
         let vk::Extent3D { width, height, .. } = self.image.extent;
-        Some(Area(match self.rotation {
+        Area(match self.rotation {
             Rotation::Normal => [x0, y0, x1, y1],
             Rotation::Clockwise => [width - y1, x0, width - y0, x1],
             Rotation::Half => [width - x1, height - y1, width - x0, height - y0],
             Rotation::Counterclockwise => [y0, height - x1, y1, height - x0],
-        }))
+        })
     }
+}
 
-    // Diff against this image's contents. Other buffers can have different ages.
-    pub(super) fn damage(
-        &self,
-        items: &[DrawItem],
-        previous: Option<&DrawSnapshot>,
-        pipelines: &[super::Pipeline],
-    ) -> Vec<Area> {
-        let vk::Extent3D { width, height, .. } = self.image.extent;
-        let Some(previous) = previous else {
-            return vec![Area([0, 0, width, height])];
-        };
-        let old = &previous.0;
+impl Layer {
+    fn update(&mut self, items: &[DrawItem], size: vk::Extent2D, pipelines: &[super::Pipeline]) {
+        let old = &self.snapshot;
         let mut areas = Vec::new();
         let mut changed = |rect| {
-            if let Some(area) = self.bounds(rect) {
+            if let Some(area) = bounds(size, rect) {
                 include(&mut areas, area);
             }
         };
-        // Positional comparison includes reordered layers. A common suffix
-        // (typically the cursor) stays unchanged across insertions and removals.
-        let unchanged =
-            |a: &Placement, b: &DrawItem| !pipelines[b.shader.0].uses_time && a.matches(b);
+        // Retain a common suffix across insertions and removals.
+        let unchanged = |a: &Placement, b: &DrawItem| {
+            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && a.matches(b)
+        };
         let suffix = old
             .iter()
             .rev()
             .zip(items.iter().rev())
             .take_while(|(a, b)| unchanged(a, b))
             .count();
+        if old.len() == suffix && items.len() == suffix {
+            return;
+        }
         for i in 0..old.len().max(items.len()) - suffix {
             let a = old[..old.len() - suffix].get(i);
             let b = items[..items.len() - suffix].get(i);
@@ -310,15 +338,140 @@ impl RenderTarget {
                 changed(b.coverage());
             }
         }
-        // Rebuild the entire input footprint of every affected 5x5 blur.
-        // Expansion can reach another blur, even one lower in paint order.
-        let mut footprints: Vec<_> = items
-            .iter()
-            .filter(|i| matches!(i.content, Content::Blur(_)))
-            .filter_map(|item| {
-                let [x, y, w, h] = item.coverage();
-                self.bounds([x - 2., y - 2., w + 4., h + 4.])
-            })
+
+        if !areas.is_empty() {
+            // Propagate visible changes in paint order. Capture needs the blur
+            // output, not the extra input pixels required to rebuild it.
+            for (input, output) in blurs(items, size) {
+                if areas.iter().any(|a| a.intersects(input)) {
+                    include(&mut areas, output);
+                }
+            }
+            self.history.advance(areas);
+        }
+        self.remember(items);
+    }
+
+    fn accumulate(&self, from: u64, areas: &mut Vec<Area>) -> Option<()> {
+        for &area in self.history.since(from)?.flatten() {
+            include(areas, area);
+        }
+        Some(())
+    }
+}
+
+impl Composition {
+    pub fn matches(&self, items: &[DrawItem], cursors: Option<usize>, overlay: bool) -> bool {
+        let (content, tail) = items.split_at(cursors.unwrap_or(items.len()));
+        self.content.matches(content, overlay)
+            && (cursors.is_none() || self.cursors.matches(tail, false))
+    }
+
+    // A cursor-free observation never replaces the last visible cursor state.
+    pub fn prepare<'a>(
+        &'a mut self,
+        renderer: &super::Renderer,
+        id: super::RenderTargetId,
+        items: &'a [DrawItem],
+        cursors: Option<usize>,
+    ) -> Frame<'a> {
+        let started = renderer.timing.map(|_| std::time::Instant::now());
+        let extent = renderer.targets[&id].logical_extent();
+        let nonlocal = renderer.nonlocal(items);
+        if self.extent != extent
+            || self.shaders != renderer.shader_epoch
+            || self.unbounded
+            || nonlocal.is_some()
+        {
+            *self = Self {
+                extent,
+                shaders: renderer.shader_epoch,
+                unbounded: nonlocal.is_some(),
+                ..Self::default()
+            };
+        }
+        let (content, tail) = items.split_at(cursors.unwrap_or(items.len()));
+        self.content.update(content, extent, &renderer.pipelines);
+        let cursor = cursors.map(|_| {
+            self.cursors.update(tail, extent, &renderer.pipelines);
+            self.cursors.history.revision
+        });
+        let revision = (self.content.history.revision, cursor);
+        Frame {
+            id,
+            items,
+            source: self,
+            started,
+            nonlocal,
+            revision,
+        }
+    }
+}
+
+fn blurs(items: &[DrawItem], size: vk::Extent2D) -> impl Iterator<Item = (Area, Area)> {
+    items
+        .iter()
+        .filter(|i| matches!(i.content, Content::Blur(_)))
+        .filter_map(move |item| {
+            let [x, y, w, h] = item.coverage();
+            Some((
+                bounds(size, [x - 2., y - 2., w + 4., h + 4.])?,
+                bounds(size, [x, y, w, h])?,
+            ))
+        })
+}
+
+impl Frame<'_> {
+    fn accumulate(&self, (content, cursors): Revision, areas: &mut Vec<Area>) -> Option<()> {
+        self.source.content.accumulate(content, areas)?;
+        let layer = &self.source.cursors;
+        if let Some(from) = cursors {
+            layer.accumulate(from, areas)?;
+        }
+        // Switching modes paints or erases the entire cursor footprint, even
+        // when the pointer hasn't moved. Older positions are covered above.
+        if cursors.is_some() != self.revision.1.is_some() {
+            for item in &layer.snapshot {
+                if let Some(area) = bounds(
+                    self.source.extent,
+                    coverage(item.rect, item.transition, None),
+                ) {
+                    include(areas, area);
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn damage(&self, previous: Option<Revision>) -> Vec<Area> {
+        let size = self.source.extent;
+        let mut areas = Vec::new();
+        if previous
+            .and_then(|r| self.accumulate(r, &mut areas))
+            .is_none()
+        {
+            return vec![Area([0, 0, size.width, size.height])];
+        }
+        areas
+    }
+
+    pub fn capture_damage(&self, previous: Revision) -> Option<[u32; 4]> {
+        let Area([l, t, r, b]) = self
+            .damage(Some(previous))
+            .into_iter()
+            .reduce(Area::union)?;
+        Some([l, t, r - l, b - t])
+    }
+
+    pub(super) fn redraw(&self, target: &RenderTarget) -> Vec<Area> {
+        let mut areas = self.damage(target.revision);
+        if areas.is_empty() {
+            return areas;
+        }
+        // A redraw reconstructs the entire input of each intersecting blur.
+        // Expanded areas can also touch blurs lower in the paint order.
+        let mut footprints: Vec<_> = blurs(self.items, self.source.extent)
+            .map(|(input, _)| input)
             .collect();
         while let Some(i) = footprints
             .iter()
@@ -326,40 +479,10 @@ impl RenderTarget {
         {
             include(&mut areas, footprints.swap_remove(i));
         }
+
+        for area in &mut areas {
+            *area = target.rotate(*area);
+        }
         areas
-    }
-}
-
-// Capture sessions can alternate targets and destination buffers. Compare with
-// the last successful capture independently of the scanout image's age.
-impl super::Renderer {
-    pub fn capture_snapshot(
-        &self,
-        id: super::RenderTargetId,
-    ) -> Option<([u32; 2], std::rc::Rc<DrawSnapshot>)> {
-        let target = &self.targets[&id];
-        let extent = target.logical_extent();
-        Some(([extent.width, extent.height], target.previous.clone()?))
-    }
-
-    pub fn capture_damage(
-        &self,
-        id: super::RenderTargetId,
-        items: &[DrawItem],
-        previous: &DrawSnapshot,
-    ) -> Option<[u32; 4]> {
-        let target = &self.targets[&id];
-        let previous = self.nonlocal(items).is_none().then_some(previous);
-        let Area([l, t, r, b]) = target
-            .damage(items, previous, &self.pipelines)
-            .into_iter()
-            .reduce(Area::union)?;
-        let vk::Extent3D { width, height, .. } = target.image.extent;
-        Some(match target.rotation {
-            Rotation::Normal => [l, t, r - l, b - t],
-            Rotation::Clockwise => [t, width - r, b - t, r - l],
-            Rotation::Half => [width - r, height - b, r - l, b - t],
-            Rotation::Counterclockwise => [height - b, l, b - t, r - l],
-        })
     }
 }

@@ -564,7 +564,7 @@ impl<W: WindowManager> Runtime<W> {
         cursor: bool,
         now: Instant,
     ) -> Result<DrawList> {
-        let mut next_frame = layout.next_frame;
+        let mut moving = false;
         let camera_for = |source| {
             self.wm.render_camera(
                 source,
@@ -573,14 +573,13 @@ impl<W: WindowManager> Runtime<W> {
                 self.desktop.views[&id].size,
             )
         };
-        let cursors = cursor
-            .then(|| self.cursors(id, layout.render_camera, now, camera_for, &mut next_frame))
-            .into_iter()
-            .flatten();
+        let cursors =
+            cursor.then(|| self.cursors(id, layout.render_camera, now, camera_for, &mut moving));
         let mut list = self
             .desktop
             .draw_viewport(layout, id, cursors, camera_for)?;
-        list.next_frame |= next_frame;
+        list.next_frame |= layout.next_frame;
+        list.cursor_animation = moving;
         Ok(list)
     }
 

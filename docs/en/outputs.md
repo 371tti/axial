@@ -102,13 +102,13 @@ Use `ext_foreign_toplevel_image_capture_source_manager_v1` for per-Window captur
 
 For a region capture, map the logical rectangle through the output rotation and read back only those pixels from the GPU. Combine simultaneous requests into one bounding rectangle and crop each result separately.
 
-For continuous capture, report source `damage` relative to the last image delivered with `ready` in that session. The client uses `damage_buffer` to report accumulated changes since each destination was last used, including the entire buffer on first use. SHM and DMA-BUF transfers cover the bounding rectangle of both sets of changes. Copy the entire frame when there is no baseline or the last transfer failed.
+Each continuous capture session records the Content generation and, when requested, the Cursor generation last delivered with `ready`. Report subsequent changes as source `damage`. The client uses `damage_buffer` to report accumulated changes since each destination was last used, including the entire buffer on first use. SHM and DMA-BUF transfers cover the bounding rectangle of both sets of changes. Copy the entire frame when there is no baseline or the last transfer failed.
 
 ### Current Readback and Headless
 
 Distinguish physical Output IDs from virtual Viewport IDs. Accept physical output capture requests in the target's Mode. Return an image shared with a physical display when that Output's PageFlip completes. A cursor-excluded capture-only image is not submitted to the display and is returned on GPU completion. Do not depend on completion ordering between different Outputs.
 
-`render` and `render_with_readback` use the same DrawList and drawing commands. Only when requested, synchronize color attachment writes to transfer reads and transfer the final image before returning ownership to KMS. After Fence completion, readable data consists of a Frame ID and top-to-bottom packed BGRA8. Capture results are composited images and do not indicate physical panel presentation. Return host-copy failures to the capture request. Device Lost remains a fatal session error.
+`render` and `read_region` use the same DrawList and drawing commands. Only when requested, synchronize color attachment writes to transfer reads and transfer the final image before returning ownership to KMS. After Fence completion, readable data consists of a Frame ID and top-to-bottom packed BGRA8. Capture results are composited images and do not indicate physical panel presentation. Return host-copy failures to the capture request. Device Lost remains a fatal session error.
 
 Headless skips KMS, VT and libinput. Explicit Sync uses a DRM render node. It uses the same Wayland server and Vulkan. Use GPU completion as presentation completion and limit continuous updates to the main display's specified Hz. Allocate offscreen images on demand per Viewport or individual Window. Sources keep separate images even at equal resolutions. Replace images on resize or republication and release unused images after GPU completion. Additional images do not change physical output Enter/Leave events or KMS ownership.
 

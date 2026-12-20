@@ -9,8 +9,8 @@ use std::{
 use ash::vk;
 
 use super::{
-    Buffer, Content, CopyTo, DrawItem, MAX_DRAW_ITEMS, PushConstants, Readback, RenderTarget,
-    RenderTargetId, Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
+    Buffer, Content, CopyTo, DrawItem, Frame, MAX_DRAW_ITEMS, PushConstants, Readback,
+    RenderTarget, Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
 };
 
 fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
@@ -55,11 +55,12 @@ impl Renderer {
 
     pub(super) fn submit(
         &mut self,
-        id: RenderTargetId,
-        items: &[DrawItem],
+        frame: Frame<'_>,
         time: f32,
         copy: Option<CopyTo>,
     ) -> Result<u64> {
+        let id = frame.id;
+        let items = frame.items;
         if self.in_flight.is_some() {
             return Err("renderer has an unfinished submission".into());
         }
@@ -104,14 +105,10 @@ impl Renderer {
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
-        let started = self.timing.map(|_| std::time::Instant::now());
-        let nonlocal = self.nonlocal(items);
+        let started = frame.started;
+        let nonlocal = frame.nonlocal;
         let local = nonlocal.is_none();
-        let redraw = target.damage(
-            items,
-            target.previous.as_deref().filter(|_| local),
-            &self.pipelines,
-        );
+        let redraw = frame.redraw(target);
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len());
         let mut slots = HashMap::new();
@@ -225,7 +222,7 @@ impl Renderer {
                 recording,
                 redraw_pixels,
                 full_redraw: (redraw_pixels == pixels).then(|| {
-                    nonlocal.unwrap_or(if target.previous.is_none() {
+                    nonlocal.unwrap_or(if target.revision.is_none() {
                         "invalidated"
                     } else {
                         "damage"
@@ -254,7 +251,8 @@ impl Renderer {
         // Device loss on submit must be treated as pending for resource lifetime.
         let frame_id = self.next_frame_id;
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            self.targets.get_mut(&id).expect("submitted target").layout = if foreign {
+            let target = self.targets.get_mut(&id).expect("submitted target");
+            target.layout = if foreign {
                 vk::ImageLayout::GENERAL
             } else if copy.is_some() {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
@@ -266,7 +264,7 @@ impl Renderer {
                 Some(CopyTo::Host(buffer, region)) => Some(Readback {
                     buffer,
                     region,
-                    rotation: self.targets[&id].rotation,
+                    rotation: target.rotation,
                     frame_id,
                 }),
                 Some(CopyTo::Dmabuf(dst, _)) => {
@@ -278,6 +276,7 @@ impl Renderer {
             textures.extend(aliases);
             self.in_flight = Some(Submission {
                 target: id,
+                revision: Some(frame.revision),
                 _image: target_image,
                 textures,
                 readback,
@@ -291,26 +290,6 @@ impl Renderer {
         result?;
         if let Some(waiter) = &mut self.waiter {
             waiter.arm()?;
-        }
-        let snapshot_start = self.timing.map(|_| std::time::Instant::now());
-        if local {
-            let previous = self
-                .targets
-                .get_mut(&id)
-                .expect("submitted target")
-                .previous
-                .get_or_insert_default();
-            if Rc::get_mut(previous).is_none() {
-                *previous = Rc::default();
-            }
-            Rc::get_mut(previous)
-                .expect("unshared draw snapshot")
-                .remember(items);
-        } else {
-            self.invalidate(id);
-        }
-        if let (Some(start), Some(timing)) = (snapshot_start, &mut self.timing) {
-            timing.recording += start.elapsed();
         }
         Ok(frame_id)
     }

@@ -925,6 +925,8 @@ fn over_quota_client_is_destroyed_without_waiting_for_more_input() -> Result<()>
 #[test]
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
+    let mut other_state = axial_renderer::Composition::default();
+    let mut source_state = axial_renderer::Composition::default();
     use axial_renderer::{Content, DrawItem};
     let size = [MODE.width, MODE.height];
     let mut server = Runtime::new(
@@ -943,15 +945,21 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
     let a = CaptureSource::Virtual(1);
     let b = CaptureSource::Virtual(2);
     let first = server.offscreen_target(a, size)?;
-    let original = server.renderer.render_offscreen(first, &red, 0.)?;
+    let original = server
+        .renderer
+        .render_offscreen(&mut source_state, first, &red, 0.)?;
     let other = server.offscreen_target(b, size)?;
     assert_ne!(first, other);
-    let blank = server.renderer.render_offscreen(other, &[], 0.)?;
+    let blank = server
+        .renderer
+        .render_offscreen(&mut other_state, other, &[], 0.)?;
     assert_ne!(original, blank);
 
     let resumed = server.offscreen_target(a, size)?;
     assert_eq!(
-        server.renderer.render_offscreen(resumed, &red, 0.)?,
+        server
+            .renderer
+            .render_offscreen(&mut source_state, resumed, &red, 0.)?,
         original
     );
     assert_eq!(
@@ -967,7 +975,9 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
     server.offscreen_target(a, [8, 8])?;
     let resized = server.offscreen_target(a, size)?;
     assert_eq!(
-        server.renderer.render_offscreen(resized, &red, 0.)?,
+        server
+            .renderer
+            .render_offscreen(&mut source_state, resized, &red, 0.)?,
         original
     );
     assert_eq!(
@@ -984,6 +994,7 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
 #[test]
 #[ignore = "requires Vulkan 1.3, no active display required"]
 fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
+    let mut source_state = axial_renderer::Composition::default();
     let size = [MODE.width, MODE.height];
     let mut control = test_server("DP-5-Viewport")?;
     control.enable_background_effect();
@@ -1126,9 +1137,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let list = server.desktop.draw(&layout)?;
     assert_eq!(list.visible.len(), 2);
     file.write_all_at(&[0; 240], 0)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+    let pixels = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &list.items,
+        0.,
+    )?;
     let pixel = |x: usize, y: usize| &pixels.as_chunks::<4>().0[y * 96 + x];
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
@@ -1148,9 +1162,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         shader: crate::ShaderId::DEFAULT,
     });
     let framed = server.desktop.draw(&layout)?;
-    let frame = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &framed.items, 0.)?;
+    let frame = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &framed.items,
+        0.,
+    )?;
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 8], [255; 4]);
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 6], *pixel(6, 7));
     assert!(server.desktop.hit_on(&layout, None, edge, 0)? == Some(hit));
@@ -1171,7 +1188,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let target = server.offscreen_target(CaptureSource::Window(id.get()), size)?;
     let capture = server
         .renderer
-        .render_offscreen(target, &window.items, 0.)?;
+        .render_offscreen(&mut source_state, target, &window.items, 0.)?;
     let pixels = capture.as_chunks::<4>().0;
     assert_eq!(pixels[0], [0, 0, 255, 255]);
     assert_eq!(pixels[4], [0, 255, 0, 255]);
@@ -1221,9 +1238,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     let modified = server.desktop.draw(&layout)?;
     assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects == &[[11.,10.,4.,4.]])));
-    let image = server
-        .renderer
-        .render_offscreen(RenderTargetId::SECOND, &modified.items, 0.)?;
+    let image = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::SECOND,
+        &modified.items,
+        0.,
+    )?;
     assert_eq!(image.as_chunks::<4>().0[11 * 96 + 12], [0, 0, 255, 255]);
     effect.destroy();
     opacity.destroy();
@@ -1275,9 +1295,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let cropped = server.desktop.draw(&layout)?;
-    let image = server
-        .renderer
-        .render_offscreen(RenderTargetId::SECOND, &cropped.items, 0.)?;
+    let image = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::SECOND,
+        &cropped.items,
+        0.,
+    )?;
     assert_eq!(image.as_chunks::<4>().0[15 * 96 + 17], [0, 255, 0, 255]);
     assert!(
         server
@@ -1307,6 +1330,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(client.releases, 3);
     let image = server.renderer.render_offscreen(
+        &mut source_state,
         RenderTargetId::SECOND,
         &server.desktop.draw(&layout)?.items,
         0.,
@@ -1412,10 +1436,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         assert!(server.desktop.hit(&layout, None)?.as_ref() == Some(&hit));
         server.desktop.pointer = [88., 58.];
         let animated = server.desktop.draw(&layout)?;
-        let pixels =
-            server
-                .renderer
-                .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
+        let pixels = server.renderer.render_offscreen(
+            &mut source_state,
+            RenderTargetId::FIRST,
+            &animated.items,
+            0.,
+        )?;
         let row = &pixels.as_chunks::<4>().0[17 * 96..];
         assert_eq!(row[15..=16], [[0, 0, 255, 255], [255, 0, 0, 255]]);
         assert_eq!(row[20..=21], [[255, 0, 0, 255], [0, 0, 255, 255]]);
@@ -1428,9 +1454,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let animated = server.desktop.draw(&layout)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &animated.items, 0.)?;
+    let pixels = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &animated.items,
+        0.,
+    )?;
     let row = &pixels.as_chunks::<4>().0[17 * 96..];
     assert_eq!(row[25..=26], [[0, 0, 255, 255], [0, 0, 0, 255]]);
     shell.set_window_geometry(1, 0, 3, 3);
@@ -1480,9 +1509,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), root.id().protocol_id());
     let behind = server.desktop.draw(&layout)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &behind.items, 0.)?;
+    let pixels = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &behind.items,
+        0.,
+    )?;
     // Above the cursor hotspot, the red parent now covers the blue child.
     assert_eq!(&pixels.as_chunks::<4>().0[14 * 96 + 12], &[0, 0, 255, 255]);
     drop(behind);
@@ -1575,11 +1607,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     cursor.attach(Some(&pair), 0, 0);
     cursor.commit();
     sync(&mut client, &mut server)?;
-    let check_cursor = |rt: &mut Runtime<FixedLayout>, x, y| -> Result<()> {
+    let mut check_cursor = |rt: &mut Runtime<FixedLayout>, x, y| -> Result<()> {
         let items = rt.desktop.draw(&layout)?.items;
-        let pixels = rt
-            .renderer
-            .render_offscreen(RenderTargetId::FIRST, &items, 0.)?;
+        let pixels =
+            rt.renderer
+                .render_offscreen(&mut source_state, RenderTargetId::FIRST, &items, 0.)?;
         for row in [y, y + 1] {
             assert_eq!(&pixels.as_chunks::<4>().0[row * 96 + x], &[0, 255, 0, 255]);
         }
@@ -1872,9 +1904,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(client.feedback.len(), 3);
 
     // Replace the same buffer ID while a submission still samples the old texture.
-    server
-        .renderer
-        .render(RenderTargetId::SECOND, &list.items, 0.)?;
+    server.renderer.render(
+        source_state.prepare(&server.renderer, RenderTargetId::SECOND, &list.items, None),
+        0.,
+    )?;
     drop(list);
     let released = client.releases;
     root.attach(Some(&red), 0, 0);
@@ -1889,9 +1922,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let list = server.desktop.draw(&layout)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+    let pixels = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &list.items,
+        0.,
+    )?;
     assert_eq!(&pixels.as_chunks::<4>().0[6 * 96 + 3], &[0, 0, 0, 255]);
 
     // A desynchronized buffer can be ready before the parent adds the child.
@@ -1911,9 +1947,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(target(&server), root.id().protocol_id());
     let before = server.desktop.draw(&layout)?;
-    let pixels = server
-        .renderer
-        .render_offscreen(RenderTargetId::FIRST, &before.items, 0.)?;
+    let pixels = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &before.items,
+        0.,
+    )?;
     root.attach(None, 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;
@@ -1937,9 +1976,12 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert!(server.desktop.hit(&layout, None)?.is_none());
     assert_eq!(
         pixels,
-        server
-            .renderer
-            .render_offscreen(RenderTargetId::FIRST, &after.items, 0.)?
+        server.renderer.render_offscreen(
+            &mut source_state,
+            RenderTargetId::FIRST,
+            &after.items,
+            0.
+        )?
     );
 
     // Remapping requires a fresh configure. Reject a synchronized child whose
@@ -1970,7 +2012,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // The renderer is still usable after the failed allocation.
     server
         .renderer
-        .render_offscreen(RenderTargetId::FIRST, &list.items, 0.)?;
+        .render_offscreen(&mut source_state, RenderTargetId::FIRST, &list.items, 0.)?;
     Ok(())
 }
 

@@ -66,6 +66,8 @@ pub(super) struct Copies {
     sessions: HashMap<CaptureSource, Vec<Session>>,
 }
 
+type Revision = (u64, Option<u64>);
+
 struct CaptureTarget {
     generation: u64,
     output: Option<(super::GlobalId, smithay::output::Output)>,
@@ -218,7 +220,7 @@ impl ProtocolState {
 }
 
 impl CaptureSource {
-    fn output(self) -> usize {
+    pub fn output(self) -> usize {
         match self {
             Self::Physical(i) => i,
             Self::Virtual(_) | Self::Window(_) => 0,
@@ -229,7 +231,7 @@ impl CaptureSource {
 // Advance the session baseline only when the client actually receives ready.
 struct Progress {
     dirty: AtomicBool,
-    previous: Mutex<Option<Arc<()>>>,
+    previous: Mutex<Option<Revision>>,
 }
 
 impl Progress {
@@ -308,7 +310,7 @@ impl CopyFrame {
 
 #[derive(Default)]
 struct Update {
-    next: Option<Arc<()>>,
+    next: Option<Revision>,
     source: Option<Region>,
     buffer: Option<Region>,
 }
@@ -808,17 +810,28 @@ impl WaylandControl {
         Ok(peer.into())
     }
 
-    pub fn damage_captures(&self, source: Option<CaptureSource>) {
-        for (id, sessions) in &self.state.copies.sessions {
-            if source.is_none_or(|s| s == *id) {
-                for session in sessions {
-                    session
-                        .data::<Capture>()
-                        .expect("capture session has capture state")
-                        .progress
-                        .dirty
-                        .store(true, Relaxed);
-                }
+    pub fn captures_cursors(&self, source: CaptureSource) -> bool {
+        self.sessions(source).any(|s| s.cursor)
+    }
+
+    fn sessions(&self, source: CaptureSource) -> impl Iterator<Item = &Capture> {
+        self.state
+            .copies
+            .sessions
+            .get(&source)
+            .into_iter()
+            .flatten()
+            .map(|session| {
+                session
+                    .data::<Capture>()
+                    .expect("capture session has capture state")
+            })
+    }
+
+    pub fn damage_captures(&self, source: CaptureSource, cursor_only: bool) {
+        for session in self.sessions(source) {
+            if !cursor_only || session.cursor {
+                session.progress.dirty.store(true, Relaxed);
             }
         }
     }
@@ -904,8 +917,8 @@ impl WaylandControl {
         &mut self,
         source: CaptureSource,
         gpu: bool,
-        next: &Arc<()>,
-        mut changes: impl FnMut(&Arc<()>, [u32; 2]) -> Option<[u32; 4]>,
+        next: Revision,
+        changes: impl Fn(Revision) -> Option<[u32; 4]>,
     ) -> Option<[u32; 4]> {
         let copies = &mut self.state.copies;
         let jobs = if gpu {
@@ -923,10 +936,10 @@ impl WaylandControl {
                 // Only ready() installs the replacement. An interrupted copy
                 // leaves no usable baseline for the next destination.
                 let previous = progress.previous.lock().expect("capture history").take();
-                job.update.next = Some(next.clone());
-                job.update.source = match previous.as_ref() {
+                job.update.next = Some(next);
+                job.update.source = match previous {
                     None => Some(full),
-                    Some(token) => changes(token, job.size).map(|[x, y, w, h]| {
+                    Some(revision) => changes(revision).map(|[x, y, w, h]| {
                         Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into())
                     }),
                 };

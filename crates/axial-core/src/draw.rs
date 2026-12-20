@@ -103,8 +103,7 @@ pub(super) struct Cursor<'a> {
 // must not keep a DMA-BUF lease alive after the GPU releases it.
 #[derive(Default)]
 pub(super) struct Scene {
-    pub cursorless: bool,
-    items: axial_renderer::DrawSnapshot,
+    pub composition: axial_renderer::Composition,
     pub camera: Option<crate::Camera>,
     pub normal: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,
@@ -115,8 +114,9 @@ impl Scene {
         !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
     }
 
-    pub fn matches(&self, list: &DrawList) -> bool {
-        self.items.matches(&list.items)
+    pub fn matches(&self, list: &DrawList, overlay: bool) -> bool {
+        self.composition
+            .matches(&list.items, list.cursor_start, overlay)
             && self.normal == list.visible
             && self.previews == list.previews
     }
@@ -124,14 +124,16 @@ impl Scene {
     pub fn remember(&mut self, list: &DrawList) {
         self.normal.clone_from(&list.visible);
         self.previews.clone_from(&list.previews);
-        self.items.remember(&list.items);
     }
 }
 
 #[derive(Default)]
 pub(super) struct DrawList {
     pub next_frame: bool,
+    pub cursor_animation: bool,
     pub items: Vec<DrawItem>,
+    // A suffix of the same allocation. None means cursors were not requested.
+    pub cursor_start: Option<usize>,
     pub visible: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,
 }
@@ -797,11 +799,11 @@ impl Desktop {
         self.draw_viewport(
             layout,
             self.active,
-            std::iter::once(Cursor {
+            Some(std::iter::once(Cursor {
                 position: self.pointer,
                 image: &self.cursor,
                 label: None,
-            }),
+            })),
             |_| (layout.render_camera, false),
         )
     }
@@ -839,6 +841,8 @@ impl Desktop {
         extent: [u32; 2],
         cursors: impl Iterator<Item = Cursor<'a>>,
     ) -> Result<()> {
+        let first = list.items.len();
+        list.cursor_start = Some(first);
         let effect = Effect::default();
         let mut labels: Vec<[f32; 3]> = Vec::new();
         for cursor in cursors {
@@ -933,6 +937,7 @@ impl Desktop {
                 ));
             }
         }
+        list.items[first..].reverse();
         Ok(())
     }
 
@@ -971,9 +976,9 @@ impl Desktop {
             false
         });
         list.items.reverse();
-        let n = list.items.len();
-        self.draw_cursors(&mut list, g.size(), cursor.into_iter())?;
-        list.items[n..].reverse();
+        if hit.is_some() {
+            self.draw_cursors(&mut list, g.size(), cursor.into_iter())?;
+        }
         Ok((list, g.size()))
     }
 
@@ -981,12 +986,11 @@ impl Desktop {
         &self,
         layout: &Layout,
         id: usize,
-        cursors: impl Iterator<Item = Cursor<'a>>,
+        cursors: Option<impl Iterator<Item = Cursor<'a>>>,
         camera_for: impl Fn(usize) -> (crate::Camera, bool),
     ) -> Result<DrawList> {
         let extent = self.views[&id].size;
         let mut list = DrawList::default();
-        self.draw_cursors(&mut list, extent, cursors)?;
         if layout.overview {
             self.overview(
                 &mut list,
@@ -1071,6 +1075,9 @@ impl Desktop {
             Ok(false)
         })?;
         list.items.reverse();
+        if let Some(cursors) = cursors {
+            self.draw_cursors(&mut list, extent, cursors)?;
+        }
         Ok(list)
     }
 }

@@ -15,7 +15,7 @@ pub(super) struct Callbacks {
 pub(super) struct Prepared {
     pub layout: Layout,
     pub layout_time: Option<Duration>,
-    pub draw: Option<(bool, DrawList, Option<Duration>)>,
+    pub draw: Option<(DrawList, Option<Duration>)>,
 }
 
 pub(super) type Plans = HashMap<usize, Prepared>;
@@ -31,8 +31,8 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
-    // Each viewport remembers the last submitted scene, not the last inspected one.
-    // Thus coalescing cannot erase a move, unmap or cursor crossing before submission.
+    // Inspection never advances the composition. Coalescing must not erase
+    // a move, unmap or cursor crossing before drawing.
     pub(super) fn damage_views(
         &mut self,
         screens: &mut [Screen],
@@ -72,7 +72,7 @@ impl<W: WindowManager> Runtime<W> {
                 if (update || damage.contains(Damage::CURSOR))
                     && self.control.capture_in_use(source)
                 {
-                    self.control.damage_captures(Some(source));
+                    self.control.damage_captures(source, !update);
                 }
             }
         }
@@ -92,7 +92,7 @@ impl<W: WindowManager> Runtime<W> {
                 let list = self.desktop.draw_lock(i, self.control.lock_surface(i));
                 if damage.contains(Damage::OUTPUT)
                     || view.scene.affected(&self.desktop.changed)
-                    || !view.scene.matches(&list)
+                    || !view.scene.matches(&list, false)
                 {
                     screens[i].dirty = true;
                 }
@@ -105,17 +105,23 @@ impl<W: WindowManager> Runtime<W> {
                 let plan = plans.entry(id).or_insert_with(|| self.prepare(id, now));
                 if !plan.layout.next_frame {
                     let start = self.renderer.timing().map(|_| Instant::now());
-                    let cursor = !view.scene.cursorless;
+                    let cursor = output.is_some()
+                        || self.controls.pending(id)
+                        || self.control.captures_cursors(source);
                     let list = self.draw_viewport(&plan.layout, id, cursor, now)?;
-                    let unchanged = !list.next_frame && view.scene.matches(&list);
-                    plan.draw = Some((cursor, list, start.map(|s| s.elapsed())));
+                    let overlay = view.stats.is_some() && self.stats_csv.is_none();
+                    let unchanged = !list.next_frame
+                        && !list.cursor_animation
+                        && view.scene.matches(&list, overlay);
+                    plan.draw = Some((list, start.map(|s| s.elapsed())));
                     if unchanged {
                         continue;
                     }
                 }
             }
             affected.push(id);
-            self.control.damage_captures(Some(source));
+            self.control
+                .damage_captures(source, damage == Damage::CURSOR);
             if let Some(i) = output {
                 screens[i].dirty = true;
             }

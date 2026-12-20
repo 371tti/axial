@@ -370,6 +370,10 @@ impl Desktop {
             .expect("active desktop viewport has an output")
     }
 
+    pub fn scene_mut(&mut self, id: usize) -> &mut crate::draw::Scene {
+        &mut self.views.get_mut(&id).expect("rendered viewport").scene
+    }
+
     pub fn active_view(&self) -> &Viewport {
         &self.views[&self.active]
     }

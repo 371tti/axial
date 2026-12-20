@@ -71,9 +71,13 @@ Required Uploads
 
 ### Partial composition
 
-Map `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Each target remembers the order, geometry, color, UVs, opacity and revision tokens of its last successful submission. Accumulate edits since each retained revision without retaining client images. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing history repaint the entire item.
+Map Surface `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing texture history repaint the entire item.
 
-Clip old and new bounds to the output, round outwards and rotate into physical coordinates. Merge overlaps and retain up to eight disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required output synchronization, copies and presentation.
+Each Viewport and individual Window source tracks draw order, geometry, color, UVs, opacity and image generations separately for Content and Cursors. Cursor commands, including labels, form an optional suffix drawn directly over Content in the same image. Cursor-free captures leave cursor history intact. Switching modes erases old cursor positions and paints any newly visible cursors.
+
+Surfaces and both layers retain the last eight changes as regions without holding client images or buffer references. Repaint the entire frame if composition history is insufficient.
+
+Clip old and new bounds to the logical output and round outwards. Merge overlaps and retain up to eight disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Record visible changes to backdrop blur in history. Expand the input footprint needed for reconstruction at draw time. Rotate into physical coordinates, clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required synchronization, copies and presentation.
 
 Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Rebuild affected backdrop blurs with a two-pixel margin and propagate through overlapping blurs. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
 

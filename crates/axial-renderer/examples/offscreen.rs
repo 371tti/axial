@@ -13,6 +13,7 @@ fn quad(texture: TextureRef, x: f32) -> DrawItem {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut source_state = axial_renderer::Composition::default();
     check_damage()?;
     let mut renderer = Renderer::new(3840, 2160, None)?;
     let shader = renderer.register_shader(&FADE_SHADER)?;
@@ -59,7 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ];
     let target = RenderTargetId::FIRST;
     for frame in 0..2 {
-        let pixels = renderer.render_offscreen(target, &items, frame as f32)?;
+        let pixels = renderer.render_offscreen(&mut source_state, target, &items, frame as f32)?;
         assert_eq!(pixels.len(), 3840 * 2160 * 4);
         for (i, &[b, g, r, a]) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 3840, i / 3840);
@@ -97,7 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..quad(white, 0.)
         },
     ];
-    let pixels = renderer.render_offscreen(target, &effects, 0.)?;
+    let pixels = renderer.render_offscreen(&mut source_state, target, &effects, 0.)?;
     let red = |x: usize, y: usize| pixels[(y * 3840 + x) * 4 + 2];
     assert!(red(1919, 16).abs_diff(188) <= 1);
     assert_eq!(red(1920, 16), 0);
@@ -128,7 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 },
             }),
         };
-        let pixels = renderer.render_offscreen(target, &[item], progress)?;
+        let pixels = renderer.render_offscreen(&mut source_state, target, &[item], progress)?;
         let sample = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 3840 + x];
         let (cx, cy) = (x + w / 2, y + h / 2);
         for (px, py) in [(x, cy), (x + w - 1, cy), (cx, y), (cx, y + h - 1)] {
@@ -156,7 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         parameters: [4., -8., 64., 48.],
         transition: None,
     };
-    let pixels = renderer.render_offscreen(target, &[grid], 0.)?;
+    let pixels = renderer.render_offscreen(&mut source_state, target, &[grid], 0.)?;
     let blue = |x: usize, y: usize| pixels[(y * 3840 + x) * 4];
     assert_eq!(blue(61, 24), 0);
     assert_eq!(blue(20, 57), 0);
@@ -164,19 +165,80 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(blue(60, 56) > blue(60, 24) && blue(60, 56) < 80);
 
     // The submission must own all textures even as the scene disappears.
-    renderer.render(RenderTargetId::SECOND, &items, 2.)?;
+    renderer.render(
+        source_state.prepare(&renderer, RenderTargetId::SECOND, &items, None),
+        2.,
+    )?;
     drop(items);
     drop(renderer);
     println!("offscreen: 3840×2160 BGRA8 composition, animated bounds and grid matched");
     Ok(())
 }
 
+fn readback(renderer: &mut Renderer) -> Result<axial_renderer::Readback, Box<dyn Error>> {
+    loop {
+        if let Some(done) = renderer.poll_completion()? {
+            return Ok(done.readback.expect("readback requested"));
+        }
+        std::thread::yield_now();
+    }
+}
+
+// Alternate cursor modes on one target. A cursorless session can sleep through
+// cursor history expiry, while a delayed cursor observer needs a full copy.
+fn check_capture(renderer: &mut Renderer) -> Result<(), Box<dyn Error>> {
+    let mut scene = axial_renderer::Composition::default();
+    let target = RenderTargetId::FIRST;
+    let mut items = [
+        DrawItem::new([0., 0., 147., 103.], Content::Solid([0., 0., 1., 1.])),
+        DrawItem::new([0., 3., 2., 2.], Content::Solid([1., 0., 0., 1.])),
+    ];
+    let clean = scene.prepare(renderer, target, &items[..1], None).revision;
+    let start = scene.prepare(renderer, target, &items, Some(1)).revision;
+    for x in 1..=12 {
+        items[1].rect[0] = x as f32;
+        for visible in [true, false] {
+            let frame = if visible {
+                scene.prepare(renderer, target, &items, Some(1))
+            } else {
+                scene.prepare(renderer, target, &items[..1], None)
+            };
+            if !visible {
+                assert_eq!(frame.capture_damage(clean), None);
+            } else if x == 3 {
+                assert_eq!(frame.capture_damage(start), Some([0, 3, 5, 2]));
+            } else if x == 12 {
+                assert_eq!(frame.capture_damage(start), Some([0, 0, 147, 103]));
+            }
+            renderer.read_region(frame, 0., None)?;
+            let pending = readback(renderer)?;
+            renderer.with_readback(pending, |_, pixels| {
+                for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                    let cursor =
+                        visible && (x..x + 2).contains(&(i % 147)) && (3..5).contains(&(i / 147));
+                    assert_eq!(
+                        *pixel,
+                        if cursor {
+                            [0, 0, 255, 255]
+                        } else {
+                            [255, 0, 0, 255]
+                        }
+                    );
+                }
+            })?;
+        }
+    }
+    Ok(())
+}
+
 // Compare every pixel with a fresh full repaint. Alternating the two targets
 // makes each one retain a different old window and cursor position.
 fn check_damage() -> Result<(), Box<dyn Error>> {
+    let mut source_state = axial_renderer::Composition::default();
     use axial_renderer::Rotation::*;
     let mut renderer = Renderer::new(147, 103, None)?;
     renderer.enable_timing()?;
+    check_capture(&mut renderer)?;
     let sample =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shaders/focus.slang");
     let border = renderer.register_shader(&ShaderSource::decoration(&sample)?)?;
@@ -219,7 +281,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 cursor.rect = [18. + i as f32 * 7., 32., 5., 8.];
                 items.push(cursor);
             }
-            let actual = renderer.render_offscreen(target, &items, 0.)?;
+            let actual = renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
             let area = renderer
                 .timing()
                 .expect("timing enabled for the completed frame")
@@ -230,7 +292,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 _ => assert!((1..147 * 103).contains(&area)),
             }
             renderer.invalidate(target);
-            let expected = renderer.render_offscreen(target, &items, 0.)?;
+            let expected = renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
             if let Some(byte) = actual.iter().zip(expected).position(|(&a, b)| a != b) {
                 return Err(format!(
                     "partial repaint mismatch at byte {byte}, {rotation:?} frame {i}"
@@ -247,17 +309,17 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             DrawItem::new([0., 0., 103., 103.], Content::Solid([0.2, 0., 0., 0.5])),
             DrawItem::new([-8., 0., 4., 4.], Content::Texture(hidden, 1.)),
         ];
-        renderer.render_offscreen(target, &items, 0.)?;
+        renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 0);
         for item in &mut items[..2] {
             item.content = Content::Solid([0., 1., 0., 1.]);
         }
-        let actual = renderer.render_offscreen(target, &items, 0.)?;
+        let actual = renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 40);
         renderer.invalidate(target);
-        assert!(actual == renderer.render_offscreen(target, &items, 0.)?);
+        assert!(actual == renderer.render_offscreen(&mut source_state, target, &items, 0.)?);
         items[3].rect[0] = 1.;
-        renderer.render_offscreen(target, &items, 0.)?;
+        renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);
 
         // Two backing images of different ages must each see all intervening edits.
@@ -283,7 +345,12 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 )?;
             }
             let target = ids[i as usize % 2];
-            let actual = renderer.render_offscreen(target, &[surface(image.clone())], 0.)?;
+            let actual = renderer.render_offscreen(
+                &mut source_state,
+                target,
+                &[surface(image.clone())],
+                0.,
+            )?;
             if i >= 2 {
                 let timing = renderer.timing().expect("timing enabled");
                 assert_eq!(timing.upload_bytes, 4);
@@ -292,8 +359,16 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             // Compare against the full client contents, keeping the other target intact.
             renderer.invalidate(target);
             let full = renderer.upload_texture(16, 16, format, &pixels)?;
-            assert!(actual == renderer.render_offscreen(target, &[surface(full)], 0.)?);
-            renderer.render_offscreen(target, &[surface(image.clone())], 0.)?;
+            assert!(
+                actual
+                    == renderer.render_offscreen(
+                        &mut source_state,
+                        target,
+                        &[surface(full)],
+                        0.
+                    )?
+            );
+            renderer.render_offscreen(&mut source_state, target, &[surface(image.clone())], 0.)?;
         }
 
         let mut layers = [
@@ -312,23 +387,22 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 from: [5., 20., 5., 5.],
                 easing: BezierSample { t, y: [0., 1.] },
             });
-            let actual = renderer.render_offscreen(target, &layers, 0.)?;
+            let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
             if t > 0. {
                 assert!(renderer.timing().expect("timing enabled").redraw_pixels < 147 * 103);
             }
             renderer.invalidate(target);
-            assert!(actual == renderer.render_offscreen(target, &layers, 0.)?);
+            assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
         }
 
-        let source = renderer.render_offscreen(target, &layers, 0.)?;
+        let source = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
         let area = [12, 17, 19, 9];
-        renderer.read_region(target, &layers, 0., Some(area))?;
-        let frame = loop {
-            if let Some(done) = renderer.poll_completion()? {
-                break done.readback.expect("region requested");
-            }
-            std::thread::yield_now();
-        };
+        renderer.read_region(
+            source_state.prepare(&renderer, target, &layers, None),
+            0.,
+            Some(area),
+        )?;
+        let frame = readback(&mut renderer)?;
         assert_eq!(frame.region, area);
         renderer.with_readback(frame, |_, cropped| {
             assert_eq!(cropped.len(), 19 * 9 * 4);

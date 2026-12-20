@@ -62,10 +62,11 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
     axial_wl::probe_scanout(path, name, hz, |info| {
         let (mut renderer, targets) = allocate(info, true)?;
         let (w, h) = (info.mode.width as usize, info.mode.height as usize);
+        let mut scene = axial_renderer::Composition::default();
         // Visit both allocation and subsequent acquisition paths on each target.
         for (step, id) in TARGETS.into_iter().cycle().take(4).enumerate() {
             if step < 2 {
-                renderer.render(id, &[], 0.)?;
+                renderer.render(scene.prepare(&renderer, id, &[], None), 0.)?;
             } else {
                 let mark = DrawItem {
                     rect: [0., 0., (w / 3) as f32, (h / 2) as f32],
@@ -79,7 +80,7 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
                         [0., 1., 0., 1.]
                     }),
                 };
-                renderer.render_with_readback(id, &[mark], 0.)?;
+                renderer.read_region(scene.prepare(&renderer, id, &[mark], None), 0., None)?;
             }
             let start = Instant::now();
             let frame = loop {

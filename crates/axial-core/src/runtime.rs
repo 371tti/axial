@@ -89,6 +89,7 @@ fn scanout_rotation(transform: OutputTransform) -> Rotation {
 
 struct Offscreen {
     publication: Option<u64>,
+    window: Option<Box<axial_renderer::Composition>>,
     size: [u32; 2],
     target: RenderTargetId,
 }
@@ -455,7 +456,7 @@ pub(super) struct Runtime<W> {
     pub inputs: Vec<Input>,
     clients: Clients,
     notifications: notifications::Notifications,
-    window_seats: std::collections::HashMap<WindowId, usize>,
+    window_seats: HashMap<WindowId, usize>,
     pub(super) management: management::Management,
     renderer: Renderer,
     pub stop: bool,
@@ -470,11 +471,6 @@ pub(super) struct Runtime<W> {
     wm_focus: Option<WindowId>,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
-    captures: Vec<(
-        std::sync::Weak<()>,
-        [u32; 2],
-        std::rc::Rc<axial_renderer::DrawSnapshot>,
-    )>,
     wake: Wake,
 }
 
@@ -522,7 +518,6 @@ impl<W: WindowManager> Runtime<W> {
             wm_focus: None,
             stats_csv: None,
             offscreens: HashMap::new(),
-            captures: Vec::new(),
             wake: Wake::empty(),
         })
     }
@@ -597,6 +592,7 @@ impl<W: WindowManager> Runtime<W> {
             source,
             Offscreen {
                 publication,
+                window: None,
                 size,
                 target,
             },
@@ -623,47 +619,52 @@ impl<W: WindowManager> Runtime<W> {
 
     fn submit_image(
         &mut self,
+        source: CaptureSource,
         target: RenderTargetId,
-        items: &[axial_renderer::DrawItem],
+        list: &crate::draw::DrawList,
         time: f32,
         gpu_copy: Option<&(bool, std::sync::Arc<axial_wl::DmabufContent>)>,
-        capture: Option<(CaptureSource, bool)>,
+        local: bool,
     ) -> Result<()> {
-        let Some((source, local)) = capture else {
-            return self.renderer.render(target, items, time);
+        let destination = gpu_copy.map(|(_, dst)| {
+            self.desktop.imports[&dst.dmabuf.weak()].attach(dst.clone(), false, None)
+        });
+        let composition = match source {
+            CaptureSource::Window(_) => self
+                .offscreens
+                .get_mut(&source)
+                .expect("window target")
+                .window
+                .get_or_insert_default()
+                .as_mut(),
+            CaptureSource::Virtual(id) => &mut self.desktop.scene_mut(id).composition,
+            CaptureSource::Physical(i) => {
+                &mut self
+                    .desktop
+                    .scene_mut(self.desktop.outputs[i].viewport)
+                    .composition
+            }
         };
-        let token = std::sync::Arc::new(());
-        self.captures.retain(|(id, ..)| id.strong_count() != 0);
-        let region =
-            self.control
-                .copy_region(source, gpu_copy.is_some(), &token, |previous, size| {
-                    let Some((_, _, snapshot)) = self.captures.iter().find(|(key, extent, _)| {
-                        key.as_ptr() == std::sync::Arc::as_ptr(previous) && size == *extent
-                    }) else {
-                        return Some([0, 0, size[0], size[1]]);
-                    };
-                    self.renderer.capture_damage(target, items, snapshot)
-                });
-        if let Some((_, dst)) = gpu_copy {
-            let imported = &self.desktop.imports[&dst.dmabuf.weak()];
+        let frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
+        let region = self
+            .control
+            .copy_region(source, gpu_copy.is_some(), frame.revision, |old| {
+                frame.capture_damage(old)
+            });
+        if let Some(dst) = destination {
             self.renderer.render_to_dmabuf(
-                target,
-                items,
+                frame,
                 time,
-                imported.attach(dst.clone(), false, None),
+                dst,
                 region.expect("GPU copy has a destination"),
-            )?;
+            )
+        } else if region.is_none() && !local {
+            self.renderer.render(frame, time)
         } else {
             self.renderer
-                .read_region(target, items, time, if local { None } else { region })?;
+                .read_region(frame, time, if local { None } else { region })
+                .map(|_| ())
         }
-        if std::sync::Arc::strong_count(&token) > 1
-            && let Some((extent, snapshot)) = self.renderer.capture_snapshot(target)
-        {
-            self.captures
-                .push((std::sync::Arc::downgrade(&token), extent, snapshot));
-        }
-        Ok(())
     }
 
     fn capture_window(
@@ -696,13 +697,7 @@ impl<W: WindowManager> Runtime<W> {
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
-            self.submit_image(
-                target,
-                &list.items,
-                time,
-                gpu.as_ref(),
-                Some((source, false)),
-            )?;
+            self.submit_image(source, target, &list, time, gpu.as_ref(), false)?;
             self.control
                 .begin_window_frame(&list.visible, &callbacks.physical);
             Ok(())
@@ -1189,7 +1184,6 @@ impl<W: WindowManager> Runtime<W> {
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
                 {
-                    self.captures.clear();
                     self.refresh_labels()?;
                     self.desktop.thumbnail_fps = update.thumbnail_fps;
                     self.management.changed = true;
@@ -1285,20 +1279,14 @@ impl<W: WindowManager> Runtime<W> {
                 last_window = true;
             } else if can_submit && (due.is_some() || offscreen_due) {
                 let viewport = if offscreen_due {
-                    pending_view.expect("virtual output is due only when a pending viewport exists")
+                    pending_view.expect("pending offscreen capture")
                 } else {
                     self.desktop.outputs[screen_id].viewport
                 };
                 let source = self.desktop.capture_source(viewport);
-                let physical_copy = match source {
-                    CaptureSource::Physical(i) if offscreen_due => Some(i),
-                    _ => None,
-                };
-                let output_id = if offscreen_due {
-                    physical_copy.unwrap_or(0)
-                } else {
-                    screen_id
-                };
+                let output_id = source.output();
+                let physical_copy = (offscreen_due && matches!(source, CaptureSource::Physical(_)))
+                    .then_some(output_id);
                 let gpu_copy = offscreen_due
                     .then(|| self.control.begin_gpu_copy(source))
                     .flatten();
@@ -1329,23 +1317,24 @@ impl<W: WindowManager> Runtime<W> {
                     self.refresh_pointer(layout)?;
                     self.drain_wayland()?;
                 }
-                let (mut list, draw_time) = if let Some((_, list, elapsed)) =
-                    plan.draw.take().filter(|(with_cursor, _, _)| {
-                        !locked && *with_cursor == cursor && self.desktop.dirty.is_empty()
+                let (mut list, draw_time) = if let Some(prepared) =
+                    plan.draw.take().filter(|(list, _)| {
+                        !locked
+                            && list.cursor_start.is_some() == cursor
+                            && self.desktop.dirty.is_empty()
                     }) {
-                    (list, elapsed)
+                    prepared
                 } else {
                     let start = self.renderer.timing().map(|_| Instant::now());
                     let list = if locked {
                         self.desktop
-                            .draw_lock(screen_id, self.control.lock_surface(screen_id))
+                            .draw_lock(output_id, self.control.lock_surface(output_id))
                     } else {
                         self.draw_viewport(layout, viewport, cursor, now)?
                     };
                     (list, start.map(|s| s.elapsed()))
                 };
-                let animate = list.next_frame;
-                let scene_len = list.items.len();
+                let animate = list.next_frame || list.cursor_animation;
                 let view = &self.desktop.views[&viewport];
                 if !locked
                     && self.stats_csv.is_none()
@@ -1355,32 +1344,28 @@ impl<W: WindowManager> Runtime<W> {
                         .desktop
                         .output_for(viewport)
                         .map(|i| screens[i].mode.refresh_millihz);
+                    let at = list.cursor_start.unwrap_or(list.items.len());
                     list.items
-                        .push(stats.overlay(&self.renderer, viewport, view.size, hz)?);
+                        .insert(at, stats.overlay(&self.renderer, viewport, view.size, hz)?);
+                    if let Some(start) = &mut list.cursor_start {
+                        *start += 1;
+                    }
                 }
                 let time = start.elapsed().as_secs_f32();
                 let local = physical_copy.is_none()
                     && gpu_copy.is_none()
                     && cursor
-                    && self.controls.begin_capture(
-                        viewport,
-                        output_id,
-                        self.desktop.views[&viewport].size,
-                    );
+                    && self.controls.begin_capture(viewport, output_id, view.size);
                 let capture =
                     gpu_copy.is_none() && (self.control.begin_screencopy(source, cursor) || local);
                 let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {
-                    if locked || self.desktop.views[&viewport].scene.camera != camera {
-                        self.renderer.invalidate(target);
+                    let scene = self.desktop.scene_mut(viewport);
+                    if locked || scene.camera != camera {
+                        scene.composition = Default::default();
+                        scene.camera = camera;
                     }
-                    self.submit_image(
-                        target,
-                        &list.items,
-                        time,
-                        gpu_copy.as_ref(),
-                        (capture || gpu_copy.is_some()).then_some((source, local)),
-                    )
+                    self.submit_image(source, target, &list, time, gpu_copy.as_ref(), local)
                 });
                 match submission {
                     Ok(()) => {
@@ -1396,10 +1381,7 @@ impl<W: WindowManager> Runtime<W> {
                             reasons |= Damage::CAPTURE;
                         }
                         if physical_copy.is_none() {
-                            list.items.truncate(scene_len);
                             view.scene.remember(&list);
-                            view.scene.camera = camera;
-                            view.scene.cursorless = !cursor;
                             view.reasons = if animate {
                                 Damage::ANIMATION
                             } else {
@@ -1430,7 +1412,7 @@ impl<W: WindowManager> Runtime<W> {
                         }
                         last_offscreen = offscreen_due;
                         if animate {
-                            self.control.damage_captures(Some(source));
+                            self.control.damage_captures(source, !list.next_frame);
                         }
                         if offscreen_due {
                             last_window = false;
