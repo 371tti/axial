@@ -1,0 +1,6 @@
+headless: 1280x720
+hz: 60
+seats: [driver]
+env:
+  GDK_BACKEND: wayland
+  GSK_RENDERER: cairo

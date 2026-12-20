@@ -4,7 +4,7 @@
 
 ## Automated verification
 
-Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize example skips when Zenity is unavailable.
+Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.
 
 ```bash
 ./test.sh basic                  # fmt, Clippy, cargo test
@@ -68,6 +68,8 @@ def test(axial):
 ### Comparing performance
 
 Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. Results include submission counts and nearest-rank p95 metrics per Viewport. An idle interval with no submissions has an empty `views` mapping.
+
+`./test.sh bench zoom` shows a fixed text sample in Zenity at 1280×720 and cycles from native size to half size and back once per second. It measures three seconds after a one-second warm-up.
 
 `--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
 

@@ -207,9 +207,8 @@ fn select(instance: &ash::Instance, target: &Target<'_>, extent: vk::Extent2D) -
             || limits.max_image_dimension2_d < extent.width.max(extent.height)
             || limits.max_viewport_dimensions[0].min(limits.max_framebuffer_width) < extent.width
             || limits.max_viewport_dimensions[1].min(limits.max_framebuffer_height) < extent.height
-            || !format_features(TEXTURE_FORMAT).contains(
-                vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::TRANSFER_DST,
-            )
+            || !format_features(TEXTURE_FORMAT)
+                .contains(sampled_features() | vk::FormatFeatureFlags::TRANSFER_DST)
         {
             continue;
         }
@@ -286,6 +285,10 @@ fn select(instance: &ash::Instance, target: &Target<'_>, extent: vk::Extent2D) -
     Err("no suitable Vulkan 1.3 graphics device matching requested output, extent, Dynamic Rendering, Synchronization2 and BGRA formats".into())
 }
 
+fn sampled_features() -> vk::FormatFeatureFlags {
+    vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR
+}
+
 fn attachment_features() -> vk::FormatFeatureFlags {
     vk::FormatFeatureFlags::COLOR_ATTACHMENT | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
 }
@@ -327,12 +330,12 @@ fn importable_modifiers(
         Usage::Sample => (
             TEXTURE_FORMAT,
             vk::ImageUsageFlags::SAMPLED,
-            vk::FormatFeatureFlags::SAMPLED_IMAGE,
+            sampled_features(),
         ),
         Usage::Capture => (
             TEXTURE_FORMAT,
             vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
-            vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::TRANSFER_DST,
+            sampled_features() | vk::FormatFeatureFlags::TRANSFER_DST,
         ),
     };
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();

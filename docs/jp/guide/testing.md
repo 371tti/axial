@@ -4,7 +4,7 @@
 
 ## 自動検証
 
-リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例をスキップします。
+リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例とズーム計測をスキップします。
 
 ```bash
 ./test.sh basic                  # fmt, Clippy, cargo test
@@ -68,6 +68,8 @@ def test(axial):
 ### 性能を比較する
 
 `tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに提出数と各指標の p95（Nearest Rank）を算出します。描画がない区間は `views` が空になります。
+
+`./test.sh bench zoom` は 1280×720 の画面で Zenity に同じテキストを表示し、等倍と半分の間を毎秒 1 往復します。1 秒の準備後、3 秒間を計測します。
 
 `--save` は新規ディレクトリにレポートと生データを保存します。`--compare` は GPU・ドライバー・ケースファイルが一致した場合に「今回 − 保存値」を表示します。時間は ns です。短い単発計測なので、合否は計測の成否を示し、性能差は参考値です。
 

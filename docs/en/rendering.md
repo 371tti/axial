@@ -71,6 +71,8 @@ Required Uploads
 
 ### Partial composition
 
+Use bilinear filtering only when shrinking a Surface texture. Use nearest sampling at native size and when enlarging. This requires no mipmap generation or additional rendering pass.
+
 Map Surface `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing texture history repaint the entire item.
 
 Each Viewport and individual Window source tracks draw order, geometry, color, UVs, opacity and image generations separately for Content and Cursors. Cursor commands, including labels, form an optional suffix drawn directly over Content in the same image. Cursor-free captures leave cursor history intact. Switching modes erases old cursor positions and paints any newly visible cursors.

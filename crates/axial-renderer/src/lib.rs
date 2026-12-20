@@ -814,12 +814,13 @@ impl Renderer {
         self.fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None)? };
         let sampler_info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::NEAREST)
-            .min_filter(vk::Filter::NEAREST)
+            .min_filter(vk::Filter::LINEAR)
             .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
             .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-            .max_lod(0.0);
+            // Allow minification while keeping the nearest mip at level zero.
+            .max_lod(0.25);
         self.sampler = unsafe { device.create_sampler(&sampler_info, None)? };
         let binding = vk::DescriptorSetLayoutBinding::default()
             .binding(0)

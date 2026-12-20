@@ -245,6 +245,17 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     let ids = [RenderTargetId::FIRST, RenderTargetId::SECOND];
     let texture =
         renderer.upload_texture(2, 1, TextureFormat::Xrgb8888, &[255, 0, 0, 0, 0, 255, 0, 0])?;
+    // Half size blends the two texels. At native size even a fractional
+    // translation must leave the blue/green edge sharp.
+    let samples = [[0., 0., 1., 1.], [1.25, 0., 2., 1.]]
+        .map(|rect| DrawItem::new(rect, Content::Texture(texture.clone(), 1.)));
+    let pixels = renderer.render_offscreen(&mut source_state, ids[0], &samples, 0.)?;
+    assert!(
+        pixels[0].abs_diff(128) <= 1 && pixels[1].abs_diff(128) <= 1,
+        "{:?}",
+        &pixels[..4]
+    );
+    assert_eq!(&pixels[4..12], &[255, 0, 0, 255, 0, 255, 0, 255]);
     for rotation in [Normal, Clockwise, Half, Counterclockwise] {
         let [width, _] = renderer.orient_scanout(ids, rotation);
         for i in 0..14 {
