@@ -41,6 +41,7 @@ fn preferences(cfg: &Config) -> Preferences {
         relative: cfg.theme == Theme::Relative,
         accent: cfg.accent,
         unfocused_border_color: cfg.unfocused_border_color,
+        window_corner_radius: cfg.window_corner_radius,
         animation: cfg.animation,
         initial_size: cfg.initial_size,
         thumbnail_fps: cfg.thumbnail_fps,
@@ -129,6 +130,10 @@ fn update(
             "unfocused_border_color",
             next.unfocused_border_color.map(color),
         );
+    }
+    if current.window_corner_radius != next.window_corner_radius {
+        cfg.window_corner_radius = next.window_corner_radius;
+        doc.set("window_corner_radius", next.window_corner_radius);
     }
     if current.animation != next.animation {
         let old = current.animation;
@@ -222,6 +227,7 @@ mod tests {
             relative: !old.relative,
             accent: Some([0.5, 0.25, 1.]),
             unfocused_border_color: Some([0.2, 0.3, 0.4]),
+            window_corner_radius: 0,
             animation: axial_wm::AnimationConfig {
                 easing: [0.2, -0.2, 0.9, 1.1],
                 grid_opacity: 0.15,
@@ -259,6 +265,7 @@ mod tests {
             "theme",
             "accent",
             "unfocused_border_color",
+            "window_corner_radius",
             "initial_size",
             "animation",
             "thumbnail_fps",

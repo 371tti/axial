@@ -85,6 +85,13 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
         .flex()
         .flex_col()
         .gap(12_f32)
+        .child(card(c).child(slider(
+            draft,
+            "Corner radius",
+            Scale::Radius,
+            |p| f64::from(p.window_corner_radius),
+            |p, n| p.window_corner_radius = n as u8,
+        )))
         .child(card(c).child(theme).child(dyn_view(move || {
             if relative.get() {
                 return div().hidden();

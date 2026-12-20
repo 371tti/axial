@@ -177,12 +177,27 @@ pub struct Transition {
     pub easing: BezierSample,
 }
 
+/// Corners in row order (top left, top right, bottom left, bottom right).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corners {
+    pub radius: u8,
+    pub rounded: [bool; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundedClip<T = f32> {
+    /// Shared clipping bounds in unrotated output pixels.
+    pub frame: [T; 4],
+    pub corners: Corners,
+}
+
 #[derive(PartialEq)]
 pub struct DrawItem<T = TextureRef> {
     pub rect: [f32; 4],
     pub transition: Option<Transition>,
     pub uv: [[f32; 2]; 4],
     pub content: Content<T>,
+    pub clip: Option<RoundedClip>,
     pub shader: ShaderId,
     pub parameters: [f32; 4],
 }
@@ -220,6 +235,7 @@ impl DrawItem {
         Self {
             rect,
             content,
+            clip: None,
             uv: FULL_UV,
             transition: None,
             shader: ShaderId::DEFAULT,
@@ -262,8 +278,8 @@ struct PushConstants {
     parameters: [f32; 4],
     from_rect: [f32; 4],
     easing_y: [f32; 2],
-    kind: u32,
-    rotation: u32,
+    opacity: f32,
+    flags: u32,
 }
 
 enum CopyTo {

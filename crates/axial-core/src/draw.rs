@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{Content, Decoration, DrawItem, FULL_UV, Transition};
+use axial_renderer::{Content, Decoration, DrawItem, FULL_UV, RoundedClip, Transition};
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -229,6 +229,7 @@ impl Projection {
 
 struct WindowProjection {
     frame: [f64; 4],
+    clip: Option<RoundedClip<f64>>,
     end: Projection,
     start: Option<(Projection, crate::BezierSample)>,
     current: Projection,
@@ -258,8 +259,12 @@ impl WindowProjection {
         } else {
             (target, None)
         };
+        let corners = w.corners;
+        let clip = (corners.radius != 0 && corners.rounded.contains(&true))
+            .then_some(RoundedClip { frame, corners });
         Ok(Self {
             frame,
+            clip,
             end: project(target)?,
             start,
             current: project(frame)?,
@@ -271,6 +276,7 @@ impl WindowProjection {
         let rect = |p: Projection| p.offset(offset).rect(size.map(f64::from));
         Element {
             crop: None,
+            clip: self.clip,
             rect: rect(self.end),
             transition: self.start.map(|(from, easing)| WindowTransition {
                 from: rect(from),
@@ -293,6 +299,7 @@ struct Crop {
 }
 
 struct Element<'a> {
+    clip: Option<RoundedClip<f64>>,
     crop: Option<Crop>,
     rect: [f64; 4],
     transition: Option<WindowTransition>,
@@ -309,6 +316,7 @@ impl Element<'_> {
             effect,
             scale: 1.,
             crop: None,
+            clip: None,
             source: Source::Guide(decoration),
         }
     }
@@ -570,6 +578,7 @@ impl Desktop {
                     };
                     if visit(Element {
                         crop: None,
+                        clip: None,
                         rect: projection.rect(r.rect.size().map(f64::from)),
                         transition: None,
                         effect: r.effect,
@@ -613,8 +622,12 @@ impl Desktop {
                                 shader: outline.shader,
                                 ..Effect::default()
                             };
-                            for rect in outline.rectangles(part.frame) {
-                                if visit(Element::guide(rect, outline.decoration, effect))? {
+                            for rect in outline
+                                .rectangles(part.frame, part.clip.map_or(0, |c| c.corners.radius))
+                            {
+                                let mut edge = Element::guide(rect, outline.decoration, effect);
+                                edge.clip = part.clip;
+                                if visit(edge)? {
                                     return Ok(true);
                                 }
                             }
@@ -638,8 +651,10 @@ impl Desktop {
                                 content.size,
                                 Source::Surface(w, surface, content, anchor, state),
                             );
-                            if root == window
-                                && !w.scale_to_fit
+                            if root != window {
+                                // Popups and IME candidates can extend beyond their parent.
+                                element.clip = None;
+                            } else if !w.scale_to_fit
                                 && !element.fit_frame(
                                     offset,
                                     content.size,
@@ -731,6 +746,7 @@ impl Desktop {
                     let anchor = projection.offset(local);
                     result = visit(Element {
                         crop: None,
+                        clip: None,
                         rect: anchor
                             .offset(content.origin.map(i64::from))
                             .rect(content.size.map(f64::from)),
@@ -781,7 +797,14 @@ impl Desktop {
                 let (x1, y1) = (pixel(r, extent[0]), pixel(b, extent[1]));
                 Rectangle::<i32, Logical>::new((x0, y0).into(), (x1 - x0, y1 - y0).into())
             };
-            let area = clip(x, y, x + w, y + h);
+            let mut area = clip(x, y, x + w, y + h);
+            if let Some(mask) = element.clip {
+                let [x, y, w, h] = mask.frame;
+                let Some(part) = area.intersection(clip(x, y, x + w, y + h)) else {
+                    return Ok(false);
+                };
+                area = part;
+            }
             if area.is_empty() {
                 return Ok(false);
             }
@@ -801,8 +824,30 @@ impl Desktop {
                     {
                         return Ok(false);
                     }
+                    // Only count guaranteed opaque pixels. A rounded corner can
+                    // expose an inhibitor underneath an otherwise opaque surface.
+                    let mut cover = |part: Rectangle<i32, Logical>| {
+                        let Some(mask) = element.clip else {
+                            covered.push(part);
+                            return;
+                        };
+                        let [x, y, w, h] = mask.frame;
+                        let r = f64::from(mask.corners.radius).min(w.min(h) / 2.);
+                        let corners = mask
+                            .corners
+                            .rounded
+                            .into_iter()
+                            .enumerate()
+                            .filter(|&(_, rounded)| rounded)
+                            .map(|(i, _)| {
+                                let l = if i & 1 == 0 { x } else { x + w - r };
+                                let t = if i < 2 { y } else { y + h - r };
+                                clip(l, t, l + r, t + r)
+                            });
+                        covered.extend(part.subtract_rects(corners));
+                    };
                     if content.texture.is_opaque() {
-                        covered.push(area);
+                        cover(area);
                     } else if let Some(region) = &state
                         .cached_state
                         .get::<SurfaceAttributes>()
@@ -820,7 +865,7 @@ impl Desktop {
                                 y + h * f64::from(t + b),
                             );
                             if let Some(part) = area.intersection(part) {
-                                covered.push(part);
+                                cover(part);
                             }
                         }
                     }
@@ -832,7 +877,8 @@ impl Desktop {
                     covered.push(area)
                 }
                 Source::Guide(d)
-                    if (d.base[3] == 1. || d.amount == 1.)
+                    if element.clip.is_none()
+                        && (d.base[3] == 1. || d.amount == 1.)
                         && (d.accent[3] == 1. || d.amount == 0.)
                         && element.effect.shader == axial_renderer::ShaderId::DEFAULT =>
                 {
@@ -859,7 +905,12 @@ impl Desktop {
     ) -> Result<Option<Hit>> {
         let mut hit = None;
         self.elements(layout, id, self.views[&id].size, false, |element| {
-            if grab.is_none() && !contains(element.current_rect(), pointer) {
+            if grab.is_none()
+                && (!contains(element.current_rect(), pointer)
+                    || element
+                        .clip
+                        .is_some_and(|clip| !inside_window(clip, pointer)))
+            {
                 return Ok(false);
             }
             let (window, layer, surface, anchor, state) = match element.source {
@@ -1179,7 +1230,12 @@ impl Desktop {
                     )
                 }
             };
+            let clip = element.clip.map(|c| RoundedClip {
+                frame: c.frame.map(|n| n as f32),
+                corners: c.corners,
+            });
             let mut item = DrawItem {
+                clip,
                 rect,
                 transition,
                 uv,
@@ -1202,8 +1258,10 @@ impl Desktop {
                 .map(|[l, t, r, b]| [x + l * w, y + t * h, r * w, b * h])
                 .collect();
             if !regions.is_empty() {
-                list.items
-                    .push(DrawItem::new(current, Content::Blur(regions)));
+                list.items.push(DrawItem {
+                    clip,
+                    ..DrawItem::new(current, Content::Blur(regions))
+                });
             }
             Ok(false)
         })?;
@@ -1259,6 +1317,23 @@ fn contains([x, y, w, h]: [f64; 4], [px, py]: [f64; 2]) -> bool {
     x <= px && px < x + w && y <= py && py < y + h
 }
 
+// Input follows the destination frame, even while the display interpolates.
+fn inside_window(clip: RoundedClip<f64>, pointer: [f64; 2]) -> bool {
+    if !contains(clip.frame, pointer) {
+        return false;
+    }
+    let [x, y, w, h] = clip.frame;
+    let [px, py] = [pointer[0] - x, pointer[1] - y];
+    let corner = usize::from(px >= w / 2.) + 2 * usize::from(py >= h / 2.);
+    if !clip.corners.rounded[corner] {
+        return true;
+    }
+    let r = f64::from(clip.corners.radius).min(w.min(h) / 2.);
+    let dx = (r - px.min(w - px)).max(0.);
+    let dy = (r - py.min(h - py)).max(0.);
+    dx * dx + dy * dy <= r * r
+}
+
 fn visible_rect(
     rect: [f64; 4],
     scale: f64,
@@ -1304,13 +1379,16 @@ impl Desktop {
         camera: crate::Camera,
         extent: [u32; 2],
         camera_for: impl Fn(usize) -> (crate::Camera, bool),
-        border: [f32; 4],
+        border: crate::Outline,
     ) -> Result<()> {
         let mut labels: Vec<[f64; 4]> = Vec::new();
         let effect = Effect::default();
-        let mut paint = |rect, content| -> Result<()> {
+        let mut paint = |rect, content, shader| -> Result<()> {
             if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
-                list.items.push(DrawItem::new(rect, content));
+                list.items.push(DrawItem {
+                    shader,
+                    ..DrawItem::new(rect, content)
+                });
             }
             Ok(())
         };
@@ -1324,13 +1402,8 @@ impl Desktop {
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
-            for rect in [
-                [x, y, w, 2.],
-                [x, y + h - 2., w, 2.],
-                [x, y, 2., h],
-                [x + w - 2., y, 2., h],
-            ] {
-                paint(rect, Content::Solid(border))?;
+            for rect in border.rectangles([x, y, w, h], 0) {
+                paint(rect, Content::Decoration(border.decoration), border.shader)?;
             }
             let [width, height] = view.label.size().map(f64::from);
             let left = (x.round() + 2.).min(f64::from(extent[0]) - width).max(0.);
@@ -1344,6 +1417,7 @@ impl Desktop {
             paint(
                 [left, top, width, height],
                 Content::Texture(view.label.clone(), 1.),
+                axial_renderer::ShaderId::DEFAULT,
             )?;
         }
         Ok(())

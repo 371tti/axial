@@ -29,6 +29,7 @@ pub struct Preferences {
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
     pub unfocused_border_color: Option<[f64; 3]>,
+    pub window_corner_radius: u8,
     pub animation: AnimationConfig,
     pub initial_size: [Length; 2],
     pub thumbnail_fps: Option<u8>,

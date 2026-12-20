@@ -69,6 +69,7 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
                 renderer.render(scene.prepare(&renderer, id, &[], None), 0.)?;
             } else {
                 let mark = DrawItem {
+                    clip: None,
                     rect: [0., 0., (w / 3) as f32, (h / 2) as f32],
                     transition: None,
                     uv: [[0.; 2]; 4],

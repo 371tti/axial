@@ -327,7 +327,7 @@ pub(super) fn viewport_frame(
 ) {
     let [w, h] = output.map(f64::from);
     let margin = (1. - scale) * 0.5;
-    for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale]) {
+    for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale], 0) {
         items.push(LayoutItem::Guide {
             rect,
             decoration: outline.decoration,
@@ -464,11 +464,12 @@ impl Window {
         &self,
         desktop: &DesktopView<'_>,
         camera: Camera,
-        config: AnimationConfig,
+        wm: &AxialWm,
         outline: Option<Outline>,
         now: Instant,
         snapshot: Option<&WindowSnapshot>,
     ) -> Option<(WindowPlacement, bool)> {
+        let config = wm.animation;
         let target = self.target();
         let transition = self.transition(config, now, target);
         if self.minimized && transition.is_none_or(|(from, ..)| from.opacity == 0.) {
@@ -486,6 +487,11 @@ impl Window {
             accepts_input: !self.minimized,
             scale_to_fit: snapshot.is_some(),
             outline,
+            corners: if self.fullscreen() {
+                Default::default()
+            } else {
+                wm.views[&desktop.viewport].corners(self.rect, wm.grid, wm.corner_radius)
+            },
             origin: target.origin,
             fractional_offset: target.fraction,
             size: target.content_size(requested, content),

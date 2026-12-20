@@ -53,6 +53,10 @@ Each Viewport determines focus independently. If any Seat assigned to the Viewpo
 
 Axial draws one border inside each Window. The default width stays at two screen pixels during zoom. The border follows the visible Window during moves and resizes. It stays visible on maximized Windows and disappears in fullscreen. Popups and IME candidates appear above it. Borders do not affect hit testing, Window dimensions or individual Window captures.
 
+Each Viewport determines corners independently of border visibility. Keep a corner square when both of its target edges align with the corresponding edges of the normal Viewport or its centered grid area. A single shared edge is insufficient. Temporary zoom does not change this decision. Maximized Windows follow the same rule. Fullscreen Windows always have square corners. Limit the radius in screen pixels to half the shorter side.
+
+Hit-test the target outline. A pointer in a cutout can reach the surface behind it. Preserve existing grabs. Popups, IME candidates, layers and individual Window captures do not inherit the parent clip.
+
 Add a Seat name to a cursor projected from another Viewport. When multiple Seats operate the same Viewport, show a name on each cursor. Use the assigned user name for a reserve Seat. Do not draw names on hidden cursors or captures that exclude cursors.
 
 A Seat tracks its Viewport assignment separately from its focused Window. Each Seat operates at most one Viewport. Multiple Seats may operate the same Viewport, and unassigned Seats and Viewports without a Seat are allowed. Changing an assignment does not initialize the camera. Keep pointer, modifier keys, and in-progress state independent per Seat.

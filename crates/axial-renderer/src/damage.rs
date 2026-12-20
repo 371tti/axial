@@ -110,6 +110,7 @@ impl DrawItem {
     fn placement(&self) -> Placement {
         Placement {
             rect: self.rect,
+            clip: self.clip,
             uv: self.uv,
             transition: self.transition,
             shader: self.shader,
@@ -148,6 +149,7 @@ impl Placement {
         };
         if a != b
             || self.rect != item.rect
+            || self.clip != item.clip
             || self.uv != item.uv
             // A changed edge texel can affect an entire extended strip.
             || self.parameters != [0.; 4]

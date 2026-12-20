@@ -217,6 +217,7 @@ enum Scale {
     CurveY,
     Percent(f32),
     Duration,
+    Radius,
     Delay,
     Rate,
 }
@@ -234,6 +235,7 @@ fn slider(
         Scale::CurveY => (-1.0..=2.0, ""),
         Scale::Percent(min) => (min..=100., "%"),
         Scale::Duration => (0.0..=2000., "ms"),
+        Scale::Radius => (0.0..=48., "px"),
         Scale::Delay => (0.0..=1500., "ms"),
         Scale::Rate => (0.0..=100., "keys/s"),
     };
@@ -270,6 +272,7 @@ fn slider(
                 .map_err(|_| format!("{label} needs a number."))?;
             let valid = match scale {
                 Scale::CurveY => (n as f32).is_finite(),
+                Scale::Radius => (0.0..=255.).contains(&n),
                 Scale::Delay | Scale::Rate => (0.0..=f64::from(i32::MAX)).contains(&n),
                 _ => (min..=max).contains(&n),
             };
@@ -652,12 +655,13 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
             p.relative,
             p.accent,
             p.unfocused_border_color,
+            p.window_corner_radius,
             p.animation.mod_zoom,
             p.animation.grid_opacity,
         )
     });
     let sample = div().w_full().child(dyn_view(move || {
-        let (relative, accent, unfocused, zoom, opacity) = scene.get();
+        let (relative, accent, unfocused, radius, zoom, opacity) = scene.get();
         let (palette, note) = if relative {
             match desktop.get() {
                 Some(Ok(value)) => (value, None),
@@ -677,6 +681,7 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
             .child(scene_view(
                 scheme(palette),
                 unfocused,
+                radius,
                 zoom,
                 opacity,
                 position,
@@ -697,6 +702,7 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
 fn scene_view(
     c: ColorScheme,
     unfocused: Option<[f64; 3]>,
+    radius: u8,
     zoom: f64,
     opacity: f32,
     position: Signal<f32>,
@@ -734,12 +740,12 @@ fn scene_view(
             104. - 68. * zoom
         };
         let window = svg::path(move || {
+            let r = f64::from(radius).min(55. * zoom);
+            let w = 160. * zoom - 2. * r;
+            let h = 110. * zoom - 2. * r;
             format!(
-                "M{} {y}h{}v{}h{}Z",
-                x(),
-                160. * zoom,
-                110. * zoom,
-                -160. * zoom
+                "M{} {y}h{w}q{r} 0 {r} {r}v{h}q0 {r} -{r} {r}h-{w}q-{r} 0 -{r} -{r}v-{h}q0 -{r} {r} -{r}Z",
+                x() + r
             )
         })
         .fill(c.surface_container_high)

@@ -135,7 +135,10 @@ impl WindowManager for FixedLayout {
         Layout {
             normal: camera,
             overview: false,
-            overview_border: [0.; 4],
+            overview_border: crate::Outline {
+                decoration: crate::Decoration::solid([0.; 4]),
+                shader: crate::ShaderId::DEFAULT,
+            },
             background: None,
             camera,
             render_camera: camera,
@@ -148,6 +151,7 @@ impl WindowManager for FixedLayout {
                         accepts_input: true,
                         scale_to_fit: true,
                         outline: None,
+                        corners: Default::default(),
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
                         size: w
@@ -1346,10 +1350,85 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     )?;
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 8], [255; 4]);
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 6], *pixel(6, 7));
-    assert!(server.desktop.hit_on(&layout, None, edge, 0, 0)? == Some(hit));
+    assert!(server.desktop.hit_on(&layout, None, edge, 0, 0)? == Some(hit.clone()));
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
+    // The child and root share one frame. Only the top left is rounded.
+    w.size = [12., 12.];
+    w.corners = crate::Corners {
+        radius: 10,
+        rounded: [true, false, false, false],
+    };
+    let corner = [7.5, 6.5];
+    assert!(server.desktop.hit_at(&layout, None, corner)?.is_none());
+    assert!(
+        server
+            .desktop
+            .hit_at(&layout, Some(&hit.surface), corner)?
+            .is_some()
+    );
+    assert!(server.desktop.hit_at(&layout, None, [30.5, 6.5])?.is_some());
+    let rounded = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &server.desktop.draw(&layout)?.items,
+        0.,
+    )?;
+    let at = |x: usize, y: usize| rounded.as_chunks::<4>().0[y * 96 + x];
+    assert_eq!(at(7, 6), [0, 0, 0, 255]);
+    assert_eq!(at(10, 9), [255; 4]); // On the arc, outside the old 2 px strips.
+    assert_eq!(at(30, 6), [255; 4]);
+
+    // A custom border must reach both the toplevel and a peer viewport.
+    let shader_path = dir.path().join("border.slang");
+    std::fs::write(
+        &shader_path,
+        "float4 decorate(Decoration d) { return d.edgeDistance() < 2.0 ? float4(0,1,1,1) : 0.0; }",
+    )?;
+    let shader = server
+        .renderer
+        .register_shader(&crate::ShaderSource::decoration(&shader_path)?)?;
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.outline.as_mut().expect("test outline").shader = shader;
+    let other = server
+        .desktop
+        .insert_viewport(crate::desktop::Viewport::new(
+            &server.renderer,
+            "peer".into(),
+            size,
+            server.wm.label_style(),
+        )?);
+    layout.overview = true;
+    layout.overview_border.shader = shader;
+    let mut peer_camera = layout.render_camera;
+    peer_camera.origin[0] += 20;
+    let items = server
+        .desktop
+        .draw_viewport(
+            &layout,
+            0,
+            None::<std::iter::Empty<crate::draw::Cursor<'_>>>,
+            |_| (peer_camera, false),
+        )?
+        .items;
+    let custom =
+        server
+            .renderer
+            .render_offscreen(&mut source_state, RenderTargetId::FIRST, &items, 0.)?;
+    let at = |x: usize, y: usize| custom.as_chunks::<4>().0[y * 96 + x];
+    assert_eq!(at(7, 6), [0, 0, 0, 255]);
+    assert_eq!(at(10, 9), [255, 255, 0, 255]);
+    assert_eq!(at(60, 63), [255, 255, 0, 255]);
+    server.desktop.views.remove(&other);
+    layout.overview = false;
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.corners = Default::default();
+    w.size = previous;
     w.outline = None;
     // A window copy is clipped to its own geometry, independent of the camera.
     let id = server

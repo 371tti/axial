@@ -4,7 +4,7 @@ pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
 pub use smithay::utils::Transform as OutputTransform;
 
 pub use axial_renderer::{
-    BezierSample, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
+    BezierSample, Corners, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
 };
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
@@ -186,7 +186,7 @@ pub struct Layout {
     pub normal: Camera,
     /// Show screen-space overview guides through the render camera.
     pub overview: bool,
-    pub overview_border: [f32; 4],
+    pub overview_border: Outline,
     /// Solid backing below all shell layers. None uses the renderer clear.
     pub background: Option<[f32; 4]>,
     /// Destination projection for input.
@@ -219,9 +219,10 @@ pub struct Outline {
 impl Outline {
     /// Custom decorations get one continuous coordinate system. For a solid
     /// border, skip the interior and avoid double blending at the corners.
-    pub fn rectangles(self, rect: [f64; 4]) -> impl Iterator<Item = [f64; 4]> {
+    pub fn rectangles(self, rect: [f64; 4], radius: u8) -> impl Iterator<Item = [f64; 4]> {
         let [x, y, w, h] = rect;
-        let line = 2_f64.min(w / 2.).min(h / 2.);
+        // A curved segment can extend further inwards than the 2 px stroke.
+        let line = f64::from(radius.max(2)).min(w / 2.).min(h / 2.);
         let edges = [
             [x, y, w, line],
             [x, y + h - line, w, line],
@@ -246,6 +247,7 @@ pub struct WindowPlacement {
     pub scale_to_fit: bool,
     /// Screen-space outline below popups, in linear premultiplied RGBA.
     pub outline: Option<Outline>,
+    pub corners: Corners,
     pub origin: [i64; 2],
     /// Subpixel translation in world units while moving with a fractional camera.
     pub fractional_offset: [f64; 2],

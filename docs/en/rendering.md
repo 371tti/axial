@@ -13,6 +13,7 @@ struct DrawItem {
     rect: RenderRect,
     uv: [[f32; 2]; 4],
     content: Content,
+    clip: Option<RoundedClip>,
     shader: ShaderId,
     parameters: Parameters,
 }
@@ -109,7 +110,9 @@ After input dispatch, Core reports each Seat's Viewport and keyboard focus to th
 
 `progress` and `motionProgress` are linear fractions of the configured duration. Both reach 1 at completion or immediately when duration is zero. The WM applies the configured easing to the color mix `amount` and clamps it to 0–1. The shared fragment entry point blends premultiplied linear RGBA for both built-in and custom shaders.
 
-The default border draws four strips. A custom border covers the entire rectangle. Decoration state forms part of the draw item. A focus transition requests another frame only while the border is on screen and the transition is in progress. Once it finishes, elapsed time alone causes no damage.
+The Window surface, subsurfaces, backdrop blur, closing snapshot and outline share the interpolated frame and corner selection. The fragment shader measures distance to the outline in screen pixels before output rotation and multiplies premultiplied RGBA by coverage. Damage tracking includes changes to the frame, radius and corner selection. Custom functions apply to Window borders, the normal view outline, other Viewport borders and the grid. Axial retains control of content clipping.
+
+The default border draws four strips wide enough to include the arcs. A custom border covers the entire rectangle. Decoration state forms part of the draw item. A focus transition requests another frame only while the border is on screen and the transition is in progress. Once it finishes, elapsed time alone causes no damage.
 
 ### Animation
 

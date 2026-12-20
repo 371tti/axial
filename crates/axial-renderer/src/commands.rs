@@ -299,6 +299,9 @@ impl Renderer {
         if item.shader.0 >= self.pipelines.len()
             || !valid_rect(item.rect)
             || item
+                .clip
+                .is_some_and(|c| !valid_rect(c.frame) || matches!(item.content, Content::Solid(_)))
+            || item
                 .transition
                 .is_some_and(|t| !valid_rect(t.from) || !t.easing.is_valid())
             || !item
@@ -679,7 +682,7 @@ impl Renderer {
                 );
                 let logical = target.logical_extent();
                 let mut push = PushConstants {
-                    rotation: target.rotation as u32,
+                    flags: kind | ((target.rotation as u32) << 3),
                     rect: item.rect,
                     uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
                     uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
@@ -693,8 +696,21 @@ impl Renderer {
                     parameters: item.parameters,
                     from_rect: item.transition.map_or(item.rect, |t| t.from),
                     easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
-                    kind,
+                    opacity: color[3],
                 };
+                if let Some(clip) = item.clip {
+                    // Keep the push block at 128 bytes. Textures and blur need no
+                    // tint, and window outlines need no grid phase or pitch.
+                    if matches!(item.content, Content::Decoration(_)) {
+                        push.parameters = clip.frame;
+                    } else {
+                        push.color = clip.frame;
+                    }
+                    for (i, rounded) in clip.corners.rounded.into_iter().enumerate() {
+                        push.flags |= u32::from(rounded) << (5 + i);
+                    }
+                    push.flags |= u32::from(clip.corners.radius) << 9;
+                }
                 if let Content::Decoration(d) = &item.content {
                     // Guides already have their sampled screen rect. Reuse the
                     // geometry transition slots to keep the 128-byte push ABI.

@@ -48,6 +48,7 @@ capture: true           # Expose capture sockets to the current user
 theme: fixed            # relative follows the XDG Settings portal
 # accent: [0.43, 0.84, 0.98]  # Optional fixed theme accent (RGB, 0..1)
 unfocused_border_color: [0.32, 0.35, 0.40]  # sRGB in either theme. Set to null to hide.
+window_corner_radius: 10  # Screen pixels, 0 to disable. Corners touching a viewport corner stay square.
 terminal: [konsole, --separate]
 initial_size: [50vw, 100vh]  # Width and height in grid cells, px, vw, vh, or full
 thumbnail_fps: null     # Outside the 1:1 frame when zoomed out: null = normal, 0 = defer, positive = callbacks/s

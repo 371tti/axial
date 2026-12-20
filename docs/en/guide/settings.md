@@ -46,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**Saving applies** `theme`, `accent`, `unfocused_border_color`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
+**Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
 Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
@@ -159,6 +159,16 @@ Changes save automatically after a short pause. If you are editing the active se
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
+### Window corners
+
+Set **Appearance → Corner radius** to change the radius in screen pixels. The default is 10 px. Enter a whole number from 0 to 255 in the number field. Use 0 for square corners.
+
+```yaml
+window_corner_radius: 10
+```
+
+Corners touching a Viewport corner stay square. A window filling the left half of the screen has rounded corners only on its right. Small margins left by the grid do not matter. Fullscreen windows keep all four corners square.
+
 ### Unfocused border
 
 Open **Appearance → Unfocused border** to choose a border color for windows without focus. **Desktop** mode opens this picker directly. **Hide border** hides it and **Show border** restores the default color.
@@ -210,6 +220,8 @@ While **Desktop** colors are unavailable, the **Appearance** and **Viewport** pr
 
 In **Shaders**, `Built-in` means Axial is using the default effect. Clear a path and press Enter to restore it.
 
+To check the effect, set **Window border** to [duotone.slang](../../../examples/shaders/duotone.slang) and focus another window. The focused window keeps a thick blue-to-violet border. While zoomed out, `viewport_border` applies to both your normal view and other Viewports.
+
 Try [a single sweep of light when a window gains focus](../../../examples/shaders/sweep.slang) or [a subtle violet outer edge](../../../examples/shaders/focus.slang). You can also try [Viewport corner marks](../../../examples/shaders/viewport.slang) and [a dotted grid](../../../examples/shaders/grid.slang) independently.
 
 With the Arch package, enter an absolute path to a file in `/usr/share/doc/axial/examples/shaders/`. To edit the examples, copy them from the repository root as shown below and enter the paths you want in **Shaders** or `config.yaml`.
@@ -222,7 +234,7 @@ cp examples/shaders/*.slang "$dir/"
 
 ```yaml
 shaders:
-  window_border: shaders/sweep.slang
+  window_border: shaders/duotone.slang
   viewport_border: shaders/viewport.slang
   grid: shaders/grid.slang
 ```
@@ -241,7 +253,8 @@ float4 decorate(Decoration d) {
 
 | Input | Meaning |
 | --- | --- |
-| `pixel`, `size`, `uv` | Position from the top left and rectangle size in screen pixels, plus relative position (0–1). `edgeDistance()` measures pixels to the nearest edge |
+| `pixel`, `size`, `uv` | Position from the top left and rectangle size in screen pixels, plus relative position (0–1). `edgeDistance()` measures the distance in pixels to the outline, including its curves |
+| `radius` | Radius of the nearest corner in pixels, or 0 for a square corner. Axial clips the result to the outline |
 | `origin`, `viewportSize` | Rectangle origin in the Viewport and the full Viewport size in screen pixels before output rotation |
 | `baseColor`, `activeColor`, `color` | Unfocused, focused and current blended colors. Viewport borders and grids blend from transparent to their configured color |
 | `active` | True when the target is focused or the Mod guides are being shown |

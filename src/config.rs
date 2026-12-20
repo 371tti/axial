@@ -30,6 +30,7 @@ pub struct Config {
     theme: Theme,
     accent: Option<[f64; 3]>,
     unfocused_border_color: Option<[f64; 3]>,
+    window_corner_radius: u8,
     pub capture: bool,
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
@@ -63,6 +64,7 @@ impl Default for Config {
             theme: Theme::Fixed,
             accent: None,
             unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
+            window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
             capture: true,
             xwayland: false,
             rd_server: None,
@@ -161,6 +163,7 @@ impl Config {
             theme,
             accent,
             unfocused_border_color,
+            window_corner_radius,
             shortcuts,
             terminal,
             initial_size,
@@ -267,6 +270,7 @@ impl Config {
             self.theme == Theme::Relative,
             self.accent,
             self.unfocused_border_color,
+            self.window_corner_radius,
         );
         Ok(wm)
     }

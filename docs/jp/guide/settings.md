@@ -46,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
@@ -159,6 +159,16 @@ shortcuts:
 
 **Edit config.yaml** で同じファイルを既定のアプリで開けます。外部の変更は自動で読み直します。未保存の変更と競合した場合は、**Discard edits** で画面の変更を破棄してファイルを読み直せます。
 
+### ウィンドウの角丸
+
+**Appearance → Corner radius** で角の半径を変更できます。既定は 10 px です。数値欄には 0〜255 の整数を入力できます。0 で角丸を無効にできます。
+
+```yaml
+window_corner_radius: 10
+```
+
+画面の角に接したところは直角のままです。例えば左半分いっぱいに配置すると、右上と右下だけが丸くなります。グリッドの端に残るわずかな余白は無視します。全画面では四隅とも直角です。
+
 ### 非フォーカス枠
 
 **Appearance → Unfocused border** でフォーカスのないウィンドウの枠色を選べます。**Desktop** ではこの色の編集欄が直接開きます。**Hide border** で非表示にし、**Show border** で既定色に戻せます。
@@ -210,7 +220,9 @@ Shell 独自の配色は完全には再現されません。アクセント色�
 
 **Shaders** で `Built-in` と表示されている欄は標準の描画を使います。パスを消して Enter を押すと標準に戻ります。
 
-ウィンドウ枠には [フォーカス時に光が一度流れる例](../../../examples/shaders/sweep.slang) と [外側を少し紫にする例](../../../examples/shaders/focus.slang) があります。[Viewport の四隅](../../../examples/shaders/viewport.slang) と [点のグリッド](../../../examples/shaders/grid.slang) も個別に試せます。
+反映を確認するには、**Window border** に [duotone.slang](../../../examples/shaders/duotone.slang) を指定して別のウィンドウにフォーカスしてください。フォーカス中は青から紫に変わる太い枠が残ります。`viewport_border` はズームアウト中の自分の等倍枠と、他の Viewport の枠の両方に適用されます。
+
+ほかに [フォーカス時に光が一度流れる例](../../../examples/shaders/sweep.slang) と [外側を少し紫にする例](../../../examples/shaders/focus.slang) があります。[Viewport の四隅](../../../examples/shaders/viewport.slang) と [点のグリッド](../../../examples/shaders/grid.slang) も個別に試せます。
 
 Arch パッケージでは `/usr/share/doc/axial/examples/shaders/` 内のファイルを絶対パスで指定できます。編集する場合はリポジトリのルートで次のようにコピーし、使いたいパスを **Shaders** または `config.yaml` に指定してください。
 
@@ -222,7 +234,7 @@ cp examples/shaders/*.slang "$dir/"
 
 ```yaml
 shaders:
-  window_border: shaders/sweep.slang
+  window_border: shaders/duotone.slang
   viewport_border: shaders/viewport.slang
   grid: shaders/grid.slang
 ```
@@ -241,7 +253,8 @@ float4 decorate(Decoration d) {
 
 | 入力 | 意味 |
 | --- | --- |
-| `pixel`, `size`, `uv` | 矩形左上からの位置と寸法（画面 px）、矩形内の相対位置（0〜1）。`edgeDistance()` は最寄りの辺までの距離（px） |
+| `pixel`, `size`, `uv` | 矩形左上からの位置と寸法（画面 px）、矩形内の相対位置（0〜1）。`edgeDistance()` は角丸を含む輪郭までの内側の距離（px） |
+| `radius` | 描画中の位置に最も近い角の半径（px）。直角では 0。輪郭の外は Axial が自動で切り取ります |
 | `origin`, `viewportSize` | Viewport 内の矩形左上と Viewport 全体の寸法（出力回転前の画面 px） |
 | `baseColor`, `activeColor`, `color` | 非フォーカス色、フォーカス色、現在の補間色。Viewport 枠とグリッドは透明から設定色へ変化 |
 | `active` | フォーカスを得る側、または Mod のガイドを表示する側で真 |

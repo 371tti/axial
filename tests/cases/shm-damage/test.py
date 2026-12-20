@@ -1,3 +1,4 @@
+from pathlib import Path
 from subprocess import PIPE
 
 
@@ -19,7 +20,23 @@ def test(axial):
         offset = (64 * frame.width + 64) * 4
         return frame.pixels[offset:offset + 4]
 
-    assert corner(mover) == bytes((0, 255, 0, 255))
+    # Rounded corners reveal the backdrop. Reload only the outline and radius
+    # while the client is idle; the two views have different focus states.
+    base = axial.config.read_text()
+    assert corner(mover) == mover.capture().pixels[:4]
+    shader = Path("examples/shaders/duotone.slang").resolve()
+    axial.config.write_text(base + f"shaders: {{window_border: {shader}}}\n")
+
+    def upper_edge(view):
+        frame = view.capture()
+        offset = (66 * frame.width + 96) * 4
+        return frame.pixels[offset:offset + 4]
+
+    axial.wait_until(lambda: upper_edge(mover)[0] > 200)
+    assert upper_edge(seat) == bytes((0, 0, 255, 255))
+    assert corner(mover) == mover.capture().pixels[:4]
+    axial.config.write_text(base + "window_corner_radius: 0\n")
+    axial.wait_until(lambda: corner(mover) == bytes((0, 255, 0, 255)))
     assert corner(seat) == bytes((255, 0, 0, 255))
     # Removing just the unfocused outline must uncover the unchanged client pixels.
     axial.config.write_text(axial.config.read_text().replace("unfocused_border_color: [0, 0, 1]",

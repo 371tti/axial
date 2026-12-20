@@ -13,6 +13,7 @@ struct DrawItem {
     rect: RenderRect,
     uv: [[f32; 2]; 4],
     content: Content,
+    clip: Option<RoundedClip>,
     shader: ShaderId,
     parameters: Parameters,
 }
@@ -110,7 +111,9 @@ Core は入力処理後に Viewport とキーボードフォーカス先の組�
 
 `progress` と `motionProgress` は設定時間に対する線形の経過率で、終了時と継続時間 0 の場合は 1 とする。WM は色の補間率 `amount` に設定のイージングを適用し、0〜1 に収める。標準とカスタムの両方で同じ Fragment Shader 入口がリニア RGB の乗算済みアルファで色を補間する。
 
-標準枠は四辺だけ、カスタム枠は内側を含む矩形を描画範囲とする。装飾の状態は描画項目に含め、画面に入る枠の遷移中だけ次の描画を要求する。終了後の時刻の進行だけでは差分を発生させない。
+Window 本体、Subsurface、背後の Blur、終了時の Snapshot と枠には同じ補間済み矩形と四隅の指定を渡す。Fragment Shader が出力回転前の画面座標で輪郭までの距離を求め、乗算済み RGBA 全体に被覆率を掛ける。矩形、半径、直角にする角の変更は差分に含める。装飾用のカスタム関数は Window 枠、等倍枠と他の Viewport 枠、グリッドに適用し、Window の内容の切り取りは標準処理に保つ。
+
+標準枠は角の弧を含む四辺だけ、カスタム枠は内側を含む矩形を描画範囲とする。装飾の状態は描画項目に含め、画面に入る枠の遷移中だけ次の描画を要求する。終了後の時刻の進行だけでは差分を発生させない。
 
 ### Animation
 

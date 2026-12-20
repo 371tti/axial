@@ -7,8 +7,8 @@ struct PushConstants {
     float4 parameters;
     float4 fromRect;
     float2 easingY;
-    uint kind;
-    uint rotation;
+    float opacity;
+    uint flags; // kind:3, rotation:2, rounded corners:4, radius:8
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pushData;
@@ -17,8 +17,21 @@ struct PushConstants {
 
 struct VertexOutput {
     float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
+    float4 uvPixel : TEXCOORD0; // UV, then unrotated output pixels
 };
+
+// Positive inside. Use the same distance for the surface, blur and outline.
+float insideEdge(float2 pixel, float2 size, float radius) {
+    float2 edge = min(pixel, size - pixel);
+    if (min(edge.x, edge.y) >= radius || radius == 0.0) return min(edge.x, edge.y);
+    return radius - length(max(radius - edge, 0.0));
+}
+
+float cornerRadius(float2 pixel, float2 size) {
+    uint corner = (pixel.x >= size.x * 0.5 ? 1u : 0u) + (pixel.y >= size.y * 0.5 ? 2u : 0u);
+    if ((pushData.flags & (32u << corner)) == 0) return 0.0;
+    return min(float(pushData.flags >> 9), 0.5 * min(size.x, size.y));
+}
 
 // Public input to decorate(). Coordinates are in unrotated output pixels.
 struct Decoration {
@@ -36,10 +49,10 @@ struct Decoration {
     bool active;
     float2 phase;
     float2 pitch;
+    float radius;
 
     float edgeDistance() {
-        float2 d = min(pixel, size - pixel);
-        return min(d.x, d.y);
+        return insideEdge(pixel, size, radius);
     }
 };
 
@@ -61,17 +74,18 @@ VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
     };
     // Keep the endpoint exact, including when the window has travelled a long way.
     float4 rect = pushData.rect;
-    if (pushData.kind != 4 && pushData.viewportTime.w < 1.0) {
+    if ((pushData.flags & 7u) != 4 && pushData.viewportTime.w < 1.0) {
         rect = lerp(pushData.fromRect, rect, easing());
     }
     float2 pixel = rect.xy + points[vertexID] * rect.zw;
     VertexOutput output;
     float2 pos = 2.0 * pixel / pushData.viewportTime.xy - 1.0;
-    if (pushData.rotation == 1) pos = float2(-pos.y, pos.x);
-    else if (pushData.rotation == 2) pos = -pos;
-    else if (pushData.rotation == 3) pos = float2(pos.y, -pos.x);
+    uint rotation = (pushData.flags >> 3) & 3u;
+    if (rotation == 1) pos = float2(-pos.y, pos.x);
+    else if (rotation == 2) pos = -pos;
+    else if (rotation == 3) pos = float2(pos.y, -pos.x);
     output.position = float4(pos, 0.0, 1.0);
-    output.uv = uvs[vertexID];
+    output.uvPixel = float4(uvs[vertexID], pixel);
     return output;
 }
 
@@ -90,8 +104,19 @@ float3 decodeSrgb(float3 encoded) {
 
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
+    uint kind = pushData.flags & 7u;
+    bool clipped = (pushData.flags >> 9) != 0;
+    float4 frame = kind == 4 ? pushData.parameters : pushData.color;
+    float2 pixel = input.uvPixel.zw - frame.xy;
+    float radius = 0.0;
+    float coverage = 1.0;
+    if (clipped) {
+        radius = cornerRadius(pixel, frame.zw);
+        coverage = saturate(insideEdge(pixel, frame.zw, radius) + 0.5);
+    }
+
     float4 result;
-    if (pushData.kind == 3) {
+    if (kind == 3) {
         // Sample the already composited backdrop in physical pixels, including on rotated outputs.
         uint w, h;
         sourceTexture.GetDimensions(w, h);
@@ -102,12 +127,13 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
                 int2 p = clamp(int2(input.position.xy) + int2(x, y), int2(0), end);
                 sum += sourceTexture.Load(int3(p, 0)) * ((3 - abs(x)) * (3 - abs(y)));
             }
-        return sum / 81.0;
+        return sum * (coverage / 81.0);
     }
-    if (pushData.kind == 4) {
+    if (kind == 4) {
         Decoration d;
         d.size = pushData.rect.zw;
-        d.uv = input.uv;
+        d.uv = input.uvPixel.xy;
+        d.radius = radius;
         d.pixel = d.uv * d.size;
         d.origin = pushData.rect.xy;
         d.viewportSize = pushData.viewportTime.xy;
@@ -118,10 +144,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         d.amount = pushData.easingY.x;
         d.active = pushData.easingY.y != 0.0;
         d.color = lerp(d.baseColor, d.activeColor, d.amount);
-        d.phase = pushData.parameters.xy;
-        d.pitch = pushData.parameters.zw;
+        d.phase = clipped ? 0.0 : pushData.parameters.xy;
+        d.pitch = clipped ? 0.0 : pushData.parameters.zw;
 #if defined(AXIAL_DECORATION)
-        return decorate(d);
+        return decorate(d) * coverage;
 #elif defined(AXIAL_GRID)
         // Phase and pitch are in screen pixels. Fade each axis before lines alias.
         float2 pixel = d.pixel + d.phase;
@@ -131,25 +157,28 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         float intersection = (1.0 - smoothstep(0.9, 1.9, length(dist))) * min(visibility.x, visibility.y);
         return d.color * max(intersection, 0.65 * max(line.x, line.y));
 #else
+        // The built-in outline is drawn in disjoint strips, all measured
+        // from the same outer frame rather than from each strip.
+        if (clipped) return d.color * coverage * saturate(2.5 - insideEdge(pixel, frame.zw, radius));
         return d.color;
 #endif
     }
-    if (pushData.kind == 2) {
+    if (kind == 2) {
         result = pushData.color;
     } else {
-        float2 uv = input.uv;
+        float2 uv = input.uvPixel.xy;
 #if !defined(AXIAL_FADE)
         if (pushData.parameters.z > 0.0)
             uv = clamp(uv, pushData.parameters.xy, pushData.parameters.zw);
 #endif
         float4 encoded = sourceTexture.Sample(sourceSampler, uv);
-        if (pushData.kind == 0) {
+        if (kind == 0) {
             if (encoded.a == 0.0) return float4(0.0, 0.0, 0.0, 0.0);
             result = float4(decodeSrgb(saturate(encoded.rgb / encoded.a)) * encoded.a, encoded.a);
         } else {
             result = float4(decodeSrgb(encoded.rgb), 1.0);
         }
-        result *= pushData.color.a;
+        result *= pushData.opacity * coverage;
     }
 #if defined(AXIAL_FADE)
     result *= saturate(lerp(pushData.parameters.x, pushData.parameters.y, easing()));

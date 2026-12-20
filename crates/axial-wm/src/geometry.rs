@@ -38,6 +38,28 @@ impl Viewport {
         }
     }
 
+    /// Test the destination against the normal view, independent of transient zoom.
+    pub fn corners(self, window: Rect, grid: [u32; 2], radius: u8) -> axial_core::Corners {
+        let area = self.rect.grid_area(grid, [0; 2]).unwrap_or(self.rect);
+        let touches = |edge: fn(Rect) -> [i64; 2], i: usize| {
+            let n = edge(window)[i];
+            n == edge(area)[i] || n == edge(self.rect)[i]
+        };
+        let left = touches(Rect::origin, 0);
+        let right = touches(Rect::end, 0);
+        let top = touches(Rect::end, 1);
+        let bottom = touches(Rect::origin, 1);
+        axial_core::Corners {
+            radius,
+            rounded: [
+                !(top && left),
+                !(top && right),
+                !(bottom && left),
+                !(bottom && right),
+            ],
+        }
+    }
+
     pub fn normal(self) -> Camera {
         Camera {
             origin: [self.rect.origin()[0], self.rect.end()[1]],
@@ -204,6 +226,27 @@ pub(super) fn resized(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_corners_shared_with_the_normal_view_stay_square() {
+        let grid = [120, 135];
+        let mut view = Viewport::new(
+            Rect::new([-1100, -930], [1001, 801]).expect("viewport"),
+            grid,
+        );
+        let area = view.rect.grid_area(grid, [0; 2]).expect("whole cells");
+        let left = Rect::new(area.origin(), [480, area.size()[1]]).expect("left half");
+        view.scale = 0.6;
+        assert_eq!(view.corners(area, grid, 10).rounded, [false; 4]);
+        assert_eq!(
+            view.corners(left, grid, 10).rounded,
+            [false, true, false, true]
+        );
+        let middle = left.translated([120, 0]).expect("inside");
+        assert_eq!(view.corners(middle, grid, 10).rounded, [true; 4]);
+        let top = left.translated([0, 135]).expect("one corner off screen");
+        assert_eq!(view.corners(top, grid, 10).rounded, [true; 4]);
+    }
 
     #[test]
     fn zoom_keeps_the_center_of_an_odd_sized_viewport_fixed() {

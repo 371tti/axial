@@ -22,6 +22,7 @@ use axial_core::{
     WindowManager, WmResponse,
 };
 
+pub const DEFAULT_CORNER_RADIUS: u8 = 10;
 pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
 
@@ -65,6 +66,7 @@ pub struct AxialWm {
     shaders: Vec<ShaderSource>,
     window_border: ShaderId,
     unfocused_border: Option<[f32; 4]>,
+    corner_radius: u8,
     focus: HashMap<(usize, WindowId), animation::Focus>,
     fixed: Option<appearance::Theme>,
     relative: bool,
@@ -136,6 +138,7 @@ impl AxialWm {
         };
         Ok(Self {
             window_border: border(config.window_border)?,
+            corner_radius: DEFAULT_CORNER_RADIUS,
             unfocused_border: Some(appearance::border_color(DEFAULT_UNFOCUSED_BORDER_COLOR)),
             focus: HashMap::new(),
             ui_style: Default::default(),
@@ -161,7 +164,9 @@ impl AxialWm {
         relative: bool,
         accent: Option<[f64; 3]>,
         unfocused_border_color: Option<[f64; 3]>,
+        corner_radius: u8,
     ) {
+        self.corner_radius = corner_radius;
         self.relative = relative;
         self.fixed = appearance::Theme::fixed(accent);
         self.unfocused_border = unfocused_border_color.map(appearance::border_color);
@@ -205,6 +210,7 @@ impl AxialWm {
         }
         self.shaders = next.shaders;
         self.window_border = next.window_border;
+        self.corner_radius = next.corner_radius;
         self.unfocused_border = next.unfocused_border;
         self.viewport_border = next.viewport_border;
         self.relative = next.relative;
@@ -714,21 +720,17 @@ impl WindowManager for AxialWm {
         let mut closing = self.closing.iter().peekable();
         for index in 0..=self.windows.len() {
             while let Some(c) = closing.next_if(|c| c.index == index) {
-                if let Some((placement, active)) = c.window.layout(
-                    desktop,
-                    camera,
-                    self.animation,
-                    None,
-                    now,
-                    Some(&c.snapshot),
-                ) {
+                if let Some((placement, active)) =
+                    c.window
+                        .layout(desktop, camera, self, None, now, Some(&c.snapshot))
+                {
                     items.push(LayoutItem::Snapshot(placement, c.snapshot.clone()));
                     next_frame |= active;
                 }
             }
             if let Some(window) = self.windows.get(index)
                 && let Some((placement, active)) =
-                    window.layout(desktop, camera, self.animation, outline(window), now, None)
+                    window.layout(desktop, camera, self, outline(window), now, None)
             {
                 items.push(LayoutItem::Window(placement));
                 next_frame |= active;
@@ -753,9 +755,14 @@ impl WindowManager for AxialWm {
             normal: view.normal(),
             background: self.theme().map(|theme| theme.background),
             overview: guides.amount > 0.,
-            overview_border: self
-                .accent()
-                .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),
+            overview_border: axial_core::Outline {
+                decoration: guides.colors(
+                    [0.; 4],
+                    self.accent()
+                        .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),
+                ),
+                shader: self.viewport_border,
+            },
             camera: view.camera(),
             render_camera: camera,
             items,

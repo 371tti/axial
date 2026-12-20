@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         quad(overlay, 0.),
         DrawItem {
             rect: [2880., 0., 960., 1080.],
+            clip: None,
             uv: UV,
             content: Content::Solid([1.; 4]),
             shader,
@@ -117,6 +118,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ] {
         let item = DrawItem {
             rect: [1200., 600., 600., 600.],
+            clip: None,
             uv: UV,
             content: Content::Solid([1.; 4]),
             shader: ShaderId::DEFAULT,
@@ -150,6 +152,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // The brighter intersections and thin lines must track independent pitches.
     let grid = DrawItem {
+        clip: None,
         rect: [0., 0., 3840., 2160.],
         uv: UV,
         content: Content::Decoration(Decoration::solid([0.018, 0.033, 0.055, 0.06])),

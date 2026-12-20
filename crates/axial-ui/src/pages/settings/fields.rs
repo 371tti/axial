@@ -115,7 +115,7 @@ pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
             );
             item!(
                 "Viewport",
-                "Normal view boundary while zoomed out",
+                "Your normal view and other viewports while zoomed out",
                 shaders.viewport_border
             );
             item!("Grid", "Grid shown while holding Mod", shaders.grid);
