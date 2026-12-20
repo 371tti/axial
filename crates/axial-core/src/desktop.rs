@@ -254,7 +254,6 @@ pub(super) struct Viewport {
     pub stats: Option<Box<crate::stats::Stats>>,
     pub reasons: Damage,
     pub scene: crate::draw::Scene,
-    pub layer_seats: HashMap<WlSurface, usize>,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
     pub name: String,
     pub label: TextureRef,
@@ -275,7 +274,6 @@ impl Viewport {
             scene: Default::default(),
             name,
             size,
-            layer_seats: HashMap::new(),
             layer_placements: Vec::new(),
         })
     }
@@ -286,18 +284,17 @@ impl Viewport {
             .rev()
             .find(|(layer, _)| {
                 layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
-                    && self
-                        .layer_seats
-                        .get(layer.wl_surface())
-                        .is_none_or(|owner| *owner == seat)
+                    && axial_wl::accepts_layer_input(layer.wl_surface(), seat)
             })
             .map(|(layer, _)| layer.wl_surface().clone())
     }
 
-    pub fn focusable_layer(&self, root: &WlSurface) -> bool {
-        self.layer_placements
-            .iter()
-            .any(|(layer, _)| layer.wl_surface() == root && layer.can_receive_keyboard_focus())
+    pub fn focusable_layer(&self, root: &WlSurface, seat: usize) -> bool {
+        axial_wl::accepts_layer_input(root, seat)
+            && self
+                .layer_placements
+                .iter()
+                .any(|(layer, _)| layer.wl_surface() == root && layer.can_receive_keyboard_focus())
     }
 }
 

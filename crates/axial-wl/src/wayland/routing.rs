@@ -5,16 +5,75 @@ use smithay::{
     backend::input::KeyState,
     desktop::PopupKind,
     input::{
+        SeatState,
         keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
         pointer::*,
     },
-    reexports::wayland_server::{Client, Resource},
+    reexports::wayland_server::{
+        Client, DataInit, Dispatch, DisplayHandle, Resource, delegate_dispatch,
+        delegate_global_dispatch,
+        protocol::{
+            wl_keyboard::WlKeyboard,
+            wl_pointer::WlPointer,
+            wl_seat::{self, WlSeat},
+            wl_touch::WlTouch,
+        },
+    },
     utils::{IsAlive, SERIAL_COUNTER, Serial},
-    wayland::seat::WaylandFocus,
+    wayland::seat::{
+        KeyboardUserData, PointerUserData, SeatGlobalData, SeatUserData, TouchUserData,
+        WaylandFocus,
+    },
 };
 use std::borrow::Cow;
 
 type Input = Seat<ProtocolState>;
+
+// Smithay sends enter inside get_keyboard when the native Seat already
+// has focus. Retire any projected stream *before* it creates that device.
+delegate_global_dispatch!(ProtocolState: [WlSeat: SeatGlobalData<ProtocolState>] => SeatState<ProtocolState>);
+delegate_dispatch!(ProtocolState: [WlKeyboard: KeyboardUserData<ProtocolState>] => SeatState<ProtocolState>);
+delegate_dispatch!(ProtocolState: [WlPointer: PointerUserData<ProtocolState>] => SeatState<ProtocolState>);
+delegate_dispatch!(ProtocolState: [WlTouch: TouchUserData<ProtocolState>] => SeatState<ProtocolState>);
+
+impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        seat: &WlSeat,
+        request: wl_seat::Request,
+        data: &SeatUserData<Self>,
+        display: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let keyboard = matches!(request, wl_seat::Request::GetKeyboard { .. });
+        let pointer = matches!(request, wl_seat::Request::GetPointer { .. });
+        if (keyboard || pointer)
+            && let Some(route) = state.routes.get(&client.id())
+            && route.wire != route.source
+            && !route.wire.owns(seat)
+        {
+            state.end_route(&client.id());
+        }
+        <SeatState<Self> as Dispatch<_, _, Self>>::request(
+            state, client, seat, request, data, display, init,
+        );
+        if let Some(route) = state.routes.get(&client.id())
+            && route.wire.owns(seat)
+        {
+            // Only the newly created device needs the current focus.
+            if keyboard && route.source != route.wire {
+                route.keyboard_enter(true);
+            } else if pointer {
+                route.pointer_enter(state, true);
+            }
+        }
+    }
+
+    fn destroyed(state: &mut Self, id: ClientId, seat: &WlSeat, data: &SeatUserData<Self>) {
+        <SeatState<Self> as Dispatch<_, _, Self>>::destroyed(state, id, seat, data);
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Route {
@@ -45,6 +104,37 @@ impl ProtocolState {
 }
 
 impl WaylandControl {
+    /// Install the source policy before the client can bind any devices.
+    pub fn layer_socket(
+        &mut self,
+        viewport: usize,
+        physical: Option<usize>,
+    ) -> std::io::Result<std::os::fd::OwnedFd> {
+        let output = self.layer_output(viewport, physical).clone();
+        let (server, peer) = std::os::unix::net::UnixStream::pair()?;
+        let client = self.state.display.insert_client(
+            server,
+            std::sync::Arc::new(ClientState {
+                layer: Some(super::layer::Owner {
+                    seat: self.selected,
+                    output,
+                }),
+                ..Default::default()
+            }),
+        )?;
+        let source = self.inputs[self.selected].clone();
+        self.clients.push_back(client.id());
+        self.state.routes.insert(
+            client.id(),
+            Route {
+                client,
+                source: source.clone(),
+                wire: source,
+            },
+        );
+        Ok(peer.into())
+    }
+
     fn single_input(&self, client: &Client) -> Option<usize> {
         let mut seats = self.inputs.iter().enumerate().filter(|(_, seat)| {
             seat.get_pointer()
@@ -78,6 +168,9 @@ impl WaylandControl {
             .is_some_and(|id| id.same_client_as(&surface.id()))
         {
             return true;
+        }
+        if let Some(route) = self.state.routes.get(&client.id()).filter(|r| r.fixed()) {
+            return route.source == self.inputs[self.selected];
         }
         let Some(wire) = self.single_input(&client) else {
             return true;
@@ -154,25 +247,50 @@ impl WaylandControl {
             .map(|(id, _)| id.clone())
             .collect();
         for client in released {
-            self.end_route(&client);
+            if self.state.routes[&client].fixed() {
+                self.disconnect(client, super::DisconnectReason::ConnectionClosed);
+            } else {
+                self.state.end_route(&client);
+            }
         }
     }
 
-    pub(super) fn refresh_route(&mut self, client: &ClientId) {
-        if let Some(route) = self.state.routes.get(client)
-            && self
-                .single_input(&route.client)
-                .is_none_or(|i| self.inputs[i] != route.wire)
+    pub(super) fn refresh_route(&mut self, id: &ClientId) {
+        let Some(route) = self.state.routes.get(id) else {
+            return;
+        };
+        // No devices or multiple device Seats: use the native path.
+        let next = self
+            .single_input(&route.client)
+            .map_or(&route.source, |i| &self.inputs[i]);
+        if next == &route.wire {
+            return;
+        }
+        let next = next.clone();
+        if route.wire != route.source {
+            self.state.end_route(id);
+        }
+        // A click route ends when the single-device Seat disappears. Only
+        // a private connection can resume projection without another click.
+        if let Some(route) = self.state.routes.get_mut(id)
+            && next != route.source
         {
-            self.end_route(client);
+            route.wire = next;
+            if let Some(enter) = self.state.pointer_enters.get_mut(&route.source)
+                && enter.surface.client().as_ref() == Some(&route.client)
+            {
+                enter.wire = route.wire.get_pointer().expect("seat provides a pointer");
+            }
+            route.keyboard_enter(false);
+            self.state.routes[id].pointer_enter(&self.state, false);
         }
     }
+}
 
+impl ProtocolState {
     fn end_route(&mut self, id: &ClientId) {
-        let route = self.state.routes[id].clone();
+        let route = self.routes[id].clone();
         let belongs = |target: &Target| target.0.client().as_ref() == Some(&route.client);
-        // A client can start using a second seat while it still has focus.
-        // Close only the projected stream, leaving its new native devices alone.
         if let Some(target) = route
             .source
             .get_keyboard()
@@ -182,31 +300,121 @@ impl WaylandControl {
         {
             target.keyboard_leave(&route.wire, &route.client, SERIAL_COUNTER.next_serial());
         }
-        if let Some(target) = route
-            .source
-            .get_pointer()
-            .expect("seat provides a pointer")
-            .current_focus()
-            .filter(belongs)
-        {
-            let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
-                .now()
-                .as_millis();
+        let pointer = route.source.get_pointer().expect("seat provides a pointer");
+        let focus = pointer.current_focus().filter(belongs);
+        let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .as_millis();
+        let local = self.pointer_enters.get(&route.source).map(|e| e.local);
+        if let Some(target) = &focus {
             PointerTarget::leave(
-                &target,
+                target,
                 &route.source,
-                &mut self.state,
+                self,
                 SERIAL_COUNTER.next_serial(),
                 time,
             );
+        }
+        if route.fixed() {
+            self.routes.get_mut(id).expect("live route").wire = route.source.clone();
+            // The owner still points at this layer. Native devices created
+            // later must enter at the current surface-local coordinates.
+            if let Some(target) = focus
+                && let Some(location) = local
+            {
+                PointerTarget::enter(
+                    &target,
+                    &route.source,
+                    self,
+                    &MotionEvent {
+                        location,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+            }
+            return;
         }
         // A muted focus never received enter. Discard it before allowing
         // native keys, so the next focus change starts a fresh stream.
         let keyboard = route.wire.get_keyboard().expect("seat provides a keyboard");
         if keyboard.current_focus().as_ref().is_some_and(belongs) {
-            keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
+            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
         }
-        self.state.routes.remove(id);
+        self.routes.remove(id);
+    }
+}
+
+impl Route {
+    fn fixed(&self) -> bool {
+        self.client
+            .get_data::<ClientState>()
+            .expect("registered client")
+            .layer
+            .is_some()
+    }
+
+    fn keyboard_enter(&self, newest_only: bool) {
+        let keyboard = self
+            .source
+            .get_keyboard()
+            .expect("seat provides a keyboard");
+        let Some(target) = keyboard
+            .current_focus()
+            .filter(|t| t.0.client().as_ref() == Some(&self.client))
+        else {
+            return;
+        };
+        let serial = SERIAL_COUNTER.next_serial();
+        let keys = keyboard
+            .pressed_keys()
+            .into_iter()
+            .flat_map(|k| (k.raw() - 8).to_ne_bytes())
+            .collect::<Vec<_>>();
+        let mods = keyboard.modifier_state().serialized;
+        let wire = self.wire.get_keyboard().expect("seat provides a keyboard");
+        let enter = |kbd: WlKeyboard| {
+            kbd.enter(serial.into(), &target.0, keys.clone());
+            kbd.modifiers(
+                serial.into(),
+                mods.depressed,
+                mods.latched,
+                mods.locked,
+                mods.layout_effective,
+            );
+        };
+        let devices = wire.client_keyboards(&self.client);
+        if newest_only {
+            if let Some(kbd) = devices.last() {
+                enter(kbd);
+            }
+        } else {
+            devices.for_each(enter);
+        }
+    }
+
+    fn pointer_enter(&self, state: &ProtocolState, newest_only: bool) {
+        let Some(focus) = state
+            .pointer_enters
+            .get(&self.source)
+            .filter(|e| e.surface.client().as_ref() == Some(&self.client))
+        else {
+            return;
+        };
+        let devices = focus.wire.client_pointers(&self.client);
+        let enter = |ptr: WlPointer| {
+            focus.send_enter(&self.client, &ptr);
+            if ptr.version() >= 5 {
+                ptr.frame();
+            }
+        };
+        if newest_only {
+            if let Some(ptr) = devices.last() {
+                enter(ptr);
+            }
+        } else {
+            devices.for_each(enter);
+        }
     }
 }
 
@@ -349,6 +557,7 @@ impl PointerTarget<ProtocolState> for Target {
             super::warp::Enter {
                 wire: wire.get_pointer().expect("seat provides a pointer"),
                 serial: event.serial,
+                local: event.location,
                 surface: self.0.clone(),
                 pending: None,
             },
@@ -357,18 +566,9 @@ impl PointerTarget<ProtocolState> for Target {
             PointerTarget::enter(&self.0, seat, state, event);
         } else if let Some(client) = self.0.client() {
             // Preserve the wire Seat's cursor serial and focus.
-            let scale = client
-                .get_data::<ClientState>()
-                .expect("client has initialized protocol state")
-                .compositor
-                .client_scale();
-            let p = event.location;
-            for ptr in wire
-                .get_pointer()
-                .expect("seat provides a pointer")
-                .client_pointers(&client)
-            {
-                ptr.enter(event.serial.into(), &self.0, p.x * scale, p.y * scale);
+            let focus = &state.pointer_enters[seat];
+            for ptr in focus.wire.client_pointers(&client) {
+                focus.send_enter(&client, &ptr);
             }
         }
     }
@@ -391,8 +591,16 @@ impl PointerTarget<ProtocolState> for Target {
         }
     }
 
+    fn motion(&self, seat: &Input, state: &mut ProtocolState, event: &MotionEvent) {
+        if let Some(wire) = state.destination(&self.0, seat) {
+            if let Some(enter) = state.pointer_enters.get_mut(seat) {
+                enter.local = event.location;
+            }
+            PointerTarget::motion(&self.0, &wire, state, event);
+        }
+    }
+
     forward_pointer! {
-        motion(event: &MotionEvent);
         relative_motion(event: &RelativeMotionEvent);
         button(event: &ButtonEvent);
         axis(frame: AxisFrame);

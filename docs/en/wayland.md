@@ -73,7 +73,7 @@ For external exposure, prefer an existing Wayland protocol that guarantees deliv
 
 ### Connections using one Seat for input
 
-**#113 design decision.** Handoff for ordinary Windows is implemented. Routing for Layers with an owner Seat is pending.
+Redirect input only when a client uses devices on a single Seat and the source Seat differs from that Seat.
 
 Core determines which Seat may operate the target. WL delivers events to the client's devices. Count the distinct Seats with live `wl_pointer` or `wl_keyboard` objects per Wayland connection. Binding `wl_seat` alone does not count. The rule is independent of application name and Seat enumeration order.
 
@@ -83,7 +83,7 @@ Core determines which Seat may operate the target. WL delivers events to the cli
 | Layer with an owner Seat | Use the owner of the dedicated connection managed by Core. For [WMC](wmc.md#panel), use the launching Seat from the first keyboard focus. Other Seats cannot claim the Layer by clicking. |
 | Unowned Layer or session lock | Keep normal per-Seat delivery. Neither Overlay placement nor exclusive keyboard mode grants ownership. |
 
-- Limit a dedicated connection to one owner Seat and target Viewport. Core associates it with the session it launched. Client-supplied names and output choices confer no authority. Exclude the Layer from focus and hit testing for other Seats so they can continue using the same Viewport.
+- Limit a dedicated connection to one owner Seat and target Viewport. At launch, Core records the owner Seat and output on the connection and passes it to the child through `WAYLAND_SOCKET`. Client-supplied names and output choices confer no authority. Exclude the Layer from focus and hit testing for other Seats so they can continue using the same Viewport.
 - With one Seat's devices, forward only events from the authorized source to those devices. Enforce ownership even when the two Seats coincide. With no device, do not queue or replay events. With devices on multiple Seats, use native per-Seat delivery. Ownership restrictions still apply.
 - Mapping the Layer and creating devices can occur in either order. Once both are ready and the Layer has focus, deliver `enter` and modifier state before the first key. On handoff send `leave` on the old route first. Deliver key, modifier and pointer events only once.
 - Keep focus, pressed state, grabs, serials, IME and clipboard authorization on the source Seat. Resolve Seat references returned by the client using the same connection's mapping. Leave other connections and the physical lock screen unaffected.

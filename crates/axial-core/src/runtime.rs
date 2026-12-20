@@ -1641,15 +1641,7 @@ impl<W: WindowManager> Runtime<W> {
                     .outputs
                     .iter()
                     .position(|o| o.viewport == viewport);
-                let layers = self.control.mapped_layers(viewport, output);
-                view.layer_seats.clear();
-                for (layer, _) in &layers {
-                    let root = layer.wl_surface();
-                    if let Some(owner) = self.management.layer_owner(root, &self.control) {
-                        view.layer_seats.insert(root.clone(), owner);
-                    }
-                }
-                view.layer_placements = layers;
+                view.layer_placements = self.control.mapped_layers(viewport, output);
             }
         }
         // The view passed to WM includes every applied member of a synchronized tree.
@@ -1721,7 +1713,7 @@ impl<W: WindowManager> Runtime<W> {
             if self.desktop.active_view().exclusive_layer(0).is_some()
                 || !current
                     .as_ref()
-                    .is_some_and(|surface| self.desktop.active_view().focusable_layer(surface))
+                    .is_some_and(|surface| self.desktop.active_view().focusable_layer(surface, 0))
             {
                 self.focus(self.wm_focus)?;
             }

@@ -470,7 +470,7 @@ impl<W: WindowManager> Runtime<W> {
             if !self.control.keyboard_is_grabbed() {
                 agent.focus = agent.focus.take().filter(|root| {
                     self.desktop.surfaces.contains_key(root)
-                        && (self.desktop.id(root).is_some() || view.focusable_layer(root))
+                        && (self.desktop.id(root).is_some() || view.focusable_layer(root, index))
                 });
                 let target = view.exclusive_layer(index).or_else(|| agent.focus.clone());
                 self.set_focus(target);

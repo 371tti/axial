@@ -11,7 +11,7 @@ Run from the repository root with the usual build dependencies and Python 3. Cas
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
-./test.sh case live-config seat-isolation
+./test.sh case live-config seat-isolation owned-layer
 ./test.sh case --failed
 ./test.sh bench                  # Release build
 ./test.sh bench --save target/before
@@ -35,6 +35,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 | `mcp-text` | Unicode and newline delivery to a seat with an enabled `text-input-v3` field |
 | `mcp-gtk` | First click and drag while zoomed out in GTK 4, continuous motion at normal zoom, camera adjustment after release |
 | `live-config` | Deferral while Mod is held, reporting settings requiring a restart, and preserving the displayed grid after a shader compilation failure |
+| `owned-layer` | Only the launching Seat can type into and dismiss WMC when two Seats share a Viewport |
 
 `explicit-sync` skips when the selected GPU does not expose `linux-drm-syncobj-v1`. `mcp-gtk` skips when GTK 4 or PyGObject is unavailable. Check physical output, VT resume and individual application IME support separately.
 

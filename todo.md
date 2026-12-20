@@ -10,11 +10,7 @@
 
 ### デザインと紹介
 
-- [ ] **#113 P2 単一 Seat 向け入力配送を所有者付き Layer に一般化**　[配送規則](docs/jp/wayland.md#入力に使う-seat-が一つの接続)・#108 の前提
-  - [ ] Core で通常 Window のクリックによる切り替えと専用 Layer の所有 Seat 固定を区別し、WL の接続単位の配送を共通化する。
-  - [ ] ヘッドレスで機器取得とマップの両順序、初回キー、他 Seat の入力遮断、機器の追加・破棄、Seat 再割り当てを確認する。通常 Window の引き継ぎとロック範囲を維持する。
-
-- [ ] **#108 P2 AntiWebUI で WMC を再実装し、外観を Material 3 に統一**　[展開式パネル](docs/jp/wmc.md#panel)・#113 の後
+- [ ] **#108 P2 AntiWebUI で WMC を再実装し、外観を Material 3 に統一**　[展開式パネル](docs/jp/wmc.md#panel)
   - [x] [AntiWebUI](https://github.com/bea4dev/AntiWebUI) と MD3E の採用、既存設定・補完・確定処理との分担を決定。
   - [ ] 入力欄・候補・配置図を一つの Overlay で展開し、旧 Cairo パネルを削除する。日英ガイドと設定例を更新する。
   - [ ] ヘッドレスで連続編集・縮小復帰・差分更新を確認する。#100 の補完・履歴・確定も新 UI で確認する。

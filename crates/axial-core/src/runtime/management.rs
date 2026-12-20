@@ -45,20 +45,6 @@ impl Management {
         self.sessions.contains_key(&seat)
     }
 
-    pub(super) fn layer_owner(&self, root: &WlSurface, control: &WaylandControl) -> Option<usize> {
-        if self.sessions.is_empty() {
-            return None;
-        }
-        let pid = root
-            .client()?
-            .get_credentials(&control.display_handle())
-            .ok()?
-            .pid as u32;
-        self.sessions
-            .iter()
-            .find_map(|(&seat, session)| (session.pid == pid).then_some(seat))
-    }
-
     pub(super) fn focused(&mut self, seat: usize, id: u64) {
         let recent = &mut self.memory.entry(seat).or_default().recent;
         recent.retain(|&old| old != id);
@@ -105,9 +91,12 @@ impl<W: WindowManager> Runtime<W> {
         } else {
             format!("Axial-view-{name}")
         };
+        let socket = self
+            .control
+            .layer_socket(viewport, self.desktop.output_for(viewport))?;
         let (pid, input, output) =
             self.clients
-                .management(initial, &output, self.control.seat_name())?;
+                .management(initial, &output, self.control.seat_name(), socket)?;
         let tx = self
             .management
             .requests

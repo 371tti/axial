@@ -195,6 +195,7 @@ impl Clients {
         initial: &str,
         output: &str,
         seat: &str,
+        socket: std::os::fd::OwnedFd,
     ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
         // Exec the running build even if Cargo replaced its path during the session.
         let mut cmd = self.command(&[
@@ -207,6 +208,20 @@ impl Clients {
             "--seat".into(),
             seat.into(),
         ])?;
+        use std::os::fd::AsRawFd;
+        let fd = socket.as_raw_fd();
+        cmd.env("WAYLAND_SOCKET", fd.to_string());
+        // SAFETY: fcntl is async-signal-safe. Only the child inherits this
+        // connection. The parent keeps the fd alive through spawn.
+        unsafe {
+            cmd.pre_exec(move || {
+                nix::fcntl::fcntl(
+                    &socket,
+                    nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty()),
+                )?;
+                Ok(())
+            });
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let pid = self.spawn(cmd)?;
         let child = self

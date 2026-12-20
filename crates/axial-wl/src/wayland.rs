@@ -60,6 +60,7 @@ mod xdg;
 pub use xdg::icon::ToplevelIcon;
 
 pub use dmabuf::DmabufContent;
+pub use layer::accepts_layer_input;
 use routing::Target;
 pub use screencopy::CaptureSource;
 pub use shm::{ShmContent, ShmFormat};
@@ -75,7 +76,7 @@ use std::{
 
 use smithay::{
     backend::input::{ButtonState, KeyState, Keycode},
-    delegate_data_device, delegate_keyboard_shortcuts_inhibit, delegate_seat,
+    delegate_data_device, delegate_keyboard_shortcuts_inhibit,
     desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
@@ -246,6 +247,7 @@ struct ClientState {
     // Only accepted client sockets have a peer. Internal socketpairs belong to Axial.
     peer: Option<Result<OwnedFd, nix::errno::Errno>>,
     role: std::sync::OnceLock<ClientRole>,
+    layer: Option<layer::Owner>,
     capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
@@ -351,7 +353,7 @@ smithay::delegate_presentation!(ProtocolState);
 smithay::delegate_viewporter!(ProtocolState);
 smithay::delegate_alpha_modifier!(ProtocolState);
 smithay::delegate_content_type!(ProtocolState);
-delegate_seat!(ProtocolState);
+
 delegate_keyboard_shortcuts_inhibit!(ProtocolState);
 
 impl KeyboardShortcutsInhibitHandler for ProtocolState {
@@ -1076,6 +1078,12 @@ impl WaylandControl {
     }
 
     pub fn focus(&mut self, surface: Option<WlSurface>) {
+        if surface
+            .as_ref()
+            .is_some_and(|s| !accepts_layer_input(s, self.selected))
+        {
+            return;
+        }
         self.keyboard.set_focus(
             &mut self.state,
             surface.map(Target),

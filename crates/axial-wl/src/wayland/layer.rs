@@ -17,7 +17,20 @@ use smithay::{
     },
 };
 
-use super::{ProtocolState, WlEvent};
+use super::{ClientState, ProtocolState, WlEvent};
+
+pub(super) struct Owner {
+    pub seat: usize,
+    pub output: smithay::output::Output,
+}
+
+/// Authority comes from the private connection, never from a namespace or PID.
+pub fn accepts_layer_input(root: &WlSurface, seat: usize) -> bool {
+    root.client().is_some_and(|c| {
+        c.get_data::<ClientState>()
+            .is_some_and(|data| data.layer.as_ref().is_none_or(|owner| owner.seat == seat))
+    })
+}
 
 impl WlrLayerShellHandler for ProtocolState {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
@@ -39,26 +52,39 @@ impl WlrLayerShellHandler for ProtocolState {
                 .pending()
                 .anchor = Anchor::empty();
         });
-        let Some(output) = self
-            .outputs
-            .iter()
-            .zip(&self.output_globals)
-            .find(|(o, global)| global.is_some() && output.as_ref().is_none_or(|r| o.owns(r)))
-            .map(|(o, _)| o)
-            .or_else(|| {
-                output.as_ref().and_then(|resource| {
-                    self.viewport_outputs
-                        .values()
-                        .find_map(|(o, _)| o.owns(resource).then_some(o))
+        let Some(client) = surface.wl_surface().client() else {
+            return;
+        };
+        let bound = client
+            .get_data::<ClientState>()
+            .and_then(|s| s.layer.as_ref())
+            .map(|owner| &owner.output);
+        let Some(output) = if let Some(target) = bound {
+            output
+                .as_ref()
+                .is_none_or(|o| target.owns(o))
+                .then_some(target)
+        } else {
+            self.outputs
+                .iter()
+                .zip(&self.output_globals)
+                .find(|(o, global)| global.is_some() && output.as_ref().is_none_or(|r| o.owns(r)))
+                .map(|(o, _)| o)
+                .or_else(|| {
+                    output.as_ref().and_then(|resource| {
+                        self.viewport_outputs
+                            .values()
+                            .find_map(|(o, _)| o.owns(resource).then_some(o))
+                    })
                 })
-            })
-        else {
+        }
+        .cloned() else {
             surface.send_close();
             return;
         };
         self.layer_surfaces.insert(
             surface.wl_surface().clone(),
-            (output.clone(), LayerSurface::new(surface, namespace)),
+            (output, LayerSurface::new(surface, namespace)),
         );
     }
 
@@ -165,15 +191,23 @@ impl ProtocolState {
 }
 
 impl super::WaylandControl {
+    pub(super) fn layer_output(
+        &self,
+        viewport: usize,
+        physical: Option<usize>,
+    ) -> &smithay::output::Output {
+        match physical {
+            Some(id) => &self.state.outputs[id],
+            None => &self.state.viewport_outputs[&viewport].0,
+        }
+    }
+
     pub fn mapped_layers(
         &self,
         viewport: usize,
         physical: Option<usize>,
     ) -> Vec<(LayerSurface, [i32; 2])> {
-        let output = match physical {
-            Some(id) => &self.state.outputs[id],
-            None => &self.state.viewport_outputs[&viewport].0,
-        };
+        let output = self.layer_output(viewport, physical);
         let map = layer_map_for_output(output);
         let mut result = Vec::new();
         for kind in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {

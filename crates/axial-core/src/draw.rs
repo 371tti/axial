@@ -839,7 +839,7 @@ impl Desktop {
     }
 
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
-        self.hit_on(layout, grab, self.pointer, self.active)
+        self.hit_on(layout, grab, self.pointer, self.active, 0)
     }
 
     pub fn hit_on(
@@ -848,6 +848,7 @@ impl Desktop {
         grab: Option<&WlSurface>,
         pointer: [f64; 2],
         id: usize,
+        seat: usize,
     ) -> Result<Option<Hit>> {
         let mut hit = None;
         self.elements(layout, id, self.views[&id].size, false, |element| {
@@ -861,7 +862,9 @@ impl Desktop {
                 {
                     (Some(w.window), None, surface, anchor, state)
                 }
-                Source::Layer(root, surface, _, anchor, state) => {
+                Source::Layer(root, surface, _, anchor, state)
+                    if axial_wl::accepts_layer_input(root, seat) =>
+                {
                     (None, Some(root), surface, anchor, state)
                 }
                 _ => return Ok(false),
@@ -902,7 +905,7 @@ impl Desktop {
         grab: Option<&WlSurface>,
         pointer: [f64; 2],
     ) -> Result<Option<Hit>> {
-        self.hit_on(layout, grab, pointer, 0)
+        self.hit_on(layout, grab, pointer, 0, 0)
     }
 
     #[cfg(test)]

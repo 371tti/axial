@@ -190,6 +190,7 @@ struct Client {
     keys: Vec<(u32, wl_keyboard::KeyState)>,
     seats: Vec<u32>,
     key_devices: Vec<u32>,
+    key_events: Vec<(u32, &'static str)>,
     button_states: Vec<bool>,
     axis_times: Vec<u32>,
     pointer_enter: Option<u32>,
@@ -270,7 +271,21 @@ delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
 delegate_noop!(Client: ignore WpViewporter);
 delegate_noop!(Client: ignore WpViewport);
 delegate_noop!(Client: ignore wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1);
-delegate_noop!(Client: ignore wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1);
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1 as layer_surface;
+impl Dispatch<layer_surface::ZwlrLayerSurfaceV1, ()> for Client {
+    fn event(
+        _: &mut Self,
+        layer: &layer_surface::ZwlrLayerSurfaceV1,
+        event: layer_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let layer_surface::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
+        }
+    }
+}
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -347,12 +362,22 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
         _: &QueueHandle<Self>,
     ) {
         match e {
+            wl_keyboard::Event::Enter { .. } => {
+                s.key_events.push((device.id().protocol_id(), "enter"))
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                s.key_events.push((device.id().protocol_id(), "leave"))
+            }
+            wl_keyboard::Event::Modifiers { .. } => {
+                s.key_events.push((device.id().protocol_id(), "modifiers"))
+            }
             wl_keyboard::Event::Keymap { fd, size, .. } => s.keymap = Some((fd, size)),
             wl_keyboard::Event::RepeatInfo { rate, delay } => s.repeat = Some((rate, delay)),
             wl_keyboard::Event::Key {
                 serial, key, state, ..
             } => {
                 s.key_serial = Some(serial);
+                s.key_events.push((device.id().protocol_id(), "key"));
                 s.key_devices.push(device.id().protocol_id());
                 s.keys.push((
                     key,
@@ -705,6 +730,137 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert_eq!(server.recent_input_seat(std::process::id()), Some(1));
     server.reset_activation();
     assert_ne!(server.recent_input_seat(std::process::id()), Some(1));
+    Ok(())
+}
+
+#[test]
+fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
+    use smithay::backend::input::KeyState;
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1},
+        zwlr_layer_surface_v1::{KeyboardInteractivity, ZwlrLayerSurfaceV1},
+    };
+    let mut server = test_server("test")?;
+    server.add_seat("other", &Default::default())?;
+    for devices_first in [true, false] {
+        server.select_seat(1);
+        let fd = server.layer_socket(0, Some(0))?;
+        let (conn, _, registry, mut client) = registry_for(&mut server, fd.into())?;
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let mut sync = |server: &mut WaylandControl, client: &mut Client| -> Result<()> {
+            conn.display().sync(&qh, 0);
+            conn.flush()?;
+            server.dispatch();
+            server.flush()?;
+            read_events(&conn)?;
+            queue.dispatch_pending(client)?;
+            Ok(())
+        };
+        let wire: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
+        let owner: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
+        let mut keyboard = devices_first.then(|| wire.get_keyboard(&qh, ()));
+        let comp: wl_compositor::WlCompositor =
+            registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+        let shell: ZwlrLayerShellV1 =
+            registry.bind(client.globals["zwlr_layer_shell_v1"], 1, &qh, ());
+        let window = comp.create_surface(&qh, ());
+        let layer: ZwlrLayerSurfaceV1 =
+            shell.get_layer_surface(&window, None, Layer::Overlay, "test".into(), &qh, ());
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.set_size(1, 1);
+        window.commit();
+        sync(&mut server, &mut client)?;
+        let single: WpSinglePixelBufferManagerV1 = registry.bind(
+            client.globals["wp_single_pixel_buffer_manager_v1"],
+            1,
+            &qh,
+            (),
+        );
+        let buffer = single.create_u32_rgba_buffer(0, 0, 0, u32::MAX, &qh, ());
+        window.attach(Some(&buffer), 0, 0);
+        window.commit();
+        sync(&mut server, &mut client)?;
+        let root = server.mapped_layers(0, Some(0))[0].0.wl_surface().clone();
+        assert!(axial_wl::accepts_layer_input(&root, 1));
+        assert!(!axial_wl::accepts_layer_input(&root, 0));
+        let key = |server: &mut WaylandControl| {
+            for state in [KeyState::Pressed, KeyState::Released] {
+                server.keyboard_input((30 + 8u32).into(), state, 2);
+            }
+        };
+        server.focus(Some(root.clone()));
+        let point = |server: &mut WaylandControl| {
+            server.pointer_motion([5.; 2], Some((root.clone(), [0.5; 2])), 1, None);
+        };
+        point(&mut server);
+        if !devices_first {
+            key(&mut server);
+            keyboard = Some(wire.get_keyboard(&qh, ()));
+        }
+        let fallback = keyboard.expect("one keyboard").id().protocol_id();
+        let _pointer = wire.get_pointer(&qh, ());
+        sync(&mut server, &mut client)?;
+        assert!(client.pointer_enter.is_some());
+        server.pointer_button(272, true, 1);
+        server.pointer_button(272, false, 2);
+        key(&mut server);
+        server.select_seat(0);
+        assert!(!server.claim_input(&root, 1, |_| true));
+        point(&mut server);
+        assert!(server.pointer_focus().is_none());
+        server.focus(Some(root.clone()));
+        assert!(server.keyboard_focus().is_none());
+        key(&mut server);
+        sync(&mut server, &mut client)?;
+        assert!(client.pointer_enter.is_some());
+        assert_eq!(client.button_states, [true, false]);
+        assert_eq!(
+            client.key_events,
+            [
+                (fallback, "enter"),
+                (fallback, "modifiers"),
+                (fallback, "key"),
+                (fallback, "key")
+            ]
+        );
+        server.select_seat(1);
+        client.key_events.clear();
+        let direct = owner.get_keyboard(&qh, ());
+        let native = direct.id().protocol_id();
+        sync(&mut server, &mut client)?;
+        assert!(client.pointer_enter.is_none());
+        key(&mut server);
+        sync(&mut server, &mut client)?;
+        assert_eq!(
+            client.key_events,
+            [
+                (fallback, "leave"),
+                (native, "enter"),
+                (native, "modifiers"),
+                (native, "key"),
+                (native, "key")
+            ]
+        );
+        client.key_events.clear();
+        direct.release();
+        sync(&mut server, &mut client)?;
+        key(&mut server);
+        sync(&mut server, &mut client)?;
+        assert!(client.pointer_enter.is_some());
+        assert_eq!(client.button_states, [true, false]);
+        assert_eq!(
+            client.key_events,
+            [
+                (fallback, "enter"),
+                (fallback, "modifiers"),
+                (fallback, "key"),
+                (fallback, "key")
+            ]
+        );
+        server.release_routes();
+        assert!(server.mapped_layers(0, Some(0)).is_empty());
+    }
     Ok(())
 }
 
@@ -1187,7 +1343,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let edge = [8., 7.];
     let hit = server
         .desktop
-        .hit_on(&layout, None, edge, 0)?
+        .hit_on(&layout, None, edge, 0, 0)?
         .expect("test pointer position intersects a window");
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
@@ -1205,7 +1361,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     )?;
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 8], [255; 4]);
     assert_eq!(frame.as_chunks::<4>().0[7 * 96 + 6], *pixel(6, 7));
-    assert!(server.desktop.hit_on(&layout, None, edge, 0)? == Some(hit));
+    assert!(server.desktop.hit_on(&layout, None, edge, 0, 0)? == Some(hit));
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };

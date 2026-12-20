@@ -11,7 +11,7 @@
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
-./test.sh case live-config seat-isolation
+./test.sh case live-config seat-isolation owned-layer
 ./test.sh case --failed
 ./test.sh bench                  # Release build
 ./test.sh bench --save target/before
@@ -35,6 +35,7 @@
 | `mcp-text` | `text-input-v3` を有効にした Seat への Unicode と改行の配送 |
 | `mcp-gtk` | GTK 4 での縮小時の初回クリックとドラッグ、等倍での連続移動、解放後のカメラ移動 |
 | `live-config` | Mod 押下中の反映保留、再起動が必要な項目の区別、シェーダーのコンパイル失敗後の表示維持 |
+| `owned-layer` | 同じ Viewport の別 Seat が WMC を閉じられず、起動元からは入力・終了できること |
 
 `explicit-sync` は選択した GPU で `linux-drm-syncobj-v1` が公開されない場合、`mcp-gtk` は GTK 4 または PyGObject がない場合にスキップします。物理出力での表示や VT 復帰、アプリごとの IME 対応は別途確認します。
 

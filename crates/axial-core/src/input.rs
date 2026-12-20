@@ -482,7 +482,7 @@ impl<W: WindowManager> Runtime<W> {
             .layout(&self.desktop.view_for(&self.control, id), Instant::now());
         let Some(hit) = self
             .desktop
-            .hit_on(&layout, grab.as_ref(), previous, id)?
+            .hit_on(&layout, grab.as_ref(), previous, id, seat)?
             .filter(|hit| hit.surface == surface)
         else {
             return Ok(());
@@ -494,7 +494,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         // Even an implicit grab must not bypass the input region or warp
         // through another surface. A warp is not physical input or WM motion.
-        if let Some(target) = self.desktop.hit_on(&layout, None, position, id)?
+        if let Some(target) = self.desktop.hit_on(&layout, None, position, id, seat)?
             && target.surface == surface
         {
             self.set_pointer(position);
@@ -617,7 +617,7 @@ impl<W: WindowManager> Runtime<W> {
             if !grabbed
                 && !self.control.keyboard_is_grabbed()
                 && let Some(root) = target.as_ref().and_then(|hit| hit.layer.as_ref())
-                && self.desktop.views[&self.input_target().0].focusable_layer(root)
+                && self.desktop.views[&self.input_target().0].focusable_layer(root, index)
                 && self.desktop.views[&self.input_target().0]
                     .exclusive_layer(index)
                     .is_none()
@@ -640,6 +640,7 @@ impl<W: WindowManager> Runtime<W> {
             self.control.implicit_grab_surface().as_ref(),
             pointer,
             id,
+            self.control.selected_seat(),
         )
     }
 

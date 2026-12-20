@@ -17,7 +17,28 @@ pub(super) struct Enter {
     pub wire: PointerHandle<ProtocolState>,
     pub surface: WlSurface,
     pub serial: Serial,
+    pub local: smithay::utils::Point<f64, smithay::utils::Logical>,
     pub pending: Option<[f64; 2]>,
+}
+
+impl Enter {
+    pub(super) fn send_enter(
+        &self,
+        client: &Client,
+        pointer: &smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer,
+    ) {
+        let scale = client
+            .get_data::<ClientState>()
+            .expect("registered client")
+            .compositor
+            .client_scale();
+        pointer.enter(
+            self.serial.into(),
+            &self.surface,
+            self.local.x * scale,
+            self.local.y * scale,
+        );
+    }
 }
 
 bind_global!(WpPointerWarpV1);
