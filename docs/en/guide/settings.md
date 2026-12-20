@@ -208,7 +208,11 @@ While **Desktop** colors are unavailable, the **Appearance** and **Viewport** pr
 
 ## Border and grid shaders
 
-Try a [subtle violet outer edge on focused windows](../../../examples/shaders/focus.slang), [corner marks on the Viewport](../../../examples/shaders/viewport.slang) or [a dotted grid](../../../examples/shaders/grid.slang). Copy the examples from the repository root and add just the entries you want to `config.yaml`.
+In **Shaders**, `Built-in` means Axial is using the default effect. Clear a path and press Enter to restore it.
+
+Try [a single sweep of light when a window gains focus](../../../examples/shaders/sweep.slang) or [a subtle violet outer edge](../../../examples/shaders/focus.slang). You can also try [Viewport corner marks](../../../examples/shaders/viewport.slang) and [a dotted grid](../../../examples/shaders/grid.slang) independently.
+
+With the Arch package, enter an absolute path to a file in `/usr/share/doc/axial/examples/shaders/`. To edit the examples, copy them from the repository root as shown below and enter the paths you want in **Shaders** or `config.yaml`.
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
@@ -218,7 +222,7 @@ cp examples/shaders/*.slang "$dir/"
 
 ```yaml
 shaders:
-  window_border: shaders/focus.slang
+  window_border: shaders/sweep.slang
   viewport_border: shaders/viewport.slang
   grid: shaders/grid.slang
 ```

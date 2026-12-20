@@ -208,7 +208,11 @@ Shell 独自の配色は完全には再現されません。アクセント色�
 
 ## 枠とグリッドのシェーダー
 
-[ウィンドウ枠の外側を少し紫にする例](../../../examples/shaders/focus.slang)、[Viewport の四隅を強調する例](../../../examples/shaders/viewport.slang)、[グリッドを点で描く例](../../../examples/shaders/grid.slang) を用意しています。リポジトリのルートでファイルをコピーし、試したい項目だけを `config.yaml` に追加します。
+**Shaders** で `Built-in` と表示されている欄は標準の描画を使います。パスを消して Enter を押すと標準に戻ります。
+
+ウィンドウ枠には [フォーカス時に光が一度流れる例](../../../examples/shaders/sweep.slang) と [外側を少し紫にする例](../../../examples/shaders/focus.slang) があります。[Viewport の四隅](../../../examples/shaders/viewport.slang) と [点のグリッド](../../../examples/shaders/grid.slang) も個別に試せます。
+
+Arch パッケージでは `/usr/share/doc/axial/examples/shaders/` 内のファイルを絶対パスで指定できます。編集する場合はリポジトリのルートで次のようにコピーし、使いたいパスを **Shaders** または `config.yaml` に指定してください。
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
@@ -218,7 +222,7 @@ cp examples/shaders/*.slang "$dir/"
 
 ```yaml
 shaders:
-  window_border: shaders/focus.slang
+  window_border: shaders/sweep.slang
   viewport_border: shaders/viewport.slang
   grid: shaders/grid.slang
 ```

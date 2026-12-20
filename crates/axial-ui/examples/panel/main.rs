@@ -41,13 +41,17 @@ fn world() -> State {
     state
 }
 
+fn settings_page(name: &str) -> Option<Page> {
+    match name {
+        "info" => Some(Page::Info),
+        "settings" => Some(Page::Appearance),
+        "shaders" => Some(Page::Shaders),
+        _ => None,
+    }
+}
+
 fn preview(initial: &str) -> Div {
-    if matches!(initial, "info" | "settings") {
-        let page = if initial == "info" {
-            Page::Info
-        } else {
-            Page::Appearance
-        };
+    if let Some(page) = settings_page(initial) {
         let mock = signal(Preferences {
             accent: None,
             unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
@@ -104,7 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [line, file] => {
-            let (w, h) = if matches!(line.as_str(), "info" | "settings") {
+            let (w, h) = if settings_page(line).is_some() {
                 (1120, 820)
             } else {
                 (860, 520)

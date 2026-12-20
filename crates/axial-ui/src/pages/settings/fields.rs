@@ -5,6 +5,7 @@ use serde::{Serialize, de::DeserializeOwned};
 // their structure (including spaces in arguments and trailing spaces in WMC).
 fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
     draft: Draft,
+    placeholder: Option<&'static str>,
     label: &'static str,
     hint: &'static str,
     read: impl Fn(&Preferences) -> &T + Copy + 'static,
@@ -18,6 +19,7 @@ fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
     );
     let input = entry(
         draft,
+        placeholder,
         move |p| match json(p) {
             Value::String(s) => s,
             Value::Null => String::new(),
@@ -70,10 +72,11 @@ fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
 
 pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
     let mut list = div().flex().flex_col().gap(3_f32);
+    let placeholder = (page == Page::Shaders).then_some("Built-in");
     macro_rules! item {
         ($label:literal, $hint:literal, $($part:ident).+) => {
             list = list.child(div().flex_none().bg(c.surface_container).rounded(12_f32).px(18_f32).py(14_f32)
-                .child(field(draft,$label,$hint,|p| &p.$($part).+,|p,v| p.$($part).+ = v)));
+                .child(field(draft,placeholder,$label,$hint,|p| &p.$($part).+,|p,v| p.$($part).+ = v)));
         };
     }
     let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(c, title));

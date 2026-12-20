@@ -282,6 +282,7 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
         if mode == Hex {
             let field = entry(
                 draft,
+                None,
                 move |p| hex(target.rgb(p)),
                 move |text| {
                     let rgb = parse_hex(text)?;
@@ -297,6 +298,7 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
         for (i, (label, max)) in mode.channels().into_iter().enumerate() {
             let input = entry(
                 draft,
+                None,
                 move |_| mode.display(picker.read(mode)[i]),
                 move |text| {
                     let value = text

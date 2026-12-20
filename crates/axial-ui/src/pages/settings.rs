@@ -175,6 +175,7 @@ fn watch_editor(field: View, on_focus: impl Fn(bool) + 'static) {
 // Keep incomplete edits local until Enter or blur.
 fn entry(
     draft: Draft,
+    placeholder: Option<&'static str>,
     read: impl Fn(&Preferences) -> String + 'static,
     commit: impl Fn(&str) -> Result<(), String> + 'static,
 ) -> Div {
@@ -183,20 +184,21 @@ fn entry(
     let current = memo(move || read(&draft.get()));
     let value = signal(String::new());
     effect(move || value.set_if_changed(current.get()));
-    let field = outlined_text_field(
-        value,
-        TextFieldStyle::new().on_submit(move |_| input.blur()),
-    )
-    .w_full()
-    .node_ref(input)
-    .on_key_down(move |e| {
-        if e.key == Key::Named(NamedKey::Escape) {
-            e.prevent_default();
-            value.set(current.get());
-            input.blur();
-        }
-    })
-    .into_view();
+    let mut style = TextFieldStyle::new().on_submit(move |_| input.blur());
+    if let Some(text) = placeholder {
+        style = style.placeholder(text);
+    }
+    let field = outlined_text_field(value, style)
+        .w_full()
+        .node_ref(input)
+        .on_key_down(move |e| {
+            if e.key == Key::Named(NamedKey::Escape) {
+                e.prevent_default();
+                value.set(current.get());
+                input.blur();
+            }
+        })
+        .into_view();
     watch_editor(field, move |focused| {
         let text = value.get_untracked();
         if !focused && text != current.get() {
@@ -251,6 +253,7 @@ fn slider(
     let max = f64::from(*range.end());
     let field = entry(
         draft,
+        None,
         move |p| {
             let n = read(p);
             if curve {
@@ -423,6 +426,7 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
     let size = move |axis: usize| {
         entry(
             draft,
+            None,
             move |p| p.initial_size[axis].to_string(),
             move |text| {
                 let n = Length::parse(text)?;
@@ -433,6 +437,7 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
     };
     let rate = entry(
         draft,
+        None,
         |p| {
             p.thumbnail_fps
                 .map_or_else(|| "Normal".into(), |n| n.to_string())

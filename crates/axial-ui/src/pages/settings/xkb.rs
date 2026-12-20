@@ -190,6 +190,7 @@ pub(super) fn section(c: ColorScheme, draft: Draft) -> Div {
         let open = signal(false);
         let input = entry(
             draft,
+            None,
             move |p| field.value(&p.keyboard).to_owned(),
             move |value| {
                 draft.change(|p| field.set(&mut p.keyboard, value.into()));
