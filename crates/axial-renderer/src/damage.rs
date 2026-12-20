@@ -1,33 +1,57 @@
-use std::rc::{Rc, Weak};
-
 use ash::vk;
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
 
-// Snapshots own just a revision token. Carry the cumulative texel damage for
-// revisions still visible in a snapshot, never their images or client leases.
-#[derive(Default)]
-pub(super) struct History {
-    revision: Rc<()>,
-    prior: Vec<(Weak<()>, Area)>,
+// Identities are unique across sources and branches (including SHM snapshots).
+// Only rectangles are retained. A slow consumer outside this window repaints in full.
+fn generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone)]
+pub(super) struct History<T = Area> {
+    revision: u64,
+    changes: VecDeque<(u64, T)>,
+}
+
+impl<T> Default for History<T> {
+    fn default() -> Self {
+        Self {
+            revision: generation(),
+            changes: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> History<T> {
+    fn advance(&mut self, change: T) {
+        if self.changes.len() == 8 {
+            self.changes.pop_front();
+        }
+        self.changes.push_back((self.revision, change));
+        self.revision = generation();
+    }
+
+    fn since(&self, revision: u64) -> Option<impl Iterator<Item = &T>> {
+        let start = if self.revision == revision {
+            self.changes.len()
+        } else {
+            self.changes.iter().position(|(id, _)| *id == revision)?
+        };
+        Some(self.changes.range(start..).map(|(_, change)| change))
+    }
 }
 
 impl History {
     pub fn next(&self, damage: [u32; 4]) -> Self {
-        let damage = Area(damage);
-        let mut prior: Vec<_> = self
-            .prior
-            .iter()
-            .filter(|(id, _)| id.strong_count() != 0)
-            .map(|(id, area)| (id.clone(), area.union(damage)))
-            .collect();
-        if Rc::strong_count(&self.revision) > 1 {
-            prior.push((Rc::downgrade(&self.revision), damage));
-        }
-        Self {
-            revision: Rc::new(()),
-            prior,
-        }
+        let mut next = self.clone();
+        next.advance(Area(damage));
+        next
     }
 }
 
@@ -45,7 +69,7 @@ struct Placement {
 
 enum Material {
     Solid([f32; 4]),
-    Texture(Rc<()>, f32),
+    Texture(u64, f32),
     Blur(Vec<[f32; 4]>),
 }
 
@@ -101,11 +125,7 @@ impl Placement {
         {
             return None;
         }
-        let (_, area) = texture
-            .history
-            .prior
-            .iter()
-            .find(|(id, _)| id.as_ptr() == Rc::as_ptr(old))?;
+        let area = texture.history.since(*old)?.copied().reduce(Area::union)?;
         let axis = |corner: usize| {
             let i = usize::from(self.uv[corner][0] == self.uv[0][0]);
             let n = texture.size()[i] as f32;
@@ -130,7 +150,7 @@ impl Placement {
             && match (&self.content, &item.content) {
                 (Material::Solid(a), Content::Solid(b)) => a == b,
                 (Material::Texture(old, a), Content::Texture(t, b)) => {
-                    Rc::ptr_eq(old, &t.history.revision) && a == b
+                    *old == t.history.revision && a == b
                 }
                 (Material::Blur(a), Content::Blur(b)) => a == b,
                 _ => false,
@@ -153,7 +173,7 @@ impl DrawSnapshot {
             parameters: item.parameters,
             content: match &item.content {
                 Content::Solid(c) => Material::Solid(*c),
-                Content::Texture(t, a) => Material::Texture(t.history.revision.clone(), *a),
+                Content::Texture(t, a) => Material::Texture(t.history.revision, *a),
                 Content::Blur(regions) => Material::Blur(regions.clone()),
             },
         }));
@@ -316,7 +336,7 @@ impl super::Renderer {
     pub fn capture_snapshot(
         &self,
         id: super::RenderTargetId,
-    ) -> Option<([u32; 2], Rc<DrawSnapshot>)> {
+    ) -> Option<([u32; 2], std::rc::Rc<DrawSnapshot>)> {
         let target = &self.targets[&id];
         let extent = target.logical_extent();
         Some(([extent.width, extent.height], target.previous.clone()?))
