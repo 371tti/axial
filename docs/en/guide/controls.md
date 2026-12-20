@@ -103,6 +103,8 @@ Press **Mod + M** and type part of the app name or window title. Cycle through m
 | Mod + C (`call`) | The window comes to your current viewport. A single window fills its grid. |
 | Mod + / | Open an empty command bar. |
 
+Press **Mod + /**, type `info` (about Axial), `settings` ([colors and animation](settings.md#settings-window)) or `reload` (reload the session configuration), then press **Enter**.
+
 In the diagram, A is `#12` and B is `#24`. To **place Firefox and Alacritty side by side**, open both and press **Mod + C** → `fire` → **Tab** → `|` → `alac` → **Tab** → **Enter**. Replace `|` with `/` to place the first window below the second.
 
 Each window gets at least about 30% of the viewport width. If the row does not fit, it extends to the right.

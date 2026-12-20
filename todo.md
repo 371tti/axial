@@ -13,7 +13,7 @@
 - [ ] **#108 P2 AntiWebUI で WMC を再実装し、外観を Material 3 に統一**　[展開式パネル](docs/jp/wmc.md#panel)
   - [x] [AntiWebUI](https://github.com/bea4dev/AntiWebUI) と MD3E の採用、既存設定・補完・確定処理との分担を決定。
   - [x] `cargo run -p axial-ui --example panel` で空欄・候補・分割・入れ子を実際の補完と配置計算で試せる単体プレビューを用意。
-  - [ ] コマンド処理を `axial-wm` に統合して `axial-ui` を共通パネルにし、アプリアイコン、`info` と GitHub リンク、配色・イージング・再読み込みを追加する。
+  - [x] コマンド処理を `axial-wm` に統合し、`axial-ui` にアプリアイコン、`info` と GitHub リンク、`settings`（配色・イージング）、`reload` を追加。情報・設定は通常ウィンドウで開く。
   - [ ] 入力欄・候補・配置図を一つの Overlay で展開し、旧 Cairo パネルを削除する。日英ガイドと設定例を更新する。
   - [ ] ヘッドレスで連続編集・縮小復帰・差分更新を確認する。#100 の補完・履歴・確定も新 UI で確認する。
   - [ ] 実機で手元と独立 RD からクリックなしで入力でき、IME・コピー・貼り付け・終了時のフォーカスが起動元に従うことを確認する。

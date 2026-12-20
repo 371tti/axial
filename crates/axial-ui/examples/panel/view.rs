@@ -1,24 +1,6 @@
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, components::sized_icon, icons};
-use axial_wm::command::{Candidate, Palette, Plan, Rect, State};
-
-pub fn scheme(palette: Palette) -> ColorScheme {
-    let color = |[r, g, b]: [f64; 3]| Color::new(r as f32, g as f32, b as f32, 1.0);
-    let bg = color(palette.background);
-    let fg = color(palette.text);
-    let accent = color(palette.accent);
-    ColorScheme {
-        primary: accent,
-        surface: bg,
-        surface_container: bg.mix(fg, 0.055),
-        surface_container_high: bg.mix(fg, 0.10),
-        on_surface: fg,
-        on_surface_variant: bg.mix(fg, 0.66),
-        outline_variant: bg.mix(fg, 0.16),
-        secondary_container: bg.mix(color(palette.selection), 0.54),
-        ..ColorScheme::from_seed(accent, bg.g < fg.g)
-    }
-}
+use axial_wm::command::{Candidate, Plan, Rect, State};
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -48,7 +30,7 @@ pub fn panel(field: TextInput, results: impl IntoView, c: ColorScheme) -> Div {
         .w_full()
         .max_w(760.0)
         .rounded(26_f32)
-        .font_family("UDEV Gothic NFLG")
+        .font_family(axial_ui::pages::FONT)
         .text_color(c.on_surface)
         .bg(c.surface_container)
         .border(1_f32)
@@ -108,6 +90,7 @@ pub fn results(
         body = body.child(list);
     }
     match result {
+        Ok(plan) if plan.tiles.is_empty() => {}
         Ok(plan) => {
             if items.is_empty() {
                 body = body.justify_center();

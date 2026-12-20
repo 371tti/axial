@@ -63,6 +63,7 @@ pub struct AxialWm {
     pub ui_style: axial_management::UiStyle,
     shaders: Vec<ShaderSource>,
     focus_border: ShaderId,
+    fixed: Option<appearance::Theme>,
     relative: bool,
     theme: Option<appearance::Theme>,
     viewport_border: ShaderId,
@@ -134,6 +135,7 @@ impl AxialWm {
             focus_border: border(config.focus_border)?,
             ui_style: Default::default(),
             relative: false,
+            fixed: None,
             theme: None,
             viewport_border: border(config.viewport_border)?,
             shaders,
@@ -149,12 +151,20 @@ impl AxialWm {
         })
     }
 
-    pub fn follow_appearance(&mut self, relative: bool) {
+    pub fn set_theme(&mut self, relative: bool, accent: Option<[f64; 3]>) {
         self.relative = relative;
+        self.fixed = appearance::Theme::from_settings(axial_core::Appearance {
+            accent,
+            ..Default::default()
+        });
     }
 
     fn theme(&self) -> Option<&appearance::Theme> {
-        self.theme.as_ref().filter(|_| self.relative)
+        if self.relative {
+            self.theme.as_ref()
+        } else {
+            self.fixed.as_ref()
+        }
     }
 
     fn accent(&self) -> Option<[f32; 3]> {
@@ -189,6 +199,7 @@ impl AxialWm {
         self.focus_border = next.focus_border;
         self.viewport_border = next.viewport_border;
         self.relative = next.relative;
+        self.fixed = next.fixed;
         self.terminal = next.terminal;
         let animation = next.animation;
         if self.animation != animation {

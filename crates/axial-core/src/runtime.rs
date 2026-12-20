@@ -415,6 +415,7 @@ pub fn run<W: WindowManager + 'static>(
         // Watch the directory so editors can replace the file by rename.
         use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
         let path = std::path::absolute(path)?;
+        rt.management.config_path = Some(path.clone());
         let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
         match watch.add_watch(
             path.parent()

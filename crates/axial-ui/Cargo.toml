@@ -14,9 +14,8 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 
+anti-webui = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false, features = ["wayland", "svg"] }
+anti-webui-md3e = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }
+
 [lints]
 workspace = true
-
-[dev-dependencies]
-anti-webui = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false, features = ["wayland"] }
-anti-webui-md3e = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }

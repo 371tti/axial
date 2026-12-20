@@ -3,6 +3,7 @@ mod view;
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
+use axial_ui::pages::{self, Page, Preferences};
 use axial_wm::command::{Rect, State, Window, complete_command, resolve};
 use std::rc::Rc;
 
@@ -43,6 +44,24 @@ fn world() -> State {
 }
 
 fn preview(initial: &str) -> Div {
+    if matches!(initial, "info" | "settings") {
+        let page = if initial == "info" {
+            Page::Info
+        } else {
+            Page::Settings
+        };
+        let mock = signal(Preferences {
+            accent: None,
+            relative: false,
+            easing: axial_wm::AnimationConfig::default().easing,
+        });
+        return pages::view(page, move |change| {
+            if let Some((_, new)) = change {
+                mock.set(new);
+            }
+            Ok(mock.get())
+        });
+    }
     let state = Rc::new(world());
     let input = node_ref();
     let command = signal(initial.to_owned());
@@ -119,7 +138,7 @@ fn preview(initial: &str) -> Div {
             _ => {}
         });
     let width = signal(760.0f32);
-    let colors = view::scheme(axial_management::Palette::default());
+    let colors = axial_ui::pages::scheme(axial_management::Palette::default());
     let results = dyn_view(move || {
         let line = command.get();
         if line.trim().is_empty() {
@@ -173,13 +192,17 @@ fn preview(initial: &str) -> Div {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    register_font(include_bytes!(
-        "../../../../third_party/udev-gothic/UDEVGothicNFLG-Regular.ttf"
-    ))
-    .expect("bundled UDEV Gothic NFLG");
+    pages::register_fonts()?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [line, file] => return headless::render_png(file, 860, 520, 1.0, || preview(line)),
+        [line, file] => {
+            let (w, h) = if matches!(line.as_str(), "info" | "settings") {
+                (680, 560)
+            } else {
+                (860, 520)
+            };
+            return headless::render_png(file, w, h, 1.0, || preview(line));
+        }
         [] => (),
         _ => return Err("usage: panel [COMMAND OUTPUT.png]".into()),
     }

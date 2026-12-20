@@ -12,10 +12,24 @@ const WINDOW_COMMANDS: [(&str, WindowAction); 7] = [
     ("disconnect", WindowAction::Close(CloseMode::Disconnect)),
     ("kill", WindowAction::Close(CloseMode::Kill)),
 ];
+const SESSION_COMMANDS: [(&str, SessionCommand); 3] = [
+    ("info", SessionCommand::Info),
+    ("settings", SessionCommand::Settings),
+    ("reload", SessionCommand::Reload),
+];
+
+fn session_command(name: &str) -> Option<SessionCommand> {
+    SESSION_COMMANDS
+        .iter()
+        .find(|(verb, _)| *verb == name)
+        .map(|(_, action)| *action)
+}
+
 pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
         .into_iter()
         .chain(WINDOW_COMMANDS.map(|(name, _)| name))
+        .chain(SESSION_COMMANDS.map(|(name, _)| name))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +66,10 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
     parser.ws();
     let verb = parser.take_while(|c| c.is_ascii_alphabetic());
     let mut tiles = Vec::new();
-    let kind = if verb == "call" {
+    let kind = if let Some(action) = session_command(verb) {
+        parser.end()?;
+        PlanKind::Session(action)
+    } else if verb == "call" {
         let layout = parser.layout(state, 0)?;
         parser.end()?;
         let area = state
@@ -404,6 +421,19 @@ mod tests {
 
     fn rect(origin: [i64; 2], size: [u32; 2]) -> Rect {
         Rect::new(origin, size).expect("valid test rectangle")
+    }
+
+    #[test]
+    fn session_commands_take_no_targets_and_never_plan_window_changes() {
+        let state = state();
+        for (verb, action) in SESSION_COMMANDS {
+            let plan = resolve(verb, &state).expect("session command");
+            assert_eq!(plan.kind, PlanKind::Session(action));
+            assert!(plan.tiles.is_empty());
+            assert!(resolve(&format!("{verb} #12"), &state).is_err());
+            let input = format!("{verb} ");
+            assert!(complete_command(&input, input.len(), &state.windows, &[]).is_empty());
+        }
     }
 
     fn state() -> State {

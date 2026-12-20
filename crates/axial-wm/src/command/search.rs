@@ -29,10 +29,17 @@ pub fn complete_command(
             .map(|name| Candidate {
                 range: start..offset,
                 label: name.into(),
-                reference: format!("{name} "),
+                reference: if super::session_command(name).is_some() {
+                    name.into()
+                } else {
+                    format!("{name} ")
+                },
                 id: 0,
             })
             .collect();
+    }
+    if super::session_command(command).is_some() {
+        return Vec::new();
     }
     let cursor = cursor - offset;
     let mut target = args;
@@ -341,7 +348,10 @@ mod tests {
                 "restore",
                 "close",
                 "disconnect",
-                "kill"
+                "kill",
+                "info",
+                "settings",
+                "reload",
             ]
         );
         for (prefix, expected) in [
@@ -353,6 +363,9 @@ mod tests {
             ("cl", "close "),
             ("di", "disconnect "),
             ("ki", "kill "),
+            ("in", "info"),
+            ("se", "settings"),
+            ("rel", "reload"),
         ] {
             let candidates = complete_command(prefix, prefix.len(), &[], &[]);
             assert_eq!(candidates.len(), 1);

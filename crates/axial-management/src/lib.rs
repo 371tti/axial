@@ -111,6 +111,14 @@ pub enum PlanKind {
     Place,
     Move(Rect),
     Window(WindowAction),
+    Session(SessionCommand),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionCommand {
+    Info,
+    Settings,
+    Reload,
 }
 
 impl Plan {

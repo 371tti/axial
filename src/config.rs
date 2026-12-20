@@ -1,3 +1,5 @@
+pub mod pages;
+
 use std::{error::Error, fs, io, path::PathBuf};
 
 use axial_core::{Decorations, KeyboardConfig, Options, Reload, WindowManager};
@@ -26,6 +28,7 @@ pub struct Config {
     shell_helpers: Vec<PathBuf>,
     clipboard_helpers: Vec<PathBuf>,
     theme: Theme,
+    accent: Option<[f64; 3]>,
     pub capture: bool,
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
@@ -57,6 +60,7 @@ impl Default for Config {
             shell_helpers: Vec::new(),
             clipboard_helpers: Vec::new(),
             theme: Theme::Fixed,
+            accent: None,
             capture: true,
             xwayland: false,
             rd_server: None,
@@ -153,6 +157,7 @@ impl Config {
         }
         live!(
             theme,
+            accent,
             shortcuts,
             terminal,
             initial_size,
@@ -242,7 +247,13 @@ impl Config {
             self.animation,
             self.shaders,
         )?;
-        wm.follow_appearance(self.theme == Theme::Relative);
+        if self
+            .accent
+            .is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v)))
+        {
+            return Err("accent must contain three RGB values in 0..=1".into());
+        }
+        wm.set_theme(self.theme == Theme::Relative, self.accent);
         Ok(wm)
     }
 }

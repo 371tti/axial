@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" width="720" height="240">
   <title>Axial</title>
   <style>
-    svg { color: #242427; }
-    .canvas { fill: #f6f6f7; }
-    .mid { fill: #dedee1; }
-    .strong { fill: #c4c4c9; }
-    @media (prefers-color-scheme: dark) {
-      svg { color: #f6f6f7; }
-      .canvas { fill: #191a1e; }
-      .mid { fill: #33343a; }
-      .strong { fill: #484950; }
+    svg { color: #f6f6f7; }
+    .canvas { fill: #191a1e; }
+    .mid { fill: #33343a; }
+    .strong { fill: #484950; }
+    @media (prefers-color-scheme: light) {
+      svg { color: #242427; }
+      .canvas { fill: #f6f6f7; }
+      .mid { fill: #dedee1; }
+      .strong { fill: #c4c4c9; }
     }
   </style>
   <!-- Material 3 shapes: Sunny, Slanted, Gem, Clover4Leaf, Circle and Arrow. -->

@@ -47,7 +47,7 @@ def stage(version, out, *, local=False):
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f"axial-{version}.tar.gz"
     inputs = [".cargo/config.toml", "Cargo.toml", "Cargo.lock", "LICENSE", "src",
-              "crates", "session", "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
+              "crates", "session", "images", "third_party/udev-gothic", "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
     if local:
         # Include local edits without requiring a Git checkout or a published tag.
         with tarfile.open(archive, "w:gz") as tar:

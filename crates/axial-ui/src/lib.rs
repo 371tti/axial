@@ -9,6 +9,7 @@ mod clipboard;
 mod config;
 mod draw;
 mod editor;
+pub mod pages;
 use config::{Action, Config};
 use editor::{Editor, Line};
 

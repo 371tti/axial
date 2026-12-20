@@ -1,6 +1,6 @@
 //! Each UI inherits a private pair of pipes. No listening socket or global authority.
 use super::*;
-use axial_management::{Execution, Plan, Reply, State, send};
+use axial_management::{Execution, Plan, PlanKind, Reply, SessionCommand, State, send};
 use calloop::channel;
 use std::{
     collections::HashMap,
@@ -31,6 +31,7 @@ pub(crate) struct Management {
     sessions: HashMap<usize, Session>,
     memory: HashMap<usize, Memory>,
     pub(super) changed: bool,
+    pub(super) config_path: Option<std::path::PathBuf>,
 }
 
 struct Session {
@@ -212,6 +213,22 @@ impl<W: WindowManager> Runtime<W> {
         Ok(plan)
     }
 
+    fn session_command(&mut self, action: SessionCommand) -> Result<()> {
+        let page = match action {
+            SessionCommand::Info => "info",
+            SessionCommand::Settings => "settings",
+            SessionCommand::Reload => {
+                self.reload = true;
+                return Ok(());
+            }
+        };
+        let mut argv = vec!["/proc/self/exe".into(), page.into()];
+        if let Some(path) = &self.management.config_path {
+            argv.extend(["--config".into(), path.into()]);
+        }
+        self.clients.launch_for(&argv, &mut self.control)
+    }
+
     fn management_request(
         &mut self,
         seat: usize,
@@ -240,7 +257,14 @@ impl<W: WindowManager> Runtime<W> {
         } else {
             let previous = self.control.selected_seat();
             self.control.select_seat(seat);
-            let result = self.execute_command(&session.state, &execution.command);
+            let result = self
+                .execute_command(&session.state, &execution.command)
+                .and_then(|plan| {
+                    if let PlanKind::Session(action) = plan.kind {
+                        self.session_command(action)?;
+                    }
+                    Ok(plan)
+                });
             self.control.select_seat(previous);
             result
         };

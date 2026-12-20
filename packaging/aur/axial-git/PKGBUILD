@@ -21,6 +21,7 @@ optdepends=(
   'xwayland-satellite: X11 application support'
   'xdg-desktop-portal-gtk: desktop portals'
   'xdg-desktop-portal-wlr: screen sharing'
+  'xdg-utils: open the project link from Axial Info'
   'zenity: screen sharing picker'
 )
 # GCC LTO objects from aws-lc-sys cannot be linked by rust-lld.
@@ -31,7 +32,7 @@ conflicts=(axial)
 source=("axial::git+$url.git" axial-session axial.desktop)
 sha256sums=('SKIP'
             '33c9db4efeb1946a6a586e92788013a98438dab3b23da936fcc86794cca363f4'
-            '5f5b55d7523dc9ff7be4664db1a91fa1f0b4764c195a9b63a68578a63601c0b0')
+            '739da014230f3a77aebfdee6fbfbf63d6a257e07b177475fbc44d098477d0a71')
 
 pkgver() {
   cd axial
@@ -59,6 +60,9 @@ package() {
   install -Dm644 axial.desktop -t "$pkgdir/usr/share/wayland-sessions"
   cd axial
   install -Dm755 target/release/{axial,axial-rd-server,axial-rd-client,axial-mcp} -t "$pkgdir/usr/bin"
+  install -Dm644 third_party/udev-gothic/LICENSE third_party/udev-gothic/source/LICENSE_* -t "$pkgdir/usr/share/licenses/axial/udev-gothic"
+  install -Dm644 images/axial.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 session/axial.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 session/xdg-desktop-portal-wlr.ini -t "$pkgdir/usr/share/axial"
   install -Dm644 session/xdg-desktop-portal/axial-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
   install -Dm644 session/dbus-1/services/*.service -t "$pkgdir/usr/share/axial/dbus-1/services"

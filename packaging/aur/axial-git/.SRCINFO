@@ -32,6 +32,7 @@ pkgbase = axial-git
 	optdepends = xwayland-satellite: X11 application support
 	optdepends = xdg-desktop-portal-gtk: desktop portals
 	optdepends = xdg-desktop-portal-wlr: screen sharing
+	optdepends = xdg-utils: open the project link from Axial Info
 	optdepends = zenity: screen sharing picker
 	provides = axial=r277.g13e807f74e
 	conflicts = axial
@@ -41,6 +42,6 @@ pkgbase = axial-git
 	source = axial.desktop
 	sha256sums = SKIP
 	sha256sums = 33c9db4efeb1946a6a586e92788013a98438dab3b23da936fcc86794cca363f4
-	sha256sums = 5f5b55d7523dc9ff7be4664db1a91fa1f0b4764c195a9b63a68578a63601c0b0
+	sha256sums = 739da014230f3a77aebfdee6fbfbf63d6a257e07b177475fbc44d098477d0a71
 
 pkgname = axial-git

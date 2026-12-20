@@ -50,6 +50,9 @@ impl App {
             44.,
             20.,
             match command {
+                Some("info") => "INFO    /    About Axial",
+                Some("settings") => "SETTINGS    /    Appearance and animation",
+                Some("reload") => "RELOAD    /    Reload Axial configuration",
                 Some("move") => "MOVE    /    Go to window",
                 Some("call") => "CALL    /    Arrange in this viewport",
                 Some("resize") => "RESIZE    /    Window  width  [height]",
@@ -111,7 +114,12 @@ impl App {
             if self.config.preview
                 && let Some(plan) = &self.plan
             {
-                minimap(c, state, plan, colors)?;
+                if plan.tiles.is_empty() {
+                    rgb(c, colors.text);
+                    text(c, 538., 238., 17., "Press Enter to run this command")?;
+                } else {
+                    minimap(c, state, plan, colors)?;
+                }
             } else {
                 rgba(c, colors.text, 0.74);
                 text(

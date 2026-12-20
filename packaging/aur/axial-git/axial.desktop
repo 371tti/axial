@@ -3,3 +3,4 @@ Name=Axial
 Comment=Axial Wayland compositor
 Exec=/usr/bin/axial-session
 Type=Application
+Icon=axial

@@ -446,6 +446,9 @@ impl AxialWm {
         tiles: impl IntoIterator<Item = (u64, Rect)>,
         actions: &mut Vec<Action>,
     ) {
+        if matches!(kind, PlanKind::Session(_)) {
+            return;
+        }
         let now = Instant::now();
         let mut group = Vec::new();
         for (raw, rect) in tiles {
@@ -455,14 +458,11 @@ impl AxialWm {
                 .find(|w| w.id.get() == raw)
                 .expect("live placement target");
             let id = w.id;
-            match kind {
-                PlanKind::Window(action) => {
-                    return self.window_action(id, action, desktop, actions);
-                }
-                PlanKind::Move(_) => {
-                    return self.show(id, desktop, actions);
-                }
-                PlanKind::Place | PlanKind::Layout => {}
+            if let PlanKind::Window(action) = kind {
+                return self.window_action(id, action, desktop, actions);
+            }
+            if matches!(kind, PlanKind::Move(_)) {
+                return self.show(id, desktop, actions);
             }
             let restore = kind == PlanKind::Layout && w.fill.take().is_some();
             let resize = w.rect.size() != rect.size();

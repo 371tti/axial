@@ -17,6 +17,10 @@ All launch keys open the same command input field. By default, Mod + M opens it 
 
 The entire command, including its name, can be edited. Completion, preview, and execution are always determined from the current input. For example, even if opened with Mod + M, changing `move` to `call` switches to a call operation. The initial input alone does not execute anything.
 
+## Session commands
+
+`info` and `settings` open the corresponding Axial page as a regular window on the launching Seat. `reload` requests a live configuration reload. All three take no arguments and perform no window search or placement. The WM resolves the command, and Core checks the panel owner and executes it. The external `wmc` control interface rejects these commands.
+
 <a id="panel"></a>
 ## Expanding panel (#108, standalone preview)
 

@@ -22,12 +22,14 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 | Command | Purpose |
 |---|---|
 | `axial [OPTIONS] [-- APP ARGS...]` | Start a session and pass everything after `--` to the application |
+| `axial info` | Show the version, license and GitHub link |
+| `axial settings` | Edit colors and animation |
 | `axial wmc` | Inspect the panel configuration. Use a session shortcut to open the panel |
 | `axial-rd-server [IP]` | Start the server manually. Defaults to loopback only |
 | `axial-rd-server passwd USER` | Register an RD account or change its password |
 | `axial-rd-client USER@HOST [OPTIONS]` | [Connect, list views or check video](remote-desktop.md) |
 
-Use `--help` on each command for available arguments. The three commands that read settings accept `--print-config` to print default YAML and `--check-config` to validate it. `--config FILE` selects only that command's settings. A missing explicit file is an error. Validation does not open a display, bind a port or access credentials.
+Use `--help` on each command for available arguments. `axial`, `axial wmc` and `axial-rd-server` accept `--print-config` to print default YAML and `--check-config` to validate it. `--config FILE` selects only that command's settings. A missing explicit file is an error. Validation does not open a display, bind a port or access credentials.
 
 ```bash
 axial --check-config --config ./config.yaml
@@ -44,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**Saving applies** `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
+**Saving applies** `theme`, `accent`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
 Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
@@ -130,6 +132,14 @@ shortcuts:
 ```
 
 Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pause`, `play`, `pause`, `stop`, `previous`, and `next`. Devices that send only custom HID reports or `REL_DIAL` are not supported.
+
+## Settings window
+
+Open **Axial → Settings** in the app launcher or press **Mod + /**, type `settings` and press **Enter**. WMC opens the session’s own `config.yaml`. To edit a different file, run `axial settings --config FILE`.
+
+- Choose **Fixed** and an accent swatch or **Desktop** to [follow Shell colors](#follow-the-shell-colors). For a custom fixed accent, set `accent: [0.48, 0.65, 1.0]` in `config.yaml` with sRGB components from 0 to 1.
+- The four **Animation easing** sliders adjust the curve below. **Reset** restores only the curve to its default.
+- **Save** writes the changes. **Reload** discards unsaved edits and reads the file again. To ask the running WM to reload its settings, use `reload` in WMC.
 
 ## Animation
 

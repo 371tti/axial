@@ -22,12 +22,14 @@
 | コマンド | 用途 |
 |---|---|
 | `axial [オプション] [-- アプリ 引数...]` | セッションを開始する。`--` 以降は起動するアプリへ渡す |
+| `axial info` | バージョン、ライセンス、GitHub へのリンクを表示する |
+| `axial settings` | 配色とアニメーションを編集する |
 | `axial wmc` | WMC の設定を表示・検証する。パネル自体はセッション内のショートカットで開く |
 | `axial-rd-server [IP]` | サーバーを手動起動する。IP 省略時はループバックのみ |
 | `axial-rd-server passwd USER` | RD アカウントの登録またはパスワード変更 |
 | `axial-rd-client USER@HOST [オプション]` | [接続、一覧取得、映像診断](remote-desktop.md) |
 
-各コマンドの `--help` に利用可能な引数が表示されます。設定を読む 3 コマンドでは `--print-config` で既定の YAML を出力し、`--check-config` で設定を検証します。`--config FILE` はそのコマンドの設定ファイルだけを差し替えます。明示したファイルが存在しない場合はエラーです。検証時には画面、通信ポート、アカウントを開きません。
+各コマンドの `--help` に利用可能な引数が表示されます。`axial`、`axial wmc`、`axial-rd-server` では `--print-config` で既定の YAML を出力し、`--check-config` で設定を検証します。`--config FILE` はそのコマンドの設定ファイルだけを差し替えます。明示したファイルが存在しない場合はエラーです。検証時には画面、通信ポート、アカウントを開きません。
 
 ```bash
 axial --check-config --config ./config.yaml
@@ -44,7 +46,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
@@ -130,6 +132,14 @@ shortcuts:
 ```
 
 組み込み操作は `volume_up`、`volume_down`、`mute`、`mic_mute`、`play_pause`、`play`、`pause`、`stop`、`previous`、`next` です。独自 HID レポートや `REL_DIAL` のみを送るデバイスは対象外です。
+
+## 設定画面
+
+アプリ一覧から **Axial → Settings** を開くか、**Mod + /** で `settings` と入力して **Enter** を押します。WMC から開くと、そのセッションが使っている `config.yaml` が対象です。端末から別のファイルを編集するには `axial settings --config FILE` を使います。
+
+- **Fixed** でアクセント色を選ぶか、**Desktop** で [Shell の配色](#shell-の配色に合わせる)に合わせます。任意の色は `config.yaml` の `accent: [0.48, 0.65, 1.0]` のように sRGB の各成分を 0〜1 で指定します。
+- **Animation easing** の 4 本のスライダーで下記の曲線を調整します。**Reset** で曲線だけを既定値に戻します。
+- **Save** で変更を保存します。**Reload** は編集中の値を破棄してファイルを読み直します。稼働中の WM に再読み込みを指示するには WMC の `reload` を使います。
 
 ## アニメーション
 

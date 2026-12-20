@@ -33,7 +33,7 @@ Axis-aligned rectangles are the basic unit, composited with the GPU Graphics Pip
 | `axial-wm` | Layout, Interaction, Camera, Animation, Policy |
 | `axial-management` | World snapshots, placement requests, IPC format and validation |
 | `axial-wm::command` | UI-independent search and completion, parsing, placement calculation, execution requests |
-| `axial-ui` | Separate-process Wayland input panel and placement preview |
+| `axial-ui` | Separate-process Wayland command panel, placement preview, Info and Settings pages |
 | `axial-desktop` | Local Viewport access, Wayland transfer and Seat input shared by RD and MCP |
 | `axial-mcp` | Separate stdio server launched by an MCP host for screen observation, input, camera control and window management |
 | `axial-rd-server` / `axial-rd-client` | Remote connections, input transport, video encoding and decoding |
@@ -81,7 +81,7 @@ Use inotify to detect saved `config.yaml` replacement in the same directory. SIG
 
 Apply startup overrides and validation to the entire file and compare it with the running configuration. Keep the previous settings if preparation fails. Only applied changes update the baseline for the next comparison.
 
-- Live settings are `theme`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders`. Preserve Windows, Viewports, focus, and connected Seats. Changing animation settings finishes active transitions at their target Rects.
+- Live settings are `theme`, `accent`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `keyboard`, and `shaders`. Preserve Windows, Viewports, focus, and connected Seats. Changing animation settings finishes active transitions at their target Rects.
 - Update keymaps and repeat settings on every Seat together with WM repeat handling. Compare recompiled shaders even when paths stay the same. Switch to the prepared pipelines once the GPU finishes its work.
 - Other settings take effect at restart. Saving `theme` and `grid` together applies `theme` and keeps `grid` pending across saves. Reverting it to the running value clears the pending change.
 - Log the applied and pending fields, unchanged status, or failure reason and send an asynchronous desktop notification. If the label style in `wmc.yaml` fails to load, keep the previous style and warn. WMC reads UI settings when the panel opens.

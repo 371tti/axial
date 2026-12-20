@@ -1,5 +1,5 @@
 # Axial settings — ~/.config/axial/config.yaml
-# Saving reloads theme, shortcuts, terminal, initial_size, animation, thumbnail_fps, keyboard and shaders.
+# Saving reloads theme, accent, shortcuts, terminal, initial_size, animation, thumbnail_fps, keyboard and shaders.
 # Other changes take effect at restart. Invalid settings cancel the reload.
 # Validate with axial --check-config --config ./config.yaml
 
@@ -46,6 +46,7 @@ capture: true           # Expose capture sockets to the current user
 
 # Live settings — reloaded after all keys and buttons are released
 theme: fixed            # relative follows the XDG Settings portal
+# accent: [0.43, 0.84, 0.98]  # Optional fixed theme accent (RGB, 0..1)
 terminal: [konsole, --separate]
 initial_size: [50vw, 100vh]  # Width and height in grid cells, px, vw, vh, or full
 thumbnail_fps: null     # Outside the 1:1 frame when zoomed out: null = normal, 0 = defer, positive = callbacks/s

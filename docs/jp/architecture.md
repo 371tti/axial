@@ -33,7 +33,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-wm` | Layout、Interaction、Camera、Animation、Policy |
 | `axial-management` | World のスナップショット、配置要求、IPC の形式と検証 |
 | `axial-wm::command` | UI 非依存の検索・補完、構文解析、配置計算、実行要求 |
-| `axial-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
+| `axial-ui` | 別プロセスの Wayland 入力パネル、配置プレビュー、情報・設定画面 |
 | `axial-desktop` | RD と MCP が共有するローカルの Viewport 取得、Wayland 転送、Seat 入力 |
 | `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画面の観察、入力、カメラとウィンドウの操作 |
 | `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の符号化と復号 |
@@ -81,7 +81,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 起動時と同じ上書きと検証を設定全体に行い、稼働中の値と比較する。準備に失敗した場合は以前の設定を維持する。適用した項目だけを次の比較の基準にする。
 
-- 実行中に変更できる項目は `theme`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders`。Window、Viewport、フォーカスと Seat の接続を維持する。アニメーション設定の変更時は進行中の遷移を目標 Rect で完了する。
+- 実行中に変更できる項目は `theme`、`accent`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders`。Window、Viewport、フォーカスと Seat の接続を維持する。アニメーション設定の変更時は進行中の遷移を目標 Rect で完了する。
 - 全 Seat の配列とリピート設定を WM のリピート処理と合わせて更新する。シェーダーは同じパスでも再コンパイルした結果を比較し、GPU の処理完了後に準備済みのパイプラインへ切り替える。
 - ほかの項目は再起動時に反映する。例えば `theme` と `grid` の同時変更では `theme` が反映され、`grid` は再保存しても再起動待ちに残る。稼働中の値に戻すと待ちから外れる。
 - 適用済みと再起動待ちの項目、変更なし、失敗理由をログと非同期のデスクトップ通知で伝える。`wmc.yaml` のラベル設定だけが不正な場合は以前のスタイルを維持して警告する。WMC の UI 設定はパネル起動時に読む。

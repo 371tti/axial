@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128">
+  <title>Axial</title>
+  <rect width="64" height="64" rx="16" fill="#20242b"/>
+  <path d="M8 32H56 M32 8V56
+           M18 22L8 32L18 42
+           M46 22L56 32L46 42
+           M22 18L32 8L42 18
+           M22 46L32 56L42 46" fill="none" stroke="#f5f6f8" stroke-width="4"/>
+</svg>
