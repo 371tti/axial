@@ -220,15 +220,16 @@ pub(super) fn tint([r, g, b]: [f32; 3], alpha: f32) -> [f32; 4] {
     [r * alpha, g * alpha, b * alpha, alpha]
 }
 
-/// Project the area that will be visible when Mod is released.
+/// The local guide stays in screen space even while the camera pans.
 pub(super) fn viewport_frame(
-    normal: Camera,
-    camera: Camera,
+    scale: f64,
     output: [u32; 2],
     outline: Outline,
     items: &mut Vec<LayoutItem>,
 ) {
-    for rect in outline.rectangles(camera.viewport_rect(normal, output)) {
+    let [w, h] = output.map(f64::from);
+    let margin = (1. - scale) * 0.5;
+    for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale]) {
         items.push(LayoutItem::Guide {
             rect,
             color: outline.color,
@@ -587,35 +588,33 @@ mod tests {
     }
 
     #[test]
-    fn viewport_outline_tracks_the_normal_view_under_zoom_and_pan() {
-        let mut view = Viewport::new(
-            axial_management::Rect::new([100, -690], [960, 640]).expect("valid outline viewport"),
-            [1; 2],
-        );
-        view.scale = 0.9;
-        let border = Outline {
-            color: [1.; 4],
-            shader: ShaderId::DEFAULT,
+    fn viewport_outline_stays_centered_during_pan_and_zoom() {
+        let from = Camera::default();
+        let to = Camera {
+            origin: [240, -160],
+            scale: 0.5,
+            ..from
         };
-        for delta in [[0, 0], [40, 24]] {
-            view.rect = view
-                .rect
-                .translated(delta)
-                .expect("pan stays within World bounds");
-            let rect = view.camera().viewport_rect(view.normal(), [960, 640]);
-            let expected = [
-                [48., 32., 864., 2.],
-                [48., 606., 864., 2.],
-                [48., 34., 2., 572.],
-                [910., 34., 2., 572.],
-            ];
-            let outline: Vec<_> = border.rectangles(rect).collect();
-            assert_eq!(outline.len(), expected.len());
-            for (edge, target) in outline.iter().zip(expected) {
-                for (a, b) in edge.iter().zip(target) {
-                    assert!((a - b).abs() < 1e-9);
-                }
-            }
+        let outline = Outline {
+            color: [1.; 4],
+            shader: ShaderId::custom(1),
+        };
+        for (t, expected) in [
+            (0., [0., 0., 960., 640.]),
+            (0.5, [120., 80., 720., 480.]),
+            (1., [240., 160., 480., 320.]),
+        ] {
+            let mut items = Vec::new();
+            viewport_frame(
+                camera_at(from, to, t).scale,
+                [960, 640],
+                outline,
+                &mut items,
+            );
+            let [LayoutItem::Guide { rect, .. }] = items.as_slice() else {
+                panic!("expected a single custom outline");
+            };
+            assert_eq!(*rect, expected);
         }
     }
 }

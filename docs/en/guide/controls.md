@@ -62,7 +62,7 @@ If a title bar is visible, drag it to move just the window. Drag an edge to resi
 
 </details>
 
-Hold **Mod** to zoom out slightly. Scroll to zoom in or out. Both actions keep the center of the screen fixed, wherever the pointer is. Release Mod to return to 100% zoom inside the light blue frame.
+Hold **Mod** to zoom out slightly. Scroll to zoom in or out. Both actions keep the center of the screen fixed, wherever the pointer is. The light blue frame stays centered as you pan. Release Mod to return to 100% zoom inside the frame at your destination.
 
 <details>
 <summary>Zoom and reset the camera</summary>

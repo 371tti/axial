@@ -681,8 +681,7 @@ impl WindowManager for AxialWm {
         if guides > 0. {
             let opacity = (self.animation.grid_opacity + 0.28).min(1.) * guides;
             animation::viewport_frame(
-                view.normal(),
-                camera,
+                camera.scale,
                 desktop.output_size,
                 axial_core::Outline {
                     color: animation::tint(self.accent().unwrap_or([0.35, 0.68, 1.]), opacity),
