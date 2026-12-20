@@ -14,7 +14,7 @@ See the [guide](guide/remote-desktop.md) for startup and connection instructions
 
 Even while the [screen is locked](wayland.md#screen-lock), an authenticated client can create an independent Viewport and operate existing Windows in the same World. Exclude Viewports associated with physical displays from `--list` and end existing streams.
 
-`capture` in `config.yaml` controls the same-user screen-capture socket and defaults to enabled. `rd_server` defaults to `null`. Only when a listening IP is explicitly provided does Axial start the server from the same directory after preparing the capture socket. Automatic startup requires `capture: true`. Exiting the server does not end the session. When Axial exits, it also stops any server it started automatically.
+`capture` in `config.yaml` controls the same-user screen-capture socket and defaults to enabled. `rd_server` defaults to `null`. Only when a listening IP is explicitly provided does Axial start the server from the same directory after preparing the capture socket. Automatic startup requires `capture: true`. Live changes to `rd_server` affect only the managed child process. Stopping it disconnects existing clients. Once the child exits, Axial starts the server on the latest listen IP or leaves it stopped for `null`. Exiting the server does not end the session. When Axial exits, it also stops any server it started automatically.
 
 ## RD Server Authentication
 

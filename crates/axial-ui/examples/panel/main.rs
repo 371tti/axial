@@ -46,6 +46,7 @@ fn settings_page(name: &str) -> Option<Page> {
         "info" => Some(Page::Info),
         "settings" => Some(Page::Appearance),
         "applications" => Some(Page::Programs),
+        "remote" => Some(Page::Remote),
         "shaders" => Some(Page::Shaders),
         _ => None,
     }
@@ -54,6 +55,9 @@ fn settings_page(name: &str) -> Option<Page> {
 fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
         let mock = signal(Preferences {
+            capture: true,
+            mcp: true,
+            rd_server: None,
             accent: None,
             unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
             window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,

@@ -29,7 +29,7 @@ use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
 use crate::{Camera, Layout, Result};
 
 enum Reply {
-    Wayland(OwnedFd, String),
+    Descriptor(OwnedFd, String),
     Line(String),
     Frame([u32; 2], FrameReadback),
 }
@@ -49,6 +49,10 @@ struct Agent {
 
 #[derive(Default)]
 pub(super) struct Controls {
+    mcp_enabled: bool,
+    // One pipe per enabled period. Closing the only writer revokes all
+    // outstanding MCP sessions, including read-only captures with no seat.
+    mcp_sessions: Option<(OwnedFd, OwnedFd)>,
     seats: Vec<Agent>,
     pool_start: Option<usize>,
     temporary: HashSet<usize>,
@@ -57,6 +61,26 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    pub(super) fn set_mcp(&mut self, enabled: bool) {
+        self.mcp_enabled = enabled;
+        if !enabled {
+            self.mcp_sessions = None;
+        }
+    }
+
+    fn mcp_session(&mut self) -> Result<OwnedFd> {
+        if !self.mcp_enabled {
+            return Err("MCP is disabled".into());
+        }
+        let (reader, _) = match &mut self.mcp_sessions {
+            Some(pipe) => pipe,
+            None => self
+                .mcp_sessions
+                .insert(nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC)?),
+        };
+        Ok(reader.try_clone()?)
+    }
+
     fn stop_captures(&mut self, physical: impl Fn(usize) -> bool) {
         let keep = |id, sender: &Answer| {
             if physical(id) {
@@ -374,11 +398,18 @@ impl<W: WindowManager> Runtime<W> {
         let words = line.split_ascii_whitespace().collect::<Vec<_>>();
         let id = match words.as_slice() {
             ["list"] => return Ok(Reply::Line(format!("OK {}", self.view_names()))),
+            ["mcp"] => {
+                return Ok(Reply::Descriptor(
+                    self.controls.mcp_session()?,
+                    "mcp".into(),
+                ));
+            }
             ["current"] => self.desktop.active,
             ["open", name] => self.desktop.viewport_id(name).ok_or("unknown viewport")?,
             ["create", name, extent, tag @ ..] => {
                 let icon = match tag {
                     [] => ViewportIcon::Virtual,
+                    ["mcp"] if !self.controls.mcp_enabled => return Err("MCP is disabled".into()),
                     ["mcp"] => ViewportIcon::Mcp,
                     ["rd"] => ViewportIcon::Remote,
                     _ => return Err("expected a viewport icon of mcp or rd".into()),
@@ -406,7 +437,7 @@ impl<W: WindowManager> Runtime<W> {
             .capture_generation(source)
             .expect("open capture target");
         let [width, height] = self.desktop.views[&id].size;
-        Ok(Reply::Wayland(
+        Ok(Reply::Descriptor(
             fd,
             format!(
                 "{id} {output} {width}x{height} {generation} {}",
@@ -1026,7 +1057,7 @@ fn serve(
         }
         match rx.recv() {
             Ok(Reply::Line(result)) => writeln!(stream.get_mut(), "{result}")?,
-            Ok(Reply::Wayland(fd, metadata)) => {
+            Ok(Reply::Descriptor(fd, metadata)) => {
                 sendmsg::<()>(
                     stream.get_ref().as_raw_fd(),
                     &[io::IoSlice::new(b"F")],
@@ -1046,5 +1077,33 @@ fn serve(
             }
             Err(_) => return Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Controls;
+    use nix::{
+        errno::Errno,
+        fcntl::{FcntlArg, OFlag, fcntl},
+        unistd::read,
+    };
+
+    #[test]
+    fn disabling_mcp_revokes_idle_hosts_even_after_reenable() -> crate::Result<()> {
+        let mut controls = Controls::default();
+        controls.set_mcp(true);
+        let first = controls.mcp_session()?;
+        let second = controls.mcp_session()?;
+        fcntl(&first, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
+        controls.set_mcp(true);
+        assert_eq!(read(&first, &mut [0]), Err(Errno::EAGAIN));
+        controls.set_mcp(false);
+        assert!(controls.mcp_session().is_err());
+        controls.set_mcp(true);
+        let _new = controls.mcp_session()?;
+        assert_eq!(read(&first, &mut [0]), Ok(0));
+        assert_eq!(read(&second, &mut [0]), Ok(0));
+        Ok(())
     }
 }

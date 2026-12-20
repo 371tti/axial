@@ -21,6 +21,7 @@ axial-mcp --create 1280x720 --input
 ```
 
 - `--create WIDTHxHEIGHT` で作業画面を作る。既存の画面は `--share-current` か `--viewport NAME` で共有する。作成と共有の少なくとも一方を指定する。共有だけの場合は `observe` から始める。
+- `mcp` は既定で有効。最初のツール呼び出し時に `axial-views.sock` の `mcp` で読み取り FD を取得する。無効化で EOF を受けたら、待機中でも操作を中断し、取得接続と Seat を解放する。stdio は維持し、再有効化後も消費済みの共有許可は復元しない。同一ユーザーの汎用取得ソケットは独立している。
 - [共通の取得経路](outputs.md#viewport-取得の内部インターフェイス)を使う。`capture: true` が必要。`axial-views.sock` の `current`、`open`、`create` で取得した Wayland 接続と Viewport ID を保持する。画像は `ext-image-copy-capture-v1` と SHM で要求時に取得する。RD の映像エンコードや常時配信は行わない。
 - 既定は閲覧専用で Seat を消費しない。`--input` 指定時だけ `axial-pool.sock` で予備 Seat を一つ借り、同じ Viewport に割り当てる。名前の再利用で別の画面を操作しないよう、割り当てと入力時に Core が対象 ID を照合する。RD と共通の `axial-desktop` が、各要求に Viewport ID と取得元の公開世代を付ける。予備がなければ取得接続を閉じて`start` を失敗として返す。手元の Seat を代用しない。
 - 同じ Viewport を複数 Seat が操作できる。フォーカスと押下状態は Seat ごとに持ち、カメラと Window は共有する。一時 Viewport も同じ World を見るため、機密データの隔離には別セッションを使う。

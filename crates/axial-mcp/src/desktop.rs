@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, json};
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 use tokio::{
+    io::AsyncReadExt,
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout},
 };
@@ -133,38 +134,34 @@ pub fn action_error(completed: usize, failed_index: usize, reason: impl ToString
 
 impl Desktop {
     // Tool discovery must not create outputs or reserve input devices.
-    pub async fn serve(args: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
-        let Some(default_size) = args.create else {
-            return Self::default().run(args, calls).await;
-        };
-        while let Some((request, mut reply)) = calls.recv().await {
-            if request.name != "start" {
-                let _ = reply.send(error("call start first to name your session"));
-                continue;
-            }
-            let params = Value::Object(request.arguments.unwrap_or_default());
-            let result = tokio::select! {
-                _ = reply.closed() => continue,
-                result = Self::open(default_size,args.input, params) => result,
-            };
-            match result {
-                Ok(mut desktop) => {
-                    if reply
-                        .send(Reply::structured(desktop.identity(Source::Work)))
-                        .is_ok()
-                    {
-                        return desktop.run(args, calls).await;
-                    }
-                }
+    pub async fn serve(mut host: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
+        let mut serial = 0;
+        while let Some((request, reply)) = calls.recv().await {
+            let mut permit = match axial_desktop::mcp_session() {
+                Ok(permit) => permit,
                 Err(e) => {
                     let _ = reply.send(error(format!("{e:#}")));
+                    continue;
                 }
+            };
+            let mut session = Self {
+                serial,
+                ..Self::default()
+            };
+            // Revocation cancels the in-flight operation and drops the seat and
+            // both displays. Keep the stdio host alive for a new explicit start.
+            let mut signal = [0];
+            tokio::select! {
+                biased;
+                revoked = permit.read(&mut signal) => { revoked?; },
+                result = session.run(&mut host, &mut calls, (request,reply)) => return result,
             }
+            serial = session.serial;
         }
         Ok(())
     }
 
-    async fn open(default_size: [u32; 2], input: bool, params: Value) -> Result<Self> {
+    async fn open(&mut self, default_size: [u32; 2], input: bool, params: Value) -> Result<()> {
         let Start {
             viewport,
             size,
@@ -186,11 +183,9 @@ impl Desktop {
             Some(name) => Some(timeout(Duration::from_secs(3), Seat::claim(name, &view)).await??),
             None => None,
         };
-        Ok(Self {
-            work: Some(Screen::new(view)?),
-            seat,
-            ..Default::default()
-        })
+        self.work = Some(Screen::new(view)?);
+        self.seat = seat;
+        Ok(())
     }
 
     fn screen(&mut self, source: Source) -> &mut Screen {
@@ -284,21 +279,54 @@ impl Desktop {
     }
 
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.
-    async fn run(mut self, mut host: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
+    async fn run(
+        &mut self,
+        host: &mut Args,
+        calls: &mut mpsc::Receiver<Call>,
+        first: Call,
+    ) -> Result<()> {
+        let mut first = Some(first);
         'calls: loop {
-            let (request, mut reply) = tokio::select! {
-                biased;
-                result = Screen::dispatch(&mut self.work) => { result?; continue; },
-                result = Screen::dispatch(&mut self.shared) => {
-                    if result.is_err() { self.stop_sharing(); }
-                    continue;
-                },
-                call = calls.recv() => match call { Some(call) => call, None => return Ok(()) },
+            let (request, mut reply) = if let Some(call) = first.take() {
+                call
+            } else {
+                tokio::select! {
+                    biased;
+                    result = Screen::dispatch(&mut self.work) => { result?; continue; },
+                    result = Screen::dispatch(&mut self.shared) => {
+                        if result.is_err() { self.stop_sharing(); }
+                        continue;
+                    },
+                    call = calls.recv() => match call { Some(call) => call, None => return Ok(()) },
+                }
             };
             if reply.is_closed() {
                 continue;
             }
             let args = Value::Object(request.arguments.unwrap_or_default());
+            if let Some(size) = host.create
+                && self.work.is_none()
+            {
+                if request.name != "start" {
+                    let _ = reply.send(error("call start first to name your session"));
+                    continue;
+                }
+                let result = tokio::select! {
+                    _ = reply.closed() => continue,
+                    result = self.open(size,host.input,args) => result,
+                };
+                let response = match result {
+                    Ok(()) => Reply::structured(self.identity(Source::Work)),
+                    Err(e) => error(format!("{e:#}")),
+                };
+                if reply.send(response).is_err() {
+                    *self = Self {
+                        serial: self.serial,
+                        ..Self::default()
+                    };
+                }
+                continue;
+            }
             if request.name == "start" {
                 let _ = reply.send(error(
                     "session already started; observe to see the current target",
@@ -372,7 +400,7 @@ impl Desktop {
                 let _ = reply.send(Reply::structured(json!({"completed":count})));
                 continue;
             }
-            let (source, region, deadline) = match self.region(&mut host, &request.name, args) {
+            let (source, region, deadline) = match self.region(host, &request.name, args) {
                 Ok(params) => params,
                 Err(e) => {
                     let _ = reply.send(error(e));

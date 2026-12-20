@@ -43,7 +43,8 @@ For manual registration, use the following settings. If the host does not pass t
 }
 ```
 
-- Enable `capture: true`. To share your screen for viewing only, set `"args": ["--share-current"]` and begin with `observe`. This pins the active display at the first shared capture and uses no seat. To select by name, use `["--viewport", "DP-5-Viewport"]` instead.
+- Keep `capture: true` and `mcp: true` (both defaults). After re-enabling MCP, call `start` again for a work session. Restart `axial-mcp` to authorize an existing display again after sharing it.
+- To share your screen for viewing only, set `"args": ["--share-current"]` and begin with `observe`. This pins the active display at the first shared capture and uses no seat. To select by name, use `["--viewport", "DP-5-Viewport"]` instead.
 - `--input` requires `--create` and uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
 - With the example above, call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. We recommend 1280×720. To override the size at creation, add e.g. `"size":[1921,1081]`. The long side can be up to 3840 pixels and the short side up to 2160, including portrait orientation.
 - With `--input`, use `viewports` to check camera names, resolutions, positions, zoom and visible areas. The `work` field identifies your camera. Listing another camera gives no permission to open it.

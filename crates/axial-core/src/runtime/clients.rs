@@ -8,11 +8,21 @@ use std::{
 use axial_wl::{CaptureSource, ClientRole, WaylandControl};
 use nix::sys::signal::SigSet;
 
+use super::notifications::Notifications;
 use crate::Result;
+
+#[derive(Default)]
+enum RemoteDesktop {
+    #[default]
+    Off,
+    Running(u32),
+    Stopping(u32, Option<std::net::IpAddr>),
+}
 
 /// The startup command owns the session lifetime. Clients launched from
 /// shortcuts can come and go independently.
 pub(super) struct Clients {
+    rd: RemoteDesktop,
     bell: Option<u32>,
     satellite: Option<u32>,
     pub display: OsString,
@@ -46,6 +56,7 @@ impl Clients {
             im_module,
             running: Vec::new(),
             launches: Default::default(),
+            rd: RemoteDesktop::Off,
             bell: None,
             satellite: None,
             shell: None,
@@ -134,11 +145,35 @@ impl Clients {
         }
     }
 
-    pub fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<()> {
+    // Wait for SIGCHLD before rebinding the port. Never wait on the WM thread
+    // or signal a server launched outside this session.
+    pub fn set_rd(&mut self, next: Option<std::net::IpAddr>, notifications: &mut Notifications) {
+        let result = match self.rd {
+            RemoteDesktop::Off => {
+                let Some(bind) = next else { return };
+                self.start_rd(bind).map(RemoteDesktop::Running)
+            }
+            RemoteDesktop::Running(pid) => {
+                use nix::{
+                    sys::signal::{Signal, kill},
+                    unistd::Pid,
+                };
+                kill(Pid::from_raw(pid as i32), Signal::SIGTERM)
+                    .map(|()| RemoteDesktop::Stopping(pid, next))
+                    .map_err(Into::into)
+            }
+            RemoteDesktop::Stopping(pid, _) => Ok(RemoteDesktop::Stopping(pid, next)),
+        };
+        match result {
+            Ok(state) => self.rd = state,
+            Err(error) => notifications.show("Remote desktop update failed", error.to_string()),
+        }
+    }
+
+    fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<u32> {
         let server = std::env::current_exe()?.with_file_name("axial-rd-server");
         let cmd = self.command(&[server.into(), bind.to_string().into()])?;
-        self.spawn_service(cmd)?;
-        Ok(())
+        self.spawn_service(cmd)
     }
 
     pub fn activate_x11(&mut self) -> Result<()> {
@@ -300,11 +335,23 @@ impl Clients {
     }
 
     /// One SIGCHLD can represent the exit of more than one child.
-    pub fn reap(&mut self) -> Result<bool> {
+    pub fn reap(&mut self, notifications: &mut Notifications) -> Result<bool> {
         let mut stop = false;
         for i in (0..self.running.len()).rev() {
             if let Some(status) = self.running[i].try_wait()? {
                 let pid = self.running.swap_remove(i).id();
+                match self.rd {
+                    RemoteDesktop::Stopping(id, next) if id == pid => {
+                        self.rd = RemoteDesktop::Off;
+                        self.set_rd(next, notifications);
+                        continue;
+                    }
+                    RemoteDesktop::Running(id) if id == pid => {
+                        self.rd = RemoteDesktop::Off;
+                        notifications.show("Remote desktop stopped", format!("Server exited with {status}. Check the account, address and session log."));
+                    }
+                    _ => {}
+                }
                 self.launches.remove(&pid);
                 if Some(pid) == self.bell {
                     self.bell = None;
@@ -380,12 +427,12 @@ mod tests {
         for child in &mut clients.running {
             assert!(child.wait()?.success());
         }
-        assert!(!clients.reap()?);
+        assert!(!clients.reap(&mut Notifications::default())?);
         assert!(clients.running.is_empty());
 
         clients.startup = Some(clients.launch(&command)?);
         clients.running[0].wait()?;
-        assert!(clients.reap()?);
+        assert!(clients.reap(&mut Notifications::default())?);
         Ok(())
     }
 }

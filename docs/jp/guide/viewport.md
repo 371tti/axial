@@ -43,7 +43,8 @@ Axial と同じユーザー・同じ `XDG_RUNTIME_DIR` で動く MCP ホスト�
 }
 ```
 
-- `capture: true` が必要です。手元の画面を見せるだけなら `"args": ["--share-current"]` で起動し、`observe` から始めます。最初の共有時の画面に固定され、Seat は使いません。名前で選ぶ場合は代わりに `["--viewport", "DP-5-Viewport"]` を指定します。
+- 既定の `capture: true` と `mcp: true` が必要です。設定で MCP を再度有効にした後は、操作用には `start` をやり直します。一度共有した既存画面を再び見せるには `axial-mcp` を起動し直します。
+- 手元の画面を見せるだけなら `"args": ["--share-current"]` で起動し、`observe` から始めます。最初の共有時の画面に固定され、Seat は使いません。名前で選ぶ場合は代わりに `["--viewport", "DP-5-Viewport"]` を指定します。
 - `--create` と併用する `--input` を付けると予備 Seat を一つ使います。RD と MCP から同時に操作するなら `preallocated_seats: 2` 以上に設定します。
 - 上の設定では `start` に `{"viewport":"docs-review","seat":"Editor"}` を渡して作業画面を作ります。入力を許可しない場合は `seat` を省きます。推奨は 1280×720 です。必要なら作成時に `"size":[1921,1081]` のように指定できます。長辺 3840、短辺 2160 ピクセルまでで、縦画面にも対応します。
 - `--input` では `viewports` で各画面の名前、解像度、位置、倍率、表示範囲が分かります。`work` が操作中の画面です。一覧の名前から他の画面を開くことはできません。

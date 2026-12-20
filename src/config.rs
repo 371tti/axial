@@ -32,6 +32,7 @@ pub struct Config {
     unfocused_border_color: Option<[f64; 3]>,
     window_corner_radius: u8,
     pub capture: bool,
+    mcp: bool,
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
@@ -66,6 +67,7 @@ impl Default for Config {
             unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
             window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
             capture: true,
+            mcp: true,
             xwayland: false,
             rd_server: None,
             rotations: Default::default(),
@@ -148,10 +150,13 @@ impl Config {
             rotations,
             grid,
             preallocated_seats,
-            rd_server,
             xwayland,
             capture
         );
+        if !self.capture {
+            // The shared capture sockets are created at session startup.
+            startup!(mcp, rd_server);
+        }
         macro_rules! live {
             ($($key:ident),+) => {$(
                 if self.$key != next.$key {
@@ -169,6 +174,8 @@ impl Config {
             initial_size,
             animation,
             thumbnail_fps,
+            mcp,
+            rd_server,
             keyboard
         );
         if next.shaders != self.shaders || candidate.shaders() != wm.shaders() {
@@ -179,6 +186,8 @@ impl Config {
             restart,
             warning: None,
             thumbnail_fps: next.thumbnail_fps,
+            mcp: next.capture && next.mcp,
+            rd_server: next.rd_server,
         };
         Ok((next, candidate, report))
     }
@@ -246,6 +255,7 @@ impl Config {
             return Err("rd_server requires capture: true".into());
         }
         options.capture = self.capture;
+        options.mcp = self.capture && self.mcp;
         options.xwayland = self.xwayland;
         options.rd_server = self.rd_server;
         options.thumbnail_fps = self.thumbnail_fps;

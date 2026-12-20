@@ -21,12 +21,16 @@ pub enum Page {
     Keyboard,
     Shortcuts,
     Programs,
+    Remote,
     Shaders,
     Info,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
+    pub capture: bool,
+    pub mcp: bool,
+    pub rd_server: Option<std::net::IpAddr>,
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
     pub unfocused_border_color: Option<[f64; 3]>,
@@ -54,6 +58,7 @@ fn guide(section: Page) -> String {
         Page::Keyboard => ("キーボードと日本語入力", "keyboard-and-japanese-input"),
         Page::Shortcuts => ("ショートカット", "shortcuts"),
         Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
+        Page::Remote => ("リモートアクセス", "remote-access"),
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
         Page::Info => unreachable!("Info links to the project"),
     };
@@ -162,6 +167,12 @@ pub fn view(
             "Applications",
             "Terminal and launch commands",
             icons::APPS,
+        ),
+        (
+            Page::Remote,
+            "Remote access",
+            "Remote desktop and MCP",
+            icons::SCREEN_SHARE,
         ),
         (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
         (Page::Info, "Info", "Version and project", icons::INFO),

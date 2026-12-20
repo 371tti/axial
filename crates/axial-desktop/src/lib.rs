@@ -7,7 +7,7 @@ use std::{
     env,
     io::{BufRead, BufReader, IoSliceMut, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
@@ -46,6 +46,46 @@ pub fn owner(prefix: &str) -> String {
     format!("{prefix}-{:016x}", rand_core::OsRng.next_u64())
 }
 
+fn request_fd(command: &str) -> Result<(OwnedFd, String)> {
+    let mut socket = views()?;
+    writeln!(socket, "{command}")?;
+    let mut marker = [0u8];
+    let mut iov = [IoSliceMut::new(&mut marker)];
+    let mut ancillary = nix::cmsg_space!([i32; 1]);
+    let msg = recvmsg::<()>(
+        socket.as_raw_fd(),
+        &mut iov,
+        Some(&mut ancillary),
+        MsgFlags::MSG_CMSG_CLOEXEC,
+    )?;
+    let fd = match msg.cmsgs()?.next() {
+        Some(ControlMessageOwned::ScmRights(fds)) if fds.len() == 1 => {
+            // SCM_RIGHTS transfers a fresh descriptor owned by this process.
+            unsafe { OwnedFd::from_raw_fd(fds[0]) }
+        }
+        _ => {
+            let mut reason = String::from_utf8(marker.to_vec())?;
+            BufReader::new(socket).read_line(&mut reason)?;
+            bail!(
+                "{}",
+                reason
+                    .strip_prefix("ERR ")
+                    .context("invalid viewport response")?
+                    .trim_end()
+            );
+        }
+    };
+    ensure!(marker == *b"F", "invalid viewport response");
+    let mut metadata = String::new();
+    BufReader::new(socket).read_line(&mut metadata)?;
+    Ok((fd, metadata))
+}
+
+pub fn mcp_session() -> Result<tokio::net::unix::pipe::Receiver> {
+    let (fd, _) = request_fd("mcp")?;
+    Ok(tokio::net::unix::pipe::Receiver::from_owned_fd(fd)?)
+}
+
 pub enum Creator {
     Mcp,
     Remote,
@@ -79,30 +119,8 @@ impl View {
     }
 
     fn request(command: &str) -> Result<Self> {
-        let mut socket = views()?;
-        writeln!(socket, "{command}")?;
-        let mut marker = [0u8];
-        let mut iov = [IoSliceMut::new(&mut marker)];
-        let mut ancillary = nix::cmsg_space!([i32; 1]);
-        let msg = recvmsg::<()>(
-            socket.as_raw_fd(),
-            &mut iov,
-            Some(&mut ancillary),
-            MsgFlags::MSG_CMSG_CLOEXEC,
-        )?;
-        let display = match msg.cmsgs()?.next() {
-            Some(ControlMessageOwned::ScmRights(fds)) if fds.len() == 1 => {
-                // SCM_RIGHTS transfers a fresh descriptor owned by this process.
-                unsafe { UnixStream::from_raw_fd(fds[0]) }
-            }
-            _ if command.starts_with("create ") => {
-                bail!("could not create viewport; choose a unique name and a supported size")
-            }
-            _ => bail!("viewport was rejected or disappeared"),
-        };
-        ensure!(marker == *b"F", "invalid viewport response");
-        let mut metadata = String::new();
-        BufReader::new(socket).read_line(&mut metadata)?;
+        let (fd, metadata) = request_fd(command)?;
+        let display = UnixStream::from(fd);
         let mut fields = metadata.split_ascii_whitespace();
         let id = fields.next().context("missing viewport ID")?.parse()?;
         let (w, h) = fields

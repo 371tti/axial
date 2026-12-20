@@ -10,7 +10,7 @@
 
 ## ホストの設定
 
-ホストで初回登録またはパスワード変更時に `axial-rd-server passwd alice` を実行します。登録済みなら再設定は不要です。自動起動するには `~/.config/axial/config.yaml` に次を設定し、Axial を再起動します。
+ホストで初回登録またはパスワード変更時に `axial-rd-server passwd alice` を実行します。登録済みなら再設定は不要です。設定の **Remote access** で有効にするか、`~/.config/axial/config.yaml` に次を保存します。`capture` を有効にする場合だけ Axial の再起動が必要です。
 
 ```yaml
 capture: true

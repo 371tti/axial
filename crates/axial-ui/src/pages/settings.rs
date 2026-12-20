@@ -17,6 +17,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Keyboard => "Key repeat",
         Page::Shortcuts => "General",
         Page::Programs => "Default applications",
+        Page::Remote => "Session services",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -35,6 +36,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Viewport => viewport(prefs),
         Page::Keyboard => keyboard(prefs),
         Page::Programs => programs::section(prefs),
+        Page::Remote => remote(prefs),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -428,6 +430,58 @@ fn easing(draft: Draft) -> Div {
                 .rounded(10_f32)
                 .child(row().gap(26_f32).flex_wrap().child(curve).child(sliders)),
         )
+}
+
+fn remote(draft: Draft) -> Div {
+    use anti_webui_md3e::components::switch;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    let enabled = memo(move || draft.get().rd_server.is_some());
+    let capture = memo(move || draft.get().capture);
+    let address = signal(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    effect(move || {
+        if let Some(ip) = draft.get().rd_server {
+            address.set_if_changed(ip);
+        }
+    });
+    div().child(dyn_view(move || {
+        if !capture.get() {
+            return card().child(description("Capture is disabled", "Set capture: true in config.yaml and restart Axial to use these services."));
+        }
+        let rd = switch(Binding::new(
+            move || enabled.get(),
+            move |on: bool| draft.change(|p| p.rd_server = on.then(|| address.get_untracked())),
+        ));
+        let mcp = switch(Binding::new(
+            move || draft.get().mcp,
+            move |on| draft.change(|p| p.mcp = on),
+        ));
+        div().flex().flex_col().gap(18_f32)
+            .child(card()
+                .child(row().gap(16_f32)
+                    .child(description("Remote desktop", "Manage Axial’s RD server. Turning it off or changing the address disconnects its clients."))
+                    .child(reset(draft, |p,d| p.rd_server != d.rd_server, |p,d| p.rd_server = d.rd_server))
+                    .child(rd))
+                .child(dyn_view(move || {
+                    if !enabled.get() {
+                        return div().text_size(13_f32).child(text(move || format!("Starts on {}. Set a password first with axial-rd-server passwd USER.", address.get())));
+                    }
+                    let input = entry(draft, Some("127.0.0.1"),
+                        |p| p.rd_server.map(|ip| ip.to_string()).unwrap_or_default(),
+                        move |value| {
+                            let ip = value.parse().map_err(|_| "Enter a valid IPv4 or IPv6 address.".to_string())?;
+                            draft.change(|p| p.rd_server = Some(ip));
+                            Ok(())
+                        });
+                    row().flex_wrap().gap(14_f32)
+                        .child(description("Listen address", "127.0.0.1 is local only. 0.0.0.0 listens on all IPv4 interfaces."))
+                        .child(input.w(240.))
+                })))
+            .child(card().child(row().gap(16_f32)
+                .child(description("Axial MCP", "Allow MCP hosts to use Axial. Turning this off closes active MCP views and releases their input seats."))
+                .child(reset(draft, |p,d| p.mcp != d.mcp, |p,d| p.mcp = d.mcp))
+                .child(mcp)))
+    }))
 }
 
 fn viewport(draft: Draft) -> Div {

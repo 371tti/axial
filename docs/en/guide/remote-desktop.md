@@ -10,7 +10,7 @@ Download `axial-rd-client.exe` for Windows x64 or `axial-rd-client-linux-x86_64`
 
 ## Host Setup
 
-On the host, run `axial-rd-server passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. To start the server automatically, set the following in `~/.config/axial/config.yaml` and restart Axial.
+On the host, run `axial-rd-server passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. Enable it under **Remote access** in Settings or save the following in `~/.config/axial/config.yaml`. Only switching `capture` on requires restarting Axial.
 
 ```yaml
 capture: true

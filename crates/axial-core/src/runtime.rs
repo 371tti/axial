@@ -74,6 +74,7 @@ pub struct Options {
     pub stats: bool,
     pub stats_csv: Option<std::path::PathBuf>,
     pub capture: bool,
+    pub mcp: bool,
     pub xwayland: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
@@ -172,6 +173,8 @@ impl LiveSettings<'_> {
 }
 
 pub struct Reload {
+    pub mcp: bool,
+    pub rd_server: Option<std::net::IpAddr>,
     pub restart: Vec<&'static str>,
     pub thumbnail_fps: Option<u8>,
     pub changed: Vec<&'static str>,
@@ -329,6 +332,7 @@ pub fn run<W: WindowManager + 'static>(
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
+    rt.controls.set_mcp(options.mcp);
     rt.register_controls(
         &event_loop,
         &options.keyboard,
@@ -394,11 +398,7 @@ pub fn run<W: WindowManager + 'static>(
     if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
         eprintln!("axial: cannot connect Fcitx5: {error}");
     }
-    if let Some(bind) = options.rd_server
-        && let Err(error) = rt.clients.start_rd(bind)
-    {
-        eprintln!("axial: cannot start RD server: {error}");
-    }
+    rt.clients.set_rd(options.rd_server, &mut rt.notifications);
     if !options.shell.is_empty() {
         rt.clients
             .start_shell(&options.shell, options.shell_helpers)?;
@@ -410,7 +410,7 @@ pub fn run<W: WindowManager + 'static>(
         rt.wake |= Wake::SYSTEM;
         match event.signal() {
             Signal::SIGCHLD => rt.process(|rt| {
-                rt.stop |= rt.clients.reap()?;
+                rt.stop |= rt.clients.reap(&mut rt.notifications)?;
                 Ok(())
             }),
             Signal::SIGHUP => rt.reload = true,
@@ -1199,6 +1199,11 @@ impl<W: WindowManager> Runtime<W> {
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
                 {
+                    self.controls.set_mcp(update.mcp);
+                    if update.changed.contains(&"rd_server") {
+                        self.clients
+                            .set_rd(update.rd_server, &mut self.notifications);
+                    }
                     self.refresh_view_styles()?;
                     self.desktop.thumbnail_fps = update.thumbnail_fps;
                     self.management.changed = true;

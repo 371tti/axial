@@ -46,13 +46,20 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
 `--config` で指定したファイルも対象です。起動後に設定ディレクトリを作成した場合や、シンボリックリンクの参照先だけを更新した場合は、Axial 本体の PID に `kill -HUP <PID>` を送ると読み直せます。
 
 ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。
+
+### リモートアクセス
+
+設定の **Remote access** で [リモートデスクトップ](remote-desktop.md) と [Axial MCP](viewport.md#axial-mcp) を個別に切り替えられます。どちらも起動時に `capture: true`（既定）が必要です。
+
+- **Remote desktop** は待受 IP を `rd_server` に保存します。初回はこの PC 内からだけ接続できる `127.0.0.1` です。オフ（`null`）にするか IP を変更すると、Axial が起動したサーバーへの接続が切れます。手動起動したサーバーには影響しません。
+- **Axial MCP**（`mcp: true` が既定）をオフにすると、操作用 Seat を返却し、閲覧中の画面も閉じます。ほかのアプリの画面取得は続きます。
 
 ### ウィンドウの起動サイズ
 

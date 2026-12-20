@@ -38,6 +38,9 @@ fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
 
 fn preferences(cfg: &Config) -> Preferences {
     Preferences {
+        capture: cfg.capture,
+        mcp: cfg.mcp,
+        rd_server: cfg.rd_server,
         relative: cfg.theme == Theme::Relative,
         accent: cfg.accent,
         unfocused_border_color: cfg.unfocused_border_color,
@@ -101,6 +104,14 @@ fn update(
     } else {
         source.parse()?
     };
+    if current.mcp != next.mcp {
+        cfg.mcp = next.mcp;
+        doc.set("mcp", next.mcp);
+    }
+    if current.rd_server != next.rd_server {
+        cfg.rd_server = next.rd_server;
+        doc.set("rd_server", next.rd_server.map(|addr| addr.to_string()));
+    }
     if current.relative != next.relative {
         cfg.theme = if next.relative {
             Theme::Relative
@@ -224,6 +235,9 @@ mod tests {
         fs::write(&path, super::super::EXAMPLE).expect("default config");
         let old = update(&path, None).expect("read");
         let new = Preferences {
+            capture: old.capture,
+            mcp: false,
+            rd_server: Some("127.0.0.1".parse().expect("loopback")),
             relative: !old.relative,
             accent: Some([0.5, 0.25, 1.]),
             unfocused_border_color: Some([0.2, 0.3, 0.4]),
@@ -269,6 +283,8 @@ mod tests {
             "initial_size",
             "animation",
             "thumbnail_fps",
+            "mcp",
+            "rd_server",
             "keyboard",
             "terminal",
             "shortcuts",
