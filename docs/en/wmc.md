@@ -18,7 +18,9 @@ All launch keys open the same command input field. By default, Mod + M opens it 
 The entire command, including its name, can be edited. Completion, preview, and execution are always determined from the current input. For example, even if opened with Mod + M, changing `move` to `call` switches to a call operation. The initial input alone does not execute anything.
 
 <a id="panel"></a>
-## Expanding panel (#108, design approved, implementation pending)
+## Expanding panel (#108, standalone preview)
+
+Run `cargo run -p axial-wmc-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between empty, search, split and nested examples. Use Tab / Shift + Tab or click to select a suggestion. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
 
 Replace rendering in `axial-wmc-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wmc`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
 

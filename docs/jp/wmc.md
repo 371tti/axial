@@ -18,7 +18,9 @@
 コマンド名も含めて全文を編集できる。補完・プレビュー・実行は常に現在の入力内容から決める。例えば Mod + M で開いても `move` を `call` に書き換えれば、呼び出し操作に切り替わる。初期入力だけでは実行しない。
 
 <a id="panel"></a>
-## 展開式パネル（#108・設計決定、未実装）
+## 展開式パネル（#108・単体プレビュー）
+
+`cargo run -p axial-wmc-ui --example panel` で試作を別ウィンドウに開く。下のボタンまたは ↑ / ↓ で空欄・検索・左右分割・入れ子を切り替える。Tab / Shift + Tab またはクリックで候補を選び、Esc で閉じる。サンプルの Window に対して補完と配置計算のみを行う。Enter での実行は無効で、通常の WMC はまだ Cairo 版を使う。
 
 `axial-wmc-ui` の描画を [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland Shell と Material 3 Expressive（`anti-webui-md3e`）で置き換える。UI は入力・選択・表示を管理し、検索・補完・配置計算は `axial-wmc`、確定と Seat ごとの履歴は Core に残す。既存の非公開パイプを使う。移行後は旧 Cairo パネルを削除する。
 
