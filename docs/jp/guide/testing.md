@@ -22,6 +22,22 @@
 `all` も画面を切り替えません。物理出力と AV1 ハードウェア固有の試験は別に行います。
 結果は `target/verification/<basic|case|bench>/report.json`、個別ログは同じ階層の `<名前>/run.log` に保存します。`CARGO_TARGET_DIR` を指定すると保存先も変わります。各分類のレポートは実行ごとに置き換わり、`--failed` は直前の失敗分を再実行します。`FAIL`・`ERROR`・`TIMEOUT` があれば終了コードは非ゼロです。`SKIP` は未検証です。
 
+### 回帰テストを選ぶ
+
+`./test.sh case explicit-sync shm-damage` のように、調べたいケース名を並べます。各ケースは一時ディレクトリ内の独立した Headless セッションで動きます。MCP は同じビルドの `axial-mcp` に標準入出力で接続します。
+
+| ケース | 確認する内容 |
+| --- | --- |
+| `explicit-sync` | Acquire の遅延、2 画面からの取得、同じ DMA-BUF の再 Attach、Surface 破棄・切断時の各 Release 点 |
+| `shm-damage` | Frame Callback の進行、負座標での 1 px 更新、余白付き SHM 2 枚の交互利用と Release |
+| `mcp-size` | 4K 横・縦と奇数寸法での PNG サイズ、四隅の座標、上限超過の拒否 |
+| `mcp-share` | 予備 Seat なしの閲覧専用共有、静止とパン・ズーム後の更新 |
+| `mcp-text` | `text-input-v3` を有効にした Seat への Unicode と改行の配送 |
+| `mcp-gtk` | GTK 4 での縮小時の初回クリックとドラッグ、等倍での連続移動、解放後のカメラ移動 |
+| `live-config` | Mod 押下中の反映保留、再起動が必要な項目の区別、シェーダーのコンパイル失敗後の表示維持 |
+
+`explicit-sync` は選択した GPU で `linux-drm-syncobj-v1` が公開されない場合、`mcp-gtk` は GTK 4 または PyGObject がない場合にスキップします。物理出力での表示や VT 復帰、アプリごとの IME 対応は別途確認します。
+
 ### ケースを追加する
 
 `tests/cases/<名前>/` に以下の2ファイルを置きます。実際の Axial 設定を指定する場合は同じ場所に `config.yaml` も置きます。省略時は `ime: inherit` を使います。

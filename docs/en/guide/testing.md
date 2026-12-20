@@ -22,6 +22,22 @@ Run from the repository root with the usual build dependencies and Python 3. Cas
 Even `all` leaves physical displays alone. Physical output and hardware-specific AV1 tests run separately.
 Find results in `target/verification/<basic|case|bench>/report.json` and individual logs in `<name>/run.log` next to the report. Setting `CARGO_TARGET_DIR` also changes the output location. Each run replaces its suite's report. Use `--failed` to repeat failures from the previous run. A `FAIL`, `ERROR` or `TIMEOUT` yields a nonzero exit code. `SKIP` indicates an unverified case.
 
+### Selecting regression tests
+
+Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. Each case runs in a separate headless session in a temporary directory. MCP cases use stdio to talk to `axial-mcp` from the same build.
+
+| Case | What it checks |
+| --- | --- |
+| `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
+| `shm-damage` | Frame callback progress, single-pixel updates at negative World coordinates, alternating two padded SHM buffers and waiting for release |
+| `mcp-size` | PNG dimensions and pointer coordinates at all four corners in landscape and portrait 4K and at odd dimensions, rejection of oversized requests |
+| `mcp-share` | Read-only sharing without spare seats, idle waits and updates after pan and zoom |
+| `mcp-text` | Unicode and newline delivery to a seat with an enabled `text-input-v3` field |
+| `mcp-gtk` | First click and drag while zoomed out in GTK 4, continuous motion at normal zoom, camera adjustment after release |
+| `live-config` | Deferral while Mod is held, reporting settings requiring a restart, and preserving the displayed grid after a shader compilation failure |
+
+`explicit-sync` skips when the selected GPU does not expose `linux-drm-syncobj-v1`. `mcp-gtk` skips when GTK 4 or PyGObject is unavailable. Check physical output, VT resume and individual application IME support separately.
+
 ### Adding a case
 
 Place the following two files in `tests/cases/<name>/`. Add an optional Axial `config.yaml` there to replace the default test configuration of `ime: inherit`.

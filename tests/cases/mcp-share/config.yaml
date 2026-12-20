@@ -1,0 +1,4 @@
+ime: inherit
+preallocated_seats: 0
+grid: [16, 16]
+animation: {duration_ms: 0}

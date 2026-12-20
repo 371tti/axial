@@ -121,6 +121,7 @@ def run(binary, case, output, spec, bench):
     try:
         with ExitStack() as resources:
             axial = Session(process, resources, runtime)
+            axial.log = output / "run.log"
             # A session with capture disabled may have no control sockets.
             os.environ["WAYLAND_DISPLAY"] = axial.wait_until(
                 lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),

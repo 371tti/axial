@@ -1,0 +1,6 @@
+headless: 1280x720
+seats: [observer]
+env:
+  GDK_BACKEND: wayland
+  GSK_RENDERER: cairo
+  GTK_IM_MODULE: wayland
