@@ -8,7 +8,7 @@ pkgdesc='Vulkan Wayland compositor with a shared desktop and independent viewpor
 arch=(x86_64)
 url='https://github.com/371tti/axial'
 license=(Apache-2.0)
-depends=(bash cairo dbus glibc libevdev libgcc libinput libxkbcommon mesa seatd systemd-libs vulkan-icd-loader wayland)
+depends=(bash cairo dbus fontconfig glibc libevdev libgcc libinput libxcb libxkbcommon libxkbcommon-x11 mesa seatd systemd-libs vulkan-icd-loader wayland)
 makedepends=(cargo cmake git shader-slang)
 optdepends=(
   'alacritty: default Super+Enter terminal'
