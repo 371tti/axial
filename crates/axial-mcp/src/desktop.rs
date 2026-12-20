@@ -21,7 +21,7 @@ pub struct Start {
     /// Name for a newly created camera only.
     viewport: String,
     size: Option<[u32; 2]>,
-    /// Name shown beside the AI cursor. Required with input.
+    /// Name for the AI input seat. Required with input.
     seat: Option<String>,
 }
 
@@ -181,7 +181,7 @@ impl Desktop {
             .transpose()
             .map_err(anyhow::Error::msg)?
             .unwrap_or(default_size);
-        let view = View::open(viewport, Some(size))?;
+        let view = View::create(&viewport, size, axial_desktop::Creator::Mcp)?;
         let seat = match &owner {
             Some(name) => Some(timeout(Duration::from_secs(3), Seat::claim(name, &view)).await??),
             None => None,
@@ -435,10 +435,10 @@ impl Desktop {
                     View::current()?
                 } else {
                     View::open(
-                        host.viewport
+                        &host
+                            .viewport
                             .take()
                             .context("sharing disabled or stopped")?,
-                        None,
                     )?
                 };
                 self.shared = Some(Screen::new(view)?);

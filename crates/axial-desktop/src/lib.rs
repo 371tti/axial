@@ -46,6 +46,11 @@ pub fn owner(prefix: &str) -> String {
     format!("{prefix}-{:016x}", rand_core::OsRng.next_u64())
 }
 
+pub enum Creator {
+    Mcp,
+    Remote,
+}
+
 pub struct View {
     id: usize,
     generation: u64,
@@ -55,14 +60,18 @@ pub struct View {
 }
 
 impl View {
-    pub fn open(name: String, create: Option<[u32; 2]>) -> Result<Self> {
-        check_name(&name)?;
-        let command = if let Some([width, height]) = create {
-            format!("create {name} {width}x{height}")
-        } else {
-            format!("open {name}")
+    pub fn create(name: &str, [width, height]: [u32; 2], creator: Creator) -> Result<Self> {
+        check_name(name)?;
+        let tag = match creator {
+            Creator::Mcp => "mcp",
+            Creator::Remote => "rd",
         };
-        Self::request(&command)
+        Self::request(&format!("create {name} {width}x{height} {tag}"))
+    }
+
+    pub fn open(name: &str) -> Result<Self> {
+        check_name(name)?;
+        Self::request(&format!("open {name}"))
     }
 
     pub fn current() -> Result<Self> {

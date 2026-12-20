@@ -519,6 +519,8 @@ dependencies = [
  "dbus",
  "dirs",
  "nix",
+ "palette",
+ "resvg",
  "serde_json",
  "smithay",
  "tempfile",
@@ -527,7 +529,6 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "xcursor",
 ]
 
 [[package]]

@@ -59,7 +59,11 @@ Interpolate the four radii independently in each Viewport. Start with square cor
 
 Hit-test the target outline. A pointer in a cutout can reach the surface behind it. Preserve existing grabs. Popups, IME candidates, layers and individual Window captures do not inherit the parent clip.
 
-Add a Seat name to a cursor projected from another Viewport. When multiple Seats operate the same Viewport, show a name on each cursor. Use the assigned user name for a reserve Seat. Do not draw names on hidden cursors or captures that exclude cursors.
+While Mod is held, attach each peer viewport’s name tab to the top left of its outline. If there is no room above, use the bottom right. If both edges are clipped, place the tab inside the visible area. The icon identifies the creator and stays the same when sharing the viewport or reassigning a seat.
+
+The outline, tab and standard cursor share a color. The first viewport uses the theme accent. Rotate the OKLCH hue by the golden angle (about 137.5°) per internal viewport ID. Only for near-neutral themes, give additional viewports enough chroma and a lightness range to distinguish them. Choose light or dark ink for tab text and cursor outlines based on luminance.
+
+A projected cursor keeps the color of its source viewport. Seats on the same viewport use the same color. Cursors have no seat labels. Keep the image and hotspot of any custom cursor surface provided by a client.
 
 A Seat tracks its Viewport assignment separately from its focused Window. Each Seat operates at most one Viewport. Multiple Seats may operate the same Viewport, and unassigned Seats and Viewports without a Seat are allowed. Changing an assignment does not initialize the camera. Keep pointer, modifier keys, and in-progress state independent per Seat.
 

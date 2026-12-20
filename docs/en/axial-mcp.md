@@ -12,7 +12,7 @@ A session can use one temporary work Viewport and one read-only shared Viewport.
 
 The initialization instructions and tool descriptions explain the shared World, the Viewport camera, independent Seat input and focus, coordinate systems and tool order. Initialization and tool discovery allocate no desktop resources.
 
-Call `start` first only with `--create`. With `--create 1280x720 --input`, the agent chooses descriptive names such as `{"viewport":"work","seat":"Writer"}`. Supply `viewport` only with `--create` and `seat` only with `--input`. Each is required in its respective mode. Use 1–32 ASCII letters, digits, hyphens or underscores. Retry collisions with a different name. A successful call binds the session until disconnect. The cursor shows the chosen Seat label while Wayland keeps its preallocated Seat name.
+Call `start` first only with `--create`. With `--create 1280x720 --input`, the agent chooses descriptive names such as `{"viewport":"work","seat":"Writer"}`. Supply `viewport` only with `--create` and `seat` only with `--input`. Each is required in its respective mode. Use 1–32 ASCII letters, digits, hyphens or underscores. Retry collisions with a different name. A successful call binds the session until disconnect. Wayland keeps its preallocated Seat name.
 
 ```sh
 axial-mcp --viewport DP-5-Viewport

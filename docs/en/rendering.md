@@ -76,7 +76,7 @@ Use bilinear filtering only when shrinking a Surface texture. Use nearest sampli
 
 Map Surface `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing texture history repaint the entire item.
 
-Each Viewport and individual Window source tracks draw order, geometry, color, UVs, opacity and image generations separately for Content and Cursors. Cursor commands, including labels, form an optional suffix drawn directly over Content in the same image. Cursor-free captures leave cursor history intact. Switching modes erases old cursor positions and paints any newly visible cursors.
+Each Viewport and individual Window source tracks draw order, geometry, color, UVs, opacity and image generations separately for Content and Cursors. Viewport name tabs belong to Content. Cursor commands form an optional suffix drawn directly over Content in the same image. Cursor-free captures leave cursor history intact. Switching modes erases old cursor positions and paints any newly visible cursors.
 
 Surfaces and both layers retain the last eight changes as regions without holding client images or buffer references. Repaint the entire frame if composition history is insufficient.
 

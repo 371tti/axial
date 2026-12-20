@@ -1,3 +1,4 @@
+use crate::desktop::ViewportIcon;
 use crate::stats::{Damage, Trace, Wake};
 use std::{
     collections::HashMap,
@@ -303,6 +304,11 @@ pub fn run<W: WindowManager + 'static>(
         wm,
         renderer,
         size,
+        if output.is_some() {
+            ViewportIcon::Physical
+        } else {
+            ViewportIcon::Virtual
+        },
         control,
         input,
         Clients::new(socket, mask, options.im_module),
@@ -501,6 +507,7 @@ impl<W: WindowManager> Runtime<W> {
         mut wm: W,
         mut renderer: Renderer,
         size: [u32; 2],
+        primary_icon: ViewportIcon,
         mut control: WaylandControl,
         input: Input,
         clients: Clients,
@@ -517,6 +524,7 @@ impl<W: WindowManager> Runtime<W> {
             desktop: Desktop::new(
                 control.primary_output_name(),
                 size,
+                primary_icon,
                 &renderer,
                 wm.label_style(),
             )?,
@@ -809,10 +817,11 @@ impl<W: WindowManager> Runtime<W> {
             let [width, height] = self.renderer.orient_scanout(ids, rotation);
             let mode = info.mode;
             let result = (|| {
-                let view = crate::desktop::Viewport::new(
+                let view = self.desktop.prepare_viewport(
                     &self.renderer,
                     label,
                     [width, height],
+                    ViewportIcon::Physical,
                     self.wm.label_style(),
                 )?;
                 let rect = axial_management::Rect::new(origin, [width, height])
@@ -1190,7 +1199,7 @@ impl<W: WindowManager> Runtime<W> {
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
                 {
-                    self.refresh_labels()?;
+                    self.refresh_view_styles()?;
                     self.desktop.thumbnail_fps = update.thumbnail_fps;
                     self.management.changed = true;
                     self.desktop.dirty |= if update.changed.contains(&"shaders") {
@@ -1603,9 +1612,6 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
-                    if let smithay::input::pointer::CursorImageStatus::Named(icon) = &image {
-                        self.desktop.load_cursor(&self.renderer, *icon)?;
-                    }
                     if seat != "seat0" {
                         self.controls.cursor(&seat, image);
                         self.desktop.dirty |= Damage::CURSOR;

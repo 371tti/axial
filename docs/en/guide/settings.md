@@ -13,7 +13,7 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 | [rd.yaml](../../../rd.yaml) | RD server port, statistics and video defaults | RD server startup |
 
 - Mod and grid use CLI options first, then `AXIAL_MOD` / `AXIAL_GRID`, then YAML, then defaults. Capture flags override YAML too.
-- Viewport and cursor labels share the panel’s `font`, `background`, `text` and `accent`. Saving `wmc.yaml` in the default configuration directory updates existing labels. If you edit only the palette file, use `kill -HUP <PID>` to reload Axial.
+- Viewport name tabs share the panel’s `font`. The outline, tab and standard cursor colors are derived from `accent`. Saving `wmc.yaml` in the default configuration directory updates existing viewports. If you edit only the palette file, use `kill -HUP <PID>` to reload Axial.
 - WMC takes each color from local settings, then `palette_file`, then the desktop palette, then defaults. A palette accepts only `background`, `text`, `accent` and `selection`. Relative paths for palettes and shaders start at the directory of the referring YAML file.
 - RD client video overrides apply only to the current connection. Credentials and keys live separately in `rd/`.
 
@@ -328,7 +328,7 @@ Only list trusted absolute executable paths in `clipboard_helpers` (default `[]`
 
 `shell` is an array of an executable and its arguments. The default `[]` does not launch a Shell. Axial continues running if the Shell exits.
 
-Configure named cursors using `XCURSOR_THEME` (default `default`) and `XCURSOR_SIZE` (default 24) in the environment when Axial starts. Animated cursors show only their first frame.
+Axial uses built-in AOSP cursor shapes. Set `XCURSOR_SIZE` at startup to choose their size (default 24, range 1–128 px). The wait cursor is static. Applications that supply their own cursor images keep them.
 
 DMS 2.2 launches its UI as `dms qs`. If your existing configuration still lists `shell_helpers: [/usr/bin/qs]`, change the path to `/usr/bin/dms` as shown above.
 

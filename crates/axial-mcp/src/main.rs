@@ -163,7 +163,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
 async fn main() -> Result<()> {
     let args = Args::parse();
     let input = if args.input {
-        "Choose a unique seat name for your cursor."
+        "Choose a unique name for your input seat."
     } else {
         "Read-only. Omit seat."
     };

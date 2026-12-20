@@ -5,14 +5,15 @@ use axial_rd_protocol::{Control, Open, Selection};
 
 pub async fn open(request: Open) -> Result<(View, Option<Seat>)> {
     let owner = owner("remote");
-    let (name, create) = match request.target {
+    let name = owner.clone();
+    let view = tokio::task::spawn_blocking(move || match request.target {
         Selection::Create { width, height } => {
             axial_rd_video::validate_extent([width, height])?;
-            (owner.clone(), Some([width, height]))
+            View::create(&name, [width, height], axial_desktop::Creator::Remote)
         }
-        Selection::Share(name) => (name, None),
-    };
-    let view = tokio::task::spawn_blocking(move || View::open(name, create)).await??;
+        Selection::Share(name) => View::open(&name),
+    })
+    .await??;
     ensure!(
         view.extent.iter().all(|n| n % 2 == 0),
         "NV12 requires even viewport dimensions"

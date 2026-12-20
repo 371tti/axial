@@ -4,6 +4,8 @@
 
 A viewport shows part of the workspace. A seat groups input devices such as a keyboard and pointer. Several seats can control the same viewport, and you can reserve a seat without attaching it to one.
 
+**Hold Mod to see the names and icons on other viewport outlines.** A monitor marks a physical display, a robot marks MCP, a monitor with an arrow marks RD, and overlapping rectangles mark other virtual displays. Sharing an existing viewport keeps its icon. Match a cursor to the outline of the same color to identify its source viewport.
+
 For GUI applications that discover seats only at startup, `preallocated_seats: 2` advertises two spare seats. The default is one. Reserving seats neither creates more shared screens nor limits the number of viewports.
 
 ## Assign a seat
@@ -15,7 +17,7 @@ Connect to `$XDG_RUNTIME_DIR/axial-pool.sock` and send `claim alice` followed by
 The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for processes of the same user. Set `capture: false` to disable it. `--capture` and `--no-capture` override this at startup. Terminate each command with a newline.
 
 - `list` returns `OK` followed by viewport names.
-- `create work 1920x1080` creates a temporary viewport. `open work` shares an existing camera and resolution. `current` opens the local primary seat’s active viewport. All three send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT GENERATION NAME`. Errors begin with `ERR`.
+- `create work 1920x1080` creates a temporary viewport. Append `mcp` or `rd` to select the creator icon. This has no effect on input or capture permissions. `open work` shares an existing camera and resolution. `current` opens the local primary seat’s active viewport. All three send a Wayland connection using `SCM_RIGHTS` with the first byte `F`, followed by a line containing `ID wl_output_name WIDTHxHEIGHT GENERATION NAME`. Errors begin with `ERR`.
 - Only the selected output is visible on this connection. Capture it with `ext-image-copy-capture-v1` and close the connection when done. For input, claim a seat separately and send `target ID GENERATION attach work`. Prefix each subsequent input with `target ID GENERATION` so Core rejects it when the capture source changes. A temporary viewport disappears once its last viewer, recorder and seat have left. Its windows remain.
 
 ## axial-mcp

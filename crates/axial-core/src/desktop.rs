@@ -26,6 +26,8 @@ use smithay::{
 use crate::{Event, Result, WindowId, WindowView};
 
 mod cursor;
+mod style;
+pub(super) use style::{ViewStyle, ViewportIcon};
 
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
@@ -37,6 +39,10 @@ pub struct DesktopView<'a> {
 }
 
 impl DesktopView<'_> {
+    pub fn viewport_color(&self) -> [f32; 3] {
+        self.desktop.views[&self.viewport].style.color
+    }
+
     /// Freeze only the last drawn toplevel and its subsurfaces, never popup or input state.
     pub fn take_window_snapshot(&self, id: WindowId) -> Option<WindowSnapshot> {
         let mut parts = Vec::new();
@@ -254,27 +260,12 @@ pub(super) struct Viewport {
     pub scene: crate::draw::Scene,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
     pub name: String,
-    pub label: TextureRef,
+    pub icon: ViewportIcon,
+    pub style: ViewStyle,
     pub size: [u32; 2],
 }
 
 impl Viewport {
-    pub(super) fn new(
-        renderer: &Renderer,
-        name: String,
-        size: [u32; 2],
-        style: (&str, axial_management::Palette),
-    ) -> Result<Self> {
-        Ok(Self {
-            label: label(renderer, &name, style)?,
-            stats: renderer.timing().map(|_| Box::default()),
-            reasons: Damage::OUTPUT,
-            scene: Default::default(),
-            name,
-            size,
-            layer_placements: Vec::new(),
-        })
-    }
     pub fn exclusive_layer(&self, seat: usize) -> Option<WlSurface> {
         use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
         self.layer_placements
@@ -316,8 +307,6 @@ pub(super) struct Desktop {
     pub size: [u32; 2],
     pub pointer: [f64; 2],
     pub cursor: CursorImageStatus,
-    pub arrow: TextureRef,
-    pub cursors: HashMap<smithay::input::pointer::CursorIcon, Option<cursor::Cursor>>,
     pub dirty: Damage,
     pub changed: std::collections::HashSet<WlSurface>,
 }
@@ -326,12 +315,13 @@ impl Desktop {
     pub fn new(
         name: String,
         size: [u32; 2],
+        icon: ViewportIcon,
         renderer: &Renderer,
         style: (&str, axial_management::Palette),
     ) -> Result<Self> {
-        Ok(Self {
-            next_view: 1,
-            views: BTreeMap::from([(0, Viewport::new(renderer, name, size, style)?)]),
+        let mut desktop = Self {
+            next_view: 0,
+            views: BTreeMap::new(),
             outputs: vec![DisplayBinding {
                 viewport: 0,
                 connected: true,
@@ -346,11 +336,12 @@ impl Desktop {
             size,
             pointer: size.map(|p| f64::from(p) / 2.0),
             cursor: CursorImageStatus::default_named(),
-            cursors: HashMap::new(),
-            arrow: arrow(renderer)?,
             dirty: Damage::OUTPUT,
             changed: Default::default(),
-        })
+        };
+        let primary = desktop.prepare_viewport(renderer, name, size, icon, style)?;
+        desktop.insert_viewport(primary);
+        Ok(desktop)
     }
 
     pub fn output_for(&self, viewport: usize) -> Option<usize> {
@@ -377,6 +368,26 @@ impl Desktop {
 
     pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
         self.view_for(control, self.active)
+    }
+
+    pub(super) fn prepare_viewport(
+        &self,
+        renderer: &Renderer,
+        name: String,
+        size: [u32; 2],
+        icon: ViewportIcon,
+        style: (&str, axial_management::Palette),
+    ) -> Result<Viewport> {
+        Ok(Viewport {
+            style: ViewStyle::new(renderer, self.next_view, &name, icon, style)?,
+            icon,
+            stats: renderer.timing().map(|_| Box::default()),
+            reasons: Damage::OUTPUT,
+            scene: Default::default(),
+            name,
+            size,
+            layer_placements: Vec::new(),
+        })
     }
 
     pub fn insert_viewport(&mut self, view: Viewport) -> usize {
@@ -573,48 +584,6 @@ impl Desktop {
         );
         Ok(())
     }
-}
-
-fn arrow(renderer: &Renderer) -> Result<TextureRef> {
-    const ROWS: [&str; 22] = [
-        "#             ",
-        "##            ",
-        "#.#           ",
-        "#..#          ",
-        "#...#         ",
-        "#....#        ",
-        "#.....#       ",
-        "#......#      ",
-        "#.......#     ",
-        "#........#    ",
-        "#.........#   ",
-        "#..........#  ",
-        "#...........# ",
-        "#.......######",
-        "#...#...#     ",
-        "#..###...#    ",
-        "#.#  #...#    ",
-        "##    #...#   ",
-        "#     #...#   ",
-        "       #...#  ",
-        "       #..#   ",
-        "        ##    ",
-    ];
-    let pixels: Vec<u8> = ROWS
-        .iter()
-        .flat_map(|r| r.bytes())
-        .flat_map(|p| match p {
-            b'#' => [20, 15, 12, 255],
-            b'.' => [255; 4],
-            _ => [0; 4],
-        })
-        .collect();
-    renderer.upload_texture(
-        ROWS[0].len() as u32,
-        ROWS.len() as u32,
-        TextureFormat::Argb8888Premultiplied,
-        &pixels,
-    )
 }
 
 pub(crate) fn label(

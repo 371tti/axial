@@ -2,7 +2,7 @@
 //! Socket reads and slow consumers never block Wayland or the renderer.
 use crate::stats::Damage;
 use crate::{
-    desktop::label,
+    desktop::{ViewStyle, ViewportIcon},
     draw::{Cursor, CursorMotion, DrawList},
 };
 use std::{
@@ -39,7 +39,6 @@ type Request = (Option<usize>, String, Answer);
 struct Agent {
     name: String,
     owner: Option<String>,
-    label: Option<axial_renderer::TextureRef>,
     viewport: Option<usize>,
     pointer: [f64; 2],
     cursor: CursorImageStatus,
@@ -131,26 +130,21 @@ impl Controls {
 }
 
 impl<W: WindowManager> Runtime<W> {
-    pub(super) fn refresh_labels(&mut self) -> Result<()> {
+    pub(super) fn refresh_view_styles(&mut self) -> Result<()> {
         let style = self.wm.label_style();
-        for view in self.desktop.views.values_mut() {
-            view.label = label(&self.renderer, &view.name, style)?;
-        }
-        for seat in &mut self.controls.seats {
-            if let Some(texture) = &mut seat.label {
-                let name = seat.owner.as_deref().unwrap_or(&seat.name);
-                *texture = label(&self.renderer, name, style)?;
-            }
+        for (&id, view) in &mut self.desktop.views {
+            view.style = ViewStyle::new(&self.renderer, id, &view.name, view.icon, style)?;
         }
         Ok(())
     }
 
-    fn create_viewport(&mut self, name: &str, size: [u32; 2]) -> Result<usize> {
+    fn create_viewport(&mut self, name: &str, size: [u32; 2], icon: ViewportIcon) -> Result<usize> {
         let rect = axial_management::Rect::new([0; 2], size).ok_or("empty viewport")?;
-        let view = crate::desktop::Viewport::new(
+        let view = self.desktop.prepare_viewport(
             &self.renderer,
             name.into(),
             size,
+            icon,
             self.wm.label_style(),
         )?;
         let id = self.desktop.insert_viewport(view);
@@ -227,15 +221,12 @@ impl<W: WindowManager> Runtime<W> {
                 if self.desktop.viewport_id(&name).is_some() {
                     return Err(format!("agent name conflicts with viewport {name:?}").into());
                 }
-                let id = self.create_viewport(&name, self.desktop.size)?;
+                let id = self.create_viewport(&name, self.desktop.size, ViewportIcon::Virtual)?;
                 Some(id)
             };
             self.controls.seats.push(Agent {
                 name: name.clone(),
                 owner: None,
-                label: (!pooled)
-                    .then(|| label(&self.renderer, &name, self.wm.label_style()))
-                    .transpose()?,
                 viewport: None,
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
@@ -385,19 +376,27 @@ impl<W: WindowManager> Runtime<W> {
             ["list"] => return Ok(Reply::Line(format!("OK {}", self.view_names()))),
             ["current"] => self.desktop.active,
             ["open", name] => self.desktop.viewport_id(name).ok_or("unknown viewport")?,
-            ["create", name, extent] => {
+            ["create", name, extent, tag @ ..] => {
+                let icon = match tag {
+                    [] => ViewportIcon::Virtual,
+                    ["mcp"] => ViewportIcon::Mcp,
+                    ["rd"] => ViewportIcon::Remote,
+                    _ => return Err("expected a viewport icon of mcp or rd".into()),
+                };
                 let (w, h) = extent.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
                 let size = [w.parse()?, h.parse()?];
                 if !valid_name(name) || self.desktop.viewport_id(name).is_some() {
                     return Err("expected a unique viewport NAME".into());
                 }
                 self.renderer.validate_viewport(size)?;
-                let id = self.create_viewport(name, size)?;
+                let id = self.create_viewport(name, size, icon)?;
                 self.controls.temporary.insert(id);
                 id
             }
             _ => {
-                return Err("expected list, current, open NAME or create NAME WIDTHxHEIGHT".into());
+                return Err(
+                    "expected list, current, open NAME or create NAME WIDTHxHEIGHT [mcp|rd]".into(),
+                );
             }
         };
         let source = self.desktop.capture_source(id);
@@ -603,7 +602,6 @@ impl<W: WindowManager> Runtime<W> {
             desktop.active,
             desktop.pointer,
             &desktop.cursor,
-            seats.first(),
             self.inputs[0].cursor_motion,
         );
         let others = seats
@@ -611,45 +609,36 @@ impl<W: WindowManager> Runtime<W> {
             .zip(&self.inputs)
             .skip(1)
             .filter_map(|(s, input)| {
-                Some((
-                    s.viewport?,
-                    s.pointer,
-                    &s.cursor,
-                    Some(s),
-                    input.cursor_motion,
-                ))
+                Some((s.viewport?, s.pointer, &s.cursor, input.cursor_motion))
             });
-        let sources = std::iter::once(primary).chain(others);
-        let shared = sources.clone().filter(|s| s.0 == id).nth(1).is_some();
-        sources.filter_map(move |(source_id, pointer, image, seat, motion)| {
-            if (locked && desktop.output_for(source_id).is_some())
-                || matches!(image, CursorImageStatus::Hidden)
-            {
-                return None;
-            }
-            let position = if source_id == id {
-                // Keep each pointer fixed while its own camera is animating.
-                pointer
-            } else {
-                let (source, moving) = camera_for(source_id);
-                let (projected, changing) = motion
-                    .expect("damage processing samples assigned pointers before drawing")
-                    .project(now, source, camera, size);
-                *next_frame |= moving || changing;
-                if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
+        std::iter::once(primary).chain(others).filter_map(
+            move |(source_id, pointer, image, motion)| {
+                if (locked && desktop.output_for(source_id).is_some())
+                    || matches!(image, CursorImageStatus::Hidden)
+                {
                     return None;
                 }
-                projected
-            };
-            let label = seat
-                .filter(|_| shared || source_id != id)
-                .and_then(|s| s.label.as_ref());
-            Some(Cursor {
-                position,
-                image,
-                label,
-            })
-        })
+                let position = if source_id == id {
+                    // Keep each pointer fixed while its own camera is animating.
+                    pointer
+                } else {
+                    let (source, moving) = camera_for(source_id);
+                    let (projected, changing) = motion
+                        .expect("damage processing samples assigned pointers before drawing")
+                        .project(now, source, camera, size);
+                    *next_frame |= moving || changing;
+                    if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
+                        return None;
+                    }
+                    projected
+                };
+                Some(Cursor {
+                    position,
+                    image,
+                    viewport: source_id,
+                })
+            },
+        )
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
@@ -669,7 +658,6 @@ impl<W: WindowManager> Runtime<W> {
                 "ERR expected claim NAME with a unique name".into()
             } else {
                 let seat = &mut self.controls.seats[index];
-                seat.label = Some(label(&self.renderer, name, self.wm.label_style())?);
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
             };
@@ -791,7 +779,7 @@ impl<W: WindowManager> Runtime<W> {
                 if !valid_name(name) || self.desktop.viewport_id(name).is_some() {
                     return Err("expected a unique viewport NAME".into());
                 }
-                let id = self.create_viewport(name, self.desktop.size)?;
+                let id = self.create_viewport(name, self.desktop.size, ViewportIcon::Virtual)?;
                 return Ok(id.to_string());
             }
             ("attach", [_]) | ("detach", []) if !primary => {
@@ -843,7 +831,6 @@ impl<W: WindowManager> Runtime<W> {
                         if seat.viewport.is_some() {
                             self.desktop.dirty |= Damage::CURSOR;
                         }
-                        seat.label = None;
                         seat.pointer = self.desktop.pointer;
                         seat.cursor = CursorImageStatus::default_named();
                         self.control.pointer_motion(seat.pointer, None, time, None);

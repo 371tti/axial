@@ -96,7 +96,7 @@ impl CursorMotion {
 pub(super) struct Cursor<'a> {
     pub position: [f64; 2],
     pub image: &'a CursorImageStatus,
-    pub label: Option<&'a axial_renderer::TextureRef>,
+    pub viewport: usize,
 }
 
 // Keep only identities and placement between frames. In particular a snapshot
@@ -977,7 +977,7 @@ impl Desktop {
             Some(std::iter::once(Cursor {
                 position: self.pointer,
                 image: &self.cursor,
-                label: None,
+                viewport: self.active,
             })),
             |_| (layout.render_camera, false),
         )
@@ -1001,11 +1001,12 @@ impl Desktop {
             )
         });
         if self.active_output() == output {
-            let [x, y] = self.pointer;
-            list.items.push(DrawItem::new(
-                [x as f32, y as f32, 14., 22.],
-                Content::Texture(self.arrow.clone(), 1.),
-            ));
+            list.items.push(
+                self.active_view()
+                    .style
+                    .cursors
+                    .item(smithay::input::pointer::CursorIcon::Default, self.pointer),
+            );
         }
         list
     }
@@ -1019,29 +1020,16 @@ impl Desktop {
         let first = list.items.len();
         list.cursor_start = Some(first);
         let effect = Effect::default();
-        let mut labels: Vec<[f32; 3]> = Vec::new();
         for cursor in cursors {
             let pointer = cursor.position.map(f64::floor);
-            let before = list.items.len();
             match cursor.image {
                 CursorImageStatus::Hidden => continue,
-                CursorImageStatus::Named(icon) => {
-                    let (texture, [w, h], [x, y]) = self
+                CursorImageStatus::Named(icon) => list.items.push(
+                    self.views[&cursor.viewport]
+                        .style
                         .cursors
-                        .get(icon)
-                        .and_then(Option::as_ref)
-                        .map(|c| (&c.texture, c.size, c.hotspot))
-                        .unwrap_or((&self.arrow, [14, 22], [0, 0]));
-                    list.items.push(DrawItem::new(
-                        [
-                            pointer[0] as f32 - x as f32,
-                            pointer[1] as f32 - y as f32,
-                            w as f32,
-                            h as f32,
-                        ],
-                        Content::Texture(texture.clone(), 1.),
-                    ));
-                }
+                        .item(*icon, pointer),
+                ),
                 CursorImageStatus::Surface(root) => {
                     let hotspot = with_states(root, |states| {
                         states
@@ -1076,41 +1064,6 @@ impl Desktop {
                     result?;
                 }
             }
-            if list.items.len() > before
-                && let Some(texture) = cursor.label
-            {
-                let [w, h] = texture.size().map(|n| n as f32);
-                let [x, y] = pointer.map(|v| v.round() as f32);
-                let left = if x + 16. + w <= extent[0] as f32 {
-                    x + 16.
-                } else {
-                    (x - w - 4.).max(0.)
-                };
-                // Try rows on both sides when several seats share a hotspot.
-                let bottom = (extent[1] as f32 - h).max(0.);
-                let first = (y + 14.).min(bottom);
-                let top = (0..=labels.len() * 2)
-                    .map(|i| {
-                        let offset = i.div_ceil(2) as f32 * (h + 2.);
-                        if i % 2 == 0 {
-                            first + offset
-                        } else {
-                            first - offset
-                        }
-                    })
-                    .find(|&t| {
-                        (0.0..=bottom).contains(&t)
-                            && !labels.iter().any(|&[a, b, c]| {
-                                left < a + c && left + w > a && t < b + h && t + h > b
-                            })
-                    })
-                    .unwrap_or(first);
-                labels.push([left, top, w]);
-                list.items.push(DrawItem::new(
-                    [left, top, w, h],
-                    Content::Texture(texture.clone(), 1.),
-                ));
-            }
         }
         list.items[first..].reverse();
         Ok(())
@@ -1144,7 +1097,7 @@ impl Desktop {
                 cursor = Some(Cursor {
                     position: [0, 1].map(|i| p.position[i] + hit.local[i]),
                     image: &self.cursor,
-                    label: None,
+                    viewport: self.active,
                 });
             }
             list.surface(surface, content, rect.map(|v| v as f32));
@@ -1381,17 +1334,7 @@ impl Desktop {
         camera_for: impl Fn(usize) -> (crate::Camera, bool),
         border: crate::Outline,
     ) -> Result<()> {
-        let mut labels: Vec<[f64; 4]> = Vec::new();
-        let effect = Effect::default();
-        let mut paint = |rect, content, shader| -> Result<()> {
-            if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
-                list.items.push(DrawItem {
-                    shader,
-                    ..DrawItem::new(rect, content)
-                });
-            }
-            Ok(())
-        };
+        let mut labels = Vec::new();
         for (&id, view) in &self.views {
             if id == current {
                 continue;
@@ -1402,24 +1345,25 @@ impl Desktop {
             if x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64 {
                 continue;
             }
-            for rect in border.rectangles([x, y, w, h], 0.) {
-                paint(rect, Content::Decoration(border.decoration), border.shader)?;
+            let frame = [x, y, w, h];
+            let mut decoration = border.decoration;
+            for (channel, color) in decoration.accent.iter_mut().zip(view.style.color) {
+                *channel *= color;
             }
-            let [width, height] = view.label.size().map(f64::from);
-            let left = (x.round() + 2.).min(f64::from(extent[0]) - width).max(0.);
-            let mut top = (y.round() + 2.).min(f64::from(extent[1]) - height).max(0.);
-            for &[a, b, c, d] in &labels {
-                if left < a + c && left + width > a && top < b + d && top + height > b {
-                    top = b + d + 2.;
+            for edge in border.rectangles(frame, 0.) {
+                if let Some(rect) = visible_rect(edge, 1., Effect::default(), extent)? {
+                    list.items.push(DrawItem {
+                        shader: border.shader,
+                        ..DrawItem::new(rect, Content::Decoration(decoration))
+                    });
                 }
             }
-            labels.push([left, top, width, height]);
-            paint(
-                [left, top, width, height],
-                Content::Texture(view.label.clone(), 1.),
-                axial_renderer::ShaderId::DEFAULT,
-            )?;
+            if let Some(tab) = view.style.tab(frame, extent, &labels, decoration.amount) {
+                labels.push(tab);
+            }
         }
+        // The list is built front to back. Keep all labels above all outlines.
+        list.items.splice(..0, labels);
         Ok(())
     }
 }

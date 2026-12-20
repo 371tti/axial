@@ -4,6 +4,8 @@
 
 Viewport は作業空間の表示範囲、Seat はキーボードやポインターなどの入力をまとめた単位です。複数の Seat で同じ Viewport を操作できます。入力先を割り当てずに Seat だけを確保することもできます。
 
+**Mod を押すと、他の Viewport の枠に名前とアイコンが表示されます。** モニターは物理画面、ロボットは MCP、矢印付きモニターは RD、重なった四角はその他の仮想画面です。既存の画面を共有してもアイコンは変わりません。カーソルの色を枠と見比べると、どの Viewport から操作しているか分かります。
+
 起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を2個公開できます。既定は1です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
 
 ## Seat の割り当て
@@ -15,7 +17,7 @@ Viewport は作業空間の表示範囲、Seat はキーボードやポインタ
 既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
 
 - `list` は `OK` に続けて Viewport 名を返します。
-- `create work 1920x1080` は一時 Viewport を作成し、`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
+- `create work 1920x1080` は一時 Viewport を作成します。末尾に `mcp` または `rd` を付けると作成元のアイコンを指定できます。入力や取得の権限には影響しません。`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
 - 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
 
 ## axial-mcp

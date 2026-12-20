@@ -753,10 +753,8 @@ impl WindowManager for AxialWm {
                 camera.scale,
                 desktop.output_size,
                 axial_core::Outline {
-                    decoration: guides.colors(
-                        [0.; 4],
-                        animation::tint(self.accent().unwrap_or([0.35, 0.68, 1.]), opacity),
-                    ),
+                    decoration: guides
+                        .colors([0.; 4], animation::tint(desktop.viewport_color(), opacity)),
                     shader: self.viewport_border,
                 },
                 &mut items,
@@ -767,11 +765,8 @@ impl WindowManager for AxialWm {
             background: self.theme().map(|theme| theme.background),
             overview: guides.amount > 0.,
             overview_border: axial_core::Outline {
-                decoration: guides.colors(
-                    [0.; 4],
-                    self.accent()
-                        .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),
-                ),
+                // Each peer supplies its own hue when projected.
+                decoration: guides.colors([0.; 4], [0.85; 4]),
                 shader: self.viewport_border,
             },
             camera: view.camera(),

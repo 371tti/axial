@@ -1079,6 +1079,7 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
         FixedLayout::default(),
         Renderer::new(size[0], size[1], None)?,
         size,
+        ViewportIcon::Physical,
         test_server("DP-5-Viewport")?,
         Input::new(600, 25),
         Clients::new("test".into(), SigSet::thread_get_mask()?, None),
@@ -1151,6 +1152,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         FixedLayout::default(),
         Renderer::new(size[0], size[1], None)?,
         size,
+        ViewportIcon::Virtual,
         control,
         Input::new(600, 25),
         Clients::new(
@@ -1419,10 +1421,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     w.outline.as_mut().expect("test outline").shader = shader;
     let other = server
         .desktop
-        .insert_viewport(crate::desktop::Viewport::new(
+        .insert_viewport(server.desktop.prepare_viewport(
             &server.renderer,
             "peer".into(),
             size,
+            ViewportIcon::Remote,
             server.wm.label_style(),
         )?);
     layout.overview = true;
@@ -1808,10 +1811,10 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let pixels = server.renderer.render_offscreen(
         &mut source_state,
         RenderTargetId::FIRST,
-        &behind.items,
+        &behind.items[..behind.cursor_start.expect("cursor layer")],
         0.,
     )?;
-    // Above the cursor hotspot, the red parent now covers the blue child.
+    // Inspect stacking independently of the pointer shape at this hotspot.
     assert_eq!(&pixels.as_chunks::<4>().0[14 * 96 + 12], &[0, 0, 255, 255]);
     drop(behind);
     role.place_above(&root);

@@ -61,6 +61,7 @@ package() {
   cd axial
   install -Dm755 target/release/{axial,axial-rd-server,axial-rd-client,axial-mcp} -t "$pkgdir/usr/bin"
   install -Dm644 third_party/udev-gothic/LICENSE third_party/udev-gothic/source/LICENSE_* -t "$pkgdir/usr/share/licenses/axial/udev-gothic"
+  install -Dm644 third_party/aosp-cursors/{LICENSE,NOTICE} -t "$pkgdir/usr/share/licenses/axial/aosp-cursors"
   local icons="$pkgdir/usr/share/icons/hicolor/scalable/apps"
   install -Dm644 images/axial.svg -t "$icons"
   ln -s axial.svg "$icons/axial-settings.svg"
