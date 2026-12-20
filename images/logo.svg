@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" width="360" height="96">
+  <style>
+    @media (prefers-color-scheme: light) {
+      path { stroke: #1f2328; }
+      text { fill: #1f2328; }
+    }
+  </style>
+  <path d="M8 32H56 M32 8V56
+           M18 22L8 32L18 42
+           M46 22L56 32L46 42
+           M22 18L32 8L42 18
+           M22 46L32 56L42 46" fill="none" stroke="white" stroke-width="4"></path>
+  <text x="76" y="32" dominant-baseline="central" font-family="UDEV Gothic, monospace" font-size="48" font-weight="400" fill="white">Axial</text>
+</svg>

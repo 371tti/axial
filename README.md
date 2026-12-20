@@ -1,7 +1,19 @@
-# Axial
+<p align="center">
+  <img src="images/logo.svg" width="320" alt="Axial">
+</p>
 
-無限(?)に広いデスクトップにウィンドウを並べて、カメラを動かして使う Linux 向けの Vulkan ベースの Wayland コンポジタです。モニターごとに別の場所を映したり、リモートから同じデスクトップを操作したりできます。
+<p align="center">
+  <strong>One infinite grid. As many views as you like.</strong>
+</p>
 
-Axial is a Vulkan-based Wayland compositor for Linux. Arrange windows on an infinite(?) desktop and move the camera around. Each monitor can show a different area, and you can use the same desktop remotely.
+**Axial** は、Vulkan で描画する Linux 向けの Wayland コンポジタです。
 
-[ドキュメント / Documentation](docs/README.md)
+無限（たぶん）に広いグリッドに、ウィンドウを好きなだけ並べてください。ズームアウトして全体を見渡し、作業したい場所へカメラを動かします。
+
+カメラ（**Viewport**）と入力（**Seat**）は独立しています。たとえば、手元のモニターにはエディタを、リモートデスクトップにはその隣のブラウザを映して、それぞれ別のカーソルで操作できます。MCP 経由で AI エージェントに専用のカメラと入力を割り当てることもできます。
+
+Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインストールできます。ヘッドレス起動や、カスタムシェーダーによる見た目の変更にも対応しています。
+
+<p align="center">
+  <a href="docs/README.md"><strong>ドキュメント / Documentation →</strong></a>
+</p>
