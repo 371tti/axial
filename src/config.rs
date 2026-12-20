@@ -97,7 +97,7 @@ impl Config {
                     serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
                 let shaders = &mut config.shaders;
                 for file in [
-                    &mut shaders.focus_border,
+                    &mut shaders.window_border,
                     &mut shaders.viewport_border,
                     &mut shaders.grid,
                 ]

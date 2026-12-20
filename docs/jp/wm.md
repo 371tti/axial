@@ -49,7 +49,7 @@ Window は World に置く。特定の Viewport に所属せず、配置、重�
 
 ## Seat と Layout
 
-Window の枠は Viewport ごとに判定する。その Viewport に割り当てられた Seat のうち一つでもキーボードフォーカスを置いていれば、アクセント色のフォーカス枠を描く。[装飾 Shader](guide/settings.md#枠とグリッドのシェーダー) で外観を変更できる。それ以外の Window には [非フォーカス枠](guide/settings.md#非フォーカス枠) を描く。同じ Window でも Viewport によって枠の色が変わる。
+Window の枠は Viewport ごとに判定する。その Viewport に割り当てられた Seat のうち一つでもキーボードフォーカスを置いていれば、アクセント色のフォーカス枠を描く。それ以外の Window には [非フォーカス枠](guide/settings.md#非フォーカス枠) を描く。両状態とその間の色の変化を一つの [装飾 Shader](guide/settings.md#枠とグリッドのシェーダー) で扱う。同じ Window でも Viewport によって枠の色が変わる。
 
 枠は Window の内側に一つだけ描く。標準の太さはズーム中も画面上で 2 px とする。枠は移動・リサイズ中の表示位置に追従する。最大化中は表示し、全画面中は隠す。ポップアップや IME 候補は枠の上に表示する。枠は入力判定、Window の寸法、個別 Window のキャプチャに影響しない。
 

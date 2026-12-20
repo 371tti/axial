@@ -20,6 +20,29 @@ struct VertexOutput {
     float2 uv : TEXCOORD0;
 };
 
+// Public input to decorate(). Coordinates are in unrotated output pixels.
+struct Decoration {
+    float2 pixel;
+    float2 size;
+    float2 uv;
+    float2 origin;
+    float2 viewportSize;
+    float4 baseColor;
+    float4 activeColor;
+    float4 color;
+    float progress;
+    float motionProgress;
+    float amount;
+    bool active;
+    float2 phase;
+    float2 pitch;
+
+    float edgeDistance() {
+        float2 d = min(pixel, size - pixel);
+        return min(d.x, d.y);
+    }
+};
+
 float easing() {
     float t = pushData.viewportTime.w;
     float s = 1.0 - t;
@@ -38,7 +61,7 @@ VertexOutput vertexMain(uint vertexID : SV_VulkanVertexID) {
     };
     // Keep the endpoint exact, including when the window has travelled a long way.
     float4 rect = pushData.rect;
-    if (pushData.viewportTime.w < 1.0) {
+    if (pushData.kind != 4 && pushData.viewportTime.w < 1.0) {
         rect = lerp(pushData.fromRect, rect, easing());
     }
     float2 pixel = rect.xy + points[vertexID] * rect.zw;
@@ -81,21 +104,38 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
             }
         return sum / 81.0;
     }
-    if (pushData.kind == 2) {
-        result = pushData.color;
+    if (pushData.kind == 4) {
+        Decoration d;
+        d.size = pushData.rect.zw;
+        d.uv = input.uv;
+        d.pixel = d.uv * d.size;
+        d.origin = pushData.rect.xy;
+        d.viewportSize = pushData.viewportTime.xy;
+        d.baseColor = pushData.fromRect;
+        d.activeColor = pushData.color;
+        d.progress = pushData.viewportTime.z;
+        d.motionProgress = pushData.viewportTime.w;
+        d.amount = pushData.easingY.x;
+        d.active = pushData.easingY.y != 0.0;
+        d.color = lerp(d.baseColor, d.activeColor, d.amount);
+        d.phase = pushData.parameters.xy;
+        d.pitch = pushData.parameters.zw;
 #if defined(AXIAL_DECORATION)
-        float2 size = pushData.rect.zw;
-        result = decorate(input.uv * size, size, result, pushData.parameters);
+        return decorate(d);
 #elif defined(AXIAL_GRID)
         // Phase and pitch are in screen pixels. Fade each axis before lines alias.
-        float2 pitch = pushData.parameters.zw;
-        float2 pixel = input.uv * pushData.viewportTime.xy + pushData.parameters.xy;
-        float2 d = abs(pixel - round(pixel / pitch) * pitch);
-        float2 visibility = smoothstep(4.0, 12.0, pitch);
-        float2 line = (1.0 - smoothstep(0.0, 1.0, d)) * visibility;
-        float intersection = (1.0 - smoothstep(0.9, 1.9, length(d))) * min(visibility.x, visibility.y);
-        result *= max(intersection, 0.65 * max(line.x, line.y));
+        float2 pixel = d.pixel + d.phase;
+        float2 dist = abs(pixel - round(pixel / d.pitch) * d.pitch);
+        float2 visibility = smoothstep(4.0, 12.0, d.pitch);
+        float2 line = (1.0 - smoothstep(0.0, 1.0, dist)) * visibility;
+        float intersection = (1.0 - smoothstep(0.9, 1.9, length(dist))) * min(visibility.x, visibility.y);
+        return d.color * max(intersection, 0.65 * max(line.x, line.y));
+#else
+        return d.color;
 #endif
+    }
+    if (pushData.kind == 2) {
+        result = pushData.color;
     } else {
         float2 uv = input.uv;
 #if !defined(AXIAL_FADE)

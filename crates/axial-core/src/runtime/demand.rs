@@ -43,6 +43,9 @@ impl<W: WindowManager> Runtime<W> {
         if damage.is_empty() {
             return Ok(());
         }
+        if damage.intersects(Damage::WM | Damage::OUTPUT) {
+            self.sync_focus(now);
+        }
         if damage.intersects(Damage::CURSOR | Damage::OUTPUT) {
             self.update_cursor_motions(now);
         }

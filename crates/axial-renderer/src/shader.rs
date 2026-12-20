@@ -14,7 +14,7 @@ use rspirv::{
 use super::{COLOR_FORMAT, Pipeline, PushConstants, Renderer, Result, ShaderSource};
 
 impl ShaderSource {
-    /// Compile a trusted, time-independent decoration against the same ABI as built-in guides.
+    /// Progress comes from the draw item, so decorations need no wall clock.
     pub fn decoration(path: &Path) -> Result<Self> {
         let mut source = tempfile::Builder::new().suffix(".slang").tempfile()?;
         source.write_all(include_bytes!("shader.slang"))?;

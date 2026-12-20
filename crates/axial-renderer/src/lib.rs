@@ -81,9 +81,35 @@ pub type TextureRef = Rc<Texture>;
 #[derive(PartialEq)]
 pub enum Content<T = TextureRef> {
     Solid([f32; 4]),
+    Decoration(Decoration),
     Texture(T, f32),
     /// Disjoint rectangles in logical output pixels, sampled from one snapshot.
     Blur(Rc<[[f32; 4]]>),
+}
+
+/// A finite transition between two linear, premultiplied guide colors.
+/// Progress always runs forward. Amount may reverse from an interrupted value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    pub base: [f32; 4],
+    pub accent: [f32; 4],
+    pub progress: f32,
+    pub motion_progress: f32,
+    pub amount: f32,
+    pub active: bool,
+}
+
+impl Decoration {
+    pub fn solid(color: [f32; 4]) -> Self {
+        Self {
+            base: color,
+            accent: color,
+            progress: 1.,
+            motion_progress: 1.,
+            amount: 1.,
+            active: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axial_renderer::{Content, DrawItem, FULL_UV, Transition};
+use axial_renderer::{Content, Decoration, DrawItem, FULL_UV, Transition};
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -302,14 +302,14 @@ struct Element<'a> {
 }
 
 impl Element<'_> {
-    fn guide(rect: [f64; 4], color: [f32; 4], effect: Effect) -> Self {
+    fn guide(rect: [f64; 4], decoration: Decoration, effect: Effect) -> Self {
         Self {
             rect,
             transition: None,
             effect,
             scale: 1.,
             crop: None,
-            source: Source::Guide(color),
+            source: Source::Guide(decoration),
         }
     }
 
@@ -394,7 +394,7 @@ impl Element<'_> {
 enum Source<'a> {
     Snapshot(&'a SnapshotPart),
     Solid([f32; 4]),
-    Guide([f32; 4]),
+    Guide(Decoration),
     Surface(
         &'a WindowPlacement,
         &'a WlSurface,
@@ -555,10 +555,10 @@ impl Desktop {
             match item {
                 LayoutItem::Guide {
                     rect,
-                    color,
+                    decoration,
                     effect,
                 } => {
-                    if visit(Element::guide(*rect, *color, *effect))? {
+                    if visit(Element::guide(*rect, *decoration, *effect))? {
                         return Ok(());
                     }
                 }
@@ -614,7 +614,7 @@ impl Desktop {
                                 ..Effect::default()
                             };
                             for rect in outline.rectangles(part.frame) {
-                                if visit(Element::guide(rect, outline.color, effect))? {
+                                if visit(Element::guide(rect, outline.decoration, effect))? {
                                     return Ok(true);
                                 }
                             }
@@ -703,7 +703,7 @@ impl Desktop {
         {
             visit(Element::guide(
                 [0., 0., f64::from(extent[0]), f64::from(extent[1])],
-                color,
+                Decoration::solid(color),
                 Effect::default(),
             ))?;
         }
@@ -825,8 +825,15 @@ impl Desktop {
                         }
                     }
                 }
-                Source::Solid(color) | Source::Guide(color)
+                Source::Solid(color)
                     if color[3] == 1.
+                        && element.effect.shader == axial_renderer::ShaderId::DEFAULT =>
+                {
+                    covered.push(area)
+                }
+                Source::Guide(d)
+                    if (d.base[3] == 1. || d.amount == 1.)
+                        && (d.accent[3] == 1. || d.amount == 0.)
                         && element.effect.shader == axial_renderer::ShaderId::DEFAULT =>
                 {
                     covered.push(area)
@@ -1149,7 +1156,11 @@ impl Desktop {
             };
             let mut blur = &[][..];
             let (content, uv) = match element.source {
-                Source::Solid(color) | Source::Guide(color) => (Content::Solid(color), FULL_UV),
+                Source::Solid(color) => (Content::Solid(color), FULL_UV),
+                Source::Guide(d) => {
+                    list.next_frame |= d.progress < 1.;
+                    (Content::Decoration(d), FULL_UV)
+                }
                 Source::Snapshot(image) => (
                     Content::Texture(image.texture.clone(), image.opacity),
                     image.uv,

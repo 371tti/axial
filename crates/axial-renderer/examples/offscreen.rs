@@ -4,8 +4,8 @@
 use std::{error::Error, rc::Rc};
 
 use axial_renderer::{
-    BezierSample, Content, DrawItem, FADE_SHADER, FULL_UV as UV, GRID_SHADER, RenderTargetId,
-    Renderer, ShaderId, ShaderSource, TextureFormat, TextureRef, Transition,
+    BezierSample, Content, Decoration, DrawItem, FADE_SHADER, FULL_UV as UV, GRID_SHADER,
+    RenderTargetId, Renderer, ShaderId, ShaderSource, TextureFormat, TextureRef, Transition,
 };
 
 fn quad(texture: TextureRef, x: f32) -> DrawItem {
@@ -152,7 +152,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let grid = DrawItem {
         rect: [0., 0., 3840., 2160.],
         uv: UV,
-        content: Content::Solid([0.018, 0.033, 0.055, 0.06]),
+        content: Content::Decoration(Decoration::solid([0.018, 0.033, 0.055, 0.06])),
         shader: grid_shader,
         parameters: [4., -8., 64., 48.],
         transition: None,
@@ -243,6 +243,32 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shaders/focus.slang");
     let border = renderer.register_shader(&ShaderSource::decoration(&sample)?)?;
     let ids = [RenderTargetId::FIRST, RenderTargetId::SECOND];
+    // Changing only the focus blend must repaint the strip, then stop.
+    for (amount, expected) in [
+        (0., [255, 0]),
+        (0.5, [188, 188]),
+        (1., [0, 255]),
+        (1., [0, 255]),
+    ] {
+        let item = DrawItem::new(
+            [3., 4., 16., 2.],
+            Content::Decoration(Decoration {
+                base: [0., 0., 1., 1.],
+                accent: [0., 1., 0., 1.],
+                progress: amount,
+                amount,
+                active: true,
+                motion_progress: 0.25,
+            }),
+        );
+        let frame = renderer.render_offscreen(&mut source_state, ids[0], &[item], 0.)?;
+        let pixel = frame.as_chunks::<4>().0[4 * 147 + 3];
+        assert!(pixel[0].abs_diff(expected[0]) <= 1 && pixel[1].abs_diff(expected[1]) <= 1);
+        if amount == 0.5 {
+            assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 32);
+        }
+    }
+    assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 0);
     let texture =
         renderer.upload_texture(2, 1, TextureFormat::Xrgb8888, &[255, 0, 0, 0, 0, 255, 0, 0])?;
     // Half size blends the two texels. At native size even a fractional
@@ -279,7 +305,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                 items.push(DrawItem {
                     rect,
                     shader: border,
-                    content: Content::Solid([0.035, 0.52, 1., 1.]),
+                    content: Content::Decoration(Decoration::solid([0.035, 0.52, 1., 1.])),
                     ..quad(texture.clone(), 0.)
                 });
             }

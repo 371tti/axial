@@ -310,10 +310,25 @@ impl Renderer {
         {
             return Err("invalid draw item geometry, shader or parameters".into());
         }
+        let valid_color = |[r, g, b, a]: [f32; 4]| {
+            (0.0..=1.0).contains(&a) && [r, g, b].into_iter().all(|c| (0.0..=a).contains(&c))
+        };
         match &item.content {
-            Content::Solid([r, g, b, a]) => {
-                if !(0.0..=1.0).contains(a) || ![r, g, b].iter().all(|c| (0.0..=*a).contains(*c)) {
+            Content::Solid(color) => {
+                if !valid_color(*color) {
                     return Err("solid colors must be linear premultiplied RGBA".into());
+                }
+                Ok(&self.white_texture)
+            }
+            Content::Decoration(d) => {
+                if item.transition.is_some()
+                    || !valid_color(d.base)
+                    || !valid_color(d.accent)
+                    || !(0.0..=1.).contains(&d.progress)
+                    || !(0.0..=1.).contains(&d.motion_progress)
+                    || !(0.0..=1.).contains(&d.amount)
+                {
+                    return Err("invalid screen-space decoration".into());
                 }
                 Ok(&self.white_texture)
             }
@@ -645,6 +660,7 @@ impl Renderer {
                 let set = &sets[draw.slot];
                 let (kind, color) = match &item.content {
                     Content::Solid(color) => (2, *color),
+                    Content::Decoration(d) => (4, d.accent),
                     Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),
                     Content::Blur(_) => {
                         device.cmd_end_rendering(self.command_buffer);
@@ -662,7 +678,7 @@ impl Renderer {
                     pipeline.handle,
                 );
                 let logical = target.logical_extent();
-                let push = PushConstants {
+                let mut push = PushConstants {
                     rotation: target.rotation as u32,
                     rect: item.rect,
                     uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
@@ -679,6 +695,14 @@ impl Renderer {
                     easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
                     kind,
                 };
+                if let Content::Decoration(d) = &item.content {
+                    // Guides already have their sampled screen rect. Reuse the
+                    // geometry transition slots to keep the 128-byte push ABI.
+                    push.from_rect = d.base;
+                    push.easing_y = [d.amount, f32::from(d.active)];
+                    push.viewport_time[2] = d.progress;
+                    push.viewport_time[3] = d.motion_progress;
+                }
                 device.cmd_bind_descriptor_sets(
                     self.command_buffer,
                     vk::PipelineBindPoint::GRAPHICS,

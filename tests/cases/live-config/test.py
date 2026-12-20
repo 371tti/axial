@@ -21,8 +21,8 @@ def test(axial):
 
     # Compile a visible grid, then invalidate the same source on reload.
     shader = axial.runtime / "grid.slang"
-    shader.write_text("float4 decorate(float2 p, float2 s, float4 c, float4 v)"
-                      "{ return float4(1, 0, 0, 1); }")
+    shader.write_text("float4 decorate(Decoration d)"
+                      "{ return float4(d.progress, 0, 0, 1) * d.amount; }")
     replacement.write_text("ime: inherit\nanimation: {duration_ms: 0, mod_zoom: 0.75}\n"
                            "shaders: {grid: grid.slang}\n")
     replacement.replace(axial.config)

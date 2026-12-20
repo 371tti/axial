@@ -318,6 +318,7 @@ impl<W: WindowManager> Runtime<W> {
 
     fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) {
         self.controls.seats[index].viewport = viewport;
+        self.desktop.dirty |= Damage::WM;
         self.control
             .set_seat_source(index, viewport.map(|id| self.desktop.capture_source(id)));
     }
@@ -520,7 +521,11 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn render_layout(&self, id: usize, now: Instant) -> Layout {
-        let mut view = self.desktop.view_for(&self.control, id);
+        self.wm
+            .layout(&self.desktop.view_for(&self.control, id), now)
+    }
+
+    pub(super) fn sync_focus(&mut self, now: Instant) {
         // The selected Seat belongs to the current input dispatch. A frame
         // can be scheduled later, after that selection has been restored.
         let others = self
@@ -530,15 +535,14 @@ impl<W: WindowManager> Runtime<W> {
             .enumerate()
             .skip(1)
             .filter_map(|(index, seat)| seat.viewport.map(|v| (index, v)));
-        for (index, viewport) in std::iter::once((0, self.desktop.active)).chain(others) {
-            if viewport == id
-                && let Some(root) = self.control.keyboard_focus_for(index)
-                && let Some(window) = self.desktop.id(&root)
-            {
-                view.viewport_focus.push(window);
-            }
-        }
-        self.wm.layout(&view, now)
+        let focused: Vec<_> = std::iter::once((0, self.desktop.active))
+            .chain(others)
+            .filter_map(|(index, viewport)| {
+                let root = self.control.keyboard_focus_for(index)?;
+                Some((viewport, self.desktop.id(&root)?))
+            })
+            .collect();
+        self.wm.sync_focus(&focused, now);
     }
 
     pub(super) fn update_cursor_motions(&mut self, now: Instant) {

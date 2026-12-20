@@ -51,16 +51,26 @@ impl AnimationConfig {
         Ok(())
     }
 
-    pub fn sample(self, start: Instant, now: Instant) -> Option<BezierSample> {
+    fn progress(self, start: Instant, now: Instant) -> f64 {
         let elapsed = now.saturating_duration_since(start);
         let duration = Duration::from_millis(self.duration_ms.into());
         if elapsed >= duration {
+            return 1.;
+        }
+        elapsed.as_secs_f64() / duration.as_secs_f64()
+    }
+
+    pub fn sample(self, start: Instant, now: Instant) -> Option<BezierSample> {
+        self.curve(self.progress(start, now))
+    }
+
+    fn curve(self, time: f64) -> Option<BezierSample> {
+        if time == 1. {
             return None;
         }
         let [x1, y1, x2, y2] = self.easing;
         // Solve x(t) once per active transition. Bisection also handles zero
         // derivatives at the endpoints and at t=0.5 for x1=1, x2=0.
-        let time = elapsed.as_secs_f64() / duration.as_secs_f64();
         let (mut lo, mut hi) = (0., 1.);
         for _ in 0..24 {
             let t = (lo + hi) * 0.5;
@@ -79,6 +89,83 @@ impl AnimationConfig {
             t: lo as f32,
             y: [y1, y2],
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Blend {
+    pub progress: f32,
+    pub amount: f32,
+    pub active: bool,
+}
+
+impl Blend {
+    pub const OFF: Self = Self {
+        progress: 1.,
+        amount: 0.,
+        active: false,
+    };
+
+    pub fn colors(self, base: [f32; 4], accent: [f32; 4]) -> axial_core::Decoration {
+        axial_core::Decoration {
+            base,
+            accent,
+            progress: self.progress,
+            motion_progress: 1.,
+            amount: self.amount,
+            active: self.active,
+        }
+    }
+}
+
+// Keep only focused pairs and the outgoing edge of a focus change.
+pub(super) struct Focus {
+    start: Instant,
+    from: f32,
+    active: bool,
+}
+
+impl Focus {
+    pub fn new(start: Instant) -> Self {
+        Self {
+            start,
+            from: 0.,
+            active: true,
+        }
+    }
+
+    pub fn at(&self, config: AnimationConfig, now: Instant) -> Blend {
+        let to = f32::from(self.active);
+        let progress = if self.from == to {
+            1.
+        } else {
+            config.progress(self.start, now)
+        };
+        let amount = config.curve(progress).map_or(to, |curve| {
+            (self.from + (to - self.from) * curve.value()).clamp(0., 1.)
+        });
+        Blend {
+            progress: progress as f32,
+            amount,
+            active: self.active,
+        }
+    }
+
+    pub fn retarget(&mut self, active: bool, config: AnimationConfig, now: Instant) {
+        if self.active != active {
+            self.from = self.at(config, now).amount;
+            self.start = now;
+            self.active = active;
+        }
+    }
+
+    pub fn expired(&self, config: AnimationConfig, now: Instant) -> bool {
+        !self.active && config.progress(self.start, now) == 1.
+    }
+
+    pub fn finish(&mut self) -> bool {
+        self.from = 1.;
+        self.active
     }
 }
 
@@ -145,19 +232,25 @@ impl Viewport {
         self,
         config: AnimationConfig,
         now: Instant,
-    ) -> (Camera, f32, Option<(Camera, BezierSample)>) {
+    ) -> (Camera, Blend, Option<(Camera, BezierSample)>) {
         let Some(m) = self.motion else {
-            return (self.camera(), 0., None);
+            return (self.camera(), Blend::OFF, None);
         };
-        let Some(mut curve) = config.sample(m.start, now) else {
-            return (self.camera(), m.grid_to, None);
+        let progress = config.progress(m.start, now);
+        let mut guides = Blend {
+            progress: progress as f32,
+            amount: m.grid_to,
+            active: m.grid_to == 1.,
+        };
+        let Some(mut curve) = config.curve(progress) else {
+            return (self.camera(), guides, None);
         };
         constrain_scale(&mut curve, m.from.scale, self.scale);
         let t = curve.value();
-        let opacity = (m.grid_from + (m.grid_to - m.grid_from) * t).clamp(0., 1.);
+        guides.amount = (m.grid_from + (m.grid_to - m.grid_from) * t).clamp(0., 1.);
         (
             camera_at(m.from, self.camera(), f64::from(t)),
-            opacity,
+            guides,
             Some((m.from, curve)),
         )
     }
@@ -174,7 +267,7 @@ impl AxialWm {
         view.motion = Some(ViewMotion {
             start: now,
             from,
-            grid_from,
+            grid_from: grid_from.amount,
             grid_to: if self
                 .seats
                 .iter()
@@ -188,8 +281,7 @@ impl AxialWm {
         view
     }
 
-    pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], opacity: f32) -> LayoutItem {
-        let alpha = opacity * self.animation.grid_opacity;
+    pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], guides: Blend) -> LayoutItem {
         let pitch = self.grid.map(|n| f64::from(n) * camera.scale);
         let phase = [0, 1].map(|i| {
             // Choose the nearest line before converting the phase to f32.
@@ -206,7 +298,13 @@ impl AxialWm {
         });
         LayoutItem::Guide {
             rect: [0., 0., f64::from(output[0]), f64::from(output[1])],
-            color: tint(self.accent().unwrap_or([0.28, 0.55, 0.92]), alpha),
+            decoration: guides.colors(
+                [0.; 4],
+                tint(
+                    self.accent().unwrap_or([0.28, 0.55, 0.92]),
+                    self.animation.grid_opacity,
+                ),
+            ),
             effect: Effect {
                 shader: ShaderId::custom(1),
                 parameters: [phase[0], phase[1], pitch[0], pitch[1]].map(|n| n as f32),
@@ -232,7 +330,7 @@ pub(super) fn viewport_frame(
     for rect in outline.rectangles([w * margin, h * margin, w * scale, h * scale]) {
         items.push(LayoutItem::Guide {
             rect,
-            color: outline.color,
+            decoration: outline.decoration,
             effect: Effect {
                 shader: outline.shader,
                 ..Effect::default()
@@ -342,20 +440,23 @@ impl Window {
         config: AnimationConfig,
         now: Instant,
         target: Sample,
-    ) -> Option<(Sample, BezierSample)> {
+    ) -> Option<(Sample, BezierSample, f32)> {
         let motion = self.motion.as_ref()?;
-        let mut easing = config.sample(motion.start, now)?;
+        let progress = config.progress(motion.start, now);
+        let mut easing = config.curve(progress)?;
         for i in 0..2 {
             constrain_scale(&mut easing, motion.from.size[i], target.size[i]);
         }
-        Some((motion.from, easing))
+        Some((motion.from, easing, progress as f32))
     }
 
     pub(super) fn retarget(&mut self, config: AnimationConfig, now: Instant) {
         let target = self.target();
         let from = self
             .transition(config, now, target)
-            .map_or(target, |(from, easing)| from.toward(target, easing.value()));
+            .map_or(target, |(from, easing, _)| {
+                from.toward(target, easing.value())
+            });
         self.motion = (config.duration_ms != 0).then_some(WindowMotion { start: now, from });
     }
 
@@ -370,7 +471,7 @@ impl Window {
     ) -> Option<(WindowPlacement, bool)> {
         let target = self.target();
         let transition = self.transition(config, now, target);
-        if self.minimized && transition.is_none_or(|(from, _)| from.opacity == 0.) {
+        if self.minimized && transition.is_none_or(|(from, ..)| from.opacity == 0.) {
             return None;
         }
         let requested = self.rect.size();
@@ -391,7 +492,7 @@ impl Window {
             transition: None,
             effect: Effect::default(),
         };
-        let Some((from, easing)) = transition else {
+        let Some((from, easing, progress)) = transition else {
             return Some((placement, false));
         };
         let [x, y] = camera.screen_position(from.origin, from.fraction);
@@ -409,6 +510,16 @@ impl Window {
             placement.effect.parameters = [from.opacity, target.opacity, 0., 0.];
         } else if t.from == end {
             return Some((placement, false));
+        }
+        if let Some(outline) = &mut placement.outline {
+            let d = &mut outline.decoration;
+            d.motion_progress = progress;
+            if from.opacity != target.opacity {
+                let opacity =
+                    (from.opacity + (target.opacity - from.opacity) * easing.value()).clamp(0., 1.);
+                d.base = d.base.map(|c| c * opacity);
+                d.accent = d.accent.map(|c| c * opacity);
+            }
         }
         placement.transition = Some(t);
         Some((placement, crosses_output(t, end, desktop.output_size)))
@@ -435,6 +546,28 @@ fn crosses_output(motion: WindowTransition, target: [f64; 4], output: [u32; 2]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_reversal_keeps_the_visible_mix_and_restarts_linear_progress() {
+        let start = Instant::now();
+        let config = AnimationConfig {
+            duration_ms: 1000,
+            easing: [0., 1., 0., 1.],
+            ..Default::default()
+        };
+        let mut focus = Focus::new(start);
+        let now = start + Duration::from_millis(125);
+        let before = focus.at(config, now);
+        assert_eq!((before.progress, before.amount), (0.125, 0.875));
+        focus.retarget(false, config, now);
+        let after = focus.at(config, now);
+        assert_eq!((after.progress, after.amount), (0., before.amount));
+        assert!(!after.active);
+        let end = now + Duration::from_secs(1);
+        assert!(focus.expired(config, end));
+        let last = focus.at(config, end);
+        assert_eq!((last.progress, last.amount), (1., 0.));
+    }
 
     #[test]
     fn elapsed_time_selects_x_instead_of_the_curve_parameter() {
@@ -595,7 +728,7 @@ mod tests {
             ..from
         };
         let outline = Outline {
-            color: [1.; 4],
+            decoration: axial_core::Decoration::solid([1.; 4]),
             shader: ShaderId::custom(1),
         };
         for (t, expected) in [

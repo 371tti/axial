@@ -101,11 +101,15 @@ Validate the Shader Interface and required Device Limits. The Vertex Shader gene
 
 Limit writes from rendering to the Color Attachment. Do not introduce arbitrary Storage Buffer / Image writes, Compute Shaders, or dynamic Interface generation. Shaders are trusted WM code. Do not isolate external Shaders.
 
-[Border and grid decorations](guide/settings.md#border-and-grid-shaders) use the standard vertex shader and a fixed fragment entry point. Compile the user’s `decorate` function into that entry point at startup. Compilation or interface errors stop startup. Decorations draw within the target rectangle with time fixed at zero, so they participate in partial composition. They do not request frames on their own.
+[Border and grid decorations](guide/settings.md#border-and-grid-shaders) use the standard vertex shader and a fixed fragment entry point that calls the user's `decorate(Decoration d)`. Compilation or interface errors stop startup. A failed reload keeps the current shader.
 
-### Custom shader progress (planned)
+### Decoration animation
 
-Axial's settings determine the animation duration. Custom shaders receive linear normalized time from 0 at the start to 1 at the end. A zero duration gives 1 immediately. This value is distinct from the internal Bézier parameter and the eased value.
+After input dispatch, Core reports each Seat's Viewport and keyboard focus to the WM. The WM groups Seats that focus the same Window in the same Viewport. The border returns to its unfocused color when the last Seat leaves. An interrupted transition continues from its current blend.
+
+`progress` and `motionProgress` are linear fractions of the configured duration. Both reach 1 at completion or immediately when duration is zero. The WM applies the configured easing to the color mix `amount` and clamps it to 0–1. The shared fragment entry point blends premultiplied linear RGBA for both built-in and custom shaders.
+
+The default border draws four strips. A custom border covers the entire rectangle. Decoration state forms part of the draw item. A focus transition requests another frame only while the border is on screen and the transition is in progress. Once it finishes, elapsed time alone causes no damage.
 
 ### Animation
 

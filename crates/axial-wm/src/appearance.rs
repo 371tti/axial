@@ -11,11 +11,8 @@ fn linear(v: f64) -> f32 {
     }
 }
 
-pub(super) fn unfocused_border(rgb: [f64; 3]) -> axial_core::Outline {
-    axial_core::Outline {
-        color: super::animation::tint(rgb.map(linear), 1.),
-        shader: axial_core::ShaderId::DEFAULT,
-    }
+pub(super) fn border_color(rgb: [f64; 3]) -> [f32; 4] {
+    super::animation::tint(rgb.map(linear), 1.)
 }
 
 pub fn desktop_palette() -> Result<Palette, Box<dyn std::error::Error>> {

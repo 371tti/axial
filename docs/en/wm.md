@@ -49,7 +49,7 @@ On each axis, the remainder is the output dimension modulo the corresponding gri
 
 ## Seat and Layout
 
-Each Viewport determines focus independently. If any Seat assigned to the Viewport has keyboard focus on a Window, Axial draws its focus border in the accent color. A [decoration shader](guide/settings.md#border-and-grid-shaders) can customize this border. Other Windows use the [unfocused border](guide/settings.md#unfocused-border). The same Window can have different border colors in different Viewports.
+Each Viewport determines focus independently. If any Seat assigned to the Viewport has keyboard focus on a Window, Axial draws its focus border in the accent color. Other Windows use the [unfocused border](guide/settings.md#unfocused-border). A single [decoration shader](guide/settings.md#border-and-grid-shaders) handles both states and the color transition between them. The same Window can have different border colors in different Viewports.
 
 Axial draws one border inside each Window. The default width stays at two screen pixels during zoom. The border follows the visible Window during moves and resizes. It stays visible on maximized Windows and disappears in fullscreen. Popups and IME candidates appear above it. Borders do not affect hit testing, Window dimensions or individual Window captures.
 

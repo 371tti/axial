@@ -305,9 +305,21 @@ mod tests {
             include_str!("../../examples/shaders/focus.slang"),
         )
         .expect("shader file");
+        fs::write(
+            dir.path().join("viewport.slang"),
+            include_str!("../../examples/shaders/viewport.slang"),
+        )
+        .expect("viewport shader");
+        fs::write(
+            dir.path().join("grid.slang"),
+            include_str!("../../examples/shaders/grid.slang"),
+        )
+        .expect("grid shader");
         let old = update(&path, None).expect("defaults");
         let mut new = old.clone();
-        new.shaders.focus_border = Some(file.into());
+        new.shaders.window_border = Some(file.into());
+        new.shaders.viewport_border = Some("viewport.slang".into());
+        new.shaders.grid = Some("grid.slang".into());
         new.shortcuts.commands.insert("Calc".into(), None);
         new.shortcuts.screenshot_editor = vec!["my-editor".into(), "--file".into(), "-".into()];
         new.accent = Some([33. / 255., 137. / 255., 227. / 255.]);

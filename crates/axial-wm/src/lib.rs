@@ -13,7 +13,7 @@ pub use axial_management::Length;
 use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
 use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Resize, Viewport};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::{ffi::OsString, time::Instant};
 
 use axial_core::{
@@ -55,7 +55,7 @@ impl Gesture {
 #[derive(serde::Serialize, Clone, Debug, Default, PartialEq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShaderConfig {
-    pub focus_border: Option<std::path::PathBuf>,
+    pub window_border: Option<std::path::PathBuf>,
     pub viewport_border: Option<std::path::PathBuf>,
     pub grid: Option<std::path::PathBuf>,
 }
@@ -63,8 +63,9 @@ pub struct ShaderConfig {
 pub struct AxialWm {
     pub ui_style: axial_management::UiStyle,
     shaders: Vec<ShaderSource>,
-    focus_border: ShaderId,
-    unfocused_border: Option<axial_core::Outline>,
+    window_border: ShaderId,
+    unfocused_border: Option<[f32; 4]>,
+    focus: HashMap<(usize, WindowId), animation::Focus>,
     fixed: Option<appearance::Theme>,
     relative: bool,
     theme: Option<appearance::Theme>,
@@ -134,8 +135,9 @@ impl AxialWm {
             Ok(id)
         };
         Ok(Self {
-            focus_border: border(config.focus_border)?,
-            unfocused_border: Some(appearance::unfocused_border(DEFAULT_UNFOCUSED_BORDER_COLOR)),
+            window_border: border(config.window_border)?,
+            unfocused_border: Some(appearance::border_color(DEFAULT_UNFOCUSED_BORDER_COLOR)),
+            focus: HashMap::new(),
             ui_style: Default::default(),
             relative: false,
             fixed: None,
@@ -162,7 +164,7 @@ impl AxialWm {
     ) {
         self.relative = relative;
         self.fixed = appearance::Theme::fixed(accent);
-        self.unfocused_border = unfocused_border_color.map(appearance::unfocused_border);
+        self.unfocused_border = unfocused_border_color.map(appearance::border_color);
     }
 
     fn theme(&self) -> Option<&appearance::Theme> {
@@ -202,7 +204,7 @@ impl AxialWm {
             seat.bindings = next.seats[0].bindings.clone();
         }
         self.shaders = next.shaders;
-        self.focus_border = next.focus_border;
+        self.window_border = next.window_border;
         self.unfocused_border = next.unfocused_border;
         self.viewport_border = next.viewport_border;
         self.relative = next.relative;
@@ -212,6 +214,7 @@ impl AxialWm {
         if self.animation != animation {
             // Never reinterpret old transitions with a new duration or curve.
             self.closing.clear();
+            self.focus.retain(|_, state| state.finish());
             for window in &mut self.windows {
                 window.motion = None;
             }
@@ -406,6 +409,7 @@ impl WindowManager for AxialWm {
 
     fn remove_viewport(&mut self, id: usize) {
         self.views.remove(&id);
+        self.focus.retain(|&(view, _), _| view != id);
     }
 
     fn viewport(&self, id: usize) -> Rect {
@@ -663,7 +667,20 @@ impl WindowManager for AxialWm {
         response
     }
 
+    fn sync_focus(&mut self, focused: &[(usize, WindowId)], now: Instant) {
+        for (key, state) in &mut self.focus {
+            state.retarget(focused.contains(key), self.animation, now);
+        }
+        for &key in focused {
+            self.focus
+                .entry(key)
+                .or_insert_with(|| animation::Focus::new(now));
+        }
+    }
+
     fn expire_animations(&mut self, now: Instant) -> Option<Instant> {
+        self.focus
+            .retain(|_, state| !state.expired(self.animation, now));
         self.closing.retain(|c| c.until > now);
         self.closing.iter().map(|c| c.until).min()
     }
@@ -672,21 +689,27 @@ impl WindowManager for AxialWm {
         let view = self.views[&desktop.viewport];
         let (camera, guides, motion) = view.at(self.animation, now);
         let mut next_frame = motion.is_some();
-        let mut items = Vec::with_capacity(self.windows.len() + if guides > 0. { 5 } else { 0 });
-        if guides > 0. && self.animation.grid_opacity > 0. {
+        let mut items =
+            Vec::with_capacity(self.windows.len() + if guides.amount > 0. { 5 } else { 0 });
+        if guides.amount > 0. && self.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
+        let accent = animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.);
         let outline = |window: &Window| {
             if window.fullscreen() || window.minimized {
-                None
-            } else if desktop.viewport_focus.contains(&window.id) {
-                Some(axial_core::Outline {
-                    color: animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.),
-                    shader: self.focus_border,
-                })
-            } else {
-                self.unfocused_border
+                return None;
             }
+            let blend = self
+                .focus
+                .get(&(desktop.viewport, window.id))
+                .map_or(animation::Blend::OFF, |s| s.at(self.animation, now));
+            if self.unfocused_border.is_none() && !blend.active && blend.progress == 1. {
+                return None;
+            }
+            Some(axial_core::Outline {
+                decoration: blend.colors(self.unfocused_border.unwrap_or([0.; 4]), accent),
+                shader: self.window_border,
+            })
         };
         let mut closing = self.closing.iter().peekable();
         for index in 0..=self.windows.len() {
@@ -711,13 +734,16 @@ impl WindowManager for AxialWm {
                 next_frame |= active;
             }
         }
-        if guides > 0. {
-            let opacity = (self.animation.grid_opacity + 0.28).min(1.) * guides;
+        if guides.amount > 0. {
+            let opacity = (self.animation.grid_opacity + 0.28).min(1.);
             animation::viewport_frame(
                 camera.scale,
                 desktop.output_size,
                 axial_core::Outline {
-                    color: animation::tint(self.accent().unwrap_or([0.35, 0.68, 1.]), opacity),
+                    decoration: guides.colors(
+                        [0.; 4],
+                        animation::tint(self.accent().unwrap_or([0.35, 0.68, 1.]), opacity),
+                    ),
                     shader: self.viewport_border,
                 },
                 &mut items,
@@ -726,7 +752,7 @@ impl WindowManager for AxialWm {
         Layout {
             normal: view.normal(),
             background: self.theme().map(|theme| theme.background),
-            overview: guides > 0.,
+            overview: guides.amount > 0.,
             overview_border: self
                 .accent()
                 .map_or([0.8, 0.55, 0.18, 0.85], |rgb| animation::tint(rgb, 0.85)),

@@ -153,7 +153,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | Applications | Enter terminal and screenshot editor arguments as JSON arrays. Enter launcher, media and WMC bindings as JSON objects. |
-| Shaders | Choose Slang files for focus borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
+| Shaders | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
 Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once modifiers are released. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
@@ -171,7 +171,7 @@ unfocused_border_color: [0.32, 0.35, 0.40]
 
 ## Animation
 
-Use a shared curve for movement, zoom, resize, and showing, closing or minimizing windows. When animation settings change, finish in-progress animations at their target positions and use the new settings for the next operation.
+The same curve controls movement, zoom, resizing, visibility changes and focus transitions. The default window border keeps its width and blends between the unfocused color and the accent as focus changes. When animation settings change, finish in-progress animations at their target positions and use the new settings for the next operation.
 
 ```yaml
 animation:
@@ -208,32 +208,45 @@ While **Desktop** colors are unavailable, the **Appearance** and **Viewport** pr
 
 ## Border and grid shaders
 
-Customize the focus border, the Viewport border shown while holding Mod, and the grid independently. To try a [three-pixel cyan-to-violet border](../../../examples/shaders/focus.slang), run the following from the repository root and add the YAML block to `config.yaml`.
+Try a [subtle violet outer edge on focused windows](../../../examples/shaders/focus.slang), [corner marks on the Viewport](../../../examples/shaders/viewport.slang) or [a dotted grid](../../../examples/shaders/grid.slang). Copy the examples from the repository root and add just the entries you want to `config.yaml`.
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
 mkdir -p "$dir"
-cp examples/shaders/focus.slang "$dir/"
+cp examples/shaders/*.slang "$dir/"
 ```
 
 ```yaml
 shaders:
-  focus_border: shaders/focus.slang
-  viewport_border: null
-  grid: null
+  window_border: shaders/focus.slang
+  viewport_border: shaders/viewport.slang
+  grid: shaders/grid.slang
 ```
 
 Paths are relative to the configuration file. Omit a key or use `null` for the built-in appearance. Custom shaders require `slangc`. Use only trusted files. Run `axial --check-config` to check compilation and the interface. After editing a Slang file, save `config.yaml` again or send SIGHUP to Axial to reload it.
 
-Define this function in each file.
+Define `decorate` in each file. One function draws both focus states and the transition between them. This example makes the inner pixel of the border stronger as the window gains focus.
 
 ```slang
-float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
+float4 decorate(Decoration d) {
+    float edge = d.edgeDistance();
+    if (edge >= 2.0) return 0.0;
+    return d.color * (edge < 1.0 ? 1.0 : lerp(0.4, 1.0, d.amount));
+}
 ```
 
-- `pixel` is the screen pixel position relative to the rectangle’s top left. `size` contains its width and height. Borders cover the entire rectangle, so return `0.0` wherever the content should remain visible.
-- `color` includes the default color and fade. Both the input color and return value use linear RGB with premultiplied alpha.
-- For the grid, add the phase in `params.xy` to `pixel`. The line spacing is in `params.zw`. Both use screen pixels. All four components are zero for borders.
+| Input | Meaning |
+| --- | --- |
+| `pixel`, `size`, `uv` | Position from the top left and rectangle size in screen pixels, plus relative position (0–1). `edgeDistance()` measures pixels to the nearest edge |
+| `origin`, `viewportSize` | Rectangle origin in the Viewport and the full Viewport size in screen pixels before output rotation |
+| `baseColor`, `activeColor`, `color` | Unfocused, focused and current blended colors. Viewport borders and grids blend from transparent to their configured color |
+| `active` | True when the target is focused or the Mod guides are being shown |
+| `progress` | Elapsed fraction of the focus transition or the camera movement for guides, always 0 → 1 |
+| `amount` | Eased focus or guide strength (0–1). Reversing a transition continues from the current value |
+| `motionProgress` | Elapsed fraction of a window opening, moving or resizing (0 → 1), independent of focus |
+| `phase`, `pitch` | Grid offset and spacing in screen pixels. Use `pixel + phase` for grid coordinates |
+
+Elapsed fractions use `animation.duration_ms` and equal 1 after the transition or when duration is zero. Input and output colors use linear RGB with premultiplied alpha. A border shader covers the entire rectangle, so return `0.0` wherever the content should show through.
 
 ## Keyboard and Japanese Input
 

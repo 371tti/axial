@@ -70,5 +70,5 @@ package() {
   install -Dm644 session/xdg-desktop-portal/axial-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
   install -Dm644 session/dbus-1/services/*.service -t "$pkgdir/usr/share/axial/dbus-1/services"
   install -Dm644 config.yaml rd.yaml wmc.yaml examples/dms.yaml -t "$pkgdir/usr/share/doc/axial/examples"
-  install -Dm644 examples/shaders/focus.slang -t "$pkgdir/usr/share/doc/axial/examples/shaders"
+  install -Dm644 examples/shaders/*.slang -t "$pkgdir/usr/share/doc/axial/examples/shaders"
 }

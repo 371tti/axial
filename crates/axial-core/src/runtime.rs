@@ -1831,6 +1831,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn switched_output(&mut self) -> Result<()> {
+        self.desktop.dirty |= Damage::WM;
         self.focus(self.wm_focus)
     }
 

@@ -106,9 +106,9 @@ pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
                     .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
             );
             item!(
-                "Focused window",
-                "Outline around the active window",
-                shaders.focus_border
+                "Window border",
+                "One outline for both focus states and the transition between them",
+                shaders.window_border
             );
             item!(
                 "Viewport",

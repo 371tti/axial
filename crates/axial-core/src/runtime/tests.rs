@@ -1334,7 +1334,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         unreachable!()
     };
     w.outline = Some(crate::Outline {
-        color: [1.; 4],
+        decoration: crate::Decoration::solid([1.; 4]),
         shader: crate::ShaderId::DEFAULT,
     });
     let framed = server.desktop.draw(&layout)?;
@@ -1374,7 +1374,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     for left in [0., 12.] {
         layout.items.push(LayoutItem::Guide {
             rect: [left, 0., 12., 48.],
-            color: [1.; 4],
+            decoration: crate::Decoration::solid([1.; 4]),
             effect: Default::default(),
         });
     }

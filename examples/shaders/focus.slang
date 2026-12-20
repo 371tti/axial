@@ -1,7 +1,12 @@
-// A three-pixel cyan-to-violet border. Leave the window interior transparent.
-float4 decorate(float2 pixel, float2 size, float4 color, float4 params) {
-    float2 edge = min(pixel, size - pixel);
-    if (min(edge.x, edge.y) >= 3.0) return 0.0;
-    float t = 0.65 * pixel.x / size.x + 0.35 * pixel.y / size.y;
-    return lerp(color, float4(0.52, 0.12, 1.0, 1.0) * color.a, t);
+// Keep the inner edge still. The outer pixel gains a subtle violet tint on focus.
+float4 decorate(Decoration d) {
+    float edge = d.edgeDistance();
+    if (edge >= 2.0) return 0.0;
+
+    float violet = 0.32 * d.amount * (0.25 + 0.75 * d.uv.x);
+    float4 tint = float4(0.52, 0.18, 1.0, 1.0) * d.color.a;
+    float4 color = lerp(d.color, tint, edge < 1.0 ? violet : 0.0);
+    // Soften the edge slightly in motion. Both endpoints stay unchanged.
+    float t = d.motionProgress;
+    return color * (1.0 - 0.4 * t * (1.0 - t));
 }

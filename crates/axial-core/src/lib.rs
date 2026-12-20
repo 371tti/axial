@@ -3,7 +3,9 @@ use std::{error::Error, ffi::OsString};
 pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
 pub use smithay::utils::Transform as OutputTransform;
 
-pub use axial_renderer::{BezierSample, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource};
+pub use axial_renderer::{
+    BezierSample, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
+};
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
 pub use output::probe;
@@ -199,7 +201,7 @@ pub enum LayoutItem {
     /// Screen-space guides never participate in hit testing.
     Guide {
         rect: [f64; 4],
-        color: [f32; 4],
+        decoration: Decoration,
         effect: Effect,
     },
     Window(WindowPlacement),
@@ -210,7 +212,7 @@ pub enum LayoutItem {
 
 #[derive(Clone, Copy)]
 pub struct Outline {
-    pub color: [f32; 4],
+    pub decoration: Decoration,
     pub shader: ShaderId,
 }
 
@@ -318,6 +320,9 @@ pub trait WindowManager {
     fn can_switch_viewport(&self) -> bool;
 
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
+
+    /// Actual keyboard focus after dispatch, shared by all consumers of a frame.
+    fn sync_focus(&mut self, _focused: &[(usize, WindowId)], _now: std::time::Instant) {}
 
     fn layout(&self, desktop: &DesktopView, now: std::time::Instant) -> Layout;
 

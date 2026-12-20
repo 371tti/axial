@@ -116,6 +116,7 @@ impl DrawItem {
             parameters: self.parameters,
             content: match &self.content {
                 Content::Solid(c) => Content::Solid(*c),
+                Content::Decoration(d) => Content::Decoration(*d),
                 Content::Texture(t, a) => Content::Texture(t.history.revision, *a),
                 Content::Blur(regions) => Content::Blur(regions.clone()),
             },

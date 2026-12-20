@@ -40,7 +40,7 @@ capture: true           # Expose capture sockets to the current user
 # Trusted Slang decorations, relative to this file. Save config.yaml again after editing shaders.
 # Uncomment shaders and only the entries with an existing shader file.
 # shaders:
-#   focus_border: shaders/focus.slang
+#   window_border: shaders/focus.slang
 #   viewport_border: shaders/viewport.slang
 #   grid: shaders/grid.slang
 

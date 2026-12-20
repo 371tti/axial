@@ -153,7 +153,7 @@ shortcuts:
 | Keyboard | キーボードの配列・モデル・バリアント・オプション、キーリピートの開始時間と毎秒の回数を指定します。回数が 0 ならリピートしません。 |
 | Shortcuts | Mod と操作ごとのキーを変更します。移動やフォーカスの欄には修飾キーを、方向キーには各方向のキー名を入力します。 |
 | Applications | 端末とスクリーンショットエディターは引数を含む JSON 配列、起動・メディア操作と WMC の割り当ては JSON オブジェクトで入力します。 |
-| Shaders | フォーカス枠、Viewport 枠、グリッドに使う Slang ファイルを指定します。相対パスの基準は `config.yaml` のあるディレクトリです。 |
+| Shaders | ウィンドウ枠、Viewport 枠、グリッドに使う Slang ファイルを指定します。相対パスの基準は `config.yaml` のあるディレクトリです。 |
 
 変更は操作が止まると自動保存されます。セッションが使うファイルを編集した場合は、修飾キーを離すと WM にも反映されます。色は sRGB の各成分を 0〜1 で保存します。色域外の OKLCH の値は sRGB の範囲に収めて保存します。
 
@@ -171,7 +171,7 @@ unfocused_border_color: [0.32, 0.35, 0.40]
 
 ## アニメーション
 
-移動・ズーム・リサイズ・ウィンドウの表示・終了・最小化に共通の曲線を使います。設定を変更すると、進行中のアニメーションは目標位置で完了し、次の操作から新しい設定を使います。
+移動・ズーム・リサイズ・ウィンドウの表示・終了・最小化と枠の色の切り替えに共通の曲線を使います。標準の枠は太さを変えず、フォーカスが移ると非フォーカス色とアクセント色の間を滑らかに変化します。設定を変更すると、進行中のアニメーションは目標位置で完了し、次の操作から新しい設定を使います。
 
 ```yaml
 animation:
@@ -208,32 +208,45 @@ Shell 独自の配色は完全には再現されません。アクセント色�
 
 ## 枠とグリッドのシェーダー
 
-フォーカス枠、Mod 中の Viewport 枠、グリッドを個別に変更できます。たとえば[水色から紫に変わる 3 px の枠](../../../examples/shaders/focus.slang)を使うには、リポジトリのルートから次のコマンドを実行し、`config.yaml` に下の設定を追加します。
+[ウィンドウ枠の外側を少し紫にする例](../../../examples/shaders/focus.slang)、[Viewport の四隅を強調する例](../../../examples/shaders/viewport.slang)、[グリッドを点で描く例](../../../examples/shaders/grid.slang) を用意しています。リポジトリのルートでファイルをコピーし、試したい項目だけを `config.yaml` に追加します。
 
 ```bash
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/axial/shaders"
 mkdir -p "$dir"
-cp examples/shaders/focus.slang "$dir/"
+cp examples/shaders/*.slang "$dir/"
 ```
 
 ```yaml
 shaders:
-  focus_border: shaders/focus.slang
-  viewport_border: null
-  grid: null
+  window_border: shaders/focus.slang
+  viewport_border: shaders/viewport.slang
+  grid: shaders/grid.slang
 ```
 
 パスは設定ファイルのあるディレクトリが基準です。省略または `null` で標準の描画を使います。カスタムシェーダーには `slangc` が必要です。信頼できるファイルだけを指定し、`axial --check-config` でコンパイルとインターフェイスを確認してください。Slang ファイルだけを編集したときも、`config.yaml` を再保存するか Axial に SIGHUP を送ると反映されます。
 
-各ファイルに次の関数を定義します。
+ウィンドウの枠はフォーカスの有無にかかわらず一つの関数で描きます。各ファイルに `decorate` を定義してください。例えば次の枠は、フォーカスに合わせて内側の 1 px が濃くなります。
 
 ```slang
-float4 decorate(float2 pixel, float2 size, float4 color, float4 params)
+float4 decorate(Decoration d) {
+    float edge = d.edgeDistance();
+    if (edge >= 2.0) return 0.0;
+    return d.color * (edge < 1.0 ? 1.0 : lerp(0.4, 1.0, d.amount));
+}
 ```
 
-- `pixel` は対象矩形の左上を原点とする画面上のピクセル座標、`size` は幅と高さです。枠には内側を含む矩形全体が渡るため、内容を隠さない部分では `0.0` を返します。
-- `color` はフェードを含む標準色です。入力色と返り値はリニア RGB の乗算済みアルファです。
-- グリッドでは `params.xy` が `pixel` に加える位相、`params.zw` が線の間隔です。単位は画面上の px です。枠では全成分がゼロです。
+| 入力 | 意味 |
+| --- | --- |
+| `pixel`, `size`, `uv` | 矩形左上からの位置と寸法（画面 px）、矩形内の相対位置（0〜1）。`edgeDistance()` は最寄りの辺までの距離（px） |
+| `origin`, `viewportSize` | Viewport 内の矩形左上と Viewport 全体の寸法（出力回転前の画面 px） |
+| `baseColor`, `activeColor`, `color` | 非フォーカス色、フォーカス色、現在の補間色。Viewport 枠とグリッドは透明から設定色へ変化 |
+| `active` | フォーカスを得る側、または Mod のガイドを表示する側で真 |
+| `progress` | フォーカス切り替え、またはガイドのカメラ操作の経過時間。方向を問わず 0 → 1 |
+| `amount` | イージング適用後のフォーカスまたはガイドの強さ（0〜1）。途中で反転しても現在値から続く |
+| `motionProgress` | ウィンドウの表示・移動・リサイズの経過時間（0 → 1）。枠のフォーカスとは独立 |
+| `phase`, `pitch` | グリッドの位置補正と間隔（画面 px）。グリッド上の座標は `pixel + phase` |
+
+経過時間は `animation.duration_ms` を基準にします。動作が終わったときや継続時間が 0 のときは 1 です。色は入力・出力ともにリニア RGB の乗算済みアルファです。枠の関数には内側を含む矩形全体が渡るので、内容を透かす部分では `0.0` を返します。
 
 ## キーボードと日本語入力
 

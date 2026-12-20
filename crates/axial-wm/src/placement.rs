@@ -127,6 +127,7 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let view = self.viewport(desktop.viewport);
+        self.focus.retain(|&(_, window), _| window != id);
         for seat in &mut self.seats {
             seat.forget_window(id);
         }
