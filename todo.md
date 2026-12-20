@@ -6,8 +6,6 @@
 
 次の新規番号は #106。P0〜P3 は影響度を示す。Linux と Windows の実機確認は並行して進める。再現した場合は元の番号で修正を再開する。
 
-**#95 P0** 修正版で音量調節中にセッションが終了しないことを最優先で確認する。
-
 実機確認は **#45 → #78 → #81** を優先する。#77・#80・#79 は同じ MCP 接続で、#82・#83 は複数画面でまとめて確認できる。#76 は独立して確認する。#44 は Windows の計測結果が揃い次第 P1 として再開する。
 
 ## 情報待ち
@@ -94,9 +92,9 @@
   - [x] TTY 切替後に画面へ復帰できる。
   - [ ] 実機で軽負荷・低クロック動作・異なるリフレッシュレートの同時出力の起床数と提出→PageFlip 遅延を比較。VT 切替・終了・完了遅延でも通知の取りこぼしや早期解放がないことを確認する。
 
-- [ ] **#95 P0 Wayland Explicit Sync（`linux-drm-syncobj-v1`）**　[同期仕様](docs/jp/buffers.md#explicit-sync)・[対応表](docs/jp/wayland-api.md#linux-drm-syncobj-v1)
+- [ ] **#95 P1 Wayland Explicit Sync（`linux-drm-syncobj-v1`）**　[同期仕様](docs/jp/buffers.md#explicit-sync)・[対応表](docs/jp/wayland-api.md#linux-drm-syncobj-v1)
   - [x] 子プロセスの起動中に eventfd が残っても、Acquire の通知は登録ごとに一度だけ処理する。
-  - [ ] 実機で音量上下キーの連打・長押しと画面更新が重なっても、`syncobj.rs` の `live acquire notification` でセッションが終了しないことを確認する。
+  - [x] 実機で音量調節キーを操作してもセッションが終了しない。
   - [x] 選択した GPU で DRM Timeline の取り込み・待機・通知を確認する。Smithay の対応機能を調べ、Axial の Surface Commit と Buffer 寿命に接続する。全経路が揃うまで Global を公開しない。
   - [x] 非 NULL の Attach に限り Acquire／Release の両点を要求する。同一 Timeline の順序違反、重複作成、無効な FD、未対応 Buffer を検証する。明示同期を使わない Surface では従来の暗黙同期を維持する。
   - [x] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
