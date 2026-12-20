@@ -1,5 +1,5 @@
 use axial_management::{Plan, Reply, State};
-use axial_wmc::{Candidate, complete_command, resolve};
+use axial_wm::command::{Candidate, complete_command, resolve};
 use smithay_client_toolkit::reexports::{
     calloop::{EventLoop, channel},
     calloop_wayland_source::WaylandSource,
@@ -163,7 +163,7 @@ pub fn run(
                     }
                 }
                 Err(error) => {
-                    eprintln!("axial-wmc-ui: {error}");
+                    eprintln!("axial-ui: {error}");
                     break;
                 }
             }
@@ -230,7 +230,7 @@ impl App {
         self.plan = resolve(&line.text, state)
             .map_err(|e| {
                 if self.diagnostic.is_none()
-                    && !axial_wmc::commands().any(|name| name.starts_with(line.text.trim()))
+                    && !axial_wm::command::commands().any(|name| name.starts_with(line.text.trim()))
                 {
                     self.diagnostic = Some(e)
                 }

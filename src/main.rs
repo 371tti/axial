@@ -145,16 +145,16 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             initial,
             output,
             seat,
-        }) => return axial_wmc_ui::run(initial, output, seat),
+        }) => return axial_ui::run(initial, output, seat),
         Some(Operation::Wmc {
             print_config,
             config,
             ..
         }) => {
             if print_config {
-                print!("{}", axial_wmc_ui::EXAMPLE);
+                print!("{}", axial_ui::EXAMPLE);
             } else {
-                axial_wmc_ui::check_config(config.as_deref())?;
+                axial_ui::check_config(config.as_deref())?;
                 println!("WMC configuration OK");
             }
             return Ok(());
@@ -233,7 +233,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         println!("Configuration OK ({label})");
         return Ok(());
     }
-    match axial_wmc_ui::ui_style() {
+    match axial_ui::ui_style() {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
@@ -249,7 +249,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             wm.reconfigure(candidate);
             config = effective;
         }
-        report.warning = match axial_wmc_ui::ui_style() {
+        report.warning = match axial_ui::ui_style() {
             Ok(style) => {
                 if style != wm.ui_style {
                     report.changed.push("wmc.yaml (labels)");

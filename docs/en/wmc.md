@@ -6,7 +6,7 @@
 
 ## Startup and Configuration
 
-Fix the Seat that launched WMC and the Viewport assigned to it at that time as the operation target. Apply the same rules to physical displays and remote virtual displays. In the standard setup, Axial launches itself as a separate process and runs the `axial-wmc-ui` entry point. Display the UI in the target output's Overlay Layer with `KeyboardInteractivity::Exclusive`. Do not register the preview in World. On exit, remove the layer by disconnecting the Wayland connection.
+Fix the Seat that launched WMC and the Viewport assigned to it at that time as the operation target. Apply the same rules to physical displays and remote virtual displays. In the standard setup, Axial launches itself as a separate process and runs the `axial-ui` entry point. Display the UI in the target output's Overlay Layer with `KeyboardInteractivity::Exclusive`. Do not register the preview in World. On exit, remove the layer by disconnecting the Wayland connection.
 
 By default, configuration files are in `~/.config/axial/`.
 
@@ -20,9 +20,9 @@ The entire command, including its name, can be edited. Completion, preview, and 
 <a id="panel"></a>
 ## Expanding panel (#108, standalone preview)
 
-Run `cargo run -p axial-wmc-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between empty, search, split and nested examples. Use Tab / Shift + Tab or click to select a suggestion. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
+Run `cargo run -p axial-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between empty, search, split and nested examples. Use Tab / Shift + Tab or click to select a suggestion. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
 
-Replace rendering in `axial-wmc-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wmc`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
+Replace rendering in `axial-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wm::command`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
 
 Use one dedicated Wayland connection and one Overlay per launch. Select the target output explicitly. [Owner Seat routing](wayland.md#connections-using-one-seat-for-input) accepts typing without a click. Keep Seat selection out of the UI. Open at most one panel per Seat. On cancellation restore valid focus on the launching Seat. After execution respect the focus chosen by the command.
 

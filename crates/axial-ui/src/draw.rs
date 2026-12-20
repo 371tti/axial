@@ -200,7 +200,7 @@ fn minimap(c: &Context, state: &State, plan: &Plan, colors: Palette) -> Result<(
     }
     let span = [0, 1].map(|i| (hi[i] - lo[i]) as f64);
     let scale = (536. / span[0]).min(316. / span[1]);
-    let project = |r: axial_wmc::Rect| {
+    let project = |r: axial_wm::command::Rect| {
         let origin = r.origin();
         let size = r.size();
         let x = 811. + ((i128::from(origin[0]) - lo[0]) as f64 - span[0] / 2.) * scale;

@@ -8,8 +8,7 @@ members = [
     "crates/axial-desktop",
     "crates/axial-mcp",
     "crates/axial-management",
-    "crates/axial-wmc",
-    "crates/axial-wmc-ui",
+    "crates/axial-ui",
     "crates/axial-core",
     "crates/axial-renderer",
     "crates/axial-rd-server",
@@ -27,7 +26,7 @@ unwrap_used = "deny"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
-axial-wmc-ui = { path = "crates/axial-wmc-ui" }
+axial-ui = { path = "crates/axial-ui" }
 axial-core = { path = "crates/axial-core" }
 axial-wm = { path = "crates/axial-wm" }
 serde = { version = "1", features = ["derive"] }

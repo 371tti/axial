@@ -1,11 +1,11 @@
 [package]
-name = "axial-wmc-ui"
+name = "axial-ui"
 version = "0.1.1"
 edition = "2024"
 
 [dependencies]
 dirs = "6"
-axial-wmc = { path = "../axial-wmc" }
+axial-wm = { path = "../axial-wm" }
 axial-management = { path = "../axial-management" }
 cairo-rs = { version = "0.20", default-features = false }
 smithay-client-toolkit = "0.20"

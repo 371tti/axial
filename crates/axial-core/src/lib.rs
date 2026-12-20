@@ -288,12 +288,13 @@ pub trait WindowManager {
     fn management_state(&self, _desktop: &DesktopView) -> axial_management::State {
         unreachable!("only managers issuing Action::Management provide snapshots")
     }
-    fn apply_plan(
+    fn execute_command(
         &mut self,
         _desktop: &DesktopView,
-        _plan: &axial_management::Plan,
-    ) -> Vec<Action> {
-        unreachable!("only managers issuing Action::Management apply plans")
+        _state: &axial_management::State,
+        _command: &str,
+    ) -> std::result::Result<(axial_management::Plan, Vec<Action>), String> {
+        unreachable!("only managers issuing Action::Management execute commands")
     }
 
     fn add_seat(&mut self);

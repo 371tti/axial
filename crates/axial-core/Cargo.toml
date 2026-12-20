@@ -4,7 +4,6 @@ version = "0.1.1"
 edition = "2024"
 
 [dependencies]
-axial-wmc = { path = "../axial-wmc" }
 serde_json = "1"
 bitflags = "2"
 dbus = "0.9"

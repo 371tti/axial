@@ -32,8 +32,8 @@ Axis-aligned rectangles are the basic unit, composited with the GPU Graphics Pip
 | `axial-core` | EventLoop, WM API, render input generation, coordination of rendering and presentation |
 | `axial-wm` | Layout, Interaction, Camera, Animation, Policy |
 | `axial-management` | World snapshots, placement requests, IPC format and validation |
-| `axial-wmc` | UI-independent search and completion, parsing, placement calculation, execution requests |
-| `axial-wmc-ui` | Separate-process Wayland input panel and placement preview |
+| `axial-wm::command` | UI-independent search and completion, parsing, placement calculation, execution requests |
+| `axial-ui` | Separate-process Wayland input panel and placement preview |
 | `axial-desktop` | Local Viewport access, Wayland transfer and Seat input shared by RD and MCP |
 | `axial-mcp` | Separate stdio server launched by an MCP host for screen observation, input, camera control and window management |
 | `axial-rd-server` / `axial-rd-client` | Remote connections, input transport, video encoding and decoding |

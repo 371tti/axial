@@ -478,13 +478,13 @@ mod tests {
         let mut input = "pid:18".to_string();
         let c = &complete(&input, input.len(), &ws)[0];
         input.replace_range(c.range.clone(), &c.reference);
-        let state = crate::State {
+        let state = axial_management::State {
             grid: [1; 2],
             windows: ws.clone(),
             ..Default::default()
         };
         assert_eq!(
-            crate::resolve(&format!("move {input}"), &state)
+            super::super::resolve(&format!("move {input}"), &state)
                 .expect("completed move")
                 .tiles[0]
                 .id,

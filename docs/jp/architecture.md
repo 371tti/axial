@@ -32,8 +32,8 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-core` | EventLoop、WM API、描画入力生成、描画・表示の調停 |
 | `axial-wm` | Layout、Interaction、Camera、Animation、Policy |
 | `axial-management` | World のスナップショット、配置要求、IPC の形式と検証 |
-| `axial-wmc` | UI 非依存の検索・補完、構文解析、配置計算、実行要求 |
-| `axial-wmc-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
+| `axial-wm::command` | UI 非依存の検索・補完、構文解析、配置計算、実行要求 |
+| `axial-ui` | 別プロセスの Wayland 入力パネルと配置プレビュー |
 | `axial-desktop` | RD と MCP が共有するローカルの Viewport 取得、Wayland 転送、Seat 入力 |
 | `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画面の観察、入力、カメラとウィンドウの操作 |
 | `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の符号化と復号 |

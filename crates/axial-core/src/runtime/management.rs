@@ -206,9 +206,8 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn execute_command(&mut self, state: &State, command: &str) -> Result<Plan> {
-        let plan = axial_wmc::resolve(command, state)?;
         let view = self.desktop.view_for(&self.control, state.viewport);
-        let actions = self.wm.apply_plan(&view, &plan);
+        let (plan, actions) = self.wm.execute_command(&view, state, command)?;
         self.actions(actions)?;
         Ok(plan)
     }

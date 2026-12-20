@@ -1,6 +1,7 @@
 mod animation;
 mod appearance;
 mod bindings;
+pub mod command;
 mod geometry;
 mod keys;
 mod placement;
@@ -352,14 +353,20 @@ impl WindowManager for AxialWm {
         self.snapshot(desktop)
     }
 
-    fn apply_plan(&mut self, desktop: &DesktopView, plan: &axial_management::Plan) -> Vec<Action> {
+    fn execute_command(
+        &mut self,
+        desktop: &DesktopView,
+        state: &axial_management::State,
+        command: &str,
+    ) -> Result<(axial_management::Plan, Vec<Action>), String> {
+        let plan = command::resolve(command, state)?;
         let tiles = plan
             .tiles
             .iter()
             .filter_map(|tile| Some((tile.id?, tile.rect)));
         let mut actions = Vec::new();
         self.apply(desktop, plan.kind, tiles, &mut actions);
-        actions
+        Ok((plan, actions))
     }
 
     fn set_viewport(&mut self, id: usize, rect: Rect) {

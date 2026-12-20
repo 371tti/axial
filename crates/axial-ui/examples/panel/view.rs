@@ -1,6 +1,6 @@
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, components::sized_icon, icons};
-use axial_wmc::{Candidate, Palette, Plan, Rect, State};
+use axial_wm::command::{Candidate, Palette, Plan, Rect, State};
 
 pub fn scheme(palette: Palette) -> ColorScheme {
     let color = |[r, g, b]: [f64; 3]| Color::new(r as f32, g as f32, b as f32, 1.0);

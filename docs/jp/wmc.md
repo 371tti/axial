@@ -6,7 +6,7 @@
 
 ## 起動と設定
 
-起動した Seat と、その時点で割り当てられた Viewport を操作対象に固定する。実画面とリモートの仮想画面で同じ規則を使う。標準構成では Axial が自身を別プロセスとして起動し、`axial-wmc-ui` のエントリポイントを実行する。UI は対象出力の Overlay Layer に KeyboardInteractivity::Exclusive で表示する。プレビューを World に登録しない。終了時は Wayland 接続の切断でレイヤーを取り除く。
+起動した Seat と、その時点で割り当てられた Viewport を操作対象に固定する。実画面とリモートの仮想画面で同じ規則を使う。標準構成では Axial が自身を別プロセスとして起動し、`axial-ui` のエントリポイントを実行する。UI は対象出力の Overlay Layer に KeyboardInteractivity::Exclusive で表示する。プレビューを World に登録しない。終了時は Wayland 接続の切断でレイヤーを取り除く。
 
 設定は既定で `~/.config/axial/` に置く。
 
@@ -20,9 +20,9 @@
 <a id="panel"></a>
 ## 展開式パネル（#108・単体プレビュー）
 
-`cargo run -p axial-wmc-ui --example panel` で試作を別ウィンドウに開く。下のボタンまたは ↑ / ↓ で空欄・検索・左右分割・入れ子を切り替える。Tab / Shift + Tab またはクリックで候補を選び、Esc で閉じる。サンプルの Window に対して補完と配置計算のみを行う。Enter での実行は無効で、通常の WMC はまだ Cairo 版を使う。
+`cargo run -p axial-ui --example panel` で試作を別ウィンドウに開く。下のボタンまたは ↑ / ↓ で空欄・検索・左右分割・入れ子を切り替える。Tab / Shift + Tab またはクリックで候補を選び、Esc で閉じる。サンプルの Window に対して補完と配置計算のみを行う。Enter での実行は無効で、通常の WMC はまだ Cairo 版を使う。
 
-`axial-wmc-ui` の描画を [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland Shell と Material 3 Expressive（`anti-webui-md3e`）で置き換える。UI は入力・選択・表示を管理し、検索・補完・配置計算は `axial-wmc`、確定と Seat ごとの履歴は Core に残す。既存の非公開パイプを使う。移行後は旧 Cairo パネルを削除する。
+`axial-ui` の描画を [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland Shell と Material 3 Expressive（`anti-webui-md3e`）で置き換える。UI は入力・選択・表示を管理し、検索・補完・配置計算は `axial-wm::command`、確定と Seat ごとの履歴は Core に残す。既存の非公開パイプを使う。移行後は旧 Cairo パネルを削除する。
 
 起動ごとに一つの専用 Wayland 接続と一つの Overlay を使う。対象出力を明示し、[所有 Seat への配送](wayland.md#入力に使う-seat-が一つの接続)でクリックなしに入力を受ける。Seat の選択処理を UI に持たせない。同じ Seat で二重起動しない。キャンセル時は起動元の有効なフォーカスに戻し、適用時はコマンドの結果を優先する。
 

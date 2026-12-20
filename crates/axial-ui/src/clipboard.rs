@@ -170,7 +170,7 @@ impl Dispatch<WlDataSource, String> for App {
                 let text = text.clone();
                 thread::spawn(move || {
                     if let Err(e) = File::from(fd).write_all(text.as_bytes()) {
-                        eprintln!("axial-wmc: clipboard write: {e}");
+                        eprintln!("axial-ui: clipboard write: {e}");
                     }
                 });
             }

@@ -3,7 +3,7 @@ mod view;
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
-use axial_wmc::{Rect, State, Window, complete_command, resolve};
+use axial_wm::command::{Rect, State, Window, complete_command, resolve};
 use std::rc::Rc;
 
 const EXAMPLES: [&str; 4] = [
