@@ -45,6 +45,7 @@ fn settings_page(name: &str) -> Option<Page> {
     match name {
         "info" => Some(Page::Info),
         "settings" => Some(Page::Appearance),
+        "applications" => Some(Page::Programs),
         "shaders" => Some(Page::Shaders),
         _ => None,
     }

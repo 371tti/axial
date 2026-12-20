@@ -1,108 +1,65 @@
 use super::*;
-use serde::{Serialize, de::DeserializeOwned};
 
-// Text is literal for single settings. Command vectors and binding maps keep
-// their structure (including spaces in arguments and trailing spaces in WMC).
-fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
+fn field(
     draft: Draft,
-    placeholder: Option<&'static str>,
     label: &'static str,
     hint: &'static str,
-    read: impl Fn(&Preferences) -> &T + Copy + 'static,
-    set: impl Fn(&mut Preferences, T) + Copy + 'static,
+    placeholder: Option<&'static str>,
+    read: impl Fn(&Preferences) -> String + Copy + 'static,
+    set: impl Fn(&mut Preferences, String) + Copy + 'static,
 ) -> Div {
-    use serde_json::Value;
-    let json = move |p: &Preferences| serde_json::to_value(read(p)).expect("serializable setting");
-    let structured = matches!(
-        json(&draft.defaults.get_untracked()),
-        Value::Array(_) | Value::Object(_)
-    );
-    let input = entry(
-        draft,
-        placeholder,
-        move |p| match json(p) {
-            Value::String(s) => s,
-            Value::Null => String::new(),
-            v => v.to_string(),
-        },
-        move |text| {
-            let parsed = if structured {
-                serde_json::from_str(text)
-            } else if text.is_empty() && matches!(json(&draft.defaults.get()), Value::Null) {
-                serde_json::from_value(Value::Null)
-            } else {
-                serde_json::from_value(Value::String(text.into()))
-            }
-            .map_err(|e| format!("{label} — {e}"))?;
-            draft.change(|p| set(p, parsed));
-            Ok(())
-        },
-    )
-    .w(if structured { 380. } else { 224. });
-    let reset = reset(
-        draft,
-        move |p, d| read(p) != read(d),
-        move |p, d| set(p, read(d).clone()),
-    );
-    let title = row().gap(4_f32).child(label).child(reset);
-    let caption = div()
-        .flex()
-        .flex_col()
-        .gap(2_f32)
-        .flex_1()
-        .min_w(160.)
-        .child(title)
-        .child(
-            div()
-                .text_size(13_f32)
-                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .child(hint),
-        );
-    if structured {
-        div()
-            .flex()
-            .flex_col()
-            .gap(12_f32)
-            .child(caption)
-            .child(input.w_full())
-    } else {
-        row().flex_wrap().gap(12_f32).child(caption).child(input)
-    }
+    let input = entry(draft, placeholder, read, move |text| {
+        draft.change(|p| set(p, text.into()));
+        Ok(())
+    });
+    row()
+        .flex_none()
+        .flex_wrap()
+        .gap(12_f32)
+        .dyn_style(|s| s.bg(color_scheme().surface_container))
+        .rounded(12_f32)
+        .px(18_f32)
+        .py(14_f32)
+        .child(description(label, hint))
+        .child(reset(
+            draft,
+            move |p, d| read(p) != read(d),
+            move |p, d| set(p, read(d)),
+        ))
+        .child(input.w(224.))
 }
 
 pub(super) fn section(draft: Draft, page: Page) -> Div {
     let mut list = div().flex().flex_col().gap(3_f32);
-    let placeholder = (page == Page::Shaders).then_some("Built-in");
     macro_rules! item {
-        ($label:literal, $hint:literal, $($part:ident).+) => {
-            list = list.child(div().flex_none().dyn_style(|s| s.bg(color_scheme().surface_container)).rounded(12_f32).px(18_f32).py(14_f32)
-                .child(field(draft,placeholder,$label,$hint,|p| &p.$($part).+,|p,v| p.$($part).+ = v)));
+        ($label:literal, $hint:literal, shortcuts.$key:ident) => {
+            list = list.child(field(
+                draft,
+                $label,
+                $hint,
+                None,
+                |p| p.shortcuts.$key.clone(),
+                |p, v| p.shortcuts.$key = v,
+            ));
+        };
+        ($label:literal, $hint:literal, shaders.$key:ident) => {
+            list = list.child(field(
+                draft,
+                $label,
+                $hint,
+                Some("Built-in"),
+                |p| {
+                    p.shaders
+                        .$key
+                        .as_ref()
+                        .map_or_else(String::new, |path| path.display().to_string())
+                },
+                |p, v| p.shaders.$key = (!v.is_empty()).then(|| v.into()),
+            ));
         };
     }
     let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(title));
     match page {
-        Page::Programs => {
-            item!(
-                "Terminal",
-                "Executable and arguments as a JSON array",
-                terminal
-            );
-            item!(
-                "Screenshot editor",
-                "Receives PNG on stdin. Use [] to save directly.",
-                shortcuts.screenshot_editor
-            );
-            item!(
-                "Launch and media keys",
-                "JSON object. Bind a key to an argument array, a media action or null.",
-                shortcuts.commands
-            );
-            item!(
-                "Command palette",
-                "JSON object. Preserve trailing spaces in the initial commands.",
-                shortcuts.wmc
-            );
-        }
         Page::Shaders => {
             list = list.child(
                 div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).px(8_f32).mb(12_f32)

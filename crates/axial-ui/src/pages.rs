@@ -52,7 +52,8 @@ fn guide(section: Page) -> String {
         Page::Motion => ("アニメーション", "animation"),
         Page::Viewport => ("ウィンドウの起動サイズ", "initial-window-size"),
         Page::Keyboard => ("キーボードと日本語入力", "keyboard-and-japanese-input"),
-        Page::Shortcuts | Page::Programs => ("ショートカット", "shortcuts"),
+        Page::Shortcuts => ("ショートカット", "shortcuts"),
+        Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
         Page::Info => unreachable!("Info links to the project"),
     };

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::live::Draft;
 mod colors;
 mod fields;
+mod programs;
 mod xkb;
 use colors::colors;
 
@@ -15,7 +16,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Viewport => "Viewport preview",
         Page::Keyboard => "Key repeat",
         Page::Shortcuts => "General",
-        Page::Programs => "Programs and bindings",
+        Page::Programs => "Default applications",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -33,7 +34,8 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Motion => easing(prefs),
         Page::Viewport => viewport(prefs),
         Page::Keyboard => keyboard(prefs),
-        Page::Shortcuts | Page::Programs | Page::Shaders => fields::section(prefs, section),
+        Page::Programs => programs::section(prefs),
+        Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
     div()
@@ -51,19 +53,19 @@ fn caption(label: &'static str) -> Div {
         .child(label)
 }
 
-fn description(label: &'static str, hint: &'static str) -> Div {
+fn description(label: impl Into<String>, hint: impl Into<String>) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(4_f32)
         .flex_1()
         .min_w(164.)
-        .child(label)
+        .child(label.into())
         .child(
             div()
                 .text_size(13_f32)
                 .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .child(hint),
+                .child(hint.into()),
         )
 }
 
@@ -88,7 +90,10 @@ fn reset(
                     )
                 })
                 .child(sized_icon(icons::RESTART_ALT, 16.))
-                .on_click(move |_| draft.change(|p| restore(p, &draft.defaults.get_untracked())))
+                .on_click(move |e| {
+                    e.stop_propagation();
+                    draft.change(|p| restore(p, &draft.defaults.get_untracked()));
+                })
         } else {
             div().hidden()
         }
@@ -107,7 +112,7 @@ fn card() -> Div {
 }
 
 fn group(
-    labels: &'static [&'static str],
+    labels: &[&'static str],
     selected: impl Fn(usize) -> bool + Copy + 'static,
     choose: impl Fn(usize) + Copy + 'static,
 ) -> Div {
@@ -117,7 +122,8 @@ fn group(
         let item = row()
             .flex_none()
             .h(40.)
-            .px(16_f32)
+            .relative()
+            .px(20_f32)
             .justify_center()
             .cursor(CursorIcon::Pointer)
             .focusable()
@@ -140,13 +146,16 @@ fn group(
                     }),
                 )
             })
-            .child(text(move || {
-                if active.get() {
-                    format!("✓  {label}")
-                } else {
-                    label.to_string()
-                }
-            }))
+            // Keep the same width when the checkmark appears, including in wrapped groups.
+            .child(
+                div()
+                    .absolute()
+                    .left(5.)
+                    .top(13.)
+                    .dyn_style(move |s| s.opacity(if active.get() { 1_f32 } else { 0_f32 }))
+                    .child(sized_icon(icons::CHECK, 14.)),
+            )
+            .child(label)
             .on_click(move |_| choose(i));
         buttons = buttons.child(item);
     }

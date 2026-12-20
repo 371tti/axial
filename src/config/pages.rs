@@ -303,6 +303,33 @@ mod tests {
     }
 
     #[test]
+    fn application_edits_preserve_arguments_media_overrides_and_palette_spaces() {
+        use axial_wm::{KeyAction, Media};
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, super::super::EXAMPLE).expect("example");
+        let before = update(&path, None).expect("read");
+        let mut next = before.clone();
+        next.shortcuts.commands.remove("Mod+Enter");
+        next.shortcuts.commands.insert(
+            "Mod+E".into(),
+            Some(KeyAction::Launch(vec![
+                "demo".into(),
+                "two words".into(),
+                "#42".into(),
+                String::new(),
+            ])),
+        );
+        next.shortcuts
+            .commands
+            .insert("F13".into(), Some(KeyAction::Media(Media::PlayPause)));
+        next.shortcuts.commands.insert("MicMute".into(), None);
+        next.shortcuts.wmc.insert("Mod+R".into(), "resize ".into());
+        update(&path, Some((before, next.clone()))).expect("apply commands");
+        assert_eq!(update(&path, None).expect("reload"), next);
+    }
+
+    #[test]
     fn writes_relative_shader_paths_and_complex_shortcuts() {
         let dir = tempfile::tempdir().expect("config directory");
         let path = dir.path().join("config.yaml");

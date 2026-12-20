@@ -152,12 +152,21 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
 | Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
-| Applications | Enter terminal and screenshot editor arguments as JSON arrays. Enter launcher, media and WMC bindings as JSON objects. |
+| Applications | Choose [applications and launch keys](#applications-and-launch-keys) for the terminal, screenshots, media controls and command palette. |
 | Shaders | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
 Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once modifiers are released. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
+
+### Applications and launch keys
+
+In **Applications**, select a row and choose **Apply** to confirm. **Cancel** or **Esc** discards the edit. To delete a binding, open its row and choose **Remove**.
+
+- **Terminal** changes the terminal and its shortcut together. The default **Mod + Enter** binding is separate. Edit it under **Launch and media keys**.
+- **Screenshot editor** accepts a command that reads PNG from standard input. Choose **Save directly** for automatic saving. A custom Print Screen binding takes precedence.
+- Under **Launch and media keys → Add**, enter a key such as `Mod+E`. With **Launch**, type the start of an executable name for suggestions. Enter arguments as in `foot --title "My terminal"`. Quote arguments that contain spaces or start with `#`. There is no shell expansion. Choose **Media** for volume and playback controls or **Unbind** to disable a media key’s default action.
+- Under **Command palette → Add**, choose a shortcut and the initial text. Presets such as **Move** include a trailing space so you can type a target immediately.
 
 ### Window corners
 

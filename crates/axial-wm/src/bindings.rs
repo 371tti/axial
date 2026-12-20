@@ -45,6 +45,12 @@ pub struct Shortcuts {
     pub down: String,
 }
 
+impl Shortcuts {
+    pub fn validate(&self) -> Result<(), String> {
+        Bindings::new(self.clone()).map(drop)
+    }
+}
+
 impl Default for Shortcuts {
     fn default() -> Self {
         Self {
@@ -168,7 +174,14 @@ impl Bindings {
                 }
             }
             if let Some(previous) = commands.insert(chord, command) {
-                return Err(format!("shortcut {value:?} conflicts with {previous:?}"));
+                let owner = match previous {
+                    Command::Terminal => "the terminal",
+                    Command::Screenshot(_) => "screenshots",
+                    Command::Custom(_) => "a launch or media shortcut",
+                    Command::Management(_) => "the command palette",
+                    _ => "a window or viewport action",
+                };
+                return Err(format!("{value} is already assigned to {owner}."));
             }
             Ok(())
         };

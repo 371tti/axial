@@ -11,7 +11,7 @@ mod navigation;
 
 pub use axial_management::Length;
 use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
-use bindings::{Bindings, Command, KeyAction, Mode};
+use bindings::{Bindings, Command, Mode};
 use geometry::{GridMotion, Resize, Viewport};
 use std::collections::{BTreeMap, HashMap};
 use std::{ffi::OsString, time::Instant};
@@ -29,7 +29,8 @@ const LEFT: u32 = 0x110;
 pub use animation::AnimationConfig;
 pub use appearance::{DEFAULT_UNFOCUSED_BORDER_COLOR, desktop_palette, fixed_palette};
 use axial_management::Palette;
-pub use bindings::Shortcuts;
+pub use bindings::{KeyAction, Shortcuts};
+pub use media::Media;
 
 /// Only client-initiated XDG moves/resizes depend on a button grab.
 #[derive(Clone, Copy)]
