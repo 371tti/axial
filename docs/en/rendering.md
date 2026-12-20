@@ -103,6 +103,10 @@ Limit writes from rendering to the Color Attachment. Do not introduce arbitrary 
 
 [Border and grid decorations](guide/settings.md#border-and-grid-shaders) use the standard vertex shader and a fixed fragment entry point. Compile the user’s `decorate` function into that entry point at startup. Compilation or interface errors stop startup. Decorations draw within the target rectangle with time fixed at zero, so they participate in partial composition. They do not request frames on their own.
 
+### Custom shader progress (planned)
+
+Axial's settings determine the animation duration. Custom shaders receive linear normalized time from 0 at the start to 1 at the end. A zero duration gives 1 immediately. This value is distinct from the internal Bézier parameter and the eased value.
+
 ### Animation
 
 Interpolate [placement in the World](wm.md#world-and-rect) for display. Input uses the [target placement](wayland.md#input-hit-testing).

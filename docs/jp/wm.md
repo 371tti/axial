@@ -32,6 +32,12 @@ Window は World に置く。特定の Viewport に所属せず、配置、重�
 - 最大化・全画面でも Mod + Ctrl の矢印とマウス、XDG move、WMC の `place` で移動できる。状態と寸法は保ち、復元用 Rect も同量移動する。対話的なリサイズと Swap は通常状態に限定する。
 - 最小化するときは対象だけを World の重なり順の最前面に移して隠す。Mod + Tab は全 Seat 共通で、最後に最小化した Window から順に復元する。WMC やアプリからの最小化も同じ順序に含める。すでに最小化中の Window への再要求では順序を変えない。
 
+### Gap（設計・未実装）
+
+Window の起動・移動・リサイズ・Swap で配置を確定するとき、操作先の等倍 Viewport と Window の目標 Rect を比較する。Viewport の端に接する辺の Gap は 0 とする。Window と Viewport を同時に動かす場合は、両方の移動後の Rect を使う。
+
+確定した四辺の扱いは Window の配置と一緒に保持し、すべての Viewport で共有する。Viewport だけの移動、一時ズーム、別の Seat からの観測では Gap を再判定しない。カメラ操作だけでアプリに新しい寸法を要求しない。
+
 ## Viewport と倍率
 
 `Viewport.rect` は通常時に World から切り出す範囲。幅・高さは出力の設置方向を反映したピクセル寸法と一致させる。例えば 3840×2160 の出力を 90° 回転した場合、Viewport は 2160×3840 となる。Scanout Image のメモリ配置や回転処理とは区別する。

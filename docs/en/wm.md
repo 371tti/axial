@@ -32,6 +32,12 @@ A Window is placed in World. It does not belong to a particular Viewport: its pl
 - Allow Mod + Ctrl with arrows or mouse motion, XDG move and WMC `place` while maximized or fullscreen. Preserve state and size and translate the restore Rect by the same delta. Interactive resizing and Swap require a normal Window.
 - On minimize, move only the target to the front of the World stacking order and hide it. Mod + Tab restores the most recently minimized Window first across all Seats. WMC and application requests follow the same rule. Repeated requests for an already minimized Window leave the order unchanged.
 
+### Gap (planned)
+
+When committing a launch, move, resize or swap, compare the target Window Rect with the operating Viewport at 1:1. Set the gap to zero on each edge that touches the Viewport boundary. When moving the Window and Viewport together, use both destination Rects.
+
+Keep the four edge decisions with the Window placement and share them across all Viewports. Panning the camera alone, temporarily zooming or viewing the Window from another Seat leaves the gaps unchanged. Camera movement alone must never request a new client size.
+
 ## Viewport and Scale
 
 `Viewport.rect` is the range cut from World in normal mode. Its width and height match the output pixel dimensions after applying the output orientation. For example, a 3840×2160 output rotated by 90° has a 2160×3840 Viewport. This is distinct from Scanout Image memory layout and rotation processing.
