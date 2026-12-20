@@ -1,41 +1,37 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
-pub(super) struct Draft {
-    pub base: Signal<Option<Preferences>>,
-    pub values: Signal<Option<Preferences>>,
-    pub message: Signal<String>,
-}
-
-impl Draft {
-    pub fn get(self) -> Preferences {
-        self.values.get().expect("loaded settings")
-    }
-
-    fn change(self, update: impl FnOnce(&mut Preferences)) {
-        let mut next = self.values.get_untracked().expect("loaded settings");
-        update(&mut next);
-        self.values.set(Some(next));
-        self.message
-            .set(if self.base.get_untracked() == Some(next) {
-                String::new()
-            } else {
-                "Unsaved changes".into()
-            });
-    }
-}
+use super::live::Draft;
+mod colors;
+mod fields;
+use colors::colors;
 
 pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
-    let mut body = div().flex().flex_col().w_full().gap(14_f32);
-    if section != Page::Keyboard {
-        body = body.child(preview(c, prefs));
+    let heading = match section {
+        Page::Appearance => "Desktop preview",
+        Page::Motion => "Window animations",
+        Page::Viewport => "Viewport preview",
+        Page::Keyboard => "Key repeat",
+        Page::Shortcuts => "General",
+        Page::Programs => "Programs and bindings",
+        Page::Shaders => "Trusted Slang files · paths are relative to config.yaml",
+        Page::Info => unreachable!("Info has no editor"),
+    };
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(12_f32)
+        .child(caption(c, heading));
+    if matches!(section, Page::Appearance | Page::Motion | Page::Viewport) {
+        body = body.child(preview(c, prefs, section));
     }
     let controls = match section {
         Page::Appearance => colors(c, prefs),
         Page::Motion => easing(c, prefs),
         Page::Viewport => viewport(c, prefs),
         Page::Keyboard => keyboard(c, prefs),
+        Page::Shortcuts | Page::Programs | Page::Shaders => fields::section(c, prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
     div()
@@ -45,86 +41,168 @@ pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
         .child(body.child(controls))
 }
 
+fn caption(c: ColorScheme, label: &'static str) -> Div {
+    div()
+        .pl(8_f32)
+        .text_size(14_f32)
+        .text_color(c.primary)
+        .child(label)
+}
+
+fn description(label: &'static str, hint: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(4_f32)
+        .flex_1()
+        .min_w(164.)
+        .child(label)
+        .child(
+            div()
+                .text_size(13_f32)
+                .text_color(anti_webui_md3e::color_scheme().on_surface_variant)
+                .child(hint),
+        )
+}
+
+fn reset(
+    draft: Draft,
+    changed: impl Fn(&Preferences, &Preferences) -> bool + 'static,
+    restore: impl Fn(&mut Preferences, &Preferences) + Copy + 'static,
+) -> Div {
+    let dirty = memo(move || changed(&draft.get(), &draft.defaults.get()));
+    div().flex_none().size(28.).child(dyn_view(move || {
+        if dirty.get() {
+            row()
+                .size(28.)
+                .justify_center()
+                .rounded(14_f32)
+                .focusable()
+                .cursor(CursorIcon::Pointer)
+                .hover(|s| s.bg(rgb(0xffffff).with_alpha(0.12)))
+                .child(sized_icon(icons::RESTART_ALT, 16.))
+                .on_click(move |_| draft.change(|p| restore(p, &draft.defaults.get_untracked())))
+        } else {
+            div().hidden()
+        }
+    }))
+}
+
 fn card(c: ColorScheme) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
         .bg(c.surface_container)
-        .p(14_f32)
-        .rounded(20_f32)
-        .gap(6_f32)
+        .p(22_f32)
+        .rounded(22_f32)
+        .gap(16_f32)
 }
 
 fn group(
     labels: &'static [&'static str],
-    selected: impl Fn(usize) -> bool + 'static,
-    choose: impl Fn(usize) + 'static,
+    selected: impl Fn(usize) -> bool + Copy + 'static,
+    choose: impl Fn(usize) + Copy + 'static,
 ) -> Div {
-    connected_button_group(
-        labels.iter().copied(),
-        ButtonStyle::tonal().size(ButtonSize::ExtraSmall),
-        selected,
-        choose,
-    )
+    let c = anti_webui_md3e::color_scheme();
+    let mut buttons = row().flex_wrap().gap(3_f32);
+    for (i, &label) in labels.iter().enumerate() {
+        let active = memo(move || selected(i));
+        let item = row()
+            .flex_none()
+            .h(40.)
+            .px(16_f32)
+            .justify_center()
+            .cursor(CursorIcon::Pointer)
+            .focusable()
+            .text_size(14_f32)
+            .dyn_style(move |s| {
+                if active.get() {
+                    s.bg(c.primary).text_color(c.on_primary).rounded(20_f32)
+                } else {
+                    s.bg(c.surface.mix(c.on_surface, 0.19))
+                        .text_color(c.on_surface)
+                        .rounded(9_f32)
+                }
+            })
+            .hover(move |s| {
+                s.bg(c.primary.mix(c.surface, 0.24))
+                    .text_color(c.on_primary)
+            })
+            .child(text(move || {
+                if active.get() {
+                    format!("✓  {label}")
+                } else {
+                    label.to_string()
+                }
+            }))
+            .on_click(move |_| choose(i));
+        buttons = buttons.child(item);
+    }
+    buttons
 }
 
-// Only the field owns incomplete text. The preview and Save always use the committed draft.
+// MD3E exposes submit on the field, but focus belongs to its inner editor.
+// Attach to that editor without relying on the number or ordering of wrappers.
+fn watch_editor(field: View, on_focus: impl Fn(bool) + 'static) {
+    use anti_webui::core::tree::with_doc;
+    with_doc(|doc| {
+        let mut nodes = vec![field.0];
+        while let Some(id) = nodes.pop() {
+            let node = doc.get_mut(id).expect("mounted field");
+            if node.is_edit() {
+                let focus = node.listeners.focus.take().expect("MD3E focus listener");
+                node.listeners.focus = Some(Rc::new(move |focused| {
+                    focus(focused);
+                    on_focus(focused);
+                }));
+                return;
+            }
+            nodes.extend_from_slice(&node.children);
+        }
+        unreachable!("a text field contains an editor");
+    });
+}
+
+// Keep incomplete edits local until Enter or blur.
 fn entry(
     draft: Draft,
-    read: impl Fn(Preferences) -> String + 'static,
+    read: impl Fn(&Preferences) -> String + 'static,
     commit: impl Fn(&str) -> Result<(), String> + 'static,
-) -> TextInput {
-    let c = anti_webui_md3e::color_scheme();
+) -> Div {
+    use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
     let input = node_ref();
-    let first_click = signal(true);
+    let current = memo(move || read(&draft.get()));
     let value = signal(String::new());
-    let current = memo(move || read(draft.get()));
     effect(move || value.set_if_changed(current.get()));
-    text_input()
-        .node_ref(input)
-        .value(value)
-        .w(82.)
-        .h(32.)
-        .px(8_f32)
-        .rounded(8_f32)
-        .bg(c.surface)
-        .text_color(c.on_surface)
-        .caret_color(c.primary)
-        .border(1_f32)
-        .border_color(c.outline_variant)
-        .focused(move |s| s.border_color(c.primary))
-        .on_submit(move |_| input.blur())
-        .on_pointer_down(move |e| {
-            if first_click.get_untracked() && e.button == Some(PointerButton::Primary) {
-                let text = value.get_untracked();
-                input.set_text(&text, (0, text.len()));
+    let field = outlined_text_field(
+        value,
+        TextFieldStyle::new().on_submit(move |_| input.blur()),
+    )
+    .w_full()
+    .node_ref(input)
+    .on_key_down(move |e| {
+        if e.key == Key::Named(NamedKey::Escape) {
+            e.prevent_default();
+            value.set(current.get());
+            input.blur();
+        }
+    })
+    .into_view();
+    watch_editor(field, move |focused| {
+        let text = value.get_untracked();
+        if !focused && text != current.get() {
+            if let Err(error) = commit(text.trim()) {
+                draft.message.set(error);
             }
-            first_click.set(false);
-        })
-        .on_key_down(move |e| {
-            first_click.set(false);
-            if e.key == Key::Named(NamedKey::Escape) {
-                e.prevent_default();
-                value.set(current.get());
-                input.blur();
-            }
-        })
-        .on_focus_change(move |focused| {
-            let text = value.get_untracked();
-            first_click.set(focused);
-            if !focused && text != current.get() {
-                if let Err(error) = commit(text.trim()) {
-                    draft.message.set(error);
-                }
-                value.set(current.get());
-            }
-        })
+            value.set(current.get());
+        }
+    });
+    div().flex_none().w(92.).child(field)
 }
 
 #[derive(Clone, Copy)]
 enum Scale {
-    Channel,
     CurveX,
     CurveY,
     Percent(f32),
@@ -137,12 +215,11 @@ fn slider(
     draft: Draft,
     label: &'static str,
     scale: Scale,
-    read: impl Fn(Preferences) -> f64 + Copy + 'static,
+    read: impl Fn(&Preferences) -> f64 + Copy + 'static,
     write: impl Fn(&mut Preferences, f64) + Copy + 'static,
 ) -> Div {
     // Sliders cover common values. Text input also accepts overshoot and longer repeat delays.
     let (range, unit) = match scale {
-        Scale::Channel => (0.0..=255.0, ""),
         Scale::CurveX => (0.0..=1.0, ""),
         Scale::CurveY => (-1.0..=2.0, ""),
         Scale::Percent(min) => (min..=100., "%"),
@@ -152,7 +229,7 @@ fn slider(
     };
     let curve = matches!(scale, Scale::CurveX | Scale::CurveY);
     let value = Binding::new(
-        move || read(draft.get()) as f32,
+        move || read(&draft.get()) as f32,
         move |v: f32| {
             let v = if curve {
                 (v * 100.).round() / 100.
@@ -198,9 +275,16 @@ fn slider(
     let r = row()
         .gap(10_f32)
         .child(
-            div()
-                .w(if unit.is_empty() { 26. } else { 118. })
-                .child(label),
+            row()
+                .flex_none()
+                .w(if unit.is_empty() { 54. } else { 148. })
+                .gap(4_f32)
+                .child(label)
+                .child(reset(
+                    draft,
+                    move |p, d| read(p) != read(d),
+                    move |p, d| write(p, read(d)),
+                )),
         )
         .child(
             styled_slider(value, SliderStyle::new().range(range).track(6.0))
@@ -211,80 +295,32 @@ fn slider(
     if unit.is_empty() {
         r
     } else {
-        r.child(div().w(50.).text_size(13_f32).child(unit))
+        r.child(div().w(48.).text_size(13_f32).child(unit))
     }
-}
-
-fn colors(c: ColorScheme, draft: Draft) -> Div {
-    let mut swatches = row().gap(8_f32).flex_wrap();
-    for color in [
-        None,
-        Some([0.48, 0.65, 1.]),
-        Some([0.75, 0.62, 1.]),
-        Some([1., 0.58, 0.68]),
-        Some([1., 0.74, 0.45]),
-        Some([0.41, 0.87, 0.66]),
-    ] {
-        let [r, g, b] = color.unwrap_or(Palette::default().accent);
-        swatches = swatches.child(
-            row()
-                .justify_center()
-                .rounded(17_f32)
-                .size(34.0)
-                .bg(Color::new(r as f32, g as f32, b as f32, 1.))
-                .text_size(18_f32)
-                .text_color(rgb(0x17202b))
-                .child(text(move || {
-                    let p = draft.get();
-                    if !p.relative && p.accent == color {
-                        "✓"
-                    } else {
-                        ""
-                    }
-                }))
-                .on_click(move |_| {
-                    draft.change(|p| {
-                        p.relative = false;
-                        p.accent = color;
-                    })
-                }),
-        );
-    }
-    let modes = group(
-        &["Fixed", "Desktop"],
-        move |i| draft.get().relative == (i == 1),
-        move |i| draft.change(|p| p.relative = i == 1),
-    );
-    let relative = memo(move || draft.get().relative);
-    let options = row()
-        .gap(10_f32)
-        .flex_wrap()
-        .child("Accent")
-        .child(swatches)
-        .child(div().flex_1())
-        .child(modes);
-    card(c).child(options).child(dyn_view(move || {
-        if relative.get() {
-            return div()
-                .text_color(c.on_surface_variant)
-                .child("Uses the desktop color scheme and accent when available.");
-        }
-        let mut channels = div().flex().flex_col().gap(4_f32);
-        for (i, label) in ["R", "G", "B"].into_iter().enumerate() {
-            channels = channels.child(slider(
-                draft,
-                label,
-                Scale::Channel,
-                move |p| (p.accent.unwrap_or(Palette::default().accent)[i] * 255.).round(),
-                move |p, v| p.accent.get_or_insert(Palette::default().accent)[i] = v / 255.,
-            ));
-        }
-        channels
-    }))
 }
 
 fn easing(c: ColorScheme, draft: Draft) -> Div {
-    let mut sliders = div().flex().flex_col().flex_1().min_w(220.);
+    let presets = [
+        draft.defaults.get_untracked().animation.easing,
+        [0., 0., 1., 1.],
+        [0.42, 0., 1., 1.],
+        [0., 0., 0.58, 1.],
+        [0.42, 0., 0.58, 1.],
+        [0.34, 1.56, 0.64, 1.],
+    ];
+    let presets = group(
+        &[
+            "Default",
+            "Linear",
+            "Ease in",
+            "Ease out",
+            "Ease in-out",
+            "Overshoot",
+        ],
+        move |i| draft.get().animation.easing == presets[i],
+        move |i| draft.change(|p| p.animation.easing = presets[i]),
+    );
+    let mut sliders = div().flex().flex_col().gap(8_f32).flex_1().min_w(296.);
     for (i, label) in ["X1", "Y1", "X2", "Y2"].into_iter().enumerate() {
         let scale = if i % 2 == 0 {
             Scale::CurveX
@@ -301,8 +337,8 @@ fn easing(c: ColorScheme, draft: Draft) -> Div {
     }
     let curve = svg()
         .view_box(-4., -30., 168., 160.)
-        .w(178.)
-        .h(160.)
+        .w(218.)
+        .h(200.)
         .child(
             svg::path("M0 0 H160 V100 H0 Z M0 100 L160 0")
                 .stroke(c.outline_variant)
@@ -324,23 +360,39 @@ fn easing(c: ColorScheme, draft: Draft) -> Div {
             .stroke_width(3_f32)
             .fill_none(),
         );
-    let reset = text_button("Reset").on_click(move |_| {
-        draft.change(|p| p.animation.easing = AnimationConfig::default().easing)
-    });
-    card(c)
+    let reset = reset(
+        draft,
+        |p, d| p.animation.easing != d.animation.easing,
+        |p, d| p.animation.easing = d.animation.easing,
+    );
+    let duration = slider(
+        draft,
+        "Duration",
+        Scale::Duration,
+        |p| p.animation.duration_ms.into(),
+        |p, v| p.animation.duration_ms = v as u16,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(3_f32)
+        .child(card(c).py(14_f32).rounded(10_f32).child(duration))
         .child(
-            row()
-                .child(div().flex_1().text_size(17_f32).child("Animation easing"))
-                .child(reset),
+            card(c).rounded(10_f32).child(
+                row()
+                    .flex_wrap()
+                    .gap(6_f32)
+                    .child("Easing")
+                    .child(reset)
+                    .child(div().flex_1())
+                    .child(presets),
+            ),
         )
-        .child(row().gap(20_f32).flex_wrap().child(curve).child(sliders))
-        .child(slider(
-            draft,
-            "Duration",
-            Scale::Duration,
-            |p| p.animation.duration_ms.into(),
-            |p, v| p.animation.duration_ms = v as u16,
-        ))
+        .child(
+            card(c)
+                .rounded(10_f32)
+                .child(row().gap(26_f32).flex_wrap().child(curve).child(sliders)),
+        )
 }
 
 fn viewport(c: ColorScheme, draft: Draft) -> Div {
@@ -409,7 +461,11 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
             row()
                 .gap(12_f32)
                 .flex_wrap()
-                .child(div().w(116.).child("New window"))
+                .child(row().w(148.).child("New window").child(reset(
+                    draft,
+                    |p, d| p.initial_size != d.initial_size,
+                    |p, d| p.initial_size = d.initial_size,
+                )))
                 .child(size(0))
                 .child("×")
                 .child(size(1))
@@ -427,7 +483,11 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
                 .gap(12_f32)
                 .flex_wrap()
                 .mt(10_f32)
-                .child(div().w(116.).child("Thumbnail FPS"))
+                .child(row().w(148.).child("Thumbnail FPS").child(reset(
+                    draft,
+                    |p, d| p.thumbnail_fps != d.thumbnail_fps,
+                    |p, d| p.thumbnail_fps = d.thumbnail_fps,
+                )))
                 .child(rate)
                 .child(div().flex_1())
                 .child(fps),
@@ -441,44 +501,63 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
 }
 
 fn keyboard(c: ColorScheme, draft: Draft) -> Div {
-    card(c)
+    let repeat = card(c)
         .child(slider(
             draft,
             "Repeat delay",
             Scale::Delay,
-            |p| p.repeat_delay_ms.into(),
-            |p, v| p.repeat_delay_ms = v as i32,
+            |p| p.keyboard.repeat_delay_ms.into(),
+            |p, v| p.keyboard.repeat_delay_ms = v as i32,
         ))
         .child(slider(
             draft,
             "Repeat rate",
             Scale::Rate,
-            |p| p.repeat_rate.into(),
-            |p, v| p.repeat_rate = v as i32,
+            |p| p.keyboard.repeat_rate.into(),
+            |p, v| p.keyboard.repeat_rate = v as i32,
         ))
         .child(
             div()
                 .text_color(c.on_surface_variant)
                 .child("A rate of 0 turns off key repeat."),
-        )
+        );
+    div()
+        .flex()
+        .flex_col()
+        .gap(14_f32)
+        .child(repeat)
+        .child(caption(c, "Keyboard layout"))
+        .child(fields::section(c, draft, Page::Keyboard))
 }
 
-// Only request frames while the sample window is in flight. A replay supersedes the previous run.
-fn tick(start: Signal<Instant>, run: Instant, position: Signal<f32>, animation: AnimationConfig) {
-    request_frame(move |now| {
-        if !start.is_alive() || start.get_untracked() != run {
-            return;
-        }
-        if let Some(sample) = animation.sample(run, now) {
-            position.set(sample.value());
-            tick(start, run, position, animation);
-        } else {
-            position.set(1.);
-        }
-    });
+// Keep the destination on screen. Reverse the arrow only after reaching it.
+#[derive(Clone, Copy)]
+struct Preview {
+    run: Signal<Instant>,
+    position: Signal<f32>,
+    right: Signal<bool>,
 }
 
-fn preview(c: ColorScheme, draft: Draft) -> Div {
+impl Preview {
+    fn tick(self, start: Instant, from: f32, animation: AnimationConfig) {
+        request_frame(move |now| {
+            if !self.run.is_alive() || self.run.get_untracked() != start {
+                return;
+            }
+            let right = self.right.get_untracked();
+            let target = if right { 1. } else { 0. };
+            if let Some(sample) = animation.sample(start, now) {
+                self.position.set(from + (target - from) * sample.value());
+                self.tick(start, from, animation);
+            } else {
+                self.position.set(target);
+                self.right.set(!right);
+            }
+        });
+    }
+}
+
+fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
     let desktop = std::cell::LazyCell::new(|| {
         let palette = shared_signal(None);
         let portal = palette.clone();
@@ -487,17 +566,16 @@ fn preview(c: ColorScheme, draft: Draft) -> Div {
         });
         palette
     });
-    let start = signal(Instant::now());
-    let position = signal(1_f32);
-    let play = move |slow: bool| {
-        let mut animation = draft.get().animation;
-        if slow {
-            animation.duration_ms *= 4;
-        }
+    let sample = Preview {
+        run: signal(Instant::now()),
+        position: signal(if section == Page::Motion { 0. } else { 1. }),
+        right: signal(section == Page::Motion),
+    };
+    let position = sample.position;
+    let play = move || {
         let now = Instant::now();
-        start.set(now);
-        position.set(0.);
-        tick(start, now, position, animation);
+        sample.run.set(now);
+        sample.tick(now, position.get_untracked(), draft.get().animation);
     };
     let motion = memo(move || {
         let a = draft.get().animation;
@@ -507,9 +585,52 @@ fn preview(c: ColorScheme, draft: Draft) -> Div {
     effect(move || {
         motion.get();
         if !initial.replace(false) {
-            set_timeout(Duration::from_millis(160), move || play(false));
+            set_timeout(Duration::from_millis(160), play);
         }
     });
+    if section == Page::Motion {
+        let width = signal(0.);
+        let track = row()
+            .relative()
+            .w_full()
+            .h(78.)
+            .bg(c.surface_container_high)
+            .rounded(16_f32)
+            .overflow_clip()
+            .justify_center()
+            .on_resized(move |w, _| width.set_if_changed(w))
+            .on_click(move |_| play())
+            .cursor(CursorIcon::Pointer)
+            .child(
+                div()
+                    .text_size(14_f32)
+                    .text_color(c.on_surface_variant)
+                    .child("Click to play"),
+            )
+            .child(
+                row()
+                    .absolute()
+                    .top(15.)
+                    .w(86.)
+                    .h(48.)
+                    .rounded(24_f32)
+                    .justify_center()
+                    .bg(c.primary)
+                    .text_color(c.on_primary)
+                    .dyn_style(move |s| s.left(12. + (width.get() - 110.) * position.get()))
+                    .child(dyn_view(move || {
+                        sized_icon(
+                            if sample.right.get() {
+                                icons::ARROW_FORWARD
+                            } else {
+                                icons::ARROW_BACK
+                            },
+                            22.,
+                        )
+                    })),
+            );
+        return card(c).p(18_f32).child(track);
+    }
     let scene = memo(move || {
         let p = draft.get();
         (
@@ -519,7 +640,7 @@ fn preview(c: ColorScheme, draft: Draft) -> Div {
             p.animation.grid_opacity,
         )
     });
-    let sample = div().flex_1().min_w(245.0).child(dyn_view(move || {
+    let sample = div().w_full().child(dyn_view(move || {
         let (relative, accent, zoom, opacity) = scene.get();
         let palette = if relative {
             match desktop.get() {
@@ -536,14 +657,10 @@ fn preview(c: ColorScheme, draft: Draft) -> Div {
         };
         scene_view(scheme(palette), zoom, opacity, position)
     }));
-    let controls = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(5_f32)
-        .child(button("Replay").on_click(move |_| play(false)))
-        .child(text_button("0.25× speed").on_click(move |_| play(true)));
-    card(c).child(row().flex_wrap().gap(10_f32).child(sample).child(controls))
+    card(c)
+        .p(14_f32)
+        .gap(10_f32)
+        .child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
 }
 
 fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) -> Div {
@@ -552,16 +669,16 @@ fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) ->
     let step = (22. * zoom).max(5.);
     for i in -((300. / step) as i32)..=((300. / step) as i32) {
         let d = f64::from(i) * step;
-        write!(grid, "M{} 0v144", 300. + d).expect("grid path");
-        if d.abs() < 72. {
-            write!(grid, "M0 {}h600", 72. + d).expect("grid path");
+        write!(grid, "M{} 0v208", 300. + d).expect("grid path");
+        if d.abs() < 104. {
+            write!(grid, "M0 {}h600", 104. + d).expect("grid path");
         }
     }
     let frame = svg::rect(
         300. * (1. - zoom),
-        72. * (1. - zoom),
+        104. * (1. - zoom),
         600. * zoom,
-        144. * zoom,
+        208. * zoom,
     )
     .stroke(c.primary.with_alpha(0.56))
     .stroke_width(1.2_f32)
@@ -575,16 +692,16 @@ fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) ->
             }
         };
         let y = if active {
-            72. - 36. * zoom
+            104. - 42. * zoom
         } else {
-            72. - 50. * zoom
+            104. - 68. * zoom
         };
         let window = svg::path(move || {
             format!(
                 "M{} {y}h{}v{}h{}Z",
                 x(),
                 160. * zoom,
-                88. * zoom,
+                110. * zoom,
                 -160. * zoom
             )
         })
@@ -616,9 +733,9 @@ fn scene_view(c: ColorScheme, zoom: f64, opacity: f32, position: Signal<f32>) ->
     let (fg, lines) = pane(true);
     row().rounded(12_f32).bg(c.surface).child(
         svg()
-            .view_box(0., 0., 600., 144.)
+            .view_box(0., 0., 600., 208.)
             .w_full()
-            .aspect_ratio(600. / 144.)
+            .aspect_ratio(600. / 208.)
             .child(
                 svg::path(grid)
                     .fill_none()

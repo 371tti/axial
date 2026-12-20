@@ -2,35 +2,38 @@
 use anti_webui::prelude::*;
 use anti_webui_md3e::{
     ColorScheme,
-    components::{
-        ButtonSize, ButtonStyle, SliderStyle, button, connected_button_group, drawer_item,
-        styled_slider, text_button,
-    },
+    components::{SliderStyle, sized_icon, styled_slider, text_button},
     icons,
 };
 use axial_management::{Length, Palette};
 use axial_wm::AnimationConfig;
+mod live;
 mod settings;
 use std::{path::PathBuf, process::Command, rc::Rc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Appearance,
     Motion,
     Viewport,
     Keyboard,
+    Shortcuts,
+    Programs,
+    Shaders,
     Info,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
     pub animation: AnimationConfig,
     pub initial_size: [Length; 2],
     pub thumbnail_fps: Option<u8>,
-    pub repeat_delay_ms: i32,
-    pub repeat_rate: i32,
+    pub keyboard: axial_core::KeyboardConfig,
+    pub shortcuts: axial_wm::Shortcuts,
+    pub terminal: Vec<String>,
+    pub shaders: axial_wm::ShaderConfig,
 }
 
 type Edit = Option<(Preferences, Preferences)>;
@@ -72,14 +75,15 @@ pub fn scheme(palette: Palette) -> ColorScheme {
 pub fn run(
     page: Page,
     path: PathBuf,
+    defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     register_fonts()?;
     App::new()
         .app_id("axial")
         .title("Axial")
-        .size(920, 680)
-        .run(move || view(page, path, edit))
+        .size(1120, 820)
+        .run(move || view(page, Some(path), defaults, edit))
 }
 
 fn row() -> Div {
@@ -88,138 +92,202 @@ fn row() -> Div {
 
 pub fn view(
     page: Page,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Div {
-    let edit = Rc::new(edit);
-    let loaded = edit(None);
-    let initial = loaded.as_ref().ok().copied();
-    let base = signal(initial);
-    let draft = signal(initial);
-    let message = signal(loaded.err().unwrap_or_default());
-    let edits = settings::Draft {
-        base,
-        values: draft,
-        message,
-    };
-    let ready = memo(move || base.get().is_some());
+    let edits = live::Draft::new(defaults, edit, path.as_deref());
     let c = scheme(Palette::default());
     anti_webui_md3e::set_color_scheme(c);
+    anti_webui_md3e::set_density(anti_webui_md3e::Density::Compact);
     let page = signal(page);
     let sections = [
-        (Page::Appearance, "Appearance", icons::PALETTE),
-        (Page::Motion, "Motion", icons::ANIMATION),
-        (Page::Viewport, "Viewport", icons::DESKTOP_WINDOWS),
-        (Page::Keyboard, "Keyboard", icons::KEYBOARD),
-        (Page::Info, "Info", icons::INFO),
+        (
+            Page::Appearance,
+            "Appearance",
+            "Theme and accent color",
+            icons::PALETTE,
+        ),
+        (
+            Page::Motion,
+            "Motion",
+            "Easing and duration",
+            icons::ANIMATION,
+        ),
+        (
+            Page::Viewport,
+            "Viewport",
+            "Grid, zoom and window size",
+            icons::DESKTOP_WINDOWS,
+        ),
+        (
+            Page::Keyboard,
+            "Keyboard",
+            "Layout and key repeat",
+            icons::KEYBOARD,
+        ),
+        (
+            Page::Shortcuts,
+            "Shortcuts",
+            "Window and viewport controls",
+            icons::KEYBOARD_ALT,
+        ),
+        (
+            Page::Programs,
+            "Applications",
+            "Terminal and launch commands",
+            icons::APPS,
+        ),
+        (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
+        (Page::Info, "Info", "Version and project", icons::INFO),
     ];
     let mut menu = div()
-        .w(212.)
+        .w(290.)
         .flex_none()
         .h_full()
         .flex()
         .flex_col()
         .overflow_y_scroll()
-        .bg(c.surface_container)
-        .p(12_f32)
-        .gap(4_f32)
+        .bg(c.surface)
+        .p(14_f32)
+        .gap(3_f32)
         .child(div().flex_none().p(16_f32).child(img(LOGO).w(124.).h(34.)));
-    for (id, label, icon) in sections {
-        menu = menu.child(
-            drawer_item(icon, label, move || page.get() == id).on_click(move |_| page.set(id)),
+    for (id, label, hint, icon) in sections {
+        let tone = match id {
+            Page::Appearance | Page::Motion | Page::Viewport => rgb(0xd4bdf7),
+            Page::Shaders | Page::Info => rgb(0xf5c2b0),
+            _ => rgb(0xb5ceff),
+        };
+        let item = row()
+            .flex_none()
+            .h(64.)
+            .px(14_f32)
+            .gap(12_f32)
+            .focusable()
+            .cursor(CursorIcon::Pointer)
+            .transition(Transition::ms(160).ease_out())
+            .dyn_style(move |s| {
+                if page.get() == id {
+                    s.bg(c.surface.mix(tone, 0.26)).rounded(17_f32)
+                } else {
+                    s.bg(c.surface_container).rounded(8_f32)
+                }
+            })
+            .hover(move |s| s.bg(c.surface_container_high))
+            .child(
+                row()
+                    .size(36.)
+                    .flex_none()
+                    .justify_center()
+                    .rounded(18_f32)
+                    .bg(tone)
+                    .child(
+                        sized_icon(icon, 22.)
+                            .text_color(c.surface)
+                            .transition_of([Prop::FontAxes], Transition::ms(200).ease_out())
+                            .dyn_style(move |s| {
+                                s.font_axis(b"FILL", if page.get() == id { 1. } else { 0. })
+                            }),
+                    ),
+            )
+            .child(
+                div().flex().flex_col().gap(4_f32).child(label).child(
+                    div()
+                        .text_size(12_f32)
+                        .text_color(c.on_surface_variant)
+                        .child(hint),
+                ),
+            )
+            .on_click(move |_| page.set(id));
+        if matches!(id, Page::Keyboard | Page::Shaders) {
+            menu = menu.child(div().flex_none().h(10.));
+        }
+        menu = menu.child(item);
+    }
+    if let Some(path) = path {
+        let open_error = shared_signal(String::new());
+        let status = open_error.clone();
+        let edit_file = row()
+            .focusable()
+            .cursor(CursorIcon::Pointer)
+            .gap(12_f32)
+            .flex_none()
+            .h(56.)
+            .px(14_f32)
+            .rounded(16_f32)
+            .hover(move |s| s.bg(c.surface_container_high))
+            .child(sized_icon(icons::EDIT_DOCUMENT, 22.))
+            .child("Edit config.yaml")
+            .on_click(move |_| {
+                if !path.exists() {
+                    return status.set("Change a setting to create the file first.".into());
+                }
+                open(path.clone(), status.clone());
+            });
+        menu = menu.child(div().flex_1()).child(edit_file).child(
+            div()
+                .text_size(13_f32)
+                .text_color(c.error)
+                .child(text(move || open_error.get())),
         );
     }
-    let open_error = shared_signal(String::new());
-    let status = open_error.clone();
-    let edit_file = drawer_item(icons::EDIT_DOCUMENT, "Edit config.yaml", || false)
-        .pr(6_f32)
-        .whitespace_nowrap()
-        .on_click(move |_| {
-            if !path.exists() {
-                return status.set("Save a change to create the file first.".into());
-            }
-            open(path.clone(), status.clone());
-        });
-    menu = menu.child(div().flex_1()).child(edit_file).child(
-        div()
-            .text_size(13_f32)
-            .text_color(c.error)
-            .child(text(move || open_error.get())),
-    );
-    let apply = move |save| {
-        let change = if save {
-            let Some(old) = base.get() else {
-                return message.set("Reload a valid configuration before saving.".into());
-            };
-            Some((old, edits.get()))
-        } else {
-            None
-        };
-        match edit(change) {
-            Ok(prefs) => {
-                base.set(Some(prefs));
-                draft.set(Some(prefs));
-                message.set(
-                    if save {
-                        "Saved to config.yaml"
-                    } else {
-                        "Reloaded config.yaml"
-                    }
-                    .into(),
-                );
-            }
-            Err(error) => message.set(error),
-        }
-    };
-    let content = dyn_view(move || {
-        let section = page.get();
+    let ready = memo(move || edits.values.get().is_some());
+    let panel = move |(section, ready): (Page, bool)| {
         let title = sections
             .iter()
-            .find(|(id, _, _)| *id == section)
+            .find(|(id, ..)| *id == section)
             .expect("page title")
             .1;
         let panel = div()
-            .w_full()
-            .max_w(660.)
-            .h_full()
+            .absolute()
+            .top(0.)
+            .left(0.)
+            .size_full()
             .flex()
             .flex_col()
-            .gap(16_f32)
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(24_f32)
-                    .child(if section == Page::Info {
-                        concat!("Axial  ", env!("CARGO_PKG_VERSION"))
-                    } else {
-                        title
-                    }),
-            );
+            .gap(20_f32);
         if section == Page::Info {
-            return panel.overflow_y_scroll().child(info(c));
+            return panel
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .text_size(24_f32)
+                        .child(concat!("Axial  ", env!("CARGO_PKG_VERSION"))),
+                )
+                .child(info(c));
         }
-        let reload = apply.clone();
-        let save = apply.clone();
-        let footer = row()
+        let status = div()
+            .flex_1()
+            .max_h(84.)
+            .overflow_y_scroll()
+            .text_size(13_f32)
+            .text_color(c.on_surface_variant)
+            .child(text(move || edits.message.get()));
+        let header = row()
             .flex_none()
-            .gap(8_f32)
-            .child(
-                div()
-                    .flex_1()
-                    .max_h(84.)
-                    .overflow_y_scroll()
-                    .text_color(c.on_surface_variant)
-                    .child(text(move || message.get())),
-            )
-            .child(text_button("Reload").on_click(move |_| reload(false)))
-            .child(button("Save").on_click(move |_| save(true)));
-        let body = if ready.get() {
+            .gap(20_f32)
+            .child(div().text_size(24_f32).child(title))
+            .child(status)
+            .child(dyn_view(move || {
+                if edits.failed.get() {
+                    div().child(text_button("Discard edits").on_click(move |_| edits.reload(true)))
+                } else {
+                    div().hidden()
+                }
+            }));
+        let body = if ready {
             settings::editor(c, edits, section)
         } else {
-            div().flex_1().child("Fix config.yaml, then choose Reload.")
+            div()
+                .flex_1()
+                .child("Fix config.yaml to continue. Changes reload automatically.")
         };
-        panel.child(body).child(footer)
-    });
+        panel.child(header).child(body)
+    };
+    let content = for_each(move || vec![(page.get(), ready.get())], |key| *key, panel)
+        .enter(|s| s.opacity(0_f32).scale(0.95_f32))
+        .exit(|s| s.opacity(0_f32).scale(0.95_f32))
+        .transition(Transition::ms(200).cubic_bezier(0.85, 0.2, 0., 0.9));
     row()
         .size_full()
         .bg(c.surface)
@@ -235,8 +303,8 @@ pub fn view(
                 .flex()
                 .flex_col()
                 .items_center()
-                .p(24_f32)
-                .child(content),
+                .p(28_f32)
+                .child(div().relative().size_full().max_w(920.).child(content)),
         )
 }
 

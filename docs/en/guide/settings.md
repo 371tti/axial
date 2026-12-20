@@ -23,7 +23,7 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 |---|---|
 | `axial [OPTIONS] [-- APP ARGS...]` | Start a session and pass everything after `--` to the application |
 | `axial info` | Show the version, license and GitHub link |
-| `axial settings` | Edit colors, motion, viewport and key repeat settings |
+| `axial settings` | Edit settings that apply without a restart |
 | `axial wmc` | Inspect the panel configuration. Use a session shortcut to open the panel |
 | `axial-rd-server [IP]` | Start the server manually. Defaults to loopback only |
 | `axial-rd-server passwd USER` | Register an RD account or change its password |
@@ -137,18 +137,21 @@ Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pa
 
 Open **Axial → Settings** in the app launcher or press **Mod + /**, type `settings` and press **Enter**. WMC opens the session’s own `config.yaml`. To edit a different file, run `axial settings --config FILE`.
 
-Select a section on the left and adjust its controls on the right. You can type values beside the sliders. Press **Enter** or leave the field to accept an edit. **Esc** restores the field’s previous value.
+Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
 
 | Section | Controls |
 |---|---|
-| Appearance | Choose **Fixed** to pick a swatch or enter RGB values from 0 to 255. Choose **Desktop** to [follow Shell colors](#follow-the-shell-colors). |
-| Motion | Set the four curve coordinates and duration. **Reset** restores only the curve. |
-| Viewport | Set the zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
-| Keyboard | Set the initial delay and repeats per second. A rate of 0 turns off repeat. |
+| Appearance | Choose **Desktop** to [follow Shell colors](#follow-the-shell-colors). In **Fixed**, use the hue bar and shade picker, swatches, or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
+| Motion | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
+| Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
+| Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
+| Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
+| Applications | Enter terminal and screenshot editor arguments as JSON arrays. Enter launcher, media and WMC bindings as JSON objects. |
+| Shaders | Choose Slang files for focus borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-Use **Replay** to preview motion or **0.25× speed** to slow it down. Changes persist across sections. **Save** writes them to disk. **Reload** discards unsaved edits and reads the file again.
+Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once modifiers are released. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
-**Edit config.yaml** opens the same file in your default application. The file uses sRGB components from 0 to 1 for `accent`. Click **Reload** after external edits. To ask the running WM to reload its settings, use `reload` in WMC.
+**Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
 ## Animation
 

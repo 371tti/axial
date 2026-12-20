@@ -1,0 +1,172 @@
+use super::*;
+use std::{path::Path, sync::Arc, time::Duration};
+
+type Update = Rc<dyn Fn(Edit) -> Result<Preferences, String>>;
+
+// The disk snapshot only advances on successful validation and atomic replacement.
+#[derive(Clone, Copy)]
+pub(super) struct Draft {
+    base: Signal<Option<Rc<Preferences>>>,
+    pub values: Signal<Option<Rc<Preferences>>>,
+    pub defaults: Signal<Rc<Preferences>>,
+    pub message: Signal<String>,
+    pub failed: Signal<bool>,
+    edit: Signal<Update>,
+}
+
+impl Draft {
+    pub fn new(
+        defaults: Preferences,
+        edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
+        path: Option<&Path>,
+    ) -> Self {
+        let state = Self {
+            base: signal(None),
+            values: signal(None),
+            defaults: signal(Rc::new(defaults)),
+            message: signal(String::new()),
+            failed: signal(false),
+            edit: signal(Rc::new(edit)),
+        };
+        state.reload(true);
+        if let Some(path) = path {
+            if let Err(error) = watch(path, state) {
+                state.message.set(format!("Cannot watch file. {error}"));
+            }
+            on_close_request(move |event| {
+                if !state.save() {
+                    event.prevent();
+                }
+            });
+        }
+        effect(move || {
+            if state.values.get() != state.base.get_untracked() {
+                // Re-running this effect cancels its previous timer.
+                set_timeout(Duration::from_millis(240), move || {
+                    state.save();
+                });
+            }
+        });
+        state
+    }
+
+    pub fn get(self) -> Rc<Preferences> {
+        self.values.get().expect("loaded settings")
+    }
+
+    pub fn change(self, update: impl FnOnce(&mut Preferences)) {
+        let mut next = self.values.get_untracked().expect("loaded settings");
+        update(Rc::make_mut(&mut next));
+        if self.values.with(|v| v.as_ref() == Some(&next)) {
+            return;
+        }
+        self.message
+            .set(if Some(&next) == self.base.get_untracked().as_ref() {
+                String::new()
+            } else {
+                "Saving…".into()
+            });
+        self.failed.set(false);
+        self.values.set(Some(next));
+    }
+
+    fn save(self) -> bool {
+        let (Some(base), Some(next)) = (self.base.get_untracked(), self.values.get_untracked())
+        else {
+            return true;
+        };
+        if base == next {
+            return true;
+        }
+        match self.edit.get_untracked()(Some(((*base).clone(), (*next).clone()))) {
+            Ok(_) => {
+                self.base.set(Some(next));
+                self.failed.set(false);
+                self.message.set("Saved".into());
+                true
+            }
+            Err(error) => {
+                self.failed.set(true);
+                self.message.set(error);
+                false
+            }
+        }
+    }
+
+    pub fn reload(self, discard: bool) {
+        match self.edit.get_untracked()(None) {
+            Ok(prefs) => {
+                let disk = Some(Rc::new(prefs));
+                if !discard {
+                    let base = self.base.get_untracked();
+                    if disk == base && !self.failed.get_untracked() {
+                        return;
+                    }
+                    if base != self.values.get_untracked() {
+                        self.failed.set(true);
+                        return self
+                            .message
+                            .set("File changed. Discard edits to load the new settings.".into());
+                    }
+                }
+                self.failed.set(false);
+                self.base.set(disk.clone());
+                self.values.set_if_changed(disk);
+                self.message.set(if discard {
+                    String::new()
+                } else {
+                    "Updated from disk".into()
+                });
+            }
+            Err(error) => {
+                self.failed.set(true);
+                self.message.set(error);
+            }
+        }
+    }
+}
+
+fn watch(path: &Path, state: Draft) -> Result<(), Box<dyn std::error::Error>> {
+    use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
+    let parent = path.parent().ok_or("Missing config directory")?;
+    let name = path
+        .file_name()
+        .ok_or("Missing config filename")?
+        .to_owned();
+    std::fs::create_dir_all(parent)?;
+    let file = Arc::new(Inotify::init(InitFlags::IN_CLOEXEC)?);
+    let wd = file.add_watch(
+        parent,
+        Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO | Watch::IN_DELETE,
+    )?;
+    let cleanup = file.clone();
+    on_cleanup(move || {
+        let _ = cleanup.rm_watch(wd);
+    });
+    let notify = ui_channel(move |event: Result<(), String>| match event {
+        Ok(()) => state.reload(false),
+        Err(e) => state.message.set(e),
+    });
+    std::thread::spawn(move || {
+        loop {
+            match file.read_events() {
+                Ok(events) => {
+                    if events.iter().any(|e| e.mask.contains(Watch::IN_IGNORED)) {
+                        break;
+                    }
+                    if events.iter().any(|e| {
+                        e.name.as_ref() == Some(&name) || e.mask.contains(Watch::IN_Q_OVERFLOW)
+                    }) {
+                        notify.send(Ok(()));
+                    }
+                }
+                Err(nix::errno::Errno::EINTR) => continue,
+                Err(error) => {
+                    notify.send(Err(format!("File watch stopped. {error}")));
+                    break;
+                }
+            }
+        }
+    });
+    Ok(())
+}

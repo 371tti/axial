@@ -138,7 +138,7 @@ pub struct OutputMode {
     pub refresh_millihz: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct KeyboardConfig {
     pub layout: String,

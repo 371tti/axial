@@ -4,7 +4,10 @@ version = "0.1.1"
 edition = "2024"
 
 [dependencies]
+axial-core = { path = "../axial-core" }
+nix = { version = "0.31", default-features = false, features = ["inotify"] }
 dirs = "6"
+palette = { version = "0.7", default-features = false, features = ["std"] }
 axial-wm = { path = "../axial-wm" }
 axial-management = { path = "../axial-management" }
 cairo-rs = { version = "0.20", default-features = false }

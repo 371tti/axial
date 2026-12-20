@@ -7,13 +7,16 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-use yaml_edit::{Document, Mapping, Sequence};
+use yaml_edit::{Document, Mapping, Sequence, path::YamlPath};
 
 pub fn open(page: Page, path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     let path = path.or_else(user_path).ok_or("Cannot locate config.yaml")?;
-    pages::run(page, std::path::absolute(&path)?, move |change| {
-        update(&path, change).map_err(|e| e.to_string())
-    })
+    pages::run(
+        page,
+        std::path::absolute(&path)?,
+        preferences(&Config::default()),
+        move |change| update(&path, change).map_err(|e| e.to_string()),
+    )
 }
 
 fn read(path: &Path) -> io::Result<String> {
@@ -33,6 +36,42 @@ fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
     }
 }
 
+fn preferences(cfg: &Config) -> Preferences {
+    Preferences {
+        relative: cfg.theme == Theme::Relative,
+        accent: cfg.accent,
+        animation: cfg.animation,
+        initial_size: cfg.initial_size,
+        thumbnail_fps: cfg.thumbnail_fps,
+        keyboard: cfg.keyboard.clone(),
+        terminal: cfg.terminal.clone(),
+        shortcuts: cfg.shortcuts.clone(),
+        shaders: cfg.shaders.clone(),
+    }
+}
+
+// Use the config types' own field names. Only replace changed leaves, keeping
+// comments and the original style of untouched sections and command maps.
+fn write_section<T: serde::Serialize>(
+    doc: &Document,
+    name: &str,
+    old: &T,
+    new: &T,
+) -> Result<(), Box<dyn Error>> {
+    let old = serde_json::to_value(old)?;
+    let new = serde_json::to_value(new)?;
+    for (key, value) in new.as_object().expect("named configuration fields") {
+        if old[key] != *value {
+            let item: Document = format!("value: {value}\n").parse()?;
+            doc.try_set_path(
+                &format!("{name}.{key}"),
+                item.get("value").ok_or("Invalid YAML value")?,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn update(
     path: &Path,
     change: Option<(Preferences, Preferences)>,
@@ -45,15 +84,7 @@ fn update(
     };
     cfg.validate_accent()?;
     cfg.animation.validate()?;
-    let current = Preferences {
-        relative: cfg.theme == Theme::Relative,
-        accent: cfg.accent,
-        animation: cfg.animation,
-        initial_size: cfg.initial_size,
-        thumbnail_fps: cfg.thumbnail_fps,
-        repeat_delay_ms: cfg.keyboard.repeat_delay_ms,
-        repeat_rate: cfg.keyboard.repeat_rate,
-    };
+    let current = preferences(&cfg);
     let Some((original, next)) = change else {
         return Ok(current);
     };
@@ -123,18 +154,25 @@ fn update(
         cfg.thumbnail_fps = next.thumbnail_fps;
         doc.set("thumbnail_fps", next.thumbnail_fps);
     }
-    if current.repeat_rate != next.repeat_rate || current.repeat_delay_ms != next.repeat_delay_ms {
-        cfg.keyboard.repeat_delay_ms = next.repeat_delay_ms;
-        cfg.keyboard.repeat_rate = next.repeat_rate;
-        section(&doc, "keyboard", |map| {
-            if current.repeat_rate != next.repeat_rate {
-                map.set("repeat_rate", next.repeat_rate);
-            }
-            if current.repeat_delay_ms != next.repeat_delay_ms {
-                map.set("repeat_delay_ms", next.repeat_delay_ms);
-            }
-        });
+    if current.terminal != next.terminal {
+        let command = Sequence::new_flow();
+        for arg in &next.terminal {
+            command.push(arg.as_str());
+        }
+        doc.set("terminal", command);
+        cfg.terminal = next.terminal.clone();
     }
+    macro_rules! section {
+        ($field:ident) => {
+            if current.$field != next.$field {
+                write_section(&doc, stringify!($field), &current.$field, &next.$field)?;
+                cfg.$field = next.$field.clone();
+            }
+        };
+    }
+    section!(keyboard);
+    section!(shortcuts);
+    section!(shaders);
     let output = doc.to_string();
     // Never replace a hand-written file if the lossless edit changed other settings.
     if serde_saphyr::from_str::<Config>(&output)? != cfg {
@@ -179,11 +217,23 @@ mod tests {
                 duration_ms: 320,
             },
             initial_size: [axial_wm::Length::Full; 2],
-            repeat_delay_ms: 450,
-            repeat_rate: 32,
+            keyboard: axial_core::KeyboardConfig {
+                repeat_delay_ms: 450,
+                repeat_rate: 32,
+                layout: "us".into(),
+                model: "pc105".into(),
+                ..old.keyboard.clone()
+            },
+            shortcuts: axial_wm::Shortcuts {
+                close: "Mod+X".into(),
+                wmc: std::collections::BTreeMap::from([("Mod+M".into(), "move ".into())]),
+                ..old.shortcuts.clone()
+            },
+            terminal: vec!["foot".into(), "--title=some title".into()],
+            shaders: old.shaders.clone(),
             thumbnail_fps: Some(10),
         };
-        update(&path, Some((old, new))).expect("edit");
+        update(&path, Some((old.clone(), new.clone()))).expect("edit");
         let saved = read(&path).expect("saved config");
         assert!(saved.contains("# relative follows the XDG Settings portal"));
         assert!(saved.contains("# Move, zoom, resize and visibility transitions"));
@@ -200,13 +250,54 @@ mod tests {
             "animation",
             "thumbnail_fps",
             "keyboard",
+            "terminal",
+            "shortcuts",
         ] {
             assert!(report.changed.contains(&key), "missing live setting {key}");
         }
-        assert!(update(&path, Some((old, old))).is_err());
+        assert!(update(&path, Some((old.clone(), old.clone()))).is_err());
         assert_eq!(update(&path, None).expect("reread"), new);
-        update(&path, Some((new, old))).expect("reset");
+        update(&path, Some((new, old.clone()))).expect("reset");
         assert_eq!(update(&path, None).expect("reset config"), old);
+    }
+
+    #[test]
+    fn invalid_edits_never_replace_the_file() {
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        let source = "theme: fixed # original\n";
+        fs::write(&path, source).expect("write settings");
+        let old = update(&path, None).expect("read settings");
+        let mut next = old.clone();
+        next.shortcuts.terminal = next.shortcuts.close.clone();
+        assert!(update(&path, Some((old.clone(), next))).is_err());
+        assert_eq!(read(&path).expect("unchanged file"), source);
+        let mut next = old.clone();
+        next.shaders.grid = Some("missing.slang".into());
+        assert!(update(&path, Some((old, next))).is_err());
+        assert_eq!(read(&path).expect("unchanged file"), source);
+    }
+
+    #[test]
+    fn writes_relative_shader_paths_and_complex_shortcuts() {
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        let file = "focus.slang";
+        fs::write(
+            dir.path().join(file),
+            include_str!("../../examples/shaders/focus.slang"),
+        )
+        .expect("shader file");
+        let old = update(&path, None).expect("defaults");
+        let mut new = old.clone();
+        new.shaders.focus_border = Some(file.into());
+        new.shortcuts.commands.insert("Calc".into(), None);
+        new.shortcuts.screenshot_editor = vec!["my-editor".into(), "--file".into(), "-".into()];
+        new.accent = Some([33. / 255., 137. / 255., 227. / 255.]);
+        update(&path, Some((old.clone(), new.clone()))).expect("save");
+        assert_eq!(update(&path, None).expect("reload"), new);
+        update(&path, Some((new, old.clone()))).expect("restore defaults");
+        assert_eq!(update(&path, None).expect("reread"), old);
     }
 
     #[test]
@@ -219,10 +310,13 @@ mod tests {
                 easing: [0., 0., 1., 1.],
                 ..old.animation
             },
-            repeat_rate: 0,
-            ..old
+            keyboard: axial_core::KeyboardConfig {
+                repeat_rate: 0,
+                ..old.keyboard.clone()
+            },
+            ..old.clone()
         };
-        update(&path, Some((old, new))).expect("write");
+        update(&path, Some((old.clone(), new.clone()))).expect("write");
         assert_eq!(update(&path, None).expect("read"), new);
         assert!(!read(&path).expect("new config").contains("theme:"));
     }

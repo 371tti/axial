@@ -52,7 +52,7 @@ impl Gesture {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[derive(serde::Serialize, Clone, Debug, Default, PartialEq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShaderConfig {
     pub focus_border: Option<std::path::PathBuf>,

@@ -6,7 +6,7 @@ use std::{
 use dbus::blocking::{Connection, stdintf::org_freedesktop_dbus::Properties};
 use serde::Deserialize;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(serde::Serialize, Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Media {
     VolumeUp,

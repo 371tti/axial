@@ -7,14 +7,14 @@ use serde::Deserialize;
 use crate::keys::{ALT, CTRL, MOD, ModKey, keycode};
 use crate::media::Media;
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(serde::Serialize, Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum KeyAction {
     Media(Media),
     Launch(Vec<String>),
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shortcuts {
     #[serde(rename = "mod")]

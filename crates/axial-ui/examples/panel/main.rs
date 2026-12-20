@@ -56,10 +56,12 @@ fn preview(initial: &str) -> Div {
             animation: axial_wm::AnimationConfig::default(),
             initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
             thumbnail_fps: None,
-            repeat_delay_ms: 600,
-            repeat_rate: 25,
+            keyboard: Default::default(),
+            terminal: vec!["konsole".into(), "--separate".into()],
+            shortcuts: Default::default(),
+            shaders: Default::default(),
         });
-        return pages::view(page, "config.yaml".into(), move |change| {
+        return pages::view(page, None, mock.get(), move |change| {
             if let Some((_, new)) = change {
                 mock.set(new);
             }
@@ -200,7 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [line, file] => {
             let (w, h) = if matches!(line.as_str(), "info" | "settings") {
-                (920, 680)
+                (1120, 820)
             } else {
                 (860, 520)
             };
