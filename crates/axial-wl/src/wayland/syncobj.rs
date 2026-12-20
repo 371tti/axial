@@ -83,6 +83,17 @@ struct Wait {
     fd: OwnedFd,
 }
 
+fn watch_acquire(poll: &OwnedFd, fd: &OwnedFd) -> rustix::io::Result<()> {
+    // A concurrent spawn can retain the readable eventfd past Wait's drop.
+    // Deliver once, while this Wait still owns its fd number.
+    epoll::add(
+        poll,
+        fd,
+        epoll::EventData::new_u64(fd.as_raw_fd() as u64),
+        epoll::EventFlags::IN | epoll::EventFlags::ONESHOT,
+    )
+}
+
 pub(super) struct Sync {
     node: Arc<File>,
     poll: OwnedFd,
@@ -162,12 +173,7 @@ impl Sync {
             return error(sync::Error::ConflictingPoints);
         }
         let fd = match acquire.notification().and_then(|fd| {
-            epoll::add(
-                &self.poll,
-                &fd,
-                epoll::EventData::new_u64(fd.as_raw_fd() as u64),
-                epoll::EventFlags::IN,
-            )?;
+            watch_acquire(&self.poll, &fd)?;
             Ok(fd)
         }) {
             Ok(fd) => fd,
@@ -328,4 +334,28 @@ impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
         let timeline = timeline.data::<Arc<Timeline>>().expect("imported timeline");
         *slot = Some(Point(timeline.clone(), u64::from(hi) << 32 | u64::from(lo)));
     }
+}
+
+#[test]
+fn acquire_is_retired_once_even_if_a_child_still_holds_the_eventfd() -> io::Result<()> {
+    let poll = epoll::create(epoll::CreateFlags::CLOEXEC)?;
+    let fd = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+    watch_acquire(&poll, &fd)?;
+    // Model a concurrent spawn between fork and exec, before CLOEXEC applies.
+    let _inherited = fd.try_clone()?;
+    rustix::io::write(&fd, &1u64.to_ne_bytes())?;
+    let mut events = Vec::with_capacity(1);
+    let mut ready = || -> io::Result<usize> {
+        events.clear();
+        epoll::wait(
+            &poll,
+            rustix::buffer::spare_capacity(&mut events),
+            Some(&Default::default()),
+        )?;
+        Ok(events.len())
+    };
+    assert_eq!(ready()?, 1);
+    drop(fd);
+    assert_eq!(ready()?, 0);
+    Ok(())
 }
