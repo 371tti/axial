@@ -138,7 +138,7 @@ Press **Ctrl + /** to enter a command. Replace `#12` with the window ID. To dist
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
 | Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first. All Seats share this order. |
-| Mod + F / Mod + Shift + F | Toggle maximization / fullscreen |
+| Mod + F | Resize to fill the Viewport grid. You can swap or resize immediately afterward. |
 | Mod + Q | Request a normal close. Hold to force quit |
 | Mod + 0 | Reset the camera to the origin |
 | PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |

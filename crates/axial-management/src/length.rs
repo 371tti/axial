@@ -71,6 +71,11 @@ impl crate::SizeLimits {
         dimensions: [Option<Length>; 2],
     ) -> Result<crate::Rect, &'static str> {
         let lengths = [0, 1].map(|i| dimensions[i].unwrap_or(Length::Pixels(rect.size()[i])));
+        if lengths[0].fills(0) && lengths[1].fills(1) {
+            return self
+                .full(view, grid)
+                .ok_or("Window cannot fill this viewport");
+        }
         let requested = self.requested_size(view, grid, lengths);
         let mut origin = rect.origin();
         let mut size = [0; 2];

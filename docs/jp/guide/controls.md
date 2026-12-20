@@ -138,7 +138,7 @@
 |---|---|
 | Mod + Enter / Home + Enter | Alacritty / 設定した端末（既定は Konsole）を開く |
 | Mod + H / Mod + Tab | 最小化 / 最後に最小化したものから順に復元。順序は全 Seat で共通 |
-| Mod + F / Mod + Shift + F | 最大化 / 全画面を切り替える |
+| Mod + F | 表示範囲いっぱいにリサイズする。直後に Swap や再リサイズができる |
 | Mod + Q | 選択中のウィンドウに終了を要求。長押しで強制終了 |
 | Mod + 0 | カメラを原点に戻す |
 | PrintScreen | [現在の画面を PNG で保存](sharing.md#スクリーンショット)（grim が必要） |

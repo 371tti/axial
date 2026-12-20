@@ -9,7 +9,7 @@ mod media;
 mod navigation;
 
 pub use axial_management::Length;
-use axial_management::{Rect, WindowAction, WindowChange};
+use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
 use bindings::{Bindings, Command, KeyAction, Mode};
 use geometry::{GridMotion, Resize, Viewport};
 use std::collections::BTreeMap;
@@ -353,7 +353,13 @@ impl WindowManager for AxialWm {
     }
 
     fn apply_plan(&mut self, desktop: &DesktopView, plan: &axial_management::Plan) -> Vec<Action> {
-        self.apply(desktop, plan)
+        let tiles = plan
+            .tiles
+            .iter()
+            .filter_map(|tile| Some((tile.id?, tile.rect)));
+        let mut actions = Vec::new();
+        self.apply(desktop, plan.kind, tiles, &mut actions);
+        actions
     }
 
     fn set_viewport(&mut self, id: usize, rect: Rect) {
@@ -504,6 +510,16 @@ impl WindowManager for AxialWm {
                                 );
                             }
                             actions.push(Action::HoldClose(id));
+                        }
+                    }
+                    Some(Command::ResizeFull) => {
+                        if let Some(id) = desktop.focused_window
+                            && let Some(rect) = desktop
+                                .size_limits(id)
+                                .and_then(|limits| limits.full(view.rect, self.grid))
+                        {
+                            self.finish(desktop, actions);
+                            self.apply(desktop, PlanKind::Layout, [(id.get(), rect)], actions);
                         }
                     }
                     Some(Command::Window(action)) => {

@@ -81,8 +81,7 @@ shortcuts:
 
   # Applications and windows
   terminal: Home+Enter   # Launch the terminal
-  maximize: Mod+F        # Toggle maximization
-  fullscreen: Mod+Shift+F # Toggle fullscreen
+  resize_full: Mod+F     # Resize to the viewport grid and keep the window movable
   close: Mod+Q           # Request a normal close on press
   force_close: Mod+Q     # Hold through the 5-second warning to disconnect and kill
   minimize: Mod+H        # Minimize the focused window

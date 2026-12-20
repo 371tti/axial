@@ -1,6 +1,6 @@
 //! Window placement, stacking and restore state shared by client requests and WMC.
 use super::*;
-use axial_management::{Fill, Plan, PlanKind, State};
+use axial_management::{Fill, PlanKind, State};
 
 pub(super) enum Activation {
     Show,
@@ -44,31 +44,6 @@ impl Window {
 
     pub(super) fn normal(&self) -> bool {
         !self.minimized && self.fill.is_none()
-    }
-
-    fn arrange(
-        &mut self,
-        rect: Rect,
-        kind: PlanKind,
-        animation: AnimationConfig,
-        now: Instant,
-        actions: &mut Vec<Action>,
-    ) {
-        if kind == PlanKind::Place && self.fill.is_some() {
-            assert!(
-                self.reposition(rect, animation, now),
-                "validated restore rectangle"
-            );
-        } else {
-            let configure = self.fill.take().is_some() || self.rect.size() != rect.size();
-            self.set_rect(rect, animation, now);
-            if configure {
-                actions.push(self.configure(normal_state()));
-            }
-        }
-        if self.minimized {
-            self.set_minimized(false, actions);
-        }
     }
 
     pub(super) fn reposition(
@@ -463,34 +438,49 @@ impl AxialWm {
         }
     }
 
-    // Runtime has validated the entire batch against this event-loop turn's state.
-    pub(super) fn apply(&mut self, desktop: &DesktopView, plan: &Plan) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let mut group = Vec::new();
+    // All targets and size constraints were resolved before any window changes.
+    pub(super) fn apply(
+        &mut self,
+        desktop: &DesktopView,
+        kind: PlanKind,
+        tiles: impl IntoIterator<Item = (u64, Rect)>,
+        actions: &mut Vec<Action>,
+    ) {
         let now = Instant::now();
-        for tile in &plan.tiles {
-            let Some(raw) = tile.id else { continue };
-            let window = self
+        let mut group = Vec::new();
+        for (raw, rect) in tiles {
+            let w = self
                 .windows
                 .iter_mut()
                 .find(|w| w.id.get() == raw)
-                .expect("validated tile names a live window");
-            let id = window.id;
-            if let PlanKind::Window(action) = plan.kind {
-                self.window_action(id, action, desktop, &mut actions);
-                return actions;
+                .expect("live placement target");
+            let id = w.id;
+            match kind {
+                PlanKind::Window(action) => {
+                    return self.window_action(id, action, desktop, actions);
+                }
+                PlanKind::Move(_) => {
+                    return self.show(id, desktop, actions);
+                }
+                PlanKind::Place | PlanKind::Layout => {}
             }
-            if let PlanKind::Move(_) = plan.kind {
-                self.show(id, desktop, &mut actions);
-                return actions;
+            let restore = kind == PlanKind::Layout && w.fill.take().is_some();
+            let resize = w.rect.size() != rect.size();
+            assert!(
+                w.reposition(rect, self.animation, now),
+                "validated restore rectangle"
+            );
+            if restore || resize {
+                actions.push(w.configure(normal_state()));
             }
-            window.arrange(tile.rect, plan.kind, self.animation, now, &mut actions);
-            group.push(id);
+            if w.minimized {
+                w.set_minimized(false, actions);
+            }
+            group.push(w.id);
         }
         let focus = *group.last().expect("validated layout includes a window");
         self.raise_group(group);
         actions.push(Action::Redraw);
         actions.push(Action::Focus(Some(focus)));
-        actions
     }
 }

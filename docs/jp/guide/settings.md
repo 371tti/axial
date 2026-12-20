@@ -86,8 +86,7 @@ xwayland: true
 terminal: [konsole, --separate]
 shortcuts:
   terminal: Mod+Shift+Enter
-  maximize: Mod+F
-  fullscreen: Mod+Shift+F
+  resize_full: Mod+F
   minimize: Mod+H
   restore: Mod+Tab
   close: Mod+Q
