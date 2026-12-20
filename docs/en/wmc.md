@@ -47,7 +47,9 @@ Use one dedicated Wayland connection and one Overlay per launch. Select the targ
 
 ## Colors
 
-With `theme: relative`, Axial sends the [desktop colors](guide/settings.md#follow-the-shell-colors) over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the desktop palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
+Settings and Info use the current draft and subscribe to [desktop colors](guide/settings.md#follow-the-shell-colors) through the XDG Settings portal in `theme: relative` mode. Settings and WMC share the same contrast adjustment for backgrounds and accents. These adjustments affect only the UI. Swatches and preview borders use the original colors.
+
+Axial sends the fixed or desktop palette over the existing WMC channel at launch and on changes. Color changes alone leave the placement preview revision unchanged. Resolve each color from the individual override in `wmc.yaml`, then `palette_file`, the Axial palette, and finally the default. Report an unreadable explicit `palette_file` or invalid colors as a configuration error. WMC needs no file watcher or Shell-specific IPC.
 
 Axial resolves the font, background, text and accent colors for viewport and cursor labels from the default `wmc.yaml` using the same precedence. It redraws existing labels on configuration reload and desktop palette changes.
 

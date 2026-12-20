@@ -167,7 +167,7 @@ fn toggle(options: &str, choice: &Choice, entries: &[Choice]) -> String {
     codes.join(",")
 }
 
-pub(super) fn section(c: ColorScheme, draft: Draft) -> Div {
+pub(super) fn section(draft: Draft) -> Div {
     let mut list = div().flex().flex_col().gap(3_f32);
     for (field, title, hint) in [
         (Field::Layout, "Layout", "Key mapping, e.g. jp or us"),
@@ -212,7 +212,7 @@ pub(super) fn section(c: ColorScheme, draft: Draft) -> Div {
                 .flex_wrap()
                 .flex_none()
                 .gap(12_f32)
-                .bg(c.surface_container)
+                .dyn_style(|s| s.bg(color_scheme().surface_container))
                 .rounded(12_f32)
                 .px(18_f32)
                 .py(14_f32)
@@ -223,20 +223,14 @@ pub(super) fn section(c: ColorScheme, draft: Draft) -> Div {
                 .child(dialog(
                     move || open.get(),
                     move || open.set(false),
-                    move || picker(c, draft, field, title, open),
+                    move || picker(draft, field, title, open),
                 )),
         );
     }
     list
 }
 
-fn picker(
-    c: ColorScheme,
-    draft: Draft,
-    field: Field,
-    title: &'static str,
-    open: Signal<bool>,
-) -> Div {
+fn picker(draft: Draft, field: Field, title: &'static str, open: Signal<bool>) -> Div {
     let multi = field == Field::Options;
     let header = row()
         .flex_none()
@@ -264,7 +258,7 @@ fn picker(
                     text_button(format!("{} · {code}", i + 1))
                         .dyn_style(move |s| {
                             if slot.get() == i {
-                                s.bg(c.secondary_container)
+                                s.bg(color_scheme().secondary_container)
                             } else {
                                 s
                             }
@@ -274,11 +268,11 @@ fn picker(
             }
             content = content.child(tabs);
         }
-        content.child(dyn_view(move || options(c, draft, field, open, slot.get())))
+        content.child(dyn_view(move || options(draft, field, open, slot.get())))
     }))
 }
 
-fn options(c: ColorScheme, draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div {
+fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div {
     let current = draft
         .values
         .get_untracked()
@@ -400,26 +394,27 @@ fn options(c: ColorScheme, draft: Draft, field: Field, open: Signal<bool>, index
                     .py(10_f32)
                     .min_h(44.)
                     .rounded(10_f32)
-                    .dyn_style(move |s| {
-                        if checked.get() {
-                            s.bg(c.secondary_container)
+                    .sheet(move || {
+                        let c = color_scheme();
+                        let bg = if checked.get() {
+                            c.secondary_container
                         } else {
-                            s.bg(c.surface_container)
-                        }
+                            c.surface_container
+                        };
+                        let focus = |s: Style| s.border(1_f32).border_color(c.primary);
+                        Rc::new(
+                            Sheet::new(|s| {
+                                let s = s.bg(bg);
+                                if cursor.get() == index { focus(s) } else { s }
+                            })
+                            .hover(|s| s.bg(c.surface.mix(c.primary, 0.23)))
+                            .focus(focus),
+                        )
                     })
-                    .dyn_style(move |s| {
-                        if cursor.get() == index {
-                            s.border(1_f32).border_color(c.primary)
-                        } else {
-                            s
-                        }
-                    })
-                    .hover(move |s| s.bg(c.surface.mix(c.primary, 0.23)))
-                    .focused(move |s| s.border(1_f32).border_color(c.primary))
                     .child(
                         div()
                             .w(14.)
-                            .text_color(c.primary)
+                            .dyn_style(|s| s.text_color(color_scheme().primary))
                             .child(text(move || if checked.get() { "✓" } else { "" })),
                     )
                     .child(div().flex_1().child(e.name.clone()))
@@ -427,7 +422,7 @@ fn options(c: ColorScheme, draft: Draft, field: Field, open: Signal<bool>, index
                         div()
                             .max_w(170.)
                             .text_size(13_f32)
-                            .text_color(c.on_surface_variant)
+                            .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                             .child(e.code.clone()),
                     )
                     .on_click(move |_| choose(i)),

@@ -8,7 +8,7 @@ mod fields;
 mod xkb;
 use colors::colors;
 
-pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
+pub(super) fn editor(prefs: Draft, section: Page) -> Div {
     let heading = match section {
         Page::Appearance => "Desktop preview",
         Page::Motion => "Window animations",
@@ -24,16 +24,16 @@ pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
         .flex_col()
         .w_full()
         .gap(12_f32)
-        .child(caption(c, heading));
+        .child(caption(heading));
     if matches!(section, Page::Appearance | Page::Motion | Page::Viewport) {
-        body = body.child(preview(c, prefs, section));
+        body = body.child(preview(prefs, section));
     }
     let controls = match section {
-        Page::Appearance => colors(c, prefs),
-        Page::Motion => easing(c, prefs),
-        Page::Viewport => viewport(c, prefs),
-        Page::Keyboard => keyboard(c, prefs),
-        Page::Shortcuts | Page::Programs | Page::Shaders => fields::section(c, prefs, section),
+        Page::Appearance => colors(prefs),
+        Page::Motion => easing(prefs),
+        Page::Viewport => viewport(prefs),
+        Page::Keyboard => keyboard(prefs),
+        Page::Shortcuts | Page::Programs | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
     div()
@@ -43,11 +43,11 @@ pub(super) fn editor(c: ColorScheme, prefs: Draft, section: Page) -> Div {
         .child(body.child(controls))
 }
 
-fn caption(c: ColorScheme, label: &'static str) -> Div {
+fn caption(label: &'static str) -> Div {
     div()
         .pl(8_f32)
         .text_size(14_f32)
-        .text_color(c.primary)
+        .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
         .child(label)
 }
 
@@ -62,7 +62,7 @@ fn description(label: &'static str, hint: &'static str) -> Div {
         .child(
             div()
                 .text_size(13_f32)
-                .text_color(anti_webui_md3e::color_scheme().on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child(hint),
         )
 }
@@ -81,7 +81,12 @@ fn reset(
                 .rounded(14_f32)
                 .focusable()
                 .cursor(CursorIcon::Pointer)
-                .hover(|s| s.bg(rgb(0xffffff).with_alpha(0.12)))
+                .sheet(|| {
+                    Rc::new(
+                        Sheet::default()
+                            .hover(|s| s.bg(color_scheme().on_surface.with_alpha(0.12))),
+                    )
+                })
                 .child(sized_icon(icons::RESTART_ALT, 16.))
                 .on_click(move |_| draft.change(|p| restore(p, &draft.defaults.get_untracked())))
         } else {
@@ -90,12 +95,12 @@ fn reset(
     }))
 }
 
-fn card(c: ColorScheme) -> Div {
+fn card() -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .bg(c.surface_container)
+        .dyn_style(|s| s.bg(color_scheme().surface_container))
         .p(22_f32)
         .rounded(22_f32)
         .gap(16_f32)
@@ -106,7 +111,6 @@ fn group(
     selected: impl Fn(usize) -> bool + Copy + 'static,
     choose: impl Fn(usize) + Copy + 'static,
 ) -> Div {
-    let c = anti_webui_md3e::color_scheme();
     let mut buttons = row().flex_wrap().gap(3_f32);
     for (i, &label) in labels.iter().enumerate() {
         let active = memo(move || selected(i));
@@ -118,18 +122,23 @@ fn group(
             .cursor(CursorIcon::Pointer)
             .focusable()
             .text_size(14_f32)
-            .dyn_style(move |s| {
-                if active.get() {
-                    s.bg(c.primary).text_color(c.on_primary).rounded(20_f32)
-                } else {
-                    s.bg(c.surface.mix(c.on_surface, 0.19))
-                        .text_color(c.on_surface)
-                        .rounded(9_f32)
-                }
-            })
-            .hover(move |s| {
-                s.bg(c.primary.mix(c.surface, 0.24))
-                    .text_color(c.on_primary)
+            .sheet(move || {
+                let c = color_scheme();
+                Rc::new(
+                    Sheet::new(|s| {
+                        if active.get() {
+                            s.bg(c.primary).text_color(c.on_primary).rounded(20_f32)
+                        } else {
+                            s.bg(c.surface.mix(c.on_surface, 0.19))
+                                .text_color(c.on_surface)
+                                .rounded(9_f32)
+                        }
+                    })
+                    .hover(|s| {
+                        s.bg(c.primary.mix(c.on_primary, 0.08))
+                            .text_color(c.on_primary)
+                    }),
+                )
             })
             .child(text(move || {
                 if active.get() {
@@ -313,7 +322,7 @@ fn slider(
     }
 }
 
-fn easing(c: ColorScheme, draft: Draft) -> Div {
+fn easing(draft: Draft) -> Div {
     let presets = [
         draft.defaults.get_untracked().animation.easing,
         [0., 0., 1., 1.],
@@ -349,31 +358,34 @@ fn easing(c: ColorScheme, draft: Draft) -> Div {
             move |p, v| p.animation.easing[i] = v as f32,
         ));
     }
-    let curve = svg()
-        .view_box(-4., -30., 168., 160.)
-        .w(218.)
-        .h(200.)
-        .child(
-            svg::path("M0 0 H160 V100 H0 Z M0 100 L160 0")
-                .stroke(c.outline_variant)
-                .stroke_width(1_f32)
+    let curve = dyn_view(move || {
+        let c = color_scheme();
+        svg()
+            .view_box(-4., -30., 168., 160.)
+            .w(218.)
+            .h(200.)
+            .child(
+                svg::path("M0 0 H160 V100 H0 Z M0 100 L160 0")
+                    .stroke(c.outline_variant)
+                    .stroke_width(1_f32)
+                    .fill_none(),
+            )
+            .child(
+                svg::path(move || {
+                    let [x1, y1, x2, y2] = draft.get().animation.easing;
+                    format!(
+                        "M0 100 C{} {} {} {} 160 0",
+                        160. * x1,
+                        100. - 100. * y1,
+                        160. * x2,
+                        100. - 100. * y2
+                    )
+                })
+                .stroke(c.primary)
+                .stroke_width(3_f32)
                 .fill_none(),
-        )
-        .child(
-            svg::path(move || {
-                let [x1, y1, x2, y2] = draft.get().animation.easing;
-                format!(
-                    "M0 100 C{} {} {} {} 160 0",
-                    160. * x1,
-                    100. - 100. * y1,
-                    160. * x2,
-                    100. - 100. * y2
-                )
-            })
-            .stroke(c.primary)
-            .stroke_width(3_f32)
-            .fill_none(),
-        );
+            )
+    });
     let reset = reset(
         draft,
         |p, d| p.animation.easing != d.animation.easing,
@@ -390,9 +402,9 @@ fn easing(c: ColorScheme, draft: Draft) -> Div {
         .flex()
         .flex_col()
         .gap(3_f32)
-        .child(card(c).py(14_f32).rounded(10_f32).child(duration))
+        .child(card().py(14_f32).rounded(10_f32).child(duration))
         .child(
-            card(c).rounded(10_f32).child(
+            card().rounded(10_f32).child(
                 row()
                     .flex_wrap()
                     .gap(6_f32)
@@ -403,13 +415,13 @@ fn easing(c: ColorScheme, draft: Draft) -> Div {
             ),
         )
         .child(
-            card(c)
+            card()
                 .rounded(10_f32)
                 .child(row().gap(26_f32).flex_wrap().child(curve).child(sliders)),
         )
 }
 
-fn viewport(c: ColorScheme, draft: Draft) -> Div {
+fn viewport(draft: Draft) -> Div {
     const SIZES: [[Length; 2]; 3] = [
         [Length::Vw(50), Length::Vh(100)],
         [Length::Vw(75), Length::Vh(100)],
@@ -458,7 +470,7 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
             Ok(())
         },
     );
-    card(c)
+    card()
         .child(slider(
             draft,
             "Mod zoom",
@@ -491,7 +503,7 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
         .child(
             div()
                 .text_size(13_f32)
-                .text_color(c.on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("Width × height in grid cells, px, vw, vh or full."),
         )
         .child(
@@ -510,14 +522,14 @@ fn viewport(c: ColorScheme, draft: Draft) -> Div {
         )
         .child(
             div()
-                .text_color(c.on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .text_size(13_f32)
                 .child("Only windows outside the normal viewport are throttled."),
         )
 }
 
-fn keyboard(c: ColorScheme, draft: Draft) -> Div {
-    let repeat = card(c)
+fn keyboard(draft: Draft) -> Div {
+    let repeat = card()
         .child(slider(
             draft,
             "Repeat delay",
@@ -534,7 +546,7 @@ fn keyboard(c: ColorScheme, draft: Draft) -> Div {
         ))
         .child(
             div()
-                .text_color(c.on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("A rate of 0 turns off key repeat."),
         );
     div()
@@ -542,8 +554,8 @@ fn keyboard(c: ColorScheme, draft: Draft) -> Div {
         .flex_col()
         .gap(14_f32)
         .child(repeat)
-        .child(caption(c, "Keyboard layout"))
-        .child(xkb::section(c, draft))
+        .child(caption("Keyboard layout"))
+        .child(xkb::section(draft))
 }
 
 // Keep the destination on screen. Reverse the arrow only after reaching it.
@@ -573,17 +585,7 @@ impl Preview {
     }
 }
 
-fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
-    let desktop = std::cell::LazyCell::new(|| {
-        let palette = shared_signal(None);
-        let portal = palette.clone();
-        std::thread::spawn(move || {
-            portal.set(Some(axial_wm::desktop_palette().map_err(|e| {
-                eprintln!("axial-ui: desktop colors unavailable: {e}")
-            })))
-        });
-        palette
-    });
+fn preview(draft: Draft, section: Page) -> Div {
     let sample = Preview {
         run: signal(Instant::now()),
         position: signal(if section == Page::Motion { 0. } else { 1. }),
@@ -612,7 +614,7 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
             .relative()
             .w_full()
             .h(78.)
-            .bg(c.surface_container_high)
+            .dyn_style(|s| s.bg(color_scheme().surface_container_high))
             .rounded(16_f32)
             .overflow_clip()
             .justify_center()
@@ -622,7 +624,7 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
             .child(
                 div()
                     .text_size(14_f32)
-                    .text_color(c.on_surface_variant)
+                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                     .child("Click to play"),
             )
             .child(
@@ -633,9 +635,12 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
                     .h(48.)
                     .rounded(24_f32)
                     .justify_center()
-                    .bg(c.primary)
-                    .text_color(c.on_primary)
-                    .dyn_style(move |s| s.left(12. + (width.get() - 110.) * position.get()))
+                    .dyn_style(move |s| {
+                        let c = color_scheme();
+                        s.bg(c.primary)
+                            .text_color(c.on_primary)
+                            .left(12. + (width.get() - 110.) * position.get())
+                    })
                     .child(dyn_view(move || {
                         sized_icon(
                             if sample.right.get() {
@@ -647,13 +652,11 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
                         )
                     })),
             );
-        return card(c).p(18_f32).child(track);
+        return card().p(18_f32).child(track);
     }
     let scene = memo(move || {
         let p = draft.get();
         (
-            p.relative,
-            p.accent,
             p.unfocused_border_color,
             p.window_corner_radius,
             p.animation.mod_zoom,
@@ -661,39 +664,15 @@ fn preview(c: ColorScheme, draft: Draft, section: Page) -> Div {
         )
     });
     let sample = div().w_full().child(dyn_view(move || {
-        let (relative, accent, unfocused, radius, zoom, opacity) = scene.get();
-        let (palette, note) = if relative {
-            match desktop.get() {
-                Some(Ok(value)) => (value, None),
-                Some(Err(())) => (
-                    Palette::default(),
-                    Some("Desktop colors unavailable. Preview uses default colors."),
-                ),
-                None => (Palette::default(), Some("Reading desktop colors…")),
-            }
-        } else {
-            (axial_wm::fixed_palette(accent), None)
+        let (unfocused, radius, zoom, opacity) = scene.get();
+        // Preview the actual border color, including colors too faint for UI controls.
+        let c = ColorScheme {
+            primary: paint(draft.palette.get().unwrap_or_default().accent),
+            ..color_scheme()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(8_f32)
-            .child(scene_view(
-                scheme(palette),
-                unfocused,
-                radius,
-                zoom,
-                opacity,
-                position,
-            ))
-            .children(note.map(|label| {
-                div()
-                    .text_size(13_f32)
-                    .text_color(c.on_surface_variant)
-                    .child(label)
-            }))
+        scene_view(c, unfocused, radius, zoom, opacity, position)
     }));
-    card(c)
+    card()
         .p(14_f32)
         .gap(10_f32)
         .child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
@@ -752,7 +731,7 @@ fn scene_view(
         .stroke(if active {
             c.primary
         } else {
-            unfocused.map_or(Color::TRANSPARENT, colors::paint)
+            unfocused.map_or(Color::TRANSPARENT, paint)
         })
         .stroke_width(2_f32);
         let lines = svg::path(move || {

@@ -55,7 +55,7 @@ fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
         .child(
             div()
                 .text_size(13_f32)
-                .text_color(anti_webui_md3e::color_scheme().on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child(hint),
         );
     if structured {
@@ -70,16 +70,16 @@ fn field<T: Serialize + DeserializeOwned + PartialEq + Clone + 'static>(
     }
 }
 
-pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
+pub(super) fn section(draft: Draft, page: Page) -> Div {
     let mut list = div().flex().flex_col().gap(3_f32);
     let placeholder = (page == Page::Shaders).then_some("Built-in");
     macro_rules! item {
         ($label:literal, $hint:literal, $($part:ident).+) => {
-            list = list.child(div().flex_none().bg(c.surface_container).rounded(12_f32).px(18_f32).py(14_f32)
+            list = list.child(div().flex_none().dyn_style(|s| s.bg(color_scheme().surface_container)).rounded(12_f32).px(18_f32).py(14_f32)
                 .child(field(draft,placeholder,$label,$hint,|p| &p.$($part).+,|p,v| p.$($part).+ = v)));
         };
     }
-    let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(c, title));
+    let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(title));
     match page {
         Page::Programs => {
             item!(
@@ -105,7 +105,7 @@ pub(super) fn section(c: ColorScheme, draft: Draft, page: Page) -> Div {
         }
         Page::Shaders => {
             list = list.child(
-                div().text_size(14_f32).text_color(c.on_surface_variant).px(8_f32).mb(12_f32)
+                div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).px(8_f32).mb(12_f32)
                     .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
             );
             item!(

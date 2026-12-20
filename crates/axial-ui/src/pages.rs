@@ -1,7 +1,8 @@
 //! Standalone Axial pages. The executable owns config.yaml and applies edits.
+use crate::theme::{foreground, paint};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{
-    ColorScheme,
+    ColorScheme, color_scheme,
     components::{ButtonStyle, SliderStyle, sized_icon, styled_button, styled_slider, text_button},
     icons,
 };
@@ -41,7 +42,7 @@ pub struct Preferences {
 
 type Edit = Option<(Preferences, Preferences)>;
 pub const FONT: &str = "UDEV Gothic NFLG";
-const LOGO: &[u8] = include_bytes!("../../../images/logo.svg");
+const LOGO: &str = include_str!("../../../images/logo.svg");
 const BANNER: &[u8] = include_bytes!("../../../images/axial-banner.svg");
 const PROJECT: &str = "https://github.com/371tti/axial";
 
@@ -74,24 +75,6 @@ pub fn register_fonts() -> Result<(), NotAFont> {
         .expect("primary family");
     register_font_as(UDEV, md3_family)?;
     Ok(())
-}
-
-pub fn scheme(palette: Palette) -> ColorScheme {
-    let color = |[r, g, b]: [f64; 3]| Color::new(r as f32, g as f32, b as f32, 1.0);
-    let bg = color(palette.background);
-    let fg = color(palette.text);
-    let accent = color(palette.accent);
-    ColorScheme {
-        primary: accent,
-        surface: bg,
-        surface_container: bg.mix(fg, 0.055),
-        surface_container_high: bg.mix(fg, 0.10),
-        on_surface: fg,
-        on_surface_variant: bg.mix(fg, 0.66),
-        outline_variant: bg.mix(fg, 0.16),
-        secondary_container: bg.mix(color(palette.selection), 0.54),
-        ..ColorScheme::from_seed(accent, bg.g < fg.g)
-    }
 }
 
 pub fn run(
@@ -131,8 +114,16 @@ pub fn view(
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Div {
     let edits = live::Draft::new(defaults, edit, path.as_deref());
-    let c = scheme(Palette::default());
-    anti_webui_md3e::set_color_scheme(c);
+    let palette = edits.palette;
+    crate::theme::follow(move || palette.get().unwrap_or_default());
+    let light = memo(|| color_scheme().surface.g > color_scheme().on_surface.g);
+    let logo = img(move || {
+        if light.get() {
+            LOGO.replace("currentColor", "#1f2328").into_bytes()
+        } else {
+            LOGO.as_bytes().to_vec()
+        }
+    });
     anti_webui_md3e::set_density(anti_webui_md3e::Density::Compact);
     let sections = [
         (
@@ -181,16 +172,10 @@ pub fn view(
         .flex()
         .flex_col()
         .overflow_y_scroll()
-        .bg(c.surface)
         .p(14_f32)
         .gap(3_f32)
-        .child(div().flex_none().p(16_f32).child(img(LOGO).w(124.).h(34.)));
+        .child(div().flex_none().p(16_f32).child(logo.w(124.).h(34.)));
     for (id, label, hint, icon) in sections {
-        let tone = match id {
-            Page::Appearance | Page::Motion | Page::Viewport => rgb(0xd4bdf7),
-            Page::Shaders | Page::Info => rgb(0xf5c2b0),
-            _ => rgb(0xb5ceff),
-        };
         let item = row()
             .flex_none()
             .h(64.)
@@ -199,24 +184,36 @@ pub fn view(
             .focusable()
             .cursor(CursorIcon::Pointer)
             .transition(Transition::ms(160).ease_out())
-            .dyn_style(move |s| {
-                if page.get() == id {
-                    s.bg(c.surface.mix(tone, 0.26)).rounded(17_f32)
+            .sheet(move || {
+                let c = color_scheme();
+                let selected = page.get() == id;
+                let bg = if selected {
+                    c.secondary_container
                 } else {
-                    s.bg(c.surface_container).rounded(8_f32)
-                }
+                    c.surface_container
+                };
+                Rc::new(
+                    Sheet::new(|s| s.bg(bg).rounded(if selected { 17_f32 } else { 8_f32 }))
+                        .hover(|s| s.bg(bg.mix(c.on_surface, 0.06))),
+                )
             })
-            .hover(move |s| s.bg(c.surface_container_high))
             .child(
                 row()
                     .size(36.)
                     .flex_none()
                     .justify_center()
                     .rounded(18_f32)
-                    .bg(tone)
+                    .dyn_style(move |s| {
+                        let c = color_scheme();
+                        if page.get() == id {
+                            s.bg(c.primary).text_color(c.on_primary)
+                        } else {
+                            s.bg(c.surface_container_high)
+                                .text_color(c.on_surface_variant)
+                        }
+                    })
                     .child(
                         sized_icon(icon, 22.)
-                            .text_color(c.surface)
                             .transition_of([Prop::FontAxes], Transition::ms(200).ease_out())
                             .dyn_style(move |s| {
                                 s.font_axis(b"FILL", if page.get() == id { 1. } else { 0. })
@@ -227,7 +224,7 @@ pub fn view(
                 div().flex().flex_col().gap(4_f32).child(label).child(
                     div()
                         .text_size(12_f32)
-                        .text_color(c.on_surface_variant)
+                        .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                         .child(hint),
                 ),
             )
@@ -248,7 +245,9 @@ pub fn view(
             .h(56.)
             .px(14_f32)
             .rounded(16_f32)
-            .hover(move |s| s.bg(c.surface_container_high))
+            .sheet(|| {
+                Rc::new(Sheet::default().hover(|s| s.bg(color_scheme().surface_container_high)))
+            })
             .child(sized_icon(icons::EDIT_DOCUMENT, 22.))
             .child("Edit config.yaml")
             .on_click(move |_| {
@@ -263,7 +262,7 @@ pub fn view(
     menu = menu.child(
         div()
             .text_size(13_f32)
-            .text_color(c.error)
+            .dyn_style(|s| s.text_color(color_scheme().error))
             .child(text(move || error.get())),
     );
     let ready = memo(move || edits.values.get().is_some());
@@ -289,15 +288,22 @@ pub fn view(
                         .text_size(24_f32)
                         .child(concat!("Axial  ", env!("CARGO_PKG_VERSION"))),
                 )
-                .child(info(c));
+                .child(info());
         }
         let status = div()
             .flex_1()
             .max_h(84.)
             .overflow_y_scroll()
             .text_size(13_f32)
-            .text_color(c.on_surface_variant)
-            .child(text(move || edits.message.get()));
+            .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+            .child(text(move || {
+                let message = edits.message.get();
+                if message.is_empty() && palette.get().is_none() {
+                    "Desktop colors unavailable. Using default colors.".into()
+                } else {
+                    message
+                }
+            }));
         let error = open_error.clone();
         let header = row()
             .flex_none()
@@ -323,7 +329,7 @@ pub fn view(
                 .on_click(move |_| open(guide(section).into(), error.clone())),
             );
         let body = if ready {
-            settings::editor(c, edits, section)
+            settings::editor(edits, section)
         } else {
             div()
                 .flex_1()
@@ -337,8 +343,10 @@ pub fn view(
         .transition(Transition::ms(200).cubic_bezier(0.85, 0.2, 0., 0.9));
     row()
         .size_full()
-        .bg(c.surface)
-        .text_color(c.on_surface)
+        .dyn_style(|s| {
+            let c = color_scheme();
+            s.bg(c.surface).text_color(c.on_surface)
+        })
         .font_family(FONT)
         .text_size(15_f32)
         .child(menu)
@@ -366,7 +374,7 @@ fn open(target: PathBuf, status: SharedSignal<String>) {
     );
 }
 
-fn info(c: ColorScheme) -> Div {
+fn info() -> Div {
     let error = shared_signal(String::new());
     let status = error.clone();
     div()
@@ -390,7 +398,7 @@ fn info(c: ColorScheme) -> Div {
             row()
                 .mt(16_f32)
                 .gap(10_f32)
-                .bg(c.secondary_container)
+                .dyn_style(|s| s.bg(color_scheme().secondary_container))
                 .rounded(26_f32)
                 .px(24_f32)
                 .h(50.0)
@@ -403,7 +411,7 @@ fn info(c: ColorScheme) -> Div {
         .child(
             div()
                 .text_size(13_f32)
-                .text_color(c.on_surface_variant)
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("Apache License 2.0"),
         )
         .child(text(move || error.get()))

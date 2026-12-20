@@ -23,11 +23,6 @@ pub struct Appearance {
 }
 
 impl Appearance {
-    /// Read the desktop palette off the UI thread. The compositor reuses its subscription bus.
-    pub fn read() -> Result<Self> {
-        Self::read_from(&Connection::new_session()?)
-    }
-
     fn read_from(bus: &Connection) -> Result<Self> {
         let portal = bus.with_proxy(PORTAL, PATH, Duration::from_secs(5));
         let (groups,): (HashMap<String, PropMap>,) =
@@ -54,6 +49,49 @@ impl Appearance {
             high_contrast: prop_cast::<u32>(values, "contrast") == Some(&1),
         }
     }
+
+    /// Observe desktop colors off the UI thread until the receiver goes away.
+    pub fn watch(mut receive: impl FnMut(Self) -> bool) -> Result<()> {
+        let bus = Connection::new_session()?;
+        bus.add_match_no_cb(&format!(
+        "type='signal',sender='{PORTAL}',path='{PATH}',interface='{SETTINGS}',member='SettingChanged',arg0='{APPEARANCE}'"
+    ))?;
+        bus.add_match_no_cb(&format!(
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{PORTAL}'"
+    ))?;
+        // Subscribe before reading. Re-read the whole group so a burst of signals
+        // or a new portal owner cannot mix values from different snapshots.
+        loop {
+            match Appearance::read_from(&bus) {
+                Ok(appearance) => {
+                    if !receive(appearance) {
+                        return Ok(());
+                    }
+                }
+                Err(e) => eprintln!("axial: reading desktop appearance: {e}"),
+            }
+            let channel = bus.channel();
+            loop {
+                let mut changed = false;
+                while let Some(msg) = channel.pop_message() {
+                    changed |= match msg.member().as_deref() {
+                        Some("SettingChanged") => true,
+                        Some("NameOwnerChanged") => msg
+                            .get3::<&str, &str, &str>()
+                            .2
+                            .is_some_and(|owner| !owner.is_empty()),
+                        _ => false,
+                    };
+                }
+                if changed {
+                    break;
+                }
+                channel
+                    .read_write(None)
+                    .map_err(|_| "session bus disconnected")?;
+            }
+        }
+    }
 }
 
 pub(super) fn subscribe<W: WindowManager>(events: &EventLoop<'_, Runtime<W>>) -> Result<()> {
@@ -73,53 +111,11 @@ pub(super) fn subscribe<W: WindowManager>(events: &EventLoop<'_, Runtime<W>>) ->
     std::thread::Builder::new()
         .name("xdg-appearance".into())
         .spawn(move || {
-            if let Err(e) = watch(tx) {
+            if let Err(e) = Appearance::watch(|appearance| tx.send(appearance).is_ok()) {
                 eprintln!("axial: appearance notifications unavailable: {e}");
             }
         })?;
     Ok(())
-}
-
-fn watch(tx: channel::SyncSender<Appearance>) -> Result<()> {
-    let bus = Connection::new_session()?;
-    bus.add_match_no_cb(&format!(
-        "type='signal',sender='{PORTAL}',path='{PATH}',interface='{SETTINGS}',member='SettingChanged',arg0='{APPEARANCE}'"
-    ))?;
-    bus.add_match_no_cb(&format!(
-        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{PORTAL}'"
-    ))?;
-    // Subscribe before reading. Re-read the whole group so a burst of signals
-    // or a new portal owner cannot mix values from different snapshots.
-    loop {
-        match Appearance::read_from(&bus) {
-            Ok(appearance) => {
-                if tx.send(appearance).is_err() {
-                    return Ok(());
-                }
-            }
-            Err(e) => eprintln!("axial: reading desktop appearance: {e}"),
-        }
-        let channel = bus.channel();
-        loop {
-            let mut changed = false;
-            while let Some(msg) = channel.pop_message() {
-                changed |= match msg.member().as_deref() {
-                    Some("SettingChanged") => true,
-                    Some("NameOwnerChanged") => msg
-                        .get3::<&str, &str, &str>()
-                        .2
-                        .is_some_and(|owner| !owner.is_empty()),
-                    _ => false,
-                };
-            }
-            if changed {
-                break;
-            }
-            channel
-                .read_write(None)
-                .map_err(|_| "session bus disconnected")?;
-        }
-    }
 }
 
 #[cfg(test)]

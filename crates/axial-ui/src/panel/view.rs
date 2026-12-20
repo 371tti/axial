@@ -1,6 +1,6 @@
 use super::{Action, Panel};
 use anti_webui::prelude::*;
-use anti_webui_md3e::{ColorScheme, components::sized_icon, icons};
+use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
 use axial_wm::command::{Candidate, Plan, Rect, State};
 
 const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
@@ -12,8 +12,7 @@ fn row() -> Div {
 impl Panel {
     pub(super) fn view(self, width: f32, height: f32) -> Div {
         let palette = memo(move || self.config.with(|c| c.colors()));
-        let colors = move || crate::pages::scheme(palette.get());
-        anti_webui_md3e::set_color_scheme(colors());
+        crate::theme::follow(move || palette.get());
         let input = self.input;
         let field = text_input()
             .node_ref(input)
@@ -30,7 +29,7 @@ impl Panel {
             input.select_end()
         });
         let hints = dyn_view(move || {
-            let c = colors();
+            let c = color_scheme();
             let key = move |action| {
                 row()
                     .h(24.)
@@ -69,7 +68,7 @@ impl Panel {
                     .flex_1()
                     .min_w(0.)
                     .text_size(19_f32)
-                    .dyn_style(move |s| s.caret_color(colors().primary))
+                    .dyn_style(move |s| s.caret_color(color_scheme().primary))
                     .placeholder("Type a command"),
             )
             .child(hints);
@@ -130,7 +129,7 @@ impl Panel {
             .border(1_f32)
             .overflow_clip()
             .dyn_style(move |s| {
-                let c = colors();
+                let c = color_scheme();
                 s.text_color(c.on_surface)
                     .bg(c.surface_container)
                     .border_color(c.outline_variant)
@@ -151,9 +150,8 @@ impl Panel {
         let state = self.state.get();
         let items = self.candidates.get();
         let selected = memo(move || self.cycle.with(|c| c.as_ref().map(|(_, i)| *i)));
-        let (c, preview) = self
-            .config
-            .with(|cfg| (crate::pages::scheme(cfg.colors()), cfg.preview));
+        let c = color_scheme();
+        let preview = self.config.with(|cfg| cfg.preview);
         let empty = items.is_empty();
         let split = width >= 620.;
         let available = (height - 91.).max(48.);

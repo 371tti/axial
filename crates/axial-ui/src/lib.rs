@@ -3,6 +3,7 @@ mod editor;
 mod layer;
 pub mod pages;
 mod panel;
+mod theme;
 
 use config::Config;
 pub use panel::{preview, run};

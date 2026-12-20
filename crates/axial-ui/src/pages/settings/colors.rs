@@ -50,7 +50,7 @@ fn parse_hex(text: &str) -> Result<[f64; 3], String> {
     Ok([2, 1, 0].map(|i| f64::from((n >> (bits * i)) & mask) / f64::from(mask)))
 }
 
-pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
+pub(super) fn colors(draft: Draft) -> Div {
     let relative = memo(move || draft.get().relative);
     let selected = signal(Target::Accent);
     let hidden = memo(move || draft.get().unfocused_border_color.is_none());
@@ -76,7 +76,7 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
                 .child(
                     div()
                         .text_size(13_f32)
-                        .text_color(c.on_surface_variant)
+                        .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                         .child("Pick an accent or follow the desktop theme"),
                 ),
         )
@@ -85,14 +85,14 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
         .flex()
         .flex_col()
         .gap(12_f32)
-        .child(card(c).child(slider(
+        .child(card().child(slider(
             draft,
             "Corner radius",
             Scale::Radius,
             |p| f64::from(p.window_corner_radius),
             |p, n| p.window_corner_radius = n as u8,
         )))
-        .child(card(c).child(theme).child(dyn_view(move || {
+        .child(card().child(theme).child(dyn_view(move || {
             if relative.get() {
                 return div().hidden();
             }
@@ -110,7 +110,7 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
                 selected.get()
             };
             if target == Target::Unfocused && hidden.get() {
-                return card(c).child(
+                return card().child(
                     row()
                         .child(div().flex_1().child("Unfocused border hidden"))
                         .child(text_button("Show border").on_click(move |_| {
@@ -118,7 +118,7 @@ pub(super) fn colors(c: ColorScheme, draft: Draft) -> Div {
                         })),
                 );
             }
-            picker(c, draft, target)
+            picker(draft, target)
         }))
 }
 
@@ -180,10 +180,6 @@ impl Format {
     }
 }
 
-pub(super) fn paint([r, g, b]: [f64; 3]) -> Color {
-    Color::new(r as f32, g as f32, b as f32, 1.)
-}
-
 fn clip(rgb: [f64; 3]) -> [f64; 3] {
     rgb.map(|x| x.clamp(0., 1.))
 }
@@ -233,7 +229,7 @@ impl Picker {
     }
 }
 
-fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
+fn picker(draft: Draft, target: Target) -> Div {
     use Format::*;
     let picker = Picker {
         draft,
@@ -278,7 +274,10 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
             text_button("Hide border").on_click(move |_| draft.change(|p| target.set(p, None)))
         }))
         .child(div().flex_1())
-        .child(text(move || hex(target.rgb(&draft.get()))).text_color(c.on_surface_variant))
+        .child(
+            text(move || hex(target.rgb(&draft.get())))
+                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant)),
+        )
         .child(sample)
         .child(text_button("Copy HEX").on_click(move |_| {
             set_clipboard(ClipboardKind::Clipboard, hex(target.rgb(&draft.get())))
@@ -339,7 +338,7 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
                         ""
                     }
                 })
-                .text_color(c.tertiary)
+                .dyn_style(|s| s.text_color(color_scheme().tertiary))
                 .text_size(12_f32),
             );
         }
@@ -367,7 +366,7 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
                 .rounded(15_f32)
                 .justify_center()
                 .bg(paint(color))
-                .text_color(c.surface)
+                .text_color(foreground(paint(color)))
                 .cursor(CursorIcon::Pointer)
                 .child(text(move || {
                     if hex(target.rgb(&draft.get())) == hex(color) {
@@ -394,7 +393,7 @@ fn picker(c: ColorScheme, draft: Draft, target: Target) -> Div {
         .flex_1()
         .child(switch)
         .child(controls);
-    card(c)
+    card()
         .child(heading)
         .child(row().gap(24_f32).flex_wrap().child(palette).child(detail))
         .child(swatches)

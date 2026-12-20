@@ -210,11 +210,13 @@ Set `thumbnail_fps: 5` to limit frame callbacks to five per second per Surface f
 
 Set `theme: relative` in `config.yaml` to follow the light or dark preference, accent color and high contrast setting published by the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html). No Shell plugin is required. Return to the default `theme: fixed` to disable this behavior.
 
-Axial chooses background and text colors based on the color scheme and contrast. It draws the background below the wallpaper. The accent applies to focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open WMC panels update in place.
+Axial chooses background and text colors based on the color scheme and contrast. It draws the background below the wallpaper. The accent applies to focus borders, the Mod grid and Viewport borders. Custom shaders receive it as their standard color. Open Settings, Info and WMC panels update in place. Explicit overrides in `wmc.yaml` take priority in WMC.
 
 Shell-specific colors may differ. If the accent is unset, Axial picks a default for the color scheme. If the portal cannot be read, Axial keeps its current colors.
 
-While **Desktop** colors are unavailable, the **Appearance** and **Viewport** previews use default colors. You can still adjust zoom and grid opacity.
+In **Fixed** mode, selected items and sliders in Settings reflect the accent as you edit it. Settings and WMC adjust the lightness of backgrounds and accents only when contrast is low. Saved colors, swatches and preview borders keep the original values.
+
+Until **Desktop** colors arrive, Settings and its previews use default colors. You can still adjust zoom and grid opacity.
 
 ## Border and grid shaders
 

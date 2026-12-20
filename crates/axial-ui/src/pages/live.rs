@@ -7,6 +7,7 @@ type Update = Rc<dyn Fn(Edit) -> Result<Preferences, String>>;
 #[derive(Clone, Copy)]
 pub(super) struct Draft {
     base: Signal<Option<Rc<Preferences>>>,
+    pub palette: Memo<Option<Palette>>,
     pub values: Signal<Option<Rc<Preferences>>>,
     pub defaults: Signal<Rc<Preferences>>,
     pub message: Signal<String>,
@@ -20,9 +21,11 @@ impl Draft {
         edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
         path: Option<&Path>,
     ) -> Self {
+        let values = signal(None);
         let state = Self {
             base: signal(None),
-            values: signal(None),
+            palette: Self::palette(values),
+            values,
             defaults: signal(Rc::new(defaults)),
             message: signal(String::new()),
             failed: signal(false),
@@ -48,6 +51,31 @@ impl Draft {
             }
         });
         state
+    }
+
+    fn palette(values: Signal<Option<Rc<Preferences>>>) -> Memo<Option<Palette>> {
+        // Subscribe only once, on first use of Desktop, even across page changes.
+        let desktop = std::cell::LazyCell::new(|| {
+            let colors = shared_signal(None);
+            let output = colors.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = axial_core::Appearance::watch(|appearance| {
+                    output.set(Some(axial_wm::desktop_palette(appearance)));
+                    true
+                }) {
+                    eprintln!("axial-ui: desktop colors unavailable: {e}");
+                }
+            });
+            colors
+        });
+        memo(move || {
+            let p = values.get()?;
+            if p.relative {
+                desktop.get()
+            } else {
+                Some(axial_wm::fixed_palette(p.accent))
+            }
+        })
     }
 
     pub fn get(self) -> Rc<Preferences> {

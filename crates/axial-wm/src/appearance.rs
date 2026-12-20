@@ -15,10 +15,10 @@ pub(super) fn border_color(rgb: [f64; 3]) -> [f32; 4] {
     super::animation::tint(rgb.map(linear), 1.)
 }
 
-pub fn desktop_palette() -> Result<Palette, Box<dyn std::error::Error>> {
-    Ok(Theme::from_settings(Appearance::read()?)
+pub fn desktop_palette(settings: Appearance) -> Palette {
+    Theme::from_settings(settings)
         .map(|t| t.palette)
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 pub fn fixed_palette(accent: Option<[f64; 3]>) -> Palette {
