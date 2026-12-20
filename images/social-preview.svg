@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <title>Axial</title>
+  <!-- rsvg-convert images/social-preview.svg -o images/social-preview.png -->
+  <rect width="1280" height="640" fill="#191a1e"/>
+  <g fill="#33343a">
+    <use href="axial-banner.svg#sunny" transform="translate(18 92) rotate(15) scale(2.55) translate(-100 -100)"/>
+    <use href="axial-banner.svg#gem" transform="translate(850 6) rotate(-19) scale(1.8)"/>
+    <use href="axial-banner.svg#clover4" transform="translate(1340 608) rotate(21) scale(4.55)"/>
+  </g>
+  <g fill="#484950">
+    <use href="axial-banner.svg#slanted" transform="translate(92 615) rotate(-29) scale(3.1)"/>
+    <use href="axial-banner.svg#slanted" transform="translate(1170 33) rotate(24) scale(2.85)"/>
+    <circle cx="297" cy="129" r="19"/>
+    <use href="axial-banner.svg#arrow" transform="translate(1058 354) rotate(-36) scale(1.42)"/>
+  </g>
+  <g transform="translate(306 156) scale(3)" color="#f6f6f7" fill="#f6f6f7">
+    <use href="axial-banner.svg#axes"/>
+    <text x="76" y="49" font-family="Noto Sans Mono, monospace" font-size="48">Axial</text>
+  </g>
+  <text x="640" y="413" text-anchor="middle" font-family="Noto Sans, sans-serif" font-size="36" fill="#dedee1">
+    <tspan x="640">A Wayland compositor for Linux with an</tspan>
+    <tspan x="640" dy="50">infinite desktop you can pan and zoom.</tspan>
+  </text>
+</svg>
