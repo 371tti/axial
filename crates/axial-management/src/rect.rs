@@ -34,12 +34,6 @@ impl Rect {
         )
     }
 
-    pub fn aligned(self, grid: [u32; 2]) -> bool {
-        (0..2).all(|i| {
-            self.lo[i].rem_euclid(grid[i].into()) == 0 && self.size()[i].is_multiple_of(grid[i])
-        })
-    }
-
     fn margin(self, grid: [u32; 2]) -> [u32; 2] {
         [0, 1].map(|i| self.size()[i] % grid[i] / 2)
     }

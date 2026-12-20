@@ -97,7 +97,10 @@ impl crate::SizeLimits {
             };
             origin[i] = i64::try_from(lo).map_err(|_| "World overflow")?;
         }
-        crate::Rect::new(origin, size).ok_or("World overflow")
+        let rect = crate::Rect::new(origin, size).ok_or("World overflow")?;
+        self.accepts(rect)
+            .then_some(rect)
+            .ok_or("Window size outside client constraints")
     }
 }
 

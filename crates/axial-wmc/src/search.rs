@@ -85,7 +85,7 @@ pub fn complete_ranked(
         .position(|(r, _)| r.start <= cursor && cursor <= r.end);
     let (token, raw) = active
         .map(|i| tokens[i].clone())
-        .unwrap_or((cursor..cursor, String::new()));
+        .unwrap_or((cursor..cursor, ""));
     let mut candidates = vec![];
     for field in FIELDS
         .into_iter()
@@ -110,7 +110,7 @@ pub fn complete_ranked(
         .filter(|(i, _)| Some(*i) != active)
         .map(|(_, (_, s))| Term::new(s))
         .collect();
-    let query = Term::new(&raw);
+    let query = Term::new(raw);
     for w in windows {
         if selected.contains(&w.id) || filters.iter().any(|term| term.find(w).is_none()) {
             continue;
@@ -224,23 +224,31 @@ fn is_delimiter(c: char) -> bool {
     matches!(c, '|' | '/' | '+' | '(' | ')')
 }
 
+// Completion accepts unfinished quotes. Only unquoted characters can
+// separate layout leaves, search terms or window IDs.
+fn unquoted(input: &str) -> impl Iterator<Item = (usize, char)> {
+    let mut quoted = false;
+    let mut escaped = false;
+    input.char_indices().filter(move |&(_, c)| {
+        if escaped {
+            escaped = false;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if quoted {
+            escaped = c == '\\';
+        }
+        !quoted
+    })
+}
+
 fn leaf_bounds(input: &str, cursor: usize) -> (usize, usize) {
     let mut start = 0;
-    let mut quoted = false;
-    let mut chars = input.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' if quoted => {
-                chars.next();
+    for (i, c) in unquoted(input) {
+        if is_delimiter(c) {
+            if i >= cursor {
+                return (start, i);
             }
-            '"' => quoted = !quoted,
-            _ if !quoted && is_delimiter(c) => {
-                if i >= cursor {
-                    return (start, i);
-                }
-                start = i + 1;
-            }
-            _ => {}
+            start = i + 1;
         }
     }
     (start, input.len())
@@ -264,86 +272,32 @@ fn leaf_value_range(input: &str, start: usize, end: usize) -> Range<usize> {
     begin..value_end
 }
 
-fn terms(input: &str, start: usize, end: usize) -> Vec<(Range<usize>, String)> {
+fn terms(input: &str, start: usize, end: usize) -> Vec<(Range<usize>, &str)> {
     let mut out = Vec::new();
-    let mut i = start;
-    while i < end {
-        while i < end && input[i..].chars().next().is_some_and(char::is_whitespace) {
-            i += input[i..]
-                .chars()
-                .next()
-                .expect("a character boundary within the term must contain a character")
-                .len_utf8();
+    let mut begin = start;
+    for (offset, c) in unquoted(&input[start..end]) {
+        if c.is_whitespace() {
+            let i = start + offset;
+            if begin < i {
+                out.push((begin..i, &input[begin..i]));
+            }
+            begin = i + c.len_utf8();
         }
-        if i == end {
-            break;
-        }
-        let begin = i;
-        let mut quote = false;
-        let mut escaped = false;
-        while i < end {
-            let c = input[i..]
-                .chars()
-                .next()
-                .expect("a character boundary within the term must contain a character");
-            if escaped {
-                escaped = false;
-                i += c.len_utf8();
-                continue;
-            }
-            if quote && c == '\\' {
-                escaped = true;
-                i += 1;
-                continue;
-            }
-            if c == '"' {
-                quote = !quote;
-                i += 1;
-                continue;
-            }
-            if !quote && c.is_whitespace() {
-                break;
-            }
-            i += c.len_utf8();
-        }
-        out.push((begin..i, input[begin..i].to_owned()));
+    }
+    if begin < end {
+        out.push((begin..end, &input[begin..end]));
     }
     out
 }
 
 fn referenced_ids(input: &str, target: &Range<usize>) -> Vec<u64> {
-    let mut ids = Vec::new();
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut chars = input.char_indices().peekable();
-    while let Some((index, c)) = chars.next() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if quoted && c == '\\' {
-            escaped = true;
-            continue;
-        }
-        if c == '"' {
-            quoted = !quoted;
-            continue;
-        }
-        if !quoted && c == '#' && !(target.start <= index && index < target.end) {
-            let mut digits = String::new();
-            while let Some((_, digit)) = chars.peek().copied() {
-                if !digit.is_ascii_digit() {
-                    break;
-                }
-                digits.push(digit);
-                chars.next();
-            }
-            if let Ok(id) = digits.parse() {
-                ids.push(id);
-            }
-        }
-    }
-    ids
+    unquoted(input)
+        .filter(|(i, c)| *c == '#' && !target.contains(i))
+        .filter_map(|(i, _)| {
+            let mut parser = super::Parser::new(&input[i + 1..]);
+            parser.take_while(|c| c.is_ascii_digit()).parse().ok()
+        })
+        .collect()
 }
 
 fn format_ref(name: &str, id: u64) -> String {
@@ -515,9 +469,17 @@ mod tests {
         let mut input = "pid:18".to_string();
         let c = &complete(&input, input.len(), &ws)[0];
         input.replace_range(c.range.clone(), &c.reference);
+        let state = crate::State {
+            grid: [1; 2],
+            windows: ws.clone(),
+            ..Default::default()
+        };
         assert_eq!(
-            crate::parse(&format!("move {input}")).expect("the completed move command must parse"),
-            crate::Command::Move(12)
+            crate::resolve(&format!("move {input}"), &state)
+                .expect("completed move")
+                .tiles[0]
+                .id,
+            Some(12)
         );
         assert!(complete("tag:1", 5, &ws).iter().any(|c| c.id == 18));
         assert!(complete("title:Vulk", 10, &ws).iter().any(|c| c.id == 12));
