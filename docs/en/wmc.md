@@ -19,7 +19,9 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 ## Session commands
 
-`info` and `settings` open the corresponding Axial page as a regular window on the launching Seat. `reload` requests a live configuration reload. All three take no arguments and perform no window search or placement. The WM resolves the command, and Core checks the panel owner and executes it. The external `wmc` control interface rejects these commands.
+`info` and `settings` share one regular window per Wayland display. If it is already open, the requesting Seat restores and focuses it through the same path as a taskbar activation. `info` selects the Info page. `settings` preserves the current settings page or opens Appearance when returning from Info. Close the window before switching configuration files.
+
+`reload` requests a live configuration reload. All three commands take no arguments. The WM resolves the command, and Core checks the panel owner and executes it. The external `wmc` control interface rejects these commands.
 
 <a id="panel"></a>
 ## Expanding panel

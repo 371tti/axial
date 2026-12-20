@@ -59,7 +59,7 @@ fn preview(initial: &str) -> Div {
             shortcuts: Default::default(),
             shaders: Default::default(),
         });
-        return pages::view(page, None, mock.get(), move |change| {
+        return pages::view(signal(page), None, mock.get(), move |change| {
             if let Some((_, new)) = change {
                 mock.set(new);
             }

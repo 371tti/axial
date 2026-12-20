@@ -9,6 +9,12 @@ def test(axial):
     app = axial.launch(axial.bin_dir / "axial", "info", "--config", axial.config)
     win = axial.wait_until(lambda: observer.windows()["windows"])[0]
     target = f"#{win['id']}"
+    # The information and settings launchers must reuse the same editor.
+    again = axial.launch(axial.bin_dir / "axial", "settings", "--config", axial.config)
+    assert again.wait(timeout=5) == 0
+    other = axial.launch(axial.bin_dir / "axial", "settings", "--config", axial.runtime / "other.yaml")
+    assert other.wait(timeout=5) == 1
+    assert [w["id"] for w in observer.windows()["windows"]] == [win["id"]]
 
     def observe():
         return mcp.call("observe", region=[0, 0, 1, 1])
@@ -40,4 +46,10 @@ def test(axial):
     open_panel()
     act(key("Up"), key("Ctrl", "Backspace"), text("50vh"), key("Enter"))
     axial.wait_until(lambda: size() == [600, 400])
+    # Another Seat can hide the editor while the command panel owns focus.
+    open_panel()
+    observer.wmc(f"minimize {target}")
+    axial.wait_until(lambda: observer.windows()["windows"][0]["minimized"])
+    act(text("settings"), key("Enter"))
+    axial.wait_until(lambda: observe()["camera"]["focused_window"] == win["id"])
     mcp.close()

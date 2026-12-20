@@ -211,7 +211,7 @@ impl<W: WindowManager> Runtime<W> {
         Ok(plan)
     }
 
-    fn session_command(&mut self, action: SessionCommand) -> Result<()> {
+    fn session_command(&mut self, action: SessionCommand, state: &State) -> Result<()> {
         let page = match action {
             SessionCommand::Info => "info",
             SessionCommand::Settings => "settings",
@@ -224,7 +224,15 @@ impl<W: WindowManager> Runtime<W> {
         if let Some(path) = &self.management.config_path {
             argv.extend(["--config".into(), path.into()]);
         }
-        self.clients.launch_for(&argv, &mut self.control)
+        self.clients.launch_for(&argv, &mut self.control)?;
+        // The UI handles page selection. Reveal its existing window on the
+        // invoking Seat just as a taskbar activation would.
+        if let Some(window) = state.windows.iter().find(|window| {
+            window.process == "axial" && matches!(window.app.as_str(), "axial" | "axial-settings")
+        }) {
+            self.update(Event::WindowActivateRequested(WindowId(window.id)))?;
+        }
+        Ok(())
     }
 
     fn management_request(
@@ -259,7 +267,7 @@ impl<W: WindowManager> Runtime<W> {
                 .execute_command(&session.state, &execution.command)
                 .and_then(|plan| {
                     if let PlanKind::Session(action) = plan.kind {
-                        self.session_command(action)?;
+                        self.session_command(action, &session.state)?;
                     }
                     Ok(plan)
                 });

@@ -7,6 +7,7 @@ use anti_webui_md3e::{
 };
 use axial_management::{Length, Palette};
 use axial_wm::AnimationConfig;
+mod instance;
 mod live;
 mod settings;
 use std::{path::PathBuf, process::Command, rc::Rc};
@@ -97,6 +98,9 @@ pub fn run(
     defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(instance) = instance::open(page, &path)? else {
+        return Ok(());
+    };
     register_fonts()?;
     let (app_id, title) = if page == Page::Info {
         ("axial", "Axial")
@@ -107,7 +111,11 @@ pub fn run(
         .app_id(app_id)
         .title(title)
         .size(1120, 820)
-        .run(move || view(page, Some(path), defaults, edit))
+        .run(move || {
+            let page = signal(page);
+            instance.listen(page);
+            view(page, Some(path), defaults, edit)
+        })
 }
 
 fn row() -> Div {
@@ -115,7 +123,7 @@ fn row() -> Div {
 }
 
 pub fn view(
-    page: Page,
+    page: Signal<Page>,
     path: Option<PathBuf>,
     defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
@@ -124,7 +132,6 @@ pub fn view(
     let c = scheme(Palette::default());
     anti_webui_md3e::set_color_scheme(c);
     anti_webui_md3e::set_density(anti_webui_md3e::Density::Compact);
-    let page = signal(page);
     let sections = [
         (
             Page::Appearance,

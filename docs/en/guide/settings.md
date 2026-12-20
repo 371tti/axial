@@ -137,7 +137,9 @@ Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pa
 
 In the app launcher, open **Axial Settings** to edit preferences or **Axial** to see the version and project details. Both use the same diamond icon.
 
-Press **Mod + /**, type `settings` and press **Enter** to edit the session’s own `config.yaml`. To edit a different file, run `axial settings --config FILE`.
+Info and Settings share one window per Wayland session. Press **Mod + /**, type `settings` and press **Enter** to bring that window forward without leaving the settings page you are editing. Use `info` to switch to the Info page.
+
+By default, Settings edits the session’s `config.yaml`. To edit a different file, close the window first, then run `axial settings --config FILE` in a terminal.
 
 Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
 
