@@ -1,0 +1,43 @@
+"""Drive the real panel through an independent, non-primary Seat."""
+from mcp_client import Mcp
+
+
+def test(axial):
+    observer = axial.seat("observer")
+    mcp = Mcp(axial, "--create", "1200x800", "--input")
+    mcp.call("start", viewport="work", seat="writer")
+    app = axial.launch(axial.bin_dir / "axial", "info", "--config", axial.config)
+    win = axial.wait_until(lambda: observer.windows()["windows"])[0]
+    target = f"#{win['id']}"
+
+    def observe():
+        return mcp.call("observe", region=[0, 0, 1, 1])
+
+    def act(*actions):
+        mcp.call("act", observation_id=observe()["observation_id"], actions=list(actions))
+
+    def key(*keys):
+        return dict(op="key", keys=keys)
+
+    def text(value):
+        return dict(op="text", text=value)
+
+    def size():
+        return observer.windows()["windows"][0]["rect"][1]
+
+    def open_panel():
+        axial.wait_until(lambda: observe()["camera"]["focused_window"] == win["id"])
+        act(key("Super", "Slash"))
+        axial.wait_until(lambda: observe()["camera"]["focused_window"] is None)
+
+    mcp.call("wmc", observation_id=observe()["observation_id"], command=f"move {target}")
+    open_panel()
+    act(text("resi"), key("Tab"), text(f"pid:{app.pid}"), key("Tab"), text(" 50vw 100vh"))
+    assert size() == [400, 320], size()
+    act(key("Enter"))
+    axial.wait_until(lambda: size() == [600, 800])
+    # An edit recalled from history has to resolve against the new window state.
+    open_panel()
+    act(key("Up"), key("Ctrl", "Backspace"), text("50vh"), key("Enter"))
+    axial.wait_until(lambda: size() == [600, 400])
+    mcp.close()

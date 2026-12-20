@@ -1,0 +1,4 @@
+ime: inherit
+grid: [8, 8]
+initial_size: [400px, 320px]
+animation: {duration_ms: 0}

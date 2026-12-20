@@ -1,11 +1,9 @@
 //! Standalone design preview. Uses real WMC resolution on an isolated sample World.
-mod view;
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
 use axial_ui::pages::{self, Page, Preferences};
-use axial_wm::command::{Rect, State, Window, complete_command};
-use std::rc::Rc;
+use axial_wm::command::{Rect, State, Window};
 
 const EXAMPLES: [&str; 4] = [
     "",
@@ -68,102 +66,10 @@ fn preview(initial: &str) -> Div {
             Ok(mock.get())
         });
     }
-    let state = Rc::new(world());
-    let input = node_ref();
-    let command = signal(initial.to_owned());
-    // The split example shows the first Tab completion with the other choices still open.
-    let example_cycle = |s: &str| (s == EXAMPLES[2]).then(|| ("call Firefox#12 | ".to_owned(), 0));
-    let cycle = signal(example_cycle(initial));
-    let show = move |s: String| {
-        input.set_text(&s, (s.len(), s.len()));
-        command.set(s);
-        input.focus();
-    };
-    let preset = move |i: usize| {
-        cycle.set(example_cycle(EXAMPLES[i]));
-        show(EXAMPLES[i].to_owned());
-    };
-    let base = memo(move || cycle.get().map_or_else(|| command.get(), |(base, ..)| base));
-    let selected = memo(move || cycle.with(|c| c.as_ref().map(|&(_, i)| i)));
-    let candidates = {
-        let state = state.clone();
-        memo(move || {
-            base.with(|line| {
-                let mut items = complete_command(line, line.len(), &state.windows, &[]);
-                items.retain(|item| line[item.range.clone()] != item.reference);
-                items
-            })
-        })
-    };
-    let pick = move |index: Option<usize>, backwards: bool| {
-        candidates.with(|items| {
-            let n = items.len();
-            if n == 0 {
-                return;
-            }
-            let i = index.unwrap_or_else(|| {
-                let next = if backwards { n - 1 } else { 1 };
-                if let Some(i) = selected.get() {
-                    (i + next) % n
-                } else if backwards {
-                    n - 1
-                } else {
-                    0
-                }
-            });
-            let mut line = base.get();
-            let item = &items[i];
-            line.replace_range(item.range.clone(), &item.reference);
-            if index.is_some() && item.id != 0 && item.range.end == base.with(String::len) {
-                line.push(' ');
-            }
-            cycle.set((index.is_none() && n > 1).then(|| (base.get(), i)));
-            show(line);
-        });
-    };
-    request_frame(move |_| {
-        input.focus();
-        input.select_end();
-    });
-    let field = text_input()
-        .node_ref(input)
-        .value(command)
-        .on_input(move |_| cycle.set(None))
-        .on_key_down(move |event| match event.key {
-            Key::Named(NamedKey::Tab) => {
-                event.prevent_default();
-                pick(None, event.modifiers.shift);
-            }
-            Key::Named(NamedKey::Escape) => quit(),
-            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
-                event.prevent_default();
-                let at = command.with(|s| EXAMPLES.iter().position(|item| *item == s).unwrap_or(0));
-                let step = if event.key == Key::Named(NamedKey::ArrowUp) {
-                    EXAMPLES.len() - 1
-                } else {
-                    1
-                };
-                preset((at + step) % EXAMPLES.len());
-            }
-            _ => {}
-        });
-    let width = signal(760.0f32);
-    let colors = axial_ui::pages::scheme(axial_management::Palette::default());
-    let results = dyn_view(move || {
-        candidates.with(|items| {
-            view::results(
-                state.clone(),
-                items,
-                selected,
-                command,
-                width.get(),
-                colors,
-                move |i| pick(Some(i), false),
-            )
-        })
-    });
 
-    anti_webui_md3e::set_color_scheme(colors);
+    let example = signal(initial.to_owned());
+    let preset = move |i: usize| example.set(EXAMPLES[i].into());
+    let command = example;
     let presets = connected_button_group(
         ["Commands", "Search", "Split", "Nested"],
         ButtonStyle::tonal().size(ButtonSize::ExtraSmall),
@@ -187,11 +93,7 @@ fn preview(initial: &str) -> Div {
                 .flex_col()
                 .items_center()
                 .overflow_y_scroll()
-                .child(
-                    view::panel(field, results, colors)
-                        .flex_none()
-                        .on_resized(move |w, _| width.set(w)),
-                ),
+                .child(dyn_view(move || axial_ui::preview(&example.get(), world()))),
         )
         .child(div().flex().h(74.0).items_center().child(presets))
 }
@@ -212,7 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("usage: panel [COMMAND OUTPUT.png]".into()),
     }
     App::new()
-        .title("WMC preview   ·   ↑ ↓ Examples   ·   Tab Complete   ·   Esc Close")
+        .title("WMC preview   ·   Tab Complete   ·   Esc Close")
         .size(860, 520)
         .run(|| preview(EXAMPLES[0]))?;
     Ok(())

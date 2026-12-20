@@ -757,9 +757,9 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
             queue.dispatch_pending(client)?;
             Ok(())
         };
-        let wire: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
-        let owner: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
-        let mut keyboard = devices_first.then(|| wire.get_keyboard(&qh, ()));
+        assert_eq!(client.seats.len(), 1, "a private panel sees only its owner");
+        let owner: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
+        let mut keyboard = devices_first.then(|| owner.get_keyboard(&qh, ()));
         let comp: wl_compositor::WlCompositor =
             registry.bind(client.globals["wl_compositor"], 5, &qh, ());
         let shell: ZwlrLayerShellV1 =
@@ -796,10 +796,11 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
         point(&mut server);
         if !devices_first {
             key(&mut server);
-            keyboard = Some(wire.get_keyboard(&qh, ()));
+            keyboard = Some(owner.get_keyboard(&qh, ()));
         }
-        let fallback = keyboard.expect("one keyboard").id().protocol_id();
-        let _pointer = wire.get_pointer(&qh, ());
+        let keyboard = keyboard.expect("one keyboard");
+        let first = keyboard.id().protocol_id();
+        let _pointer = owner.get_pointer(&qh, ());
         sync(&mut server, &mut client)?;
         assert!(client.pointer_enter.is_some());
         server.pointer_button(272, true, 1);
@@ -818,32 +819,16 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
         assert_eq!(
             client.key_events,
             [
-                (fallback, "enter"),
-                (fallback, "modifiers"),
-                (fallback, "key"),
-                (fallback, "key")
+                (first, "enter"),
+                (first, "modifiers"),
+                (first, "key"),
+                (first, "key")
             ]
         );
         server.select_seat(1);
         client.key_events.clear();
-        let direct = owner.get_keyboard(&qh, ());
-        let native = direct.id().protocol_id();
-        sync(&mut server, &mut client)?;
-        assert!(client.pointer_enter.is_none());
-        key(&mut server);
-        sync(&mut server, &mut client)?;
-        assert_eq!(
-            client.key_events,
-            [
-                (fallback, "leave"),
-                (native, "enter"),
-                (native, "modifiers"),
-                (native, "key"),
-                (native, "key")
-            ]
-        );
-        client.key_events.clear();
-        direct.release();
+        keyboard.release();
+        let next = owner.get_keyboard(&qh, ()).id().protocol_id();
         sync(&mut server, &mut client)?;
         key(&mut server);
         sync(&mut server, &mut client)?;
@@ -852,10 +837,10 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
         assert_eq!(
             client.key_events,
             [
-                (fallback, "enter"),
-                (fallback, "modifiers"),
-                (fallback, "key"),
-                (fallback, "key")
+                (next, "enter"),
+                (next, "modifiers"),
+                (next, "key"),
+                (next, "key")
             ]
         );
         server.release_routes();

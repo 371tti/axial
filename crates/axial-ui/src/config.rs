@@ -1,5 +1,5 @@
+use anti_webui::core::event::{Key, Modifiers, NamedKey};
 use serde::Deserialize;
-use smithay_client_toolkit::seat::keyboard::{Keysym, Modifiers};
 use std::{
     collections::HashMap,
     fs,
@@ -64,6 +64,7 @@ pub struct Config {
     pub completion: bool,
     pub desktop: Option<axial_management::Palette>,
     bindings: HashMap<(bool, bool, String), Action>,
+    labels: HashMap<Action, String>,
 }
 
 type Error = Box<dyn std::error::Error>;
@@ -99,11 +100,15 @@ impl Config {
         Self::build(user, palette).map_err(|e| format!("{}: {e}", path.display()).into())
     }
 
+    pub fn defaults() -> Self {
+        Self::build(Settings::default(), Palette::default()).expect("bundled wmc.yaml")
+    }
+
     fn build(user: Settings, palette: Palette) -> Result<Self, Error> {
         let mut defaults: Settings = serde_saphyr::from_str(EXAMPLE)?;
         defaults.keys.extend(user.keys);
         let mut bindings = HashMap::new();
-        for (action, chord) in defaults.keys {
+        for (&action, chord) in &defaults.keys {
             let mut parts = chord.split('+').map(str::trim);
             let key = parts
                 .next_back()
@@ -156,21 +161,39 @@ impl Config {
                 selection: color(user.selection.or(palette.selection))?,
             },
             bindings,
+            labels: defaults.keys,
         })
+    }
+
+    pub fn label(&self, action: Action) -> &str {
+        match self.labels[&action].as_str() {
+            "Return" => "Enter",
+            "Escape" => "Esc",
+            key => key,
+        }
     }
 
     pub fn colors(&self) -> axial_management::Palette {
         self.style.colors(self.desktop)
     }
 
-    pub fn action(&self, key: Keysym, modifiers: Modifiers) -> Option<Action> {
+    pub fn action(&self, key: &Key, modifiers: Modifiers) -> Option<Action> {
         if modifiers.alt || modifiers.logo {
             return None;
         }
         let name = match key {
-            Keysym::ISO_Left_Tab => "Tab",
-            Keysym::KP_Enter => "Return",
-            _ => key.name()?.strip_prefix("XK_")?,
+            Key::Character(s) => xkeysym::Keysym::from_char(s.chars().next()?)
+                .name()?
+                .strip_prefix("XK_")?
+                .to_owned(),
+            Key::Named(key) => match key {
+                NamedKey::Enter => "Return".into(),
+                NamedKey::F(n) => format!("F{n}"),
+                NamedKey::PageDown => "Page_Down".into(),
+                NamedKey::PageUp => "Page_Up".into(),
+                other => format!("{other:?}").trim_start_matches("Arrow").to_owned(),
+            },
+            Key::Unidentified => return None,
         };
         let lookup = |ctrl, shift| {
             self.bindings
@@ -229,8 +252,14 @@ mod tests {
             shift: true,
             ..Default::default()
         };
-        assert_eq!(c.action(Keysym::ISO_Left_Tab, mods), Some(Action::Previous));
+        assert_eq!(
+            c.action(&Key::Named(NamedKey::Tab), mods),
+            Some(Action::Previous)
+        );
         mods.ctrl = true;
-        assert_eq!(c.action(Keysym::Left, mods), Some(Action::WordLeft));
+        assert_eq!(
+            c.action(&Key::Named(NamedKey::ArrowLeft), mods),
+            Some(Action::WordLeft)
+        );
     }
 }

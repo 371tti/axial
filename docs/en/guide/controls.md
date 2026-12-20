@@ -97,6 +97,8 @@ The same rules apply vertically. Minimized, maximized and fullscreen windows do 
 
 Press **Mod + M** and type part of the app name or window title. Cycle through matches with **Tab / Shift + Tab**. Press **Enter** to apply the preview or **Esc** to cancel. Use **↑ / ↓** for command history. Press **Mod + /** to see command names and descriptions before typing. The list scrolls when the selection moves out of view.
 
+You can also click suggestions. Press **Mod + /**, click `resize`, choose a window and type `50vw 100vh` to preview a half-width, full-height window. The diagram shows the number of grid columns and rows. Press **Enter** to apply the change.
+
 | Keys | What moves |
 |---|---|
 | Mod + M (`move`) | The camera moves only as far as needed to show the whole window. |

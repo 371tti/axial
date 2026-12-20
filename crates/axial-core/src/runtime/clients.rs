@@ -194,7 +194,6 @@ impl Clients {
         &mut self,
         initial: &str,
         output: &str,
-        seat: &str,
         socket: std::os::fd::OwnedFd,
     ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
         // Exec the running build even if Cargo replaced its path during the session.
@@ -205,8 +204,6 @@ impl Clients {
             initial.into(),
             "--output".into(),
             output.into(),
-            "--seat".into(),
-            seat.into(),
         ])?;
         use std::os::fd::AsRawFd;
         let fd = socket.as_raw_fd();

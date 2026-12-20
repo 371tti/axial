@@ -22,11 +22,13 @@ The entire command, including its name, can be edited. Completion, preview, and 
 `info` and `settings` open the corresponding Axial page as a regular window on the launching Seat. `reload` requests a live configuration reload. All three take no arguments and perform no window search or placement. The WM resolves the command, and Core checks the panel owner and executes it. The external `wmc` control interface rejects these commands.
 
 <a id="panel"></a>
-## Expanding panel (#108, standalone preview)
+## Expanding panel
 
-Run `cargo run -p axial-ui --example panel` to open a separate preview window. Use the buttons below the panel or ↑ / ↓ to switch between the command list, search, split and nested examples. Use Tab / Shift + Tab to cycle through suggestions. Clicking accepts a suggestion and advances to the next argument. For example, clicking `move` brings up the window list. Esc closes the preview. It computes completions and layouts for sample windows only. Enter does not execute commands. The regular WMC still uses Cairo.
+Click a command to start filling in its arguments. For example, selecting `move` opens the window list. A click only completes the input. Beside the field, show the current completion or execution key and the cancel key from `wmc.yaml`.
 
-Replace rendering in `axial-ui` with [AntiWebUI](https://github.com/bea4dev/AntiWebUI) Wayland Shell and Material 3 Expressive (`anti-webui-md3e`). The UI owns editing, selection and presentation. Keep search, completion and layout planning in `axial-wm::command`, and execution and per-Seat history in Core. Reuse the private pipe. Remove the Cairo panel after migration.
+`axial-ui` uses [AntiWebUI](https://github.com/bea4dev/AntiWebUI)’s Wayland backend and Material 3 Expressive. It reads DMA-BUF feedback on the dedicated connection to render on the compositor’s GPU. Search, completion and layout planning live in `axial-wm::command`. Core handles execution and per-Seat history.
+
+Run `cargo run -p axial-ui --example panel` to try the same panel in a sample World. The buttons below it switch between the command list, search, split and nested examples. Enter does not run commands in this standalone preview.
 
 Use one dedicated Wayland connection and one Overlay per launch. Select the target output explicitly. [Owner Seat routing](wayland.md#connections-using-one-seat-for-input) accepts typing without a click. Keep Seat selection out of the UI. Open at most one panel per Seat. On cancellation restore valid focus on the launching Seat. After execution respect the focus chosen by the command.
 

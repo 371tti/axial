@@ -95,9 +95,7 @@ impl<W: WindowManager> Runtime<W> {
         let socket = self
             .control
             .layer_socket(viewport, self.desktop.output_for(viewport))?;
-        let (pid, input, output) =
-            self.clients
-                .management(initial, &output, self.control.seat_name(), socket)?;
+        let (pid, input, output) = self.clients.management(initial, &output, socket)?;
         let tx = self
             .management
             .requests

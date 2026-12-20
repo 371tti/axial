@@ -22,11 +22,13 @@
 `info` と `settings` は起動元の Seat から通常のウィンドウで Axial の情報画面と設定画面を開く。`reload` はホットリロードを要求する。いずれも引数を取らず、Window を検索・配置しない。`axial-wm` で解釈し、Core が WMC の要求元を確認して実行する。外部制御の `wmc` では受け付けない。
 
 <a id="panel"></a>
-## 展開式パネル（#108・単体プレビュー）
+## 展開式パネル
 
-`cargo run -p axial-ui --example panel` で試作を別ウィンドウに開く。下のボタンまたは ↑ / ↓ でコマンド一覧・検索・左右分割・入れ子を切り替える。Tab / Shift + Tab で候補を巡回する。クリックするとその候補を確定し、次の引数の補完に進む。例えば `move` をクリックすると Window 一覧に切り替わる。Esc で閉じる。サンプルの Window に対して補完と配置計算のみを行う。Enter での実行は無効で、通常の WMC はまだ Cairo 版を使う。
+コマンド名をクリックすると、後続の引数を入力できる。例えば `move` を選ぶと Window 一覧が開く。候補のクリックだけでは実行しない。入力欄の横に、今使える補完または確定のキーと取消キーを表示する。キー名は `wmc.yaml` に従う。
 
-`axial-ui` の描画を [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland Shell と Material 3 Expressive（`anti-webui-md3e`）で置き換える。UI は入力・選択・表示を管理し、検索・補完・配置計算は `axial-wm::command`、確定と Seat ごとの履歴は Core に残す。既存の非公開パイプを使う。移行後は旧 Cairo パネルを削除する。
+`axial-ui` は [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland バックエンドと Material 3 Expressive を使う。専用接続から DMA-BUF フィードバックを取得し、コンポジターと同じ GPU で描画する。検索・補完・配置計算は `axial-wm::command`、確定と Seat ごとの履歴は Core が担当する。
+
+`cargo run -p axial-ui --example panel` で同じパネルをサンプルの World で試せる。下のボタンでコマンド一覧・検索・左右分割・入れ子を切り替える。単体プレビューでは Enter による実行を無効にする。
 
 起動ごとに一つの専用 Wayland 接続と一つの Overlay を使う。対象出力を明示し、[所有 Seat への配送](wayland.md#入力に使う-seat-が一つの接続)でクリックなしに入力を受ける。Seat の選択処理を UI に持たせない。同じ Seat で二重起動しない。キャンセル時は起動元の有効なフォーカスに戻し、適用時はコマンドの結果を優先する。
 

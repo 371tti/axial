@@ -133,8 +133,6 @@ enum Operation {
         initial: String,
         #[arg(long)]
         output: String,
-        #[arg(long)]
-        seat: String,
     },
 }
 
@@ -156,11 +154,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Some(Operation::Settings { config }) => {
             return config::pages::open(Page::Appearance, config);
         }
-        Some(Operation::Panel {
-            initial,
-            output,
-            seat,
-        }) => return axial_ui::run(initial, output, seat),
+        Some(Operation::Panel { initial, output }) => return axial_ui::run(initial, output),
         Some(Operation::Wmc {
             print_config,
             config,

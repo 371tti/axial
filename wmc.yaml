@@ -2,7 +2,7 @@
 # WMC reads this file on launch. Axial shares the font and colors with
 # viewport and cursor labels and updates them on configuration reload.
 
-font: Sans
+font: UDEV Gothic NFLG
 history_limit: 100
 preview: true
 completion: true
