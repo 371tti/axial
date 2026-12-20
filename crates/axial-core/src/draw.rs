@@ -228,6 +228,7 @@ impl Projection {
 }
 
 struct WindowProjection {
+    frame: [f64; 4],
     end: Projection,
     start: Option<(Projection, crate::BezierSample)>,
     current: Projection,
@@ -242,22 +243,26 @@ impl WindowProjection {
         drawing: bool,
     ) -> Result<Self> {
         let target = w.target_rect(camera);
-        let end = Projection::window(target, size)?;
-        let (current, start) = if drawing && let Some(t) = w.transition {
+        let project = |rect| -> Result<Projection> {
+            let mut projection = Projection::window(rect, size)?;
+            if !w.scale_to_fit {
+                projection.scale = [camera.scale; 2];
+            }
+            Ok(projection)
+        };
+        let (frame, start) = if drawing && let Some(t) = w.transition {
             if !t.easing.is_valid() {
                 return Err("invalid window easing".into());
             }
-            (
-                Projection::window(t.sample(target), size)?,
-                Some((Projection::window(t.from, size)?, t.easing)),
-            )
+            (t.sample(target), Some((project(t.from)?, t.easing)))
         } else {
-            (end, None)
+            (target, None)
         };
         Ok(Self {
-            end,
+            frame,
+            end: project(target)?,
             start,
-            current,
+            current: project(frame)?,
             effect: w.effect,
         })
     }
@@ -265,6 +270,7 @@ impl WindowProjection {
     fn element<'a>(&self, offset: [i64; 2], size: [u32; 2], source: Source<'a>) -> Element<'a> {
         let rect = |p: Projection| p.offset(offset).rect(size.map(f64::from));
         Element {
+            crop: None,
             rect: rect(self.end),
             transition: self.start.map(|(from, easing)| WindowTransition {
                 from: rect(from),
@@ -277,7 +283,17 @@ impl WindowProjection {
     }
 }
 
+/// Fractions of a surface before its buffer transform. The displayed end
+/// may exceed the sampled end when a client has not caught up with growth.
+#[derive(Clone, Copy)]
+struct Crop {
+    first: [f64; 2],
+    last: [f64; 2],
+    end: [f64; 2],
+}
+
 struct Element<'a> {
+    crop: Option<Crop>,
     rect: [f64; 4],
     transition: Option<WindowTransition>,
     effect: Effect,
@@ -292,8 +308,82 @@ impl Element<'_> {
             transition: None,
             effect,
             scale: 1.,
+            crop: None,
             source: Source::Guide(color),
         }
+    }
+
+    // Keep the tree rooted at the animated top left. Only a surface touching
+    // the old geometry edge can supply pixels for the newly exposed strip.
+    fn fit_frame(
+        &mut self,
+        offset: [i64; 2],
+        size: [u32; 2],
+        geometry: [u32; 2],
+        frame: [f64; 4],
+        drawing: bool,
+    ) -> bool {
+        let mut crop = Crop {
+            first: [0.; 2],
+            last: [1.; 2],
+            end: [1.; 2],
+        };
+        for i in 0..2 {
+            let old = f64::from(geometry[i]);
+            if frame[i + 2] == old * self.scale {
+                continue;
+            }
+            let new = frame[i + 2] / self.scale;
+            let start = offset[i] as f64;
+            let len = f64::from(size[i]);
+            let first = start.max(0.);
+            let last = (start + len).min(old).min(new);
+            if first >= last {
+                return false;
+            }
+            let end = if drawing && start + len >= old {
+                new
+            } else {
+                last
+            };
+            crop.first[i] = (first - start) / len;
+            crop.last[i] = (last - start) / len;
+            crop.end[i] = (end - start) / len;
+            let fit = |r: &mut [f64; 4]| {
+                r[i] += (first - start) * self.scale;
+                r[i + 2] = (end - first) * self.scale;
+            };
+            fit(&mut self.rect);
+            if let Some(t) = &mut self.transition {
+                fit(&mut t.from);
+            }
+            self.crop = Some(crop);
+        }
+        true
+    }
+
+    // Opacity and backdrop regions follow the same texels as the surface.
+    fn region(&self, mut region: [f32; 4]) -> Option<[f32; 4]> {
+        if let Some(crop) = self.crop {
+            for i in 0..2 {
+                let project = |v: f32| {
+                    if v >= crop.last[i] as f32 {
+                        1.
+                    } else {
+                        ((f64::from(v) - crop.first[i]).max(0.) / (crop.end[i] - crop.first[i]))
+                            as f32
+                    }
+                };
+                let lo = project(region[i]);
+                let hi = project(region[i] + region[i + 2]);
+                if lo >= hi {
+                    return None;
+                }
+                region[i] = lo;
+                region[i + 2] = hi - lo;
+            }
+        }
+        Some(region)
     }
 
     fn current_rect(&self) -> [f64; 4] {
@@ -421,7 +511,7 @@ impl Desktop {
         let Some(geometry) = self.geometry(self.toplevel(id)?.wl_surface()) else {
             return Ok(None);
         };
-        let projection = Projection::window(w.target_rect(layout.camera), geometry.size())?;
+        let projection = WindowProjection::new(w, layout.camera, geometry.size(), false)?.current;
         let limit = f64::from(i32::MAX / 8);
         let origin = projection
             .local([0.; 2])
@@ -479,6 +569,7 @@ impl Desktop {
                         scale: [camera.scale; 2],
                     };
                     if visit(Element {
+                        crop: None,
                         rect: projection.rect(r.rect.size().map(f64::from)),
                         transition: None,
                         effect: r.effect,
@@ -522,7 +613,7 @@ impl Desktop {
                                 shader: outline.shader,
                                 ..Effect::default()
                             };
-                            for rect in outline.rectangles(projection.rect(size.map(f64::from))) {
+                            for rect in outline.rectangles(part.frame) {
                                 if visit(Element::guide(rect, outline.color, effect))? {
                                     return Ok(true);
                                 }
@@ -542,11 +633,28 @@ impl Desktop {
                                 }));
                                 order += 1;
                             }
-                            result = visit(part.element(
+                            let mut element = part.element(
                                 offset,
                                 content.size,
                                 Source::Surface(w, surface, content, anchor, state),
-                            ));
+                            );
+                            if root == window
+                                && !w.scale_to_fit
+                                && !element.fit_frame(
+                                    offset,
+                                    content.size,
+                                    size,
+                                    part.frame,
+                                    drawing,
+                                )
+                            {
+                                if drawing {
+                                    return false;
+                                }
+                                // Preserve an existing grab on a fully clipped child.
+                                element.rect[2] = 0.;
+                            }
+                            result = visit(element);
                             !matches!(result, Ok(false))
                         });
                         result
@@ -622,6 +730,7 @@ impl Desktop {
                 self.tree(root, origin, |surface, content, local, state| {
                     let anchor = projection.offset(local);
                     result = visit(Element {
+                        crop: None,
                         rect: anchor
                             .offset(content.origin.map(i64::from))
                             .rect(content.size.map(f64::from)),
@@ -677,8 +786,8 @@ impl Desktop {
                 return Ok(false);
             }
             match element.source {
-                Source::Surface(_, surface, content, anchor, state)
-                | Source::Layer(_, surface, content, anchor, state) => {
+                Source::Surface(_, surface, content, _, state)
+                | Source::Layer(_, surface, content, _, state) => {
                     if content.opacity == 0. {
                         return Ok(false);
                     }
@@ -700,13 +809,15 @@ impl Desktop {
                         .current()
                         .opaque_region
                     {
-                        let [left, top] = anchor.position;
-                        for [l, t, r, b] in normalized_region(region, content.size) {
+                        for [l, t, r, b] in normalized_region(region, content.size)
+                            .into_iter()
+                            .filter_map(|r| element.region(r))
+                        {
                             let part = clip(
-                                left + w * f64::from(l),
-                                top + h * f64::from(t),
-                                left + w * f64::from(l + r),
-                                top + h * f64::from(t + b),
+                                x + w * f64::from(l),
+                                y + h * f64::from(t),
+                                x + w * f64::from(l + r),
+                                y + h * f64::from(t + b),
                             );
                             if let Some(part) = area.intersection(part) {
                                 covered.push(part);
@@ -1054,21 +1165,29 @@ impl Desktop {
                     )
                 }
             };
-            list.items.push(DrawItem {
+            let mut item = DrawItem {
                 rect,
                 transition,
                 uv,
                 content,
                 shader: element.effect.shader,
                 parameters: element.effect.parameters,
-            });
+            };
+            if let Some(crop) = element.crop {
+                item.crop(crop.first, crop.last, crop.end);
+            }
+            list.items.push(item);
             // The list is built front to back. Snapshot just before drawing the surface.
-            if !blur.is_empty() {
-                let [x, y, w, h] = current;
-                let regions = blur
-                    .iter()
-                    .map(|[l, t, r, b]| [x + l * w, y + t * h, r * w, b * h])
-                    .collect();
+            if blur.is_empty() {
+                return Ok(false);
+            }
+            let [x, y, w, h] = current;
+            let regions: std::rc::Rc<[_]> = blur
+                .iter()
+                .filter_map(|&region| element.region(region))
+                .map(|[l, t, r, b]| [x + l * w, y + t * h, r * w, b * h])
+                .collect();
+            if !regions.is_empty() {
                 list.items
                     .push(DrawItem::new(current, Content::Blur(regions)));
             }

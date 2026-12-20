@@ -114,7 +114,9 @@ Use the same rectangle interpolation for geometric changes to Windows and Viewpo
 3. Use one shared time per frame and interpolate all four edges in the Shader with `mix(from, target, easing(t))`. Progress reaches 1 at the end. If duration is zero, use the target immediately. Keep rectangle width and height positive during interpolation.
 4. Project each Window's interpolated result into each Viewport's interpolated visible range. Camera-only movement must not create transitions for individual Windows. A Window transition is shared by every Viewport that sees it and is not cut short when the operating Seat changes.
 
-While waiting for a [resize request](wm.md#configure) response, project the committed XDG Window Geometry separately into the WM start and target rectangles. ACK alone does not change the display. When new dimensions are committed, replace the content at the same interpolation time. If the post-response content is smaller than the target on an axis, leave [padding](wm.md#window).
+During a [resize](wm.md#configure), align the top left of the committed XDG Window Geometry with the top left of the animated frame. Keep the content at the Viewport scale. On each axis, clip overflow and extend the edge texels to fill any gap. Respect buffer rotation and the source crop when sampling. The extension adds no input area. Popups remain outside the frame clip.
+
+An ACK alone does not change the display. Replace the content on commit without restarting interpolation. If the client responds with smaller dimensions, leave [padding](wm.md#window) on the affected axes.
 
 On first map, scale from 90% to full size around the center and fade from zero to full opacity. Reverse this on unmap or destruction. A close request alone does not start the transition. Keep only the last drawn toplevel and its subsurfaces in their stacking order, with no input, focus or frame callbacks. Release visual texture references on remap, animation settings changes or expiry. Submitted GPU work retains its own references until completion.
 

@@ -97,7 +97,12 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         result *= max(intersection, 0.65 * max(line.x, line.y));
 #endif
     } else {
-        float4 encoded = sourceTexture.Sample(sourceSampler, input.uv);
+        float2 uv = input.uv;
+#if !defined(AXIAL_FADE)
+        if (pushData.parameters.z > 0.0)
+            uv = clamp(uv, pushData.parameters.xy, pushData.parameters.zw);
+#endif
+        float4 encoded = sourceTexture.Sample(sourceSampler, uv);
         if (pushData.kind == 0) {
             if (encoded.a == 0.0) return float4(0.0, 0.0, 0.0, 0.0);
             result = float4(decodeSrgb(saturate(encoded.rgb / encoded.a)) * encoded.a, encoded.a);

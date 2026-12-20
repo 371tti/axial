@@ -252,7 +252,7 @@ struct Sample {
 
 impl Sample {
     // Both endpoints use the same occupied fraction of the WM rectangle.
-    // While a resize is outstanding, the last committed tree fills it.
+    // While a resize is outstanding, reserve the whole requested frame.
     fn content_size(self, requested: [u32; 2], content: [u32; 2]) -> [f64; 2] {
         [0, 1].map(|i| {
             let occupied = f64::from(content[i].min(requested[i])) / f64::from(requested[i]);
@@ -383,6 +383,7 @@ impl Window {
         let mut placement = WindowPlacement {
             window: self.id,
             accepts_input: !self.minimized,
+            scale_to_fit: snapshot.is_some(),
             outline: (!self.fullscreen()
                 && !self.minimized
                 && desktop.viewport_focus.contains(&self.id))
@@ -406,6 +407,7 @@ impl Window {
             easing,
         };
         if from.opacity != target.opacity {
+            placement.scale_to_fit = true;
             placement.effect.shader = ShaderId::custom(0);
             placement.effect.parameters = [from.opacity, target.opacity, 0., 0.];
         } else if t.from == end {

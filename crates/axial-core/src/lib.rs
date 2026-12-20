@@ -239,6 +239,9 @@ pub struct WindowPlacement {
     pub window: WindowId,
     /// A fading window may remain visible after it stops accepting new input.
     pub accepts_input: bool,
+    /// Scale the surface tree with the frame (e.g. opening and closing).
+    /// Otherwise keep its logical pixel size while the frame resizes.
+    pub scale_to_fit: bool,
     /// Screen-space outline below popups, in linear premultiplied RGBA.
     pub outline: Option<Outline>,
     pub origin: [i64; 2],

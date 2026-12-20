@@ -164,6 +164,32 @@ pub struct DrawItem<T = TextureRef> {
 pub const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
 
 impl DrawItem {
+    /// Crop in logical surface coordinates. Extend the last texel up to
+    /// `end` without sampling outside a transformed wp_viewport source.
+    pub fn crop(&mut self, first: [f64; 2], last: [f64; 2], end: [f64; 2]) {
+        let Content::Texture(texture, _) = &self.content else {
+            unreachable!("only textures have a source rectangle");
+        };
+        let [tl, tr, _, bl] = self.uv;
+        let uv = |x: f64, y: f64| {
+            [0, 1].map(|i| tl[i] + (tr[i] - tl[i]) * x as f32 + (bl[i] - tl[i]) * y as f32)
+        };
+        let a = uv(first[0], first[1]);
+        let b = uv(last[0], last[1]);
+        self.uv = [
+            a,
+            uv(end[0], first[1]),
+            uv(end[0], end[1]),
+            uv(first[0], end[1]),
+        ];
+        // Clamp to texel centers so linear filtering cannot bleed across the crop.
+        for (i, n) in texture.size().into_iter().enumerate() {
+            let inset = (0.5 / n as f32).min((b[i] - a[i]).abs() * 0.5);
+            self.parameters[i] = a[i].min(b[i]) + inset;
+            self.parameters[i + 2] = a[i].max(b[i]) - inset;
+        }
+    }
+
     pub fn new(rect: [f32; 4], content: Content) -> Self {
         Self {
             rect,

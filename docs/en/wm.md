@@ -2,7 +2,7 @@
 
 [日本語](../jp/wm.md)
 
-[Architecture index](architecture.md) · [Input hit testing](wayland.md#input-hit-testing) · [Animation](rendering.md#animation) · [WMC](wmc.md)
+[Architecture index](architecture.md) · [Input hit testing](wayland.md#input-hit-testing) · [Animation](rendering.md#shader--animation) · [WMC](wmc.md)
 
 ## World and Rect
 
@@ -26,7 +26,7 @@ A Window is placed in World. It does not belong to a particular Viewport: its pl
 - `Window.rect` is the target display area chosen by the WM. Do not recompute Window or Viewport positions based on client Buffer dimensions or response timing.
 - New normal Windows default to `initial_size: [50vw, 100vh]`. Send the requested size in the first configure after the initial empty commit. Recheck the launch viewport and size hints when the first buffer arrives. Resolve width and height using the same units and rounding as [WMC `resize`](wmc.md), relative to the launch Viewport at 1:1. Launch and WMC share the same size calculation without subtracting panel reservations. At launch, respect application size limits and place the Window relative to the viewport center. Exclude Popups.
 - If resizable, align to the grid within size constraints and request the corresponding size with Configure. A fixed-size Window keeps its actual size and aligns its position.
-- If the request cannot be met, place the content, accounting for Surface scale and Window Geometry, inside the Rect at its normal scale. Smaller content may leave margins. Do not stretch it to fill them. Temporary scaling during a transition is allowed.
+- If the request cannot be met, place the content, accounting for Surface scale and Window Geometry, inside the Rect at its normal scale. Smaller content may leave margins. Do not stretch it to fill them. Keep the [content scale during resize animations](rendering.md#shader--animation).
 - Title bar maximization, fullscreen, WMC `resize <target> full`, and a single-window `call` use the same centered grid within the entire target Viewport, including panel reservations. Respect client size constraints and reject impossible placements. Report maximized and fullscreen states separately. Clearing both restores the original Rect. Moving a camera, observing from another Viewport, or changing Seats does not reposition the Window.
 - `shortcuts.resize_full` (Mod + F) applies [WMC](wmc.md) `resize <target> full` to the focused Window. The camera stays in place and the Window remains in normal state, ready to swap or resize. Use WMC or the application for explicit maximize and fullscreen requests.
 - Allow Mod + Ctrl with arrows or mouse motion, XDG move and WMC `place` while maximized or fullscreen. Preserve state and size and translate the restore Rect by the same delta. Interactive resizing and Swap require a normal Window.
@@ -136,7 +136,7 @@ Do not create a Transaction or Timeout Engine to wait for responses from multipl
 In operation descriptions, **Mod** means the modifier configured by `shortcuts.mod`. The default `Super` works on either side. Precedence is `--mod`, `AXIAL_MOD`, then YAML. The terminal-launch shortcut `shortcuts.terminal` is configured separately and defaults to **Home + Enter**.
 
 - While Mod is held, keep the pointer position fixed and pan with relative motion without pressing a button. Ctrl moves the focused Window along with the Viewport. Alt resizes. Ctrl + Alt applies both. The wheel can zoom in any of these modes.
-- Relative-motion and resize accumulators belong to one operation mode and target Window.
+- Relative-motion and resize accumulators belong to one operation mode and target Window. Round accumulated mouse motion to the nearest grid step on each axis and carry the remainder into the next input. Animate changes to the target Rect exactly as for arrow keys.
 - A mouse Modifier operation ends when its modifier combination changes. Resize sends `resizing=false` and carries neither remainder nor pending size into the next mode.
 - A Client's XDG move/resize grab has a separate lifecycle from Modifier operations. Do not interrupt a Client operation when modifiers change during a Grab.
 - Modes that move the Viewport and move/resize a Window together advance independent grid accumulators from the same relative-motion sample.

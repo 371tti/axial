@@ -148,6 +148,9 @@ impl Placement {
         if a != b
             || self.rect != item.rect
             || self.uv != item.uv
+            // A changed edge texel can affect an entire extended strip.
+            || self.parameters != [0.; 4]
+            || item.parameters != [0.; 4]
             || self.transition.is_some()
             || item.transition.is_some()
             || self.shader != ShaderId::DEFAULT

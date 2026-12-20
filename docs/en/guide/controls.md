@@ -35,7 +35,7 @@ Move the mouse without pressing a button. The pointer stays in the same spot on 
 |---|---|
 | Mod | Move the camera. |
 | Mod + Ctrl | Carry A with the camera. |
-| Mod + Alt | Resize A. |
+| Mod + Alt | Resize A in grid steps with the same animation as the arrow keys. |
 | Mod + Ctrl + Alt | Carry and resize A at the same time. |
 
 Scroll to zoom in any of these modes. With **Mod + Ctrl + Alt**, arrow keys move focus while mouse motion carries and resizes the window.

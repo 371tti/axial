@@ -146,6 +146,7 @@ impl WindowManager for FixedLayout {
                     LayoutItem::Window(WindowPlacement {
                         window: w.id,
                         accepts_input: true,
+                        scale_to_fit: true,
                         outline: None,
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
@@ -1147,6 +1148,40 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixel(3, 6), &[0, 0, 255, 255]);
     assert_eq!(pixel(12, 11), &[0, 255, 0, 255]);
     assert_eq!(pixel(12, 15), &[255, 0, 0, 255]);
+    // Shrink the frame horizontally and grow it vertically before a commit.
+    // At 2x camera zoom the rotated child's first row stays two pixels high.
+    // Only the last row extends, and the extension is not an input surface.
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.scale_to_fit = false;
+    let previous = std::mem::replace(&mut w.size, [1., 7.]);
+    // Halfway from 6x6 to 2x14, the visible frame is 4x10.
+    w.transition = Some(crate::WindowTransition {
+        from: [7., 6., 6., 6.],
+        easing: crate::BezierSample {
+            t: 0.5,
+            y: [0., 1.],
+        },
+    });
+    let resized = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::FIRST,
+        &server.desktop.draw(&layout)?.items,
+        0.,
+    )?;
+    let at = |x: usize, y: usize| resized.as_chunks::<4>().0[y * 96 + x];
+    assert_eq!(at(9, 9), [0, 255, 0, 255]);
+    assert_eq!(at(9, 10), [255, 0, 0, 255]);
+    assert_eq!(at(9, 15), [255, 0, 0, 255]);
+    assert_eq!(at(11, 9), [0, 0, 0, 255]);
+    assert!(server.desktop.hit_at(&layout, None, [8., 15.])?.is_none());
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.scale_to_fit = true;
+    w.size = previous;
+    w.transition = None;
     // The focus ring follows XDG geometry, including its offset from the
     // buffer. The covered edge still belongs to the same input surface.
     let edge = [8., 7.];
@@ -1312,6 +1347,23 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .protocol_id()
             == child.id().protocol_id()
     );
+    // The extended bottom edge must still sample green, not the adjacent
+    // blue texel outside the rotated wp_viewport source.
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.scale_to_fit = false;
+    let image = server.renderer.render_offscreen(
+        &mut source_state,
+        RenderTargetId::SECOND,
+        &server.desktop.draw(&layout)?.items,
+        0.,
+    )?;
+    assert_eq!(image.as_chunks::<4>().0[17 * 96 + 17], [0, 255, 0, 255]);
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.scale_to_fit = true;
     viewport.destroy();
     child.commit();
     root.commit();

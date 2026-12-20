@@ -2,7 +2,7 @@
 
 [English](../en/wm.md)
 
-[設計の目次](architecture.md) · [入力判定](wayland.md#入力位置の判定) · [アニメーション](rendering.md#animation) · [WMC](wmc.md)
+[設計の目次](architecture.md) · [入力判定](wayland.md#入力位置の判定) · [アニメーション](rendering.md#shader--animation) · [WMC](wmc.md)
 
 ## World と Rect
 
@@ -26,7 +26,7 @@ Window は World に置く。特定の Viewport に所属せず、配置、重�
 - `Window.rect` は WM が決めた目標表示領域。クライアントの Buffer 寸法や応答のタイミングから Window や Viewport の位置を決め直さない。
 - 通常の Window の初期寸法は `initial_size: [50vw, 100vh]` を既定とする。最初の空の commit に対する configure から希望寸法を伝え、最初のバッファが届いた時点で起動先とサイズ制約を再確認する。幅・高さは [WMC の `resize`](wmc.md) と同じ単位と丸め規則で、起動先の等倍 Viewport を基準に計算する。起動と WMC で寸法計算を共通化し、パネルの予約領域は差し引かない。起動時はアプリの寸法制約に収め、中央を基準に配置する。Popup は対象外。
 - リサイズ可能ならサイズ制約の範囲でグリッドに揃え、対応するサイズを Configure で要求する。固定サイズの Window は実寸を保ち、位置を揃える。
-- 要求を満たせない場合は、Surface のスケールや Window Geometry を反映した内容を通常の倍率で Rect 内に配置する。小さい内容は余白を許し、余白を埋めるための引き伸ばしは行わない。遷移中の一時的な拡縮は許す。
+- 要求を満たせない場合は、Surface のスケールや Window Geometry を反映した内容を通常の倍率で Rect 内に配置する。小さい内容は余白を許し、余白を埋めるための引き伸ばしは行わない。リサイズの遷移中も[内容の倍率を維持する](rendering.md#shader--animation)。
 - タイトルバーからの最大化、全画面、WMC の `resize <target> full` と単独の `call` は、操作先 Viewport 全体に収まるグリッドを中央に配置する。パネルの予約領域は差し引かない。アプリのサイズ制約を守り、配置できなければ要求を拒否する。最大化・全画面の状態は別々に通知し、両方を解除すると最初の Rect に戻す。カメラ移動、別の Viewport からの観測、Seat の切り替えでは再配置しない。
 - `shortcuts.resize_full`（Mod + F）はフォーカス中の Window に [WMC](wmc.md) の `resize <target> full` を適用する。カメラを動かさず通常状態で配置するので、すぐに Swap やリサイズができる。明示的な最大化と全画面への切り替えは WMC またはアプリから行う。
 - 最大化・全画面でも Mod + Ctrl の矢印とマウス、XDG move、WMC の `place` で移動できる。状態と寸法は保ち、復元用 Rect も同量移動する。対話的なリサイズと Swap は通常状態に限定する。
@@ -136,7 +136,7 @@ ACK と Buffer Commit は区別する。応答まで直近の確定済み Conten
 操作説明の **Mod** は `shortcuts.mod` で指定する修飾キーを指す。既定の `Super` は左右どちらでも使える。`--mod`、`AXIAL_MOD`、YAML の順に優先する。端末起動の `shortcuts.terminal` は独立した設定で、既定は **Home + Enter**。
 
 - Mod 中はポインタ位置を固定し、ボタンを押さずに相対移動でパンする。Ctrl でフォーカス中の Window を同伴し、Alt でリサイズする。Ctrl + Alt は両方を適用する。いずれもホイールでズームできる。
-- 相対移動と Resize の蓄積値は一つの操作モードと対象 Window に属する。
+- 相対移動と Resize の蓄積値は一つの操作モードと対象 Window に属する。マウスの累積移動量を軸ごとに最寄りのグリッド単位に丸め、端数を次の入力に持ち越す。目標 Rect が変わったら矢印キーと同じアニメーションで補間する。
 - マウスの Modifier 操作は組み合わせが変化した時点で終了する。Resize は `resizing=false` を送り、次のモードへ残り量や保留サイズを持ち越さない。
 - Client の XDG move / resize grab は Modifier 操作と別のライフサイクルを持つ。Grab 中は Modifier の変化で Client 操作を途中終了しない。
 - Viewport 移動と Window の移動・Resize を同時に指定するモードは、同じ相対移動サンプルから独立したグリッド蓄積値を進める。
