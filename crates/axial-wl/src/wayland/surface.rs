@@ -363,10 +363,9 @@ impl CompositorHandler for ProtocolState {
                 self.surface_count -= 1;
                 info.client_surfaces.fetch_sub(1, Ordering::Relaxed);
             }
-            let mut changes = states.cached_state.get::<Changes>();
-            *changes.pending() = Changes::default();
-            changes.current().callbacks.clear();
-            changes.current().feedback = Feedback::default();
+            // Discard queued commits too. An acquire-blocked attachment will
+            // never become current on a dead surface. GPU leases live separately.
+            *states.cached_state.get::<Changes>() = Default::default();
         });
         self.remove_layer(surface);
         self.cleanup_popups();

@@ -138,6 +138,8 @@ def suite(kind, args):
         cmd = ["cargo", "build", "--locked", "-p", "axial"]
         if kind == "bench":
             cmd.append("--release")
+        else:
+            cmd.extend(["-p", "axial-mcp", "-p", "axial-wl", "--bins", "--example", "wayland_check"])
         subprocess.run(cmd, check=True)
 
     report = {}

@@ -59,6 +59,7 @@ class Seat:
 class Session:
     def __init__(self, process, resources, runtime):
         self.process = process
+        self.bin_dir = Path(process.args[0]).parent
         self.resources = resources
         self.runtime = runtime
         self.config = runtime / "config.yaml"
@@ -92,8 +93,8 @@ class Session:
             self.seats[name] = Seat(sock, stream)
         return self.seats[name]
 
-    def launch(self, *args):
-        client = subprocess.Popen(args)
+    def launch(self, *args, **kwargs):
+        client = subprocess.Popen(args, **kwargs)
         self.resources.callback(client.wait, timeout=2)
         self.resources.callback(client.terminate)
         return client
@@ -125,7 +126,7 @@ def run(binary, case, output, spec, bench):
                 lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),
                 timeout=10,
             )
-            sys.path.insert(0, str(case.resolve()))
+            sys.path[:0] = [str(case.resolve()), str(case.resolve().parent)]
             script = runpy.run_path(str(case / "test.py"))
             if bench and "warmup" in script:
                 script["warmup"](axial)
@@ -158,6 +159,6 @@ if __name__ == "__main__":
         sys.exit(77)
     except Exception as error:
         traceback.print_exc()
-        if isinstance(error, TimeoutError):
+        if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
             sys.exit(124)
         sys.exit(1 if isinstance(error, AssertionError) else 2)

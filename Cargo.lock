@@ -460,6 +460,7 @@ dependencies = [
 name = "axial-wl"
 version = "0.1.1"
 dependencies = [
+ "axial-renderer",
  "drm",
  "gbm",
  "getrandom 0.3.4",
@@ -470,6 +471,8 @@ dependencies = [
  "serde_json",
  "smithay",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-plasma",
 ]
 

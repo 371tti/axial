@@ -1,0 +1,87 @@
+use super::*;
+use wayland_client::{
+    EventQueue,
+    protocol::{wl_buffer, wl_callback},
+};
+
+impl Dispatch<WlBuffer, usize> for Client {
+    fn event(
+        client: &mut Self,
+        _: &WlBuffer,
+        _: wl_buffer::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        assert!(
+            std::mem::take(&mut client.busy[*index]),
+            "duplicate wl_buffer.release"
+        );
+    }
+}
+impl Dispatch<wl_callback::WlCallback, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        client.callbacks += 1;
+    }
+}
+
+pub fn exercise(
+    client: &mut Client,
+    queue: &mut EventQueue<Client>,
+    surface: &WlSurface,
+    shm: &WlShm,
+) -> Result<()> {
+    let qh = queue.handle();
+    // Callback-only commits must keep progressing before the next damage.
+    for n in 1..=5 {
+        surface.frame(&qh, ());
+        surface.commit();
+        while client.callbacks < n {
+            queue.blocking_dispatch(client)?;
+        }
+        assert_eq!(client.callbacks, n);
+    }
+    const STRIDE: i32 = W * 4 + 16;
+    const SLOT: i32 = 16 + STRIDE * H;
+    let file = tempfile::tempfile()?;
+    file.set_len((2 * SLOT) as u64)?;
+    let pool = shm.create_pool(file.as_fd(), 2 * SLOT, &qh, ());
+    let buffers = [0usize, 1]
+        .map(|i| pool.create_buffer(i as i32 * SLOT + 16, W, H, STRIDE, Format::Xrgb8888, &qh, i));
+    let mut image = [0, 0, 255, 255].repeat((STRIDE * H / 4) as usize);
+    checkpoint("mapped")?;
+    for step in 0..6 {
+        let i = step % 2;
+        while client.busy[i] {
+            queue.blocking_dispatch(client)?;
+        }
+        let (x, y) = [(0, 0), (W - 1, H - 1)][i];
+        let offset = (y * STRIDE + x * 4) as usize;
+        image.swap(offset + 1, offset + 2);
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(&image, (i as i32 * SLOT + 16) as u64)?;
+        client.busy[i] = true;
+        surface.attach(Some(&buffers[i]), 0, 0);
+        if i == 0 {
+            surface.damage_buffer(x, y, 1, 1)
+        } else {
+            surface.damage(x, y, 1, 1)
+        }
+        surface.commit();
+        queue.roundtrip(client)?;
+        checkpoint("updated")?;
+    }
+    surface.attach(None, 0, 0);
+    surface.commit();
+    while client.busy.contains(&true) {
+        queue.blocking_dispatch(client)?;
+    }
+    Ok(())
+}
