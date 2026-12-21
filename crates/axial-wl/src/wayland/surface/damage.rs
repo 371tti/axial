@@ -1,29 +1,35 @@
-// Pending damage uses two spaces until the commit fixes the viewport and transform.
-// Keep one half-open box per space, independent of the number of client requests.
+use smallvec::SmallVec;
+
+// The transform is only known at commit. Bound client work in each coordinate
+// space independently. Extra requests enlarge the last box and are never lost.
+const MAX_REQUESTS: usize = 64;
+type Pending = SmallVec<[[i32; 4]; 1]>;
+
 #[derive(Default)]
 pub(super) struct Damage {
-    surface: Option<[i32; 4]>,
-    buffer: Option<[i32; 4]>,
-}
-
-fn union<T: Ord + Copy>(dst: &mut Option<[T; 4]>, [l, t, r, b]: [T; 4]) {
-    *dst = Some(match *dst {
-        None => [l, t, r, b],
-        Some([x, y, u, v]) => [x.min(l), y.min(t), u.max(r), v.max(b)],
-    });
+    surface: Pending,
+    buffer: Pending,
 }
 
 impl Damage {
     pub fn add(&mut self, buffer: bool, x: i32, y: i32, w: i32, h: i32) {
-        if w > 0 && h > 0 {
-            union(
-                if buffer {
-                    &mut self.buffer
-                } else {
-                    &mut self.surface
-                },
-                [x, y, x.saturating_add(w), y.saturating_add(h)],
-            );
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let boxes = if buffer {
+            &mut self.buffer
+        } else {
+            &mut self.surface
+        };
+        let (r, b) = (x.saturating_add(w), y.saturating_add(h));
+        if boxes.len() < MAX_REQUESTS {
+            boxes.push([x, y, r, b]);
+        } else {
+            let [l, t, u, v] = &mut boxes[MAX_REQUESTS - 1];
+            *l = x.min(*l);
+            *t = y.min(*t);
+            *u = r.max(*u);
+            *v = b.max(*v);
         }
     }
 
@@ -32,7 +38,7 @@ impl Damage {
         size: [u32; 2],
         ([w, h], inverted): ([u32; 2], bool),
         uv: [[f32; 2]; 4],
-    ) -> Option<[u32; 4]> {
+    ) -> SmallVec<[[u32; 4]; 1]> {
         let clip = |[x, y, r, b]: [i32; 4], [width, height]: [u32; 2]| {
             let x = x.max(0) as u32;
             let y = y.max(0) as u32;
@@ -40,9 +46,10 @@ impl Damage {
             let b = (b.max(0) as u32).min(height);
             (x < r && y < b).then_some([x, y, r, b])
         };
-        let mut rect = self
+        let buffer = self
             .buffer
-            .and_then(|r| clip(r, [w, h]))
+            .into_iter()
+            .filter_map(|r| clip(r, [w, h]))
             .map(|[l, t, r, b]| {
                 if inverted {
                     [l, h - b, r, h - t]
@@ -50,7 +57,8 @@ impl Damage {
                     [l, t, r, b]
                 }
             });
-        if let Some([l, t, r, b]) = self.surface.and_then(|r| clip(r, size)) {
+        let surface = self.surface.into_iter().filter_map(|rect| {
+            let [l, t, r, b] = clip(rect, size)?;
             // Buffer transforms are axis permutations and reflections. Opposite
             // corners suffice, including for a cropped and scaled source.
             let map = |x: u32, y: u32| {
@@ -69,11 +77,9 @@ impl Damage {
                 x.max(u).ceil() as i32,
                 y.max(v).ceil() as i32,
             ];
-            if let Some(bounds) = clip(bounds, [w, h]) {
-                union(&mut rect, bounds);
-            }
-        }
-        rect
+            clip(bounds, [w, h])
+        });
+        buffer.chain(surface).collect()
     }
 }
 
@@ -87,6 +93,27 @@ mod tests {
         d.add(false, -1, 1, 3, 2);
         d.add(true, 14, 7, i32::MAX, 1);
         let uv = [[0.75, 0.25], [0.75, 0.75], [0.25, 0.75], [0.25, 0.25]];
-        assert_eq!(d.resolve([4, 4], ([16, 8], true), uv), Some([6, 0, 16, 4]));
+        assert_eq!(
+            d.resolve([4, 4], ([16, 8], true), uv).as_slice(),
+            &[[14, 0, 16, 1], [6, 2, 10, 4]]
+        );
+    }
+
+    #[test]
+    fn overflow_includes_late_requests_in_both_spaces() {
+        let mut d = Damage::default();
+        for i in 0..1000 {
+            d.add(i % 2 == 0, i, i, 1, 1);
+        }
+        let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let boxes = d.resolve([1024; 2], ([1024; 2], false), uv);
+        assert!(boxes.len() <= 2 * MAX_REQUESTS);
+        for i in 0..1000 {
+            assert!(
+                boxes
+                    .iter()
+                    .any(|&[x, y, r, b]| x <= i && y <= i && i < r && i < b)
+            );
+        }
     }
 }

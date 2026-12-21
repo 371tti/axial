@@ -546,32 +546,24 @@ impl Desktop {
         }
         let previous = current
             .as_deref_mut()
-            .zip(damage)
-            .filter(|(old, _)| old.size == size && old.uv == uv);
+            .filter(|old| !damage.is_empty() && old.size == size && old.uv == uv)
+            .map(|old| (&mut old.texture, damage.as_slice()));
         let texture = match buffer {
             BufferUpdate::Content(shm) => {
                 let format = match shm.format {
                     ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
                     ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
                 };
-                renderer.upload_shm(
-                    shm.width,
-                    shm.height,
-                    format,
-                    previous.map(|(old, area)| (&mut old.texture, area)),
-                    |area, dest| shm.copy_to(area, dest),
-                )?
+                renderer.upload_shm(shm.width, shm.height, format, previous, |area, dest| {
+                    shm.copy_to(area, dest)
+                })?
             }
             BufferUpdate::Dmabuf(content) => {
                 let explicit = content.explicit_sync();
                 self.imports
                     .get(&content.dmabuf.weak())
                     .ok_or("DMA-BUF import was rejected")?
-                    .attach(
-                        content,
-                        explicit,
-                        previous.map(|(old, area)| (&old.texture, area)),
-                    )
+                    .attach(content, explicit, previous)
             }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),

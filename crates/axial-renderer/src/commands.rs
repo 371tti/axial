@@ -6,6 +6,7 @@ use std::{
     slice,
 };
 
+use super::damage::DrawMask;
 use ash::vk;
 
 use super::{
@@ -34,7 +35,7 @@ pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
 struct Draw<'a> {
     item: &'a DrawItem,
     slot: usize,
-    mask: u8,
+    mask: DrawMask,
 }
 
 impl Renderer {
@@ -124,8 +125,8 @@ impl Renderer {
                 let Some(bounds) = target.bounds(item.coverage()) else {
                     continue;
                 };
-                redraw.iter().enumerate().fold(0u8, |mask, (i, area)| {
-                    mask | (u8::from(area.intersects(bounds)) << i)
+                redraw.iter().enumerate().fold(0, |mask, (i, area)| {
+                    mask | (DrawMask::from(area.intersects(bounds)) << i)
                 })
             } else {
                 1
@@ -223,7 +224,7 @@ impl Renderer {
                 recording,
                 redraw_pixels,
                 damage_rects: frame.damage_rects,
-                redraw_rects: redraw.len(),
+                redraw_rects: redraw.0.len(),
                 draw_calls,
                 full_redraw: (redraw_pixels == pixels).then(|| {
                     nonlocal.unwrap_or(if target.revision.is_none() {
@@ -616,7 +617,7 @@ impl Renderer {
         sets: &[vk::DescriptorSet],
         time: f32,
         area: vk::Rect2D,
-        bit: u8,
+        bit: DrawMask,
     ) -> usize {
         let mut draw_calls = 0;
         let device = &self.vulkan.device;

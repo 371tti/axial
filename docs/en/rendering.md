@@ -74,7 +74,7 @@ Required Uploads
 
 Use bilinear filtering only when shrinking a Surface texture. Use nearest sampling at native size and when enlarging. This requires no mipmap generation or additional rendering pass.
 
-Map Surface `damage` through the UVs at commit and combine it with `damage_buffer` in texture coordinates. Standard quads with unchanged geometry and UVs project damage including the filtering footprint. New images and missing texture history repaint the entire item.
+Until commit, WL retains up to 64 requests each for `damage` and `damage_buffer`, expanding the last rectangle to cover overflow. Map them into texture coordinates using the committed UVs. Textures and composition layers share the same merge rules. For standard quads with unchanged geometry and UVs, project each intervening change separately, including the filtering footprint. An attachment with unknown damage or missing texture history repaints the entire item.
 
 Each Viewport and individual Window source tracks draw order, geometry, color, UVs, opacity and image generations separately for Content and Cursors. Viewport name tabs belong to Content. Seat tags belong to Cursors and are omitted from individual Window captures. Cursor commands form an optional suffix drawn directly over Content in the same image. Cursor-free captures leave cursor history intact. Switching modes erases old cursor positions and paints any newly visible cursors.
 

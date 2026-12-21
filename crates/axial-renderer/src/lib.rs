@@ -58,7 +58,7 @@ impl ImportedTexture {
         &self,
         lease: Arc<dyn AsFd>,
         explicit_sync: bool,
-        previous: Option<(&TextureRef, [u32; 4])>,
+        previous: Option<(&mut TextureRef, &[[u32; 4]])>,
     ) -> TextureRef {
         Rc::new(Texture {
             image: self.image.clone(),
@@ -68,7 +68,7 @@ impl ImportedTexture {
                 .filter(|(old, _)| {
                     old.image.extent == self.image.extent && old.format == self.format
                 })
-                .map(|(old, area)| old.history.next(area))
+                .map(|(old, rects)| old.history.next(damage::Region::new(rects)))
                 .unwrap_or_default(),
             dmabuf: Some(lease),
             explicit_sync,
@@ -631,22 +631,31 @@ impl Renderer {
         width: u32,
         height: u32,
         format: TextureFormat,
-        previous: Option<(&mut TextureRef, [u32; 4])>,
+        previous: Option<(&mut TextureRef, &[[u32; 4]])>,
         fill: impl FnOnce([u32; 4], &mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
     ) -> Result<TextureRef> {
         let full = [0, 0, width, height];
-        let Some((old, area)) = previous.filter(|(t, area)| {
+        let Some((old, rects)) = previous.filter(|(t, rects)| {
             t.size() == [width, height]
                 && t.format == format
-                && *area != full
+                && *rects != [full]
                 && t.image.belongs_to(&self.vulkan)
         }) else {
             return Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst));
         };
-        let [x, y, r, b] = area;
-        if x >= r || y >= b || r > width || b > height {
+        if rects
+            .iter()
+            .any(|&[x, y, r, b]| x >= r || y >= b || r > width || b > height)
+        {
             return Err("invalid SHM damage".into());
         }
+        let damage = damage::Region::new(rects);
+        let area = damage
+            .iter()
+            .reduce(damage::Area::union)
+            .ok_or("empty SHM damage")?
+            .0;
+        let [x, y, r, b] = area;
         if let Some(texture) = Rc::get_mut(old)
             && texture.dmabuf.is_none()
             && texture.staging.get_mut().is_none()
@@ -668,12 +677,12 @@ impl Renderer {
                 z: 0,
             });
             texture.staging.replace(Some((staging, region)));
-            texture.history.advance(damage::Area(area));
+            texture.history.advance(damage);
             Ok(old.clone())
         } else {
             let mut next =
                 Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst))?;
-            Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(area);
+            Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(damage);
             Ok(next)
         }
     }

@@ -5,6 +5,7 @@ edition = "2024"
 build = "build.rs"
 
 [dependencies]
+smallvec = "1"
 ash = "0.38"
 nix = { version = "0.31", default-features = false, features = ["ioctl", "time"] }
 rspirv = "0.13"

@@ -89,8 +89,8 @@ pub enum BufferUpdate {
 pub struct SurfaceCommit {
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
-    /// Half-open texel bounds. None requires a full update on attach.
-    pub damage: Option<[u32; 4]>,
+    /// Half-open texel bounds. An empty list requires a full update on attach.
+    pub damage: smallvec::SmallVec<[[u32; 4]; 1]>,
     pub opacity: f32,
     pub blur: Option<Arc<RegionAttributes>>,
     pub size: Option<[u32; 2]>,
@@ -322,9 +322,12 @@ impl CompositorHandler for ProtocolState {
                     surface: surface.clone(),
                     opacity: alpha,
                     blur: changes.blur.clone(),
-                    damage: size.zip(buffer).and_then(|(size, buffer)| {
-                        mem::take(&mut changes.damage).resolve(size, buffer, uv)
-                    }),
+                    damage: size
+                        .zip(buffer)
+                        .map(|(size, buffer)| {
+                            mem::take(&mut changes.damage).resolve(size, buffer, uv)
+                        })
+                        .unwrap_or_default(),
                     buffer: mem::take(&mut changes.buffer),
                     size,
                     uv,

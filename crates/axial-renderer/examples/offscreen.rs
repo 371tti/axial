@@ -362,6 +362,30 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);
 
+        // Separated edits exercise the top mask bit and overflow. The translucent
+        // layer exposes overlapping redraws as well as missing rectangles.
+        let mut dots = (0..65)
+            .map(|i| {
+                DrawItem::new(
+                    [(i % 9 * 10) as f32, (i / 9 * 10) as f32, 3., 3.],
+                    Content::Solid([0.; 4]),
+                )
+            })
+            .collect::<Vec<_>>();
+        dots.push(DrawItem::new(
+            [0., 0., 100., 100.],
+            Content::Solid([0.2, 0., 0., 0.5]),
+        ));
+        renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
+        for n in [8, 9, 16, 17, 32, 33, 64, 65] {
+            for dot in &mut dots[..n] {
+                dot.content = Content::Solid([0., (n % 2) as f32, 0., 1.]);
+            }
+            let actual = renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
+            renderer.invalidate(target);
+            assert!(actual == renderer.render_offscreen(&mut source_state, target, &dots, 0.)?);
+        }
+
         // Two backing images of different ages must each see all intervening edits.
         let format = TextureFormat::Xrgb8888;
         let mut pixels = [0; 16 * 16 * 4];
@@ -380,7 +404,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                     16,
                     16,
                     format,
-                    Some((&mut image, [x, y, x + 1, y + 1])),
+                    Some((&mut image, &[[x, y, x + 1, y + 1]])),
                     |_, dest| Ok(dest.write_copy_of_slice(&pixels[start..start + 4])),
                 )?;
             }
