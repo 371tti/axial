@@ -105,6 +105,7 @@ impl Renderer {
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
+        let mut draw_calls = 0;
         let started = frame.started;
         let nonlocal = frame.nonlocal;
         let local = nonlocal.is_none();
@@ -186,7 +187,7 @@ impl Renderer {
             }
             self.acquire(target, foreign);
             for (index, area) in redraw.iter().enumerate() {
-                self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
+                draw_calls += self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
             }
             match &copy {
                 Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, *region),
@@ -221,6 +222,9 @@ impl Renderer {
                 frame_id: self.next_frame_id,
                 recording,
                 redraw_pixels,
+                damage_rects: frame.damage_rects,
+                redraw_rects: redraw.len(),
+                draw_calls,
                 full_redraw: (redraw_pixels == pixels).then(|| {
                     nonlocal.unwrap_or(if target.revision.is_none() {
                         "invalidated"
@@ -228,15 +232,7 @@ impl Renderer {
                         "damage"
                     })
                 }),
-                upload_bytes: textures
-                    .iter()
-                    .filter_map(|t| {
-                        t.staging
-                            .borrow()
-                            .as_ref()
-                            .map(|(buffer, _)| buffer.len as u64)
-                    })
-                    .sum(),
+                upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
                 copy_bytes: match &copy {
                     Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
                     Some(CopyTo::Dmabuf(_, area)) => {
@@ -621,7 +617,8 @@ impl Renderer {
         time: f32,
         area: vk::Rect2D,
         bit: u8,
-    ) {
+    ) -> usize {
+        let mut draw_calls = 0;
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
             width: target.image.extent.width,
@@ -737,6 +734,7 @@ impl Renderer {
                     Content::Blur(regions) => regions.as_ref(),
                     _ => slice::from_ref(&item.rect),
                 };
+                draw_calls += rects.len();
                 for &rect in rects {
                     let push = PushConstants { rect, ..push };
                     let bytes = slice::from_raw_parts(
@@ -755,6 +753,7 @@ impl Renderer {
             }
             device.cmd_end_rendering(self.command_buffer);
         }
+        draw_calls
     }
 
     fn record_upload(&self, texture: &Texture) {

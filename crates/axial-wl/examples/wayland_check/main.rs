@@ -161,6 +161,10 @@ fn main() -> Result<()> {
     while !client.configured {
         queue.blocking_dispatch(&mut client)?;
     }
+    if mode == "bench" {
+        let regions = serde_json::from_str(&std::env::args().nth(2).ok_or("expected rectangles")?)?;
+        return damage::bench(&mut client, &mut queue, &surface, &shm, regions);
+    }
     let mut file = tempfile::tempfile()?;
     file.write_all(&[0, 0, 255, 255].repeat((W * H) as usize))?;
     let pool = shm.create_pool(file.as_fd(), W * H * 4, &qh, ());

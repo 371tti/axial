@@ -69,9 +69,11 @@ def test(axial):
 
 ### Comparing performance
 
-Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. Results include submission counts and nearest-rank p95 metrics per Viewport. An idle interval with no submissions has an empty `views` mapping.
+Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. For each Viewport it reports submissions and physical PageFlips within the interval, plus sample counts, totals and nearest-rank p95 per metric. GPU times follow submission time even when work finishes later. Unavailable metrics have zero samples and omit totals and percentiles. Measured zeroes count as samples. With no submissions or flips, `views` is empty.
 
 `./test.sh bench zoom` shows a fixed text sample in Zenity at 1280×720 and cycles from native size to half size and back once per second. It measures three seconds after a one-second warm-up.
+
+`./test.sh bench damage-single damage-rows damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
 `--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
 
@@ -84,6 +86,7 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 - A `wake` row represents one event loop dispatch. The `wake` bitmask combines Wayland 1, input 2, DRM 4, control 8, elapsed deadline 16, GPU notification 32 and system 64. This includes initial and zero-timeout dispatches, so counts can differ from CPU wakeups.
 - Join `submit`, `gpu` and `flip` on `frame`. Their timestamps mark submission, processing GPU completion and physical PageFlip respectively. Window captures have a `window-ID` value in `viewport`.
 - `layout_ns`, `list_ns` and `record_ns` are CPU timings and `gpu_ns` is GPU time. `redraw_pixels` counts composited pixels. `full_redraw` identifies first use or invalidation, damage, transition, shader or blur. `upload_bytes` counts staging transfers and `copy_bytes` counts capture copies.
+- `shm` records CPU copies at commit. `shm_bytes` counts each copy once, including content replaced before submission. `damage_rects` counts changes before merging in the composition layers, `redraw_rects` counts final redraw regions and `draw_calls` counts draw commands.
 - The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
 
 ## Verification Without Switching the Screen

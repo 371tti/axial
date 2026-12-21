@@ -80,6 +80,7 @@ pub struct Frame<'a> {
     source: &'a Composition,
     pub(super) nonlocal: Option<&'static str>,
     pub(super) started: Option<std::time::Instant>,
+    pub(super) damage_rects: usize,
     pub revision: Revision,
 }
 
@@ -281,11 +282,18 @@ impl RenderTarget {
 }
 
 impl Layer {
-    fn update(&mut self, items: &[DrawItem], size: vk::Extent2D, pipelines: &[super::Pipeline]) {
+    fn update(
+        &mut self,
+        items: &[DrawItem],
+        size: vk::Extent2D,
+        pipelines: &[super::Pipeline],
+    ) -> usize {
         let old = &self.snapshot;
         let mut areas = Vec::new();
+        let mut count = 0;
         let mut changed = |rect| {
             if let Some(area) = bounds(size, rect) {
+                count += 1;
                 include(&mut areas, area);
             }
         };
@@ -300,7 +308,7 @@ impl Layer {
             .take_while(|(a, b)| unchanged(a, b))
             .count();
         if old.len() == suffix && items.len() == suffix {
-            return;
+            return 0;
         }
         for i in 0..old.len().max(items.len()) - suffix {
             let a = old[..old.len() - suffix].get(i);
@@ -331,6 +339,7 @@ impl Layer {
             self.history.advance(areas);
         }
         self.remember(items);
+        count
     }
 
     fn accumulate(&self, from: u64, areas: &mut Vec<Area>) -> Option<()> {
@@ -372,14 +381,15 @@ impl Composition {
             };
         }
         let (content, tail) = items.split_at(cursors.unwrap_or(items.len()));
-        self.content.update(content, extent, &renderer.pipelines);
+        let mut damage_rects = self.content.update(content, extent, &renderer.pipelines);
         let cursor = cursors.map(|_| {
-            self.cursors.update(tail, extent, &renderer.pipelines);
+            damage_rects += self.cursors.update(tail, extent, &renderer.pipelines);
             self.cursors.history.revision
         });
         let revision = (self.content.history.revision, cursor);
         Frame {
             id,
+            damage_rects,
             items,
             source: self,
             started,

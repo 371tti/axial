@@ -423,6 +423,9 @@ pub struct SubmissionTime {
     pub frame_id: u64,
     pub recording: Duration,
     pub redraw_pixels: u64,
+    pub damage_rects: usize,
+    pub redraw_rects: usize,
+    pub draw_calls: usize,
     pub full_redraw: Option<&'static str>,
     pub upload_bytes: u64,
     pub copy_bytes: u64,
@@ -463,6 +466,13 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 }
 
 impl Texture {
+    pub fn staged_bytes(&self) -> u64 {
+        self.staging
+            .borrow()
+            .as_ref()
+            .map_or(0, |(b, _)| b.len as u64)
+    }
+
     pub fn size(&self) -> [u32; 2] {
         [self.image.extent.width, self.image.extent.height]
     }

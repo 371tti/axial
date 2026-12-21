@@ -1596,10 +1596,12 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.dirty |= Damage::SURFACE;
                     None
                 }
-                WlEvent::SurfaceCommitted(commit) => {
-                    self.desktop
-                        .commit(&self.renderer, &mut self.control, commit)?
-                }
+                WlEvent::SurfaceCommitted(commit) => self.desktop.commit(
+                    &self.renderer,
+                    &mut self.control,
+                    commit,
+                    self.stats_csv.as_mut(),
+                )?,
                 WlEvent::SurfaceDestroyed(surface) => {
                     self.desktop.destroy_surface(&surface);
                     self.controls.surface_destroyed(&surface);

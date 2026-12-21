@@ -139,7 +139,7 @@ impl Trace {
         let mut trace = Self(BufWriter::new(File::create_new(path)?));
         writeln!(
             trace.0,
-            "event,at_ns,viewport,frame,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels,full_redraw,upload_bytes,copy_bytes,wake"
+            "event,at_ns,viewport,frame,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels,full_redraw,upload_bytes,copy_bytes,wake,damage_rects,redraw_rects,draw_calls,shm_bytes"
         )?;
         trace.event("start", Wake::empty())?;
         Ok(trace)
@@ -153,7 +153,18 @@ impl Trace {
     }
 
     pub fn event(&mut self, event: &str, wake: Wake) -> Result<()> {
-        writeln!(self.0, "{event},{},,,,,,,,,,,,{}", Self::now(), wake.bits())?;
+        writeln!(
+            self.0,
+            "{event},{},,,,,,,,,,,,{},,,,",
+            Self::now(),
+            wake.bits()
+        )?;
+        Ok(())
+    }
+
+    // A commit can be replaced before upload or sampled by several views.
+    pub fn shm(&mut self, bytes: u64) -> Result<()> {
+        writeln!(self.0, "shm,{},,,,,,,,,,,,,,,,{bytes}", Self::now())?;
         Ok(())
     }
 
@@ -177,13 +188,16 @@ impl Trace {
         }
         writeln!(
             self.0,
-            ",{},,{},{},{},{},{},",
+            ",{},,{},{},{},{},{},,{},{},{},",
             time.recording.as_nanos(),
             reasons.bits(),
             time.redraw_pixels,
             time.full_redraw.unwrap_or_default(),
             time.upload_bytes,
-            time.copy_bytes
+            time.copy_bytes,
+            time.damage_rects,
+            time.redraw_rects,
+            time.draw_calls
         )?;
         Ok(())
     }
@@ -193,12 +207,16 @@ impl Trace {
         if let Some(time) = gpu {
             write!(self.0, "{}", time.as_nanos())?;
         }
-        writeln!(self.0, ",,,,,,")?;
+        writeln!(self.0, ",,,,,,,,,,")?;
         Ok(())
     }
 
     pub fn flip(&mut self, view: usize, frame: u64, time: Duration) -> Result<()> {
-        writeln!(self.0, "flip,{},{view},{frame},,,,,,,,,,", time.as_nanos())?;
+        writeln!(
+            self.0,
+            "flip,{},{view},{frame},,,,,,,,,,,,,,",
+            time.as_nanos()
+        )?;
         Ok(())
     }
 

@@ -135,11 +135,12 @@ def suite(kind, args):
         if missing:
             raise SystemExit(f"Missing from baseline: {', '.join(sorted(missing))}")
     if kind != "basic":
-        cmd = ["cargo", "build", "--locked", "-p", "axial"]
+        cmd = ["cargo", "build", "--locked", "-p", "axial", "-p", "axial-wl",
+               "--bins", "--example", "wayland_check"]
         if kind == "bench":
             cmd.append("--release")
         else:
-            cmd.extend(["-p", "axial-mcp", "-p", "axial-wl", "--bins", "--example", "wayland_check"])
+            cmd.extend(["-p", "axial-mcp"])
         subprocess.run(cmd, check=True)
 
     report = {}

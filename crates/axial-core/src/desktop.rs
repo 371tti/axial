@@ -489,11 +489,13 @@ impl Desktop {
         renderer: &Renderer,
         control: &mut WaylandControl,
         commit: SurfaceCommit,
+        trace: Option<&mut crate::stats::Trace>,
     ) -> Result<Option<Event>> {
         if !commit.surface.is_alive() {
             return Ok(None);
         }
         let surface = commit.surface.clone();
+        let copied = matches!(commit.buffer, BufferUpdate::Content(_));
         let was_mapped = self.surfaces.contains_key(&surface);
         self.changed.insert(surface.clone());
         self.dirty |= Damage::SURFACE;
@@ -505,7 +507,11 @@ impl Desktop {
             control.reject(&surface, &error.to_string());
             return Ok(None);
         }
-        let mapped = self.surfaces.contains_key(&surface);
+        let current = self.surfaces.get(&surface);
+        if copied && let (Some(csv), Some(content)) = (trace, current) {
+            csv.shm(content.texture.staged_bytes())?;
+        }
+        let mapped = current.is_some();
         if was_mapped == mapped {
             return Ok(None);
         }
