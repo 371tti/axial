@@ -241,6 +241,49 @@ fn check_capture(renderer: &mut Renderer) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn check_order(renderer: &mut Renderer, ids: [RenderTargetId; 2]) -> Result<(), Box<dyn Error>> {
+    let mut scene = axial_renderer::Composition::default();
+    let red = || Content::Solid([0.5, 0., 0., 0.5]);
+    let blue = || Content::Solid([0., 0., 0.5, 0.5]);
+    let mut items = vec![
+        DrawItem::new([4., 4., 16., 16.], red()),
+        DrawItem::new([5., 6., 3., 2.], blue()),
+        DrawItem::new([14., 7., 18., 8.], blue()),
+        DrawItem::new([40., 7., 4., 5.], red()),
+        DrawItem::new([80., 55., 3., 3.], red()),
+        DrawItem::new([80., 55., 3., 3.], blue()),
+    ];
+    for target in ids {
+        renderer.render_offscreen(&mut scene, target, &items, 0.)?;
+    }
+    let mut check = |target, items: &[DrawItem], pixels| -> Result<(), Box<dyn Error>> {
+        let actual = renderer.render_offscreen(&mut scene, target, items, 0.)?;
+        assert_eq!(
+            renderer.timing().expect("timing enabled").redraw_pixels,
+            pixels
+        );
+        renderer.invalidate(target);
+        assert!(actual == renderer.render_offscreen(&mut scene, target, items, 0.)?);
+        Ok(())
+    };
+
+    // Raise two quads together and recolor a quad in the other block.
+    items[..4].rotate_left(2);
+    items[1].content = blue();
+    check(ids[0], &items, 6 * 8 + 4 * 5)?;
+    // The older target also needs the previous change. Identical rectangles
+    // do not make the two translucent layers interchangeable.
+    items.swap(4, 5);
+    check(ids[1], &items, 6 * 8 + 4 * 5 + 3 * 3)?;
+    items.swap(0, 1);
+    check(ids[1], &items, 0)?;
+
+    // A changed tail must not hide an insertion earlier in the list.
+    items[5].content = blue();
+    items.insert(1, DrawItem::new([64., 8., 5., 5.], red()));
+    check(ids[1], &items, 5 * 5 + 3 * 3)
+}
+
 // Compare every pixel with a fresh full repaint. Alternating the two targets
 // makes each one retain a different old window and cursor position.
 fn check_damage() -> Result<(), Box<dyn Error>> {
@@ -294,6 +337,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     assert_eq!(&pixels[4..12], &[255, 0, 0, 255, 0, 255, 0, 255]);
     for rotation in [Normal, Clockwise, Half, Counterclockwise] {
         let [width, _] = renderer.orient_scanout(ids, rotation);
+        check_order(&mut renderer, ids)?;
         for i in 0..14 {
             let target = ids[i % 2];
             let mut items = vec![DrawItem::new(
@@ -498,6 +542,14 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
         renderer.invalidate(target);
         assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+
+        // Only the second blur fragment overlaps the solid quad.
+        for _ in 0..2 {
+            layers.swap(0, 1);
+            let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+            renderer.invalidate(target);
+            assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+        }
 
         // Moving the blur itself must not multiply backdrop copies per fragment.
         layers[1].content = Content::Blur([[22., 15., 10., 20.], [91., 75., 6., 8.]].into());
