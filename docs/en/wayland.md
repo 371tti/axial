@@ -63,6 +63,16 @@ Axial manages preallocation of Seats, lending them to connections, and assigning
 
 For external exposure, prefer an existing Wayland protocol that guarantees delivery to the authorized Seat. Do not bring source-specific protocols or connection methods into common processing.
 
+<a id="ime-seat"></a>
+### Per-Seat IME isolation (#127, planned)
+
+Keep input mode, preedit text, candidate selection and modifiers independent for each source Seat. A local user should be able to type Latin characters while two RD users compose and commit Japanese text in separate fields. Share dictionaries and learning data.
+
+- **Connections.** Give one Fcitx5 process a dedicated Wayland connection for each Seat using the IME. Reuse [WMC’s Seat visibility rules](#connections-using-one-seat-for-input) to expose only the owner’s `wl_seat` and restrict the input method and virtual keyboard to that Seat. RD uses the existing key delivery path.
+- **Composition lifetime.** Anchor candidates and deliver commits to the field focused by that Seat. Moving or switching Viewports alone must preserve composition if the field stays focused. On Seat release, cancel unfinished composition and release grabs. Reject commits and keys from the old connection after reassignment.
+- **Input paths.** Prefer `text-input-v3` with `input-method-v2` where supported. Verify isolation with Fcitx5’s `ShareInputState=No`. Axial must leave the user’s Fcitx5 settings unchanged.
+- **Scope.** Test GTK and Qt modules that connect directly to Fcitx5 over D-Bus separately. For single-Seat applications, deliver input only from the Seat in control. Concurrent composition in the same field is outside the guarantee.
+
 <a id="ime-routing"></a>
 ### RD key and IME routing (#44 and #45, under investigation)
 

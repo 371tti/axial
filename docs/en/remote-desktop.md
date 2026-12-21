@@ -54,6 +54,7 @@ Authenticate access to the running Axial Session with a username and password. D
 - Share an existing camera and resolution only when the user explicitly selects an existing Viewport after authentication. Do not reset its camera or change its resolution on connect. Panning remotely while sharing with a physical display pans the physical display to the same region.
 - Pass the selected Viewport ID, whether new or existing, to the common capture path. If the target disappears, notify the client and do not automatically connect it to another Viewport.
 - View-only connections do not consume a Seat. Lend one spare Seat only to an interactive connection and assign it to the selected Viewport. Seats are independent per connection even when multiple connections share a Viewport.
+- Text composition follows the host’s [per-Seat IME isolation rules](wayland.md#ime-seat). View-only connections receive no IME.
 - On disconnect, end capture for that connection, release its Seat's pressed inputs, and return the Seat. Automatically delete only temporary Viewports created by RD. If other connections or recordings still use one after its creator disconnects, retain it until the last use ends. Keep Windows in the World.
 - The initial implementation does not save per-device camera positions for reconnection. Selecting a surviving Viewport again shows its current visible region.
 
