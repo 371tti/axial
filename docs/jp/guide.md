@@ -8,6 +8,12 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 
 ## インストール
 
+> [!WARNING]
+> **v0.2.0 の GPU 互換性**
+>
+> - **Mesa** の Vulkan ドライバーを使った物理画面への出力はサポート対象外です。Axial が起動しない、または画面が表示されない場合があります。
+> - **複数の GPU にまたがる同時出力**には対応していません。例えば、ノート PC の内蔵画面と外部モニターを別々の GPU が駆動する場合、両方を同時には使えません。同じ GPU（同一 DRM カード）に接続した複数の画面は使えます。
+
 Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面が必要です。
 
 Arch Linux / CachyOS（x86_64）では、ビルド済み版もソース版も `pacman` で同じ `axial` パッケージをインストールします。`axial`、`axial-session`、`axial-rd-server`、`axial-rd-client`、`axial-mcp` は `/usr/bin/` に入ります。インストール後はリポジトリを移動・削除できます。

@@ -4,7 +4,11 @@
   <img src="images/axial-description.svg" width="720" alt="A Wayland compositor for Linux with an infinite desktop you can pan and zoom.">
 </p>
 
-<br>
+> [!WARNING]
+> **v0.2.0 の GPU 互換性**
+>
+> - **Mesa** の Vulkan ドライバーを使った物理画面への出力はサポート対象外です。Axial が起動しない、または画面が表示されない場合があります。
+> - **複数の GPU にまたがる同時出力**には対応していません。複数のモニターを使う場合は、すべて同じ GPU（同一 DRM カード）に接続してください。
 
 二次元のgrid空間に自由にウィンドウを並べて、カメラを動かして使う Linux 向けの Vulkan ベースの Wayland コンポジタです。
 

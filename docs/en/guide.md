@@ -8,6 +8,12 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 
 ## Installation
 
+> [!WARNING]
+> **GPU compatibility in v0.2.0**
+>
+> - Physical display output with **Mesa Vulkan drivers** is unsupported. Axial may fail to start or leave the screen blank.
+> - Axial cannot drive **displays on different GPUs** at the same time. For example, this affects laptops whose built-in panel and external monitor use different GPUs. Multiple displays on the same GPU (one DRM card) are supported.
+
 You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
 
 On Arch Linux and CachyOS (x86_64), both installers use `pacman` to install the same `axial` package. It places `axial`, `axial-session`, `axial-rd-server`, `axial-rd-client` and `axial-mcp` in `/usr/bin/`. You can move or remove the repository after installation.
