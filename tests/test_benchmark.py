@@ -2,12 +2,13 @@
 
 import csv
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import benchmark
-from tools.energy import meter
+from tools.measurement import interval, meter
 
 
 class Benchmark(unittest.TestCase):
@@ -15,7 +16,8 @@ class Benchmark(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name)
-        (self.out / "interval.json").write_text("[100, 200]")
+        self.window = {"start_ns": 100, "end_ns": 200, "cpu_ns": 125, "energy": {}}
+        (self.out / "interval.json").write_text(json.dumps(self.window))
         with (self.out / "trace.csv").open("w") as f:
             fields = ("event at_ns viewport frame gpu_ns shm_bytes layout_ns list_ns record_ns "
                       "redraw_pixels upload_bytes copy_bytes damage_rects redraw_rects draw_calls")
@@ -50,11 +52,29 @@ class Benchmark(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read()
         trace = {"start": {"at_ns": 0, "uj": a}, "end": {"at_ns": 2_000_000_000, "uj": b}}
-        (self.out / "energy.json").write_text(json.dumps(trace))
-        energy = benchmark.stats(self.out)["energy"]
+        self.window["energy"]["battery"] = trace
+        (self.out / "interval.json").write_text(json.dumps(self.window))
+        energy = benchmark.stats(self.out)["energy"]["battery"]
         self.assertEqual(energy["joules"], 3.6)
         self.assertEqual(energy["mean_watts"], 1.8)
         trace["end"]["uj"] = a
-        (self.out / "energy.json").write_text(json.dumps(trace))
+        (self.out / "interval.json").write_text(json.dumps(self.window))
         with self.assertRaises(ValueError):
             benchmark.stats(self.out)
+
+    def test_process_cpu_and_meters_are_independent(self):
+        self.assertEqual(benchmark.stats(self.out)["cpu_percent"], 125)
+        package, gpu = self.out / "energy_uj", self.out / "energy1_input"
+        package.write_text("0")
+        gpu.write_text("3000000")
+        with interval(os.getpid(), [str(package), str(gpu)]) as window:
+            package.write_text("1000000")
+            gpu.write_text("5500000")
+        (self.out / "interval.json").write_text(json.dumps(window))
+        metrics = benchmark.stats(self.out)
+        self.assertEqual(metrics["energy"][str(package)]["joules"], 1)
+        self.assertEqual(metrics["energy"][str(gpu)]["joules"], 2.5)
+        self.assertEqual(metrics["views"], {})
+        with self.assertRaisesRegex(ValueError, "duplicate meter"):
+            with interval(os.getpid(), [str(package), str(package)]):
+                self.fail("duplicate counter accepted")

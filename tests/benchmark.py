@@ -8,7 +8,8 @@ from pathlib import Path
 
 
 def stats(output):
-    start, end = json.loads((output / "interval.json").read_text())
+    interval = json.loads((output / "interval.json").read_text())
+    start, end = interval["start_ns"], interval["end_ns"]
     with (output / "trace.csv").open() as f:
         rows = list(csv.DictReader(f))
     if not rows or rows[0]["event"] != "start" or rows[-1]["event"] != "end":
@@ -45,18 +46,20 @@ def stats(output):
                 wakes += 1
     summary = {"elapsed_ns": end - start, "wakes": wakes, "shm_bytes": shm_bytes,
                "shm_commits": shm_commits, "views": {}}
-    meter = output / "energy.json"
-    if meter.exists():
-        reading = json.loads(meter.read_text())
+    summary["cpu_ns"] = interval["cpu_ns"]
+    summary["cpu_percent"] = 100 * interval["cpu_ns"] / (end - start)
+    summary["energy"] = {}
+    for source, reading in interval["energy"].items():
         a, b = reading["start"], reading["end"]
         if not a["at_ns"] <= start < end <= b["at_ns"]:
-            raise ValueError("energy samples do not bracket the benchmark")
+            raise ValueError(f"{source}: energy samples do not bracket the benchmark")
         joules = (b["uj"] - a["uj"]) / 1e6
         if joules <= 0:
-            raise ValueError("energy counter stalled or reset, check source and interval")
+            raise ValueError(f"{source}: energy counter stalled or reset, check source and interval")
         elapsed = b["at_ns"] - a["at_ns"]
-        summary["energy"] = {"elapsed_ns": elapsed, "joules": joules,
-                             "mean_watts": joules * 1e9 / elapsed}
+        summary["energy"][source] = {
+            "elapsed_ns": elapsed, "joules": joules, "mean_watts": joules * 1e9 / elapsed,
+        }
     for view in sorted(frames.keys() | flips.keys() | inspected.keys()):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
@@ -76,7 +79,7 @@ def stats(output):
     return summary
 
 
-def conditions(case, output, loops=1):
+def conditions(case, output, loops):
     with (output / "run.log").open(errors="replace") as log:
         device = next(line.strip() for line in log if line.startswith("Axial Vulkan:"))
     files = [case / "session.yaml", case / "config.yaml", case / "test.py"]
@@ -84,20 +87,24 @@ def conditions(case, output, loops=1):
         files.extend([case.parent / "damage.py",
                       Path("crates/axial-wl/examples/wayland_check/damage.rs")])
     inputs = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files if f.exists()}
-    meter = output / "energy.json"
-    return {"device": device, "inputs": inputs, "loops": loops,
-            "meter": json.loads(meter.read_text())["source"] if meter.exists() else None}
+    models = {line.partition(":")[2].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+              if line.startswith("model name")}
+    return {"device": device, "cpu": sorted(models), "inputs": inputs, "loops": loops}
 
 
 def compare(previous, current):
-    if previous["conditions"] != current["conditions"]:
-        raise ValueError("GPU, driver, session, benchmark, loop count or energy meter changed")
     before, after = previous["metrics"], current["metrics"]
-    delta = {key: after[key] - before[key]
-             for key in ("elapsed_ns", "wakes", "shm_bytes", "shm_commits")}
-    if current["conditions"]["meter"] is not None:
-        delta["energy"] = {key: value - before["energy"][key]
-                           for key, value in after["energy"].items()}
+    if previous["conditions"] != current["conditions"]:
+        raise ValueError("CPU, GPU, driver, session, benchmark or loop count changed")
+    if before["energy"].keys() != after["energy"].keys():
+        raise ValueError("energy meters changed")
+    delta = {key: after[key] - before[key] for key in (
+        "elapsed_ns", "cpu_ns", "cpu_percent", "wakes", "shm_bytes", "shm_commits",
+    )}
+    delta["energy"] = {
+        name: {key: value - before["energy"][name][key] for key, value in values.items()}
+        for name, values in after["energy"].items()
+    }
     delta["views"] = {}
     for view in before["views"].keys() | after["views"].keys():
         old, new = before["views"].get(view, {}), after["views"].get(view, {})
@@ -108,13 +115,15 @@ def compare(previous, current):
     return delta
 
 
-def display(metrics, prefix="  "):
+def display(metrics, *, delta=False):
     """Keep elapsed time, energy, response and work in separate units."""
+    prefix = "  Δ " if delta else "  "
     print(f"{prefix}Interval {metrics['elapsed_ns'] / 1e9:.3f} s, "
           f"{metrics['shm_bytes']:,} B SHM, {metrics['wakes']} dispatches")
-    if "energy" in metrics:
-        energy = metrics["energy"]
-        print(f"{prefix}Energy {energy['joules']:.3f} J, mean power {energy['mean_watts']:.3f} W")
+    unit = "pp" if delta else "%"
+    print(f"{prefix}Axial CPU {metrics['cpu_ns'] / 1e6:.3f} ms, {metrics['cpu_percent']:.2f} {unit}")
+    for name, energy in metrics["energy"].items():
+        print(f"{prefix}{name}  {energy['joules']:.3f} J, mean power {energy['mean_watts']:.3f} W")
     for view, data in metrics["views"].items():
         def p95(name):
             key = name + "_ns_p95"

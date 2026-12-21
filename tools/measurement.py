@@ -1,7 +1,8 @@
-"""Read cumulative energy only at the edges of a benchmark interval."""
+"""Sample the compositor process clock and optional energy counters without polling."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes as c
+import os
 from pathlib import Path
 import re
 import time
@@ -52,7 +53,37 @@ def meter(source):
         raise ValueError("expected nvidia:INDEX or path to energy_uj, energyN_input or energy_now")
 
 
-def sample(read):
+def _energy(read):
     start = time.monotonic_ns()
     value = read()
     return {"at_ns": (start + time.monotonic_ns()) // 2, "uj": value}
+
+
+def process_clock(pid):
+    # clock_getcpuclockid returns an errno directly. The child stays alive for both reads.
+    clock = c.c_int()
+    error = c.CDLL(None).clock_getcpuclockid(pid, c.byref(clock))
+    if error:
+        raise OSError(error, os.strerror(error))
+    return clock.value
+
+
+@contextmanager
+def interval(pid, sources):
+    with ExitStack() as stack:
+        readers = {}
+        for request in sources:
+            source, read = stack.enter_context(meter(request))
+            if source in readers:
+                raise ValueError(f"duplicate meter: {source}")
+            readers[source] = read
+        clock = process_clock(pid)
+        counters = {name: {"start": _energy(read)} for name, read in readers.items()}
+        cpu = time.clock_gettime_ns(clock)
+        data = {"start_ns": time.monotonic_ns()}
+        yield data
+        data["end_ns"] = time.monotonic_ns()
+        data["cpu_ns"] = time.clock_gettime_ns(clock) - cpu
+        for name, read in readers.items():
+            counters[name]["end"] = _energy(read)
+        data["energy"] = counters

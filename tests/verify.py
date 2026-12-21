@@ -81,7 +81,7 @@ def run_process(cmd, log, timeout, env):
     return "PASS"
 
 
-def run_session(kind, path, output, energy=None, loops=1):
+def run_session(kind, path, output, energy=(), loops=1):
     bench = kind == "bench"
     spec, extra, timeout = environment(path, bench)
     spec.update(energy=energy, loops=loops)
@@ -175,11 +175,9 @@ def suite(kind, args):
         report[name] = result
         print(status, result.get("error", ""), flush=True)
         if "metrics" in result:
-            if args.energy:
-                print("  Meter", args.energy, result["conditions"]["meter"])
             benchmark.display(result["metrics"])
         if "delta" in result:
-            benchmark.display(result["delta"], "  Δ ")
+            benchmark.display(result["delta"], delta=True)
         if status != "PASS" and (directory / "run.log").exists():
             print(directory / "run.log")
     path = root / "report.json"
@@ -205,15 +203,15 @@ def main():
     parser.add_argument("--list", action="store_true", help="list jobs without building")
     parser.add_argument("--failed", action="store_true", help="repeat failed scripts")
     parser.add_argument("--gpu", action="store_true", help="include offscreen Vulkan in basic")
-    parser.add_argument("--energy", metavar="METER",
-                        help="bench with nvidia:INDEX or a sysfs energy counter path")
+    parser.add_argument("--energy", action="append", default=[], metavar="METER",
+                        help="repeat for each nvidia:INDEX or sysfs energy counter path")
     parser.add_argument("--loops", type=int, default=1,
                         help="benchmark iterations in one interval after warm-up")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--save", type=Path, metavar="DIR", help="save benchmark traces and results")
     group.add_argument("--compare", type=Path, metavar="DIR", help="compare to saved benchmarks")
     args = parser.parse_args()
-    if (args.save or args.compare or args.energy is not None or args.loops != 1) and args.suite != "bench":
+    if (args.save or args.compare or args.energy or args.loops != 1) and args.suite != "bench":
         parser.error("--save, --compare, --energy and --loops are benchmark options")
     if args.loops < 1:
         parser.error("--loops must be positive")

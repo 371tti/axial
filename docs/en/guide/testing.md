@@ -75,16 +75,24 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
-`--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the GPU, driver, scenario files, loop count and meter match. JSON times are in ns. A pass means measurement succeeded.
+`--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the CPU, GPU, driver, scenario files, loop count and set of meters match. JSON times are in ns. A pass means measurement succeeded.
 
 #### Measuring power and latency separately
+
+Every `./test.sh bench` run reads the [Axial process CPU clock](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html) at the interval boundaries. `cpu_ns` sums Axial's threads and excludes the Python runner and test clients. `cpu_percent` divides CPU time by wall time. One fully occupied logical CPU is 100% and parallel work can exceed 100%. Deltas are in percentage points (pp).
 
 ```sh
 ./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
 ./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
 ```
 
-`--loops` repeats the workload in the same session after one warm-up and measures one continuous interval. The default is one iteration. Omit `--energy` to leave the meters untouched. Select one meter per run.
+`--loops` repeats the workload in the same session after one warm-up and measures one continuous interval. The default is one iteration. Omit `--energy` to leave the meters untouched. Repeat `--energy` to measure CPU package and GPU energy during the same run. The following example assumes `name` is `package-0` and the current user can read `energy_uj`. Omit any inaccessible meter. The benchmark never estimates energy from CPU time.
+
+```sh
+cat /sys/class/powercap/intel-rapl:0/name
+./test.sh bench damage-rows damage-sparse --loops 15 \
+  --energy /sys/class/powercap/intel-rapl:0/energy_uj --energy nvidia:0
+```
 
 | Example | Scope |
 |---|---|
@@ -93,11 +101,11 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 | `/sys/class/hwmon/hwmon2/energy1_input` | The selected [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) sensor |
 | `/sys/class/power_supply/BAT0/energy_now` | Estimated energy supplied by a discharging [battery](https://docs.kernel.org/power/power_supply_class.html). Keep it as the sole power source throughout the run |
 
-- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ in `energy.json`. Remaining battery energy is negated. In `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable, stalled and decreasing counters fail the measurement. Extend the interval for coarse counters.
+- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ alongside CPU time in `interval.json`. Remaining battery energy is negated. For each meter under `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable, stalled and decreasing counters fail the measurement. Extend the interval for coarse counters.
 - **Latency** — `completion_ns` runs from submission to CPU observation of GPU completion. `presentation_ns` runs from submission to physical PageFlip and is unavailable headless. Neither measures input-to-display latency.
 - **Processing and work** — Compare CPU recording time, GPU execution time, uploads, pixels redrawn and draw calls. Evaluate energy and latency with their own measurements.
 
-Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to the readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
+Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to package and GPU energy readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 

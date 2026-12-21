@@ -75,16 +75,24 @@ def test(axial):
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
 
-`--save` は新規ディレクトリに結果と生データを保存します。`--compare` は GPU・ドライバー・ケースファイル・反復数・計測器が一致した場合に「今回 − 保存値」を表示します。JSON 内の時間は ns です。合否は計測の成否を示します。
+`--save` は新規ディレクトリに結果と生データを保存します。`--compare` は CPU・GPU・ドライバー・ケースファイル・反復数・計測器の組み合わせが一致した場合に「今回 − 保存値」を表示します。JSON 内の時間は ns です。合否は計測の成否を示します。
 
 #### 電力とレイテンシを分けて測る
+
+通常の `./test.sh bench` でも、[Axial のプロセス CPU 時計](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html)を区間の前後で読みます。`cpu_ns` は全スレッドの合計で、テスト用クライアントと Python ランナーは含みません。`cpu_percent` は CPU 時間を経過時間で割った使用率です。論理 CPU 1 個を使い切ると 100% になり、並列処理では 100% を超えます。差分はパーセントポイント（pp）です。
 
 ```sh
 ./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
 ./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
 ```
 
-`--loops` は準備を 1 回行った後、同じセッションで操作を指定回数繰り返し、まとめて 1 区間として測ります。既定は 1 回です。`--energy` を省くと計測器には触れません。計測器は 1 回に 1 つ、次から選びます。
+`--loops` は準備を 1 回行った後、同じセッションで操作を指定回数繰り返し、まとめて 1 区間として測ります。既定は 1 回です。`--energy` を省くと計測器には触れません。CPU パッケージと GPU の電力量を同時に測るには `--energy` を繰り返します。下の例は `name` が `package-0` で、実行ユーザーが `energy_uj` を読める環境向けです。読み取れない場合はその指定を省いてください。CPU 時間から電力量を推定することはありません。
+
+```sh
+cat /sys/class/powercap/intel-rapl:0/name
+./test.sh bench damage-rows damage-sparse --loops 15 \
+  --energy /sys/class/powercap/intel-rapl:0/energy_uj --energy nvidia:0
+```
 
 | 指定例 | 測定範囲 |
 |---|---|
@@ -93,11 +101,11 @@ def test(axial):
 | `/sys/class/hwmon/hwmon2/energy1_input` | [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) の該当センサー |
 | `/sys/class/power_supply/BAT0/energy_now` | 放電中の[バッテリー](https://docs.kernel.org/power/power_supply_class.html)から供給したエネルギーの推定。単一の電源で測り、途中で充電状態を変えないでください |
 
-- **省電力**　区間の前後だけで積算値を読み、単調時計と µJ 換算値を `energy.json` に保存します。電池残量は符号を反転します。`metrics.energy` の `joules` は差分、`mean_watts` は差分を読み取り間隔の秒数で割った値です。読めない、値が進まない、巻き戻る場合は計測エラーです。粗い計測器では区間を長くしてください。
+- **省電力**　区間の前後だけで積算値を読み、単調時計と µJ 換算値を CPU 時間とともに `interval.json` に保存します。電池残量は符号を反転します。`metrics.energy` 内の各計測器の `joules` は差分、`mean_watts` は差分を読み取り間隔の秒数で割った値です。読めない、値が進まない、巻き戻る場合は計測エラーです。粗い計測器では区間を長くしてください。
 - **レイテンシ**　提出から GPU 完了を CPU が観測するまでが `completion_ns`、物理 PageFlip までが `presentation_ns` です。後者はヘッドレスでは取得できません。どちらも入力から表示までの遅延を示すものではありません。
 - **処理時間と仕事量**　CPU の描画記録、GPU 実行、転送量、再描画画素、描画命令を比較します。応答や電力への効果は該当する実測値で判断します。
 
-同じ環境で実行順を入れ替えて反復し、同じ操作量なら J、静止時は平均 W を比較します。他のアプリの負荷も含まれます。異なる測定範囲を合算しないでください。[最適化の記録](../damage-benchmarks.md)に各変更の測定条件と判断を残します。
+同じ環境で実行順を入れ替えて反復し、同じ操作量なら J、静止時は平均 W を比較します。パッケージや GPU の電力量には他のアプリの負荷も含まれます。異なる測定範囲を合算しないでください。[最適化の記録](../damage-benchmarks.md)に各変更の測定条件と判断を残します。
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 

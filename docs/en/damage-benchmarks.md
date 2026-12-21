@@ -103,3 +103,17 @@ Both versions ran the same benchmark client. Times in µs, energy in J.
 | damage-dense | 169,744 → 156,672 | +2.80 | +3.34 | +48 (-147…+124) | -0.90 (-5.28…+1.43) |
 
 **Decision** — With 64 sparse updates, GPU energy and completion latency fell in all pairs while CPU recording time rose. Two distant rows completed earlier in all pairs. Energy and latency results for dense updates remain inconclusive. Keep multiple rectangles and use system energy and physical presentation measurements to finalize the limit.
+
+## 4. Check whole-process CPU time separately
+
+[Process CPU time](guide/testing.md#measuring-power-and-latency-separately) includes SHM copies and rectangle processing before command recording. The CPU and GPU were measured together on a Core Ultra 9 285K and RTX 4070 SUPER using the same 360 frames and four pairs as above. CPU package energy was unavailable due to counter permissions.
+
+`damage-rows` and `damage-sparse` compare before and after preserving multiple rectangles. `gap4` compares the existing code with early merging on the 8×8 grid of 24×24 px updates. Arrows show medians per version. CPU time changes and GPU energy differences are paired medians (minimum to maximum). CPU utilization is relative to one logical CPU.
+
+| Workload | Axial CPU ms total | CPU time change | CPU utilization | Recording µs/frame | Δ GPU energy J |
+|---|---:|---:|---:|---:|---:|
+| `damage-rows` | 430.2 → 188.8 | -56.2% (-57.3…-55.8%) | 7.13% → 3.13% | 37.5 → 38.2 | -0.81 (-3.69…+5.32) |
+| `damage-sparse` | 440.2 → 226.7 | -48.3% (-50.6…-41.1%) | 7.30% → 3.76% | 37.0 → 51.1 | -0.26 (-1.96…+1.09) |
+| `gap4` | 198.3 → 194.3 | -2.3% (-5.0…+1.4%) | 3.28% → 3.22% | 49.8 → 43.3 | +3.21 (+0.13…+3.94) |
+
+**Decision** — Preserving multiple rectangles reduced Axial CPU time in every pair on both workloads. Recording alone increased for sparse updates, reversing the conclusion if taken in isolation. The GPU energy reduction observed above was inconsistent on retest. Early merging shortened recording time, but total CPU time varied in direction and GPU energy rose in every pair. Keep the current renderer. CPU time alone cannot establish CPU package or system energy savings.
