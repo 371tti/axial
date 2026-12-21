@@ -85,7 +85,9 @@ def conditions(case, output, loops):
     with (output / "run.log").open(errors="replace") as log:
         device = next(line.strip() for line in log if line.startswith("Axial Vulkan:"))
     files = [case / "session.yaml", case / "config.yaml", case / "test.py"]
-    if case.name.startswith("damage-"):
+    if case.name == "capture-rows":
+        files.append(Path("crates/axial-rd-server/examples/capture_check.rs"))
+    if case.name.startswith("damage-") or case.name == "capture-rows":
         files.extend([case.parent / "damage.py",
                       Path("crates/axial-wl/examples/wayland_check/damage.rs")])
     inputs = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files if f.exists()}

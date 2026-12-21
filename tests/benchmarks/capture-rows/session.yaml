@@ -1,0 +1,5 @@
+headless: 1280x720
+hz: 60
+env:
+  # shm, dmabuf (capture only) or av1 (capture and encode)
+  AXIAL_TEST_CAPTURE: shm

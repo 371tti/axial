@@ -142,6 +142,8 @@ def suite(kind, args):
                "--bins", "--example", "wayland_check"]
         if kind == "bench":
             cmd.append("--release")
+            if "capture-rows" in selected:
+                cmd.extend(["-p", "axial-rd-server", "--example", "capture_check"])
         else:
             cmd.extend(["-p", "axial-mcp"])
         subprocess.run(cmd, check=True)
