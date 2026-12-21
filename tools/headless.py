@@ -16,6 +16,7 @@ from unittest import SkipTest
 from typing import NamedTuple
 
 from axial_socket import Frame, exchange
+import energy
 
 
 class Info(NamedTuple):
@@ -129,12 +130,20 @@ def run(binary, case, output, spec, bench):
             )
             sys.path[:0] = [str(case.resolve()), str(case.resolve().parent)]
             script = runpy.run_path(str(case / "test.py"))
+            if spec.get("energy") is not None:
+                source, read = resources.enter_context(energy.meter(spec["energy"]))
             if bench and "warmup" in script:
                 script["warmup"](axial)
+            if spec.get("energy") is not None:
+                before = energy.sample(read)
             start = time.monotonic_ns()
-            if script["test"](axial) is not None:
-                raise TypeError("test(axial) must use assertions and return None")
+            for _ in range(spec.get("loops", 1)):
+                if script["test"](axial) is not None:
+                    raise TypeError("test(axial) must use assertions and return None")
             end = time.monotonic_ns()
+            if spec.get("energy") is not None:
+                samples = {"source": source, "start": before, "end": energy.sample(read)}
+                (output / "energy.json").write_text(json.dumps(samples))
             if process.poll() is not None:
                 raise RuntimeError(f"Axial exited during test ({process.returncode})")
     finally:

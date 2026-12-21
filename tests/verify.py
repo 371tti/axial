@@ -20,6 +20,7 @@ SUITES = {"case": Path("tests/cases"), "bench": Path("tests/benchmarks")}
 
 
 def basic(gpu):
+    yield "benchmark", "python3 -EB -m unittest discover -s tests"
     yield "fmt", "cargo fmt --all -- --check"
     yield "clippy", "cargo clippy --locked --workspace --all-targets -- -D warnings"
     yield "unit", "cargo test --workspace --locked"
@@ -80,9 +81,10 @@ def run_process(cmd, log, timeout, env):
     return "PASS"
 
 
-def run_session(kind, path, output):
+def run_session(kind, path, output, energy=None, loops=1):
     bench = kind == "bench"
     spec, extra, timeout = environment(path, bench)
+    spec.update(energy=energy, loops=loops)
     binary = TARGET / ("release" if bench else "debug") / "axial"
     cmd = [sys.executable, "-EBu", "tools/headless.py", binary, path, output,
            json.dumps(spec), kind]
@@ -92,7 +94,7 @@ def run_session(kind, path, output):
         env.update(HOME=tmp, XDG_RUNTIME_DIR=tmp, XDG_CONFIG_HOME=tmp + "/config",
                    XDG_STATE_HOME=tmp + "/state", XDG_CACHE_HOME=tmp + "/cache",
                    XDG_DATA_HOME=tmp + "/data", DBUS_SESSION_BUS_ADDRESS="unix:path=" + tmp + "/bus")
-        return run_process(cmd, output / "run.log", timeout, env)
+        return run_process(cmd, output / "run.log", timeout * loops, env)
 
 
 def jobs(kind, args):
@@ -149,7 +151,7 @@ def suite(kind, args):
     for name, job in selected.items():
         directory = root / name
         directory.mkdir(exist_ok=True)
-        for file in ("trace.csv", "interval.json", "run.log"):
+        for file in ("trace.csv", "interval.json", "energy.json", "run.log"):
             (directory / file).unlink(missing_ok=True)
         print(f"{kind}/{name} ... ", end="", flush=True)
         start = time.monotonic()
@@ -158,9 +160,9 @@ def suite(kind, args):
             if kind == "basic":
                 status = run_process(job.split(), directory / "run.log", 900, env)
             else:
-                status = run_session(kind, job, directory)
+                status = run_session(kind, job, directory, args.energy, args.loops)
             if kind == "bench" and status == "PASS":
-                result["conditions"] = benchmark.conditions(job, directory)
+                result["conditions"] = benchmark.conditions(job, directory, args.loops)
                 result["metrics"] = benchmark.stats(directory)
                 if baseline is not None:
                     result["delta"] = benchmark.compare(baseline[name], result)
@@ -173,9 +175,11 @@ def suite(kind, args):
         report[name] = result
         print(status, result.get("error", ""), flush=True)
         if "metrics" in result:
-            print("  ", result["metrics"])
+            if args.energy:
+                print("  Meter", args.energy, result["conditions"]["meter"])
+            benchmark.display(result["metrics"])
         if "delta" in result:
-            print("  Δ", result["delta"])
+            benchmark.display(result["delta"], "  Δ ")
         if status != "PASS" and (directory / "run.log").exists():
             print(directory / "run.log")
     path = root / "report.json"
@@ -201,12 +205,18 @@ def main():
     parser.add_argument("--list", action="store_true", help="list jobs without building")
     parser.add_argument("--failed", action="store_true", help="repeat failed scripts")
     parser.add_argument("--gpu", action="store_true", help="include offscreen Vulkan in basic")
+    parser.add_argument("--energy", metavar="METER",
+                        help="bench with nvidia:INDEX or a sysfs energy counter path")
+    parser.add_argument("--loops", type=int, default=1,
+                        help="benchmark iterations in one interval after warm-up")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--save", type=Path, metavar="DIR", help="save benchmark traces and results")
     group.add_argument("--compare", type=Path, metavar="DIR", help="compare to saved benchmarks")
     args = parser.parse_args()
-    if (args.save or args.compare) and args.suite != "bench":
-        parser.error("--save and --compare are benchmark options")
+    if (args.save or args.compare or args.energy is not None or args.loops != 1) and args.suite != "bench":
+        parser.error("--save, --compare, --energy and --loops are benchmark options")
+    if args.loops < 1:
+        parser.error("--loops must be positive")
     if args.save and (args.save.exists() or args.save.resolve().is_relative_to(RESULTS / "bench")):
         parser.error("choose a new directory outside the live benchmark results for --save")
     if args.compare and not (args.compare / "report.json").is_file():
