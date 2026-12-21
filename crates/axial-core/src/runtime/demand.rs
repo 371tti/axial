@@ -38,9 +38,10 @@ impl<W: WindowManager> Runtime<W> {
         screens: &mut [Screen],
         now: Instant,
         plans: &mut Plans,
+        can_draw: bool,
     ) -> Result<()> {
         let damage = std::mem::take(&mut self.desktop.dirty);
-        if damage.is_empty() {
+        if damage.is_empty() && screens.iter().all(|s| s.pending_check.is_empty()) {
             return Ok(());
         }
         if damage.intersects(Damage::WM | Damage::OUTPUT) {
@@ -49,7 +50,7 @@ impl<W: WindowManager> Runtime<W> {
         if damage.intersects(Damage::CURSOR | Damage::OUTPUT) {
             self.update_cursor_motions(now);
         }
-        if self.control.window_capture_enabled() {
+        if !damage.is_empty() && self.control.window_capture_enabled() {
             let changed: HashSet<_> = self
                 .desktop
                 .changed
@@ -82,6 +83,13 @@ impl<W: WindowManager> Runtime<W> {
         let mut affected = Vec::new();
         for (&id, view) in &self.desktop.views {
             let output = self.desktop.output_for(id);
+            let damage = match output {
+                Some(i) => damage | std::mem::take(&mut screens[i].pending_check),
+                None => damage,
+            };
+            if damage.is_empty() {
+                continue;
+            }
             let source = output.map_or(CaptureSource::Virtual(id), CaptureSource::Physical);
             if output.is_none()
                 && !self.control.capture_in_use(source)
@@ -105,6 +113,16 @@ impl<W: WindowManager> Runtime<W> {
                 && !view.scene.affected(&self.desktop.changed)
                 && !output.is_some_and(|i| screens[i].dirty)
             {
+                // Keep only the reasons until this screen can draw. Captures have
+                // independent deadlines and surface commits can change visibility.
+                if let Some(i) = output
+                    && (!can_draw || screens[i].flip.is_some())
+                    && (Damage::CURSOR | Damage::WM).contains(damage)
+                    && !self.control.capture_in_use(source)
+                {
+                    screens[i].pending_check = damage;
+                    continue;
+                }
                 let plan = plans.entry(id).or_insert_with(|| self.prepare(id, now));
                 if !plan.layout.next_frame {
                     let start = self.renderer.timing().map(|_| Instant::now());

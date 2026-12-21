@@ -122,6 +122,7 @@ struct Screen {
     targets: [RenderTargetId; 2],
     flip: Option<Flip>,
     dirty: bool,
+    pending_check: Damage,
     retry: Retry,
 }
 
@@ -138,6 +139,7 @@ impl Screen {
             targets,
             flip: None,
             dirty: true,
+            pending_check: Damage::empty(),
             retry: Retry::default(),
         }
     }
@@ -1228,7 +1230,8 @@ impl<W: WindowManager> Runtime<W> {
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             let mut plans = demand::Plans::new();
-            self.damage_views(screens, now, &mut plans)?;
+            let frame_due = output.is_some() || now >= next_frame;
+            self.damage_views(screens, now, &mut plans, gpu.is_none() && frame_due)?;
             let preview_interval = self
                 .desktop
                 .thumbnail_fps
@@ -1239,7 +1242,8 @@ impl<W: WindowManager> Runtime<W> {
                 self.controls.pending(self.desktop.outputs[i].viewport)
                     || self.control.scanout_pending(i)
             };
-            let wants_primary = screens[0].dirty || capture_requested(0);
+            let wants_primary =
+                screens[0].dirty || !screens[0].pending_check.is_empty() || capture_requested(0);
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
                 .filter(|&i| {
@@ -1248,7 +1252,7 @@ impl<W: WindowManager> Runtime<W> {
                         && self.pending_vt.is_none()
                         && screen.flip.is_none()
                         && screen.retry.ready(now)
-                        && (output.is_some() || now >= next_frame)
+                        && frame_due
                         && (capture_requested(i)
                             || (self.desktop.outputs[i].connected && screen.dirty))
                 })
