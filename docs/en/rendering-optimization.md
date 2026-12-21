@@ -2,7 +2,7 @@
 
 [日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
 
-Reduce the energy required to complete the same interaction at the same quality and responsiveness. This is an experiment plan. Composition currently allows 8 rectangles and keeps 8 generations. Both a 16-rectangle limit and a merge threshold remain open questions.
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. This is an experiment plan. Composition currently allows 8 rectangles and keeps 8 generations. Changing the rectangle limit and introducing a merge threshold remain open questions.
 
 ## Decide what earns its place
 
@@ -36,7 +36,7 @@ Share the representation of what changed and which generation each consumer has 
 
 ## Estimating merge cost
 
-The limit bounds worst-case work. Evaluate voluntary merges below the limit separately. First measure multiple damage rectangles at a limit of 8, then change only the limit to 16. Keep history depth fixed.
+The limit bounds worst-case work. Compare **8, 16, 32 and 64 rectangles** with history fixed at 8 generations. Each bit in the draw mask identifies one area, so exercise the highest bit and overflow at each limit. Evaluate voluntary merges below the limit separately.
 
 The table gives areas produced by `include` at `091a69c` with only the limit changed. Place 24 × 24 px rectangles in 4 columns and 4 rows, starting at the top left in row-major or column-major order. The calculation excludes filtering, blur, rendering time and power consumption.
 
@@ -55,7 +55,7 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 ## Comparison order and stopping conditions
 
 1. **Measure the full interval.** Extend [existing aggregation](../../tests/benchmark.py) with totals. Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
-2. **Change one variable at a time.** Compare the current 1 rectangle per Surface and 8 for composition, then 8 throughout, then 16 throughout. Include two distant rows in one commit, dense and sparse updates, different insertion orders, alternating targets, different scales, transparency and blur. Check pixel equality against full draws, reuse and release first. Keep 8 if larger inputs or accumulated generations show no benefit. Test the threshold separately at the chosen limit.
+2. **Change one variable at a time.** Compare the current 1 rectangle per Surface and 8 for composition with 8 throughout, then vary only the limit. Replay identical inputs for all candidates. Include typical updates of 1–2 rectangles, two distant rows in one commit, counts just below, at and above each limit, dense and sparse updates, different insertion orders and accumulated generations. Check pixel equality against full draws, reuse and release first with alternating targets, different scales, transparency and blur. Account for command counts and history memory use. Prefer the smaller limit when results are equivalent. Test the threshold separately at the chosen limit.
 3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Defer persistent caches, occlusion tests and RD-specific paths.
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
 
