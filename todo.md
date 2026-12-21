@@ -14,7 +14,10 @@
 
 [設計案と採否の基準](docs/jp/rendering-optimization.md) · [比較手順](docs/jp/guide/testing.md#性能を比較する)
 
-- **実験は最適化項目ごとに `opt/*` に分ける。** `e423c39` からの複数矩形版は `opt/multi-rect-damage`。ここから #89 事前結合 `opt/damage-premerge`、#92 描画需要 `opt/viewport-demand`、#91 画面取得 `opt/capture-damage`、#88 転送領域再利用 `opt/staging-reuse`、[#115 合成履歴](docs/jp/rendering-optimization.md#snapshot) `opt/reduce-render-state` に分岐。各案の進捗は各ブランチで管理し、分岐点と同じ条件で比較して採用分だけを最後に `master` に統合する。
+- **実験は最適化項目ごとに `opt/*` に分ける。** `e423c39` からの複数矩形版は `opt/multi-rect-damage`。各案の進捗は各ブランチで管理し、分岐点と同じ条件で比較して採用分だけを最後に `master` に統合する。
+  - #88 転送領域再利用 `opt/staging-reuse`、#89 事前結合 `opt/damage-premerge`・全面描画との比較 `opt/full-redraw-cost`
+  - #90・#95 同一 DMA-BUF の参照と解放 `opt/texture-leases`、#91 画面取得 `opt/capture-damage`
+  - #92 描画需要と消灯抑止 `opt/viewport-demand`、#93 背景 Blur `opt/local-effects`、[#115 合成履歴](docs/jp/rendering-optimization.md#snapshot) `opt/reduce-render-state`
 - **共通化するのは事実、判断は処理の持ち主に置く。** 重複する状態・境界・分岐を先に削る。新しい共通層や設定を増やす前に、既存の経路を一つにできるか確認する。
 - **削除・不採用も完了とする。** 同じ仕事で差がばらつきに収まれば単純な版を残す。未計測は保留。採否が決まったら実験用の切替・旧経路・不要な依存を消し、変更した仕様を日英で揃える。
 - **画素・応答・権限・同期は守る。** FPS・解像度・画質を一律に落とさない。単一 GPU・単一 Graphics Queue・同時提出 1 件を維持し、GPU 完了と PageFlip を区別する。実装・自動確認と実機確認を分ける。
