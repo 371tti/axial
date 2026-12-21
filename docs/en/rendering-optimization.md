@@ -82,6 +82,25 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 
 **Decision** — Two 128×20 px rectangles were separated vertically by 4, 16, 64 and 512 px. Merge either uploads or composition alone, measure 120 iterations and repeat in reverse order. Merging uploads showed no consistent gain and increased traffic from 20,480 B to 282,624 B at 512 px. Merging composition alone saved about 0.26 µs of p95 GPU time at 4 px and added about 0.8 µs at 512 px. These small gains do not justify extra checks for newly intersected content. Merge only on overlap, zero added area or capacity pressure.
 
+<a id="full-cost"></a>
+### Partial versus full redraw (#89)
+
+On `opt/full-redraw-cost`, both builds uploaded identical SHM changes. The comparison build expanded only the composition region to the entire target. RTX 4070 SUPER, release build, headless 1280×720 at 60 Hz, two 120-frame runs in opposite order. Times are means in µs, partial → full. Coverage includes the filter footprint.
+
+| Input | Coverage | CPU recording | GPU execution |
+|---|---:|---:|---:|
+| `damage-square` | 1.2% | 44.8 → 35.3 | 10.4 → 16.6 |
+| `damage-sparse` | 13.4% | 44.6 → 35.3 | 30.1 → 34.7 |
+| 4×4 | 65.5% | 43.9 → 36.4 | 105.4 → 105.7 |
+| 4×4 | 82.6% | 45.3 → 36.3 | 130.3 → 130.2 |
+| 4×4 | 92.0% | 46.0 → 36.9 | 146.2 → 145.0 |
+| 2×2 | 81.9% | 34.3 → 35.4 | 129.3 → 130.3 |
+| 2×2 | 91.1% | 35.4 → 33.1 | 143.4 → 143.0 |
+
+Each grid cell contained a centered update spanning 80, 85, 90, 95 or 98% of each dimension, rounded down. The 4×4 grid also included 50%. Across these grids and the two named cases, 13 workloads and 3,120 frames per build, process CPU time was 3,257 → 3,249 ms and whole-GPU energy was 2,057.3 → 2,056.0 J. CPU recording and GPU execution can overlap, so their times are reported separately.
+
+Both times fell with full redraw at roughly 90% coverage on this setup. The crossover depends on rectangle count and the energy difference is small. Keep the current policy pending 4K and low-power measurements.
+
 ## Comparison order and stopping conditions
 
 1. **Measure the full interval.** Extend [existing aggregation](../../tests/benchmark.py) with totals. Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
