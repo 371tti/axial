@@ -154,7 +154,7 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    pub(super) fn idle_inhibited(&self, now: Instant, plans: &Plans) -> Result<bool> {
+    pub(super) fn idle_inhibited(&mut self, now: Instant, plans: &Plans) -> Result<bool> {
         if !self.control.check_inhibitors() {
             return Ok(false);
         }
@@ -169,8 +169,13 @@ impl<W: WindowManager> Runtime<W> {
                     if let Some(plan) = plans.get(&id).filter(|_| self.desktop.dirty.is_empty()) {
                         &plan.layout
                     } else {
-                        fresh = self.render_layout(id, now);
-                        &fresh
+                        // This layout is built only for inhibition, so no submit
+                        // or unused plan will account for it.
+                        fresh = self.prepare(id, now);
+                        if let Some(csv) = &mut self.stats_csv {
+                            csv.inspect(id, fresh.layout_time, None)?;
+                        }
+                        &fresh.layout
                     };
                 if self
                     .desktop

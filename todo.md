@@ -38,6 +38,7 @@
   - [x] 片方のモニターだけを操作しても両画面の表示が正常に保たれる。
   - [x] #84 で静止と通知だけを比較。描画に使わなかった Layout・DrawList の構築を出力別に集計する。
   - [x] `./test.sh bench pointer zoom` で次の描画期限までに破棄される Layout・DrawList を切り分ける。変更理由だけを保留する案を [#92 の比較](docs/jp/rendering-optimization.md#viewport-の描画前の再計算92) に分離。静止・通知・最後の入力後の提出を確認する。
+  - [x] 画面消灯の抑止判定だけに使う Layout を集計。実際の Wayland 抑止要求で全面被覆・部分露出・配置変更・要求解除をヘッドレス確認。[計測結果](docs/jp/rendering-optimization.md#画面消灯の抑止判定)
   - [ ] 実機で複数画面の片側のみ更新し、非更新側の CPU 時間・提出数、Idle Inhibitor の可視性判定コスト、画面消灯の抑止と解除を確認する。旧位置の消去、再表示、アニメーション終端と取得要求を確認し、保留の効果が小さければ採用しない。
 
 - [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)

@@ -104,3 +104,17 @@ We compared the trial with its branch point `d31aed8` in Release, headless at 12
 | Pointer (240 Hz input) | 362 → 0 | 0.827 → 0.541 | 360 → 360 |
 
 Idle and callback-only runs had zero submissions on either build. In a separate 10 Hz test, two moves 25 ms apart followed by silence produced a second submission about 100 ms after the first on both builds. Eliminating unused work saved less than 0.4 ms of preparation per six-second workload. Zoom differed by one submission within the measurement interval. Effects on process time and energy remain inconclusive. Keep the trial separate pending multi-display measurements.
+
+### Idle inhibition checks
+
+In the same environment we attached a `zwp_idle_inhibitor_v1` to the frontmost SHM window and requested regular idle notifications with a 10 s timeout through `ext_idle_notifier_v1`. We compared one and 16 windows, waiting for 180 frame callbacks or sending 180 pointer moves at 60 Hz. The table gives totals for two runs. Temporary instrumentation timed dedicated layout builds and occlusion checks separately.
+
+| Workload | Windows | Checks | Dedicated layouts | Layout time ms | Occlusion time ms |
+|---|---:|---:|---:|---:|---:|
+| Idle | 1 | 0 | 0 | 0 | 0 |
+| Callbacks only | 1 | 718 | 718 | 1.82 | 1.41 |
+| Pointer | 1 | 1,079 | 719 | 1.09 | 1.72 |
+| Callbacks only | 16 | 1,078 | 1,078 | 7.21 | 1.66 |
+| Pointer | 16 | 1,075 | 716 | 4.27 | 1.83 |
+
+Dedicated layouts were missing from the trace. They now count under `inspect`, while layouts shared with rendering count only once. The separate occlusion timer was removed after the trial. Idle produced no periodic wakes. Even with 16 windows, dedicated layout work took at most about 7 ms over roughly 6 s. We deferred caching visibility across occlusion, animation and capture changes. Physical multi-output operation and display blanking remain unverified.

@@ -118,7 +118,7 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 - A `wake` row represents one event loop dispatch. The `wake` bitmask combines Wayland 1, input 2, DRM 4, control 8, elapsed deadline 16, GPU notification 32 and system 64. This includes initial and zero-timeout dispatches, so counts can differ from CPU wakeups.
 - Join `submit`, `gpu` and `flip` on `frame`. Their timestamps mark submission, processing GPU completion and physical PageFlip respectively. Window captures have a `window-ID` value in `viewport`.
 - `layout_ns`, `list_ns` and `record_ns` are CPU timings and `gpu_ns` is GPU time. `redraw_pixels` counts composited pixels. `full_redraw` identifies first use or invalidation, damage, transition, shader or blur. `upload_bytes` counts staging transfers and `copy_bytes` counts capture copies.
-- `inspect` records layout and draw-list preparation for update checks that the rendering path did not consume. `inspect_*_samples` and `inspect_*_total` keep these costs separate from submissions.
+- `inspect` records layout and draw-list preparation outside submissions, including layouts built solely for idle inhibition. A layout shared with rendering counts once on submission. `inspect_*_samples` and `inspect_*_total` keep these costs separate from submissions.
 - `shm` records CPU copies at commit. `shm_bytes` counts each copy once, including content replaced before submission. `damage_rects` counts changes before merging in the composition layers, `redraw_rects` counts final redraw regions and `draw_calls` counts draw commands.
 - The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
 

@@ -118,7 +118,7 @@ cat /sys/class/powercap/intel-rapl:0/name
 - `wake` はイベントループの dispatch 1 回です。`wake` 列は Wayland 1、入力 2、DRM 4、制御 8、期限到達 16、GPU 通知 32、システム 64 のビット和です。初回や待ち時間ゼロの処理も含み、CPU のスリープ復帰回数とは異なります。
 - `submit`、`gpu`、`flip` は同じ `frame` で結びます。提出時刻、GPU 完了を処理した時刻、物理 PageFlip 時刻を示します。個別ウィンドウ取得では `viewport` に `window-ID` が入ります。
 - `layout_ns`、`list_ns`、`record_ns` は CPU 時間、`gpu_ns` は GPU 時間です。`redraw_pixels` は合成画素数、`full_redraw` は全面描画の理由（初回・無効化、変更範囲、遷移、シェーダー、ぼかし）です。`upload_bytes` はステージング転送量、`copy_bytes` は画面取得のコピー量です。
-- `inspect` は更新の判定に使い、描画には使わなかった Layout・DrawList の構築時間です。提出の時間とは分けて `inspect_*_samples` と `inspect_*_total` に集計します。
+- `inspect` は描画に使わなかった Layout・DrawList の構築時間です。画面消灯の抑止判定だけに作った Layout も含みます。描画と共有した Layout は提出時に 1 回だけ数えます。提出の時間とは分けて `inspect_*_samples` と `inspect_*_total` に集計します。
 - `shm` は Commit 時の CPU コピーです。`shm_bytes` は提出前に差し替えた分も含めて一度だけ数えます。`damage_rects` は合成層で統合する前の変更数、`redraw_rects` は実際の再描画矩形数、`draw_calls` は描画命令数です。
 - `reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
 

@@ -1473,9 +1473,8 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
             }
-            let idle = self
-                .control
-                .idle_deadline(now, self.idle_inhibited(now, &plans)?);
+            let inhibited = self.idle_inhibited(now, &plans)?;
+            let idle = self.control.idle_deadline(now, inhibited);
             self.control.flush()?;
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);

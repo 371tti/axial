@@ -1475,19 +1475,42 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixels[0], [0, 0, 255, 255]);
     assert_eq!(pixels[4], [0, 255, 0, 255]);
     assert_eq!(pixels[7], [255, 0, 0, 255]);
-    // Two opaque areas together hide the entire tree. Leaving a strip visible
-    // must restore inhibition, independently of the render list.
+    // A visible inhibitor must work without a submission. A prepared
+    // layout can be reused only until the next scene change.
+    let notifier: Notifier = registry.bind(client.globals["ext_idle_notifier_v1"], 2, &qh, ());
+    let watch = notifier.get_idle_notification(100, &seat, &qh, false);
+    let manager: InhibitManager =
+        registry.bind(client.globals["zwp_idle_inhibit_manager_v1"], 1, &qh, ());
+    let inhibitor = manager.create_inhibitor(&root, &qh, ());
+    sync(&mut client, &mut server)?;
+    let now = Instant::now();
+    let mut plans = demand::Plans::new();
+    assert!(server.idle_inhibited(now, &plans)?);
+    let mut covered = server.prepare(0, now);
     for left in [0., 12.] {
-        layout.items.push(LayoutItem::Guide {
+        covered.layout.items.push(LayoutItem::Guide {
             rect: [left, 0., 12., 48.],
             decoration: crate::Decoration::solid([1.; 4]),
             effect: Default::default(),
         });
     }
-    assert!(!server.desktop.inhibitor_visible(&layout, 0, |_| true)?);
-    layout.items.pop();
-    assert!(server.desktop.inhibitor_visible(&layout, 0, |_| true)?);
-    layout.items.pop();
+    plans.insert(0, covered);
+    server.desktop.dirty = Damage::empty();
+    assert!(!server.idle_inhibited(now, &plans)?);
+    server.desktop.dirty = Damage::WM;
+    assert!(server.idle_inhibited(now, &plans)?);
+    server.desktop.dirty = Damage::empty();
+    plans
+        .get_mut(&0)
+        .expect("prepared layout")
+        .layout
+        .items
+        .pop();
+    assert!(server.idle_inhibited(now, &plans)?);
+    inhibitor.destroy();
+    sync(&mut client, &mut server)?;
+    assert!(!server.idle_inhibited(now, &plans)?);
+    watch.destroy();
     // Surface effects on a synchronized child wait for its parent, including
     // commits without a new attachment. Destroying the region must not erase it.
     let alpha: WpAlphaModifierV1 =
@@ -2651,6 +2674,12 @@ use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self as idle, ExtIdleNotificationV1 as Notification},
     ext_idle_notifier_v1::ExtIdleNotifierV1 as Notifier,
 };
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1 as InhibitManager,
+    zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
+delegate_noop!(Client: ignore InhibitManager);
+delegate_noop!(Client: ignore ZwpIdleInhibitorV1);
 delegate_noop!(Client: ignore Notifier);
 impl Dispatch<Notification, bool> for Client {
     fn event(
