@@ -6,6 +6,7 @@ use std::{
     slice,
 };
 
+use super::damage::DrawMask;
 use ash::vk;
 
 use super::{
@@ -34,7 +35,7 @@ pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
 struct Draw<'a> {
     item: &'a DrawItem,
     slot: usize,
-    mask: u8,
+    mask: DrawMask,
 }
 
 impl Renderer {
@@ -105,6 +106,7 @@ impl Renderer {
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
+        let mut draw_calls = 0;
         let started = frame.started;
         let nonlocal = frame.nonlocal;
         let local = nonlocal.is_none();
@@ -123,8 +125,8 @@ impl Renderer {
                 let Some(bounds) = target.bounds(item.coverage()) else {
                     continue;
                 };
-                redraw.iter().enumerate().fold(0u8, |mask, (i, area)| {
-                    mask | (u8::from(area.intersects(bounds)) << i)
+                redraw.iter().enumerate().fold(0, |mask, (i, area)| {
+                    mask | (DrawMask::from(area.intersects(bounds)) << i)
                 })
             } else {
                 1
@@ -186,7 +188,7 @@ impl Renderer {
             }
             self.acquire(target, foreign);
             for (index, area) in redraw.iter().enumerate() {
-                self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
+                draw_calls += self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
             }
             match &copy {
                 Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, *region),
@@ -221,6 +223,9 @@ impl Renderer {
                 frame_id: self.next_frame_id,
                 recording,
                 redraw_pixels,
+                damage_rects: frame.damage_rects,
+                redraw_rects: redraw.0.len(),
+                draw_calls,
                 full_redraw: (redraw_pixels == pixels).then(|| {
                     nonlocal.unwrap_or(if target.revision.is_none() {
                         "invalidated"
@@ -228,15 +233,7 @@ impl Renderer {
                         "damage"
                     })
                 }),
-                upload_bytes: textures
-                    .iter()
-                    .filter_map(|t| {
-                        t.staging
-                            .borrow()
-                            .as_ref()
-                            .map(|(buffer, _)| buffer.len as u64)
-                    })
-                    .sum(),
+                upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
                 copy_bytes: match &copy {
                     Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
                     Some(CopyTo::Dmabuf(_, area)) => {
@@ -620,8 +617,9 @@ impl Renderer {
         sets: &[vk::DescriptorSet],
         time: f32,
         area: vk::Rect2D,
-        bit: u8,
-    ) {
+        bit: DrawMask,
+    ) -> usize {
+        let mut draw_calls = 0;
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
             width: target.image.extent.width,
@@ -737,6 +735,7 @@ impl Renderer {
                     Content::Blur(regions) => regions.as_ref(),
                     _ => slice::from_ref(&item.rect),
                 };
+                draw_calls += rects.len();
                 for &rect in rects {
                     let push = PushConstants { rect, ..push };
                     let bytes = slice::from_raw_parts(
@@ -755,21 +754,23 @@ impl Renderer {
             }
             device.cmd_end_rendering(self.command_buffer);
         }
+        draw_calls
     }
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some((staging, region)) = staging.as_ref() else {
+        let Some((staging, regions)) = staging.as_ref() else {
             return;
         };
-        let (layout, stage) = if region.image_extent == texture.image.extent {
-            (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
-        } else {
-            (
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::PipelineStageFlags2::FRAGMENT_SHADER,
-            )
-        };
+        let (layout, stage) =
+            if regions.len() == 1 && regions[0].image_extent == texture.image.extent {
+                (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
+            } else {
+                (
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                )
+            };
         let image_to_transfer = image_barrier(texture.image.handle)
             .src_stage_mask(stage)
             .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
@@ -798,7 +799,7 @@ impl Renderer {
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                slice::from_ref(region),
+                regions,
             );
             let to_sample = image_barrier(texture.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)

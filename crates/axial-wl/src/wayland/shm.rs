@@ -134,39 +134,48 @@ impl ShmContent {
 
     /// Copy each row directly into tightly packed renderer staging. No client
     /// pointer or reference outlives Smithay’s SIGBUS-protected access.
-    pub fn copy_to(
+    pub fn copy_to<'a>(
         self,
-        [x, y, r, b]: [u32; 4],
-        dest: &mut [MaybeUninit<u8>],
-    ) -> Result<&mut [u8], Box<dyn Error>> {
-        if x >= r
-            || y >= b
-            || r > self.width
-            || b > self.height
-            || dest.len() != ((r - x) * (b - y) * 4) as usize
-        {
-            return Err("SHM staging size mismatch".into());
-        }
+        rects: &[[u32; 4]],
+        dest: &'a mut [MaybeUninit<u8>],
+    ) -> Result<&'a mut [u8], Box<dyn Error>> {
         if let Some(pixel) = self.pixel {
             return Ok(dest.write_copy_of_slice(&pixel));
         }
         // Attach checked the last byte. Buffer metadata is immutable and pools only grow.
-        with_buffer_contents(&self.lease.buffer, |source, _, data| {
-            let stride = data.stride as usize;
-            let offset = data.offset as usize + y as usize * stride + x as usize * 4;
-            let row = (r - x) as usize * 4;
-            for (y, target) in dest.chunks_exact_mut(row).enumerate() {
-                // SAFETY: the immutable buffer metadata was checked at pool creation
-                // and the last row fits the mapping. Staging is a distinct allocation.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        source.add(offset + y * stride),
-                        target.as_mut_ptr().cast(),
-                        row,
-                    );
+        with_buffer_contents(
+            &self.lease.buffer,
+            |source, _, data| -> Result<(), &'static str> {
+                let stride = data.stride as usize;
+                let mut remaining = &mut *dest;
+                for &[x, y, r, b] in rects {
+                    if x >= r || y >= b || r > data.width as u32 || b > data.height as u32 {
+                        return Err("invalid SHM copy bounds");
+                    }
+                    let offset = data.offset as usize + y as usize * stride + x as usize * 4;
+                    let row = (r - x) as usize * 4;
+                    let (pixels, rest) = remaining
+                        .split_at_mut_checked(row * (b - y) as usize)
+                        .ok_or("SHM staging too short")?;
+                    remaining = rest;
+                    for (i, target) in pixels.chunks_exact_mut(row).enumerate() {
+                        // SAFETY: the rectangle fits the validated mapping. Staging
+                        // is distinct and the destination row is exactly this long.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                source.add(offset + i * stride),
+                                target.as_mut_ptr().cast(),
+                                row,
+                            );
+                        }
+                    }
                 }
-            }
-        })?;
+                if !remaining.is_empty() {
+                    return Err("incomplete SHM staging copy");
+                }
+                Ok(())
+            },
+        )??;
         // SAFETY: the checked row count filled the entire slice, and the pool
         // did not fault. The SHM lease can now be released independently.
         Ok(unsafe { dest.assume_init_mut() })

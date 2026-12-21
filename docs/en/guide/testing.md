@@ -7,7 +7,7 @@
 Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.
 
 ```bash
-./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic                  # Benchmark aggregation, fmt, Clippy, cargo test
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
@@ -29,7 +29,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 | Case | What it checks |
 | --- | --- |
 | `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
-| `shm-damage` | Per-Viewport border colors, live changes to corner radius and custom borders, frame callback progress, single-pixel updates at negative World coordinates, alternating two padded SHM buffers and waiting for release |
+| `shm-damage` | Per-Viewport border colors, live changes to corner radius and custom borders, frame callback progress, single-pixel updates at negative World coordinates, opposite corners updated in both coordinate spaces in one commit, alternating two padded SHM buffers and waiting for release |
 | `mcp-size` | PNG dimensions and pointer coordinates at all four corners in landscape and portrait 4K and at odd dimensions, rejection of oversized requests |
 | `mcp-share` | Read-only sharing without spare seats, idle waits and updates after pan and zoom |
 | `mcp-text` | Unicode and newline delivery to a seat with an enabled `text-input-v3` field |
@@ -69,11 +69,45 @@ def test(axial):
 
 ### Comparing performance
 
-Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. Results include submission counts and nearest-rank p95 metrics per Viewport. An idle interval with no submissions has an empty `views` mapping.
+Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `test(axial)` after the optional `warmup(axial)` count. The runner keeps the entire `trace.csv` and the measurement window in `interval.json`. For each Viewport it reports submissions and physical PageFlips within the interval, plus sample counts, totals and nearest-rank p95 per metric. GPU times follow submission time even when work finishes later. Unavailable metrics have zero samples and omit totals and percentiles. Measured zeroes count as samples. With no submissions, flips or inspections, `views` is empty.
 
 `./test.sh bench zoom` shows a fixed text sample in Zenity at 1280×720 and cycles from native size to half size and back once per second. It measures three seconds after a one-second warm-up.
 
-`--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
+`./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
+
+`--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the CPU, GPU, driver, scenario files, loop count and set of meters match. JSON times are in ns. A pass means measurement succeeded.
+
+When all selected cases pass, the runner writes `totals.json` beside `report.json`. With `--compare`, it also sums only the selected cases from the baseline. Startup and warm-up are excluded. For each meter, mean watts equal total joules divided by that meter's total measured seconds. Meters may overlap, so their readings stay separate. CPU usage uses total CPU time divided by total elapsed time.
+
+#### Measuring power and latency separately
+
+Every `./test.sh bench` run reads the [Axial process CPU clock](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html) at the interval boundaries. `cpu_ns` sums Axial's threads and excludes the Python runner and test clients. `cpu_percent` divides CPU time by wall time. One fully occupied logical CPU is 100% and parallel work can exceed 100%. Deltas are in percentage points (pp).
+
+```sh
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
+```
+
+`--loops` repeats the workload in the same session after one warm-up and measures one continuous interval. The default is one iteration. Omit `--energy` to leave the meters untouched. Repeat `--energy` to measure CPU package and GPU energy during the same run. The following example assumes `name` is `package-0` and the current user can read `energy_uj`. Omit any inaccessible meter. The benchmark never estimates energy from CPU time.
+
+```sh
+cat /sys/class/powercap/intel-rapl:0/name
+./test.sh bench damage-rows damage-sparse --loops 15 \
+  --energy /sys/class/powercap/intel-rapl:0/energy_uj --energy nvidia:0
+```
+
+| Example | Scope |
+|---|---|
+| `nvidia:0` | All of GPU 0 in [NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html). Records the UUID. Check the index against the rendering GPU on multi-GPU hosts |
+| `/sys/class/powercap/intel-rapl:0/energy_uj` | One [powercap](https://www.kernel.org/doc/html/latest/power/powercap/powercap.html) zone. Check the adjacent `name` file |
+| `/sys/class/hwmon/hwmon2/energy1_input` | The selected [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) sensor |
+| `/sys/class/power_supply/BAT0/energy_now` | Estimated energy supplied by a discharging [battery](https://docs.kernel.org/power/power_supply_class.html). Keep it as the sole power source throughout the run |
+
+- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ alongside CPU time in `interval.json`. Remaining battery energy is negated. For each meter under `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable, stalled and decreasing counters fail the measurement. Extend the interval for coarse counters.
+- **Latency** — `completion_ns` runs from submission to CPU observation of GPU completion. `presentation_ns` runs from submission to physical PageFlip and is unavailable headless. Neither measures input-to-display latency.
+- **Processing and work** — Compare CPU recording time, GPU execution time, uploads, pixels redrawn and draw calls. Evaluate energy and latency with their own measurements.
+
+Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to package and GPU energy readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
@@ -84,6 +118,8 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 - A `wake` row represents one event loop dispatch. The `wake` bitmask combines Wayland 1, input 2, DRM 4, control 8, elapsed deadline 16, GPU notification 32 and system 64. This includes initial and zero-timeout dispatches, so counts can differ from CPU wakeups.
 - Join `submit`, `gpu` and `flip` on `frame`. Their timestamps mark submission, processing GPU completion and physical PageFlip respectively. Window captures have a `window-ID` value in `viewport`.
 - `layout_ns`, `list_ns` and `record_ns` are CPU timings and `gpu_ns` is GPU time. `redraw_pixels` counts composited pixels. `full_redraw` identifies first use or invalidation, damage, transition, shader or blur. `upload_bytes` counts staging transfers and `copy_bytes` counts capture copies.
+- `inspect` records layout and draw-list preparation for update checks that the rendering path did not consume. `inspect_*_samples` and `inspect_*_total` keep these costs separate from submissions.
+- `shm` records CPU copies at commit. `shm_bytes` counts each copy once, including content replaced before submission. `damage_rects` counts changes before merging in the composition layers, `redraw_rects` counts final redraw regions and `draw_calls` counts draw commands.
 - The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
 
 ## Verification Without Switching the Screen

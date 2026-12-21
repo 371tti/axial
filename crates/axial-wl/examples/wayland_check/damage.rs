@@ -32,6 +32,60 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
     }
 }
 
+// Alternate two immutable frames. Only the declared rectangles differ, so
+// client-side painting and file writes stay out of the measurement interval.
+pub fn bench(
+    client: &mut Client,
+    queue: &mut EventQueue<Client>,
+    surface: &WlSurface,
+    shm: &WlShm,
+    regions: Vec<[i32; 4]>,
+) -> Result<()> {
+    let qh = queue.handle();
+    let (w, h) = (1280, 720);
+    let len = w * h * 4;
+    let mut file = tempfile::tempfile()?;
+    let mut pixels = [0, 0, 255, 255].repeat((w * h) as usize);
+    file.write_all(&pixels)?;
+    for &[x, y, width, height] in &regions {
+        for row in y..y + height {
+            let offset = ((row * w + x) * 4) as usize;
+            pixels[offset..offset + width as usize * 4].fill(255);
+        }
+    }
+    file.write_all(&pixels)?;
+    let pool = shm.create_pool(file.as_fd(), 2 * len, &qh, ());
+    let buffers = [0usize, 1]
+        .map(|i| pool.create_buffer(i as i32 * len, w, h, 4 * w, Format::Xrgb8888, &qh, i));
+    for line in io::stdin().lines() {
+        for _ in 0..line?.parse::<usize>()? {
+            let n = client.callbacks;
+            if n == 0 || !regions.is_empty() {
+                let i = n % 2;
+                while client.busy[i] {
+                    queue.blocking_dispatch(client)?;
+                }
+                client.busy[i] = true;
+                surface.attach(Some(&buffers[i]), 0, 0);
+                if n == 0 {
+                    surface.damage_buffer(0, 0, w, h);
+                } else {
+                    for &[x, y, width, height] in &regions {
+                        surface.damage_buffer(x, y, width, height);
+                    }
+                }
+            }
+            surface.frame(&qh, ());
+            surface.commit();
+            while client.callbacks == n {
+                queue.blocking_dispatch(client)?;
+            }
+        }
+        println!("done");
+    }
+    Ok(())
+}
+
 pub fn exercise(
     client: &mut Client,
     queue: &mut EventQueue<Client>,
@@ -62,18 +116,23 @@ pub fn exercise(
         while client.busy[i] {
             queue.blocking_dispatch(client)?;
         }
-        let (x, y) = [(0, 0), (W - 1, H - 1)][i];
-        let offset = (y * STRIDE + x * 4) as usize;
-        image.swap(offset + 1, offset + 2);
-        use std::os::unix::fs::FileExt;
-        file.write_all_at(&image, (i as i32 * SLOT + 16) as u64)?;
         client.busy[i] = true;
         surface.attach(Some(&buffers[i]), 0, 0);
-        if i == 0 {
-            surface.damage_buffer(x, y, 1, 1)
-        } else {
-            surface.damage(x, y, 1, 1)
+        for (index, (x, y)) in [(0, 0), (W - 1, H - 1)].into_iter().enumerate() {
+            // Finish with both coordinate spaces in the very same commit.
+            if step < 4 && index != i {
+                continue;
+            }
+            let offset = (y * STRIDE + x * 4) as usize;
+            image.swap(offset + 1, offset + 2);
+            if index == 0 {
+                surface.damage_buffer(x, y, 1, 1);
+            } else {
+                surface.damage(x, y, 1, 1);
+            }
         }
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(&image, (i as i32 * SLOT + 16) as u64)?;
         surface.commit();
         queue.roundtrip(client)?;
         checkpoint("updated")?;

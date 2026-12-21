@@ -362,6 +362,33 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);
 
+        // Separated edits exercise the top mask bit and overflow. The translucent
+        // layer exposes overlapping redraws as well as missing rectangles.
+        let mut dots = (0..65)
+            .map(|i| {
+                DrawItem::new(
+                    [(i % 9 * 10) as f32, (i / 9 * 10) as f32, 3., 3.],
+                    Content::Solid([0.; 4]),
+                )
+            })
+            .collect::<Vec<_>>();
+        dots.push(DrawItem::new(
+            [0., 0., 100., 100.],
+            Content::Solid([0.2, 0., 0., 0.5]),
+        ));
+        renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
+        for (step, n) in [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+            .into_iter()
+            .enumerate()
+        {
+            for dot in &mut dots[..n] {
+                dot.content = Content::Solid([0., (step % 2) as f32, 0., 1.]);
+            }
+            let actual = renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
+            renderer.invalidate(target);
+            assert!(actual == renderer.render_offscreen(&mut source_state, target, &dots, 0.)?);
+        }
+
         // Two backing images of different ages must each see all intervening edits.
         let format = TextureFormat::Xrgb8888;
         let mut pixels = [0; 16 * 16 * 4];
@@ -370,18 +397,45 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             uv: [UV[3], UV[0], UV[1], UV[2]],
             ..DrawItem::new([-2., 1., 96., 96.], Content::Texture(t, 1.))
         };
-        for i in 0..6 {
-            if i >= 2 {
-                let x = 2 + i;
-                let y = 15 - i;
-                let start = (y * 16 + x) as usize * 4;
+        let reference = renderer.create_offscreen([147, 103])?;
+        renderer.orient_scanout([reference, ids[0]], rotation);
+        for i in 0..7 {
+            let held = (i == 4).then(|| image.clone());
+            // Two commits before the next submission. The second must
+            // initialize a fresh image and still report the first change.
+            if i == 6 {
+                let start = (8 * 16 + 1) * 4;
                 pixels[start..start + 4].fill(255);
                 image = renderer.upload_shm(
                     16,
                     16,
                     format,
-                    Some((&mut image, [x, y, x + 1, y + 1])),
-                    |_, dest| Ok(dest.write_copy_of_slice(&pixels[start..start + 4])),
+                    Some((&mut image, &[[1, 8, 2, 9]])),
+                    |_, dest| Ok(dest.write_copy_of_slice(&[255; 4])),
+                )?;
+            }
+            let full_upload = held.is_some() || i == 6;
+            if i >= 2 {
+                let rects = [[i, 2, i + 1, 3], [14 - i, 12, 15 - i, 13]];
+                let colors = [0xFF0000FFu32.to_le_bytes(), 0xFF00FF00u32.to_le_bytes()];
+                for ([x, y, ..], color) in rects.into_iter().zip(colors) {
+                    let start = (y * 16 + x) as usize * 4;
+                    pixels[start..start + 4].copy_from_slice(&color);
+                }
+                image = renderer.upload_shm(
+                    16,
+                    16,
+                    format,
+                    Some((&mut image, &rects)),
+                    |areas, dest| {
+                        if full_upload {
+                            assert_eq!(areas, [[0, 0, 16, 16]]);
+                            Ok(dest.write_copy_of_slice(&pixels))
+                        } else {
+                            assert_eq!(areas, rects);
+                            Ok(dest.write_copy_of_slice(colors.as_flattened()))
+                        }
+                    },
                 )?;
             }
             let target = ids[i as usize % 2];
@@ -393,23 +447,23 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             )?;
             if i >= 2 {
                 let timing = renderer.timing().expect("timing enabled");
-                assert_eq!(timing.upload_bytes, 4);
+                assert_eq!(timing.upload_bytes, if full_upload { 1024 } else { 8 });
                 assert!(timing.redraw_pixels < 96 * 96);
+                assert_eq!(timing.redraw_rects, if i == 6 { 3 } else { 2 });
             }
-            // Compare against the full client contents, keeping the other target intact.
-            renderer.invalidate(target);
+            // A new composition on a third image leaves both target histories intact.
             let full = renderer.upload_texture(16, 16, format, &pixels)?;
             assert!(
                 actual
                     == renderer.render_offscreen(
-                        &mut source_state,
-                        target,
+                        &mut Default::default(),
+                        reference,
                         &[surface(full)],
                         0.
                     )?
             );
-            renderer.render_offscreen(&mut source_state, target, &[surface(image.clone())], 0.)?;
         }
+        renderer.remove_offscreen(reference);
 
         let mut layers = [
             DrawItem::new([30., 20., 5., 5.], Content::Solid([1., 0., 0., 1.])),

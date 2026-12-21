@@ -1,10 +1,14 @@
 use ash::vk;
+use smallvec::{SmallVec, smallvec};
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
+
+pub(super) type DrawMask = u16;
+const MAX_RECTS: usize = DrawMask::BITS as usize;
 
 // Identities are unique across sources and branches (including SHM snapshots).
 // Only rectangles are retained. A slow consumer outside this window repaints in full.
@@ -14,12 +18,12 @@ fn generation() -> u64 {
 }
 
 #[derive(Clone)]
-pub(super) struct History<T = Area> {
+pub(super) struct History {
     revision: u64,
-    changes: VecDeque<(u64, T)>,
+    changes: VecDeque<(u64, Region)>,
 }
 
-impl<T> Default for History<T> {
+impl Default for History {
     fn default() -> Self {
         Self {
             revision: generation(),
@@ -28,8 +32,8 @@ impl<T> Default for History<T> {
     }
 }
 
-impl<T> History<T> {
-    pub(super) fn advance(&mut self, change: T) {
+impl History {
+    pub(super) fn advance(&mut self, change: Region) {
         if self.changes.len() == 8 {
             self.changes.pop_front();
         }
@@ -37,20 +41,22 @@ impl<T> History<T> {
         self.revision = generation();
     }
 
-    fn since(&self, revision: u64) -> Option<impl Iterator<Item = &T>> {
+    fn since(&self, revision: u64) -> Option<impl Iterator<Item = Area>> {
         let start = if self.revision == revision {
             self.changes.len()
         } else {
             self.changes.iter().position(|(id, _)| *id == revision)?
         };
-        Some(self.changes.range(start..).map(|(_, change)| change))
+        Some(
+            self.changes
+                .range(start..)
+                .flat_map(|(_, region)| region.iter()),
+        )
     }
-}
 
-impl History {
-    pub fn next(&self, damage: [u32; 4]) -> Self {
+    pub fn next(&self, damage: Region) -> Self {
         let mut next = self.clone();
-        next.advance(Area(damage));
+        next.advance(damage);
         next
     }
 }
@@ -58,7 +64,7 @@ impl History {
 #[derive(Default)]
 struct Layer {
     snapshot: Vec<Placement>,
-    history: History<Vec<Area>>,
+    history: History,
 }
 
 /// One logical scene, shared by the scanout and capture images of this source.
@@ -80,6 +86,7 @@ pub struct Frame<'a> {
     source: &'a Composition,
     pub(super) nonlocal: Option<&'static str>,
     pub(super) started: Option<std::time::Instant>,
+    pub(super) damage_rects: usize,
     pub revision: Revision,
 }
 
@@ -141,13 +148,14 @@ impl<T> DrawItem<T> {
 impl Placement {
     // Only an unchanged standard quad can map changed texels directly back
     // to output pixels. Include one texel of support for linear filtering.
-    fn patch(&self, item: &DrawItem) -> Option<[f32; 4]> {
+    fn patch(&self, item: &DrawItem, mut changed: impl FnMut([f32; 4])) -> Option<()> {
         let (Content::Texture(old, a), Content::Texture(texture, b)) =
             (&self.content, &item.content)
         else {
             return None;
         };
-        if a != b
+        if *old == texture.history.revision
+            || a != b
             || self.rect != item.rect
             || self.clip != item.clip
             || self.uv != item.uv
@@ -161,20 +169,22 @@ impl Placement {
         {
             return None;
         }
-        let area = texture.history.since(*old)?.copied().reduce(Area::union)?;
-        let axis = |corner: usize| {
-            let i = usize::from(self.uv[corner][0] == self.uv[0][0]);
-            let n = texture.size()[i] as f32;
-            let origin = self.uv[0][i] * n;
-            let span = self.uv[corner][i] * n - origin;
-            let start = (area.0[i] as f32 - 1. - origin) / span;
-            let end = (area.0[i + 2] as f32 + 1. - origin) / span;
-            [start.min(end).clamp(0., 1.), start.max(end).clamp(0., 1.)]
-        };
-        let [l, r] = axis(1);
-        let [t, b] = axis(3);
-        let [x, y, w, h] = item.rect;
-        Some([x + l * w, y + t * h, (r - l) * w, (b - t) * h])
+        for area in texture.history.since(*old)? {
+            let axis = |corner: usize| {
+                let i = usize::from(self.uv[corner][0] == self.uv[0][0]);
+                let n = texture.size()[i] as f32;
+                let origin = self.uv[0][i] * n;
+                let span = self.uv[corner][i] * n - origin;
+                let start = (area.0[i] as f32 - 1. - origin) / span;
+                let end = (area.0[i + 2] as f32 + 1. - origin) / span;
+                [start.min(end).clamp(0., 1.), start.max(end).clamp(0., 1.)]
+            };
+            let [l, r] = axis(1);
+            let [t, b] = axis(3);
+            let [x, y, w, h] = item.rect;
+            changed([x + l * w, y + t * h, (r - l) * w, (b - t) * h]);
+        }
+        Some(())
     }
 }
 
@@ -232,24 +242,41 @@ impl Area {
     }
 }
 
-fn include(areas: &mut Vec<Area>, mut next: Area) {
-    loop {
-        // At capacity, merge into the area that adds the fewest undamaged pixels.
-        // The enlarged box may overlap other areas, so check again.
-        let mut cheapest = (u64::MAX, 0);
-        for (i, &area) in areas.iter().enumerate() {
-            let merged = area.union(next);
-            if area.intersects(next) || merged.pixels() == area.pixels() + next.pixels() {
-                cheapest = (0, i);
-                break;
+#[derive(Default, Clone)]
+pub(super) struct Region(pub SmallVec<[[u32; 4]; 1]>);
+
+impl Region {
+    pub fn new(rects: &[[u32; 4]]) -> Self {
+        let mut region = Self(SmallVec::with_capacity(rects.len().min(MAX_RECTS)));
+        for &rect in rects {
+            region.include(Area(rect));
+        }
+        region
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Area> + '_ {
+        self.0.iter().copied().map(Area)
+    }
+
+    fn include(&mut self, mut next: Area) {
+        loop {
+            // At capacity, merge into the area that adds the fewest undamaged pixels.
+            // The enlarged box may overlap other areas, so check again.
+            let mut cheapest = (u64::MAX, 0);
+            for (i, area) in self.iter().enumerate() {
+                let merged = area.union(next);
+                if area.intersects(next) || merged.pixels() == area.pixels() + next.pixels() {
+                    cheapest = (0, i);
+                    break;
+                }
+                cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
             }
-            cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
+            if cheapest.0 != 0 && self.0.len() < MAX_RECTS {
+                self.0.push(next.0);
+                return;
+            }
+            next = next.union(Area(self.0.swap_remove(cheapest.1)));
         }
-        if cheapest.0 != 0 && areas.len() < u8::BITS as usize {
-            areas.push(next);
-            return;
-        }
-        next = next.union(areas.swap_remove(cheapest.1));
     }
 }
 
@@ -281,12 +308,19 @@ impl RenderTarget {
 }
 
 impl Layer {
-    fn update(&mut self, items: &[DrawItem], size: vk::Extent2D, pipelines: &[super::Pipeline]) {
+    fn update(
+        &mut self,
+        items: &[DrawItem],
+        size: vk::Extent2D,
+        pipelines: &[super::Pipeline],
+    ) -> usize {
         let old = &self.snapshot;
-        let mut areas = Vec::new();
+        let mut areas = Region::default();
+        let mut count = 0;
         let mut changed = |rect| {
             if let Some(area) = bounds(size, rect) {
-                include(&mut areas, area);
+                count += 1;
+                areas.include(area);
             }
         };
         // Retain a common suffix across insertions and removals.
@@ -300,7 +334,7 @@ impl Layer {
             .take_while(|(a, b)| unchanged(a, b))
             .count();
         if old.len() == suffix && items.len() == suffix {
-            return;
+            return 0;
         }
         for i in 0..old.len().max(items.len()) - suffix {
             let a = old[..old.len() - suffix].get(i);
@@ -308,8 +342,10 @@ impl Layer {
             if a.zip(b).is_some_and(|(a, b)| unchanged(a, b)) {
                 continue;
             }
-            if let Some(rect) = a.zip(b).and_then(|(a, b)| a.patch(b)) {
-                changed(rect);
+            if a.zip(b)
+                .and_then(|(a, b)| a.patch(b, &mut changed))
+                .is_some()
+            {
                 continue;
             }
             if let Some(a) = a {
@@ -320,22 +356,23 @@ impl Layer {
             }
         }
 
-        if !areas.is_empty() {
+        if !areas.0.is_empty() {
             // Propagate visible changes in paint order. Capture needs the blur
             // output, not the extra input pixels required to rebuild it.
             for (input, output) in blurs(items, size) {
                 if areas.iter().any(|a| a.intersects(input)) {
-                    include(&mut areas, output);
+                    areas.include(output);
                 }
             }
             self.history.advance(areas);
         }
         self.remember(items);
+        count
     }
 
-    fn accumulate(&self, from: u64, areas: &mut Vec<Area>) -> Option<()> {
-        for &area in self.history.since(from)?.flatten() {
-            include(areas, area);
+    fn accumulate(&self, from: u64, areas: &mut Region) -> Option<()> {
+        for area in self.history.since(from)? {
+            areas.include(area);
         }
         Some(())
     }
@@ -372,14 +409,15 @@ impl Composition {
             };
         }
         let (content, tail) = items.split_at(cursors.unwrap_or(items.len()));
-        self.content.update(content, extent, &renderer.pipelines);
+        let mut damage_rects = self.content.update(content, extent, &renderer.pipelines);
         let cursor = cursors.map(|_| {
-            self.cursors.update(tail, extent, &renderer.pipelines);
+            damage_rects += self.cursors.update(tail, extent, &renderer.pipelines);
             self.cursors.history.revision
         });
         let revision = (self.content.history.revision, cursor);
         Frame {
             id,
+            damage_rects,
             items,
             source: self,
             started,
@@ -403,7 +441,7 @@ fn blurs(items: &[DrawItem], size: vk::Extent2D) -> impl Iterator<Item = (Area, 
 }
 
 impl Frame<'_> {
-    fn accumulate(&self, (content, cursors): Revision, areas: &mut Vec<Area>) -> Option<()> {
+    fn accumulate(&self, (content, cursors): Revision, areas: &mut Region) -> Option<()> {
         self.source.content.accumulate(content, areas)?;
         let layer = &self.source.cursors;
         if let Some(from) = cursors {
@@ -417,36 +455,33 @@ impl Frame<'_> {
                     self.source.extent,
                     coverage(item.rect, item.transition, None),
                 ) {
-                    include(areas, area);
+                    areas.include(area);
                 }
             }
         }
         Some(())
     }
 
-    fn damage(&self, previous: Option<Revision>) -> Vec<Area> {
+    fn damage(&self, previous: Option<Revision>) -> Region {
         let size = self.source.extent;
-        let mut areas = Vec::new();
+        let mut areas = Region::default();
         if previous
             .and_then(|r| self.accumulate(r, &mut areas))
             .is_none()
         {
-            return vec![Area([0, 0, size.width, size.height])];
+            return Region(smallvec![[0, 0, size.width, size.height]]);
         }
         areas
     }
 
     pub fn capture_damage(&self, previous: Revision) -> Option<[u32; 4]> {
-        let Area([l, t, r, b]) = self
-            .damage(Some(previous))
-            .into_iter()
-            .reduce(Area::union)?;
+        let Area([l, t, r, b]) = self.damage(Some(previous)).iter().reduce(Area::union)?;
         Some([l, t, r - l, b - t])
     }
 
-    pub(super) fn redraw(&self, target: &RenderTarget) -> Vec<Area> {
+    pub(super) fn redraw(&self, target: &RenderTarget) -> Region {
         let mut areas = self.damage(target.revision);
-        if areas.is_empty() {
+        if areas.0.is_empty() {
             return areas;
         }
         // A redraw reconstructs the entire input of each intersecting blur.
@@ -458,11 +493,11 @@ impl Frame<'_> {
             .iter()
             .position(|f| areas.iter().any(|a| a.intersects(*f)))
         {
-            include(&mut areas, footprints.swap_remove(i));
+            areas.include(footprints.swap_remove(i));
         }
 
-        for area in &mut areas {
-            *area = target.rotate(*area);
+        for rect in &mut areas.0 {
+            *rect = target.rotate(Area(*rect)).0;
         }
         areas
     }

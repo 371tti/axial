@@ -489,11 +489,13 @@ impl Desktop {
         renderer: &Renderer,
         control: &mut WaylandControl,
         commit: SurfaceCommit,
+        trace: Option<&mut crate::stats::Trace>,
     ) -> Result<Option<Event>> {
         if !commit.surface.is_alive() {
             return Ok(None);
         }
         let surface = commit.surface.clone();
+        let copied = matches!(commit.buffer, BufferUpdate::Content(_));
         let was_mapped = self.surfaces.contains_key(&surface);
         self.changed.insert(surface.clone());
         self.dirty |= Damage::SURFACE;
@@ -505,7 +507,11 @@ impl Desktop {
             control.reject(&surface, &error.to_string());
             return Ok(None);
         }
-        let mapped = self.surfaces.contains_key(&surface);
+        let current = self.surfaces.get(&surface);
+        if copied && let (Some(csv), Some(content)) = (trace, current) {
+            csv.shm(content.texture.staged_bytes())?;
+        }
+        let mapped = current.is_some();
         if was_mapped == mapped {
             return Ok(None);
         }
@@ -540,32 +546,24 @@ impl Desktop {
         }
         let previous = current
             .as_deref_mut()
-            .zip(damage)
-            .filter(|(old, _)| old.size == size && old.uv == uv);
+            .filter(|old| !damage.is_empty() && old.size == size && old.uv == uv)
+            .map(|old| (&mut old.texture, damage.as_slice()));
         let texture = match buffer {
             BufferUpdate::Content(shm) => {
                 let format = match shm.format {
                     ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
                     ShmFormat::Xrgb8888 => TextureFormat::Xrgb8888,
                 };
-                renderer.upload_shm(
-                    shm.width,
-                    shm.height,
-                    format,
-                    previous.map(|(old, area)| (&mut old.texture, area)),
-                    |area, dest| shm.copy_to(area, dest),
-                )?
+                renderer.upload_shm(shm.width, shm.height, format, previous, |area, dest| {
+                    shm.copy_to(area, dest)
+                })?
             }
             BufferUpdate::Dmabuf(content) => {
                 let explicit = content.explicit_sync();
                 self.imports
                     .get(&content.dmabuf.weak())
                     .ok_or("DMA-BUF import was rejected")?
-                    .attach(
-                        content,
-                        explicit,
-                        previous.map(|(old, area)| (&old.texture, area)),
-                    )
+                    .attach(content, explicit, previous)
             }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),

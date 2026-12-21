@@ -1,6 +1,6 @@
 """Run a single trusted test script inside a disposable Axial session."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,7 @@ from unittest import SkipTest
 from typing import NamedTuple
 
 from axial_socket import Frame, exchange
+import measurement
 
 
 class Info(NamedTuple):
@@ -131,10 +132,11 @@ def run(binary, case, output, spec, bench):
             script = runpy.run_path(str(case / "test.py"))
             if bench and "warmup" in script:
                 script["warmup"](axial)
-            start = time.monotonic_ns()
-            if script["test"](axial) is not None:
-                raise TypeError("test(axial) must use assertions and return None")
-            end = time.monotonic_ns()
+            timing = measurement.interval(process.pid, spec["energy"]) if bench else nullcontext()
+            with timing as interval:
+                for _ in range(spec["loops"]):
+                    if script["test"](axial) is not None:
+                        raise TypeError("test(axial) must use assertions and return None")
             if process.poll() is not None:
                 raise RuntimeError(f"Axial exited during test ({process.returncode})")
     finally:
@@ -143,7 +145,7 @@ def run(binary, case, output, spec, bench):
     if status:
         raise RuntimeError(f"Axial exited with {status}")
     if bench:
-        (output / "interval.json").write_text(json.dumps([start, end]))
+        (output / "interval.json").write_text(json.dumps(interval))
 
 
 def stop(signum, frame):

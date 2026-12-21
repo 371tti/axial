@@ -7,7 +7,7 @@
 リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例とズーム計測をスキップします。
 
 ```bash
-./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic                  # Benchmark aggregation, fmt, Clippy, cargo test
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
@@ -29,7 +29,7 @@
 | ケース | 確認する内容 |
 | --- | --- |
 | `explicit-sync` | Acquire の遅延、2 画面からの取得、同じ DMA-BUF の再 Attach、Surface 破棄・切断時の各 Release 点 |
-| `shm-damage` | Viewport ごとの枠色、角丸とカスタム枠の再読み込み、Frame Callback の進行、負座標での 1 px 更新、余白付き SHM 2 枚の交互利用と Release |
+| `shm-damage` | Viewport ごとの枠色、角丸とカスタム枠の再読み込み、Frame Callback の進行、負座標での 1 px 更新、同一 Commit で両座標系から対角を更新、余白付き SHM 2 枚の交互利用と Release |
 | `mcp-size` | 4K 横・縦と奇数寸法での PNG サイズ、四隅の座標、上限超過の拒否 |
 | `mcp-share` | 予備 Seat なしの閲覧専用共有、静止とパン・ズーム後の更新 |
 | `mcp-text` | `text-input-v3` を有効にした Seat への Unicode と改行の配送 |
@@ -69,11 +69,45 @@ def test(axial):
 
 ### 性能を比較する
 
-`tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに提出数と各指標の p95（Nearest Rank）を算出します。描画がない区間は `views` が空になります。
+`tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに区間内の提出数・物理 PageFlip 数と各指標の標本数、合計、p95（Nearest Rank）を算出します。GPU 時間は提出時刻を基準とし、区間後の完了も含めます。取得不能な指標は標本数 0 で合計・p95 を省略し、実測した 0 は値として残します。提出・PageFlip・更新判定のいずれもない区間は `views` が空になります。
 
 `./test.sh bench zoom` は 1280×720 の画面で Zenity に同じテキストを表示し、等倍と半分の間を毎秒 1 往復します。1 秒の準備後、3 秒間を計測します。
 
-`--save` は新規ディレクトリにレポートと生データを保存します。`--compare` は GPU・ドライバー・ケースファイルが一致した場合に「今回 − 保存値」を表示します。時間は ns です。短い単発計測なので、合否は計測の成否を示し、性能差は参考値です。
+`./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
+
+`--save` は新規ディレクトリに結果と生データを保存します。`--compare` は CPU・GPU・ドライバー・ケースファイル・反復数・計測器の組み合わせが一致した場合に「今回 − 保存値」を表示します。JSON 内の時間は ns です。合否は計測の成否を示します。
+
+選択したケースがすべて成功すると、`report.json` の隣に合計の `totals.json` を保存します。`--compare` では保存側も今回の選択分だけを集計します。起動と準備を除き、計測器ごとに電力量を合計し、その計測器の合計秒数で割って平均 W を求めます。測定範囲が重なる可能性があるため、異なる計測器の値は足しません。CPU 使用率も合計 CPU 時間を合計経過時間で割って求めます。
+
+#### 電力とレイテンシを分けて測る
+
+通常の `./test.sh bench` でも、[Axial のプロセス CPU 時計](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html)を区間の前後で読みます。`cpu_ns` は全スレッドの合計で、テスト用クライアントと Python ランナーは含みません。`cpu_percent` は CPU 時間を経過時間で割った使用率です。論理 CPU 1 個を使い切ると 100% になり、並列処理では 100% を超えます。差分はパーセントポイント（pp）です。
+
+```sh
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
+```
+
+`--loops` は準備を 1 回行った後、同じセッションで操作を指定回数繰り返し、まとめて 1 区間として測ります。既定は 1 回です。`--energy` を省くと計測器には触れません。CPU パッケージと GPU の電力量を同時に測るには `--energy` を繰り返します。下の例は `name` が `package-0` で、実行ユーザーが `energy_uj` を読める環境向けです。読み取れない場合はその指定を省いてください。CPU 時間から電力量を推定することはありません。
+
+```sh
+cat /sys/class/powercap/intel-rapl:0/name
+./test.sh bench damage-rows damage-sparse --loops 15 \
+  --energy /sys/class/powercap/intel-rapl:0/energy_uj --energy nvidia:0
+```
+
+| 指定例 | 測定範囲 |
+|---|---|
+| `nvidia:0` | [NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html) の GPU 番号 0 全体。UUID を記録します。複数 GPU では描画先と番号を照合してください |
+| `/sys/class/powercap/intel-rapl:0/energy_uj` | [powercap](https://www.kernel.org/doc/html/latest/power/powercap/powercap.html) の指定ゾーン。隣の `name` で対象を確認します |
+| `/sys/class/hwmon/hwmon2/energy1_input` | [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) の該当センサー |
+| `/sys/class/power_supply/BAT0/energy_now` | 放電中の[バッテリー](https://docs.kernel.org/power/power_supply_class.html)から供給したエネルギーの推定。単一の電源で測り、途中で充電状態を変えないでください |
+
+- **省電力**　区間の前後だけで積算値を読み、単調時計と µJ 換算値を CPU 時間とともに `interval.json` に保存します。電池残量は符号を反転します。`metrics.energy` 内の各計測器の `joules` は差分、`mean_watts` は差分を読み取り間隔の秒数で割った値です。読めない、値が進まない、巻き戻る場合は計測エラーです。粗い計測器では区間を長くしてください。
+- **レイテンシ**　提出から GPU 完了を CPU が観測するまでが `completion_ns`、物理 PageFlip までが `presentation_ns` です。後者はヘッドレスでは取得できません。どちらも入力から表示までの遅延を示すものではありません。
+- **処理時間と仕事量**　CPU の描画記録、GPU 実行、転送量、再描画画素、描画命令を比較します。応答や電力への効果は該当する実測値で判断します。
+
+同じ環境で実行順を入れ替えて反復し、同じ操作量なら J、静止時は平均 W を比較します。パッケージや GPU の電力量には他のアプリの負荷も含まれます。異なる測定範囲を合算しないでください。[最適化の記録](../damage-benchmarks.md)に各変更の測定条件と判断を残します。
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 
@@ -84,6 +118,8 @@ def test(axial):
 - `wake` はイベントループの dispatch 1 回です。`wake` 列は Wayland 1、入力 2、DRM 4、制御 8、期限到達 16、GPU 通知 32、システム 64 のビット和です。初回や待ち時間ゼロの処理も含み、CPU のスリープ復帰回数とは異なります。
 - `submit`、`gpu`、`flip` は同じ `frame` で結びます。提出時刻、GPU 完了を処理した時刻、物理 PageFlip 時刻を示します。個別ウィンドウ取得では `viewport` に `window-ID` が入ります。
 - `layout_ns`、`list_ns`、`record_ns` は CPU 時間、`gpu_ns` は GPU 時間です。`redraw_pixels` は合成画素数、`full_redraw` は全面描画の理由（初回・無効化、変更範囲、遷移、シェーダー、ぼかし）です。`upload_bytes` はステージング転送量、`copy_bytes` は画面取得のコピー量です。
+- `inspect` は更新の判定に使い、描画には使わなかった Layout・DrawList の構築時間です。提出の時間とは分けて `inspect_*_samples` と `inspect_*_total` に集計します。
+- `shm` は Commit 時の CPU コピーです。`shm_bytes` は提出前に差し替えた分も含めて一度だけ数えます。`damage_rects` は合成層で統合する前の変更数、`redraw_rects` は実際の再描画矩形数、`draw_calls` は描画命令数です。
 - `reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
 
 ## 画面を切り替えない検証
