@@ -75,6 +75,10 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
+`./test.sh bench capture-rows` shares two distant rows. It checks that no fresh frame arrives while idle, then measures 60 captures starting with the first update after idle. Select `shm` (default), `dmabuf` (transfer only) or `av1` (transfer and encode) with `AXIAL_TEST_CAPTURE` in [session.yaml](../../../tests/benchmarks/capture-rows/session.yaml). Both DMA-BUF modes initialize the RD Vulkan Video encoder. No network connection is required.
+
+GPU p95 on the `Capture` line covers entire submissions containing a copy, including composition. For AV1, `encode_ns` in `run.log` sums the elapsed time of 60 encoder calls.
+
 `--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the CPU, GPU, driver, scenario files, loop count and set of meters match. JSON times are in ns. A pass means measurement succeeded.
 
 When all selected cases pass, the runner writes `totals.json` beside `report.json`. With `--compare`, it also sums only the selected cases from the baseline. Startup and warm-up are excluded. For each meter, mean watts equal total joules divided by that meter's total measured seconds. Meters may overlap, so their readings stay separate. CPU usage uses total CPU time divided by total elapsed time.

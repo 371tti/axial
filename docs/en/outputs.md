@@ -100,9 +100,9 @@ Single-viewport capture connections also expose `wlr-screencopy` v1 for screensh
 
 Use `ext_foreign_toplevel_image_capture_source_manager_v1` for per-Window capture. Use the authorized Toplevel itself as the source and do not mix in overlapping Windows. Expose it only to authorized Portals. Composite the body and Subsurfaces within Window Geometry, and notify the capture destination of dimension changes. End capture on unmap. Share the transfer path with Viewport capture. Since an individual Window is not tied to a physical output, it remains capturable during [screen lock](wayland.md#screen-lock).
 
-For a region capture, map the logical rectangle through the output rotation and read back only those pixels from the GPU. Combine simultaneous requests into one bounding rectangle and crop each result separately.
+For a region capture, map the logical rectangle through the output rotation and read back only those pixels from the GPU. Simultaneous SHM requests for the same source and cursor mode share a readback. Write only the intersection with each requested crop.
 
-Each continuous capture session records the Content generation and, when requested, the Cursor generation last delivered with `ready`. Report subsequent changes as source `damage`. The client uses `damage_buffer` to report accumulated changes since each destination was last used, including the entire buffer on first use. SHM and DMA-BUF transfers cover the bounding rectangle of both sets of changes. Copy the entire frame when there is no baseline or the last transfer failed.
+Each continuous capture session records the Content generation and, when requested, the Cursor generation last delivered with `ready`. Report subsequent changes as source `damage`. The client uses `damage_buffer` to report accumulated changes since each destination was last used, including the entire buffer on first use. Exclude destination-only repairs from source damage events. Apply the composition merge rules to both sets of changes to produce disjoint rectangles. One command packs these into a readback buffer for SHM or copies them to the corresponding positions in the DMA-BUF image. Copy the entire frame when there is no baseline or the last transfer failed.
 
 ### Current Readback and Headless
 
