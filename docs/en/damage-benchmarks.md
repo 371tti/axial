@@ -222,3 +222,25 @@ Each workload ran in baseline → candidate → candidate → baseline order. Ar
 - **Capture**. Each mode captured two distant rows 600 times per build. Bytes per copy fell from 3,110,000 to 220,000. SHM submissions including a copy went from 224 / 224 to 51 / 50 µs GPU p95, with lower CPU package energy on both passes. Baseline DMA-BUF interval 164 reached 44.16 W mean GPU power. The AV1 GPU column covers the compositor. Encoder calls in a separate process averaged 1.77 → 1.72 ms. The trial excluded transport and decoding.
 - **Blur**. The standalone renderer drew 16 regions in two columns for 480 frames per build. A moving 16×16 rectangle reduced redraw from 424,620 to 272 px in the gap and to 3,888 px inside a region. Moving the regions themselves still redrew 424,620 px.
 - **Full redraw**. The `opt/full-redraw-cost` branch contains documentation only. We forced a full composition redraw in the baseline while keeping uploads unchanged. The 14 conditions covered the 4×4 and 64 scattered updates plus 2×2 and 4×4 grids with 50 / 80 / 85 / 90 / 95 / 98% coverage along each cell axis. Across 3,360 frames per build, command recording fell from 137.0 to 119.2 ms with little change in total CPU time.
+
+<a id="branch-complexity"></a>
+### Implementation complexity and benefits
+
+Each build uses the same baseline as in section 7. The Rust diffs under `crates/*/src` follow renames, include comments and blank lines, and exclude tests. Control flow counts `if`, `match`, `let … else` and loops. Logic counts `&&` and `||`. Both show net changes measured with `syn` before macro expansion. The assessment also considers how many components and states must agree for the implementation to be correct.
+
+| Build | Files | Added / removed | Net lines | Control flow | Logic |
+|---|---:|---:|---:|---:|---:|
+| multi-rect-damage | 7 | +245 / −186 | +59 | +2 | +3 |
+| staging-reuse | 2 | +51 / −27 | +24 | +2 | +1 |
+| damage-premerge | 1 | +18 / −2 | +16 | +2 | 0 |
+| reduce-render-state | 1 | +22 / −27 | −5 | 0 | −1 |
+| viewport-demand | 2 | +37 / −11 | +26 | +4 | +8 |
+| local-effects | 2 | +52 / −53 | −1 | +1 | +3 |
+| capture-damage | 10 | +231 / −220 | +11 | +2 | −3 |
+| full-redraw-cost | 0 | 0 / 0 | 0 | 0 | 0 |
+
+- **Candidates to keep**. Multiple rectangles affect the path from Wayland through upload, but textures and composition share a region history implementation. The renderer retains at most one staging buffer of up to 4 MiB after GPU completion. Distinguishing capacity from transfer length adds a constraint, with large CPU time savings on both passes.
+- **Workload-specific candidates**. Blur adds no persistent state. It handles background changes per fragment and movement of the effect itself with one bounding box. Capture spans ten files. It must distinguish source changes from destination repairs and preserve rotation, packing and row stride. Reduced SHM transfers are the main benefit.
+- **Candidates to set aside**. Premerging depends on input order and area thresholds. The snapshot change saves five lines, but updating old placements during comparison requires protecting the unchanged suffix during insertion and removal. Viewport demand adds deferred reasons per screen that interact with deadlines, flips and capture. The full redraw branch records an experiment. Its zero lines exclude any future automatic switching policy.
+
+We checked all 15 pairs of the six rendering variants based on the multi-rectangle build with `git merge-tree`. Production code conflicts were confined to an import shared by blur and capture, and the placement update shared by blur and snapshots. The latter needs a choice between fragment coverage and bounding boxes. Combined behavior and performance remain untested.
