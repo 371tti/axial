@@ -377,9 +377,12 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             Content::Solid([0.2, 0., 0., 0.5]),
         ));
         renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
-        for n in [8, 9, 16, 17, 32, 33, 64, 65] {
+        for (step, n) in [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+            .into_iter()
+            .enumerate()
+        {
             for dot in &mut dots[..n] {
-                dot.content = Content::Solid([0., (n % 2) as f32, 0., 1.]);
+                dot.content = Content::Solid([0., (step % 2) as f32, 0., 1.]);
             }
             let actual = renderer.render_offscreen(&mut source_state, target, &dots, 0.)?;
             renderer.invalidate(target);

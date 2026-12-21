@@ -73,7 +73,7 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `./test.sh bench zoom` shows a fixed text sample in Zenity at 1280×720 and cycles from native size to half size and back once per second. It measures three seconds after a one-second warm-up.
 
-`./test.sh bench damage-single damage-rows damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
+`./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
 `--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
 

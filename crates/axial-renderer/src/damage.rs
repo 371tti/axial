@@ -1,6 +1,5 @@
 use ash::vk;
 use smallvec::{SmallVec, smallvec};
-
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicU64, Ordering},
@@ -8,7 +7,7 @@ use std::{
 
 use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
 
-pub(super) type DrawMask = u8;
+pub(super) type DrawMask = u16;
 
 // Identities are unique across sources and branches (including SHM snapshots).
 // Only rectangles are retained. A slow consumer outside this window repaints in full.

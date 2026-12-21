@@ -2,7 +2,7 @@
 
 [日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
 
-Reduce the energy required to complete the same interaction at the same quality and responsiveness. This is an experiment plan. Composition currently allows 8 rectangles and keeps 8 generations. Changing the rectangle limit and introducing a merge threshold remain open questions.
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. Energy measurements and the merge threshold decision are pending.
 
 ## Decide what earns its place
 
@@ -34,6 +34,19 @@ Share the representation of what changed and which generation each consumer has 
 - Once textures and layers store changes in the same format, replace `History<T>` with a single `History`. Consume past rectangles in sequence and remove the bounding box reduction across generations. Keep images and client references out of history.
 - Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
 
+## Comparing limits
+
+Short release runs on an RTX 4070 SUPER, headless at 1280×720 and 60 Hz, with 120 iterations per case. Each row shows per-frame results for 64 row-major updates in `damage-sparse`. Uploads count staging-to-image transfers. CPU time covers command recording.
+
+| Limit | Upload (B) | Redraw (px) | Draw calls | Mean CPU (µs) | GPU p95 (µs) |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 502,272 | 137,104 | 8 | 37.7 | 33.2 |
+| 16 | 451,584 | 123,937 | 16 | 44.6 | 31.7 |
+| 32 | 350,208 | 97,185 | 32 | 55.8 | 29.0 |
+| 64 | 147,456 | 43,681 | 64 | 85.0 | 21.9 |
+
+For `damage-square`, a limit of 8 uploaded 156,672 B (264,192 B in column order). At 16 or more, both orders uploaded 36,864 B. The smallest candidate that avoids excess transfers here is 16. A limit of 64 saves more bandwidth on scattered updates but adds draw calls and CPU work. Eight generations of rectangle data occupy up to 2 KiB at 16 or 8 KiB at 64, excluding bookkeeping. A single rectangle stays inline. Decide on a final limit using measured energy and responsiveness.
+
 ## Estimating merge cost
 
 The limit bounds worst-case work. Compare **8, 16, 32 and 64 rectangles** with history fixed at 8 generations. Each bit in the draw mask identifies one area, so exercise the highest bit and overflow at each limit. Evaluate voluntary merges below the limit separately.
@@ -55,7 +68,7 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 ## Comparison order and stopping conditions
 
 1. **Measure the full interval.** Extend [existing aggregation](../../tests/benchmark.py) with totals. Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
-2. **Change one variable at a time.** Compare the current 1 rectangle per Surface and 8 for composition with 8 throughout, then vary only the limit. Replay identical inputs for all candidates. Include typical updates of 1–2 rectangles, two distant rows in one commit, counts just below, at and above each limit, dense and sparse updates, different insertion orders and accumulated generations. Check pixel equality against full draws, reuse and release first with alternating targets, different scales, transparency and blur. Account for command counts and history memory use. Prefer the smaller limit when results are equivalent. Test the threshold separately at the chosen limit.
+2. **Change one variable at a time.** Compare the original 1 rectangle per Surface and 8 for composition with 8 throughout, then vary only the limit. Replay identical inputs for all candidates. Include typical updates of 1–2 rectangles, two distant rows in one commit, counts just below, at and above each limit, dense and sparse updates, different insertion orders and accumulated generations. Check pixel equality against full draws, reuse and release first with alternating targets, different scales, transparency and blur. Account for command counts and history memory use. Prefer the smaller limit when results are equivalent. Test the threshold separately at the chosen limit.
 3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Defer persistent caches, occlusion tests and RD-specific paths.
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
 

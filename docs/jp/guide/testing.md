@@ -73,7 +73,7 @@ def test(axial):
 
 `./test.sh bench zoom` は 1280×720 の画面で Zenity に同じテキストを表示し、等倍と半分の間を毎秒 1 往復します。1 秒の準備後、3 秒間を計測します。
 
-`./test.sh bench damage-single damage-rows damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
+`./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
 
 `--save` は新規ディレクトリにレポートと生データを保存します。`--compare` は GPU・ドライバー・ケースファイルが一致した場合に「今回 − 保存値」を表示します。時間は ns です。短い単発計測なので、合否は計測の成否を示し、性能差は参考値です。
 
