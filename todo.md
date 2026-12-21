@@ -192,7 +192,8 @@
   - [x] Acquire 待ちはイベント駆動にし、未準備の Commit でメインループや単一 GPU Queue を塞がない。同期サブサーフェスの一括反映を守り、明示同期時の暗黙 Fence 二重待ちを避ける。
   - [x] Chromium・Electron・動画再生などの通常利用でちらつきや停止がない。
   - [x] `explicit-sync` で Acquire 遅延中の表示と同一 DMA-BUF の再 Attach を 2 Viewport で確認。Surface 破棄・切断時に未反映 Commit も含め各 Release 点に到達する。
-  - [ ] 物理出力とキャプチャの同時利用、描画前の差し替え、GPU 使用中の破棄・切断で Release の早期通知・欠落がないことを確認する。#87・#90 の描画省略時も同じ条件を守る。
+  - [x] `explicit-sync` で同一 DMA-BUF の 2 件の差し替えを同時に解禁し、中間 Commit の Release と表示中・未反映の各参照を区別する。
+  - [ ] 物理出力とキャプチャの同時利用、GPU 使用中の破棄・切断で Release の早期通知・欠落がないことを確認する。#87・#90 の描画省略時も同じ条件を守る。
   - [ ] 実機で対応クライアントのプロトコル利用を確認し、暗黙同期との混在、Acquire の遅延、VT 復帰を試す。画面破損や停止がないことを確認し、#84 の指標で比較する。
 
 - [ ] **#86 P1 画素が変わらない Frame Callback だけで合成を続けない**　[描画需要](docs/jp/frames.md)・[demand.rs](crates/axial-core/src/runtime/demand.rs)
@@ -203,6 +204,7 @@
 - [ ] **#90 P2 描画に使わない GPU リソースの準備と同期を省く**　#89 依存・[commands.rs](crates/axial-renderer/src/commands.rs)
   - [x] 差分判定より前に全項目から作る Texture 一覧を見直す。実際に読む画像に合わせて Descriptor 更新・Upload・DMA-BUF の sync file 取得と Semaphore 生成を絞る。転送先の待機と FOREIGN 所有権移譲は別途維持する。
   - [x] 多数の Window を開いても表示が破損しない。
+  - [x] `explicit-sync` で同一画像を明示・暗黙同期で参照し、描画範囲外の参照だけが GPU 完了回収前に解放されることを確認する。
   - [ ] 実機で多数の静止 Window 上のポインター移動と動画再生を比較。未使用画像の初回利用、再 Attach、切断時の同期と寿命を Synchronization Validation でも確認する。
 
 - [ ] **#93 P2 局所的な効果が全面合成を引き起こす範囲を絞る**　#89 依存・[Renderer](docs/jp/rendering.md#renderer)

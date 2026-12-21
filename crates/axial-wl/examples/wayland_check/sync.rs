@@ -87,7 +87,7 @@ pub fn exercise(
             .map(gbm::Modifier::from),
         gbm::BufferObjectFlags::RENDERING,
     )?;
-    paint(&mut renderer, &bo)?;
+    paint_and_check_leases(&mut renderer, &bo)?;
     let params = dma.create_params(&qh, ());
     let modifier: u64 = bo.modifier().into();
     params.add(
@@ -113,38 +113,45 @@ pub fn exercise(
         gpu.create_syncobj(false)?,
         gpu.create_syncobj(false)?,
         gpu.create_syncobj(false)?,
+        gpu.create_syncobj(false)?,
     ];
     let import = |handle| -> Result<Timeline> {
         Ok(manager.import_timeline(gpu.syncobj_to_fd(handle, false)?.as_fd(), &qh, ()))
     };
     let a = import(acquire)?;
-    let released = || -> Result<[u64; 3]> {
-        let mut points = [0; 3];
+    let released = || -> Result<[u64; 4]> {
+        let mut points = [0; 4];
         gpu.syncobj_timeline_query(&releases, &mut points, false)?;
         Ok(points)
     };
-    for (idx, handle) in releases.iter().enumerate() {
-        let point = idx as u32 + 1;
-        sync.set_acquire_point(&a, 0, point);
-        sync.set_release_point(&import(*handle)?, 0, 1);
+    let mut commit = |index: usize| -> Result<()> {
+        sync.set_acquire_point(&a, 0, index as u32 + 1);
+        sync.set_release_point(&import(releases[index])?, 0, 1);
         surface.attach(Some(&green), 0, 0);
         surface.damage_buffer(0, 0, W, H);
         surface.commit();
         queue.roundtrip(client)?;
-        if idx == 2 {
-            // Leave a third commit blocked at teardown.
-            assert_eq!(released()?, [1, 0, 0]);
-            break;
-        }
-        checkpoint("waiting")?;
-        assert_eq!(released()?, [0, 0, 0]);
-        gpu.syncobj_timeline_signal(&[acquire], &[point.into()])?;
-        if idx == 1 {
-            gpu.syncobj_timeline_wait(&releases[..1], &[1], i64::MAX, true, true, false)?;
-        }
-        checkpoint("ready")?;
-        assert_eq!(released()?, [idx as u64, 0, 0]);
-    }
+        Ok(())
+    };
+    commit(0)?;
+    checkpoint("waiting")?;
+    assert_eq!(released()?, [0; 4]);
+    gpu.syncobj_timeline_signal(&[acquire], &[1])?;
+    checkpoint("ready")?;
+
+    // Two reattaches become ready together. Only the last can reach the
+    // next frame, but each commit owns a separate release point.
+    commit(1)?;
+    commit(2)?;
+    checkpoint("waiting")?;
+    assert_eq!(released()?, [0; 4]);
+    gpu.syncobj_timeline_signal(&[acquire], &[3])?;
+    gpu.syncobj_timeline_wait(&releases[..2], &[1; 2], i64::MAX, true, true, false)?;
+    checkpoint("ready")?;
+
+    // The displayed and blocked commits both survive until teardown.
+    commit(3)?;
+    assert_eq!(released()?, [1, 1, 0, 0]);
     if let Some((shell, top)) = destroy {
         top.destroy();
         shell.destroy();
@@ -154,15 +161,19 @@ pub fn exercise(
         drop(queue);
     }
     checkpoint("destroyed")?;
-    gpu.syncobj_timeline_wait(&releases, &[1; 3], i64::MAX, true, true, false)?;
+    gpu.syncobj_timeline_wait(&releases, &[1; 4], i64::MAX, true, true, false)?;
     eprintln!("released at teardown: {:?}", released()?);
     Ok(())
 }
 
 // Not all render nodes support CPU mapping. Finish the producer write before
 // withholding the acquire point, so stale reads are visible deterministically.
-fn paint(renderer: &mut axial_renderer::Renderer, bo: &gbm::BufferObject<()>) -> Result<()> {
+fn paint_and_check_leases(
+    renderer: &mut axial_renderer::Renderer,
+    bo: &gbm::BufferObject<()>,
+) -> Result<()> {
     use axial_renderer::{Composition, Content, DmabufInfo, DrawItem};
+    use std::sync::Arc;
     let size = [W as u32, H as u32];
     let image = renderer.import_dmabuf(DmabufInfo {
         fd: bo.fd()?,
@@ -172,7 +183,7 @@ fn paint(renderer: &mut axial_renderer::Renderer, bo: &gbm::BufferObject<()>) ->
         pitch: bo.stride(),
         offset: bo.offset(0),
     })?;
-    let dst = image.attach(std::sync::Arc::new(bo.fd()?), false, None);
+    let dst = image.attach(Arc::new(bo.fd()?), false, None);
     let id = renderer.create_offscreen(size)?;
     let items = [DrawItem::new(
         [0., 0., W as f32, H as f32],
@@ -181,8 +192,31 @@ fn paint(renderer: &mut axial_renderer::Renderer, bo: &gbm::BufferObject<()>) ->
     let mut scene = Composition::default();
     let frame = scene.prepare(renderer, id, &items, None);
     renderer.render_to_dmabuf(frame, 0., dst, [0, 0, size[0], size[1]])?;
-    while renderer.poll_completion()?.is_none() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    let wait = |renderer: &mut axial_renderer::Renderer| -> Result<()> {
+        while renderer.poll_completion()?.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(())
+    };
+    wait(renderer)?;
+
+    // The two visible aliases share a descriptor but must retain both leases
+    // after the client drops them. The third lies entirely outside the target.
+    let leases = [Arc::new(bo.fd()?), Arc::new(bo.fd()?), Arc::new(bo.fd()?)];
+    let held = leases.each_ref().map(Arc::downgrade);
+    let half = W as f32 / 2.;
+    let items = [0, 1, 2].map(|i| {
+        let texture = image.attach(leases[i].clone(), i != 1, None);
+        DrawItem::new(
+            [i as f32 * half, 0., half, H as f32],
+            Content::Texture(texture, 1.),
+        )
+    });
+    renderer.render(scene.prepare(renderer, id, &items, None), 0.)?;
+    drop((items, leases));
+    let live = || held.each_ref().map(|lease| lease.upgrade().is_some());
+    assert_eq!(live(), [true, true, false]);
+    wait(renderer)?;
+    assert_eq!(live(), [false; 3]);
     Ok(())
 }

@@ -28,7 +28,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 
 | Case | What it checks |
 | --- | --- |
-| `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
+| `explicit-sync` | Delayed acquires released together, two-view capture, successive replacements of one DMA-BUF, visible and clipped lease lifetimes, and release points at surface destruction and disconnect |
 | `shm-damage` | Per-Viewport border colors, live changes to corner radius and custom borders, frame callback progress, single-pixel updates at negative World coordinates, opposite corners updated in both coordinate spaces in one commit, alternating two padded SHM buffers and waiting for release |
 | `mcp-size` | PNG dimensions and pointer coordinates at all four corners in landscape and portrait 4K and at odd dimensions, rejection of oversized requests |
 | `mcp-share` | Read-only sharing without spare seats, idle waits and updates after pan and zoom |
