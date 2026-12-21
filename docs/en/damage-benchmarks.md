@@ -138,3 +138,17 @@ Each row sums both passes. NVML measures the entire GPU board, including other p
 | **Total** | 4,113.505 | 4,114.655 | +1.150 | 37.94 | 3,548.8 → 2,210.2 |
 
 **Decision** — Measured time was 108.419 → 108.449 seconds and both builds averaged 37.94 W. GPU energy changed by +6.243 J on the first pass and −5.093 J on the second, totaling +1.150 J (+0.028%). These measurements show no consistent GPU energy savings. Axial CPU time fell on both passes, down 37.7% overall. Two distant rows, the 4×4 grid and 64 scattered updates accounted for most of the savings. CPU time rose for 64 dense updates.
+
+### Work saved in the same intervals
+
+Updating two distant rows on one Surface used to upload and redraw the unchanged area between them. Axial now keeps the regions separate through composition. For a reusable SHM image, it packs the regions into one buffer and issues one GPU copy command. Drawing each region separately increased draw calls from 2 to 16 per frame for the 4×4 grid and 64 scattered updates.
+
+| Update | Change in bytes uploaded | Change in pixels redrawn | Mean GPU time per frame in µs (before → current) |
+|---|---:|---:|---:|
+| One row | 0% | 0% | 15.0 → 16.4 |
+| Two distant rows | −93.5% | −92.9% | 146.3 → 22.5 |
+| 4×4 grid | −98.3% | −98.0% | 113.6 → 16.8 |
+| 64 scattered | −85.3% | −83.9% | 151.2 → 37.3 |
+| 64 dense | −7.7% | 0% | 19.8 → 20.1 |
+
+Each row covers 720 frames per build. Across all nine workloads, submissions went from 5,035 to 5,036, uploads from 6.23 to 0.68 GB and pixels redrawn from 2.229 to 0.849 billion. GPU timestamp intervals totaled 353.5 → 112.8 ms, saving about 0.24 seconds of GPU work over roughly 108 seconds of measurements. Zoom changed nearly the entire screen and averaged 34.3 → 34.3 µs on the GPU. Savings depend on the distribution of updates.
