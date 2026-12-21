@@ -759,17 +759,18 @@ impl Renderer {
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some((staging, region)) = staging.as_ref() else {
+        let Some((staging, regions)) = staging.as_ref() else {
             return;
         };
-        let (layout, stage) = if region.image_extent == texture.image.extent {
-            (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
-        } else {
-            (
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::PipelineStageFlags2::FRAGMENT_SHADER,
-            )
-        };
+        let (layout, stage) =
+            if regions.len() == 1 && regions[0].image_extent == texture.image.extent {
+                (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
+            } else {
+                (
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                )
+            };
         let image_to_transfer = image_barrier(texture.image.handle)
             .src_stage_mask(stage)
             .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
@@ -798,7 +799,7 @@ impl Renderer {
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                slice::from_ref(region),
+                regions,
             );
             let to_sample = image_barrier(texture.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)

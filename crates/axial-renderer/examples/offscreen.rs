@@ -394,18 +394,31 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             uv: [UV[3], UV[0], UV[1], UV[2]],
             ..DrawItem::new([-2., 1., 96., 96.], Content::Texture(t, 1.))
         };
-        for i in 0..6 {
+        let reference = renderer.create_offscreen([147, 103])?;
+        renderer.orient_scanout([reference, ids[0]], rotation);
+        for i in 0..7 {
+            let held = (i == 4).then(|| image.clone());
             if i >= 2 {
-                let x = 2 + i;
-                let y = 15 - i;
-                let start = (y * 16 + x) as usize * 4;
-                pixels[start..start + 4].fill(255);
+                let rects = [[i, 2, i + 1, 3], [14 - i, 12, 15 - i, 13]];
+                let colors = [0xFF0000FFu32.to_le_bytes(), 0xFF00FF00u32.to_le_bytes()];
+                for ([x, y, ..], color) in rects.into_iter().zip(colors) {
+                    let start = (y * 16 + x) as usize * 4;
+                    pixels[start..start + 4].copy_from_slice(&color);
+                }
                 image = renderer.upload_shm(
                     16,
                     16,
                     format,
-                    Some((&mut image, &[[x, y, x + 1, y + 1]])),
-                    |_, dest| Ok(dest.write_copy_of_slice(&pixels[start..start + 4])),
+                    Some((&mut image, &rects)),
+                    |areas, dest| {
+                        if held.is_some() {
+                            assert_eq!(areas, [[0, 0, 16, 16]]);
+                            Ok(dest.write_copy_of_slice(&pixels))
+                        } else {
+                            assert_eq!(areas, rects);
+                            Ok(dest.write_copy_of_slice(colors.as_flattened()))
+                        }
+                    },
                 )?;
             }
             let target = ids[i as usize % 2];
@@ -417,23 +430,23 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             )?;
             if i >= 2 {
                 let timing = renderer.timing().expect("timing enabled");
-                assert_eq!(timing.upload_bytes, 4);
+                assert_eq!(timing.upload_bytes, if held.is_some() { 1024 } else { 8 });
                 assert!(timing.redraw_pixels < 96 * 96);
+                assert_eq!(timing.redraw_rects, 2);
             }
-            // Compare against the full client contents, keeping the other target intact.
-            renderer.invalidate(target);
+            // A new composition on a third image leaves both target histories intact.
             let full = renderer.upload_texture(16, 16, format, &pixels)?;
             assert!(
                 actual
                     == renderer.render_offscreen(
-                        &mut source_state,
-                        target,
+                        &mut Default::default(),
+                        reference,
                         &[surface(full)],
                         0.
                     )?
             );
-            renderer.render_offscreen(&mut source_state, target, &[surface(image.clone())], 0.)?;
         }
+        renderer.remove_offscreen(reference);
 
         let mut layers = [
             DrawItem::new([30., 20., 5., 5.], Content::Solid([1., 0., 0., 1.])),

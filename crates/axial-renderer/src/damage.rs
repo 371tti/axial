@@ -210,7 +210,7 @@ impl Layer {
 pub(super) struct Area(pub(super) [u32; 4]);
 
 impl Area {
-    pub(super) fn union(self, other: Self) -> Self {
+    fn union(self, other: Self) -> Self {
         let [l, t, r, b] = self.0;
         let [x, y, u, v] = other.0;
         Self([l.min(x), t.min(y), r.max(u), b.max(v)])

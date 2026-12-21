@@ -10,6 +10,7 @@ pub use damage::{Composition, Frame, Revision};
 use ash::vk;
 use device::{DrmDevice, Target, Vulkan};
 use resource::{Buffer, Image};
+use smallvec::{SmallVec, smallvec};
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -38,10 +39,12 @@ pub enum TextureFormat {
     Xrgb8888 = 1,
 }
 
+type Upload = (Buffer, SmallVec<[vk::BufferImageCopy; 1]>);
+
 pub struct Texture {
     image: Rc<Image>,
     format: TextureFormat,
-    staging: RefCell<Option<(Buffer, vk::BufferImageCopy)>>,
+    staging: RefCell<Option<Upload>>,
     history: damage::History,
     // Holds the client's buffer lease until the last GPU submission retires.
     dmabuf: Option<Arc<dyn AsFd>>,
@@ -500,11 +503,11 @@ impl Texture {
             format,
             staging: RefCell::new(Some((
                 staging,
-                commands::copy_region(vk::Extent3D {
+                smallvec![commands::copy_region(vk::Extent3D {
                     width,
                     height,
                     depth: 1,
-                }),
+                })],
             ))),
             history: Default::default(),
             dmabuf: None,
@@ -632,7 +635,7 @@ impl Renderer {
         height: u32,
         format: TextureFormat,
         previous: Option<(&mut TextureRef, &[[u32; 4]])>,
-        fill: impl FnOnce([u32; 4], &mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
+        fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
         let full = [0, 0, width, height];
         let Some((old, rects)) = previous.filter(|(t, rects)| {
@@ -641,47 +644,57 @@ impl Renderer {
                 && *rects != [full]
                 && t.image.belongs_to(&self.vulkan)
         }) else {
-            return Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst));
+            return Texture::new(&self.vulkan, width, height, format, |dst| {
+                fill(&[full], dst)
+            });
         };
-        if rects
-            .iter()
-            .any(|&[x, y, r, b]| x >= r || y >= b || r > width || b > height)
+        if rects.is_empty()
+            || rects
+                .iter()
+                .any(|&[x, y, r, b]| x >= r || y >= b || r > width || b > height)
         {
             return Err("invalid SHM damage".into());
         }
         let damage = damage::Region::new(rects);
-        let area = damage
-            .iter()
-            .reduce(damage::Area::union)
-            .ok_or("empty SHM damage")?
-            .0;
-        let [x, y, r, b] = area;
         if let Some(texture) = Rc::get_mut(old)
             && texture.dmabuf.is_none()
             && texture.staging.get_mut().is_none()
         {
+            // All rectangles are disjoint and inside the validated BGRA8 image.
+            // Pack them in the same order on both sides of a single upload.
+            let mut len = 0;
+            let regions = damage
+                .iter()
+                .map(|area| {
+                    let rect = area.rect();
+                    let region = commands::copy_region(vk::Extent3D {
+                        width: rect.extent.width,
+                        height: rect.extent.height,
+                        depth: 1,
+                    })
+                    .image_offset(vk::Offset3D {
+                        x: rect.offset.x,
+                        y: rect.offset.y,
+                        z: 0,
+                    })
+                    .buffer_offset(len);
+                    len += area.pixels() * 4;
+                    region
+                })
+                .collect();
             let mut staging = Buffer::new(
                 &self.vulkan,
-                byte_len(r - x, b - y)?,
+                len as usize,
                 vk::BufferUsageFlags::TRANSFER_SRC,
             )?;
-            staging.fill(|dst| fill(area, dst))?;
-            let region = commands::copy_region(vk::Extent3D {
-                width: r - x,
-                height: b - y,
-                depth: 1,
-            })
-            .image_offset(vk::Offset3D {
-                x: x as i32,
-                y: y as i32,
-                z: 0,
-            });
-            texture.staging.replace(Some((staging, region)));
+            staging.fill(|dst| fill(&damage.0, dst))?;
+            texture.staging.replace(Some((staging, regions)));
             texture.history.advance(damage);
             Ok(old.clone())
         } else {
-            let mut next =
-                Texture::new(&self.vulkan, width, height, format, |dst| fill(full, dst))?;
+            let mut next = Texture::new(&self.vulkan, width, height, format, |dst| {
+                fill(&[full], dst)
+            })?;
             Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(damage);
             Ok(next)
         }
