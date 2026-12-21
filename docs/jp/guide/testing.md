@@ -7,7 +7,7 @@
 リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例とズーム計測をスキップします。
 
 ```bash
-./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic                  # Benchmark aggregation, fmt, Clippy, cargo test
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
@@ -75,7 +75,29 @@ def test(axial):
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
 
-`--save` は新規ディレクトリにレポートと生データを保存します。`--compare` は GPU・ドライバー・ケースファイルが一致した場合に「今回 − 保存値」を表示します。時間は ns です。短い単発計測なので、合否は計測の成否を示し、性能差は参考値です。
+`--save` は新規ディレクトリに結果と生データを保存します。`--compare` は GPU・ドライバー・ケースファイル・反復数・計測器が一致した場合に「今回 − 保存値」を表示します。JSON 内の時間は ns です。合否は計測の成否を示します。
+
+#### 電力とレイテンシを分けて測る
+
+```sh
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
+```
+
+`--loops` は準備を 1 回行った後、同じセッションで操作を指定回数繰り返し、まとめて 1 区間として測ります。既定は 1 回です。`--energy` を省くと計測器には触れません。計測器は 1 回に 1 つ、次から選びます。
+
+| 指定例 | 測定範囲 |
+|---|---|
+| `nvidia:0` | [NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html) の GPU 番号 0 全体。UUID を記録します。複数 GPU では描画先と番号を照合してください |
+| `/sys/class/powercap/intel-rapl:0/energy_uj` | [powercap](https://www.kernel.org/doc/html/latest/power/powercap/powercap.html) の指定ゾーン。隣の `name` で対象を確認します |
+| `/sys/class/hwmon/hwmon2/energy1_input` | [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) の該当センサー |
+| `/sys/class/power_supply/BAT0/energy_now` | 放電中の[バッテリー](https://docs.kernel.org/power/power_supply_class.html)から供給したエネルギーの推定。単一の電源で測り、途中で充電状態を変えないでください |
+
+- **省電力**　区間の前後だけで積算値を読み、単調時計と µJ 換算値を `energy.json` に保存します。電池残量は符号を反転します。`metrics.energy` の `joules` は差分、`mean_watts` は差分を読み取り間隔の秒数で割った値です。読めない、値が進まない、巻き戻る場合は計測エラーです。粗い計測器では区間を長くしてください。
+- **レイテンシ**　提出から GPU 完了を CPU が観測するまでが `completion_ns`、物理 PageFlip までが `presentation_ns` です。後者はヘッドレスでは取得できません。どちらも入力から表示までの遅延を示すものではありません。
+- **処理時間と仕事量**　CPU の描画記録、GPU 実行、転送量、再描画画素、描画命令を比較します。応答や電力への効果は該当する実測値で判断します。
+
+同じ環境で実行順を入れ替えて反復し、同じ操作量なら J、静止時は平均 W を比較します。他のアプリの負荷も含まれます。異なる測定範囲を合算しないでください。[最適化の記録](../damage-benchmarks.md)に各変更の測定条件と判断を残します。
 
 **描画統計**は `./run.sh --stats -- alacritty` で各 Viewport の左上に表示できます。直近の合成フレームと物理 PageFlip の ID、件数、CPU・GPU 時間、再描画理由を表示します。ヘッドレスや仮想画面では物理表示時刻は `N/A` です。静止中は計測のために再描画しません。
 

@@ -1,0 +1,105 @@
+# Damage optimization measurements
+
+[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance)
+
+**In use** — Textures and composition retain up to 16 rectangles and 8 generations. Merge overlaps, unions with no extra area, and overflow at the limit. Merging nearby inputs early remains experimental.
+
+## Separate the outcomes
+
+| Goal | Compare | Scope here |
+|---|---|---|
+| Energy | J for equal work, mean W at idle | Whole GPU through NVML. CPU and system energy unmeasured |
+| Latency | p95 from submission to completion notification | Includes waiting and delivery until the CPU observes GPU completion. Input to physical display unmeasured |
+| Processing time | CPU recording time, GPU execution time | CPU recording excludes SHM copies and rectangle handling at commit |
+| Work | Bytes uploaded, pixels redrawn, draw calls | Explains which operations changed |
+
+For each change record the workload, baseline, conditions, differences and variability by metric, and the decision. Leave missing or inconsistent effects unconfirmed.
+
+## 1. Where changes are retained and how many to keep
+
+1. `3d16a12` through `555ca9e` counted copies and scene preparation even when they did not lead to a submission.
+2. `bec2dd0` and `09f94bc` preserved separate changes in texture and composition history and uploaded them to reusable SHM textures with one command.
+3. `75c3f50` compared limits of 8, 16, 32 and 64. The smallest candidate avoiding extra uploads on a sparse 4×4 pattern was 16. A limit of 64 reduced sparse uploads further but raised recording time. See [the limit comparison](rendering-optimization.md#comparing-limits).
+4. `429178b` recorded trials combining two already processed rectangles at upload or composition. Combining uploads unconditionally showed little benefit. The next question was whether the initial intersection tests could be avoided.
+
+## 2. Merging before intersection tests
+
+In [Region::new](../../crates/axial-renderer/src/damage.rs) at `2854a9b`, grow a single bounding box in input order. Pass it to the existing `include` when a merge fails and flush the last box at the end. No sorting or all-pairs search. Both SHM copies and texture history change.
+
+For 8 rows of 8 rectangles of 24×24 px with 4 px gaps on both axes, the first trial merged aligned rows or columns across gaps of at most 4 px. The 63 neighbor checks reduced existing intersection tests from 1,608 to 28. Permuting the input as `(13 × i) mod 64` gave 1,493 tests in both versions.
+
+### Estimating extra pixels
+
+Let A be the current box, B the next rectangle and C their bounding box. Vertical bars denote pixel counts.
+
+```text
+Exact      D = |C| − |A| − |B| + |A ∩ B|
+Estimate   d = max(0, |C| − |A| − |B|)
+Candidate  d ≤ min(T, floor(min(|A|, |B|) / k))
+```
+
+For disjoint rectangles the estimate is exact. It undercounts overlap costs. For two 10×10 squares offset by 5 px along both axes, D is 50 and d is 25. Both variants always emit C on a merge and leave final overlap resolution to the existing code. T limits the estimated cost per merge and k protects small updates. Neither bounds the final area after forced merges, scaling or blur.
+
+For the 8×8 pattern above, the median of 9 batches of 10,000 optimized rectangle builds was 2,193 ns per build for the existing code, 110 ns for alignment and gap only, 151 ns for exact cost with T=512 and k=4 and 137 ns for the estimate. On permuted inputs the existing code took 2,126 ns and the estimate 2,157 ns. Avoiding calls to the existing loop mattered more than avoiding the overlap area calculation.
+
+### Sweeping the constants
+
+Each row contained 16 equal rectangles. Widths were 1, 4, 8, 16, 24, 32, 64 and 128. Heights were 1, 8, 16, 24, 32, 64, 128, 256, 512 and 1024. Gaps were 1, 2, 3, 4, 6, 8, 16, 32 and 64 px. Rows were aligned or staggered vertically by 1 px on alternating rectangles. Each of the 1,440 layouts ran with 63 combinations of T (powers of two from 32 through 4,096 or unlimited) and k (1, 2, 4, 8, 16, 32 or no ratio limit). Selected results show the reduction across 23,040 input rectangles and the worst texture area growth for one layout.
+
+| T (px) | k | Rectangle reduction | Max area growth | Max additional px per layout |
+|---:|---:|---:|---:|---:|
+| 128 | 8 | 8.2% | 11.7% | 1,920 |
+| 512 | 8 | 13.9% | 11.7% | 7,680 |
+| 512 | 4 | 21.8% | 23.4% | 7,680 |
+| 1,024 | 4 | 26.2% | 23.4% | 15,360 |
+| 512 | none | 50.8% | 12,100% | 7,680 |
+| none | 4 | 34.1% | 23.4% | 491,520 |
+
+An absolute limit alone can inflate tiny transfers. A ratio alone permits large absolute costs on large updates. These synthetic layouts have equal weight regardless of how often applications generate them.
+
+### Where the GPU result changes direction
+
+The [SHM client](../../crates/axial-wl/examples/wayland_check/damage.rs) ran at 1280×720, 60 Hz, Release, headless on an RTX 4070 SUPER (620.85.02). Place 16 equal rectangles in one row starting at (32, 32). Compare the current code to a forced single row twice in reverse order, 120 frames each. The table averages the two GPU p95 values.
+
+| Width×height and gap (px) | Additional px per merge | GPU p95 (µs) |
+|---|---:|---:|
+| 24×24, 4 | 96 | 12.70 → 10.29 |
+| 24×24, 16 | 384 | 11.98 → 10.96 |
+| 24×24, 48 | 1,152 | 11.76 → 12.86 |
+| 24×128, 4 | 512 | 20.69 → 17.98 |
+| 24×128, 8 | 1,024 | 20.78 → 19.20 |
+| 24×128, 16 | 2,048 | 20.00 → 21.52 |
+| 24×512, 4 | 2,048 | 48.03 → 46.26 |
+| 24×512, 16 | 8,192 | 48.27 → 61.26 |
+
+Even a cost of 2,048 px produces opposite outcomes on two shapes. T=512 and k=4 allowed a 4 px gap on both 24×24 and 24×128 rectangles, which made this combination a candidate for further measurement. A general optimum remains unknown.
+
+## 3. Remeasuring energy and latency
+
+On the same GPU and resolution, warm up for 12 updates and measure 3 loops of 120 updates in one interval. Alternate execution order over 4 pairs. Each difference below is the median of the 4 paired differences (new minus old), with the minimum and maximum in parentheses. Negative means a reduction. NVML includes other applications on this GPU. Each interval lasted about 6 seconds. Compare within each experiment only.
+
+As a check on variability, two consecutive 240-frame runs of `damage-dense` on the same current binary consumed 160.865 J and 157.278 J. This single pair does not establish an error bound. Small differences alone cannot establish energy savings.
+
+### Early merging (current → T=512 and k=4)
+
+Row-major order, start at (32, 32), gaps of 4 px. Times in µs, energy in J.
+
+| Rectangle and grid | Upload B/frame | Δ mean CPU recording | Δ GPU p95 | Δ completion p95 | Δ GPU energy |
+|---|---:|---:|---:|---:|---:|
+| 24×24, 16×1 | 36,864 → 42,624 | -15.85 | -7.07 | +58 (-173…+240) | -0.84 (-3.22…+1.12) |
+| 24×24, 8×8 | 165,888 → 168,960 | -8.71 | -6.11 | -81 (-173…-52) | +3.31 (+2.08…+6.87) |
+| 24×128, 16×1 | 196,608 → 227,328 | -14.86 | -16.13 | -98 (-148…+16) | +2.22 (-1.17…+4.13) |
+
+**Decision** — Processing time improved. Completion notifications arrived earlier on the 8×8 grid in every pair and energy use rose in every pair. Single-row latency and energy varied in direction. Given these results and the input order dependency, leave early merging out of the default renderer.
+
+### Preserving multiple rectangles (`555ca9e` → `2854a9b`)
+
+Both versions ran the same benchmark client. Times in µs, energy in J.
+
+| Existing benchmark | Upload B/frame | Δ mean CPU recording | Δ GPU p95 | Δ completion p95 | Δ GPU energy |
+|---|---:|---:|---:|---:|---:|
+| damage-rows | 3,095,040 → 199,680 | -0.76 | -156.38 | -387 (-445…-149) | +0.26 (-1.15…+2.59) |
+| damage-sparse | 3,065,952 → 451,584 | +13.86 | -117.82 | -145 (-313…-56) | -2.74 (-7.20…-0.51) |
+| damage-dense | 169,744 → 156,672 | +2.80 | +3.34 | +48 (-147…+124) | -0.90 (-5.28…+1.43) |
+
+**Decision** — With 64 sparse updates, GPU energy and completion latency fell in all pairs while CPU recording time rose. Two distant rows completed earlier in all pairs. Energy and latency results for dense updates remain inconclusive. Keep multiple rectangles and use system energy and physical presentation measurements to finalize the limit.

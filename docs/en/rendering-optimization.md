@@ -2,7 +2,7 @@
 
 [日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
 
-Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. There is no additional merge threshold. Energy measurements are pending.
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. There is no additional merge threshold. The [damage optimization measurements](damage-benchmarks.md) separate GPU energy, latency, processing time and work. Whole-system energy measurements are pending.
 
 ## Decide what earns its place
 

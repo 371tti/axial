@@ -7,7 +7,7 @@
 Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.
 
 ```bash
-./test.sh basic                  # fmt, Clippy, cargo test
+./test.sh basic                  # Benchmark aggregation, fmt, Clippy, cargo test
 ./test.sh basic --gpu            # + offscreen, runtime, control
 ./test.sh case --list
 ./test.sh case                   # All cases
@@ -75,7 +75,29 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
-`--save` stores the report and raw data in a new directory. `--compare` shows current minus saved values when the GPU, driver and scenario files match. Times are in ns. Each short run reports whether measurement succeeded. Treat deltas as indicative.
+`--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the GPU, driver, scenario files, loop count and meter match. JSON times are in ns. A pass means measurement succeeded.
+
+#### Measuring power and latency separately
+
+```sh
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
+./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
+```
+
+`--loops` repeats the workload in the same session after one warm-up and measures one continuous interval. The default is one iteration. Omit `--energy` to leave the meters untouched. Select one meter per run.
+
+| Example | Scope |
+|---|---|
+| `nvidia:0` | All of GPU 0 in [NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html). Records the UUID. Check the index against the rendering GPU on multi-GPU hosts |
+| `/sys/class/powercap/intel-rapl:0/energy_uj` | One [powercap](https://www.kernel.org/doc/html/latest/power/powercap/powercap.html) zone. Check the adjacent `name` file |
+| `/sys/class/hwmon/hwmon2/energy1_input` | The selected [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) sensor |
+| `/sys/class/power_supply/BAT0/energy_now` | Estimated energy supplied by a discharging [battery](https://docs.kernel.org/power/power_supply_class.html). Keep it as the sole power source throughout the run |
+
+- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ in `energy.json`. Remaining battery energy is negated. In `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable, stalled and decreasing counters fail the measurement. Extend the interval for coarse counters.
+- **Latency** — `completion_ns` runs from submission to CPU observation of GPU completion. `presentation_ns` runs from submission to physical PageFlip and is unavailable headless. Neither measures input-to-display latency.
+- **Processing and work** — Compare CPU recording time, GPU execution time, uploads, pixels redrawn and draw calls. Evaluate energy and latency with their own measurements.
+
+Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to the readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
