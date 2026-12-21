@@ -180,7 +180,7 @@ fn paint(renderer: &mut axial_renderer::Renderer, bo: &gbm::BufferObject<()>) ->
     )];
     let mut scene = Composition::default();
     let frame = scene.prepare(renderer, id, &items, None);
-    renderer.render_to_dmabuf(frame, 0., dst, [0, 0, size[0], size[1]])?;
+    renderer.render_to_dmabuf(frame, 0., dst, &[[0, 0, size[0], size[1]]])?;
     while renderer.poll_completion()?.is_none() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }

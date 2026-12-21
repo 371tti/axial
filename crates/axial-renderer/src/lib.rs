@@ -8,6 +8,7 @@ mod shader;
 pub use damage::{Composition, Frame, Revision};
 
 use ash::vk;
+use damage::Region;
 use device::{DrmDevice, Target, Vulkan};
 use resource::{Buffer, Image};
 use smallvec::{SmallVec, smallvec};
@@ -280,8 +281,8 @@ struct PushConstants {
 }
 
 enum CopyTo {
-    Host(Buffer, [u32; 4]),
-    Dmabuf(TextureRef, vk::Rect2D),
+    Host(Buffer, Region),
+    Dmabuf(TextureRef, Region),
 }
 
 struct Submission {
@@ -335,18 +336,18 @@ impl RenderTarget {
         })
     }
 
-    fn validate_region(&self, [x, y, w, h]: [u32; 4]) -> Result<()> {
+    // Session damage, destination damage and requests sharing a readback
+    // can overlap. Normalize them once before issuing either kind of copy.
+    fn capture_regions(&self, rects: &[[u32; 4]]) -> Result<Region> {
         let size = self.logical_extent();
-        if x >= size.width
-            || y >= size.height
-            || w == 0
-            || h == 0
-            || w > size.width - x
-            || h > size.height - y
+        if rects.is_empty()
+            || rects
+                .iter()
+                .any(|&[x, y, r, b]| x >= r || y >= b || r > size.width || b > size.height)
         {
             return Err("invalid capture region".into());
         }
-        Ok(())
+        Ok(Region::new(rects))
     }
 
     fn logical_extent(&self) -> vk::Extent2D {
@@ -445,7 +446,7 @@ pub struct CompletedFrame {
 /// Completed GPU buffer. Keep it separate from the next submission until consumed.
 pub struct Readback {
     rotation: Rotation,
-    pub region: [u32; 4],
+    regions: Region,
     frame_id: u64,
     buffer: Buffer,
 }
@@ -980,25 +981,21 @@ impl Renderer {
         frame: Frame<'_>,
         time: f32,
         destination: TextureRef,
-        region: [u32; 4],
+        rects: &[[u32; 4]],
     ) -> Result<()> {
         let id = frame.id;
         assert!(id.is_offscreen());
-        let target = &self.targets[&id];
-        target.validate_region(region)?;
-        let area = target
-            .bounds(region.map(|v| v as f32))
-            .expect("validated capture region")
-            .rect();
-        self.submit(frame, time, Some(CopyTo::Dmabuf(destination, area)))
+        let regions = self.targets[&id].capture_regions(rects)?;
+        self.submit(frame, time, Some(CopyTo::Dmabuf(destination, regions)))
             .map(|_| ())
     }
 
-    pub fn read_region(
+    /// Read half-open logical rectangles, or the entire image when omitted.
+    pub fn read_regions(
         &mut self,
         frame: Frame<'_>,
         time: f32,
-        region: Option<[u32; 4]>,
+        rects: Option<&[[u32; 4]]>,
     ) -> Result<u64> {
         let id = frame.id;
         let target = self
@@ -1006,9 +1003,9 @@ impl Renderer {
             .get(&id)
             .ok_or("render target is not enabled")?;
         let extent = target.logical_extent();
-        let region = region.unwrap_or([0, 0, extent.width, extent.height]);
-        target.validate_region(region)?;
-        let len = byte_len(region[2], region[3])?;
+        let regions =
+            target.capture_regions(rects.unwrap_or(&[[0, 0, extent.width, extent.height]]))?;
+        let len = regions.iter().map(|area| area.pixels() as usize * 4).sum();
         if !id.is_offscreen() && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture) {
             return Err("scanout capture was not enabled".into());
         }
@@ -1016,7 +1013,7 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(frame, time, Some(CopyTo::Host(buffer, region)))
+        self.submit(frame, time, Some(CopyTo::Host(buffer, regions)))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
@@ -1032,13 +1029,13 @@ impl Renderer {
             return Err("cannot read back externally owned scanout images".into());
         }
         let frame = source.prepare(self, id, items, None);
-        self.read_region(frame, time, None)?;
+        self.read_regions(frame, time, None)?;
         self.wait_for_submission()?;
         let readback = self
             .complete()
             .readback
             .expect("offscreen submission requested readback");
-        self.with_readback(readback, |_, pixels| pixels.to_vec())
+        self.with_readback(readback, |_, parts| parts[0].1.to_vec())
     }
 
     pub fn in_flight(&self) -> Option<RenderTargetId> {
@@ -1118,16 +1115,23 @@ impl Renderer {
     pub fn with_readback<T>(
         &mut self,
         frame: Readback,
-        consume: impl FnOnce(u64, &[u8]) -> T,
+        consume: impl FnOnce(u64, &[([u32; 4], Cow<'_, [u8]>)]) -> T,
     ) -> Result<T> {
         if !frame.buffer.belongs_to(&self.vulkan) {
             return Err("readback belongs to another renderer".into());
         }
-        let result = frame.buffer.read(|pixels| {
-            consume(
-                frame.frame_id,
-                &frame.rotation.upright(frame.region[2] as usize, pixels),
-            )
+        let result = frame.buffer.read(|mut pixels| {
+            let parts: SmallVec<[_; 1]> = frame
+                .regions
+                .iter()
+                .map(|area| {
+                    let (part, rest) = pixels.split_at(area.pixels() as usize * 4);
+                    pixels = rest;
+                    let [x, _, r, _] = area.0;
+                    (area.0, frame.rotation.upright((r - x) as usize, part))
+                })
+                .collect();
+            consume(frame.frame_id, &parts)
         });
         const MAX_CACHED_READBACK_BUFFERS: usize = 4;
         if self.readback_buffers.len() < MAX_CACHED_READBACK_BUFFERS

@@ -6,8 +6,9 @@ use std::{
     slice,
 };
 
-use super::damage::DrawMask;
+use super::damage::{DrawMask, Region};
 use ash::vk;
+use smallvec::SmallVec;
 
 use super::{
     Buffer, Content, CopyTo, DrawItem, Frame, MAX_DRAW_ITEMS, PushConstants, Readback,
@@ -191,8 +192,8 @@ impl Renderer {
                 draw_calls += self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
             }
             match &copy {
-                Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, *region),
-                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(target, dst, *area),
+                Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, region),
+                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(target, dst, area),
                 None => {}
             }
             if foreign {
@@ -236,9 +237,7 @@ impl Renderer {
                 upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
                 copy_bytes: match &copy {
                     Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
-                    Some(CopyTo::Dmabuf(_, area)) => {
-                        u64::from(area.extent.width) * u64::from(area.extent.height) * 4
-                    }
+                    Some(CopyTo::Dmabuf(_, areas)) => areas.iter().map(|a| a.pixels() * 4).sum(),
                     None => 0,
                 },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
@@ -258,9 +257,9 @@ impl Renderer {
             };
             self.next_frame_id = self.next_frame_id.wrapping_add(1);
             let readback = match copy {
-                Some(CopyTo::Host(buffer, region)) => Some(Readback {
+                Some(CopyTo::Host(buffer, regions)) => Some(Readback {
                     buffer,
-                    region,
+                    regions,
                     rotation: target.rotation,
                     frame_id,
                 }),
@@ -472,21 +471,21 @@ impl Renderer {
         );
     }
 
-    fn copy_image(&self, target: &RenderTarget, image: vk::Image, area: vk::Rect2D) {
-        let offset = vk::Offset3D {
-            x: area.offset.x,
-            y: area.offset.y,
-            z: 0,
-        };
+    fn copy_image(
+        &self,
+        target: &RenderTarget,
+        image: vk::Image,
+        areas: impl Iterator<Item = vk::Rect2D>,
+    ) {
         let layers = copy_region(target.image.extent).image_subresource;
-        unsafe {
-            self.vulkan.device.cmd_copy_image(
-                self.command_buffer,
-                target.image.handle,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &[vk::ImageCopy::default()
+        let copies: SmallVec<[_; 1]> = areas
+            .map(|area| {
+                let offset = vk::Offset3D {
+                    x: area.offset.x,
+                    y: area.offset.y,
+                    z: 0,
+                };
+                vk::ImageCopy::default()
                     .src_subresource(layers)
                     .dst_subresource(layers)
                     .src_offset(offset)
@@ -495,7 +494,17 @@ impl Renderer {
                         width: area.extent.width,
                         height: area.extent.height,
                         depth: 1,
-                    })],
+                    })
+            })
+            .collect();
+        unsafe {
+            self.vulkan.device.cmd_copy_image(
+                self.command_buffer,
+                target.image.handle,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &copies,
             );
         }
     }
@@ -518,7 +527,7 @@ impl Renderer {
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL),
         );
-        self.copy_image(target, image, area);
+        self.copy_image(target, image, std::iter::once(area));
         self.barrier(
             image_barrier(image)
                 .src_stage_mask(copy)
@@ -542,7 +551,7 @@ impl Renderer {
         );
     }
 
-    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture, area: vk::Rect2D) {
+    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture, regions: &Region) {
         self.prepare_copy(target);
         let image = dst.image.handle;
         let queue = self.vulkan.queue_family;
@@ -558,7 +567,11 @@ impl Renderer {
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
         );
         // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
-        self.copy_image(target, image, area);
+        self.copy_image(
+            target,
+            image,
+            regions.iter().map(|a| target.rotate(a).rect()),
+        );
         self.barrier(
             image_barrier(image)
                 .src_queue_family_index(queue)
@@ -570,11 +583,27 @@ impl Renderer {
         );
     }
 
-    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, region: [u32; 4]) {
-        let area = target
-            .bounds(region.map(|v| v as f32))
-            .expect("validated capture region")
-            .rect();
+    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, regions: &Region) {
+        let mut offset = 0;
+        let copies: SmallVec<[_; 1]> = regions
+            .iter()
+            .map(|part| {
+                let area = target.rotate(part).rect();
+                let copy = copy_region(vk::Extent3D {
+                    width: area.extent.width,
+                    height: area.extent.height,
+                    depth: 1,
+                })
+                .image_offset(vk::Offset3D {
+                    x: area.offset.x,
+                    y: area.offset.y,
+                    z: 0,
+                })
+                .buffer_offset(offset);
+                offset += part.pixels() * 4;
+                copy
+            })
+            .collect();
         self.prepare_copy(target);
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
@@ -592,16 +621,7 @@ impl Renderer {
                 target.image.handle,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 buffer.handle,
-                &[copy_region(vk::Extent3D {
-                    width: area.extent.width,
-                    height: area.extent.height,
-                    depth: 1,
-                })
-                .image_offset(vk::Offset3D {
-                    x: area.offset.x,
-                    y: area.offset.y,
-                    z: 0,
-                })],
+                &copies,
             );
             device.cmd_pipeline_barrier2(
                 self.command_buffer,

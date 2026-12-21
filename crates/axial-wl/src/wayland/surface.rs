@@ -49,7 +49,7 @@ use super::{
     ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent, reject,
 };
 mod children;
-mod damage;
+use super::damage;
 pub(super) use children::ChildUpdate;
 pub use children::surface_position;
 

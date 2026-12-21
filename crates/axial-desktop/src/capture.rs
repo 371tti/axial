@@ -81,9 +81,7 @@ impl Dispatch<session::ExtImageCopyCaptureSessionV1, ()> for State {
             session::Event::DmabufDevice { device } => {
                 s.device = device.try_into().ok().map(u64::from_ne_bytes)
             }
-            session::Event::DmabufFormat { format, modifiers }
-                if format == DRM_FORMAT_XRGB8888 =>
-            {
+            session::Event::DmabufFormat { format, modifiers } if format == DRM_FORMAT_XRGB8888 => {
                 s.modifier = modifiers.first_chunk().copied().map(u64::from_ne_bytes);
             }
             session::Event::Stopped => s.stopped = true,

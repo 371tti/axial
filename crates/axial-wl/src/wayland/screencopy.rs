@@ -2,6 +2,7 @@
 mod wlr;
 
 use super::{ClientState, DmabufContent, ProtocolState, WaylandControl};
+use smallvec::SmallVec;
 use smithay::backend::allocator::{Buffer, Fourcc};
 use smithay::{
     reexports::{
@@ -255,6 +256,8 @@ struct FrameData {
     attachment: Mutex<Attachment>,
 }
 
+type Rectangles = SmallVec<[[u32; 4]; 1]>;
+type Pixels<'a> = &'a [([u32; 4], std::borrow::Cow<'a, [u8]>)];
 type Region = smithay::utils::Rectangle<i32, smithay::utils::Buffer>;
 
 fn full_region([w, h]: [u32; 2]) -> Region {
@@ -302,8 +305,8 @@ impl CopyFrame {
             Self::Ext(frame, progress) => {
                 *progress.previous.lock().expect("capture history") = update.next;
                 frame.transform(wl_output::Transform::Normal);
-                if let Some(region) = update.source {
-                    frame.damage(region.loc.x, region.loc.y, region.size.w, region.size.h);
+                for [x, y, r, b] in update.source {
+                    frame.damage(x as i32, y as i32, (r - x) as i32, (b - y) as i32);
                 }
                 frame.presentation_time(hi, lo, nsec);
                 frame.ready();
@@ -316,8 +319,8 @@ impl CopyFrame {
 #[derive(Default)]
 struct Update {
     next: Option<Revision>,
-    source: Option<Region>,
-    buffer: Option<Region>,
+    source: Rectangles,
+    buffer: Rectangles,
 }
 
 struct CopyRequest {
@@ -344,7 +347,7 @@ impl CopyRequest {
             && (self.frame.dirty()
                 || (self.destination.is_none()
                     && !matches!(self.viewport, CaptureSource::Window(_))
-                    && self.update.buffer.is_some()))
+                    && !self.update.buffer.is_empty()))
     }
 
     fn readback(&self, source: CaptureSource) -> bool {
@@ -360,7 +363,7 @@ struct Capture {
 }
 #[derive(Default)]
 struct Attachment {
-    damage: Option<Region>,
+    damage: super::damage::Pending,
     buffer: Option<WlBuffer>,
     captured: bool,
 }
@@ -611,11 +614,7 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 width,
                 height,
             } => {
-                let region = Region::new(
-                    (x, y).into(),
-                    (width.min(i32::MAX - x), height.min(i32::MAX - y)).into(),
-                );
-                data.damage = Some(data.damage.map_or(region, |old| old.merge(region)));
+                data.damage.add(x, y, width, height);
             }
             frame::Request::Capture => {
                 data.captured = true;
@@ -645,9 +644,10 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 } else {
                     None
                 };
+                let size = state.copies.targets[viewport].size;
                 state.copies.enqueue(CopyRequest {
                     update: Update {
-                        buffer: data.damage,
+                        buffer: std::mem::take(&mut data.damage).clipped(size).collect(),
                         ..Default::default()
                     },
                     viewport: *viewport,
@@ -656,7 +656,7 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                     buffer,
                     destination,
                     generation: generation.clone(),
-                    size: state.copies.targets[viewport].size,
+                    size,
                 });
             }
             _ => {}
@@ -915,62 +915,41 @@ impl WaylandControl {
 
     // ext clients report accumulated damage since this particular destination
     // was last used. Its union with session damage is sufficient even for a pool.
-    pub fn copy_region(
+    pub fn copy_regions(
         &mut self,
         source: CaptureSource,
         next: Revision,
-        changes: impl Fn(Revision) -> Option<[u32; 4]>,
-    ) -> Option<[u32; 4]> {
+        changes: impl Fn(Option<Revision>) -> Rectangles,
+    ) -> Rectangles {
         let copies = &mut self.state.copies;
         let jobs = if copies.gpu.is_some() {
             copies.gpu.as_mut_slice()
         } else {
             &mut copies.submitted[..]
         };
-        jobs.iter_mut()
-            .filter(|job| job.viewport == source)
-            .map(|job| {
-                let CopyFrame::Ext(_, progress) = &job.frame else {
-                    return job.region();
-                };
-                let full = full_region(job.size);
-                // Only ready() installs the replacement. An interrupted copy
-                // leaves no usable baseline for the next destination.
-                let previous = progress.previous.lock().expect("capture history").take();
-                job.update.next = Some(next);
-                job.update.source = match previous {
-                    None => Some(full),
-                    Some(revision) => changes(revision).map(|[x, y, w, h]| {
-                        Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into())
-                    }),
-                };
-                let area = job
-                    .update
-                    .buffer
-                    .and_then(|r| full.intersection(r))
-                    .into_iter()
-                    .chain(job.update.source)
-                    .reduce(Region::merge)
-                    .unwrap_or(full);
-                job.update.buffer = Some(area);
-                area
-            })
-            .reduce(Region::merge)
-            .map(|r| {
-                [
-                    r.loc.x as u32,
-                    r.loc.y as u32,
-                    r.size.w as u32,
-                    r.size.h as u32,
-                ]
-            })
+        let mut areas = Rectangles::new();
+        for job in jobs.iter_mut().filter(|job| job.viewport == source) {
+            let CopyFrame::Ext(_, progress) = &job.frame else {
+                let r = job.region();
+                let end = r.loc + r.size;
+                areas.push([r.loc.x as u32, r.loc.y as u32, end.x as u32, end.y as u32]);
+                continue;
+            };
+            // Only ready() installs the replacement. An interrupted copy
+            // leaves no usable baseline for the next destination.
+            let previous = progress.previous.lock().expect("capture history").take();
+            job.update.next = Some(next);
+            job.update.source = changes(previous);
+            if job.update.source.is_empty() && job.update.buffer.is_empty() {
+                areas.push([0, 0, job.size[0], job.size[1]]);
+            }
+            areas.extend_from_slice(&job.update.source);
+            areas.append(&mut job.update.buffer);
+        }
+        areas
     }
 
-    pub fn finish_screencopy(
-        &mut self,
-        output: usize,
-        pixels: Option<([u32; 4], &[u8], Duration)>,
-    ) {
+    pub fn finish_screencopy(&mut self, output: usize, pixels: Option<(Pixels<'_>, Duration)>) {
         for req in self
             .state
             .copies
@@ -982,37 +961,39 @@ impl WaylandControl {
                 continue;
             }
             let destination = req.region();
-            let region = req.update.buffer.unwrap_or(destination);
-            let Some(([sx, sy, w, _], src, now)) = pixels.filter(|&([x, y, w, h], src, _)| {
-                let source = Region::new((x as i32, y as i32).into(), (w as i32, h as i32).into());
-                req.buffer.is_alive()
-                    && source.contains_rect(region)
-                    && destination.contains_rect(region)
-                    && src.len() == w as usize * h as usize * 4
-            }) else {
+            let Some((parts, now)) = pixels.filter(|_| req.buffer.is_alive()) else {
                 req.frame.failed(frame::FailureReason::Unknown);
                 req.frame.set_dirty(true);
                 continue;
             };
-            let pitch = w as usize * 4;
-            let row = region.size.w as usize * 4;
-            let x = (region.loc.x as usize - sx as usize) * 4;
-            let y = region.loc.y as usize - sy as usize;
-            let offset = region.loc - destination.loc;
             let copied = with_buffer_contents_mut(&req.buffer, |dst, _, data| {
-                let lines = src.chunks_exact(pitch).skip(y).take(region.size.h as usize);
-                for (y, line) in lines.enumerate() {
-                    let offset = data.offset as usize
-                        + (offset.y as usize + y) * data.stride as usize
-                        + offset.x as usize * 4;
-                    // SAFETY: Smithay validates the pool extent at creation. Enqueue
-                    // matched immutable SHM dimensions to the clipped source region.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(
-                            line[x..x + row].as_ptr(),
-                            dst.add(offset),
-                            row,
-                        );
+                // Shared readbacks can cover several independent cropped requests.
+                for &([sx, sy, r, b], ref src) in parts {
+                    let (w, h) = (r - sx, b - sy);
+                    let source =
+                        Region::new((sx as i32, sy as i32).into(), (w as i32, h as i32).into());
+                    let Some(region) = source.intersection(destination) else {
+                        continue;
+                    };
+                    let pitch = w as usize * 4;
+                    let row = region.size.w as usize * 4;
+                    let x = (region.loc.x as usize - sx as usize) * 4;
+                    let y = region.loc.y as usize - sy as usize;
+                    let offset = region.loc - destination.loc;
+                    let lines = src.chunks_exact(pitch).skip(y).take(region.size.h as usize);
+                    for (y, line) in lines.enumerate() {
+                        let offset = data.offset as usize
+                            + (offset.y as usize + y) * data.stride as usize
+                            + offset.x as usize * 4;
+                        // SAFETY: Smithay validates the pool extent at creation. Enqueue
+                        // matched immutable SHM dimensions to the clipped source region.
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                line[x..x + row].as_ptr(),
+                                dst.add(offset),
+                                row,
+                            );
+                        }
                     }
                 }
             });
