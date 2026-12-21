@@ -4,7 +4,12 @@ import csv
 from collections import Counter, defaultdict
 import hashlib
 import json
+import math
 from pathlib import Path
+
+
+def energy_result(joules, elapsed_ns):
+    return {"elapsed_ns": elapsed_ns, "joules": joules, "mean_watts": joules * 1e9 / elapsed_ns}
 
 
 def stats(output):
@@ -56,10 +61,7 @@ def stats(output):
         joules = (b["uj"] - a["uj"]) / 1e6
         if joules <= 0:
             raise ValueError(f"{source}: energy counter stalled or reset, check source and interval")
-        elapsed = b["at_ns"] - a["at_ns"]
-        summary["energy"][source] = {
-            "elapsed_ns": elapsed, "joules": joules, "mean_watts": joules * 1e9 / elapsed,
-        }
+        summary["energy"][source] = energy_result(joules, b["at_ns"] - a["at_ns"])
     for view in sorted(frames.keys() | flips.keys() | inspected.keys()):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
@@ -92,19 +94,52 @@ def conditions(case, output, loops):
     return {"device": device, "cpu": sorted(models), "inputs": inputs, "loops": loops}
 
 
-def compare(previous, current):
-    before, after = previous["metrics"], current["metrics"]
-    if previous["conditions"] != current["conditions"]:
-        raise ValueError("CPU, GPU, driver, session, benchmark or loop count changed")
+COUNTERS = ("elapsed_ns", "cpu_ns", "wakes", "shm_bytes", "shm_commits")
+
+
+def sum_intervals(report, names):
+    """Sum measured intervals only. Different meters can cover overlapping hardware."""
+    runs = [report[name]["metrics"] for name in names]
+    meters = runs[0]["energy"].keys()
+    if any(run["energy"].keys() != meters for run in runs):
+        raise ValueError("energy meters changed between benchmarks")
+    result = {key: sum(run[key] for run in runs) for key in COUNTERS}
+    result["cpu_percent"] = 100 * result["cpu_ns"] / result["elapsed_ns"]
+    result["energy"] = {}
+    for name in meters:
+        samples = [run["energy"][name] for run in runs]
+        result["energy"][name] = energy_result(
+            math.fsum(s["joules"] for s in samples), sum(s["elapsed_ns"] for s in samples)
+        )
+    return result
+
+
+def totals(report, baseline=None):
+    if not report or any(case["status"] != "PASS" for case in report.values()):
+        return None
+    names = list(report)
+    result = {"cases": names, "metrics": sum_intervals(report, names)}
+    if baseline is not None:
+        result["delta"] = difference(sum_intervals(baseline, names), result["metrics"])
+    return result
+
+
+def difference(before, after):
     if before["energy"].keys() != after["energy"].keys():
         raise ValueError("energy meters changed")
-    delta = {key: after[key] - before[key] for key in (
-        "elapsed_ns", "cpu_ns", "cpu_percent", "wakes", "shm_bytes", "shm_commits",
-    )}
+    delta = {key: after[key] - before[key] for key in (*COUNTERS, "cpu_percent")}
     delta["energy"] = {
         name: {key: value - before["energy"][name][key] for key, value in values.items()}
         for name, values in after["energy"].items()
     }
+    return delta
+
+
+def compare(previous, current):
+    if previous["conditions"] != current["conditions"]:
+        raise ValueError("CPU, GPU, driver, session, benchmark or loop count changed")
+    before, after = previous["metrics"], current["metrics"]
+    delta = difference(before, after)
     delta["views"] = {}
     for view in before["views"].keys() | after["views"].keys():
         old, new = before["views"].get(view, {}), after["views"].get(view, {})
@@ -115,7 +150,14 @@ def compare(previous, current):
     return delta
 
 
-def display(metrics, *, delta=False):
+def display(result):
+    if "metrics" in result:
+        display_metrics(result["metrics"])
+    if "delta" in result:
+        display_metrics(result["delta"], delta=True)
+
+
+def display_metrics(metrics, *, delta=False):
     """Keep elapsed time, energy, response and work in separate units."""
     prefix = "  Δ " if delta else "  "
     print(f"{prefix}Interval {metrics['elapsed_ns'] / 1e9:.3f} s, "
@@ -124,7 +166,7 @@ def display(metrics, *, delta=False):
     print(f"{prefix}Axial CPU {metrics['cpu_ns'] / 1e6:.3f} ms, {metrics['cpu_percent']:.2f} {unit}")
     for name, energy in metrics["energy"].items():
         print(f"{prefix}{name}  {energy['joules']:.3f} J, mean power {energy['mean_watts']:.3f} W")
-    for view, data in metrics["views"].items():
+    for view, data in metrics.get("views", {}).items():
         def p95(name):
             key = name + "_ns_p95"
             return f"{data[key] / 1000:.2f} µs" if key in data else "N/A"

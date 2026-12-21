@@ -77,6 +77,8 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `--save` stores the report and raw data in a new directory. `--compare` reports current minus saved values when the CPU, GPU, driver, scenario files, loop count and set of meters match. JSON times are in ns. A pass means measurement succeeded.
 
+When all selected cases pass, the runner writes `totals.json` beside `report.json`. With `--compare`, it also sums only the selected cases from the baseline. Startup and warm-up are excluded. For each meter, mean watts equal total joules divided by that meter's total measured seconds. Meters may overlap, so their readings stay separate. CPU usage uses total CPU time divided by total elapsed time.
+
 #### Measuring power and latency separately
 
 Every `./test.sh bench` run reads the [Axial process CPU clock](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html) at the interval boundaries. `cpu_ns` sums Axial's threads and excludes the Python runner and test clients. `cpu_percent` divides CPU time by wall time. One fully occupied logical CPU is 100% and parallel work can exceed 100%. Deltas are in percentage points (pp).

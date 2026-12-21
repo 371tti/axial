@@ -130,6 +130,7 @@ def suite(kind, args):
         return True
     root = RESULTS / kind
     root.mkdir(parents=True, exist_ok=True)
+    totals_path = root / "totals.json"
     baseline = None
     if args.compare:
         baseline = json.loads((args.compare / "report.json").read_text())
@@ -146,6 +147,8 @@ def suite(kind, args):
         subprocess.run(cmd, check=True)
 
     report = {}
+    if kind == "bench":
+        totals_path.unlink(missing_ok=True)
     env = os.environ.copy()
     env.pop("AXIAL_PRIVATE_BUS", None)
     for name, job in selected.items():
@@ -174,21 +177,32 @@ def suite(kind, args):
         result.update(status=status, seconds=round(time.monotonic() - start, 3))
         report[name] = result
         print(status, result.get("error", ""), flush=True)
-        if "metrics" in result:
-            benchmark.display(result["metrics"])
-        if "delta" in result:
-            benchmark.display(result["delta"], delta=True)
+        if kind == "bench":
+            benchmark.display(result)
         if status != "PASS" and (directory / "run.log").exists():
             print(directory / "run.log")
     path = root / "report.json"
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(path)
-    if args.save:
-        if not all(r["status"] == "PASS" for r in report.values()):
-            print("Cannot save an incomplete baseline", file=sys.stderr)
+    if kind == "bench":
+        try:
+            totals = benchmark.totals(report, baseline)
+        except ValueError as error:
+            print(f"Cannot total benchmarks: {error}", file=sys.stderr)
             return False
+        if totals is None:
+            print("Incomplete benchmark selection, no total")
+            if args.save:
+                return False
+        else:
+            totals_path.write_text(json.dumps(totals, indent=2) + "\n")
+            if len(report) > 1:
+                print(f"Total over {len(report)} measurement intervals")
+                benchmark.display(totals)
+    if args.save:
         args.save.mkdir(parents=True)
         shutil.copyfile(path, args.save / "report.json")
+        shutil.copyfile(totals_path, args.save / "totals.json")
         for name in report:
             shutil.copytree(root / name, args.save / name)
         print("Saved", args.save)

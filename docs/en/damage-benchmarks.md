@@ -117,3 +117,24 @@ Both versions ran the same benchmark client. Times in µs, energy in J.
 | `gap4` | 198.3 → 194.3 | -2.3% (-5.0…+1.4%) | 3.28% → 3.22% | 49.8 → 43.3 | +3.21 (+0.13…+3.94) |
 
 **Decision** — Preserving multiple rectangles reduced Axial CPU time in every pair on both workloads. Recording alone increased for sparse updates, reversing the conclusion if taken in isolation. The GPU energy reduction observed above was inconsistent on retest. Early merging shortened recording time, but total CPU time varied in direction and GPU energy rose in every pair. Keep the current renderer. CPU time alone cannot establish CPU package or system energy savings.
+
+## 5. Energy across nine workloads
+
+We compared `555ca9e` (before preserving multiple rectangles) with `8dd35ad` using the same test clients. Both used Release builds, headless 1280×720 at 60 Hz, a Core Ultra 9 285K and an RTX 4070 SUPER (620.85.02). We ran the builds back to back for each workload, reversing both workload and build order on the second pass. Each interval lasted about six seconds, with three loops for idle and damage and two for pointer and zoom. Startup and warm-up were excluded.
+
+Each row sums both passes. NVML measures the entire GPU board, including other processes. Mean power divides total joules by total seconds measured by the meter. CPU time covers all Axial threads. CPU package energy was inaccessible due to permissions. Whole-system energy was also unavailable.
+
+| Workload | Before GPU J | Current GPU J | Change J | Current mean W | Axial CPU ms (before → current) |
+|---|---:|---:|---:|---:|---:|
+| idle | 455.764 | 455.552 | -0.212 | 37.94 | 0.4 → 0.4 |
+| damage-callbacks | 459.992 | 460.524 | +0.532 | 38.15 | 52.1 → 29.9 |
+| damage-single | 463.053 | 459.577 | -3.476 | 38.08 | 359.8 → 361.0 |
+| damage-rows | 470.311 | 463.142 | -7.169 | 38.37 | 877.0 → 379.3 |
+| damage-square | 462.846 | 468.136 | +5.290 | 38.78 | 746.8 → 368.2 |
+| damage-sparse | 460.179 | 466.660 | +6.481 | 38.65 | 899.4 → 452.8 |
+| damage-dense | 453.985 | 451.319 | -2.666 | 37.39 | 383.5 → 395.2 |
+| pointer | 440.849 | 446.325 | +5.476 | 37.18 | 103.5 → 100.2 |
+| zoom | 446.526 | 443.420 | -3.106 | 36.93 | 126.2 → 123.2 |
+| **Total** | 4,113.505 | 4,114.655 | +1.150 | 37.94 | 3,548.8 → 2,210.2 |
+
+**Decision** — Measured time was 108.419 → 108.449 seconds and both builds averaged 37.94 W. GPU energy changed by +6.243 J on the first pass and −5.093 J on the second, totaling +1.150 J (+0.028%). These measurements show no consistent GPU energy savings. Axial CPU time fell on both passes, down 37.7% overall. Two distant rows, the 4×4 grid and 64 scattered updates accounted for most of the savings. CPU time rose for 64 dense updates.

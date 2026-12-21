@@ -78,3 +78,28 @@ class Benchmark(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate meter"):
             with interval(os.getpid(), [str(package), str(package)]):
                 self.fail("duplicate counter accepted")
+
+    def test_totals_use_selected_intervals_and_each_meters_elapsed_time(self):
+        def case(seconds, cpu, joules):
+            ns = seconds * 1_000_000_000
+            return {"status": "PASS", "metrics": {
+                "elapsed_ns": ns, "cpu_ns": cpu * 1_000_000_000, "wakes": 0,
+                "shm_bytes": 0, "shm_commits": 0, "energy": {
+                    "gpu": benchmark.energy_result(joules, ns),
+                    "package": benchmark.energy_result(10, ns + 500_000_000),
+                },
+            }}
+
+        runs = {"idle": case(1, 0, 2), "active": case(3, 2, 18)}
+        baseline = {**runs, "active": case(3, 1, 12), "other": case(1, 1, 50)}
+        totals = benchmark.totals(runs, baseline)
+        metrics = totals["metrics"]
+        self.assertEqual(metrics["cpu_percent"], 50)
+        self.assertEqual(metrics["energy"]["gpu"]["joules"], 20)
+        self.assertEqual(metrics["energy"]["gpu"]["mean_watts"], 5)
+        self.assertEqual(metrics["energy"]["package"]["mean_watts"], 4)
+        self.assertEqual(totals["delta"]["energy"]["gpu"]["joules"], 6)
+        self.assertIsNone(benchmark.totals({**runs, "zoom": {"status": "SKIP"}}))
+        del runs["idle"]["metrics"]["energy"]["gpu"]
+        with self.assertRaisesRegex(ValueError, "meters changed"):
+            benchmark.totals(runs)
