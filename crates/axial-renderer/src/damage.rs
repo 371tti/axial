@@ -8,6 +8,7 @@ use std::{
 use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
 
 pub(super) type DrawMask = u16;
+const MAX_RECTS: usize = DrawMask::BITS as usize;
 
 // Identities are unique across sources and branches (including SHM snapshots).
 // Only rectangles are retained. A slow consumer outside this window repaints in full.
@@ -246,7 +247,7 @@ pub(super) struct Region(pub SmallVec<[[u32; 4]; 1]>);
 
 impl Region {
     pub fn new(rects: &[[u32; 4]]) -> Self {
-        let mut region = Self::default();
+        let mut region = Self(SmallVec::with_capacity(rects.len().min(MAX_RECTS)));
         for &rect in rects {
             region.include(Area(rect));
         }
@@ -270,7 +271,7 @@ impl Region {
                 }
                 cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
             }
-            if cheapest.0 != 0 && self.0.len() < DrawMask::BITS as usize {
+            if cheapest.0 != 0 && self.0.len() < MAX_RECTS {
                 self.0.push(next.0);
                 return;
             }

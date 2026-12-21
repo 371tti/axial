@@ -2,7 +2,7 @@
 
 [日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
 
-Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. Energy measurements and the merge threshold decision are pending.
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. There is no additional merge threshold. Energy measurements are pending.
 
 ## Decide what earns its place
 
@@ -45,7 +45,9 @@ Short release runs on an RTX 4070 SUPER, headless at 1280×720 and 60 Hz, with 1
 | 32 | 350,208 | 97,185 | 32 | 55.8 | 29.0 |
 | 64 | 147,456 | 43,681 | 64 | 85.0 | 21.9 |
 
-For `damage-square`, a limit of 8 uploaded 156,672 B (264,192 B in column order). At 16 or more, both orders uploaded 36,864 B. The smallest candidate that avoids excess transfers here is 16. A limit of 64 saves more bandwidth on scattered updates but adds draw calls and CPU work. Eight generations of rectangle data occupy up to 2 KiB at 16 or 8 KiB at 64, excluding bookkeeping. A single rectangle stays inline. Decide on a final limit using measured energy and responsiveness.
+For `damage-square`, a limit of 8 uploaded 156,672 B (264,192 B in column order). At 16 or more, both orders uploaded 36,864 B. The smallest candidate that avoids excess transfers here is 16. A limit of 64 saves more bandwidth on scattered updates but adds draw calls and CPU work. Decide on a final limit using measured energy and responsiveness.
+
+One full eight-generation history occupied 1,384, 2,408, 4,456 and 8,552 B at limits of 8, 16, 32 and 64 respectively. These figures count the types and reserved elements in this build, excluding allocator metadata. Reserve the smaller of the texture damage count and the limit up front. One rectangle stays inline. Building a region from 16 separated rectangles now takes one allocation instead of four allocation or growth steps.
 
 ## Estimating merge cost
 
@@ -64,6 +66,8 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 1. For the same operation and pixel format, compare two separate rectangles with their bounding box. Hold the original area constant and vary only the gap to locate the crossover. Vary uploads and composition independently.
 2. Choose a conservative threshold `T` in pixels per rectangle at the upper end of the range where merging consistently helps. Let ΔA be the extra area and ΔN the number of rectangles eliminated. Allow voluntary merges only when `ΔA ≤ T × ΔN`. Reuse the existing extra-area calculation without adding an exhaustive search.
 3. This approximation assumes comparable work per pixel. If merging samples another texture or introduces a blur, area alone is inconclusive. Initially skip voluntary merges in those cases. Remove the rule if a threshold fails to help consistently across representative workloads. Retain merges required for capacity and correctness.
+
+**Decision** — Two 128×20 px rectangles were separated vertically by 4, 16, 64 and 512 px. Merge either uploads or composition alone, measure 120 iterations and repeat in reverse order. Merging uploads showed no consistent gain and increased traffic from 20,480 B to 282,624 B at 512 px. Merging composition alone saved about 0.26 µs of p95 GPU time at 4 px and added about 0.8 µs at 512 px. These small gains do not justify extra checks for newly intersected content. Merge only on overlap, zero added area or capacity pressure.
 
 ## Comparison order and stopping conditions
 
