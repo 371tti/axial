@@ -101,7 +101,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）
 - Direct Scanout / Hardware Overlay / Hardware Cursor
-- Surface 内の Damage による部分転送 / 描画の Occlusion Culling
+- 描画の Occlusion Culling
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
 - 汎用 WM 操作 IPC / GPU Device Recovery
