@@ -16,6 +16,7 @@ def stats(output):
     # Attribute GPU work to its submission, even when it completes after end.
     gpu = {r["frame"]: r["gpu_ns"] for r in rows if r["event"] == "gpu"}
     frames = defaultdict(list)
+    inspected = defaultdict(Counter)
     flips = Counter()
     wakes = shm_bytes = shm_commits = 0
     for row in rows:
@@ -25,6 +26,12 @@ def stats(output):
             if row["event"] == "submit":
                 row["gpu_ns"] = gpu[row["frame"]]
                 frames[row["viewport"]].append(row)
+            elif row["event"] == "inspect":
+                counters = inspected[row["viewport"]]
+                for key in ("layout_ns", "list_ns"):
+                    if row[key]:
+                        counters["inspect_" + key + "_samples"] += 1
+                        counters["inspect_" + key + "_total"] += int(row[key])
             elif row["event"] == "flip":
                 flips[row["viewport"]] += 1
             elif row["event"] == "shm":
@@ -34,7 +41,7 @@ def stats(output):
                 wakes += 1
     summary = {"elapsed_ns": end - start, "wakes": wakes, "shm_bytes": shm_bytes,
                "shm_commits": shm_commits, "views": {}}
-    for view in sorted(frames.keys() | flips.keys()):
+    for view in sorted(frames.keys() | flips.keys() | inspected.keys()):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
         for key in ("layout_ns", "list_ns", "record_ns", "gpu_ns", "redraw_pixels",
@@ -44,6 +51,10 @@ def stats(output):
             if values:
                 metrics[key + "_total"] = sum(values)
                 metrics[key + "_p95"] = values[(len(values) * 95 - 1) // 100]
+        for key in ("layout_ns", "list_ns"):
+            for suffix in ("_samples", "_total"):
+                name = "inspect_" + key + suffix
+                metrics[name] = inspected[view][name]
         summary["views"][view] = metrics
     return summary
 

@@ -1318,7 +1318,7 @@ impl<W: WindowManager> Runtime<W> {
                     .entry(viewport)
                     .or_insert_with(|| self.prepare(viewport, now));
                 let layout = &plan.layout;
-                let layout_time = plan.layout_time;
+                let layout_time = plan.layout_time.take();
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
                 if !locked && viewport == self.desktop.active && !offscreen_due {
                     self.refresh_pointer(layout)?;
@@ -1328,7 +1328,7 @@ impl<W: WindowManager> Runtime<W> {
                 let cursor = copy.unwrap_or(true);
                 let gpu_copy = self.control.gpu_destination().is_some();
                 let (mut list, draw_time) = if let Some(prepared) =
-                    plan.draw.take().filter(|(list, _)| {
+                    plan.draw.take_if(|(list, _)| {
                         !locked
                             && list.cursor_start.is_some() == cursor
                             && self.desktop.dirty.is_empty()
@@ -1457,6 +1457,15 @@ impl<W: WindowManager> Runtime<W> {
                     Err(e) => {
                         screens[screen_id].dirty = true;
                         screens[screen_id].retry.failed(e)?;
+                    }
+                }
+            }
+            // Timings taken by the rendering path are already on the submit row.
+            if let Some(csv) = &mut self.stats_csv {
+                for (&id, plan) in &plans {
+                    let list = plan.draw.as_ref().and_then(|(_, time)| *time);
+                    if plan.layout_time.is_some() || list.is_some() {
+                        csv.inspect(id, plan.layout_time, list)?;
                     }
                 }
             }

@@ -168,6 +168,23 @@ impl Trace {
         Ok(())
     }
 
+    pub fn inspect(
+        &mut self,
+        id: usize,
+        layout: Option<Duration>,
+        list: Option<Duration>,
+    ) -> Result<()> {
+        write!(self.0, "inspect,{},{id},", Self::now())?;
+        for time in [layout, list] {
+            write!(self.0, ",")?;
+            if let Some(time) = time {
+                write!(self.0, "{}", time.as_nanos())?;
+            }
+        }
+        writeln!(self.0, ",,,,,,,,,,,,")?;
+        Ok(())
+    }
+
     pub fn submit(
         &mut self,
         view: impl std::fmt::Display,

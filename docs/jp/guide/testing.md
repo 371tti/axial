@@ -69,7 +69,7 @@ def test(axial):
 
 ### 性能を比較する
 
-`tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに区間内の提出数・物理 PageFlip 数と各指標の標本数、合計、p95（Nearest Rank）を算出します。GPU 時間は提出時刻を基準とし、区間後の完了も含めます。取得不能な指標は標本数 0 で合計・p95 を省略し、実測した 0 は値として残します。提出も PageFlip もない区間は `views` が空になります。
+`tests/benchmarks/<名前>/` も同じ構成です。任意の `warmup(axial)` の後、`test(axial)` 中の提出だけを集計します。起動から終了までの `trace.csv` と計測区間の `interval.json` を残します。Viewport ごとに区間内の提出数・物理 PageFlip 数と各指標の標本数、合計、p95（Nearest Rank）を算出します。GPU 時間は提出時刻を基準とし、区間後の完了も含めます。取得不能な指標は標本数 0 で合計・p95 を省略し、実測した 0 は値として残します。提出・PageFlip・更新判定のいずれもない区間は `views` が空になります。
 
 `./test.sh bench zoom` は 1280×720 の画面で Zenity に同じテキストを表示し、等倍と半分の間を毎秒 1 往復します。1 秒の準備後、3 秒間を計測します。
 
@@ -86,6 +86,7 @@ def test(axial):
 - `wake` はイベントループの dispatch 1 回です。`wake` 列は Wayland 1、入力 2、DRM 4、制御 8、期限到達 16、GPU 通知 32、システム 64 のビット和です。初回や待ち時間ゼロの処理も含み、CPU のスリープ復帰回数とは異なります。
 - `submit`、`gpu`、`flip` は同じ `frame` で結びます。提出時刻、GPU 完了を処理した時刻、物理 PageFlip 時刻を示します。個別ウィンドウ取得では `viewport` に `window-ID` が入ります。
 - `layout_ns`、`list_ns`、`record_ns` は CPU 時間、`gpu_ns` は GPU 時間です。`redraw_pixels` は合成画素数、`full_redraw` は全面描画の理由（初回・無効化、変更範囲、遷移、シェーダー、ぼかし）です。`upload_bytes` はステージング転送量、`copy_bytes` は画面取得のコピー量です。
+- `inspect` は更新の判定に使い、描画には使わなかった Layout・DrawList の構築時間です。提出の時間とは分けて `inspect_*_samples` と `inspect_*_total` に集計します。
 - `shm` は Commit 時の CPU コピーです。`shm_bytes` は提出前に差し替えた分も含めて一度だけ数えます。`damage_rects` は合成層で統合する前の変更数、`redraw_rects` は実際の再描画矩形数、`draw_calls` は描画命令数です。
 - `reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
 
