@@ -9,7 +9,7 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 ## インストール
 
 > [!WARNING]
-> **v0.2.0 の GPU 互換性**
+> **v0.2.1 の GPU 互換性**
 >
 > - **NVIDIA GeForce RTX 4070 SUPER** で動作確認済みです。
 > - **Mesa** での画面出力は実機未確認です。対応予定ではあります。

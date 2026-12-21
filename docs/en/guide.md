@@ -9,7 +9,7 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 ## Installation
 
 > [!WARNING]
-> **GPU compatibility in v0.2.0**
+> **GPU compatibility in v0.2.1**
 >
 > - Axial has been tested on an **NVIDIA GeForce RTX 4070 SUPER**.
 > - Display output with **Mesa** has not been tested on hardware yet. Support is planned.
