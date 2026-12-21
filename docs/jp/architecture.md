@@ -89,7 +89,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 ## 対象範囲
 
-コンポジタ本体は単一 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
+コンポジタ本体は単一 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。複数 GPU にまたがる同時出力は今後対応予定。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
 
 以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
 
@@ -98,7 +98,6 @@ Core Surface Texture ───┘                            └─ 外部バッ
 ### 非対応・非導入事項
 
 - 旧同期プロトコル `linux-explicit-synchronization-unstable-v1`
-- 複数 GPU にまたがる物理出力
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）
 - Direct Scanout / Hardware Overlay / Hardware Cursor
