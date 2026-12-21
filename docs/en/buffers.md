@@ -52,7 +52,9 @@ Treat Textures as logically immutable and replace references when updating them.
 
 Include GPU Upload in the first Submission that renders the Texture. Do not maintain a separate Upload Job Queue. An unused Texture replaced before rendering may be discarded.
 
-Release Staging after Upload completes. The Submission retains Textures and Staging still in use by the GPU.
+The Submission retains Textures and Staging still in use by the GPU. After confirmed GPU completion the Renderer keeps at most one staging allocation of up to 4 MiB and frees the others. The idle allocation counts towards the renderer memory limit.
+
+The next upload takes ownership of the spare if it fits. Otherwise the Renderer frees the spare and allocates the requested size. Writes, transfers and statistics cover only the prefix used for the current upload. For non-coherent memory, extend the flush to the next `nonCoherentAtomSize` boundary or the end of the allocation.
 
 ## Resource Limits
 

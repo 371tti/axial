@@ -118,6 +118,27 @@ Both versions ran the same benchmark client. Times in µs, energy in J.
 
 **Decision** — Preserving multiple rectangles reduced Axial CPU time in every pair on both workloads. Recording alone increased for sparse updates, reversing the conclusion if taken in isolation. The GPU energy reduction observed above was inconsistent on retest. Early merging shortened recording time, but total CPU time varied in direction and GPU energy rose in every pair. Keep the current renderer. CPU time alone cannot establish CPU package or system energy savings.
 
+<a id="staging"></a>
+### Staging buffer reuse (`opt/staging-reuse`)
+
+Compared `d31aed8` with `0e660a1`. Even a partial image update used to allocate a Vulkan buffer and its memory for every upload. After GPU completion [the renderer keeps one buffer](buffers.md) of up to 4 MiB and reuses it if the next transfer fits. Pending and in-flight textures retain exclusive ownership of their buffers.
+
+RTX 4070 SUPER, Release, headless 1280×720 at 60 Hz. After warm-up each workload ran for 240 updates per interval, first before → after, then after → before with the workload order reversed. CPU time and NVML GPU energy sum both intervals per build. Each p95 measures a single interval from submission to GPU completion notification. Physical presentation is outside the interval.
+
+| Update | Total Axial CPU ms (before → after) | Notification p95 µs (before → after) | Whole GPU J (before → after) |
+|---|---:|---:|---:|
+| One row | 229.8 → 72.6 | 791 / 811 → 500 / 524 | 324.74 → 324.48 |
+| Two distant rows | 246.1 → 76.9 | 924 / 745 → 458 / 495 | 323.77 → 329.53 |
+| Variable row width | 224.1 → 70.5 | 734 / 805 → 496 / 553 | 330.66 → 328.29 |
+| Full frame | 675.5 → 243.2 | 1,171 / 1,137 → 579 / 663 | 340.93 → 331.12 |
+| 64 scattered patches | 311.4 → 112.0 | 913 / 933 → 537 / 465 | 334.64 → 330.29 |
+
+Run the fixed cases with `./test.sh bench damage-single damage-rows damage-sparse --loops 2 --energy nvidia:0`. Two temporary variants used the same client. The variable case changed 64×20 px at (16, 48) and cycled the declared width from 64 to 1,024 px in steps of 64. Full frames changed 1280×720 px.
+
+- **CPU and notification latency**　Across 2,400 updates, CPU time fell from 1,687.0 to 575.0 ms (−65.9%). Notification p95 fell in every pair. Upload bytes, pixels redrawn and draw counts matched.
+- **GPU and energy**　Full-frame GPU execution p95 rose from 176–177 to 183–185 µs. Total GPU energy went from 1,654.740 to 1,643.705 J (−0.7%) and rose for two rows. CPU package and system energy remain unmeasured. CPU time and notification latency are the reasons to consider this change.
+- **Alternatives**　In a separate variable-width trial of two runs of 120 updates, exact-size reuse took CPU time from 111.4 to 105.4 ms. Reuse by capacity took 33.5 ms and adding persistent mapping took 34.3 ms. Persistent mapping showed no consistent advantage, so each write still maps and unmaps the buffer.
+
 ## 5. Energy across nine workloads
 
 We compared `555ca9e` (before preserving multiple rectangles) with `8dd35ad` using the same test clients. Both used Release builds, headless 1280×720 at 60 Hz, a Core Ultra 9 285K and an RTX 4070 SUPER (620.85.02). We ran the builds back to back for each workload, reversing both workload and build order on the second pass. Each interval lasted about six seconds, with three loops for idle and damage and two for pointer and zoom. Startup and warm-up were excluded.

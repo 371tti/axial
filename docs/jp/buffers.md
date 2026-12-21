@@ -53,7 +53,9 @@ GPU Allocation は実際の利用完了後に再利用してよい。
 
 GPU Upload は Texture が初めて描画される Submission に含める。独立した Upload Job Queue は持たない。描画前に置き換えられた未使用 Texture は破棄できる。
 
-Upload 完了後は Staging を解放する。GPU が使用中の Texture と Staging は Submission が保持する。
+GPU が使用中の Texture と Staging は Submission が保持する。GPU 完了確認後、Renderer は割り当てサイズが 4 MiB 以下の Staging を最大 1 本だけ保持し、ほかを解放する。待機中の分も Renderer の総メモリ上限に含める。
+
+次の Upload で容量が足りれば、そのバッファを Texture に引き渡す。足りなければ解放して必要なサイズを確保する。書き込み・転送・統計の対象は今回使う先頭の範囲だけとする。非 Coherent メモリの Flush はその範囲を `nonCoherentAtomSize` の境界または割り当て末尾まで広げる。
 
 ## Resource Limits
 
