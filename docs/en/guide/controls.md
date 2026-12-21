@@ -1,8 +1,10 @@
 # Window controls
 
-[日本語](../../jp/guide/controls.md) · [Getting started](../guide.md) · [Change shortcuts](settings.md#shortcuts) · [Watch the 14-second demo](../../assets/axial-demo.gif)
+[日本語](../../jp/guide/controls.md) · [Getting started](../guide.md) · [Change shortcuts](settings.md#shortcuts)
 
 By default, either **Super** key acts as **Mod**. Left-click a window to select it. You can move, resize and close it from the keyboard even without a title bar.
+
+The [47-second walkthrough](../../assets/axial-controls.mp4) shows the keys in the lower right as you open a terminal, move it, resize it, minimize it and bring it back. The [18-second demo](../../assets/axial-demo.gif) covers Swap, zoom, and the WMC commands `move` and `call`.
 
 Each row shows the desktop before the action on the left and after it on the right. The **bright blue border** marks the focused window. The **light blue frame** shows the area you will see when you release Mod (the viewport).
 

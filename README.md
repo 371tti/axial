@@ -18,9 +18,22 @@ Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインスト�
   <a href="docs/README.md"><strong>ドキュメント / Documentation →</strong></a>
 </p>
 
-![設定画面で動きをプレビューし、Super でグリッドを見渡してから、Swap で端末と設定画面を入れ替え、WMC の move と call で作業場所を移す様子](docs/assets/axial-demo.gif)
+![設定画面と端末を Swap で入れ替え、WMC の move で移動。グリッドを見渡してカーソルの見本を拡大し、call で元の2枚を呼び寄せる様子](docs/assets/axial-demo.gif)
 
-**WMC** の `move` でウィンドウのある場所へ移動し、`call` で手元にほかのウィンドウを呼び寄せます。 [MP4 · 14秒 · 60 fps](docs/assets/axial-demo.mp4)
+**Super** を押しながらホイールでズーム、マウスで移動。キーを離すとその場所で等倍に戻ります。コマンドパレット（WMC）の `move` でウィンドウのある場所へ移動し、`call` でほかのウィンドウを手元に呼び寄せます。
+
+[紹介動画 / Demo · 18s](docs/assets/axial-demo.mp4) · [操作ガイド / Window controls · 47s](docs/assets/axial-controls.mp4)
+
+### Axial MCP
+
+![2つの MCP 接続で、左の Iris がアニメーションの長さを変更し、右の Atlas が端末で設定ファイルを確認する様子](docs/assets/axial-mcp.gif)
+
+同じデスクトップを別々のカーソルとキーボードで操作できます。**Iris** がアニメーションの長さを 425 ms から 1,000 ms に変え、**Atlas** が端末で `config.yaml` を読み直します。
+
+[MCP デモ / MCP demo · 12s](docs/assets/axial-mcp.mp4) · [使い方](docs/jp/guide/viewport.md#axial-mcp) · [Setup](docs/en/guide/viewport.md#axial-mcp)
+
+<details>
+<summary>スクリーンショット / Screenshots</summary>
 
 [![Super を押して見渡したデスクトップ。左の設定画面は Iris、右の端末は Atlas が別々の MCP 接続から操作している](docs/assets/screenshots/overview.png)](docs/assets/screenshots/overview.png)
 
@@ -41,3 +54,5 @@ Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインスト�
     </td>
   </tr>
 </table>
+
+</details>

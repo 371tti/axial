@@ -16,6 +16,8 @@ For GUI applications that discover seats only at startup, `preallocated_seats: 2
 
 A temporary viewport looks onto the same desktop. **With `--input`, an agent can also operate existing windows.** Choose a read-only share if the agent only needs to see your screen.
 
+In this [12-second demo of two MCP connections](../../assets/axial-mcp.mp4), Iris changes the animation duration in Settings and Atlas reads back the value from `config.yaml` in a terminal. Each connection uses its own seat and viewport.
+
 | Goal | Arguments to `axial-mcp` | First call |
 |---|---|---|
 | Show your current display | `--share-current` | `observe` pins the first shared display |
