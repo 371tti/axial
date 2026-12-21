@@ -6,7 +6,7 @@ use std::{
     slice,
 };
 
-use super::damage::DrawMask;
+use super::damage::{Area, DrawMask};
 use ash::vk;
 
 use super::{
@@ -122,12 +122,13 @@ impl Renderer {
                 return Err("aliased DMA-BUF capture destination".into());
             }
             let mask = if local {
-                let Some(bounds) = target.bounds(item.coverage()) else {
-                    continue;
-                };
-                redraw.iter().enumerate().fold(0, |mask, (i, area)| {
-                    mask | (DrawMask::from(area.intersects(bounds)) << i)
-                })
+                let mut mask = 0;
+                for bounds in item.coverage().filter_map(|rect| target.bounds(rect)) {
+                    for (i, area) in redraw.iter().enumerate() {
+                        mask |= DrawMask::from(area.intersects(bounds)) << i;
+                    }
+                }
+                mask
             } else {
                 1
             };
@@ -188,7 +189,7 @@ impl Renderer {
             }
             self.acquire(target, foreign);
             for (index, area) in redraw.iter().enumerate() {
-                draw_calls += self.draw(target, &draws, &sets, time, area.rect(), 1 << index);
+                draw_calls += self.draw(target, &draws, &sets, time, area, 1 << index);
             }
             match &copy {
                 Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, *region),
@@ -616,9 +617,10 @@ impl Renderer {
         draws: &[Draw<'_>],
         sets: &[vk::DescriptorSet],
         time: f32,
-        area: vk::Rect2D,
+        redraw: Area,
         bit: DrawMask,
     ) -> usize {
+        let area = redraw.rect();
         let mut draw_calls = 0;
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
@@ -731,12 +733,16 @@ impl Renderer {
                     std::slice::from_ref(set),
                     &[],
                 );
-                let rects = match &item.content {
-                    Content::Blur(regions) => regions.as_ref(),
-                    _ => slice::from_ref(&item.rect),
-                };
-                draw_calls += rects.len();
+                let rects = item.rects();
                 for &rect in rects {
+                    if rects.len() > 1
+                        && pipeline.bounded
+                        && item.transition.is_none()
+                        && !target.bounds(rect).is_some_and(|a| a.intersects(redraw))
+                    {
+                        continue;
+                    }
+                    draw_calls += 1;
                     let push = PushConstants { rect, ..push };
                     let bytes = slice::from_raw_parts(
                         (&push as *const PushConstants).cast::<u8>(),
