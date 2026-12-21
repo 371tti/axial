@@ -1,6 +1,6 @@
 # Damage optimization measurements
 
-[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance) · [Paint order prototype](#draw-order)
+[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance) · [Paint order prototype](#draw-order) · [Renderer comparison](#draw-order-gpu)
 
 ## Changes in v0.2.1
 
@@ -264,4 +264,24 @@ A single CPU benchmark binary used the drawing items, damage calculation and his
 
 ### Checking for missed changes
 
-A 12-pixel one-dimensional model used five item types, including different colors in identical rectangles and a simplified blur with a two-pixel radius. Lists of length 0–4 with repetition gave 781 lists and 609,961 transitions. Both methods covered every changed reference pixel. The prototype covered fewer pixels in 6,822 cases, the same number in 603,139 and more in zero. A pixel comparison against full rendering with actual shaders and rotation is still needed.
+A 12-pixel one-dimensional model used five item types, including different colors in identical rectangles and a simplified blur with a two-pixel radius. Lists of length 0–4 with repetition gave 781 lists and 609,961 transitions. Both methods covered every changed reference pixel. The prototype covered fewer pixels in 6,822 cases, the same number in 603,139 and more in zero. Running the same transitions through the implemented `Frame::capture_damage` also found zero missed changes.
+
+<a id="draw-order-gpu"></a>
+## 8. Offscreen composition after paint order changes (#128)
+
+`a8aa3d5` → `e34f32e` (`opt/draw-order-damage`). The renderer alternated between the two scene states on one target with the 4K layout from the [previous section](#draw-order). Patches updated 16×16 px of the last window. The Release binaries ran on logical CPU 20 of a Core Ultra 9 285K with an RTX 4070 SUPER and driver 620.85.02. Each case used 60 warm-up frames followed by 300 measured frames. Six paired runs alternated which binary ran first.
+
+| Case | Redraw px | Draw calls | CPU recording p95 µs | GPU p95 µs |
+|---|---:|---:|---:|---:|
+| Focus change | 614,400 → 4,064 | 50 → 16 | 20.55 → 12.49 | 9.14 → 4.56 |
+| Focus, 32 px overlap | 559,104 → 63,472 | 50 → 22 | 12.03 → 11.39 | 8.58 → 4.54 |
+| Raise, unchanged borders | 614,400 → 0 | 50 → 0 | 20.55 → 3.21 | 9.15 → 0.06 |
+| Insert/remove + patch | 614,400 → 61,764 | 47.5 → 3.5 | 20.42 → 7.21 | 11.14 → 5.89 |
+| Patch only | 324 → 324 | 1 → 1 | 5.41 → 5.44 | 5.07 → 5.06 |
+| Shift all items 1 px | 616,320 → 616,320 | 50 → 50 | 20.68 → 20.73 | 9.47 → 9.49 |
+| Reverse all windows | 614,400 → 614,400 | 50 → 50 | 20.97 → 21.06 | 9.10 → 9.18 |
+| Focus, 80 windows | 5,242,880 → 4,064 | 400 → 16 | 121.59 → 30.80 | 42.18 → 4.48 |
+
+Each column reports the median of six runs. Per run, pixels and draw calls are frame averages and times are p95. CPU timing spans composition preparation through command recording. GPU timing uses timestamp queries. Both times decreased in all six pairs for focus changes. A patch alone, a pan and a full reversal produced the same redraw areas and showed no speedup.
+
+The [offscreen suite](../../crates/axial-renderer/examples/offscreen.rs) exercised translucent overlap, different colors at identical bounds, targets of different ages, simultaneous insertion and recoloring, and reordering an item with disjoint blur regions. Every pixel matched a full repaint in all four orientations. Timing runs disabled readback and validation. Input-to-presentation latency and energy remain unmeasured, so adoption is pending.
