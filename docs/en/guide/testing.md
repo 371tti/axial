@@ -83,31 +83,31 @@ When all selected cases pass, the runner writes `totals.json` beside `report.jso
 
 Every `./test.sh bench` run reads the [Axial process CPU clock](https://man7.org/linux/man-pages/man3/clock_getcpuclockid.3.html) at the interval boundaries. `cpu_ns` sums Axial's threads and excludes the Python runner and test clients. `cpu_percent` divides CPU time by wall time. One fully occupied logical CPU is 100% and parallel work can exceed 100%. Deltas are in percentage points (pp).
 
-```sh
-./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --save target/before-power
-./test.sh bench idle damage-dense --energy nvidia:0 --loops 15 --compare target/before-power
-```
-
-`--loops` repeats the workload in the same session after one warm-up and measures one continuous interval. The default is one iteration. Omit `--energy` to leave the meters untouched. Repeat `--energy` to measure CPU package and GPU energy during the same run. The following example assumes `name` is `package-0` and the current user can read `energy_uj`. Omit any inaccessible meter. The benchmark never estimates energy from CPU time.
+Read CPU package energy from Linux [powercap](https://docs.kernel.org/power/powercap.html). Use `--energy cpu` with direct read access. When the counters require administrator access, run these commands from a terminal.
 
 ```sh
-cat /sys/class/powercap/intel-rapl:0/name
-./test.sh bench damage-rows damage-sparse --loops 15 \
-  --energy /sys/class/powercap/intel-rapl:0/energy_uj --energy nvidia:0
+./test.sh bench idle pointer --energy cpu:sudo --loops 3
+./test.sh bench --energy cpu:sudo --energy nvidia:0 --loops 3 --save target/before-power
+./test.sh bench --energy cpu:sudo --energy nvidia:0 --loops 3 --compare target/before-power
 ```
+
+`cpu:sudo` uses `sudo` once to open the selected `energy_uj` counters read-only. The privileged helper passes the file descriptors to the runner and exits before the build. File permissions stay unchanged. Run `test.sh` as your normal user so the build, Axial and tests run as that user.
+
+`--loops` repeats the workload in one session after one warm-up and measures a single interval. The default is one iteration. Repeat `--energy` for each meter. Omit it to leave all meters untouched. The benchmark never estimates energy from CPU time.
 
 | Example | Scope |
 |---|---|
+| `cpu` / `cpu:sudo` | One reading per RAPL `package-*`. Prefer `intel-rapl` over `intel-rapl-mmio` when both expose a package. Exclude subdomains such as `core` and `uncore` |
 | `nvidia:0` | All of GPU 0 in [NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html). Records the UUID. Check the index against the rendering GPU on multi-GPU hosts |
 | `/sys/class/powercap/intel-rapl:0/energy_uj` | One [powercap](https://www.kernel.org/doc/html/latest/power/powercap/powercap.html) zone. Check the adjacent `name` file |
 | `/sys/class/hwmon/hwmon2/energy1_input` | The selected [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) sensor |
 | `/sys/class/power_supply/BAT0/energy_now` | Estimated energy supplied by a discharging [battery](https://docs.kernel.org/power/power_supply_class.html). Keep it as the sole power source throughout the run |
 
-- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ alongside CPU time in `interval.json`. Remaining battery energy is negated. For each meter under `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable, stalled and decreasing counters fail the measurement. Extend the interval for coarse counters.
+- **Energy** — The runner reads the counter only at the two boundaries and saves monotonic timestamps and values in µJ alongside CPU time in `interval.json`. Remaining battery energy is negated. For each meter under `metrics.energy`, `joules` is the difference and `mean_watts` divides it by the seconds between readings. Unavailable and stalled counters fail the measurement. For `cpu` and `cpu:sudo`, the runner corrects a rollover. Keep consumption below half of `max_energy_range_uj` per interval. Deltas of half the range or more fail. Two samples cannot reliably detect resets or multiple wraps.
 - **Latency** — `completion_ns` runs from submission to CPU observation of GPU completion. `presentation_ns` runs from submission to physical PageFlip and is unavailable headless. Neither measures input-to-display latency.
 - **Processing and work** — Compare CPU recording time, GPU execution time, uploads, pixels redrawn and draw calls. Evaluate energy and latency with their own measurements.
 
-Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to package and GPU energy readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
+Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to package and GPU energy readings. Keep background services consistent and pause unrelated variable loads such as builds or video playback during comparisons. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 

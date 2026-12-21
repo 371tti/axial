@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import benchmark
+import rapl
 from tools.measurement import interval, meter
 
 
@@ -78,6 +80,32 @@ class Benchmark(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate meter"):
             with interval(os.getpid(), [str(package), str(package)]):
                 self.fail("duplicate counter accepted")
+
+    def test_package_selection_and_rollover(self):
+        for zone, name in [("intel-rapl:0", "package-0"), ("intel-rapl-mmio:0", "package-0"),
+                           ("intel-rapl:0:0", "core"), ("intel-rapl:1", "package-1"),
+                           ("intel-rapl:2", "psys")]:
+            path = self.out / zone
+            path.mkdir()
+            (path / "name").write_text(name)
+            (path / "energy_uj").write_text("9000000")
+            (path / "max_energy_range_uj").write_text("10000000")
+        zones = rapl.packages(self.out)
+        self.assertEqual(zones, {"package-0": self.out / "intel-rapl:0",
+                                 "package-1": self.out / "intel-rapl:1"})
+        with patch.object(rapl, "packages", return_value=zones), rapl.open_packages(False) as meters:
+            with interval(os.getpid(), [], meters) as window:
+                (zones["package-0"] / "energy_uj").write_text("500000")
+                (zones["package-1"] / "energy_uj").write_text("9500000")
+        (self.out / "interval.json").write_text(json.dumps(window))
+        values = benchmark.stats(self.out)["energy"]
+        self.assertEqual([v["joules"] for v in values.values()], [1.5, 0.5])
+        trace = next(iter(window["energy"].values()))
+        self.assertNotIn("fd", trace)
+        trace["end"]["uj"] = 8_000_000
+        (self.out / "interval.json").write_text(json.dumps(window))
+        with self.assertRaisesRegex(ValueError, "reset"):
+            benchmark.stats(self.out)
 
     def test_totals_use_selected_intervals_and_each_meters_elapsed_time(self):
         def case(seconds, cpu, joules):

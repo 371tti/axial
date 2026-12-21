@@ -8,7 +8,7 @@
 
 | Goal | Compare | Scope here |
 |---|---|---|
-| Energy | J for equal work, mean W at idle | Whole GPU through NVML. CPU and system energy unmeasured |
+| Energy | J for equal work, mean W at idle | Whole GPU through NVML. CPU package through RAPL in section 6 only. Whole-system energy unmeasured |
 | Latency | p95 from submission to completion notification | Includes waiting and delivery until the CPU observes GPU completion. Input to physical display unmeasured |
 | Processing time | CPU recording time, GPU execution time | CPU recording excludes SHM copies and rectangle handling at commit |
 | Work | Bytes uploaded, pixels redrawn, draw calls | Explains which operations changed |
@@ -152,3 +152,24 @@ Updating two distant rows on one Surface used to upload and redraw the unchanged
 | 64 dense | −7.7% | 0% | 19.8 → 20.1 |
 
 Each row covers 720 frames per build. Across all nine workloads, submissions went from 5,035 to 5,036, uploads from 6.23 to 0.68 GB and pixels redrawn from 2.229 to 0.849 billion. GPU timestamp intervals totaled 353.5 → 112.8 ms, saving about 0.24 seconds of GPU work over roughly 108 seconds of measurements. Zoom changed nearly the entire screen and averaged 34.3 → 34.3 µs on the GPU. Savings depend on the distribution of updates.
+
+<a id="cpu-energy"></a>
+
+## 6. Measuring the CPU package and GPU together (#84)
+
+The renderer from `d31aed8` ran in Release at 1280×720, 60 Hz, headless. We measured `package-0` of the Core Ultra 9 285K through `intel-rapl:0` and the RTX 4070 SUPER through NVML. Each workload ran three times after warm-up in a single continuous interval using `./test.sh bench --energy cpu:sudo --energy nvidia:0 --loops 3`.
+
+| Workload | Interval s | Axial CPU ms | CPU package J | Mean W | GPU J | Mean W |
+|---|---:|---:|---:|---:|---:|---:|
+| damage-callbacks | 6.023 | 22.35 | 123.39 | 20.47 | 223.29 | 37.05 |
+| damage-dense | 6.028 | 188.49 | 128.57 | 21.31 | 223.39 | 37.02 |
+| damage-rows | 6.022 | 177.16 | 138.48 | 22.97 | 225.49 | 37.41 |
+| damage-single | 6.031 | 169.97 | 127.64 | 21.16 | 227.45 | 37.68 |
+| damage-sparse | 6.029 | 252.30 | 129.09 | 21.40 | 221.05 | 36.65 |
+| damage-square | 6.033 | 173.93 | 123.48 | 20.46 | 223.54 | 37.04 |
+| idle | 6.001 | 0.25 | 113.31 | 18.87 | 218.56 | 36.40 |
+| pointer | 9.001 | 81.37 | 191.67 | 21.29 | 322.70 | 35.84 |
+| zoom | 9.001 | 95.54 | 196.78 | 21.85 | 319.88 | 35.52 |
+| **All intervals** | 60.170 | 1161.35 | 1272.42 | 21.14 | 2205.36 | 36.63 |
+
+The interval column measures workload duration. Power uses each meter’s own elapsed time, totaling 60.201 s for the CPU package and 60.205 s for the GPU. Axial CPU time sums all threads in the process. The package includes other processes too. This is a single-build baseline. Repeat under the same conditions in alternating order to evaluate an optimization.

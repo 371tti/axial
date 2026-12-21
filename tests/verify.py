@@ -1,7 +1,7 @@
 """Run the Axial verification suites from the repository root."""
 
 import argparse
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,7 @@ import tempfile
 import time
 
 import benchmark
+import rapl
 
 TARGET = Path(os.getenv("CARGO_TARGET_DIR", "target")).resolve()
 RESULTS = TARGET / "verification"
@@ -55,10 +56,10 @@ def environment(path, bench):
     return spec, extra, timeout
 
 
-def run_process(cmd, log, timeout, env):
+def run_process(cmd, log, timeout, env, pass_fds=()):
     # One process group per job, including any clients started by the script.
     with log.open("w") as stream:
-        proc = subprocess.Popen(cmd, env=env, start_new_session=True,
+        proc = subprocess.Popen(cmd, env=env, start_new_session=True, pass_fds=pass_fds,
                                 stdout=stream, stderr=subprocess.STDOUT)
         try:
             code = proc.wait(timeout=timeout)
@@ -81,10 +82,10 @@ def run_process(cmd, log, timeout, env):
     return "PASS"
 
 
-def run_session(kind, path, output, energy=(), loops=1):
+def run_session(kind, path, output, energy=(), loops=1, packages=None):
     bench = kind == "bench"
     spec, extra, timeout = environment(path, bench)
-    spec.update(energy=energy, loops=loops)
+    spec.update(energy=energy, loops=loops, packages=packages)
     binary = TARGET / ("release" if bench else "debug") / "axial"
     cmd = [sys.executable, "-EBu", "tools/headless.py", binary, path, output,
            json.dumps(spec), kind]
@@ -94,7 +95,8 @@ def run_session(kind, path, output, energy=(), loops=1):
         env.update(HOME=tmp, XDG_RUNTIME_DIR=tmp, XDG_CONFIG_HOME=tmp + "/config",
                    XDG_STATE_HOME=tmp + "/state", XDG_CACHE_HOME=tmp + "/cache",
                    XDG_DATA_HOME=tmp + "/data", DBUS_SESSION_BUS_ADDRESS="unix:path=" + tmp + "/bus")
-        return run_process(cmd, output / "run.log", timeout * loops, env)
+        fds = tuple(meter["fd"] for meter in (packages or {}).values())
+        return run_process(cmd, output / "run.log", timeout * loops, env, fds)
 
 
 def jobs(kind, args):
@@ -120,7 +122,7 @@ def jobs(kind, args):
     return {name: found[name] for name in names} if names else found
 
 
-def suite(kind, args):
+def suite(kind, args, resources):
     selected = jobs(kind, args)
     if args.list:
         for name in selected:
@@ -137,6 +139,12 @@ def suite(kind, args):
         missing = selected.keys() - baseline.keys()
         if missing:
             raise SystemExit(f"Missing from baseline: {', '.join(sorted(missing))}")
+    packages = None
+    if args.cpu:
+        try:
+            packages = resources.enter_context(rapl.open_packages(args.cpu == "cpu:sudo"))
+        except (OSError, ValueError) as error:
+            raise SystemExit(str(error)) from error
     if kind != "basic":
         cmd = ["cargo", "build", "--locked", "-p", "axial", "-p", "axial-wl",
                "--bins", "--example", "wayland_check"]
@@ -163,7 +171,7 @@ def suite(kind, args):
             if kind == "basic":
                 status = run_process(job.split(), directory / "run.log", 900, env)
             else:
-                status = run_session(kind, job, directory, args.energy, args.loops)
+                status = run_session(kind, job, directory, args.energy, args.loops, packages)
             if kind == "bench" and status == "PASS":
                 result["conditions"] = benchmark.conditions(job, directory, args.loops)
                 result["metrics"] = benchmark.stats(directory)
@@ -218,7 +226,8 @@ def main():
     parser.add_argument("--failed", action="store_true", help="repeat failed scripts")
     parser.add_argument("--gpu", action="store_true", help="include offscreen Vulkan in basic")
     parser.add_argument("--energy", action="append", default=[], metavar="METER",
-                        help="repeat for each nvidia:INDEX or sysfs energy counter path")
+                        help="cpu, cpu:sudo (open RAPL counters with sudo), nvidia:INDEX or sysfs path. "
+                             "Repeat for multiple meters")
     parser.add_argument("--loops", type=int, default=1,
                         help="benchmark iterations in one interval after warm-up")
     group = parser.add_mutually_exclusive_group()
@@ -240,8 +249,15 @@ def main():
     if args.gpu and args.suite != "basic":
         parser.error("--gpu is only valid for basic")
     kinds = ["basic", "case", "bench"] if args.suite == "all" else [args.suite]
-    results = [suite(kind, args) for kind in kinds]
-    return all(results)
+    cpu = [s for s in args.energy if s in ("cpu", "cpu:sudo")]
+    if len(cpu) > 1:
+        parser.error("select CPU energy once")
+    args.cpu = cpu[0] if cpu else None
+    if args.cpu:
+        args.energy.remove(args.cpu)
+    with ExitStack() as resources:
+        results = [suite(kind, args, resources) for kind in kinds]
+        return all(results)
 
 
 if __name__ == "__main__":

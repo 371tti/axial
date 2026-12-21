@@ -69,7 +69,7 @@ def process_clock(pid):
 
 
 @contextmanager
-def interval(pid, sources):
+def interval(pid, sources, packages=None):
     with ExitStack() as stack:
         readers = {}
         for request in sources:
@@ -77,6 +77,10 @@ def interval(pid, sources):
             if source in readers:
                 raise ValueError(f"duplicate meter: {source}")
             readers[source] = read
+        for name, package in (packages or {}).items():
+            if package["path"] in readers:
+                raise ValueError(f"duplicate meter: {name}")
+            readers[name] = lambda fd=package["fd"]: int(os.pread(fd, 64, 0))
         clock = process_clock(pid)
         counters = {name: {"start": _energy(read)} for name, read in readers.items()}
         cpu = time.clock_gettime_ns(clock)
@@ -86,4 +90,6 @@ def interval(pid, sources):
         data["cpu_ns"] = time.clock_gettime_ns(clock) - cpu
         for name, read in readers.items():
             counters[name]["end"] = _energy(read)
+        for name, package in (packages or {}).items():
+            counters[name].update(path=package["path"], max_energy_range_uj=package["max_energy_range_uj"])
         data["energy"] = counters

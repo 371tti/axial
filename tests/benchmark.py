@@ -58,7 +58,18 @@ def stats(output):
         a, b = reading["start"], reading["end"]
         if not a["at_ns"] <= start < end <= b["at_ns"]:
             raise ValueError(f"{source}: energy samples do not bracket the benchmark")
-        joules = (b["uj"] - a["uj"]) / 1e6
+        delta = b["uj"] - a["uj"]
+        if "max_energy_range_uj" in reading:
+            # Short intervals may cross the RAPL rollover. Treat an apparent
+            # jump of half a counter or more as ambiguous, not consumed energy.
+            limit = reading["max_energy_range_uj"]
+            if not (0 <= a["uj"] <= limit and 0 <= b["uj"] <= limit):
+                raise ValueError(f"{source}: reading outside RAPL range")
+            if delta < 0:
+                delta += limit
+            if 2 * delta >= limit:
+                raise ValueError(f"{source}: counter reset or ambiguous range, shorten the interval")
+        joules = delta / 1e6
         if joules <= 0:
             raise ValueError(f"{source}: energy counter stalled or reset, check source and interval")
         summary["energy"][source] = energy_result(joules, b["at_ns"] - a["at_ns"])

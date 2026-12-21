@@ -132,7 +132,8 @@ def run(binary, case, output, spec, bench):
             script = runpy.run_path(str(case / "test.py"))
             if bench and "warmup" in script:
                 script["warmup"](axial)
-            timing = measurement.interval(process.pid, spec["energy"]) if bench else nullcontext()
+            timing = (measurement.interval(process.pid, spec["energy"], spec["packages"])
+                      if bench else nullcontext())
             with timing as interval:
                 for _ in range(spec["loops"]):
                     if script["test"](axial) is not None:
