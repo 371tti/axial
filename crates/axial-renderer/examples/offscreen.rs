@@ -358,6 +358,14 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 40);
         renderer.invalidate(target);
         assert!(actual == renderer.render_offscreen(&mut source_state, target, &items, 0.)?);
+        // Removing and reinserting the first quad shifts the translucent layer
+        // in the list. Only the 4 × 5 pixels underneath it need repainting.
+        for visible in [&items[1..], &items[..]] {
+            let partial = renderer.render_offscreen(&mut source_state, target, visible, 0.)?;
+            assert_eq!(renderer.timing().expect("timing enabled").redraw_pixels, 20);
+            renderer.invalidate(target);
+            assert!(partial == renderer.render_offscreen(&mut source_state, target, visible, 0.)?);
+        }
         items[3].rect[0] = 1.;
         renderer.render_offscreen(&mut source_state, target, &items, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").upload_bytes, 4);

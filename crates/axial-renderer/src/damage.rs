@@ -197,11 +197,6 @@ impl Layer {
                 .zip(items)
                 .all(|(a, b)| *a == b.placement())
     }
-
-    fn remember(&mut self, items: &[DrawItem]) {
-        self.snapshot.clear();
-        self.snapshot.extend(items.iter().map(DrawItem::placement));
-    }
 }
 
 // Half-open pixel bounds, logical until the final rotation. Each bit of a draw mask names one
@@ -314,7 +309,7 @@ impl Layer {
         size: vk::Extent2D,
         pipelines: &[super::Pipeline],
     ) -> usize {
-        let old = &self.snapshot;
+        let old = &mut self.snapshot;
         let mut areas = Region::default();
         let mut count = 0;
         let mut changed = |rect| {
@@ -323,36 +318,37 @@ impl Layer {
                 areas.include(area);
             }
         };
-        // Retain a common suffix across insertions and removals.
-        let unchanged = |a: &Placement, b: &DrawItem| {
-            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && *a == b.placement()
+        // A different number of items can shift a suffix without changing its pixels.
+        let unchanged = |a: &Placement, b: &Placement| {
+            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && a == b
         };
         let suffix = old
             .iter()
             .rev()
             .zip(items.iter().rev())
-            .take_while(|(a, b)| unchanged(a, b))
+            .take_while(|(a, b)| unchanged(a, &b.placement()))
             .count();
-        if old.len() == suffix && items.len() == suffix {
-            return 0;
+        let before = old.len() - suffix;
+        let after = items.len() - suffix;
+        let paired = before.min(after);
+        for (previous, item) in old[..paired].iter_mut().zip(items) {
+            let next = item.placement();
+            if unchanged(previous, &next) {
+                continue;
+            }
+            if previous.patch(item, &mut changed).is_none() {
+                changed(previous.coverage());
+                changed(next.coverage());
+            }
+            *previous = next;
         }
-        for i in 0..old.len().max(items.len()) - suffix {
-            let a = old[..old.len() - suffix].get(i);
-            let b = items[..items.len() - suffix].get(i);
-            if a.zip(b).is_some_and(|(a, b)| unchanged(a, b)) {
-                continue;
+        if before != after {
+            let added = &items[paired..after];
+            for removed in old.splice(paired..before, added.iter().map(DrawItem::placement)) {
+                changed(removed.coverage());
             }
-            if a.zip(b)
-                .and_then(|(a, b)| a.patch(b, &mut changed))
-                .is_some()
-            {
-                continue;
-            }
-            if let Some(a) = a {
-                changed(a.coverage());
-            }
-            if let Some(b) = b {
-                changed(b.coverage());
+            for item in added {
+                changed(item.coverage());
             }
         }
 
@@ -366,7 +362,6 @@ impl Layer {
             }
             self.history.advance(areas);
         }
-        self.remember(items);
         count
     }
 
