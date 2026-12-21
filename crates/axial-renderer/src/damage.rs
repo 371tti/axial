@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId, Transition};
+use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId};
 
 pub(super) type DrawMask = u16;
 const MAX_RECTS: usize = DrawMask::BITS as usize;
@@ -93,26 +93,6 @@ pub struct Frame<'a> {
 // Retain geometry and immutable blur regions, never a texture or its buffer lease.
 type Placement = DrawItem<u64>;
 
-// Both endpoints bound every interpolated edge for a non-overshooting curve.
-// Compute this envelope before clipping: both endpoints can lie off screen.
-fn coverage(rect: [f32; 4], transition: Option<Transition>, blur: Option<&[[f32; 4]]>) -> [f32; 4] {
-    let mut bounds = blur
-        .and_then(|regions| regions.first().copied())
-        .unwrap_or(rect);
-    for [x, y, w, h] in blur
-        .into_iter()
-        .flatten()
-        .copied()
-        .chain(transition.map(|t| t.from))
-    {
-        let [a, b, c, d] = bounds;
-        let l = x.min(a);
-        let t = y.min(b);
-        bounds = [l, t, (x + w).max(a + c) - l, (y + h).max(b + d) - t];
-    }
-    bounds
-}
-
 impl DrawItem {
     fn placement(&self) -> Placement {
         Placement {
@@ -132,16 +112,32 @@ impl DrawItem {
     }
 }
 
+fn envelope([x, y, w, h]: [f32; 4], [a, b, c, d]: [f32; 4]) -> [f32; 4] {
+    let l = x.min(a);
+    let t = y.min(b);
+    [l, t, (x + w).max(a + c) - l, (y + h).max(b + d) - t]
+}
+
 impl<T> DrawItem<T> {
-    pub(super) fn coverage(&self) -> [f32; 4] {
-        coverage(
-            self.rect,
-            self.transition,
-            match &self.content {
-                Content::Blur(regions) => Some(regions),
-                _ => None,
-            },
-        )
+    pub(super) fn rects(&self) -> &[[f32; 4]] {
+        match &self.content {
+            Content::Blur(regions) => regions,
+            _ => std::slice::from_ref(&self.rect),
+        }
+    }
+
+    // Blur fragments share one backdrop, but the gaps between them never sample it.
+    // Bound both endpoints of a transition before clipping to the output.
+    pub(super) fn coverage(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
+        self.rects().iter().map(|&rect| match self.transition {
+            Some(t) => envelope(rect, t.from),
+            None => rect,
+        })
+    }
+
+    // When the blur itself moves, rebuild its shared backdrop in one pass.
+    fn bounds(&self) -> [f32; 4] {
+        self.coverage().reduce(envelope).unwrap_or(self.rect)
     }
 }
 
@@ -349,10 +345,10 @@ impl Layer {
                 continue;
             }
             if let Some(a) = a {
-                changed(a.coverage());
+                changed(a.bounds());
             }
             if let Some(b) = b {
-                changed(b.coverage());
+                changed(b.bounds());
             }
         }
 
@@ -431,8 +427,8 @@ fn blurs(items: &[DrawItem], size: vk::Extent2D) -> impl Iterator<Item = (Area, 
     items
         .iter()
         .filter(|i| matches!(i.content, Content::Blur(_)))
-        .filter_map(move |item| {
-            let [x, y, w, h] = item.coverage();
+        .flat_map(DrawItem::coverage)
+        .filter_map(move |[x, y, w, h]| {
             Some((
                 bounds(size, [x - 2., y - 2., w + 4., h + 4.])?,
                 bounds(size, [x, y, w, h])?,
@@ -450,11 +446,8 @@ impl Frame<'_> {
         // Switching modes paints or erases the entire cursor footprint, even
         // when the pointer hasn't moved. Older positions are covered above.
         if cursors.is_some() != self.revision.1.is_some() {
-            for item in &layer.snapshot {
-                if let Some(area) = bounds(
-                    self.source.extent,
-                    coverage(item.rect, item.transition, None),
-                ) {
+            for rect in layer.snapshot.iter().map(DrawItem::bounds) {
+                if let Some(area) = bounds(self.source.extent, rect) {
                     areas.include(area);
                 }
             }

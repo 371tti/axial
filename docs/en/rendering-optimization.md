@@ -90,3 +90,20 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
 
 Avoid periodic wakeups for measurement. Preserve image quality, resolution, input responsiveness, output cadence and [synchronization and lifetimes](buffers.md). Keep the smallest change with a demonstrated benefit.
+
+## Disjoint backdrop blur fragments (#93)
+
+A single bounding box for all fragments of a Surface made changes in the gaps copy the backdrop. For background changes, check each fragment with a two-pixel margin and reconstruct only affected regions. Keep the fragments together when the blur itself moves. Splitting moving fragments increased GPU time from about 10 µs to 84 µs for 16 fragments, so we discarded that variant.
+
+We compared `d31aed8` with the prototype on an RTX 4070 SUPER in a 1280×720 offscreen Release build. One item has two columns of 104×32 px fragments. A 16×16 px rectangle behind it moves one pixel left or right. The movement tests shift all 53×32 px fragments in a 16-column grid by one pixel. Each run measured 300 frames after 31 warm-up frames. We reversed the order for a second run. Each column shows the per-frame mean.
+
+| Change | Redrawn px | Draws | CPU recording µs | GPU µs |
+|---|---:|---:|---:|---:|
+| Between 2 fragments | 45,360 → 272 | 4 → 2 | 3.41 → 1.96 | 9.00 → 2.71 |
+| Between 16 fragments | 424,620 → 272 | 18 → 2 | 4.18 → 2.51 | 17.06 → 2.67 |
+| Behind 1 of 16 fragments | 424,620 → 3,888 | 18 → 3 | 4.18 → 4.10 | 17.15 → 7.96 |
+| Between 32 fragments | 858,060 → 272 | 34 → 2 | 5.08 → 3.07 | 24.57 → 2.70 |
+| Move 16 fragments | 43,092 | 18 | 4.18 → 5.04 | 10.16 → 10.60 |
+| Move 256 fragments | 815,157 | 258 | 18.49 → 29.96 | 39.88 → 41.89 |
+
+Sparse background changes benefit most. Moving every fragment together still adds CPU cost for individual checks. Frequency on real panels and energy use remain unmeasured. The `offscreen` check compares partial and full rendering pixel by pixel at all rotations.

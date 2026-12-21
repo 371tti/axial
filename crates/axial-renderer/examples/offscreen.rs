@@ -466,16 +466,40 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.remove_offscreen(reference);
 
         let mut layers = [
-            DrawItem::new([30., 20., 5., 5.], Content::Solid([1., 0., 0., 1.])),
+            DrawItem::new([60., 47., 5., 5.], Content::Solid([1., 0., 0., 1.])),
             DrawItem::new(
                 [21., 15., 10., 20.],
-                Content::Blur([[21., 15., 10., 20.]].into()),
+                Content::Blur([[21., 15., 10., 20.], [90., 75., 6., 8.]].into()),
             ),
             DrawItem::new(
                 [29., 15., 16., 20.],
                 Content::Blur([[29., 15., 16., 20.]].into()),
             ),
         ];
+        // A change between two fragments of the same blur needs no backdrop.
+        renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        layers[0].rect[0] += 1.;
+        let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        assert_eq!(
+            renderer.timing().expect("timing enabled").redraw_pixels,
+            6 * 5
+        );
+        renderer.invalidate(target);
+        assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+
+        layers[0].rect = [92., 76., 5., 5.];
+        let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        renderer.invalidate(target);
+        assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+
+        // Moving the blur itself must not multiply backdrop copies per fragment.
+        layers[1].content = Content::Blur([[22., 15., 10., 20.], [91., 75., 6., 8.]].into());
+        let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        assert_eq!(renderer.timing().expect("timing enabled").redraw_rects, 1);
+        renderer.invalidate(target);
+        assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+
+        layers[0].rect = [30., 20., 5., 5.];
         for t in [0., 0.5, 1.] {
             layers[0].transition = Some(Transition {
                 from: [5., 20., 5., 5.],
