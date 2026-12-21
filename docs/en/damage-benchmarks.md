@@ -82,6 +82,8 @@ As a check on variability, two consecutive 240-frame runs of `damage-dense` on t
 
 ### Early merging (current → T=512 and k=4)
 
+The `opt/damage-premerge` branch isolates this experiment. It estimates the extra area for consecutive input rectangles and allows up to 512 pixels or a quarter of the smaller area, whichever is lower. Run `./test.sh bench damage-near damage-sparse` to compare a four-pixel gap with scattered updates. The parent of the implementation commit contains the same benchmarks. Use `--save` there and `--compare` on the trial build.
+
 Row-major order, start at (32, 32), gaps of 4 px. Times in µs, energy in J.
 
 | Rectangle and grid | Upload B/frame | Δ mean CPU recording | Δ GPU p95 | Δ completion p95 | Δ GPU energy |

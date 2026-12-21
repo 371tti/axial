@@ -247,10 +247,26 @@ pub(super) struct Region(pub SmallVec<[[u32; 4]; 1]>);
 
 impl Region {
     pub fn new(rects: &[[u32; 4]]) -> Self {
+        let Some((&first, rest)) = rects.split_first() else {
+            return Self::default();
+        };
         let mut region = Self(SmallVec::with_capacity(rects.len().min(MAX_RECTS)));
-        for &rect in rects {
-            region.include(Area(rect));
+        // Try consecutive input rectangles before searching the whole region.
+        // The estimate is exact for disjoint boxes. include still resolves overlaps.
+        let mut pending = Area(first);
+        for &rect in rest {
+            let next = Area(rect);
+            let merged = pending.union(next);
+            let (a, b) = (pending.pixels(), next.pixels());
+            let extra = (merged.pixels() - a).saturating_sub(b);
+            if extra <= 512.min(a.min(b) / 4) {
+                pending = merged;
+            } else {
+                region.include(pending);
+                pending = next;
+            }
         }
+        region.include(pending);
         region
     }
 
