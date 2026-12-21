@@ -37,8 +37,8 @@
   - [x] 同一イベント処理内で Layout と DrawList を共有し、カーソル条件や状態が変わったら再計算する。Idle Inhibitor は Layout を共有し、被覆を別途判定する。
   - [x] 片方のモニターだけを操作しても両画面の表示が正常に保たれる。
   - [x] #84 で静止と通知だけを比較。描画に使わなかった Layout・DrawList の構築を出力別に集計する。
-  - [ ] `./test.sh bench pointer zoom` で入力 dispatch と次の描画期限の間に破棄される Layout・DrawList を切り分ける。`inspect` の重複が実負荷で有意な場合だけ Core の需要判定を変更する。旧位置の消去、再表示、アニメーション終端、通知・取得要求を落とさない。差がなければ常駐キャッシュや新たな無効化状態を増やさず終了する。
-  - [ ] 実機で複数画面の片側のみ更新し、非更新側の CPU 時間・提出数、Idle Inhibitor の可視性判定コスト、画面消灯の抑止と解除を確認する。
+  - [x] `./test.sh bench pointer zoom` で次の描画期限までに破棄される Layout・DrawList を切り分ける。変更理由だけを保留する案を [#92 の比較](docs/jp/rendering-optimization.md#viewport-の描画前の再計算92) に分離。静止・通知・最後の入力後の提出を確認する。
+  - [ ] 実機で複数画面の片側のみ更新し、非更新側の CPU 時間・提出数、Idle Inhibitor の可視性判定コスト、画面消灯の抑止と解除を確認する。旧位置の消去、再表示、アニメーション終端と取得要求を確認し、保留の効果が小さければ採用しない。
 
 - [ ] **#87 P1 Surface の変更領域を描画先まで伝える**　[surface.rs](crates/axial-wl/src/wayland/surface.rs)・[部分合成](docs/jp/rendering.md#部分合成)
   - [x] `damage` と `damage_buffer` を Commit 単位で確定する。Surface 座標と Buffer 座標を区別し、Scale・Transform・切り出し・ズーム・出力回転を反映して外側に丸める。移動・削除では旧領域も含める。

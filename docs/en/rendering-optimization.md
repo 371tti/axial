@@ -90,3 +90,17 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
 
 Avoid periodic wakeups for measurement. Preserve image quality, resolution, input responsiveness, output cadence and [synchronization and lifetimes](buffers.md). Keep the smallest change with a demonstrated benefit.
+
+## Repeated work before drawing a Viewport (#92)
+
+On `opt/viewport-demand`, each output retains only the reasons for cursor and WM changes while the GPU is busy, a page flip is pending or the next headless frame is not due. Once drawing is possible, Axial compares the latest state with the last composition. Input handling, Surface updates and checks on captured Viewports proceed immediately. Layouts and draw lists never persist across dispatches.
+
+We compared the trial with its branch point `d31aed8` in Release, headless at 1280×720 and 60 Hz on an RTX 4070 SUPER. We reversed build and workload order on the second pass. Each workload ran for three seconds per pass. The 240 Hz variant used the same coordinate sequence as `pointer`, sending 240 commands per second for one second of warm-up and three seconds of measurement. The table sums both passes. Preparation time includes Layout and DrawList construction for submitted frames and unused inspections (`inspect`).
+
+| Workload | Unused pairs built | Preparation ms | Submissions |
+|---|---:|---:|---:|
+| Pointer | 354 → 0 | 1.039 → 0.644 | 360 → 360 |
+| Zoom | 346 → 0 | 2.547 → 2.344 | 360 → 359 |
+| Pointer (240 Hz input) | 362 → 0 | 0.827 → 0.541 | 360 → 360 |
+
+Idle and callback-only runs had zero submissions on either build. In a separate 10 Hz test, two moves 25 ms apart followed by silence produced a second submission about 100 ms after the first on both builds. Eliminating unused work saved less than 0.4 ms of preparation per six-second workload. Zoom differed by one submission within the measurement interval. Effects on process time and energy remain inconclusive. Keep the trial separate pending multi-display measurements.
