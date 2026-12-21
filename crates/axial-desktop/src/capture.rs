@@ -32,6 +32,10 @@ use wayland_protocols::{
         zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 as Dmabuf,
     },
 };
+
+// DMA-BUF uses DRM fourcc identifiers. wl_shm assigns XRGB8888 the value 1.
+const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+
 #[derive(Default)]
 struct State {
     size: Option<[u32; 2]>,
@@ -78,7 +82,7 @@ impl Dispatch<session::ExtImageCopyCaptureSessionV1, ()> for State {
                 s.device = device.try_into().ok().map(u64::from_ne_bytes)
             }
             session::Event::DmabufFormat { format, modifiers }
-                if format == Format::Xrgb8888 as u32 =>
+                if format == DRM_FORMAT_XRGB8888 =>
             {
                 s.modifier = modifiers.first_chunk().copied().map(u64::from_ne_bytes);
             }
@@ -166,7 +170,7 @@ impl Capture {
             let buffer = params.create_immed(
                 width as i32,
                 height as i32,
-                Format::Xrgb8888 as u32,
+                DRM_FORMAT_XRGB8888,
                 params::Flags::empty(),
                 qh,
                 (),
