@@ -677,21 +677,16 @@ impl<W: WindowManager> Runtime<W> {
             }
         };
         let frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
-        let region = self
+        let regions = self
             .control
-            .copy_region(source, frame.revision, |old| frame.capture_damage(old));
+            .copy_regions(source, frame.revision, |old| frame.capture_damage(old));
         if let Some(dst) = destination {
-            self.renderer.render_to_dmabuf(
-                frame,
-                time,
-                dst,
-                region.expect("GPU copy has a destination"),
-            )
-        } else if region.is_none() && !local {
+            self.renderer.render_to_dmabuf(frame, time, dst, &regions)
+        } else if regions.is_empty() && !local {
             self.renderer.render(frame, time)
         } else {
             self.renderer
-                .read_region(frame, time, if local { None } else { region })
+                .read_regions(frame, time, (!local).then_some(regions.as_slice()))
                 .map(|_| ())
         }
     }
@@ -758,11 +753,10 @@ impl<W: WindowManager> Runtime<W> {
         frame: axial_renderer::Readback,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        let region = frame.region;
-        let result = self.renderer.with_readback(frame, |id, pixels| {
+        let result = self.renderer.with_readback(frame, |id, parts| {
             self.control
-                .finish_screencopy(output, timestamp.map(|at| (region, pixels, at)));
-            self.controls.local_readback(output, id, pixels)
+                .finish_screencopy(output, timestamp.map(|at| (parts, at)));
+            self.controls.local_readback(output, id, &parts[0].1)
         });
         match result {
             Ok(Some(local)) => self.controls.complete(output, Ok(local)),

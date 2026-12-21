@@ -21,11 +21,11 @@
 | 箇所 | 判断と削減対象 | 守る条件 |
 |---|---|---|
 | [Core の描画需要](../../crates/axial-core/src/runtime/demand.rs) | 対象 Viewport に描画・取得・通知のどれが必要か。同一イベント処理内で Layout と DrawList を再利用する | 通知だけなら GPU を起こさない。移動前の領域、再表示、アニメーションの最終状態を落とさない |
-| [WL の Commit](../../crates/axial-wl/src/wayland/surface/damage.rs) | 座標系別に有限個の要求を保持し、確定した UV で画像座標に変換してクリップする | 要求が上限を超えても変更は捨てない。同期子 Surface の中間状態が失われた場合は全面更新する |
+| [WL の Commit](../../crates/axial-wl/src/wayland/damage.rs) | 座標系別に有限個の要求を保持し、確定した UV で画像座標に変換してクリップする | 要求が上限を超えても変更は捨てない。同期子 Surface の中間状態が失われた場合は全面更新する |
 | [Texture の取り込み](../../crates/axial-renderer/src/lib.rs) | 再利用可能な SHM 画像だけ部分転送する。矩形列を一つの Staging に詰め、コピー命令をまとめる | Commit 時に SHM を読み、初回使用時に GPU へ送る。新規画像は全面初期化する。DMA-BUF の利用権は Commit ごとに守る |
 | [合成履歴](../../crates/axial-renderer/src/damage.rs) | 形状と UV が同じ標準描画では各矩形を投影する。移動時は旧位置と新位置を含める | 画像と合成の世代は独立。Content と Cursor も独立。履歴不足や取得元の変更は全面更新する |
 | [描画命令](../../crates/axial-renderer/src/commands.rs) | 描画先の世代から必要範囲を求め、実際に読む画像と交差する項目だけを準備する | 半透明の二重描画を防ぐ。統合で新たに触れた Blur の入力まで範囲を広げる。GPU 完了時に描画先の世代を進める |
-| [画面取得](../../crates/axial-wl/src/wayland/screencopy.rs) | 前回の成功以降の変更と取得先が申告する不足領域を合わせる。複数矩形コピーの効果は別に測る | 取得元の変更通知と実際のコピー範囲を区別する。`ready` 成功時にだけ取得履歴を進める。空の再描画範囲でも必要なコピー・同期は行う |
+| [画面取得](../../crates/axial-wl/src/wayland/screencopy.rs) | 前回の成功以降の変更と取得先が申告する不足領域を合わせる。合成と同じ矩形統合を使い、1 命令で複数領域を転送する。[取得の比較](damage-benchmarks.md#capture) | 取得元の変更通知と実際のコピー範囲を区別する。`ready` 成功時にだけ取得履歴を進める。空の再描画範囲でも必要なコピー・同期は行う |
 
 ### 最小の変更単位
 

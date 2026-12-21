@@ -292,7 +292,7 @@ impl RenderTarget {
         bounds(self.logical_extent(), rect).map(|area| self.rotate(area))
     }
 
-    fn rotate(&self, Area([x0, y0, x1, y1]): Area) -> Area {
+    pub(super) fn rotate(&self, Area([x0, y0, x1, y1]): Area) -> Area {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         Area(match self.rotation {
             Rotation::Normal => [x0, y0, x1, y1],
@@ -467,9 +467,9 @@ impl Frame<'_> {
         areas
     }
 
-    pub fn capture_damage(&self, previous: Revision) -> Option<[u32; 4]> {
-        let Area([l, t, r, b]) = self.damage(Some(previous)).iter().reduce(Area::union)?;
-        Some([l, t, r - l, b - t])
+    /// Half-open logical bounds since the session's last successful capture.
+    pub fn capture_damage(&self, previous: Option<Revision>) -> SmallVec<[[u32; 4]; 1]> {
+        self.damage(previous).0
     }
 
     pub(super) fn redraw(&self, target: &RenderTarget) -> Region {

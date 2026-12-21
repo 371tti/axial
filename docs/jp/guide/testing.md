@@ -75,6 +75,10 @@ def test(axial):
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
 
+`./test.sh bench capture-rows` は離れた 2 行を共有します。静止中に新しい画像が届かないことを確認し、再開から 60 回の取得を測ります。[session.yaml](../../../tests/benchmarks/capture-rows/session.yaml) の `AXIAL_TEST_CAPTURE` で `shm`（既定）、`dmabuf`（転送のみ）、`av1`（転送と符号化）を選べます。後者 2 つは RD の Vulkan Video エンコーダーを初期化します。ネットワーク接続は不要です。
+
+`Capture` 行の GPU p95 はコピーを含む提出全体の時間です。合成も含みます。AV1 の符号化呼び出しにかかった時間は `run.log` の `encode_ns` に 60 回分の合計として記録します。
+
 `--save` は新規ディレクトリに結果と生データを保存します。`--compare` は CPU・GPU・ドライバー・ケースファイル・反復数・計測器の組み合わせが一致した場合に「今回 − 保存値」を表示します。JSON 内の時間は ns です。合否は計測の成否を示します。
 
 選択したケースがすべて成功すると、`report.json` の隣に合計の `totals.json` を保存します。`--compare` では保存側も今回の選択分だけを集計します。起動と準備を除き、計測器ごとに電力量を合計し、その計測器の合計秒数で割って平均 W を求めます。測定範囲が重なる可能性があるため、異なる計測器の値は足しません。CPU 使用率も合計 CPU 時間を合計経過時間で割って求めます。

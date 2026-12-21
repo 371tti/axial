@@ -207,15 +207,22 @@ fn check_capture(renderer: &mut Renderer) -> Result<(), Box<dyn Error>> {
                 scene.prepare(renderer, target, &items[..1], None)
             };
             if !visible {
-                assert_eq!(frame.capture_damage(clean), None);
+                assert!(frame.capture_damage(Some(clean)).is_empty());
             } else if x == 3 {
-                assert_eq!(frame.capture_damage(start), Some([0, 3, 5, 2]));
+                assert_eq!(
+                    frame.capture_damage(Some(start)).as_slice(),
+                    &[[0, 3, 5, 5]]
+                );
             } else if x == 12 {
-                assert_eq!(frame.capture_damage(start), Some([0, 0, 147, 103]));
+                assert_eq!(
+                    frame.capture_damage(Some(start)).as_slice(),
+                    &[[0, 0, 147, 103]]
+                );
             }
-            renderer.read_region(frame, 0., None)?;
+            renderer.read_regions(frame, 0., None)?;
             let pending = readback(renderer)?;
-            renderer.with_readback(pending, |_, pixels| {
+            renderer.with_readback(pending, |_, parts| {
+                let pixels = &parts[0].1;
                 for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                     let cursor =
                         visible && (x..x + 2).contains(&(i % 147)) && (3..5).contains(&(i / 147));
@@ -514,19 +521,22 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         }
 
         let source = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
-        let area = [12, 17, 19, 9];
-        renderer.read_region(
+        let areas = [[12, 17, 31, 26], [50, 12, 57, 25]];
+        renderer.read_regions(
             source_state.prepare(&renderer, target, &layers, None),
             0.,
-            Some(area),
+            Some(&areas),
         )?;
         let frame = readback(&mut renderer)?;
-        assert_eq!(frame.region, area);
-        renderer.with_readback(frame, |_, cropped| {
-            assert_eq!(cropped.len(), 19 * 9 * 4);
-            for (y, row) in cropped.as_chunks::<{ 19 * 4 }>().0.iter().enumerate() {
-                let offset = ((17 + y) * width as usize + 12) * 4;
-                assert_eq!(row, &source[offset..offset + row.len()]);
+        renderer.with_readback(frame, |_, parts| {
+            assert!(parts.iter().map(|p| p.0).eq(areas));
+            for &([x, y, r, b], ref pixels) in parts {
+                let pitch = (r - x) as usize * 4;
+                assert_eq!(pixels.len(), pitch * (b - y) as usize);
+                for (i, row) in pixels.chunks_exact(pitch).enumerate() {
+                    let offset = ((y as usize + i) * width as usize + x as usize) * 4;
+                    assert_eq!(row, &source[offset..offset + pitch]);
+                }
             }
         })?;
     }

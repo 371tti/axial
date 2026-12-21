@@ -33,6 +33,8 @@ def stats(output):
             if row["event"] == "submit":
                 frame, submitted = row["frame"], int(row["at_ns"])
                 row["gpu_ns"] = gpu[frame]["gpu_ns"]
+                # Includes composition in the same submission as the capture.
+                row["capture_gpu_ns"] = row["gpu_ns"] if int(row["copy_bytes"] or 0) else ""
                 row["completion_ns"] = int(gpu[frame]["at_ns"]) - submitted
                 row["presentation_ns"] = presented[frame] - submitted if frame in presented else ""
                 frames[row["viewport"]].append(row)
@@ -65,7 +67,7 @@ def stats(output):
     for view in sorted(frames.keys() | flips.keys() | inspected.keys()):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
-        for key in ("layout_ns", "list_ns", "record_ns", "gpu_ns", "completion_ns",
+        for key in ("layout_ns", "list_ns", "record_ns", "gpu_ns", "capture_gpu_ns", "completion_ns",
                     "presentation_ns", "redraw_pixels",
                     "upload_bytes", "copy_bytes", "damage_rects", "redraw_rects", "draw_calls"):
             values = sorted(int(r[key]) for r in samples if r[key] != "")
@@ -85,7 +87,9 @@ def conditions(case, output, loops):
     with (output / "run.log").open(errors="replace") as log:
         device = next(line.strip() for line in log if line.startswith("Axial Vulkan:"))
     files = [case / "session.yaml", case / "config.yaml", case / "test.py"]
-    if case.name.startswith("damage-"):
+    if case.name == "capture-rows":
+        files.append(Path("crates/axial-rd-server/examples/capture_check.rs"))
+    if case.name.startswith("damage-") or case.name == "capture-rows":
         files.extend([case.parent / "damage.py",
                       Path("crates/axial-wl/examples/wayland_check/damage.rs")])
     inputs = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files if f.exists()}
@@ -178,3 +182,6 @@ def display_metrics(metrics, *, delta=False):
         if "redraw_pixels_total" in data:
             print(f"{prefix}  Work  {data['redraw_pixels_total']:,} px, "
                   f"{data['draw_calls_total']:,} draws, {data['upload_bytes_total']:,} B uploaded")
+        if data.get("copy_bytes_total"):
+            print(f"{prefix}  Capture  {data['copy_bytes_total']:,} B copied, "
+                  f"submission GPU p95 {p95('capture_gpu')}")

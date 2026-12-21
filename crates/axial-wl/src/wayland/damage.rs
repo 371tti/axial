@@ -1,9 +1,41 @@
 use smallvec::SmallVec;
 
-// The transform is only known at commit. Bound client work in each coordinate
-// space independently. Extra requests enlarge the last box and are never lost.
+// Bound pending requests in each coordinate space. Excess requests enlarge
+// the last rectangle. The committed extent determines the final clipping.
 const MAX_REQUESTS: usize = 64;
-type Pending = SmallVec<[[i32; 4]; 1]>;
+
+#[derive(Default)]
+pub(super) struct Pending(SmallVec<[[i32; 4]; 1]>);
+
+impl Pending {
+    pub fn add(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let (r, b) = (x.saturating_add(w), y.saturating_add(h));
+        if self.0.len() < MAX_REQUESTS {
+            self.0.push([x, y, r, b]);
+        } else {
+            let [l, t, u, v] = &mut self.0[MAX_REQUESTS - 1];
+            *l = x.min(*l);
+            *t = y.min(*t);
+            *u = r.max(*u);
+            *v = b.max(*v);
+        }
+    }
+
+    pub fn clipped(self, size: [u32; 2]) -> impl Iterator<Item = [u32; 4]> {
+        self.0.into_iter().filter_map(move |rect| clip(rect, size))
+    }
+}
+
+fn clip([x, y, r, b]: [i32; 4], [width, height]: [u32; 2]) -> Option<[u32; 4]> {
+    let x = x.max(0) as u32;
+    let y = y.max(0) as u32;
+    let r = (r.max(0) as u32).min(width);
+    let b = (b.max(0) as u32).min(height);
+    (x < r && y < b).then_some([x, y, r, b])
+}
 
 #[derive(Default)]
 pub(super) struct Damage {
@@ -13,24 +45,12 @@ pub(super) struct Damage {
 
 impl Damage {
     pub fn add(&mut self, buffer: bool, x: i32, y: i32, w: i32, h: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let boxes = if buffer {
+        let pending = if buffer {
             &mut self.buffer
         } else {
             &mut self.surface
         };
-        let (r, b) = (x.saturating_add(w), y.saturating_add(h));
-        if boxes.len() < MAX_REQUESTS {
-            boxes.push([x, y, r, b]);
-        } else {
-            let [l, t, u, v] = &mut boxes[MAX_REQUESTS - 1];
-            *l = x.min(*l);
-            *t = y.min(*t);
-            *u = r.max(*u);
-            *v = b.max(*v);
-        }
+        pending.add(x, y, w, h);
     }
 
     pub fn resolve(
@@ -39,26 +59,14 @@ impl Damage {
         ([w, h], inverted): ([u32; 2], bool),
         uv: [[f32; 2]; 4],
     ) -> SmallVec<[[u32; 4]; 1]> {
-        let clip = |[x, y, r, b]: [i32; 4], [width, height]: [u32; 2]| {
-            let x = x.max(0) as u32;
-            let y = y.max(0) as u32;
-            let r = (r.max(0) as u32).min(width);
-            let b = (b.max(0) as u32).min(height);
-            (x < r && y < b).then_some([x, y, r, b])
-        };
-        let buffer = self
-            .buffer
-            .into_iter()
-            .filter_map(|r| clip(r, [w, h]))
-            .map(|[l, t, r, b]| {
-                if inverted {
-                    [l, h - b, r, h - t]
-                } else {
-                    [l, t, r, b]
-                }
-            });
-        let surface = self.surface.into_iter().filter_map(|rect| {
-            let [l, t, r, b] = clip(rect, size)?;
+        let buffer = self.buffer.clipped([w, h]).map(|[l, t, r, b]| {
+            if inverted {
+                [l, h - b, r, h - t]
+            } else {
+                [l, t, r, b]
+            }
+        });
+        let surface = self.surface.clipped(size).filter_map(|[l, t, r, b]| {
             // Buffer transforms are axis permutations and reflections. Opposite
             // corners suffice, including for a cropped and scaled source.
             let map = |x: u32, y: u32| {

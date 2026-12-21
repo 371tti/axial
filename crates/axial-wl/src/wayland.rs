@@ -39,6 +39,7 @@ mod activation;
 mod constraints;
 mod decoration;
 pub use decoration::Decorations;
+mod damage;
 mod dmabuf;
 mod foreign;
 mod gestures;

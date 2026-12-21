@@ -81,7 +81,7 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
                         [0., 1., 0., 1.]
                     }),
                 };
-                renderer.read_region(scene.prepare(&renderer, id, &[mark], None), 0., None)?;
+                renderer.read_regions(scene.prepare(&renderer, id, &[mark], None), 0., None)?;
             }
             let start = Instant::now();
             let frame = loop {
@@ -100,7 +100,8 @@ pub fn probe(path: &Path, name: Option<&str>, hz: Option<u32>) -> Result<()> {
                 } else {
                     [0, 255, 0, 255]
                 };
-                let mismatch = renderer.with_readback(image, |_, bytes| {
+                let mismatch = renderer.with_readback(image, |_, parts| {
+                    let bytes = &parts[0].1;
                     let pixels = bytes.as_chunks::<4>().0;
                     bytes.len() != w * h * 4
                         || pixels.chunks_exact(w).enumerate().any(|(y, row)| {

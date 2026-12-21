@@ -2,7 +2,7 @@
 
 [日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance)
 
-**In use** — Textures and composition retain up to 16 rectangles and 8 generations. Merge overlaps, unions with no extra area, and overflow at the limit. Merging nearby inputs early remains experimental.
+**In use** — Textures and composition retain up to 16 rectangles and 8 generations. Merge overlaps, unions with no extra area, and overflow at the limit. The renderer also [reuses staging buffers](#staging), [updates blur locally](rendering-optimization.md#disjoint-backdrop-blur-fragments-93) and [copies multiple capture regions](#capture). Merging nearby inputs early remains experimental.
 
 ## Separate the outcomes
 
@@ -173,3 +173,22 @@ Updating two distant rows on one Surface used to upload and redraw the unchanged
 | 64 dense | −7.7% | 0% | 19.8 → 20.1 |
 
 Each row covers 720 frames per build. Across all nine workloads, submissions went from 5,035 to 5,036, uploads from 6.23 to 0.68 GB and pixels redrawn from 2.229 to 0.849 billion. GPU timestamp intervals totaled 353.5 → 112.8 ms, saving about 0.24 seconds of GPU work over roughly 108 seconds of measurements. Zoom changed nearly the entire screen and averaged 34.3 → 34.3 µs on the GPU. Savings depend on the distribution of updates.
+
+<a id="capture"></a>
+## 6. Capture copy regions (`opt/capture-damage`)
+
+The same capture client compared one bounding rectangle (`82c4046`) with multiple rectangles (`89fff6a`). Both builds used the DRM `XR24` format for DMA-BUF. [capture-rows](guide/testing.md#comparing-performance) ran in Release on an RTX 4070 SUPER at 1280×720, 60 Hz, headless. After the first capture, warm-up and 120 ms idle, each interval covered 60 updates × 5 loops starting at resume. Run order was before, after, after, before.
+
+Both builds redrew 55,000 px for the two rows. The old copy included the unchanged gap and covered 777,500 px. Passing separate regions in one command reduced all three modes from **3,110,000 to 220,000 B per capture (−92.9%)**. A separate single-row control used 110,000 B in both builds over two runs of 60 captures each.
+
+| Mode | GPU p95 µs for submissions with copies (before → after, two runs each) | Whole GPU energy in J (before → after, two intervals combined) |
+|---|---:|---:|
+| SHM | 225.7 / 231.5 → 50.0 / 48.0 | 384.285 → 376.392 |
+| DMA-BUF | 67.9 / 72.6 → 49.3 / 59.2 | 383.899 → 382.437 |
+| DMA-BUF + AV1 | 62.0 / 65.6 → 45.0 / 52.2 | 389.975 → 388.651 |
+
+The GPU timing includes composition. Separately, average elapsed time per AV1 encoder call increased from 1.695 / 1.658 to 1.720 / 1.801 ms. Networking and decoding were outside the test. NVML totals for all three modes were 1,158.159 → 1,147.480 J (−0.9%). Small differences between DMA-BUF and AV1 runs leave the power benefit uncertain. The main reasons to consider this change are reduced SHM transfer volume and GPU time.
+
+Readback regions matched the corresponding pixels of a full capture, including rotated outputs. A separate headless check alternated two padded SHM buffers and submitted a wrong-sized buffer for rejection partway through. All nine captures matched the full frame and preserved row padding. Destination-only corruption was repaired while damage events after the first capture covered only the two source rows. Live Portal, RD receiver and lock transitions still need checking.
+
+With another Viewport of the same size present, each scoped capture connection advertised exactly one `wl_output`. One session alternated two XR24 DMA-BUFs. Alternating one and two scene updates per capture prevented stale pixels from matching by coincidence. On the fifth request the client destroyed the frame immediately after flushing and requested a full replacement. For nine captures in each cursor mode, every RGB pixel read through Vulkan matched a full SHM capture in the same mode. The opposite mode differed by 187 pixels. The test did not establish whether a GPU transfer was active at destruction.

@@ -28,13 +28,16 @@ class Benchmark(unittest.TestCase):
                 ("submit", 120, 0, 2, ""), ("submit", 180, 1, 3, ""), ("gpu", 190, "", 2, 10),
                 ("gpu", 210, "", 3, 0), ("flip", 240, 0, 2, ""), ("end", 250, "", "", ""),
             ]:
-                writer.writerow(dict(event=event, at_ns=at, viewport=view, frame=frame, gpu_ns=gpu))
+                writer.writerow(dict(event=event, at_ns=at, viewport=view, frame=frame, gpu_ns=gpu,
+                                     copy_bytes=64 if event == "submit" and frame == 2 else 0))
 
     def test_latency_follows_submissions(self):
         views = benchmark.stats(self.out)["views"]
         self.assertEqual(views["0"]["completion_ns_total"], 70)
         self.assertEqual(views["0"]["presentation_ns_p95"], 120)
         self.assertEqual(views["0"]["flips"], 0)
+        self.assertEqual(views["0"]["capture_gpu_ns_p95"], 10)
+        self.assertNotIn("capture_gpu_ns_p95", views["1"])
         self.assertEqual(views["1"]["gpu_ns_p95"], 0)
         self.assertEqual(views["1"]["completion_ns_p95"], 30)
         self.assertNotIn("presentation_ns_p95", views["1"])
