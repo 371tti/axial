@@ -34,6 +34,26 @@ Share the representation of what changed and which generation each consumer has 
 - Textures and composition layers use the same `History`. Project individual rectangles in generation order. Keep images and client references out of history.
 - Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
 
+<a id="snapshot"></a>
+### Updating composition snapshots and reviewing duplicate paths (#115)
+
+**Pending a merge decision.** On `opt/reduce-render-state` (`d31aed8` → `a5de234`), each [composition layer](../../crates/axial-renderer/src/damage.rs) updates changed placements as it detects them. This removes the second pass that rebuilt the entire snapshot. Insertions and removals preserve the matching tail and replace only the range that grew or shrank. Time-dependent shaders always count as changed.
+
+- **Kept the tail comparison.** Removing and reinserting a 4×5 px quad underneath a translucent layer redrew 10,609 px without the comparison and 20 px with it. The [regression check](../../crates/axial-renderer/examples/offscreen.rs) compares the result against a full repaint in all four rotations.
+- **Dropped the shared visibility experiment.** Sharing the set of visible surfaces between Core scheduling and Wayland output notifications changed CPU time with 24 windows from 71.25 to 69.59 ms, then from 69.45 to 71.17 ms in reverse order. This did not justify coupling output publication and removal to the rendering lifecycle.
+- **Kept distinct entry points.** Explicitly restoring a minimized window via a key binding, WMC or MCP restores focus. A shell state request leaves focus alone. Both use the same [placement logic](../../crates/axial-wm/src/placement.rs). RD uses DMA-BUF and MCP uses cursor-free SHM through the same [capture code](../../crates/axial-desktop/src/capture.rs). Physical page flips and test readbacks of a specific frame have separate completion requirements.
+
+Two comparisons in opposite order on an RTX 4070 SUPER, release build, 1280×720 at 60 Hz, headless.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Composition preparation with one of 73 items moving | 733–738 ns | 554–559 ns |
+| Composition preparation with one of 241 items moving | 3,026–3,044 ns | 1,871–1,890 ns |
+| Total Axial CPU time across seven cases | 633 ms | 638 ms |
+| Whole-GPU energy over the same intervals (NVML) | 1,299 J | 1,293 J |
+
+Preparation times are medians over seven batches of repeated `prepare` calls and same-revision damage queries. The middle solid quad moved back and forth by 1 px. No GPU commands were submitted in that measurement. The end-to-end cases were `damage-single`, `damage-rows`, `damage-sparse`, `damage-callbacks`, `pointer`, `zoom` and a single strip updated in the frontmost of 24 windows. Submissions went from 1,678 to 1,679. Across six pointer runs including follow-ups, median CPU time rose from 22.41 to 24.05 ms and median p95 completion notification latency rose from 447 to 458 µs. The local saving has yet to translate into a measurable energy or responsiveness improvement.
+
 ## Upload and composition results
 
 The renderer at `555ca9e` and the 16-region version used the same [SHM client](../../crates/axial-wl/examples/wayland_check/damage.rs) on an RTX 4070 SUPER in a release build, headless at 1280×720 and 60 Hz, for 120 iterations each. A separate pixel comparison checks correctness against full composition.
