@@ -1,0 +1,62 @@
+# Rendering energy use and feature retirement (proposal)
+
+[日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
+
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. This is an experiment plan. Composition currently allows 8 rectangles and keeps 8 generations. Both a 16-rectangle limit and a merge threshold remain open questions.
+
+## Decide what earns its place
+
+| Scope | Reason to keep it | When that reason goes away |
+|---|---|---|
+| Correctness | Pixel accuracy, synchronization, resource lifetimes, input or access control | Replace it when a simpler design provides the same guarantees |
+| User-facing features | A concrete workflow or environment would lose a useful capability | Check who uses it, what alternatives cover and what removal would break. Consolidate duplicate paths and retire features that add no distinct value |
+| Performance-only branches, caches and settings | Removing them measurably hurts the same workload by enough to justify the extra state and maintenance | When the difference falls within run-to-run variation, keep the simpler version. Remove experimental switches, obsolete paths and their settings |
+
+Mark unavailable measurements as unverified. Defer new optimizations without evidence. Evaluate existing features against concrete use cases. Avoid permanent experiment flags and usage tracking.
+
+## Where decisions belong
+
+Share the representation of what changed and which generation each consumer has applied. Each operation decides locally when it can skip work.
+
+| Owner | Decision and work saved | Invariant |
+|---|---|---|
+| [Core demand](../../crates/axial-core/src/runtime/demand.rs) | Distinguish drawing, capture and notification needs per Viewport. Reuse Layout and DrawList within the dispatch batch | Callbacks alone need no GPU work. Keep old bounds, newly exposed content and the final animation state |
+| [WL commit](../../crates/axial-wl/src/wayland/surface/damage.rs) | Bound pending requests per coordinate space. Transform and clip to image coordinates using the committed UVs | Cover every change even at capacity. Refresh in full when an intermediate synchronized subsurface attachment was superseded |
+| [Texture import](../../crates/axial-renderer/src/lib.rs) | Patch reusable SHM images only. Pack the rectangles into one staging buffer and issue one copy command | Read SHM at commit and upload on first use. Fully initialize new images. Preserve each DMA-BUF commit's lease |
+| [Composition history](../../crates/axial-renderer/src/damage.rs) | Project each rectangle for standard draws with unchanged geometry and UVs. Include both positions on moves | Track texture and composition revisions independently, likewise Content and Cursors. Refresh in full when history is insufficient or the source changes |
+| [Command recording](../../crates/axial-renderer/src/commands.rs) | Compute damage since the target's revision. Prepare only intersecting draws and sampled images | Blend each pixel once per item. Expand to cover inputs of blurs newly reached by merging. Advance the target revision at GPU completion |
+| [Capture](../../crates/axial-wl/src/wayland/screencopy.rs) | Combine source changes since the last successful frame with damage declared for the destination. Measure multi-region copies separately | Distinguish reported source damage from the copy footprint. Advance capture history only on successful `ready`. Preserve required copies and synchronization even with no redraw |
+
+### Smallest useful changes
+
+- Pass a list of half-open rectangles `[left, top, right, bottom]` between WL and Renderer through Core. Distinguish unknown damage on a new attachment, no attachment and no changes since the same revision.
+- Combine the existing `Area` and `include` in a Renderer-local `Region`. Store the common single rectangle inline. Resolve overlaps and merge at no extra area. At capacity, combine the incoming rectangle with the one adding the least area. This depends on input order. Avoid exhaustive search.
+- Once textures and layers store changes in the same format, replace `History<T>` with a single `History`. Consume past rectangles in sequence and remove the bounding box reduction across generations. Keep images and client references out of history.
+- Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
+
+## Estimating merge cost
+
+The limit bounds worst-case work. Evaluate voluntary merges below the limit separately. First measure multiple damage rectangles at a limit of 8, then change only the limit to 16. Keep history depth fixed.
+
+The table gives areas produced by `include` at `091a69c` with only the limit changed. Place 24 × 24 px rectangles in 4 columns and 4 rows, starting at the top left in row-major or column-major order. The calculation excludes filtering, blur, rendering time and power consumption.
+
+| Horizontal × vertical spacing between origins and insertion order | Limit 1 | Limit 8 | Limit 16 |
+|---|---:|---:|---:|
+| 26 × 26 px, row-major | 10,404 | 9,600 | 9,216 |
+| 960 × 540 px, row-major | 4,774,176 | 108,288 | 9,216 |
+| 960 × 540 px, column-major | 4,774,176 | 188,928 | 9,216 |
+
+Divide the extra pixels by the number of rectangles eliminated. Going from 16 to 8 costs 48 px per rectangle in the dense case and 12,384 px in the sparse row-major case. **This measures the cost of merging.** The acceptable cost requires measurement.
+
+1. For the same operation and pixel format, compare two separate rectangles with their bounding box. Hold the original area constant and vary only the gap to locate the crossover. Vary uploads and composition independently.
+2. Choose a conservative threshold `T` in pixels per rectangle at the upper end of the range where merging consistently helps. Let ΔA be the extra area and ΔN the number of rectangles eliminated. Allow voluntary merges only when `ΔA ≤ T × ΔN`. Reuse the existing extra-area calculation without adding an exhaustive search.
+3. This approximation assumes comparable work per pixel. If merging samples another texture or introduces a blur, area alone is inconclusive. Initially skip voluntary merges in those cases. Remove the rule if a threshold fails to help consistently across representative workloads. Retain merges required for capacity and correctness.
+
+## Comparison order and stopping conditions
+
+1. **Measure the full interval.** Extend [existing aggregation](../../tests/benchmark.py) with totals. Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
+2. **Change one variable at a time.** Compare the current 1 rectangle per Surface and 8 for composition, then 8 throughout, then 16 throughout. Include two distant rows in one commit, dense and sparse updates, different insertion orders, alternating targets, different scales, transparency and blur. Check pixel equality against full draws, reuse and release first. Keep 8 if larger inputs or accumulated generations show no benefit. Test the threshold separately at the chosen limit.
+3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Defer persistent caches, occlusion tests and RD-specific paths.
+4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
+
+Avoid periodic wakeups for measurement. Preserve image quality, resolution, input responsiveness, output cadence and [synchronization and lifetimes](buffers.md). Keep the smallest change with a demonstrated benefit.

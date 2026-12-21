@@ -2,7 +2,7 @@
 
 [日本語](../jp/rendering.md)
 
-[Architecture](architecture.md) · [World and Rect](wm.md#world-and-rect) · [GPU Synchronization](buffers.md) · [Rendering Schedule](frames.md)
+[Architecture](architecture.md) · [World and Rect](wm.md#world-and-rect) · [GPU Synchronization](buffers.md) · [Rendering Schedule](frames.md) · [Energy optimization proposal](rendering-optimization.md)
 
 ## Composition
 
