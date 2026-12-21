@@ -116,18 +116,23 @@ pub fn exercise(
         while client.busy[i] {
             queue.blocking_dispatch(client)?;
         }
-        let (x, y) = [(0, 0), (W - 1, H - 1)][i];
-        let offset = (y * STRIDE + x * 4) as usize;
-        image.swap(offset + 1, offset + 2);
-        use std::os::unix::fs::FileExt;
-        file.write_all_at(&image, (i as i32 * SLOT + 16) as u64)?;
         client.busy[i] = true;
         surface.attach(Some(&buffers[i]), 0, 0);
-        if i == 0 {
-            surface.damage_buffer(x, y, 1, 1)
-        } else {
-            surface.damage(x, y, 1, 1)
+        for (index, (x, y)) in [(0, 0), (W - 1, H - 1)].into_iter().enumerate() {
+            // Finish with both coordinate spaces in the very same commit.
+            if step < 4 && index != i {
+                continue;
+            }
+            let offset = (y * STRIDE + x * 4) as usize;
+            image.swap(offset + 1, offset + 2);
+            if index == 0 {
+                surface.damage_buffer(x, y, 1, 1);
+            } else {
+                surface.damage(x, y, 1, 1);
+            }
         }
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(&image, (i as i32 * SLOT + 16) as u64)?;
         surface.commit();
         queue.roundtrip(client)?;
         checkpoint("updated")?;

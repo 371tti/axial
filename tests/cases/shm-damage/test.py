@@ -53,9 +53,9 @@ def test(axial):
     for step in range(6):
         print("next", file=client.stdin, flush=True)
         assert client.stdout.readline().strip() == "updated"
-        x, y = corners[step % 2]
-        offset = (y * image.width + x) * 4
-        expected[offset:offset + 4] = bytes((0, 255, 0, 255) if step // 2 % 2 == 0 else (0, 0, 255, 255))
+        for x, y in (corners if step >= 4 else [corners[step % 2]]):
+            offset = (y * image.width + x) * 4
+            expected[offset+1], expected[offset+2] = expected[offset+2], expected[offset+1]
         actual = seat.capture().pixels
         if actual != expected:
             differences = [i for i in range(0, len(actual), 4) if actual[i:i+4] != expected[i:i+4]]

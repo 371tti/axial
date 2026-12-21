@@ -401,6 +401,20 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.orient_scanout([reference, ids[0]], rotation);
         for i in 0..7 {
             let held = (i == 4).then(|| image.clone());
+            // Two commits before the next submission. The second must
+            // initialize a fresh image and still report the first change.
+            if i == 6 {
+                let start = (8 * 16 + 1) * 4;
+                pixels[start..start + 4].fill(255);
+                image = renderer.upload_shm(
+                    16,
+                    16,
+                    format,
+                    Some((&mut image, &[[1, 8, 2, 9]])),
+                    |_, dest| Ok(dest.write_copy_of_slice(&[255; 4])),
+                )?;
+            }
+            let full_upload = held.is_some() || i == 6;
             if i >= 2 {
                 let rects = [[i, 2, i + 1, 3], [14 - i, 12, 15 - i, 13]];
                 let colors = [0xFF0000FFu32.to_le_bytes(), 0xFF00FF00u32.to_le_bytes()];
@@ -414,7 +428,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
                     format,
                     Some((&mut image, &rects)),
                     |areas, dest| {
-                        if held.is_some() {
+                        if full_upload {
                             assert_eq!(areas, [[0, 0, 16, 16]]);
                             Ok(dest.write_copy_of_slice(&pixels))
                         } else {
@@ -433,9 +447,9 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             )?;
             if i >= 2 {
                 let timing = renderer.timing().expect("timing enabled");
-                assert_eq!(timing.upload_bytes, if held.is_some() { 1024 } else { 8 });
+                assert_eq!(timing.upload_bytes, if full_upload { 1024 } else { 8 });
                 assert!(timing.redraw_pixels < 96 * 96);
-                assert_eq!(timing.redraw_rects, 2);
+                assert_eq!(timing.redraw_rects, if i == 6 { 3 } else { 2 });
             }
             // A new composition on a third image leaves both target histories intact.
             let full = renderer.upload_texture(16, 16, format, &pixels)?;
