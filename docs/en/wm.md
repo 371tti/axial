@@ -168,7 +168,7 @@ Each action combines its exact modifiers in `shortcuts` with the shared directio
 | Move the Viewport | `pan` | Mod |
 | Move to a boundary | `pan_boundary` | Mod + Shift |
 | Move the Window with the Viewport | `carry` | Mod + Ctrl |
-| Swap a region or move to the outer edge | `swap` | Mod + Ctrl + Shift |
+| Move to a neighbor, align corners or swap regions | `swap` | Mod + Ctrl + Shift |
 | Resize | `resize` | Mod + Alt |
 | Resize to a boundary | `resize_boundary` | Mod + Alt + Shift |
 | Directional focus | `focus` | Mod + Ctrl + Alt |
@@ -186,15 +186,27 @@ Keyboard resize treats horizontal and vertical axes independently and fixes the 
 
 ### Swap
 
-**Mod + Ctrl + Shift + Arrow** exchanges the focused normal Window with an adjacent region. Each press or repeat uses the target Rects in the World. Exclude minimized, maximized and fullscreen Windows. Ignore Viewport boundaries.
+**Mod + Ctrl + Shift + Arrow** moves or swaps the focused normal Window. Each press or repeat uses the target Rects in the World. Exclude minimized, maximized and fullscreen Windows. Include Windows outside the Viewport and ignore Viewport boundaries.
 
-1. **Select candidates.** For horizontal moves, require positive overlap with the focused Window's vertical span. For vertical moves, require positive horizontal overlap. Exclude rows or columns that only touch this span at an endpoint. Include Windows outside the Viewport.
-2. **Find the region.** Extend a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Choose the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Several Windows may form one side. Interior gaps are allowed.
-3. **Swap.** Advance the focused Window by the depth of the region. Move all Windows inside back by the width of the focused Window (height for vertical moves). Both distances must be whole grid steps. Preserve sizes, relative positions within the group, stacking order and focus.
+A Window ahead must overlap the focused Window’s vertical span for a horizontal move, or its horizontal span for a vertical move, by a positive length. A single shared corner does not count as a shared edge. Apply only the first matching rule.
 
-**Moving to the outer edge.** If the focused Window already overlaps a candidate or the swap conditions fail, move only the focused Window. Align its trailing edge with the farthest outer edge in the requested direction, rounding the displacement outward to whole grid steps. Skip any intervening gaps. Stay still if there are no candidates ahead or overlapping the focused Window.
+1. **The leading edge touches a neighbor.** Try to swap with the adjacent region. If the swap fails, stay in place.
+2. **There is a gap ahead.** Move until the leading edge touches the first Window ahead. Check for a swap on the next input.
+3. **There is no Window ahead.** Each Window touching a side parallel to the movement contributes its own stopping point. Align the two leading edges. From that position, another step in the same direction aligns the moving Window’s trailing edge with the neighbor’s leading edge so only their corners touch. Keep the boundaries between neighboring Windows in the same row or column. Stay in place if there is no candidate.
 
-In both cases apply the [directional focus](#directional-focus) visibility rules to the new Rect of the focused Window.
+**Swap region.** Extend a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Choose the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Several Windows may form one side. Interior gaps are allowed. Advance the focused Window by the depth of the region. Move all Windows inside back by the width of the focused Window (height for vertical moves). Both distances must be whole grid steps. Preserve sizes, relative positions within the group, stacking order and focus.
+
+**Example.** Place A to the right of B. Place C, the same size as A, directly above B with their left edges aligned. Press Right three times on C. It aligns with B’s right edge, moves directly above A, then touches A at a single corner. Pressing Down immediately after the second step swaps C and A.
+
+```text
+┌───┐                 ┌───┐                 ┌───┐                 ┌───┐
+│ C │                 │ C │                 │ C │                 │ C │
+├───┴───┬───┐     ┌───┴───┼───┐     ┌───────┼───┤     ┌───────┬───┼───┘
+│   B   │ A │  →  │   B   │ A │  →  │   B   │ A │  →  │   B   │ A │
+└───────┴───┘     └───────┴───┘     └───────┴───┘     └───────┴───┘
+```
+
+After moving or swapping, apply the [directional focus](#directional-focus) visibility rules to the new Rect of the focused Window.
 
 ### Directional Focus
 
