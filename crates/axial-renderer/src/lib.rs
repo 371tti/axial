@@ -13,7 +13,7 @@ use resource::{Buffer, Image};
 use smallvec::{SmallVec, smallvec};
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     error::Error,
     mem::MaybeUninit,
@@ -418,6 +418,8 @@ pub struct Renderer {
     next_frame_id: u64,
     timestamps: Option<vk::QueryPool>,
     timing: Option<SubmissionTime>,
+    // A pending upload moves this buffer into its Texture until GPU completion.
+    spare_staging: Cell<Option<Buffer>>,
     readback_buffers: HashMap<usize, Buffer>,
 }
 
@@ -486,6 +488,7 @@ impl Texture {
 
     fn new(
         vulkan: &Rc<Vulkan>,
+        spare: Option<Buffer>,
         width: u32,
         height: u32,
         format: TextureFormat,
@@ -496,8 +499,7 @@ impl Texture {
             return Err("texture exceeds Vulkan image dimension limit".into());
         }
         let image = Image::texture(vulkan, vk::Extent2D { width, height })?;
-        let mut staging = Buffer::new(vulkan, len, vk::BufferUsageFlags::TRANSFER_SRC)?;
-        staging.fill(fill)?;
+        let staging = Buffer::stage(vulkan, spare, len, fill)?;
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
@@ -609,7 +611,7 @@ impl Renderer {
             descriptor_pool: vk::DescriptorPool::null(),
             sampler: vk::Sampler::null(),
             backdrop: None,
-            white_texture: Texture::new(&vulkan, 1, 1, TextureFormat::Xrgb8888, |dest| {
+            white_texture: Texture::new(&vulkan, None, 1, 1, TextureFormat::Xrgb8888, |dest| {
                 Ok(dest.write_copy_of_slice(&[255; 4]))
             })?,
             command_pool: vk::CommandPool::null(),
@@ -620,6 +622,7 @@ impl Renderer {
             next_frame_id: 0,
             timestamps: None,
             timing: None,
+            spare_staging: Cell::default(),
             readback_buffers: Default::default(),
             vulkan,
         };
@@ -637,6 +640,7 @@ impl Renderer {
         previous: Option<(&mut TextureRef, &[[u32; 4]])>,
         fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
+        let spare = self.spare_staging.take();
         let full = [0, 0, width, height];
         let Some((old, rects)) = previous.filter(|(t, rects)| {
             t.size() == [width, height]
@@ -644,7 +648,7 @@ impl Renderer {
                 && *rects != [full]
                 && t.image.belongs_to(&self.vulkan)
         }) else {
-            return Texture::new(&self.vulkan, width, height, format, |dst| {
+            return Texture::new(&self.vulkan, spare, width, height, format, |dst| {
                 fill(&[full], dst)
             });
         };
@@ -682,17 +686,14 @@ impl Renderer {
                     region
                 })
                 .collect();
-            let mut staging = Buffer::new(
-                &self.vulkan,
-                len as usize,
-                vk::BufferUsageFlags::TRANSFER_SRC,
-            )?;
-            staging.fill(|dst| fill(&damage.0, dst))?;
+            let staging = Buffer::stage(&self.vulkan, spare, len as usize, |dst| {
+                fill(&damage.0, dst)
+            })?;
             texture.staging.replace(Some((staging, regions)));
             texture.history.advance(damage);
             Ok(old.clone())
         } else {
-            let mut next = Texture::new(&self.vulkan, width, height, format, |dst| {
+            let mut next = Texture::new(&self.vulkan, spare, width, height, format, |dst| {
                 fill(&[full], dst)
             })?;
             Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(damage);
@@ -710,7 +711,7 @@ impl Renderer {
         if pixels.len() != byte_len(width, height)? {
             return Err("texture pixels must contain exactly width * height * 4 bytes".into());
         }
-        Texture::new(&self.vulkan, width, height, format, |dest| {
+        self.upload_shm(width, height, format, None, |_, dest| {
             Ok(dest.write_copy_of_slice(pixels))
         })
     }
@@ -1101,8 +1102,14 @@ impl Renderer {
             .get_mut(&submission.target)
             .expect("pending target")
             .revision = submission.revision;
+        // Retain one completed upload within the renderer-owned memory budget.
+        const MAX_SPARE_STAGING_BYTES: u64 = 4 * 1024 * 1024;
         for texture in &submission.textures {
-            texture.staging.take();
+            if let Some((buffer, _)) = texture.staging.take()
+                && buffer.allocation_size() <= MAX_SPARE_STAGING_BYTES
+            {
+                self.spare_staging.set(Some(buffer));
+            }
         }
         for semaphore in &submission.sync_semaphores {
             unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
