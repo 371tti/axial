@@ -1,6 +1,6 @@
 # Window controls
 
-[日本語](../../jp/guide/controls.md) · [Getting started](../guide.md) · [Change shortcuts](settings.md#shortcuts)
+[日本語](../../jp/guide/controls.md) · [Getting started](../guide.md) · [Change shortcuts](settings.md#shortcuts) · [Watch the 14-second demo](../../assets/axial-demo.gif)
 
 By default, either **Super** key acts as **Mod**. Left-click a window to select it. You can move, resize and close it from the keyboard even without a title bar.
 

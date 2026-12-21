@@ -1,6 +1,6 @@
 # ウィンドウの操作
 
-[English](../../en/guide/controls.md) · [使い始める](../guide.md) · [キーを変更する](settings.md#ショートカット)
+[English](../../en/guide/controls.md) · [使い始める](../guide.md) · [キーを変更する](settings.md#ショートカット) · [操作デモを見る（14秒）](../../assets/axial-demo.gif)
 
 **Mod** は既定で左右どちらかの **Super** キーです。操作したいウィンドウを左クリックします。タイトルバーがなくても、移動・リサイズ・終了はすべてキーボードから操作できます。
 

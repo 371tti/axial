@@ -18,6 +18,10 @@ Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインスト�
   <a href="docs/README.md"><strong>ドキュメント / Documentation →</strong></a>
 </p>
 
+![設定画面で動きをプレビューし、Super でグリッドを見渡してから、Swap で端末と設定画面を入れ替え、WMC の move と call で作業場所を移す様子](docs/assets/axial-demo.gif)
+
+**WMC** の `move` でウィンドウのある場所へ移動し、`call` で手元にほかのウィンドウを呼び寄せます。 [MP4 · 14秒 · 60 fps](docs/assets/axial-demo.mp4)
+
 [![Super を押して見渡したデスクトップ。左の設定画面は Iris、右の端末は Atlas が別々の MCP 接続から操作している](docs/assets/screenshots/overview.png)](docs/assets/screenshots/overview.png)
 
 **Super** を押すと、ほかの Viewport の枠が見えます。左の **Design** と右の **Editor** は MCP で開いた作業画面です。[枠と同じ色のカーソル](docs/assets/screenshots/mcp-cursors.png)に、それぞれを操作する Seat の名前（Iris、Atlas）が付きます。
