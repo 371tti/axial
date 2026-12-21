@@ -11,9 +11,9 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 > [!WARNING]
 > **GPU compatibility in v0.2.0**
 >
-> - Axial works on our **NVIDIA** development system (GeForce RTX 4070 SUPER).
-> - We haven't verified physical display output with **Mesa Vulkan drivers** on hardware yet. We plan to test and support these configurations.
-> - We plan to support **simultaneous output across multiple GPUs**. For now, all active displays must use the same GPU (one DRM card). For example, if separate GPUs drive a laptop's built-in panel and external monitor, you can only use one at a time.
+> - Axial has been tested on an **NVIDIA GeForce RTX 4070 SUPER**.
+> - Display output with **Mesa** has not been tested on hardware yet. Support is planned.
+> - **Simultaneous output across multiple GPUs** has not been implemented yet. You can use multiple displays connected to the same GPU.
 
 You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
 
