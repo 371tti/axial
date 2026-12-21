@@ -8,7 +8,7 @@
 
 | Goal | Compare | Scope here |
 |---|---|---|
-| Energy | J for equal work, mean W at idle | Whole GPU through NVML. CPU package through RAPL in section 6 only. Whole-system energy unmeasured |
+| Energy | J for equal work, mean W at idle | Whole GPU through NVML. CPU package through RAPL in sections 6 and 7. Whole-system energy unmeasured |
 | Latency | p95 from submission to completion notification | Includes waiting and delivery until the CPU observes GPU completion. Input to physical display unmeasured |
 | Processing time | CPU recording time, GPU execution time | CPU recording excludes SHM copies and rectangle handling at commit |
 | Work | Bytes uploaded, pixels redrawn, draw calls | Explains which operations changed |
@@ -173,3 +173,52 @@ The renderer from `d31aed8` ran in Release at 1280×720, 60 Hz, headless. We mea
 | **All intervals** | 60.170 | 1161.35 | 1272.42 | 21.14 | 2205.36 | 36.63 |
 
 The interval column measures workload duration. Power uses each meter’s own elapsed time, totaling 60.201 s for the CPU package and 60.205 s for the GPU. Axial CPU time sums all threads in the process. The package includes other processes too. This is a single-build baseline. Repeat under the same conditions in alternating order to evaluate an optimization.
+
+<a id="branch-energy"></a>
+## 7. Comparing the optimization branches (#84)
+
+**Preserving multiple rectangles and reusing a staging buffer reduced CPU time.** For every change, the CPU package energy difference across the common workloads changed sign when we reversed the order. These runs cannot establish an energy ranking.
+
+We used the hardware in section 6 on 2026-12-21 with the `performance` power profile, a release build and a 1280×720 headless output at 60 Hz. The [236 intervals in execution order](../measurements/branch-energy.csv) exclude builds and warm-up. CPU ms sums CPU time across the measured process's threads. GPU ms sums execution times from GPU timestamps. Energy includes other processes. Mean W divides each meter's total J by its own total sampling time (`CPU_s` or `GPU_s`). Blank fields indicate no samples or an inapplicable metric.
+
+### Nine common workloads
+
+Each interval covered two consecutive repetitions of a workload from section 6 after warm-up. We rotated the starting build across workloads and reversed the build order on the second pass. Each row totals 18 intervals. Compare the single rectangle build with the multi-rectangle build. **Each subsequent change was measured independently against the multi-rectangle build.** The measurement tools in `opt/cpu-energy` and synchronization tests in `opt/texture-leases` share that build's rendering code and results.
+
+| Build (omitting `opt/`) | Seconds | CPU ms | GPU ms | CPU J | CPU W | GPU J | GPU W |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 Rect `555ca9e` | 80.221 | 2205.9 | 230.2 | 1572.91 | 19.60 | 3028.96 | 37.74 |
+| **multi-rect-damage** `d31aed8` | 80.208 | 1401.7 | 73.0 | 1573.69 | 19.61 | 3098.89 | 38.61 |
+| staging-reuse `89f4227` | 80.190 | **691.4** | 69.7 | 1558.18 | 19.42 | 3060.28 | 38.14 |
+| damage-premerge `cdbf5bc` | 80.219 | 1368.8 | 78.5 | 1544.11 | 19.24 | 3049.76 | 37.99 |
+| reduce-render-state `eed4137` | 80.224 | 1383.5 | 73.2 | 1547.34 | 19.28 | 3055.94 | 38.07 |
+| viewport-demand `9423898` | 80.222 | 1367.0 | 78.9 | 1558.51 | 19.42 | 3029.70 | 37.74 |
+| local-effects `8555c67` | 80.230 | 1398.4 | 71.8 | 1561.84 | 19.46 | 3049.76 | 37.99 |
+| capture-damage `9bc95fa` | 80.225 | 1389.6 | 79.4 | 1558.53 | 19.42 | 3036.47 | 37.83 |
+
+- **Multiple rectangles** reduced uploaded data from 4.15 to 0.45 GB, CPU time by 36.5% and GPU time by 68.3%.
+- **Staging reuse** reduced CPU time by another 50.7% at the same upload volume. All five image update workloads improved on both passes. For two distant rows, p95 from submission to completion notification fell from 493 / 488 to 254 / 236 µs.
+- **Variability** affected the energy comparison. Staging reuse changed CPU package energy by +15.2 J on the first pass and −30.7 J on the second. In the baseline single-row workload, mean GPU power rose from 39.58 W to 51.77 W (intervals 49 and 64). The table includes every interval. As a sensitivity check, excluding that workload on both passes for both builds still gives a 47.1% CPU time reduction, but the energy differences reverse to +13.8 J for the CPU and +4.2 J for the GPU.
+
+### Targeted trials
+
+Each workload ran in baseline → candidate → candidate → baseline order. Arrows compare totals for two intervals per build. Workloads differ in duration and amount of work.
+
+| Workload | CPU ms | GPU ms | CPU J | GPU J |
+|---|---:|---:|---:|---:|
+| damage-near | 351.8 → 372.4 | 20.5 → 17.0 | 231.4 → 234.1 | 433.2 → 438.9 |
+| stack | 380.6 → 380.0 | 40.5 → 40.3 | 226.3 → 231.7 | 417.5 → 424.6 |
+| pointer240 | 140.7 → 169.4 | 7.2 → 7.2 | 274.1 → 260.4 | 428.2 → 424.9 |
+| capture-shm | 521.3 → 360.4 | 130.0 → 27.7 | 207.5 → 189.8 | 378.7 → 375.8 |
+| capture-dmabuf | 353.3 → 334.3 | 26.0 → 22.8 | 228.8 → 216.9 | 414.4 → 382.6 |
+| capture-av1 | 386.1 → 366.7 | 24.8 → 21.6 | 218.0 → 221.9 | 401.6 → 403.0 |
+| blur / gap | 39.0 → 38.5 | 17.8 → 2.2 | 152.2 → 142.6 | 317.0 → 316.2 |
+| blur / inside | 38.7 → 43.3 | 14.4 → 7.6 | 154.2 → 145.3 | 319.9 → 315.1 |
+| blur / move | 40.0 → 41.9 | 21.4 → 16.0 | 148.0 → 143.1 | 316.6 → 319.7 |
+| full-redraw-cost | 3146.7 → 3148.9 | 339.5 → 342.7 | 1201.7 → 1188.4 | 2247.9 → 2259.7 |
+
+- **Premerging and updating snapshots in place**. We ran 720 updates per build for 64 nearby rectangles (24×24 with 4 px gaps) and for one row on the top window of a stack of 24. Premerging reduced draw calls from 16 to 8. For both trials, the CPU time difference changed sign between passes.
+- **Viewport demand**. Over 12 seconds of 240 Hz input per build, layout builds unused by a submission fell from 721 to 0. Submissions went from 719 to 718. Process CPU time increased on both passes.
+- **Capture**. Each mode captured two distant rows 600 times per build. Bytes per copy fell from 3,110,000 to 220,000. SHM submissions including a copy went from 224 / 224 to 51 / 50 µs GPU p95, with lower CPU package energy on both passes. Baseline DMA-BUF interval 164 reached 44.16 W mean GPU power. The AV1 GPU column covers the compositor. Encoder calls in a separate process averaged 1.77 → 1.72 ms. The trial excluded transport and decoding.
+- **Blur**. The standalone renderer drew 16 regions in two columns for 480 frames per build. A moving 16×16 rectangle reduced redraw from 424,620 to 272 px in the gap and to 3,888 px inside a region. Moving the regions themselves still redrew 424,620 px.
+- **Full redraw**. The `opt/full-redraw-cost` branch contains documentation only. We forced a full composition redraw in the baseline while keeping uploads unchanged. The 14 conditions covered the 4×4 and 64 scattered updates plus 2×2 and 4×4 grids with 50 / 80 / 85 / 90 / 95 / 98% coverage along each cell axis. Across 3,360 frames per build, command recording fell from 137.0 to 119.2 ms with little change in total CPU time.
