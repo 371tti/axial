@@ -1,6 +1,6 @@
 # Axial Architecture Specification
 
-[日本語](../jp/architecture.md)
+[日本語](../jp/architecture.md) · [Docs](../README.md)
 
 Axial is a Vulkan-based Wayland compositor that places Windows in one World and composites the necessary region for each Viewport. Physical displays and external buffers use the same placement, input hit-testing, and compositing. Each Seat tracks its target Viewport and focused Window separately.
 
@@ -20,6 +20,7 @@ This document describes the agreed target design. See the [user guide](guide.md)
 | Remote login and control | [RD](remote-desktop.md) · [Viewport selection and disconnection](remote-desktop.md#rd-viewport-selection-and-disconnection) · [AV1 video](remote-desktop.md#rd-video-pipeline) |
 | Observe and control a Viewport from an AI host | [axial-mcp](axial-mcp.md) |
 | What to verify after changes | [Verification phases and acceptance criteria](validation.md) · [Real-device verification](guide/testing.md#display-verification-from-a-tty) |
+| Evaluate performance changes | [Decision criteria](rendering-optimization.md) · [Damage benchmarks](damage-benchmarks.md) · [RD performance](rd-performance.md) |
 
 ## Responsibilities and Data Flow
 

@@ -2,22 +2,35 @@
 
 [English](../../en/guide/remote-desktop.md) · [利用ガイド](../guide.md) · [既知の問題と回避策](workarounds.md)
 
-[RD](../remote-desktop.md) にはホスト側で Vulkan Video の AV1 ハードウェア符号化、クライアント側で AV1 ハードウェア復号が必要です。Linux クライアントは Vulkan Video、Windows クライアントは D3D11 Video を使います。Windows のビルドには Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意してください。Slang は Windows クライアントには不要です。
+[ホストの設定](#ホストの設定) · [接続](#クライアントから接続) · [画質と帯域](#画質と帯域) · [診断](#映像と入力の診断) · [サーバーの既定値](#サーバーの既定値)
 
-[Releases](https://github.com/371tti/axial/releases) の Windows x64 版は `axial-rd-client.exe`、Linux x86_64 版は `axial-rd-client-linux-x86_64` です。Windows では PowerShell で `.\axial-rd-client.exe alice@192.168.1.10`、Linux では `chmod +x axial-rd-client-linux-x86_64` の後に `./axial-rd-client-linux-x86_64 alice@192.168.1.10` で接続します。
+リモートデスクトップ（RD）は手元と同じデスクトップに、別のカメラと入力を追加します。既存の画面を閲覧だけすることもできます。**Ctrl + Alt + Esc** で接続を保ったまま手元に戻れます。
 
-[どちらのインストーラー](../guide.md)にもサーバーとクライアントが含まれます。
+| 端末 | 必要な AV1 ハードウェア機能 |
+|---|---|
+| ホスト（Axial） | Vulkan Video での符号化 |
+| Linux クライアント | Vulkan Video での復号 |
+| Windows クライアント | D3D11 Video での復号 |
+
+[Axial のインストーラー](../guide.md)にはサーバーとクライアントが付属します。別の PC で使う場合は [Releases](https://github.com/371tti/axial/releases/latest) からクライアントだけをダウンロードできます。
+
+<details>
+<summary>Windows クライアントを自分でビルドする場合</summary>
+
+Windows 版をソースからビルドする場合は Rust の MSVC ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK が必要です。Slang は不要です。[通信と映像の仕様](../remote-desktop.md)
+
+</details>
 
 ## ホストの設定
 
-ホストで初回登録またはパスワード変更時に `axial-rd-server passwd alice` を実行します。登録済みなら再設定は不要です。設定の **Remote access** で有効にするか、`~/.config/axial/config.yaml` に次を保存します。`capture` を有効にする場合だけ Axial の再起動が必要です。
+初回登録またはパスワード変更時に、ホストで `axial-rd-server passwd alice` を実行します。設定の [Remote access](settings.md#リモートアクセス) でサーバーをオンにして待受 IP を指定するか、`~/.config/axial/config.yaml` に次を保存します。`capture` は既定で有効です。無効から有効に変更した場合は Axial を再起動します。
 
 ```yaml
 capture: true
 rd_server: 192.168.1.10
 ```
 
-ホストの待受 IP を指定します。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `axial-rd-server 192.168.1.10` を実行します。
+`192.168.1.10` はホストの IP に置き換えてください。`127.0.0.1` は同じ PC 内、`0.0.0.0` は全 IPv4 インターフェイスで待ち受けます。既定の `rd_server: null` では自動起動しません。手動で起動する場合だけ Axial の起動後に `axial-rd-server 192.168.1.10` を実行します。
 
 自動起動したサーバーは Axial と同時に終了します。
 
@@ -25,12 +38,19 @@ rd_server: 192.168.1.10
 
 ## クライアントから接続
 
-クライアントからサーバーのアドレスを指定します。初回は双方の SHA-256 が一致することを確認してから `yes` を入力します。
+`alice` と `192.168.1.10` を登録名とホストの IP に置き換えます。初回はサーバーとクライアントの SHA-256 が一致することを確認してから `yes` を入力します。
+
+| 環境 | 接続コマンド |
+|---|---|
+| Axial をインストール済み | `axial-rd-client alice@192.168.1.10` |
+| Windows x64（PowerShell） | `.\axial-rd-client.exe alice@192.168.1.10` |
+| Linux x86_64（単体版） | 初回に `chmod +x axial-rd-client-linux-x86_64` を実行し、`./axial-rd-client-linux-x86_64 alice@192.168.1.10` で接続 |
+
+以下の例では実行ファイル名を `axial-rd-client` と表記します。
 
 ```sh
 axial-rd-client alice@192.168.1.10 --list
 axial-rd-client alice@192.168.1.10 --probe --size 1920x1080
-axial-rd-client alice@192.168.1.10
 axial-rd-client alice@192.168.1.10 --viewport DP-5-Viewport --view-only
 ```
 

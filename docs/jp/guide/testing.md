@@ -2,6 +2,10 @@
 
 [English](../../en/guide/testing.md) · [利用ガイド](../guide.md) · [設計仕様](../architecture.md)
 
+[自動検証](#自動検証) · [テスト API](#ケースを追加する) · [性能比較](#性能を比較する) · [画面を切り替えない検証](#画面を切り替えない検証) · [TTY での確認](#tty-での表示確認)
+
+変更した箇所に合わせて検証を選びます。Headless で合成結果を比較できても、物理画面の表示や VT 復帰には[実機確認](../../../todo.md#実機確認待ち)が必要です。
+
 ## 自動検証
 
 リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例とズーム計測をスキップします。
@@ -63,9 +67,15 @@ def test(axial):
     assert alice.info().pointer == (120, 100)
 ```
 
-- `axial.launch(...)` でクライアントを起動し、非同期の状態変化は `axial.wait_until(lambda: ...)` で待ちます。`axial.config` は実行用コピーのパスです。
-- Seat の `command()` は[制御ソケット](viewport.md#ソケット仕様)への要求です。`capture()` は BGRA8 画像、追加 Seat の `windows()`、`viewports()`、`wmc(...)` は JSON をデコードした値を返します。`seat0` に入力するには `seats` に含めます。
-- 各スクリプトに一時 HOME と専用の Wayland ソケットを用意し、終了時に破棄します。スクリプトは実行ユーザーの権限を持つので、信頼できるものだけを実行してください。
+[テスト API](../../../tools/headless.py) は [Seat の制御ソケット](viewport.md#ソケット仕様)に接続します。各テストは一時 HOME と専用の Wayland ソケットを使い、実行ユーザーの権限で動きます。信頼できるスクリプトだけを実行してください。
+
+| 操作 | 戻り値・用途 |
+|---|---|
+| `axial.launch(...)` / `axial.wait_until(lambda: ...)` | アプリを起動し、Window の出現などを条件で待つ。`axial.config` は実行用コピーのパス |
+| `axial.seat("alice")` | `session.yaml` に指定した Seat に接続。主画面に入力するときは `seats` に `seat0` を含める |
+| `alice.command("move 120 100")` / `alice.info()` | 入力を送り、画面寸法・ポインター座標・カメラ位置・倍率・フォーカスを照合 |
+| `alice.windows()` / `alice.viewports()` / `alice.wmc("move #1")` | 追加 Seat で一覧の取得や WMC の実行。JSON をデコードした値を返す |
+| `alice.capture()` | [画像とフレーム ID](../../../tools/axial_socket.py) を取得。`pixels` は左上から並ぶ BGRA8 で、1 行は `width × 4` バイト |
 
 ### 性能を比較する
 

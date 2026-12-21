@@ -2,12 +2,25 @@
 
 [日本語](../jp/wayland-api.md)
 
-Interfaces are grouped by protocol XML file. [User guide](guide.md) · [Architecture](architecture.md) · [Tasks](../../todo.md#対応順)
+Interfaces are grouped by protocol XML file.
+
+<a id="priorities"></a>
+[User guide](guide.md) · [Architecture](architecture.md) · [Tasks](../../todo.md#対応順)
 
 - `[x]` Axial or a delegated component provides this feature under the conditions listed below. A check mark does not certify every version and request.
 - `[ ]` Unimplemented, unavailable to clients or unverified. This includes legacy and out-of-scope interfaces.
 
 Expand “Requests and events” for all messages defined in the XML. Clients send requests and the compositor sends events. Each object is assessed separately, even when several share a factory.
+
+## Find a protocol by task
+
+| Task | Protocols |
+|---|---|
+| Windows and panels | [xdg-shell](#xdg-shell) · [Activation](#xdg-activation-v1) · [Window management](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| Pointer | [Shape](#cursor-shape-v1) · [Relative motion](#relative-pointer-unstable-v1) · [Constraints](#pointer-constraints-unstable-v1) |
+| Text and clipboard | [Text input](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
+| Displays and synchronization | [Output layout](#wlr-output-management-unstable-v1) · [DMA-BUF](#linux-dmabuf-v1) · [Explicit sync](#linux-drm-syncobj-v1) · [Presentation](#presentation-time) |
+| Screen sharing | [Sources](#ext-image-capture-source-v1) · [Image copy](#ext-image-copy-capture-v1) · [wlr-screencopy](#wlr-screencopy-unstable-v1) |
 
 ## Index
 
@@ -32,37 +45,6 @@ Covers [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0
 Interfaces that occur in multiple XML files appear under each specification. The XML version is an upper bound. Check `wl_registry.global` for the version advertised to a given client.
 
 See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [decoration negotiation](../../crates/axial-wl/src/wayland/decoration.rs), [SHM](../../crates/axial-wl/src/wayland/shm.rs), [IME](../../crates/axial-wl/src/wayland/ime.rs), [capture and outputs](../../crates/axial-wl/src/wayland/screencopy.rs) and [window management](../../crates/axial-wl/src/wayland/toplevel_list.rs). Fractional scaling and the legacy synchronization protocol are [out of scope](architecture.md#unsupported-and-excluded-features). [DRM syncobj](#linux-drm-syncobj-v1) is available on supported GPUs. Physical [presentation timestamps](frames.md#presentation-feedback) come from page flips.
-
-## Priorities
-
-Track upcoming work in the [task list](../../todo.md#対応順). Update the checkboxes after implementing each protocol.
-
-### Initial selection
-
-The first round considered impact on everyday work, reuse of existing seat and surface handling, and permission management. Ranks count individual interfaces. Objects in one protocol are implemented together.
-
-| Rank | Protocol | Purpose |
-|---|---|---|
-| 1–2 | xdg-activation-v1 | Activate a window from a launcher or app in response to input |
-| 3–4 | cursor-shape-v1 | Identify text, links and resize handles by cursor shape |
-| 5–6 | relative-pointer-unstable-v1 | Receive relative pointer motion for games and 3D viewers |
-| 7–10 | ext-data-control-v1 | Let the shell manage the clipboard and primary selection per seat |
-| 11–14 | wlr-data-control-unstable-v1 | Support existing shells |
-| 15–18 | xdg-foreign-unstable-v2 | Use a window from another process as a parent |
-| 19–20 | xdg-dialog-v1 | Manage dialogs belonging to a parent window |
-| 21 | xdg-toplevel-tag-v1 | Store identification tags and descriptions for individual windows |
-
-### Second selection
-
-Panels, output selection, idle monitoring and everyday input took priority. This round adds 20 interfaces across 11 protocols.
-
-| Area | Protocols | Count |
-|---|---|---:|
-| Panels and outputs | KDE blur, KDE output order, KDE primary output, ext-workspace-v1 | 7 |
-| Capture | wlr-screencopy v1 | 2 |
-| Status | KDE idle, KDE keystate | 3 |
-| Applications | xdg-toplevel-icon-v1, xdg-system-bell-v1 | 3 |
-| Pointer | pointer-gestures v3, pointer-warp-v1 | 5 |
 
 ## Core
 

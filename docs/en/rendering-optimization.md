@@ -1,8 +1,10 @@
-# Rendering energy use and feature retirement (proposal)
+# Rendering optimization and decision criteria
 
 [日本語](../jp/rendering-optimization.md) · [Current partial composition](rendering.md#partial-composition) · [Measurement procedure](guide/testing.md#comparing-performance)
 
-Reduce the energy required to complete the same interaction at the same quality and responsiveness. Textures and composition provisionally use 16 rectangles and 8 generations. There is no additional merge threshold. The [damage optimization measurements](damage-benchmarks.md) separate GPU energy, latency, processing time and work. Whole-system energy measurements are pending.
+Reduce the energy required to complete the same interaction at the same quality and responsiveness. Compare GPU energy, latency, processing time and transfer volume separately.
+
+**Current limits** Uploads and composition each retain up to 16 rectangles and 8 generations. Distance alone never triggers a merge. [Comparing limits](#comparing-limits) · [Merge costs](#estimating-merge-cost) · [Adopted changes and measurements](damage-benchmarks.md)
 
 ## Decide what earns its place
 
@@ -30,7 +32,7 @@ Share the representation of what changed and which generation each consumer has 
 ### Smallest useful changes
 
 - Pass a list of half-open rectangles `[left, top, right, bottom]` between WL and Renderer through Core. Distinguish unknown damage on a new attachment, no attachment and no changes since the same revision.
-- Combine the existing `Area` and `include` in a Renderer-local `Region`. Store the common single rectangle inline. Resolve overlaps and merge at no extra area. At capacity, combine the incoming rectangle with the one adding the least area. This depends on input order. Avoid exhaustive search.
+- The [renderer’s `Region`](../../crates/axial-renderer/src/damage.rs) stores one rectangle inline. `include` merges overlapping rectangles and those that combine without increasing area. At capacity it merges with the rectangle that adds the fewest pixels, then checks the enlarged region for overlaps again. Input order affects the result.
 - Textures and composition layers use the same `History`. Project individual rectangles in generation order. Keep images and client references out of history.
 - Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
 
@@ -84,7 +86,7 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 
 ## Comparison order and stopping conditions
 
-1. **Measure the full interval.** Extend [existing aggregation](../../tests/benchmark.py) with totals. Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
+1. **Measure the full interval.** Compare [interval totals](../../tests/benchmark.py) using the [same measurement procedure](guide/testing.md#comparing-performance). Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
 2. **Change one variable at a time.** Compare the original 1 rectangle per Surface and 8 for composition with 8 throughout, then vary only the limit. Replay identical inputs for all candidates. Include typical updates of 1–2 rectangles, two distant rows in one commit, counts just below, at and above each limit, dense and sparse updates, different insertion orders and accumulated generations. Check pixel equality against full draws, reuse and release first with alternating targets, different scales, transparency and blur. Account for command counts and history memory use. Prefer the smaller limit when results are equivalent. Test the threshold separately at the chosen limit.
 3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Defer persistent caches, occlusion tests and RD-specific paths.
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.

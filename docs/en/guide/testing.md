@@ -2,6 +2,10 @@
 
 [日本語](../../jp/guide/testing.md) · [User Guide](../guide.md) · [Architecture](../architecture.md)
 
+[Automated checks](#automated-verification) · [Test API](#adding-a-case) · [Benchmarks](#comparing-performance) · [Offscreen checks](#verification-without-switching-the-screen) · [TTY checks](#display-verification-from-a-tty)
+
+Choose checks for the part you changed. Headless tests can compare composited pixels. Physical output and VT recovery require [hardware checks](../../../todo.md#実機確認待ち).
+
 ## Automated verification
 
 Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.
@@ -63,9 +67,15 @@ def test(axial):
     assert alice.info().pointer == (120, 100)
 ```
 
-- Launch clients with `axial.launch(...)` and wait for asynchronous changes with `axial.wait_until(lambda: ...)`. `axial.config` is the path to the working copy.
-- Use a Seat's `command()` to send a [control socket](viewport.md#socket-protocol) request. `capture()` returns a BGRA8 frame. Additional Seats expose `windows()`, `viewports()` and `wmc(...)` with decoded JSON results. Include `seat0` in `seats` to enable input on it.
-- Each script gets a temporary HOME and a private Wayland socket, both removed on exit. Run trusted scripts only because they have your user privileges.
+The [test API](../../../tools/headless.py) connects to the [seat control socket](viewport.md#socket-protocol). Each test has a temporary HOME and private Wayland socket. Only run trusted scripts, as they have your user privileges.
+
+| Call | Result or purpose |
+|---|---|
+| `axial.launch(...)` / `axial.wait_until(lambda: ...)` | Launch a client and wait for a condition such as a window appearing. `axial.config` points to the working copy. |
+| `axial.seat("alice")` | Connect to a seat declared in `session.yaml`. Include `seat0` in `seats` for input on the primary viewport. |
+| `alice.command("move 120 100")` / `alice.info()` | Send input and check viewport dimensions, pointer position, camera origin, zoom and focus. |
+| `alice.windows()` / `alice.viewports()` / `alice.wmc("move #1")` | Query windows or viewports and run WMC on an additional seat. Returns decoded JSON. |
+| `alice.capture()` | Read a [frame and its ID](../../../tools/axial_socket.py). `pixels` contains top-left-first BGRA8 data with `width × 4` bytes per row. |
 
 ### Comparing performance
 

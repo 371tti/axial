@@ -4,20 +4,30 @@
 
 ## Discord で画面を共有する
 
-Arch Linux では次のパッケージを入れ、PipeWire と WirePlumber が動作しているユーザーで起動します。
+1. Arch Linux / CachyOS で次のパッケージを導入します。
 
-```sh
-sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire wireplumber zenity grim
-AXIAL_PORTAL=1 ./run.sh DP-5 60
-```
+   ```sh
+   sudo pacman -S --needed xdg-desktop-portal-wlr xdg-desktop-portal-gtk pipewire wireplumber zenity grim
+   ```
 
-他のセッションの Discord を終了し、Axial 内の端末から `discord --ozone-platform=wayland` を起動します。Discord の画面共有で「全画面」を選んだら、共有する **Viewport を一つ** 選びます。実画面は登録時のコネクター名に `-Viewport` が付きます。例えば `DP-5-Viewport`、`HDMI-A-1-Viewport` です。ヘッドレスの主画面は `Axial-1` です。例えば `./run.sh DP-5 60 --agent alice --agent bob` では `Axial-view-alice` と `Axial-view-bob` も選べます。仮想 Viewport にも通常の `wl_output` と Shell を提供します。
+2. ログイン画面から **Axial** に入り直します。ログイン時に画面共有が有効になります。PipeWire と WirePlumber は同じユーザーで動かしてください。
+3. ほかのセッションの Discord を終了し、Axial の端末で `discord --ozone-platform=wayland` を実行します。
+4. Discord で「全画面」を選び、共有する **Viewport を一つ** 選択します。実画面の名前は `DP-5-Viewport` や `HDMI-A-1-Viewport` のように端子名で始まります。
 
-配信中は Portal のフレーム要求に合わせて、選択したカメラで合成した結果を更新します。取得先が DMA-BUF なら GPU 内でコピーします。`wl_shm` では実画面に提出した画像は各出力のページフリップ、カーソル除外など取得専用の画像は GPU 完了に合わせて読み戻します。ウィンドウ共有に対応した Portal では、対象ウィンドウの本体とサブサーフェスだけを取得できます。別ウィンドウが手前に重なっても映りません。
+選んだカメラの映像が更新されます。個別のウィンドウを選べる Portal では、そのウィンドウとサブサーフェスだけが映り、手前の別ウィンドウは映りません。独自ソケット用の `--capture` は Discord には不要です。
 
-`run.sh` は専用 D-Bus で [Portal 設定](../../../session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](../../../session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`AXIAL_PORTAL=0` は専用バスを無効にします。独自ソケット用の `--capture` は Discord には不要です。
+<details>
+<summary>ソースから起動して試す場合</summary>
+
+別の TTY で `AXIAL_PORTAL=1 ./run.sh DP-5 60` を実行します。出力名と Hz は環境に合わせてください。`run.sh` は専用 D-Bus で [Portal 設定](../../../session/xdg-desktop-portal/axial-portals.conf) と [Viewport 選択設定](../../../session/xdg-desktop-portal-wlr.ini) を読みます。`AXIAL_PORTAL=1` は wlr 未導入時にエラー終了し、`0` は専用バスを無効にします。
+
+`--agent alice` を追加すると `Axial-view-alice` も共有できます。ヘッドレスの主画面は `Axial-1` です。[取得の仕組み](../outputs.md#capture-と-headless)も参照してください。
+
+</details>
 
 ## スクリーンショット
+
+**PrintScreen**（SysRq / Print）で `grim` が操作中の Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。ログイン用の `axial-session` と `run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
 
 `--screencopy` 有効時は端末からも `/usr/bin/grim` が使えます。単体起動ではロックされていない物理画面を対象とし、独立した RD・MCP の Viewport は含めません。出力名は実機に合わせてください。別のアプリが grim を起動した場合も同じ権限で撮影できます。
 
@@ -26,8 +36,6 @@ grim all.png
 grim -o DP-5-Viewport one.png
 grim -g "40,60 320x240" crop.png
 ```
-
-**PrintScreen**（SysRq / Print）で `grim` が操作中の Viewport の PNG を保存します。保存先は `GRIM_DEFAULT_DIR`、XDG の画像フォルダ、作業ディレクトリの順です。撮影用に Axial が起動した grim にだけ専用の Wayland 接続を渡します。`run.sh` は grim または wlr があれば `--screencopy` を付けます。バイナリを直接起動するときは明示してください。
 
 撮影後に Spectacle の編集画面を開くには、次の設定を既存の `config.yaml` に追加します。Spectacle は Xwayland で起動し、`grim` が撮影した PNG を標準入力から読み込みます。画像は編集画面で保存またはコピーしてください。`screenshot_editor: []` に戻すと従来どおり自動保存します。
 
@@ -39,7 +47,7 @@ shortcuts:
 
 ## 共有できない場合
 
-動画が止まる場合は `AXIAL_CAPTURE_TRACE=1 ./run.sh DP-5 60 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
+動画が止まる場合は、ログアウト後に TTY から `AXIAL_CAPTURE_TRACE=1 axial-session 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。
 
 共有先が出ない場合は Axial の端末で以下を実行します。ビット 1 はモニター、ビット 2 はウィンドウの共有を示します。両方に対応していれば `u 3` です。
 

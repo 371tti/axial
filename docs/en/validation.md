@@ -48,12 +48,12 @@ Phases group verification according to feature dependencies. The current work or
 
 - Map each DRM Connector to its Output, Camera, and Seat Input.
 - Verify each Output's RenderTarget, Scanout, PageFlip, and Refresh Rate.
-- Output Hotplug, Mode changes, and Rotation.
+- Output hotplug, mode selection at startup and rotation. Changing modes at runtime is unsupported.
 - Overlap and independent updates for Outputs displaying the same logical area.
 
 ## Acceptance Criteria
 
-These are future acceptance criteria, not a statement of current support. Runtime mode changes are not supported. Each item states a condition that must eventually be met. Record implementation completion for an individual issue separately from passing on real hardware.
+Choose [automated checks](guide/testing.md#automated-verification) and [display tests from a TTY](guide/testing.md#display-verification-from-a-tty) based on the change. Items [awaiting hardware verification](../../todo.md#実機確認待ち) must pass on hardware before they meet the criteria below, even if implementation is complete.
 
 ### Display and Buffers
 

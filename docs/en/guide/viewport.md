@@ -2,6 +2,8 @@
 
 [日本語](../../jp/guide/viewport.md) · [User guide](../guide.md)
 
+[Use MCP](#axial-mcp) · [Control GUI](#viewport-control-gui) · [Assign a seat](#assign-a-seat) · [Capture](#capture-a-viewport) · [Control socket](#socket-protocol)
+
 A **viewport** is a camera onto part of the desktop. A **seat** groups input devices such as a keyboard and pointer. Several seats can operate one viewport. You can also reserve a seat before choosing a viewport.
 
 ![Holding Mod reveals the Design and Editor viewports and the cursors for Iris and Atlas](../../assets/screenshots/mcp-cursors.png)
@@ -56,6 +58,10 @@ After registration, log in to Axial and restart the MCP server in the host. If y
 - In the `actions` list for `act`, use `{"op":"text","text":"日本語 🙂"}` to commit text to a compatible field or `{"op":"move","x":400,"y":300,"duration_ms":250}` for a timed move.
 - Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
+---
+
+The following sections cover developer tools. Run the Python tools from the repository root. For scripted sessions, see the [test API](testing.md#adding-a-case).
+
 ## Viewport control GUI
 
 Install GTK 4.8 or later and PyGObject. Start Axial with `preallocated_seats: 2`. Run these in separate terminals inside Axial.
@@ -93,6 +99,8 @@ The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for proces
 | Request | Effect |
 |---|---|
 | `list` | List viewport names separated by spaces |
+| `windows` / `viewports` | On an additional seat, get window and layout information or a list of viewports as JSON |
+| `wmc COMMAND` | Run [WMC](controls.md#wmc) on an additional seat and get the result as JSON. Session commands require the local panel. |
 | `target ID GENERATION viewports` | Verify the work target and return a JSON array of viewport metadata excluding locked physical outputs |
 | `create NAME` | Create a viewport for external capture at the primary resolution without changing the attachment |
 | `destroy NAME` | Remove an external viewport with no attached seats and stop its streams |
@@ -101,6 +109,8 @@ The default `capture: true` opens `$XDG_RUNTIME_DIR/axial-views.sock` for proces
 | `info` | Return width, height, pointer X/Y, bottom-left world X/Y, temporary zoom and focused window ID (0 if none) |
 | `capture` / `capture NAME` | Capture the composition including cursors. Additional seats can name a viewport even when unattached, without changing the input target. Read-only sockets can capture only the primary viewport. |
 | `view X Y` | On an additional seat, set the bottom-left corner in integer world coordinates. The central grid aligns to the nearest intersection. |
+| `pan DX DY` | On an additional seat, pan by a World offset. Right and up are positive. |
+| `zoom SCALE` | Set the camera scale on an additional seat. Use `1` to restore the original scale. |
 | `move X Y` | Move to absolute screen coordinates |
 | `motion DX DY` | Send relative motion. Right and down are positive. Fractional values are allowed. |
 | `button 272 down` / `button 272 up` | Send an evdev mouse button (272 left, 273 right) |

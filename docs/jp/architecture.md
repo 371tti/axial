@@ -1,6 +1,6 @@
 # Axial 設計仕様
 
-[English](../en/architecture.md)
+[English](../en/architecture.md) · [目次](../README.md)
 
 Axial は一つの World に Window を置き、各 Viewport から必要な範囲を合成する Vulkan ベースの Wayland コンポジタ。実画面と外部バッファで同じ配置・入力判定・合成処理を使う。Seat は操作先の Viewport とフォーカス先の Window を別々に持つ。
 
@@ -20,6 +20,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | リモートからログインして操作する | [RD](remote-desktop.md) · [接続と切断](remote-desktop.md#rd-の-viewport-選択と切断) · [AV1 映像](remote-desktop.md#rd-の映像経路) |
 | AI から Viewport を観察・操作する | [axial-mcp](axial-mcp.md) |
 | 変更後に何を確認するか | [検証の段階と受け入れ条件](validation.md) · [実機確認の手順](guide/testing.md#tty-での表示確認) |
+| 性能を比較し、変更の採否を決める | [判断基準](rendering-optimization.md) · [差分更新の測定記録](damage-benchmarks.md) · [RD の性能調査](rd-performance.md) |
 
 ## 責務とデータの流れ
 

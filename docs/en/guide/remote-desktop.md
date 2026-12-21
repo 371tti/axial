@@ -2,22 +2,35 @@
 
 [日本語](../../jp/guide/remote-desktop.md) · [User Guide](../guide.md) · [Known issues and workarounds](workarounds.md)
 
-[RD](../remote-desktop.md) requires AV1 hardware encoding with Vulkan Video on the host and AV1 hardware decoding on the client. Linux clients use Vulkan Video. Windows clients use D3D11 Video. To build for Windows, install the Rust MSVC toolchain, Visual Studio C++ Build Tools, and Windows SDK. Slang is not required for the Windows client.
+[Host setup](#host-setup) · [Connect](#connect-from-a-client) · [Quality and bandwidth](#image-quality-and-bandwidth) · [Diagnostics](#diagnosing-video-and-input) · [Server defaults](#server-defaults)
 
-Download `axial-rd-client.exe` for Windows x64 or `axial-rd-client-linux-x86_64` for Linux x86_64 from [Releases](https://github.com/371tti/axial/releases). In PowerShell, run `.\axial-rd-client.exe alice@192.168.1.10`. On Linux, run `chmod +x axial-rd-client-linux-x86_64` followed by `./axial-rd-client-linux-x86_64 alice@192.168.1.10`.
+Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. Press **Ctrl + Alt + Esc** to return to your local desktop and stay connected.
 
-[Both installers](../guide.md) include the server and client.
+| Device | Required AV1 hardware capability |
+|---|---|
+| Host running Axial | Vulkan Video encoding |
+| Linux client | Vulkan Video decoding |
+| Windows client | D3D11 Video decoding |
+
+[Both Axial installers](../guide.md) include the server and client. On another PC, you can download just the client from [Releases](https://github.com/371tti/axial/releases/latest).
+
+<details>
+<summary>Building the Windows client locally</summary>
+
+Building the Windows client from source requires the Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. This build does not require Slang. See [protocol and video details](../remote-desktop.md).
+
+</details>
 
 ## Host Setup
 
-On the host, run `axial-rd-server passwd alice` to register an account or change its password for the first time. No reset is needed if an account is already registered. Enable it under **Remote access** in Settings or save the following in `~/.config/axial/config.yaml`. Only switching `capture` on requires restarting Axial.
+On the host, run `axial-rd-server passwd alice` to register an account or change its password. In [Remote access](settings.md#remote-access), enable the server and set the listening IP, or save the following in `~/.config/axial/config.yaml`. `capture` is enabled by default. If you previously disabled it, restart Axial after switching it back on.
 
 ```yaml
 capture: true
 rd_server: 192.168.1.10
 ```
 
-Specify the host's listening IP. `127.0.0.1` listens on the same PC. `0.0.0.0` listens on all IPv4 interfaces. The default `rd_server: null` does not start the server automatically. To start it manually, run `axial-rd-server 192.168.1.10` after Axial starts.
+Replace `192.168.1.10` with the host’s IP address. `127.0.0.1` listens on the same PC. `0.0.0.0` listens on all IPv4 interfaces. The default `rd_server: null` does not start the server automatically. To start it manually, run `axial-rd-server 192.168.1.10` after Axial starts.
 
 A server started automatically exits when Axial exits.
 
@@ -25,12 +38,19 @@ Connections to independent Viewports continue while the [screen is locked](shari
 
 ## Connect from a Client
 
-Specify the server address from the client. On first connection, confirm that the SHA-256 fingerprints match on both sides, then enter `yes`.
+Replace `alice` and `192.168.1.10` with your account name and the host IP. On first connection, check that the SHA-256 fingerprints displayed on the host and client match before entering `yes`.
+
+| Environment | Connect |
+|---|---|
+| Axial installed | `axial-rd-client alice@192.168.1.10` |
+| Windows x64 (PowerShell) | `.\axial-rd-client.exe alice@192.168.1.10` |
+| Standalone Linux x86_64 | Run `chmod +x axial-rd-client-linux-x86_64` once, then `./axial-rd-client-linux-x86_64 alice@192.168.1.10` |
+
+The examples below use `axial-rd-client` as the executable name.
 
 ```sh
 axial-rd-client alice@192.168.1.10 --list
 axial-rd-client alice@192.168.1.10 --probe --size 1920x1080
-axial-rd-client alice@192.168.1.10
 axial-rd-client alice@192.168.1.10 --viewport DP-5-Viewport --view-only
 ```
 

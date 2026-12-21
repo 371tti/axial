@@ -2,6 +2,8 @@
 
 [English](../../en/guide/viewport.md) · [利用ガイド](../guide.md)
 
+[MCP の使い方](#axial-mcp) · [操作 GUI](#viewport-操作-gui) · [Seat の割り当て](#seat-の割り当て) · [画面取得](#viewport-の取得) · [制御ソケット](#ソケット仕様)
+
 **Viewport** はデスクトップのどこを見るかを決めるカメラです。**Seat** はキーボードやポインターなどの入力をまとめた単位です。同じ Viewport を複数の Seat で操作できます。入力先を決めずに Seat だけを確保することもできます。
 
 ![Mod を押して見える Design と Editor の枠と、Iris と Atlas のカーソル](../../assets/screenshots/mcp-cursors.png)
@@ -56,6 +58,10 @@
 - `act` の `actions` には、対応する入力欄に確定する `{"op":"text","text":"日本語 🙂"}` や、時間をかけて移動する `{"op":"move","x":400,"y":300,"duration_ms":250}` も指定できます。
 - 外部送信や削除は実行前に確認してください。対象消失や物理画面のロックで接続が切れた場合は、利用可能になってからホストでサーバーを再起動します。
 
+---
+
+以降は開発者向けです。Python ツールはリポジトリのルートで実行します。自動操作には[テスト API](testing.md#ケースを追加する)も使えます。
+
 ## Viewport 操作 GUI
 
 GTK 4.8 以降と Python の PyGObject が必要です。`preallocated_seats: 2` で Axial を起動し、Axial 内の端末から実行します。
@@ -93,6 +99,8 @@ python3 tools/viewport.py --claim bob
 | 要求 | 内容 |
 |---|---|
 | `list` | Viewport 名を空白区切りで取得 |
+| `windows` / `viewports` | 追加 Seat から Window 一覧と配置情報、または Viewport 一覧を JSON で取得 |
+| `wmc COMMAND` | 追加 Seat で [WMC](controls.md#wmc) を実行し、結果を JSON で取得。セッション操作には手元のパネルを使う |
 | `target ID GENERATION viewports` | 操作先を照合し、ロック中の物理画面を除く Viewport の情報を JSON 配列で返す |
 | `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない |
 | `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
@@ -101,6 +109,8 @@ python3 tools/viewport.py --claim bob
 | `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
 | `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
 | `view X Y` | 追加 Seat で割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
+| `pan DX DY` | 追加 Seat のカメラを World 座標の差分だけ移動。右・上が正 |
+| `zoom SCALE` | 追加 Seat のカメラ倍率を指定。`1` で等倍に戻す |
 | `move X Y` | 画面内の絶対座標に移動 |
 | `motion DX DY` | Seat に相対移動量を送信。右・下が正で小数も指定可能 |
 | `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |

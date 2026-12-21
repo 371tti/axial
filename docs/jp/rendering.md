@@ -2,7 +2,7 @@
 
 [English](../en/rendering.md)
 
-[設計の目次](architecture.md) · [World と Rect](wm.md#world-と-rect) · [GPU 同期](buffers.md) · [描画スケジュール](frames.md) · [省電力化の設計案](rendering-optimization.md)
+[設計の目次](architecture.md) · [World と Rect](wm.md#world-と-rect) · [GPU 同期](buffers.md) · [描画スケジュール](frames.md) · [最適化の判断基準](rendering-optimization.md)
 
 ## Composition
 

@@ -2,7 +2,18 @@
 
 [日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance)
 
-**In use** — Textures and composition retain up to 16 rectangles and 8 generations. Merge overlaps, unions with no extra area, and overflow at the limit. The renderer also [reuses staging buffers](#staging), [updates blur locally](rendering-optimization.md#disjoint-backdrop-blur-fragments-93) and [copies multiple capture regions](#capture). Merging nearby inputs early remains experimental.
+## Changes in v0.2.1
+
+Each row compares one change under its own workload in a Release build at 1280×720 on an RTX 4070 SUPER. The results cannot be combined into a single speedup for the release.
+
+| Change | Workload | Result |
+|---|---|---|
+| [Keep up to 16 separate damage rectangles](#workloads) | Nine workloads in total, including idle, sparse updates and zoom | Uploads fell from 6.23 to 0.68 GB and Axial CPU time fell by 37.7% |
+| [Reuse a staging buffer after GPU completion](#staging) | 2,400 updates across five workloads | Axial CPU time fell from 1,687 to 575 ms |
+| [Limit backdrop blur updates](rendering-optimization.md#disjoint-backdrop-blur-fragments-93) | Move a 16×16 px rectangle in a gap between 16 blur fragments | Pixels redrawn per frame fell from 424,620 to 272 |
+| [Copy separate capture regions in one command](#capture) | Update two distant rows | Bytes copied per capture fell from 3,110,000 to 220,000 |
+
+Across the nine workloads, both builds averaged **37.94 W** on the GPU. This comparison showed no measurable energy savings. We left out early merging of nearby rectangles because its benefit reversed under some workloads.
 
 ## Separate the outcomes
 
@@ -139,6 +150,7 @@ Run the fixed cases with `./test.sh bench damage-single damage-rows damage-spars
 - **GPU and energy**　Full-frame GPU execution p95 rose from 176–177 to 183–185 µs. Total GPU energy went from 1,654.740 to 1,643.705 J (−0.7%) and rose for two rows. CPU package and system energy remain unmeasured. CPU time and notification latency are the reasons to consider this change.
 - **Alternatives**　In a separate variable-width trial of two runs of 120 updates, exact-size reuse took CPU time from 111.4 to 105.4 ms. Reuse by capacity took 33.5 ms and adding persistent mapping took 34.3 ms. Persistent mapping showed no consistent advantage, so each write still maps and unmaps the buffer.
 
+<a id="workloads"></a>
 ## 5. Energy across nine workloads
 
 We compared `555ca9e` (before preserving multiple rectangles) with `8dd35ad` using the same test clients. Both used Release builds, headless 1280×720 at 60 Hz, a Core Ultra 9 285K and an RTX 4070 SUPER (620.85.02). We ran the builds back to back for each workload, reversing both workload and build order on the second pass. Each interval lasted about six seconds, with three loops for idle and damage and two for pointer and zoom. Startup and warm-up were excluded.

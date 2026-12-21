@@ -2,8 +2,11 @@
 
 [日本語](../../jp/guide/settings.md) · [User Guide](../guide.md)
 
-[Settings window](#settings-window) · [Configuration files](#choosing-a-configuration-file) · [Shortcuts](#shortcuts) · [Remote access](#remote-access) · [Keyboard](#keyboard-and-japanese-input) · [Displays](#multiple-physical-outputs)
+[Settings window](#settings-window) · [Configuration files](#choosing-a-configuration-file) · [Commands](#commands) · [Reload behavior](#session-settings)
 
+[Keyboard and IME](#keyboard-and-japanese-input) · [DMS](#dux-modular-shell-dms-example) · [X11](#run-x11-applications) · [Displays](#multiple-physical-outputs)
+
+<!-- Keep section IDs stable for links from Axial Settings. See ../../README.md. -->
 ## Settings window
 
 Press **Super + /**, type `settings` and press **Enter**. If you changed Mod, use that key instead of Super. You can also run `axial settings` or choose **Axial Settings** in the app launcher.
@@ -18,14 +21,14 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 
 | Section | Controls |
 |---|---|
-| Appearance | **Fixed** lets you choose the accent and unfocused border colors separately. **Desktop** takes the accent from the [Shell colors](#follow-the-shell-colors). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
-| Motion | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
-| Viewport | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
-| Keyboard | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
-| Shortcuts | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
-| Applications | Choose [applications and launch keys](#applications-and-launch-keys) for the terminal, screenshots, media controls and command palette. |
+| [Appearance](#follow-the-shell-colors) | **Fixed** lets you choose the accent and [unfocused border color](#unfocused-border) separately. **Desktop** follows the shell accent. You can also adjust [corner rounding](#window-corners). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
+| [Motion](#animation) | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
+| [Viewport](#initial-window-size) | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
+| [Keyboard](#keyboard-and-japanese-input) | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
+| [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
+| [Applications](#applications-and-launch-keys) | Choose applications and launch keys for the terminal, screenshots, media controls and command palette. |
 | [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
-| Shaders | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
+| [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
 Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
@@ -96,7 +99,7 @@ Axial uses defaults even when no file exists. Use `--print-config` to display a 
 
 Use **Remote access** in Settings to toggle [remote desktop](remote-desktop.md) and [Axial MCP](viewport.md#axial-mcp) independently. Both require `capture: true` at startup (the default).
 
-- **Remote desktop** saves the listen IP as `rd_server`. The initial address, `127.0.0.1`, accepts local connections only. Turning it off (`null`) or changing the IP disconnects clients of the server started by Axial. Manually started servers are unaffected.
+- **Remote desktop** defaults to off (`rd_server: null`). When you first turn it on in Settings, it listens on `127.0.0.1` for connections from this PC only. To connect from another device, set the [host address](remote-desktop.md#host-setup). Turning it off (`null`) or changing the IP disconnects clients of the server started by Axial. Manually started servers are unaffected.
 - Turning off **Axial MCP** (default `mcp: true`) releases its input seats and closes active views, including read-only shares. Other applications can continue capturing.
 
 ### Initial window size

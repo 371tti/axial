@@ -2,12 +2,25 @@
 
 [English](../en/wayland-api.md)
 
-Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。[利用ガイド](guide.md) · [設計仕様](architecture.md) · [タスク一覧](../../todo.md#対応順)
+Axial が扱う Wayland の通信インターフェースを、仕様の XML ごとに整理した。
+
+<a id="対応順"></a>
+[利用ガイド](guide.md) · [設計仕様](architecture.md) · [タスク一覧](../../todo.md#対応順)
 
 - `[x]` Axial または委譲先が機能を提供する。公開条件や制限は各節に記載。全バージョン・全要求の適合試験を意味しない。
 - `[ ]` 未実装、非公開、または実用可能な処理を確認できない。旧仕様や対象外の機能も含む。
 
 各節の「要求とイベント」は仕様上の全メッセージ名。要求はクライアントから、イベントはコンポジタから送る。オブジェクトの生成元が同じでも、機能の提供状況は個別に判定する。
+
+## 用途から探す
+
+| 用途 | プロトコル |
+|---|---|
+| ウィンドウとパネル | [xdg-shell](#xdg-shell) · [起動とフォーカス](#xdg-activation-v1) · [一覧と操作](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| ポインター | [形状](#cursor-shape-v1) · [相対移動](#relative-pointer-unstable-v1) · [移動制限](#pointer-constraints-unstable-v1) |
+| 文字入力とクリップボード | [テキスト入力](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
+| 表示と同期 | [出力配置](#wlr-output-management-unstable-v1) · [DMA-BUF](#linux-dmabuf-v1) · [Explicit Sync](#linux-drm-syncobj-v1) · [表示時刻](#presentation-time) |
+| 画面共有 | [取得元](#ext-image-capture-source-v1) · [画像コピー](#ext-image-copy-capture-v1) · [wlr-screencopy](#wlr-screencopy-unstable-v1) |
 
 ## 索引
 
@@ -32,37 +45,6 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
 
 実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は対応 GPU で公開。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
-
-## 対応順
-
-今後の優先度は [タスク一覧](../../todo.md#対応順) に集約する。各プロトコルのチェック欄は実装後に更新する。
-
-### 初回の選定
-
-初回は日常的な操作への影響、既存の Seat・Surface 処理を利用できる範囲、権限管理の順に検討した。番号は個々のインターフェースに対応する。同じプロトコルのオブジェクトはまとめて実装する。
-
-| 順位 | プロトコル | 目的 |
-|---|---|---|
-| 1–2 | xdg-activation-v1 | ランチャーやアプリからの前面化。入力に基づく要求に限定する |
-| 3–4 | cursor-shape-v1 | 文字入力、リンク、リサイズをカーソル形状で識別する |
-| 5–6 | relative-pointer-unstable-v1 | ゲームや 3D ビューでポインタの移動量を取得する |
-| 7–10 | ext-data-control-v1 | シェルで Seat ごとのクリップボードと主選択を管理する |
-| 11–14 | wlr-data-control-unstable-v1 | 既存のシェルとの互換性を確保する |
-| 15–18 | xdg-foreign-unstable-v2 | 別プロセスのウィンドウを親として指定する |
-| 19–20 | xdg-dialog-v1 | 親ウィンドウに属するダイアログの表示を調整する |
-| 21 | xdg-toplevel-tag-v1 | ウィンドウ単位の識別タグと説明を保持する |
-
-### 第2回の選定
-
-Shell のパネル・画面選択・無操作監視と日常の入力を優先した。11 プロトコルの 20 インターフェースを追加した。
-
-| 分類 | プロトコル | 数 |
-|---|---|---:|
-| パネルと出力 | KDE blur、KDE output order、KDE primary output、ext-workspace-v1 | 7 |
-| 画面取得 | wlr-screencopy v1 | 2 |
-| 状態表示 | KDE idle、KDE keystate | 3 |
-| アプリ | xdg-toplevel-icon-v1、xdg-system-bell-v1 | 3 |
-| ポインター | pointer-gestures v3、pointer-warp-v1 | 5 |
 
 ## Core
 
