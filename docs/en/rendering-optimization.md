@@ -31,8 +31,21 @@ Share the representation of what changed and which generation each consumer has 
 
 - Pass a list of half-open rectangles `[left, top, right, bottom]` between WL and Renderer through Core. Distinguish unknown damage on a new attachment, no attachment and no changes since the same revision.
 - Combine the existing `Area` and `include` in a Renderer-local `Region`. Store the common single rectangle inline. Resolve overlaps and merge at no extra area. At capacity, combine the incoming rectangle with the one adding the least area. This depends on input order. Avoid exhaustive search.
-- Once textures and layers store changes in the same format, replace `History<T>` with a single `History`. Consume past rectangles in sequence and remove the bounding box reduction across generations. Keep images and client references out of history.
+- Textures and composition layers use the same `History`. Project individual rectangles in generation order. Keep images and client references out of history.
 - Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
+
+## Upload and composition results
+
+The renderer at `555ca9e` and the 16-region version used the same [SHM client](../../crates/axial-wl/examples/wayland_check/damage.rs) on an RTX 4070 SUPER in a release build, headless at 1280×720 and 60 Hz, for 120 iterations each. A separate pixel comparison checks correctness against full composition.
+
+| Workload | Upload B/frame | Redraw px/frame | Mean CPU recording µs | GPU p95 µs |
+|---|---:|---:|---:|---:|
+| `damage-single` | 99,840 → 99,840 | 27,500 → 27,500 | 29.8 → 29.5 | 12.74 → 12.58 |
+| `damage-rows` | 3,095,040 → 199,680 | 777,500 → 55,000 | 32.0 → 33.9 | 135.52 → 17.25 |
+| `damage-square` | 2,219,904 → 36,864 | 558,076 → 10,920 | 30.9 → 43.1 | 101.50 → 11.90 |
+| `damage-sparse` | 3,065,952 → 451,584 | 770,144 → 123,937 | 31.0 → 43.6 | 136.80 → 31.68 |
+
+For `damage-dense`, both versions redrew 43,264 px. GPU p95 changed from 15.46 to 15.74 µs, with no demonstrated speedup. Scattered updates reduced transfers but raised draw calls from 2 to 16 for both `damage-square` and `damage-sparse`. CPU recording excludes SHM copies at commit. These short runs do not measure energy.
 
 ## Comparing limits
 
