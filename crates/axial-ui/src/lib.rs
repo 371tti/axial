@@ -23,7 +23,7 @@ pub fn command_help(verb: &str) -> Option<&'static str> {
         "close" => "Ask a window to close",
         "disconnect" => "Disconnect the client and all its windows",
         "kill" => "Terminate the client and all its windows",
-        "info" => "Show Axial version and project information",
+        "info" => "Inspect a window, its seats, viewports and process",
         "settings" => "Edit appearance, motion, viewport and input",
         "reload" => "Reload the running session’s settings",
         _ => return None,

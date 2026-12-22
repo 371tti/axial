@@ -396,7 +396,7 @@ impl<W: WindowManager> Runtime<W> {
             .join(" ")
     }
 
-    fn viewports(&self) -> Vec<axial_management::ViewportInfo> {
+    pub(super) fn viewports(&self) -> Vec<axial_management::ViewportInfo> {
         self.visible_views()
             .map(|(id, view, physical)| {
                 let camera = self.wm.camera(id);
@@ -483,6 +483,17 @@ impl<W: WindowManager> Runtime<W> {
             .collect();
         for id in unused {
             self.destroy_viewport(id);
+        }
+    }
+
+    pub(super) fn seat_label(&self, index: usize) -> String {
+        if index == 0 {
+            return "seat0".into();
+        }
+        let seat = &self.controls.seats[index];
+        match &seat.owner {
+            Some(owner) => format!("{owner} ({})", seat.name),
+            None => seat.name.clone(),
         }
     }
 

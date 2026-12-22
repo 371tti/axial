@@ -29,7 +29,7 @@ pub fn complete_command(
             .map(|name| Candidate {
                 range: start..offset,
                 label: name.into(),
-                reference: if super::session_command(name).is_some() {
+                reference: if super::no_arg_command(name).is_some() {
                     name.into()
                 } else {
                     format!("{name} ")
@@ -38,7 +38,7 @@ pub fn complete_command(
             })
             .collect();
     }
-    if super::session_command(command).is_some() {
+    if super::no_arg_command(command).is_some() {
         return Vec::new();
     }
     let cursor = cursor - offset;
@@ -363,7 +363,7 @@ mod tests {
             ("cl", "close "),
             ("di", "disconnect "),
             ("ki", "kill "),
-            ("in", "info"),
+            ("in", "info "),
             ("se", "settings"),
             ("rel", "reload"),
         ] {

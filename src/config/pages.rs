@@ -51,6 +51,7 @@ fn preferences(cfg: &Config) -> Preferences {
         thumbnail_fps: cfg.thumbnail_fps,
         keyboard: cfg.keyboard.clone(),
         terminal: cfg.terminal.clone(),
+        single_seat_apps: cfg.single_seat_apps.clone(),
         shortcuts: cfg.shortcuts.clone(),
         shaders: cfg.shaders.clone(),
     }
@@ -191,13 +192,25 @@ fn update(
         cfg.thumbnail_fps = next.thumbnail_fps;
         doc.set("thumbnail_fps", next.thumbnail_fps);
     }
-    if current.terminal != next.terminal {
-        let command = Sequence::new_flow();
-        for arg in &next.terminal {
-            command.push(arg.as_str());
+    let strings = |name: &str, items: &[String]| {
+        let values = Sequence::new_flow();
+        for item in items {
+            values.push(item.as_str());
         }
-        doc.set("terminal", command);
-        cfg.terminal = next.terminal.clone();
+        doc.set(name, values);
+    };
+    if current.terminal != next.terminal {
+        strings("terminal", &next.terminal);
+        cfg.terminal.clone_from(&next.terminal);
+    }
+    if current.single_seat_apps != next.single_seat_apps {
+        let paths = next
+            .single_seat_apps
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>();
+        strings("single_seat_apps", &paths);
+        cfg.single_seat_apps.clone_from(&next.single_seat_apps);
     }
     macro_rules! section {
         ($field:ident) => {
@@ -273,6 +286,7 @@ mod tests {
                 ..old.shortcuts.clone()
             },
             terminal: vec!["foot".into(), "--title=some title".into()],
+            single_seat_apps: vec![std::env::current_exe().expect("test executable")],
             shaders: old.shaders.clone(),
             thumbnail_fps: Some(10),
         };
@@ -299,6 +313,7 @@ mod tests {
             "rd_server",
             "keyboard",
             "terminal",
+            "single_seat_apps",
             "shortcuts",
         ] {
             assert!(report.changed.contains(&key), "missing live setting {key}");
@@ -316,6 +331,10 @@ mod tests {
         let source = "theme: fixed # original\n";
         fs::write(&path, source).expect("write settings");
         let old = update(&path, None).expect("read settings");
+        let mut next = old.clone();
+        next.single_seat_apps.push(path.clone());
+        assert!(update(&path, Some((old.clone(), next))).is_err());
+        assert_eq!(read(&path).expect("unchanged file"), source);
         let mut next = old.clone();
         next.unfocused_border_color = Some([0.0, 1.1, 1.0]);
         assert!(update(&path, Some((old.clone(), next))).is_err());

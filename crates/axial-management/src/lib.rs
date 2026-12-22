@@ -119,7 +119,7 @@ pub enum PlanKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionCommand {
-    Info,
+    Info(u64),
     Settings,
     Reload,
 }
@@ -196,6 +196,28 @@ impl UiStyle {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub enum InputOwner {
+    Keyboard(String),
+    Pointer(String),
+    Both(String),
+}
+
+/// One read-only snapshot for the local panel. Changes to input routing and
+/// client resources do not invalidate placement previews.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub window: Window,
+    pub executable: Option<String>,
+    pub viewports: Vec<String>,
+    pub focused_by: Vec<String>,
+    pub single_seat: bool,
+    pub input_owner: Option<InputOwner>,
+    pub client_windows: usize,
+    pub client_surfaces: usize,
+    pub buffer_size: Option<[u32; 2]>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Palette(Option<Palette>),
     Context {
@@ -203,6 +225,7 @@ pub enum Reply {
         recent: Vec<u64>,
     },
     State(State),
+    Info(Box<WindowInfo>),
     Applied,
     Rejected(String),
 }

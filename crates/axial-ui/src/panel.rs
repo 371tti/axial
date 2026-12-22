@@ -1,3 +1,4 @@
+mod details;
 mod view;
 
 use crate::{
@@ -9,7 +10,7 @@ use anti_webui::{
     core::{platform::PlatformRequest, tree::with_doc},
     prelude::*,
 };
-use axial_management::{Execution, Reply, State};
+use axial_management::{Execution, Reply, State, WindowInfo};
 use axial_wm::command::{Candidate, complete_command, resolve};
 use std::{io, rc::Rc, thread};
 
@@ -42,12 +43,24 @@ pub fn run(initial: String, output: String) -> Result<(), Error> {
         let panel = Panel::new(config, initial, state, history, recent, true);
         let tx = ui_channel(move |reply| match reply {
             Some(Reply::State(state)) => {
+                if panel.info.with_untracked(|info| {
+                    info.as_ref()
+                        .is_some_and(|i| state.window(i.window.id).is_none())
+                }) {
+                    panel.info.set(None);
+                }
                 panel.cycle.set(None);
                 panel.state.set(Rc::new(state))
+            }
+            Some(Reply::Info(info)) => {
+                panel.pending.set(false);
+                panel.cycle.set(None);
+                panel.info.set(Some(Rc::from(info)));
             }
             Some(Reply::Palette(colors)) => panel.config.update(|config| config.desktop = colors),
             Some(Reply::Rejected(reason)) => {
                 panel.pending.set(false);
+                panel.info.set(None);
                 panel.error.set(Some(reason))
             }
             Some(Reply::Applied) | None => quit(),
@@ -84,8 +97,13 @@ struct Panel {
     candidates: Memo<Vec<Candidate>>,
     plan: Memo<Result<axial_management::Plan, String>>,
     pending: Signal<bool>,
+    info: Signal<Option<Rc<WindowInfo>>>,
     error: Signal<Option<String>>,
     live: bool,
+}
+
+fn row() -> Div {
+    div().flex().flex_row().items_center()
 }
 
 impl Panel {
@@ -131,6 +149,7 @@ impl Panel {
             candidates,
             plan,
             pending: signal(false),
+            info: signal(None),
             error: signal(None),
             live,
         }
@@ -138,6 +157,7 @@ impl Panel {
 
     fn changed(self) {
         self.error.set(None);
+        self.info.set(None);
         self.editor.with(|e| {
             self.input
                 .set_text(&e.line.text, (e.line.anchor, e.line.cursor))
@@ -164,6 +184,7 @@ impl Panel {
             self.error.set(None);
             self.editor.update(|e| {
                 if e.line.text != line.text {
+                    self.info.set(None);
                     e.replace(0..e.line.text.len(), &line.text)
                 }
                 e.line = line;
@@ -219,6 +240,16 @@ impl Panel {
             Err(err) => self.error.set(Some(err.to_string())),
         }
     }
+
+    fn cancel(self) {
+        if self.info.get_untracked().is_some() {
+            self.info.set(None);
+            self.input.focus();
+        } else {
+            quit()
+        }
+    }
+
     fn key(self, event: &KeyboardEvent) {
         if !self.read_input() {
             return;
@@ -230,7 +261,7 @@ impl Panel {
             return;
         }
         match action {
-            Some(Action::Cancel) => return quit(),
+            Some(Action::Cancel) => return self.cancel(),
             Some(Action::Apply) => return self.apply(),
             Some(Action::Next | Action::Previous) => {
                 return self.pick(None, action == Some(Action::Previous));

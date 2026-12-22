@@ -30,6 +30,15 @@ mod style;
 pub(super) use cursor::Cursors;
 pub(super) use style::{ViewStyle, ViewportIcon};
 
+struct Process(Option<u32>, Option<std::path::PathBuf>);
+
+pub(super) fn executable(root: &WlSurface) -> Option<String> {
+    with_states(root, |states| {
+        let path = states.data_map.get::<Process>()?.1.as_ref()?;
+        path.to_str().map(str::to_owned)
+    })
+}
+
 pub struct DesktopView<'a> {
     desktop: &'a Desktop,
     pub output_size: [u32; 2],
@@ -108,7 +117,6 @@ impl DesktopView<'_> {
                 .map_or_else(String::new, |tag| tag.to_string())
         });
         // Credentials belong to the connection. Resolve its executable once per surface.
-        struct Process(Option<u32>, String);
         let (pid, process) = with_states(top.wl_surface(), |states| {
             let meta = states.data_map.get_or_insert(|| {
                 let pid = top
@@ -116,19 +124,18 @@ impl DesktopView<'_> {
                     .client()
                     .and_then(|client| client.get_credentials(&self.control.display_handle()).ok())
                     .map(|credentials| credentials.pid as u32);
-                let process = pid
-                    .and_then(|pid| {
-                        std::fs::read_link(format!("/proc/{pid}/exe"))
-                            .ok()
-                            .and_then(|path| {
-                                path.file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                            })
-                    })
-                    .unwrap_or_default();
-                Process(pid, process)
+                Process(
+                    pid,
+                    pid.and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok()),
+                )
             });
-            (meta.0, meta.1.clone())
+            let name = meta
+                .1
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (meta.0, name)
         });
         let limits = self.size_limits(id)?;
         let app_name = app.rsplit('/').next().filter(|part| !part.is_empty());

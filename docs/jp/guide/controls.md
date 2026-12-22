@@ -121,7 +121,11 @@
 
 ![move で B の場所へ移動、call で B を現在の画面に呼び出す、A と B を左右または上下に並べる](../../assets/window-wmc.svg)
 
-**Mod + /** から `settings`（[設定画面](settings.md#設定画面)）、`info`（Axial の情報）、`reload`（設定の再読み込み）も実行できます。
+**ウィンドウの情報を見る**
+
+**Mod + /** → `info` → 対象を選択 → **Enter**。ID が分かる場合は `info #1` と入力できます。位置やサイズ、重なる Viewport、フォーカス中の Seat、入力の所有者、PID、実行ファイルをパレット内で確認できます。**Enter** で更新し、**Esc** で入力欄に戻ります。
+
+`settings` で[設定画面](settings.md#設定画面)を開き、`reload` で設定を再読み込みできます。
 
 <details>
 <summary>位置・サイズ・表示状態を変更する、アプリを終了する</summary>

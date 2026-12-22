@@ -9,9 +9,9 @@ mod wayland;
 
 pub use kms::{KmsDevice, KmsOutput, OutputInfo, ScanoutTarget, probe_scanout};
 pub use wayland::{
-    BufferUpdate, CaptureSource, ClientRole, Decorations, DmabufContent, KeyboardConfig,
-    OutputMode, RouteChange, ShmContent, ShmFormat, SurfaceCommit, ToplevelIcon, ToplevelRequest,
-    WaylandControl, WlEvent, accepts_layer_input, surface_position,
+    BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent,
+    KeyboardConfig, OutputMode, RouteChange, SharedDevices, ShmContent, ShmFormat, SurfaceCommit,
+    ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input, surface_position,
 };
 
 pub fn input_backend(session: &LibSeatSession) -> Result<LibinputInputBackend, &'static str> {

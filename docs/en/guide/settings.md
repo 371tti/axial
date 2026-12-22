@@ -13,7 +13,7 @@ Press **Super + /**, type `settings` and press **Enter**. If you changed Mod, us
 
 <img src="../../assets/screenshots/settings.png" width="720" alt="Previewing borders and corner radius in Appearance">
 
-Each Wayland session has one Settings window. Run `settings` again to return to your current page or `info` to see the version and project details. To edit a different file, close the window first and run `axial settings --config FILE`.
+Each Wayland session has one Settings window. Run `settings` to return to the current page. Select **Info** or run `axial info` in a terminal for the version and project details. To edit a different file, close the window first and run `axial settings --config FILE`.
 
 Select a section on the left. Use the sliders or type a number. Press **Enter** or leave a field to confirm, or **Esc** to cancel the current edit. A reset arrow appears beside each setting that differs from its built-in default.
 
@@ -26,7 +26,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Viewport](#initial-window-size) | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
 | [Keyboard](#keyboard-and-japanese-input) | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
-| [Applications](#applications-and-launch-keys) | Choose applications and launch keys for the terminal, screenshots, media controls and command palette. |
+| [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
@@ -98,13 +98,19 @@ Axial uses defaults even when no file exists. Use `--print-config` to display a 
 <a id="single-seat-apps"></a>
 ### Apps that handle only one Seat
 
-If an app works locally but ignores input from RD or MCP, check whether it requests every Seat and only uses the first one. Axial detects most clients automatically. For this exception, set `single_seat_apps` (default `[]`) to the absolute path of the executable that connects to Wayland.
+Use this setting if an app works locally but ignores input from RD or MCP. Axial detects most clients automatically, so the default is `[]`.
+
+1. Inspect the window in [WMC](controls.md#wmc), for example with `info #1`, and choose **Copy path**.
+2. Paste the path into **Applications → Single-seat compatibility → Add** and select **Apply**. You can also search by name and pick a suggestion. If a script launches the app, choose the executable that connects to Wayland.
+3. Quit the app completely and reopen it. To restore automatic detection, select **Remove** on its row and restart the app again.
+
+In the configuration file, list the absolute paths of the executables.
 
 ```yaml
 single_seat_apps: [/opt/example/bin/editor]
 ```
 
-Save the file, quit the app and start it again. New connections see only `seat0`. Clicking or using WMC can switch which Seat controls the app. This setting grants no access to another Seat's IME text field or clipboard.
+New connections from listed apps see only `seat0`. Clicking or using WMC can switch which Seat controls the app. This setting grants no access to another Seat's IME text field or clipboard.
 
 ### Remote access
 

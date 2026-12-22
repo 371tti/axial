@@ -49,7 +49,7 @@ mod keystate;
 mod layer;
 mod layout;
 mod routing;
-pub use routing::RouteChange;
+pub use routing::{ClientInfo, Project as SharedDevices, RouteChange};
 mod screencopy;
 mod shm;
 mod surface;

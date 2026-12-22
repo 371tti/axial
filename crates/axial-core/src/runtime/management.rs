@@ -1,6 +1,8 @@
 //! Each UI inherits a private pair of pipes. No listening socket or global authority.
 use super::*;
-use axial_management::{Execution, Plan, PlanKind, Reply, SessionCommand, State, send};
+use axial_management::{
+    Execution, InputOwner, Plan, PlanKind, Reply, SessionCommand, State, WindowInfo, send,
+};
 use calloop::channel;
 use std::{
     collections::HashMap,
@@ -212,24 +214,65 @@ impl<W: WindowManager> Runtime<W> {
     ) -> Result<Plan> {
         let view = self.desktop.view_for(&self.control, state.viewport);
         let (plan, actions) = self.wm.execute_command(&view, state, command, preview)?;
-        if let PlanKind::Session(action) = plan.kind {
-            self.session_command(action, state)?;
-        } else {
-            self.actions(actions)?;
-        }
+        self.actions(actions)?;
         Ok(plan)
     }
 
-    fn session_command(&mut self, action: SessionCommand, state: &State) -> Result<()> {
-        let page = match action {
-            SessionCommand::Info => "info",
-            SessionCommand::Settings => "settings",
-            SessionCommand::Reload => {
-                self.reload = true;
-                return Ok(());
-            }
-        };
-        let mut argv = vec!["/proc/self/exe".into(), page.into()];
+    fn window_info(&self, window: &axial_management::Window) -> Result<WindowInfo> {
+        let id = WindowId(window.id);
+        let root = self.desktop.windows[&id].wl_surface();
+        let client = self
+            .control
+            .client_info(root)
+            .ok_or("Window disconnected")?;
+        let focused_by = self
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| input.window == Some(id))
+            .map(|(i, _)| self.seat_label(i))
+            .collect();
+        // World bounds at the target zoom, independent of occlusion or capture activity.
+        let viewports = self
+            .viewports()
+            .into_iter()
+            .filter(|view| {
+                let [lo, size] = view.visible;
+                !window.minimized
+                    && (0..2).all(|i| {
+                        (window.rect.origin()[i] as f64) < lo[i] + size[i]
+                            && lo[i] < window.rect.end()[i] as f64
+                    })
+            })
+            .map(|view| view.name)
+            .collect();
+        Ok(WindowInfo {
+            window: window.clone(),
+            executable: crate::desktop::executable(root),
+            viewports,
+            focused_by,
+            single_seat: client.single_seat,
+            input_owner: client.input_owner.map(|(i, devices)| {
+                let seat = self.seat_label(i);
+                match devices {
+                    axial_wl::SharedDevices::Both => InputOwner::Both(seat),
+                    axial_wl::SharedDevices::Keyboard => InputOwner::Keyboard(seat),
+                    axial_wl::SharedDevices::Pointer => InputOwner::Pointer(seat),
+                }
+            }),
+            client_windows: self
+                .desktop
+                .windows
+                .values()
+                .filter(|top| top.wl_surface().id().same_client_as(&root.id()))
+                .count(),
+            client_surfaces: client.surfaces,
+            buffer_size: self.desktop.surfaces.get(root).map(|s| s.texture.size()),
+        })
+    }
+
+    fn open_settings(&mut self, state: &State) -> Result<()> {
+        let mut argv = vec!["/proc/self/exe".into(), "settings".into()];
         if let Some(path) = &self.management.config_path {
             argv.extend(["--config".into(), path.into()]);
         }
@@ -242,6 +285,28 @@ impl<W: WindowManager> Runtime<W> {
             self.update(Event::WindowActivateRequested(WindowId(window.id)))?;
         }
         Ok(())
+    }
+
+    fn panel_command(&mut self, seat: usize, state: &State, request: Execution) -> Result<Reply> {
+        let plan = self.execute_command(state, &request.command, Some(request.revision))?;
+        let mut ids = plan.tiles.iter().filter_map(|t| t.id).collect::<Vec<_>>();
+        let mut reply = Reply::Applied;
+        match plan.kind {
+            PlanKind::Session(SessionCommand::Info(id)) => {
+                let window = state.window(id).expect("resolved window");
+                reply = Reply::Info(Box::new(self.window_info(window)?));
+                ids.push(id);
+            }
+            PlanKind::Session(SessionCommand::Settings) => self.open_settings(state)?,
+            PlanKind::Session(SessionCommand::Reload) => self.reload = true,
+            _ => {}
+        }
+        self.management
+            .memory
+            .entry(seat)
+            .or_default()
+            .record(request, ids);
+        Ok(reply)
     }
 
     fn management_request(
@@ -269,27 +334,12 @@ impl<W: WindowManager> Runtime<W> {
         };
         let previous = self.control.selected_seat();
         self.control.select_seat(seat);
-        let applied =
-            self.execute_command(&session.state, &execution.command, Some(execution.revision));
+        let result = self.panel_command(seat, &session.state, execution);
         self.control.select_seat(previous);
-        match applied {
-            Ok(plan) => {
-                self.management
-                    .memory
-                    .entry(seat)
-                    .or_default()
-                    .record(execution, plan.tiles.iter().filter_map(|t| t.id).collect());
-                let _ = session.replies.try_send(Reply::Applied);
-            }
-            Err(error) => {
-                if session
-                    .replies
-                    .try_send(Reply::Rejected(error.to_string()))
-                    .is_ok()
-                {
-                    self.management.sessions.insert(seat, session);
-                }
-            }
+        let reply = result.unwrap_or_else(|error| Reply::Rejected(error.to_string()));
+        let keep_open = !matches!(reply, Reply::Applied);
+        if session.replies.try_send(reply).is_ok() && keep_open {
+            self.management.sessions.insert(seat, session);
         }
         Ok(())
     }

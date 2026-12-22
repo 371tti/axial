@@ -12,14 +12,13 @@ const WINDOW_COMMANDS: [(&str, WindowAction); 7] = [
     ("disconnect", WindowAction::Close(CloseMode::Disconnect)),
     ("kill", WindowAction::Close(CloseMode::Kill)),
 ];
-const SESSION_COMMANDS: [(&str, SessionCommand); 3] = [
-    ("info", SessionCommand::Info),
+const NO_ARG_COMMANDS: [(&str, SessionCommand); 2] = [
     ("settings", SessionCommand::Settings),
     ("reload", SessionCommand::Reload),
 ];
 
-fn session_command(name: &str) -> Option<SessionCommand> {
-    SESSION_COMMANDS
+fn no_arg_command(name: &str) -> Option<SessionCommand> {
+    NO_ARG_COMMANDS
         .iter()
         .find(|(verb, _)| *verb == name)
         .map(|(_, action)| *action)
@@ -29,7 +28,8 @@ pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
         .into_iter()
         .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(SESSION_COMMANDS.map(|(name, _)| name))
+        .chain(["info"])
+        .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +56,7 @@ fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
     })
 }
 
-/// Only the local panel submits a preview. Session commands have no window targets.
+/// Only the local panel submits a preview. Session commands never change placement.
 pub(super) fn resolve_execution(
     input: &str,
     state: &State,
@@ -85,9 +85,14 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
     parser.ws();
     let verb = parser.take_while(|c| c.is_ascii_alphabetic());
     let mut tiles = Vec::new();
-    let kind = if let Some(action) = session_command(verb) {
+    let kind = if let Some(action) = no_arg_command(verb) {
         parser.end()?;
         PlanKind::Session(action)
+    } else if verb == "info" {
+        let id = parser.window()?;
+        parser.end()?;
+        window(state, id)?;
+        PlanKind::Session(SessionCommand::Info(id))
     } else if verb == "call" {
         let layout = parser.layout(state, 0)?;
         parser.end()?;
@@ -443,9 +448,9 @@ mod tests {
     }
 
     #[test]
-    fn session_commands_take_no_targets_and_never_plan_window_changes() {
+    fn settings_and_reload_take_no_targets() {
         let state = state();
-        for (verb, action) in SESSION_COMMANDS {
+        for (verb, action) in NO_ARG_COMMANDS {
             let plan = resolve(verb, &state).expect("session command");
             assert_eq!(plan.kind, PlanKind::Session(action));
             assert!(plan.tiles.is_empty());
@@ -453,6 +458,21 @@ mod tests {
             let input = format!("{verb} ");
             assert!(complete_command(&input, input.len(), &state.windows, &[]).is_empty());
         }
+    }
+
+    #[test]
+    fn inspection_resolves_a_live_target_only_in_the_local_panel() {
+        let state = state();
+        let plan = resolve_execution("info #12", &state, Some(state.revision - 1))
+            .expect("read-only inspection");
+        assert_eq!(plan.kind, PlanKind::Session(SessionCommand::Info(12)));
+        assert!(plan.tiles.is_empty());
+        assert!(resolve_execution("info #12", &state, None).is_err());
+        for invalid in ["info", "info #999", "info #12 #12"] {
+            assert!(resolve(invalid, &state).is_err());
+        }
+        let items = complete_command("info ", 5, &state.windows, &[]);
+        assert!(items.iter().any(|item| item.id == 12));
     }
 
     #[test]

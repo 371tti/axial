@@ -20,6 +20,7 @@ const MEDIA: [(Media, &str); 10] = [
 enum Item {
     Terminal,
     Screenshot,
+    SingleSeat(Option<usize>),
     Command(Option<String>),
     Palette(Option<String>),
 }
@@ -46,6 +47,10 @@ fn parse_command(line: &str) -> Result<Vec<String>, String> {
 }
 
 impl Item {
+    fn has_shortcut(&self) -> bool {
+        !matches!(self, Self::Screenshot | Self::SingleSeat(_))
+    }
+
     fn key(&self) -> Option<&str> {
         match self {
             Self::Command(key) | Self::Palette(key) => key.as_deref(),
@@ -55,6 +60,9 @@ impl Item {
 
     fn remove(&self, p: &mut Preferences) {
         match self {
+            Self::SingleSeat(Some(index)) => {
+                p.single_seat_apps.remove(*index);
+            }
             Self::Command(Some(key)) => {
                 p.shortcuts.commands.remove(key);
             }
@@ -74,10 +82,12 @@ impl Item {
         media: Media,
     ) -> Result<(), String> {
         let key = key.trim();
-        if !matches!(self, Self::Screenshot) && key.is_empty() {
+        if self.has_shortcut() && key.is_empty() {
             return Err("Enter a shortcut.".into());
         }
-        self.remove(p);
+        if self.key().is_some() {
+            self.remove(p);
+        }
         // Map insertion would silently replace an identical key. The WM checks
         // aliases and conflicts across actions after the replacement is built.
         let taken = match self {
@@ -89,6 +99,24 @@ impl Item {
             return Err(format!("{key} is already assigned. Edit its row instead."));
         }
         match self {
+            Self::SingleSeat(index) => {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() {
+                    return Err("Enter the full path to the executable.".into());
+                }
+                let apps = &mut p.single_seat_apps;
+                if apps
+                    .iter()
+                    .position(|app| app == &path)
+                    .is_some_and(|i| Some(i) != *index)
+                {
+                    return Err("This application is already listed.".into());
+                }
+                match index {
+                    Some(i) => apps[*i] = path,
+                    None => apps.push(path),
+                }
+            }
             Self::Terminal => {
                 p.terminal = parse_command(value)?;
                 p.shortcuts.terminal = key.into();
@@ -172,8 +200,8 @@ fn list(draft: Draft, selected: Selection) -> Div {
         if let Some(restore) = restore {
             button = button.child(restore);
         }
-        button
-            .child(
+        if !key.is_empty() {
+            button = button.child(
                 div()
                     .flex_none()
                     .rounded(8_f32)
@@ -182,7 +210,9 @@ fn list(draft: Draft, selected: Selection) -> Div {
                     .text_size(13_f32)
                     .dyn_style(|s| s.bg(color_scheme().surface_container_highest))
                     .child(key.replace('+', " + ")),
-            )
+            );
+        }
+        button
             .child(sized_icon(icons::EDIT, 18.))
             .on_click(move |_| selected.set(Some(item.clone())))
     };
@@ -245,6 +275,25 @@ fn list(draft: Draft, selected: Selection) -> Div {
                     .on_click(move |_| selected.set(Some(item.clone()))),
             )
     };
+    list = list.child(heading(
+        "Single-seat compatibility",
+        Item::SingleSeat(None),
+        reset(
+            draft,
+            |p, d| p.single_seat_apps != d.single_seat_apps,
+            |p, d| p.single_seat_apps.clone_from(&d.single_seat_apps),
+        ),
+    )).child(caption("Axial detects input devices automatically. List an app here if only local input works. Restart the app after changes."));
+    for (i, path) in p.single_seat_apps.iter().enumerate() {
+        list = list.child(add(
+            Item::SingleSeat(Some(i)),
+            icons::KEYBOARD,
+            &path.file_name().unwrap_or_default().to_string_lossy(),
+            path.display().to_string(),
+            "",
+            None,
+        ));
+    }
     list = list.child(heading(
         "Launch and media keys",
         Item::Command(None),
@@ -321,6 +370,12 @@ fn editor(draft: Draft, selected: Selection) -> Div {
     let mut initial = Action::Launch;
     let mut media = Media::VolumeUp;
     let (title, value) = match &item {
+        Item::SingleSeat(index) => (
+            "Single-seat compatibility",
+            index
+                .map(|i| original.single_seat_apps[i].display().to_string())
+                .unwrap_or_default(),
+        ),
         Item::Terminal => ("Terminal", format_command(&original.terminal)),
         Item::Screenshot => ("Screenshot editor", format_command(&s.screenshot_editor)),
         Item::Palette(key) => (
@@ -359,7 +414,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
         .w(528.)
         .p(24_f32)
         .child(div().text_size(22_f32).mb(6_f32).child(title));
-    if !matches!(item, Item::Screenshot) {
+    if item.has_shortcut() {
         body = body.child(
             outlined_text_field(
                 key,
@@ -379,6 +434,10 @@ fn editor(draft: Draft, selected: Selection) -> Div {
         ));
     }
     let (label, hint) = match item {
+        Item::SingleSeat(_) => (
+            "Executable path",
+            "Paste the path from WMC info or search by name. Use the app itself, without quotes or arguments.",
+        ),
         Item::Palette(_) => (
             "Initial text",
             "Leave blank for an empty prompt. Presets include a trailing space.",
@@ -392,7 +451,8 @@ fn editor(draft: Draft, selected: Selection) -> Div {
             "Quote spaces and leading # signs. Commands run without a shell.",
         ),
     };
-    let suggest = matches!(item, Item::Command(_));
+    let suggest = matches!(item, Item::Command(_) | Item::SingleSeat(_));
+    let absolute = matches!(item, Item::SingleSeat(_));
     let choices = presets(&item);
     body = body.child(dyn_view(move || match action.get() {
         Action::Media => group(
@@ -410,7 +470,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
                 .child(outlined_text_field(command, TextFieldStyle::new().label(label)).w_full())
                 .child(caption(hint));
             if suggest {
-                fields = fields.child(suggestions(command));
+                fields = fields.child(suggestions(command, absolute));
             }
             if !choices.is_empty() {
                 let mut buttons = row().flex_wrap().gap(4_f32);
@@ -423,7 +483,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
             fields
         }
     }));
-    let can_remove = item.key().is_some();
+    let can_remove = item.key().is_some() || matches!(item, Item::SingleSeat(Some(_)));
     let finish = Rc::new(move |remove: bool| {
         if draft.get() != original {
             error.set("Settings changed. Cancel and reopen this entry.".into());
@@ -496,9 +556,10 @@ fn presets(item: &Item) -> Vec<(&'static str, &'static str)> {
                 ("Call", "call "),
                 ("Resize", "resize "),
                 ("Place", "place "),
+                ("Info", "info "),
             ];
         }
-        Item::Command(_) => return Vec::new(),
+        Item::Command(_) | Item::SingleSeat(_) => return Vec::new(),
     };
     let path = std::env::var_os("PATH").unwrap_or_default();
     apps.iter()
@@ -517,7 +578,7 @@ fn executable(path: &std::path::Path) -> bool {
 
 // Suggest executable names only. The configured command may also be a path or
 // a program that will only be available in a future session.
-fn suggestions(command: Signal<String>) -> Div {
+fn suggestions(command: Signal<String>, absolute: bool) -> Div {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut names = std::env::split_paths(&path)
         .filter_map(|dir| dir.read_dir().ok())
@@ -534,13 +595,22 @@ fn suggestions(command: Signal<String>) -> Div {
         }
         let mut buttons = row().gap(4_f32);
         let start = names.partition_point(|name| name < &prefix);
-        for name in names[start..]
+        for (name, file) in names[start..]
             .iter()
             .take_while(|name| name.starts_with(&prefix))
-            .filter(|name| std::env::split_paths(&path).any(|dir| executable(&dir.join(name))))
+            .filter_map(|name| {
+                std::env::split_paths(&path)
+                    .map(|dir| dir.join(name))
+                    .find(|file| (!absolute || file.is_absolute()) && executable(file))
+                    .map(|file| (name, file))
+            })
             .take(4)
         {
-            let cmd = shlex::try_quote(name).expect("file name").into_owned();
+            let cmd = if absolute {
+                file.display().to_string()
+            } else {
+                shlex::try_quote(name).expect("file name").into_owned()
+            };
             buttons = buttons
                 .child(text_button(name.clone()).on_click(move |_| command.set(cmd.clone())));
         }

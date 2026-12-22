@@ -653,7 +653,15 @@ fn handoff_projects_only_single_seat_devices() -> Result<()> {
     server.select_seat(0);
     server.focus(Some(surface.clone()));
     point(&mut server);
+    use axial_wl::SharedDevices::{Both, Keyboard, Pointer};
+    let owner = |server: &WaylandControl| {
+        server
+            .client_info(&surface)
+            .expect("live client")
+            .input_owner
+    };
     assert_eq!(server.toplevel_seat(&surface), Some("other"));
+    assert_eq!(owner(&server), Some((1, Both)));
     assert!(server.claim_input(&surface, 2).is_err());
     server.select_seat(1);
     server.pointer_button(272, false, 2);
@@ -677,6 +685,7 @@ fn handoff_projects_only_single_seat_devices() -> Result<()> {
     server.pointer_button(272, true, 4);
     server.pointer_button(272, false, 5);
     assert_eq!(server.toplevel_seat(&surface), Some("seat0"));
+    assert_eq!(owner(&server), Some((0, Both)));
     server.pointer_axis(AxisFrame::new(6).value(Axis::Vertical, 15.));
     server.select_seat(1);
     point(&mut server);
@@ -755,6 +764,7 @@ fn handoff_projects_only_single_seat_devices() -> Result<()> {
     let a = first_keyboard.id().protocol_id();
     let b = second_keyboard.id().protocol_id();
     assert_eq!(&client.key_devices[4..], &[a, a, b, b]);
+    assert_eq!(owner(&server), Some((1, Pointer)));
     // Losing focus invalidates the input serial, not the launcher identity.
     server.focus(None);
     assert_eq!(server.recent_input_seat(std::process::id()), Some(1));
@@ -780,6 +790,7 @@ fn handoff_projects_only_single_seat_devices() -> Result<()> {
             first_keyboard.release();
             first.get_pointer(&qh, ());
             sync(&mut server, &mut client)?;
+            assert_eq!(owner(&server), Some((1, Keyboard)));
         }
     }
     Ok(())

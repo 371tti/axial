@@ -42,6 +42,7 @@ pub struct Preferences {
     pub keyboard: axial_core::KeyboardConfig,
     pub shortcuts: axial_wm::Shortcuts,
     pub terminal: Vec<String>,
+    pub single_seat_apps: Vec<PathBuf>,
     pub shaders: axial_wm::ShaderConfig,
 }
 

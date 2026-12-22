@@ -68,6 +68,7 @@ fn preview(initial: &str) -> Div {
             thumbnail_fps: None,
             keyboard: Default::default(),
             terminal: vec!["konsole".into(), "--separate".into()],
+            single_seat_apps: vec![],
             shortcuts: Default::default(),
             shaders: Default::default(),
         });

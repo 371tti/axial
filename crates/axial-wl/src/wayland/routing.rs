@@ -177,8 +177,8 @@ pub(super) struct Route {
     project: Project,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Project {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Project {
     Both,
     Keyboard,
     Pointer,
@@ -189,6 +189,12 @@ struct Handoff {
     old: usize,
     wire: usize,
     project: Project,
+}
+
+pub struct ClientInfo {
+    pub single_seat: bool,
+    pub input_owner: Option<(usize, Project)>,
+    pub surfaces: usize,
 }
 
 impl ProtocolState {
@@ -304,6 +310,27 @@ impl WaylandControl {
         }
     }
 
+    fn input_owner(&self, client: &Client, wire: usize) -> usize {
+        self.state.routes.get(&client.id()).map_or(wire, |route| {
+            self.inputs
+                .iter()
+                .position(|s| *s == route.source)
+                .expect("route source is registered")
+        })
+    }
+
+    pub fn client_info(&self, surface: &WlSurface) -> Option<ClientInfo> {
+        let client = surface.client()?;
+        let data = client.get_data::<ClientState>()?;
+        Some(ClientInfo {
+            single_seat: data.role.get() == Some(&super::ClientRole::SingleSeat),
+            input_owner: self
+                .shared_input(&client)
+                .map(|(wire, device)| (self.input_owner(&client, wire), device)),
+            surfaces: data.surfaces.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    }
+
     // Both WM preflight and the actual handoff use the same ownership rules.
     fn handoff(&self, surface: &WlSurface) -> Result<Option<Handoff>, &'static str> {
         let client = surface.client().ok_or("input client disconnected")?;
@@ -326,12 +353,7 @@ impl WaylandControl {
         let Some((wire, project)) = self.shared_input(&client) else {
             return Ok(None);
         };
-        let old = self.state.routes.get(&client.id()).map_or(wire, |route| {
-            self.inputs
-                .iter()
-                .position(|s| *s == route.source)
-                .expect("route source is registered")
-        });
+        let old = self.input_owner(&client, wire);
         let next = self.selected;
         if old == next {
             return Ok(None);

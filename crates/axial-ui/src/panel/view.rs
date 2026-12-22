@@ -1,13 +1,9 @@
-use super::{Action, Panel};
+use super::{Action, Panel, row};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
 use axial_wm::command::{Candidate, Plan, Rect, State};
 
 const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
-
-fn row() -> Div {
-    div().flex().flex_row().items_center()
-}
 
 impl Panel {
     pub(super) fn view(self, width: f32, height: f32) -> Div {
@@ -45,7 +41,13 @@ impl Panel {
                 .text_color(c.on_surface_variant);
             if width > 520. {
                 if self.live && self.plan.with(Result::is_ok) {
-                    hints = hints.child(key(Action::Apply)).child("Run");
+                    hints = hints
+                        .child(key(Action::Apply))
+                        .child(if self.info.get().is_some() {
+                            "Refresh"
+                        } else {
+                            "Run"
+                        });
                 } else if self.candidates.with(|items| !items.is_empty()) {
                     hints = hints.child(key(Action::Next)).child("Complete");
                 }
@@ -53,7 +55,7 @@ impl Panel {
             hints.child(
                 key(Action::Cancel)
                     .hover(move |s| s.bg(c.surface_container_high))
-                    .on_click(|_| quit()),
+                    .on_click(move |_| self.cancel()),
             )
         });
         let header = row()
@@ -147,6 +149,10 @@ impl Panel {
     }
 
     fn results(self, width: f32, height: f32) -> Div {
+        let available = (height - 91.).max(48.);
+        if let Some(info) = self.info.get() {
+            return self.details(&info, width, available);
+        }
         let state = self.state.get();
         let items = self.candidates.get();
         let selected = memo(move || self.cycle.with(|c| c.as_ref().map(|(_, i)| *i)));
@@ -154,7 +160,6 @@ impl Panel {
         let preview = self.config.with(|cfg| cfg.preview);
         let empty = items.is_empty();
         let split = width >= 620.;
-        let available = (height - 91.).max(48.);
         let mut body = div().flex().p(10_f32).gap(8_f32);
         body = if split {
             body.flex_row()

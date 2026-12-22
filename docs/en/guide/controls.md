@@ -121,7 +121,11 @@ Replace `|` with `/` to place the first window below the second. Each window in 
 
 ![Move the camera to B, call B to the current viewport, or arrange A and B side by side or vertically.](../../assets/window-wmc.svg)
 
-From **Mod + /** you can also run `settings` ([Settings](settings.md#settings-window)), `info` (about Axial) or `reload` (reload the session configuration).
+**Inspect a window**
+
+Press **Mod + /**, choose `info`, select a window and press **Enter**. If you know its ID, enter `info #1` directly. The palette shows its position, size, overlapping Viewports, focused Seats, input owner, PID and executable. **Enter** refreshes the details. **Esc** returns to the prompt.
+
+Run `settings` to open [Settings](settings.md#settings-window) or `reload` to reload the session configuration.
 
 <details>
 <summary>Set a position, size or window state, or close an application</summary>
