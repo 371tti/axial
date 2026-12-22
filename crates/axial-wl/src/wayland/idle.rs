@@ -135,7 +135,7 @@ impl WaylandControl {
     pub fn input_activity(&mut self) {
         let now = Instant::now();
         for watch in &mut self.state.idle.watches {
-            if watch.seat == self.inputs[self.selected] {
+            if watch.seat == self.inputs[self.selected].seat {
                 watch.activity(now);
             }
         }

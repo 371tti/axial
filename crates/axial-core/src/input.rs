@@ -176,15 +176,16 @@ impl<W: WindowManager> Runtime<W> {
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .as_millis();
-        self.control.select_seat(seat);
-        self.cancel_input(seat, time)?;
-        self.control.reset_activation();
-        self.control.release_routes(axial_wl::RouteChange::Reset);
-        self.control.select_seat(0);
-        Ok(())
+        self.with_seat(seat, |rt| {
+            rt.cancel_input(time)?;
+            rt.control.reset_activation();
+            rt.control.release_routes(axial_wl::RouteChange::Reset);
+            Ok(())
+        })
     }
 
-    pub(super) fn cancel_input(&mut self, seat: usize, time: u32) -> Result<()> {
+    pub(super) fn cancel_input(&mut self, time: u32) -> Result<()> {
+        let seat = self.control.selected_seat();
         self.control.release_grabs(time);
         let input = &mut self.inputs[seat];
         input.prefix = None;
@@ -474,15 +475,14 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
         for index in 0..self.inputs.len() {
             for key in self.inputs[index].due(now).into_iter().flatten() {
-                self.control.select_seat(index);
-                let result = self.update(Event::KeyboardKey {
-                    repeat: true,
-                    key: key.raw(),
-                    pressed: true,
-                    grabbed: self.control.keyboard_is_grabbed() || self.management.active(index),
-                });
-                self.control.select_seat(0);
-                result?;
+                self.with_seat(index, |rt| {
+                    rt.update(Event::KeyboardKey {
+                        repeat: true,
+                        key: key.raw(),
+                        pressed: true,
+                        grabbed: rt.control.keyboard_is_grabbed() || rt.management.active(index),
+                    })
+                })?;
             }
         }
         Ok(())

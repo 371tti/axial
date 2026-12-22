@@ -134,7 +134,7 @@ impl super::WaylandControl {
         activation.retain_tokens(|_, t| t.timestamp.elapsed() <= LIFETIME);
         let (token, data) = activation.create_external_token(None);
         data.user_data
-            .insert_if_missing(|| self.inputs[self.selected].clone());
+            .insert_if_missing(|| self.inputs[self.selected].seat.clone());
         token.as_str().to_owned()
     }
 
@@ -152,20 +152,20 @@ impl super::WaylandControl {
                         .is_some_and(|c| c.pid as u32 == pid)
             })
             .max_by_key(|(_, (_, at))| *at)
-            .and_then(|(seat, _)| self.inputs.iter().position(|s| s == seat))
+            .and_then(|(seat, _)| self.inputs.iter().position(|s| &s.seat == seat))
     }
 
     pub fn note_launch(&mut self) {
         self.state
             .launch_hints
-            .insert(self.inputs[self.selected].clone(), Instant::now());
+            .insert(self.inputs[self.selected].seat.clone(), Instant::now());
     }
 
     /// PID ancestry can vanish before a detached launcher maps its window.
     /// A shortcut or trusted shell press is a one-shot hint, never a serial.
     pub fn launch_seat(&mut self, known: Option<usize>) -> Option<usize> {
         if let Some(index) = known {
-            self.state.launch_hints.remove(&self.inputs[index]);
+            self.state.launch_hints.remove(&self.inputs[index].seat);
             return Some(index);
         }
         let mut candidates = self
@@ -177,11 +177,11 @@ impl super::WaylandControl {
         if candidates.next().is_some() {
             return None;
         }
-        self.inputs.iter().position(|s| *s == seat)
+        self.inputs.iter().position(|s| s.seat == seat)
     }
 
     pub fn reset_activation(&mut self) {
-        let seat = &self.inputs[self.selected];
+        let seat = &self.inputs[self.selected].seat;
         self.state.last_press.remove(seat);
         self.state.last_input.remove(seat);
         self.state.launch_hints.remove(seat);

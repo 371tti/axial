@@ -240,7 +240,7 @@ impl WaylandControl {
                 ..Default::default()
             }),
         )?;
-        let source = self.inputs[seat].clone();
+        let source = self.inputs[seat].seat.clone();
         self.clients.push_back(client.id());
         self.state.routes.insert(
             client.id(),
@@ -267,7 +267,7 @@ impl WaylandControl {
             Multiple,
         }
         use Devices::*;
-        let devices = |has: fn(&Input, &Client) -> bool| {
+        let devices = |has: fn(&super::SeatDevices, &Client) -> bool| {
             let mut seats = self
                 .inputs
                 .iter()
@@ -279,20 +279,8 @@ impl WaylandControl {
                 _ => Multiple,
             }
         };
-        let keyboard = devices(|seat, client| {
-            seat.get_keyboard()
-                .expect("seat provides a keyboard")
-                .client_keyboards(client)
-                .next()
-                .is_some()
-        });
-        let pointer = devices(|seat, client| {
-            seat.get_pointer()
-                .expect("seat provides a pointer")
-                .client_pointers(client)
-                .next()
-                .is_some()
-        });
+        let keyboard = devices(|s, c| s.keyboard.client_keyboards(c).next().is_some());
+        let pointer = devices(|s, c| s.pointer.client_pointers(c).next().is_some());
         match (keyboard, pointer) {
             (Single(k), Single(p)) if k == p => Some((k, Project::Both)),
             // A missing device can appear on the same Seat later.
@@ -307,7 +295,7 @@ impl WaylandControl {
         self.state.routes.get(&client.id()).map_or(wire, |route| {
             self.inputs
                 .iter()
-                .position(|s| *s == route.source)
+                .position(|s| s.seat == route.source)
                 .expect("route source is registered")
         })
     }
@@ -339,7 +327,7 @@ impl WaylandControl {
             .get(&client.id())
             .filter(|r| r.role().is_some())
         {
-            return (route.source == self.inputs[self.selected])
+            return (route.source == self.inputs[self.selected].seat)
                 .then_some(None)
                 .ok_or("input belongs to another seat");
         }
@@ -353,13 +341,13 @@ impl WaylandControl {
         }
         let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
         for i in [old, next] {
-            let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
-            let pointer = seat.get_pointer().expect("seat provides a pointer");
+            let super::SeatDevices {
+                keyboard, pointer, ..
+            } = &self.inputs[i];
             // The incoming Seat may be holding the focus shortcut itself.
             let focused = keyboard.current_focus().as_ref().is_some_and(same);
             if (i == old && focused && !keyboard.pressed_keys().is_empty())
-                || ((i == next || focused) && super::ime::blocks_focus(&keyboard))
+                || ((i == next || focused) && super::ime::blocks_focus(keyboard))
                 || ((i == next || pointer.current_focus().as_ref().is_some_and(same))
                     && pointer.is_grabbed())
             {
@@ -407,10 +395,12 @@ impl WaylandControl {
         };
         let next = self.selected;
         let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
-        let focus = self.keyboard.current_focus().filter(same);
+        let focus = self.inputs[self.selected]
+            .keyboard
+            .current_focus()
+            .filter(same);
         for i in [old, next] {
-            let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
+            let super::SeatDevices { seat, keyboard, .. } = &self.inputs[i];
             if keyboard.current_focus().as_ref().is_some_and(same) {
                 keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
             }
@@ -423,28 +413,33 @@ impl WaylandControl {
                 client.id(),
                 Route {
                     client,
-                    source: self.inputs[next].clone(),
-                    wire: self.inputs[wire].clone(),
+                    source: self.inputs[next].seat.clone(),
+                    wire: self.inputs[wire].seat.clone(),
                     project,
                 },
             );
         }
         if focus.is_some() {
-            self.keyboard
-                .set_focus(&mut self.state, focus, SERIAL_COUNTER.next_serial());
+            self.inputs[self.selected].keyboard.set_focus(
+                &mut self.state,
+                focus,
+                SERIAL_COUNTER.next_serial(),
+            );
         }
         Ok(Some(old))
     }
 
     pub fn release_routes(&mut self, change: RouteChange) {
         if matches!(change, RouteChange::ReturnSeat) {
-            self.keyboard.set_modifier_state(ModifiersState::default());
+            self.inputs[self.selected]
+                .keyboard
+                .set_modifier_state(ModifiersState::default());
         }
         let released: Vec<_> = self
             .state
             .routes
             .iter()
-            .filter(|(_, r)| r.source == self.inputs[self.selected])
+            .filter(|(_, r)| r.source == self.inputs[self.selected].seat)
             .filter(|(_, r)| match r.role() {
                 Some(SeatRole::Layer(_)) => true,
                 Some(SeatRole::InputMethod) => matches!(change, RouteChange::ReturnSeat),
@@ -469,7 +464,7 @@ impl WaylandControl {
         if route.role().is_none()
             && self
                 .shared_input(&route.client)
-                .is_none_or(|(i, kind)| self.inputs[i] != route.wire || kind != route.project)
+                .is_none_or(|(i, kind)| self.inputs[i].seat != route.wire || kind != route.project)
         {
             self.state.end_route(id);
         }
@@ -551,7 +546,7 @@ impl Route {
         let mods = keyboard.modifier_state().serialized;
         let wire = self.wire.get_keyboard().expect("seat provides a keyboard");
         if let Some(kbd) = wire.client_keyboards(&self.client).last() {
-            kbd.enter(serial.into(), &target.0, keys.clone());
+            kbd.enter(serial.into(), &target.0, keys);
             kbd.modifiers(
                 serial.into(),
                 mods.depressed,

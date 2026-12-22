@@ -43,18 +43,18 @@ impl<W: WindowManager> Runtime<W> {
             let Some(mut hold) = self.inputs[seat].close_hold.take() else {
                 continue;
             };
-            self.control.select_seat(seat);
-            let active = self.desktop.windows.get(&hold.window).is_some_and(|top| {
-                self.control.keyboard_focus().as_ref() == Some(top.wl_surface())
-                    && self.desktop.surfaces.contains_key(top.wl_surface())
-            }) && !self.input_locked()
-                && !self.management.active(seat)
-                && !self.control.shortcuts_inhibited()
-                && !self.control.keyboard_is_grabbed();
-            if active && !self.stop && self.advance_close(&mut hold, now) {
-                self.inputs[seat].close_hold = Some(hold);
-            }
-            self.control.select_seat(0);
+            self.with_seat(seat, |rt| {
+                let active = rt.desktop.windows.get(&hold.window).is_some_and(|top| {
+                    rt.control.keyboard_focus().as_ref() == Some(top.wl_surface())
+                        && rt.desktop.surfaces.contains_key(top.wl_surface())
+                }) && !rt.input_locked()
+                    && !rt.management.active(seat)
+                    && !rt.control.shortcuts_inhibited()
+                    && !rt.control.keyboard_is_grabbed();
+                if active && !rt.stop && rt.advance_close(&mut hold, now) {
+                    rt.inputs[seat].close_hold = Some(hold);
+                }
+            });
         }
     }
 

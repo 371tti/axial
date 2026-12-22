@@ -76,7 +76,10 @@ impl<W: WindowManager> Runtime<W> {
         events.handle().insert_source(rx, |event, _, rt| {
             rt.wake |= super::Wake::CONTROL;
             if let channel::Event::Msg((seat, pid, plan)) = event {
-                rt.process(|rt| rt.management_request(seat, pid, plan));
+                rt.process(|rt| {
+                    rt.management_request(seat, pid, plan);
+                    Ok(())
+                });
             }
         })?;
         Ok(())
@@ -317,39 +320,30 @@ impl<W: WindowManager> Runtime<W> {
         Ok(reply)
     }
 
-    fn management_request(
-        &mut self,
-        seat: usize,
-        pid: u32,
-        request: Option<Execution>,
-    ) -> Result<()> {
+    fn management_request(&mut self, seat: usize, pid: u32, request: Option<Execution>) {
         if self
             .management
             .sessions
             .get(&seat)
             .is_none_or(|s| s.pid != pid)
         {
-            return Ok(());
+            return;
         }
         let Some(execution) = request else {
             self.management.sessions.remove(&seat);
-            return Ok(());
+            return;
         };
         self.management.changed = true;
         self.publish_management();
         let Some(session) = self.management.sessions.remove(&seat) else {
-            return Ok(());
+            return;
         };
-        let previous = self.control.selected_seat();
-        self.control.select_seat(seat);
-        let result = self.panel_command(seat, &session.state, execution);
-        self.control.select_seat(previous);
+        let result = self.with_seat(seat, |rt| rt.panel_command(seat, &session.state, execution));
         let reply = result.unwrap_or_else(|error| Reply::Rejected(error.to_string()));
         let keep_open = !matches!(reply, Reply::Applied);
         if session.replies.try_send(reply).is_ok() && keep_open {
             self.management.sessions.insert(seat, session);
         }
-        Ok(())
     }
 }
 

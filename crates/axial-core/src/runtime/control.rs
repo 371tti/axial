@@ -508,27 +508,24 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn clear_window_focus(&mut self, id: crate::WindowId) -> Result<()> {
-        let selected = self.control.selected_seat();
         for index in 0..self.inputs.len() {
             if self.inputs[index].window == Some(id) {
                 self.inputs[index].window = None;
-                self.control.select_seat(index);
-                self.refresh_focus();
-                self.update(crate::Event::FocusLost)?;
+                self.with_seat(index, |rt| {
+                    rt.refresh_focus();
+                    rt.update(crate::Event::FocusLost)
+                })?;
             }
         }
-        self.control.select_seat(selected);
         Ok(())
     }
 
     pub(super) fn refresh_all_focus(&mut self) {
         for index in 0..self.inputs.len() {
             if index == 0 || self.controls.seats[index].viewport.is_some() {
-                self.control.select_seat(index);
-                self.refresh_focus();
+                self.with_seat(index, Self::refresh_focus);
             }
         }
-        self.control.select_seat(0);
     }
 
     // Camera changes alone must not cancel composition in a focused field.
@@ -767,27 +764,28 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         let old = seat.viewport;
-        self.control.select_seat(index);
-        let result = self.command(index, line);
-        let viewport = self.controls.seats[index].viewport;
-        if line.is_empty() || viewport != old {
-            let returned = pooled && line.is_empty();
-            self.management.disconnect(index, returned);
-            let change = if !line.is_empty() && viewport.is_some() {
-                RouteChange::Viewport
-            } else {
-                self.clients.forget_seat(index);
-                self.window_seats.retain(|_, seat| *seat != index);
-                self.control.reset_activation();
-                if returned {
-                    RouteChange::ReturnSeat
+        let result = self.with_seat(index, |rt| {
+            let result = rt.command(index, line);
+            let viewport = rt.controls.seats[index].viewport;
+            if line.is_empty() || viewport != old {
+                let returned = pooled && line.is_empty();
+                rt.management.disconnect(index, returned);
+                let change = if !line.is_empty() && viewport.is_some() {
+                    RouteChange::Viewport
                 } else {
-                    RouteChange::Reset
-                }
-            };
-            self.control.release_routes(change);
-        }
-        self.control.select_seat(0);
+                    rt.clients.forget_seat(index);
+                    rt.window_seats.retain(|_, seat| *seat != index);
+                    rt.control.reset_activation();
+                    if returned {
+                        RouteChange::ReturnSeat
+                    } else {
+                        RouteChange::Reset
+                    }
+                };
+                rt.control.release_routes(change);
+            }
+            result
+        });
         let reply = match result {
             Ok(response) => format!("OK {response}"),
             Err(e) => format!("ERR {e}"),
@@ -915,7 +913,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.inputs[index].window = None;
                     self.set_focus(None);
                 }
-                self.cancel_input(index, time)?;
+                self.cancel_input(time)?;
                 let seat = &mut self.controls.seats[index];
                 if seat.owner.take().is_some() {
                     if seat.viewport.is_some() {
@@ -982,8 +980,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.desktop.dirty |= Damage::WM;
                 // A shared camera moves the scene under every attached pointer.
                 if self.desktop.active == viewport {
-                    self.control.select_seat(0);
-                    self.repoint(time)?;
+                    self.with_seat(0, |rt| rt.repoint(time))?;
                 }
                 self.repoint_agents(viewport, time)?;
             }
@@ -1056,10 +1053,7 @@ impl<W: WindowManager> Runtime<W> {
             let seat = &mut self.controls.seats[index];
             if seat.viewport == Some(viewport) {
                 seat.pointer = [0, 1].map(|i| seat.pointer[i].min(f64::from(size[i]).next_down()));
-                self.control.select_seat(index);
-                let result = self.repoint(time);
-                self.control.select_seat(0);
-                result?;
+                self.with_seat(index, |rt| rt.repoint(time))?;
             }
         }
         Ok(())

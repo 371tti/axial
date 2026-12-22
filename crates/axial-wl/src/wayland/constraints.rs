@@ -67,7 +67,7 @@ impl WaylandControl {
     pub fn pointer_locked_on(&self, surface: &WlSurface) -> bool {
         self.state
             .pointer_enters
-            .get(&self.inputs[self.selected])
+            .get(&self.inputs[self.selected].seat)
             .is_some_and(|enter| {
                 enter.surface == *surface
                     && with_pointer_constraint(surface, &enter.wire, |c| {
@@ -86,7 +86,10 @@ impl WaylandControl {
         previous: [f64; 2],
         position: [f64; 2],
     ) -> Option<[f64; 2]> {
-        let enter = self.state.pointer_enters.get(&self.inputs[self.selected])?;
+        let enter = self
+            .state
+            .pointer_enters
+            .get(&self.inputs[self.selected].seat)?;
         if enter.surface != *surface {
             return None;
         }

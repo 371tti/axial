@@ -98,11 +98,13 @@ dispatch!(
 
 impl WaylandControl {
     pub fn independent_seat(&self, index: usize) -> bool {
-        self.state.independent_seats.contains(&self.inputs[index])
+        self.state
+            .independent_seats
+            .contains(&self.inputs[index].seat)
     }
 
     pub fn set_seat_source(&mut self, index: usize, source: Option<CaptureSource>) {
-        let seat = &self.inputs[index];
+        let seat = &self.inputs[index].seat;
         if matches!(source, Some(CaptureSource::Virtual(_))) {
             self.state.independent_seats.insert(seat.clone());
         } else {
@@ -121,10 +123,10 @@ impl WaylandControl {
     // The input method follows the application focus. It must not trap the
     // compositor's shortcuts or prevent clicks from moving focus.
     pub fn any_keyboard_grab(&self) -> bool {
-        self.keyboard.is_grabbed()
+        self.inputs[self.selected].keyboard.is_grabbed()
     }
     pub fn keyboard_is_grabbed(&self) -> bool {
-        blocks_focus(&self.keyboard)
+        blocks_focus(&self.inputs[self.selected].keyboard)
     }
 }
 

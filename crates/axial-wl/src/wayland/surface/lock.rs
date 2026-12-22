@@ -222,9 +222,11 @@ impl WaylandControl {
         }
     }
     pub fn release_grabs(&mut self, time: u32) {
-        self.state.popup_grabs.remove(&self.inputs[self.selected]);
-        self.keyboard.unset_grab(&mut self.state);
-        self.pointer
+        let input = &self.inputs[self.selected];
+        self.state.popup_grabs.remove(&input.seat);
+        input.keyboard.unset_grab(&mut self.state);
+        input
+            .pointer
             .unset_grab(&mut self.state, SERIAL_COUNTER.next_serial(), time);
         self.focus(None);
         self.pointer_motion([0.; 2], None, time, None);

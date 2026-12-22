@@ -477,14 +477,32 @@ impl DmabufHandler for ProtocolState {
     }
 }
 
+// Register both devices once. Changing the selected seat only changes an index.
+struct SeatDevices {
+    seat: Seat<ProtocolState>,
+    keyboard: KeyboardHandle<ProtocolState>,
+    pointer: PointerHandle<ProtocolState>,
+}
+
+impl SeatDevices {
+    fn new(mut seat: Seat<ProtocolState>, config: &KeyboardConfig) -> Result<Self, Box<dyn Error>> {
+        let keyboard =
+            seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
+        let pointer = seat.add_pointer();
+        Ok(Self {
+            seat,
+            keyboard,
+            pointer,
+        })
+    }
+}
+
 pub struct WaylandControl {
     display: Display<ProtocolState>,
     state: ProtocolState,
     clients: VecDeque<ClientId>,
-    inputs: Vec<Seat<ProtocolState>>,
+    inputs: Vec<SeatDevices>,
     selected: usize,
-    keyboard: KeyboardHandle<ProtocolState>,
-    pointer: PointerHandle<ProtocolState>,
     frames: Vec<surface::Frames>,
     visible: HashMap<Output, std::rc::Rc<FrameSurfaces>>,
 }
@@ -602,12 +620,10 @@ impl WaylandControl {
         let dmabuf = DmabufState::new();
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
-        let mut seat = seats.new_wl_seat(&handle, "seat0");
+        let seat = seats.new_wl_seat(&handle, "seat0");
         routing::register_single_seat(&handle, seat.global().expect("published seat"));
         ime::register(&handle);
-        let keyboard =
-            seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
-        let pointer = seat.add_pointer();
+        let input = SeatDevices::new(seat, config)?;
         let primary_selection = PrimarySelectionState::new::<ProtocolState>(&handle);
         let ext_control = ext_data_control::DataControlState::new::<ProtocolState, _>(
             &handle,
@@ -682,10 +698,8 @@ impl WaylandControl {
             display,
             state,
             clients: VecDeque::new(),
-            inputs: vec![seat],
+            inputs: vec![input],
             selected: 0,
-            keyboard,
-            pointer,
             frames: vec![Default::default()],
             visible: HashMap::new(),
         })
@@ -807,10 +821,8 @@ impl WaylandControl {
         name: &str,
         config: &KeyboardConfig,
     ) -> Result<usize, Box<dyn Error>> {
-        let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
-        seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
-        seat.add_pointer();
-        self.inputs.push(seat);
+        let seat = self.state.seats.new_wl_seat(&self.state.display, name);
+        self.inputs.push(SeatDevices::new(seat, config)?);
         Ok(self.inputs.len() - 1)
     }
 
@@ -867,11 +879,7 @@ impl WaylandControl {
         old: &KeyboardConfig,
         next: &KeyboardConfig,
     ) -> Result<(), Box<dyn Error>> {
-        let keyboards = || {
-            self.inputs
-                .iter()
-                .map(|seat| seat.get_keyboard().expect("seat provides a keyboard"))
-        };
+        let keyboards = || self.inputs.iter().map(|input| &input.keyboard);
         let mut map = old.clone();
         map.repeat_rate = next.repeat_rate;
         map.repeat_delay_ms = next.repeat_delay_ms;
@@ -900,14 +908,11 @@ impl WaylandControl {
     }
 
     pub fn select_seat(&mut self, index: usize) {
-        let seat = &self.inputs[index];
         self.selected = index;
-        self.pointer = seat.get_pointer().expect("seat provides a pointer");
-        self.keyboard = seat.get_keyboard().expect("seat provides a keyboard");
     }
 
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
-        let seat = &self.inputs[self.selected];
+        let seat = &self.inputs[self.selected].seat;
         self.state.launch_hints.remove(seat);
         if let Some(surface) = focus.filter(|s| self.state.destination(s, seat).is_some()) {
             let at = std::time::Instant::now();
@@ -1111,7 +1116,7 @@ impl WaylandControl {
         {
             return;
         }
-        self.keyboard.set_focus(
+        self.inputs[self.selected].keyboard.set_focus(
             &mut self.state,
             surface.map(Target),
             SERIAL_COUNTER.next_serial(),
@@ -1119,11 +1124,7 @@ impl WaylandControl {
     }
 
     pub fn keyboard_focus_for(&self, index: usize) -> Option<WlSurface> {
-        self.inputs[index]
-            .get_keyboard()
-            .expect("seat provides a keyboard")
-            .current_focus()
-            .map(|t| t.0)
+        self.inputs[index].keyboard.current_focus().map(|t| t.0)
     }
 
     pub fn focused_elsewhere(&self, surface: &WlSurface) -> bool {
@@ -1134,28 +1135,35 @@ impl WaylandControl {
     pub fn shortcuts_inhibited(&self) -> bool {
         self.keyboard_focus()
             .and_then(|surface| {
-                self.inputs[self.selected].keyboard_shortcuts_inhibitor_for_surface(&surface)
+                self.inputs[self.selected]
+                    .seat
+                    .keyboard_shortcuts_inhibitor_for_surface(&surface)
             })
             .is_some_and(|inhibitor| inhibitor.is_active())
     }
 
     pub fn keyboard_focus(&self) -> Option<WlSurface> {
-        self.keyboard.current_focus().map(|t| t.0)
+        self.keyboard_focus_for(self.selected)
     }
 
     pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
-        self.keyboard
-            .input(&mut self.state, key, key_state, serial, time, |_, _, _| {
-                FilterResult::<()>::Forward
-            });
+        self.inputs[self.selected].keyboard.input(
+            &mut self.state,
+            key,
+            key_state,
+            serial,
+            time,
+            |_, _, _| FilterResult::<()>::Forward,
+        );
         if key_state == KeyState::Pressed {
             self.record_press(serial, self.keyboard_focus());
         }
     }
 
     fn implicit_grab(&self) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.pointer
+        self.inputs[self.selected]
+            .pointer
             .with_grab(|_, grab| {
                 if grab.is::<ClickGrab<ProtocolState>>() {
                     grab.start_data().focus.clone().map(|(t, p)| (t.0, p))
@@ -1183,7 +1191,7 @@ impl WaylandControl {
         let focus = target
             .filter(|(surface, _)| {
                 self.state
-                    .destination(surface, &self.inputs[self.selected])
+                    .destination(surface, &self.inputs[self.selected].seat)
                     .is_some()
             })
             .map(|(surface, [x, y])| {
@@ -1199,10 +1207,11 @@ impl WaylandControl {
             });
         // Enter already gives the destination position. Only motion within
         // the same surface has a delta relative to its previous position.
+        let pointer = &self.inputs[self.selected].pointer;
         let relative = relative.filter(|_| {
-            self.pointer.current_focus().as_ref() == focus.as_ref().map(|(target, _)| target)
+            pointer.current_focus().as_ref() == focus.as_ref().map(|(target, _)| target)
         });
-        self.pointer.motion(
+        pointer.motion(
             &mut self.state,
             focus,
             &MotionEvent {
@@ -1214,23 +1223,24 @@ impl WaylandControl {
         if let Some(event) = relative {
             self.pointer_relative_motion(event);
         } else {
-            self.pointer.frame(&mut self.state);
+            pointer.frame(&mut self.state);
         }
     }
 
     pub fn pointer_relative_motion(&mut self, event: &RelativeMotionEvent) {
-        let focus = self
-            .pointer
+        let pointer = &self.inputs[self.selected].pointer;
+        let focus = pointer
             .current_focus()
-            .map(|surface| (surface, self.pointer.current_location()));
-        self.pointer.relative_motion(&mut self.state, focus, event);
-        self.pointer.frame(&mut self.state);
+            .map(|surface| (surface, pointer.current_location()));
+        pointer.relative_motion(&mut self.state, focus, event);
+        pointer.frame(&mut self.state);
     }
 
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time: u32) {
+        let pointer = &self.inputs[self.selected].pointer;
         let serial = SERIAL_COUNTER.next_serial();
         let recipient = self.pointer_focus();
-        self.pointer.button(
+        pointer.button(
             &mut self.state,
             &ButtonEvent {
                 serial,
@@ -1243,11 +1253,13 @@ impl WaylandControl {
                 },
             },
         );
-        self.pointer.frame(&mut self.state);
+        pointer.frame(&mut self.state);
         if pressed {
             self.record_press(serial, recipient);
-        } else if let Some(activation::Press { release, focus, .. }) =
-            self.state.last_press.get_mut(&self.inputs[self.selected])
+        } else if let Some(activation::Press { release, focus, .. }) = self
+            .state
+            .last_press
+            .get_mut(&self.inputs[self.selected].seat)
             && recipient.as_ref() == Some(focus)
         {
             // Some menus open on button release. Keep the press serial valid too.
@@ -1256,16 +1268,20 @@ impl WaylandControl {
     }
 
     pub fn pointer_axis(&mut self, frame: AxisFrame) {
-        self.pointer.axis(&mut self.state, frame);
-        self.pointer.frame(&mut self.state);
+        let pointer = &self.inputs[self.selected].pointer;
+        pointer.axis(&mut self.state, frame);
+        pointer.frame(&mut self.state);
     }
 
     pub fn pointer_is_grabbed(&self) -> bool {
-        self.pointer.is_grabbed()
+        self.inputs[self.selected].pointer.is_grabbed()
     }
 
     pub fn pointer_focus(&self) -> Option<WlSurface> {
-        self.pointer.current_focus().map(|t| t.0)
+        self.inputs[self.selected]
+            .pointer
+            .current_focus()
+            .map(|t| t.0)
     }
 }
 

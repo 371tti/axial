@@ -595,6 +595,16 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    // Nested operations (e.g. moving the shared camera from a remote seat)
+    // must resume on their caller's seat, including on the error path.
+    pub(super) fn with_seat<T>(&mut self, seat: usize, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.control.selected_seat();
+        self.control.select_seat(seat);
+        let result = f(self);
+        self.control.select_seat(previous);
+        result
+    }
+
     fn process(&mut self, action: impl FnOnce(&mut Self) -> Result<()>) {
         if !self.stop && self.error.is_none() {
             self.error = action(self).err();
@@ -1682,15 +1692,8 @@ impl<W: WindowManager> Runtime<W> {
                     self.window_seats.insert(id, seat);
                 }
             }
-            if seat != 0 {
-                self.control.select_seat(seat);
-            }
-            if self.current(event) {
-                self.update(event)?;
-            }
-            if seat != 0 {
-                self.control.select_seat(0);
-            }
+            self.with_seat(seat, |rt| rt.current(event).then(|| rt.update(event)))
+                .transpose()?;
         }
         // Resolve launch seat, layer reservations and client size hints before
         // the first configure, so the client can allocate the right buffer.
@@ -1735,10 +1738,7 @@ impl<W: WindowManager> Runtime<W> {
         // Hit-test against all committed geometry and lock changes in this batch.
         while let Some((name, surface, local)) = self.control.take_pointer_warp() {
             if let Some(seat) = self.assigned_seat(&name) {
-                let previous = self.control.selected_seat();
-                self.control.select_seat(seat);
-                self.warp_pointer(surface, local)?;
-                self.control.select_seat(previous);
+                self.with_seat(seat, |rt| rt.warp_pointer(surface, local))?;
             }
         }
         Ok(())

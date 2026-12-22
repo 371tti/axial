@@ -69,7 +69,7 @@ impl TextState {
 
 impl WaylandControl {
     pub fn commit_text(&self, text: String) -> Result<(), &'static str> {
-        let seat = &self.inputs[self.selected];
+        let seat = &self.inputs[self.selected].seat;
         let missing = "no enabled text-input-v3 at keyboard focus";
         let focus = self
             .keyboard_focus()

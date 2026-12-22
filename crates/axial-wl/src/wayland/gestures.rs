@@ -7,7 +7,7 @@ macro_rules! gesture_events {
     ($($method:ident($event:ident, $field:ident: $ty:ty);)*) => {$(
         pub fn $method(&mut self, time: u32, $field: $ty) {
             self.input_activity();
-            self.pointer.$method(&mut self.state, &$event {
+            self.inputs[self.selected].pointer.$method(&mut self.state, &$event {
                 serial: SERIAL_COUNTER.next_serial(),
                 time,
                 $field,
@@ -28,20 +28,24 @@ impl WaylandControl {
 
     pub fn gesture_swipe_update(&mut self, event: GestureSwipeUpdateEvent) {
         self.input_activity();
-        self.pointer.gesture_swipe_update(&mut self.state, &event);
+        self.inputs[self.selected]
+            .pointer
+            .gesture_swipe_update(&mut self.state, &event);
     }
 
     pub fn gesture_pinch_update(&mut self, event: GesturePinchUpdateEvent) {
         self.input_activity();
-        self.pointer.gesture_pinch_update(&mut self.state, &event);
+        self.inputs[self.selected]
+            .pointer
+            .gesture_pinch_update(&mut self.state, &event);
     }
 
     pub fn cancel_gestures(&mut self, time: u32) {
-        if let Some(target) = self.pointer.current_focus() {
+        if let Some(target) = self.inputs[self.selected].pointer.current_focus() {
             cancel(
                 &mut self.state,
                 &target,
-                &self.inputs[self.selected],
+                &self.inputs[self.selected].seat,
                 SERIAL_COUNTER.next_serial(),
                 time,
             );

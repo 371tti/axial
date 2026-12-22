@@ -86,6 +86,7 @@ impl WaylandControl {
     pub fn toplevel_seat(&self, root: &WlSurface) -> Option<&str> {
         self.inputs
             .iter()
+            .map(|input| &input.seat)
             .enumerate()
             .rev()
             .filter(|(i, seat)| {
