@@ -1,4 +1,5 @@
 use std::{
+    fmt::{self, Display},
     fs::File,
     io::{BufWriter, Write},
     path::Path,
@@ -40,6 +41,18 @@ pub(crate) struct Stats {
     reasons: Damage,
 }
 
+// Format directly into the label or CSV row, including the caller's precision.
+fn metric(value: Option<impl Display>, missing: &'static str) -> impl Display {
+    fmt::from_fn(move |f| match &value {
+        Some(value) => value.fmt(f),
+        None => f.write_str(missing),
+    })
+}
+
+fn ns(time: Option<Duration>) -> impl Display {
+    metric(time.map(|t| t.as_nanos()), "")
+}
+
 impl Stats {
     pub fn complete(
         &mut self,
@@ -78,34 +91,32 @@ impl Stats {
         size: [u32; 2],
         refresh: Option<u32>,
     ) -> Result<DrawItem> {
-        let ms = |time: Option<Duration>| {
-            time.map(|t| format!("{:.2}", t.as_secs_f64() * 1000.))
-                .unwrap_or("N/A".into())
-        };
         let [w, h] = size;
-        let hz = refresh
-            .map(|n| format!("{:.2}", n as f64 / 1000.))
-            .unwrap_or("N/A".into());
-        let fps = self.fps.map(|n| format!("{n:.1}")).unwrap_or("N/A".into());
-        let number = |n: Option<u64>| n.map(|v| v.to_string()).unwrap_or("N/A".into());
+        let ms = |time: Option<Duration>| metric(time.map(|t| t.as_secs_f64() * 1000.), "N/A");
+        let hz = metric(refresh.map(|n| f64::from(n) / 1000.), "N/A");
+        let fps = metric(self.fps, "N/A");
         let [layout, draw, record] = self.cpu.map(|t| ms(self.frame_id.map(|_| t)));
-        let text = format!(
-            "View {id}  {w}x{h}  {hz} Hz  {fps} FPS  Frame {}\nSubmit {}  GPU {}  Flip {}  Discard {}\nCPU ms  Layout {layout}  List {draw}  Record {record}  GPU {}\nFlip #{}  Interval {} ms  Submit->Flip {} ms\n{}",
-            number(self.frame_id),
+        let mut text = format!(
+            "View {id}  {w}x{h}  {hz:.2} Hz  {fps:.1} FPS  Frame {}\n\
+             Submit {}  GPU {}  Flip {}  Discard {}\n\
+             CPU ms  Layout {layout:.2}  List {draw:.2}  Record {record:.2}  GPU {:.2}\n\
+             Flip #{}  Interval {:.2} ms  Submit->Flip {:.2} ms\n",
+            metric(self.frame_id, "N/A"),
             self.submitted,
             self.completed,
             self.presented,
             self.discarded,
             ms(self.gpu),
-            number(self.flip_id),
+            metric(self.flip_id, "N/A"),
             ms(self.interval),
             ms(self.latency),
-            self.reasons
-                .iter_names()
-                .map(|(name, _)| name)
-                .collect::<Vec<_>>()
-                .join(" ")
         );
+        for (name, _) in self.reasons.iter_names() {
+            if !text.ends_with('\n') {
+                text.push(' ');
+            }
+            text.push_str(name);
+        }
         let texture = label(renderer, &text, ("Monospace", Default::default()))?;
         let [width, height] = texture.size();
         let scale = (w as f32 / width as f32)
@@ -174,38 +185,31 @@ impl Trace {
         layout: Option<Duration>,
         list: Option<Duration>,
     ) -> Result<()> {
-        write!(self.0, "inspect,{},{id},", Self::now())?;
-        for time in [layout, list] {
-            write!(self.0, ",")?;
-            if let Some(time) = time {
-                write!(self.0, "{}", time.as_nanos())?;
-            }
-        }
-        writeln!(self.0, ",,,,,,,,,,,,")?;
+        writeln!(
+            self.0,
+            "inspect,{},{id},,{},{},,,,,,,,,,,,",
+            Self::now(),
+            ns(layout),
+            ns(list)
+        )?;
         Ok(())
     }
 
     pub fn submit(
         &mut self,
-        view: impl std::fmt::Display,
+        view: impl Display,
         time: SubmissionTime,
         cpu: Option<(Duration, Duration)>,
         reasons: Damage,
     ) -> Result<()> {
-        write!(
-            self.0,
-            "submit,{},{view},{},",
-            time.submitted.as_nanos(),
-            time.frame_id
-        )?;
-        if let Some((layout, list)) = cpu {
-            write!(self.0, "{},{}", layout.as_nanos(), list.as_nanos())?;
-        } else {
-            write!(self.0, ",")?;
-        }
+        let (layout, list) = cpu.unzip();
         writeln!(
             self.0,
-            ",{},,{},{},{},{},{},,{},{},{},",
+            "submit,{},{view},{},{},{},{},,{},{},{},{},{},,{},{},{},",
+            time.submitted.as_nanos(),
+            time.frame_id,
+            ns(layout),
+            ns(list),
             time.recording.as_nanos(),
             reasons.bits(),
             time.redraw_pixels,
@@ -220,11 +224,12 @@ impl Trace {
     }
 
     pub fn complete(&mut self, frame: u64, gpu: Option<Duration>) -> Result<()> {
-        write!(self.0, "gpu,{},,{frame},,,,", Self::now())?;
-        if let Some(time) = gpu {
-            write!(self.0, "{}", time.as_nanos())?;
-        }
-        writeln!(self.0, ",,,,,,,,,,")?;
+        writeln!(
+            self.0,
+            "gpu,{},,{frame},,,,{},,,,,,,,,,",
+            Self::now(),
+            ns(gpu)
+        )?;
         Ok(())
     }
 
