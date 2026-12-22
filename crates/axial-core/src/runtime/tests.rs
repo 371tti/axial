@@ -1791,9 +1791,6 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert!(server.desktop.hit(&layout, Some(&hit.surface))?.as_ref() == Some(&hit));
     layout.items.pop();
 
-    // Stacking and position are parent state, even for a desynchronized child.
-    role.place_below(&root);
-    sync(&mut client, &mut server)?;
     let target = |rt: &Runtime<FixedLayout>| {
         rt.desktop
             .hit(&layout, None)
@@ -1803,6 +1800,52 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .id()
             .protocol_id()
     };
+    // Switching a top bar from solid to islands changes only its input region.
+    // A hole must expose the same client underneath without moving the pointer.
+    {
+        use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
+            Layer, ZwlrLayerShellV1,
+        };
+        let manager: ZwlrLayerShellV1 =
+            registry.bind(client.globals["zwlr_layer_shell_v1"], 1, &qh, ());
+        let bar = comp.create_surface(&qh, ());
+        let layer = manager.get_layer_surface(&bar, None, Layer::Top, "bar".into(), &qh, ());
+        layer.set_anchor(layer_surface::Anchor::Top);
+        layer.set_size(96, 24);
+        bar.commit();
+        sync(&mut client, &mut server)?;
+        let viewport = viewporter.get_viewport(&bar, &qh, ());
+        viewport.set_destination(96, 24);
+        let pixel = single.create_u32_rgba_buffer(0, 0, 0, 0, &qh, ());
+        bar.attach(Some(&pixel), 0, 0);
+        bar.commit();
+        sync(&mut client, &mut server)?;
+        assert_eq!(target(&server), bar.id().protocol_id());
+        let islands = comp.create_region(&qh, ());
+        islands.add(0, 0, 96, 24);
+        islands.subtract(8, 0, 16, 24);
+        bar.set_input_region(Some(&islands));
+        islands.destroy();
+        bar.commit();
+        sync(&mut client, &mut server)?;
+        assert_eq!(target(&server), child.id().protocol_id());
+        server.desktop.pointer = [24., 15.];
+        assert_eq!(target(&server), bar.id().protocol_id());
+        server.desktop.pointer = [12., 15.];
+        bar.set_input_region(None);
+        bar.commit();
+        sync(&mut client, &mut server)?;
+        assert_eq!(target(&server), bar.id().protocol_id());
+        layer.destroy();
+        viewport.destroy();
+        bar.destroy();
+        pixel.destroy();
+        sync(&mut client, &mut server)?;
+    }
+
+    // Stacking and position are parent state, even for a desynchronized child.
+    role.place_below(&root);
+    sync(&mut client, &mut server)?;
     assert_eq!(target(&server), child.id().protocol_id());
     root.commit();
     sync(&mut client, &mut server)?;
