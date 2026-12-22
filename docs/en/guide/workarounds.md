@@ -7,6 +7,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | Symptom | Status |
 |---|---|
 | [Logging out through DMS leaves a blank screen](#logout) | Press **Ctrl + Alt + Esc** on the local keyboard |
+| [Clicks in the gaps beside the DMS Island do not reach windows](#dms-island) | Turn off **Scroll on empty strip** |
 | The title bar’s Close button does not respond | Tap **Mod + Q**. If the application itself is frozen, read the [force-quit precautions](controls.md#common-shortcuts). |
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
@@ -24,6 +25,13 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 Save your work and press **Ctrl + Alt + Esc on the local keyboard** instead of using the DMS logout button. This lets Axial shut down normally and has been confirmed to bring back the SDDM login screen. Inside the RD client, the same shortcut minimizes the client and keeps the connection open.
 
 When DMS ends the entire session, `sddm-helper` may also receive SIGTERM and the login screen may fail to reappear. After a reboot, run `journalctl -b -1 -u sddm` and look for `Signal received: SIGTERM` followed by `sddm-helper exited with 1` at logout time.
+
+<a id="dms-island"></a>
+## Clicks in the gaps beside the DMS Island do not reach windows
+
+Select the affected bar in DMS settings and turn off **Scroll wheel → Scroll on empty strip**. Clicks between the Island and the widgets will reach the window underneath.
+
+DMS 2.2.1 includes transparent gaps in the bar’s input region so it can handle scrolling there. Turning this off also sends wheel events in those gaps to the underlying window. In `~/.config/dms/settings.json`, the corresponding setting is `"islandScrollEmptyStrip": false` on the affected bar in `barConfigs`.
 
 <a id="obs"></a>
 ## OBS exits at startup or lists no capture sources

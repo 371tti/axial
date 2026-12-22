@@ -7,6 +7,7 @@
 | 症状 | 状況 |
 |---|---|
 | [DMS からログアウトするとログイン画面に戻れない](#logout) | 手元で **Ctrl + Alt + Esc** を使う |
+| [DMS の Island 横の空白でクリックが通らない](#dms-island) | **Scroll on empty strip** をオフにする |
 | タイトルバーの閉じるボタンが反応しない | **Mod + Q** を短く押す。アプリ自体が応答しない場合は[強制終了の注意点](controls.md#よく使うキー)を確認 |
 | [OBS が起動直後に終了する、画面取得の候補が出ない](#obs) | 4K ヘッドレス環境で修正確認 |
 | [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | Chromium で手元と RD の切り替えを実機確認 |
@@ -24,6 +25,13 @@
 作業を保存し、DMS のログアウトボタンの代わりに **手元のキーボードで Ctrl + Alt + Esc** を押します。Axial が通常の終了処理を行い、SDDM のログイン画面に戻れることを確認しています。RD クライアント内で同じキーを押すと、接続を保ったままクライアントが最小化されます。
 
 DMS からセッション全体を終了した際に、`sddm-helper` も SIGTERM を受け、ログイン画面が再表示されないことがあります。再起動後は `journalctl -b -1 -u sddm` で、ログアウト時刻に `Signal received: SIGTERM` と `sddm-helper exited with 1` が続いているか確認できます。
+
+<a id="dms-island"></a>
+## DMS の Island 横の空白でクリックが通らない
+
+DMS のバー設定で対象のバーを選び、**Scroll wheel → Scroll on empty strip** をオフにします。Island とウィジェットの間の空白をクリックすると、背後のウィンドウに届くようになります。
+
+DMS 2.2.1 では空白でのスクロールを受け付けるために、透明な部分もバーの入力領域に含めます。オフにすると、その部分のホイール操作も背後のウィンドウに届きます。設定ファイルでは `~/.config/dms/settings.json` の `barConfigs` 内で対象のバーに `"islandScrollEmptyStrip": false` を指定します。
 
 <a id="obs"></a>
 ## OBS が起動直後に終了する、画面取得の候補が出ない

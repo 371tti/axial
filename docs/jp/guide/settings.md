@@ -348,6 +348,8 @@ shortcuts:
 
 **Mod + V** で DMS の履歴を開き、項目を選んで貼り付け先で **Ctrl + V** を押します。履歴の収集・保存は DMS が担当します。
 
+Island 横の空白から背後のウィンドウを操作するには、[空白部分のスクロールをオフ](workarounds.md#dms-island)にします。
+
 <a id="dms-notifications"></a>
 **通知の本文を読む**　Island の小さい表示では件名しか読めないことがあります。DMS のバー設定の「Notifications」で **Expand by default** をオンにすると、届いた通知を広げて表示します。通常のポップアップを使う場合は **Use standard popups** をオンにします。Axial の強制終了警告は Critical ですが、表示サイズは DMS 側で決まります。
 

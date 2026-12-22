@@ -348,6 +348,8 @@ Press **Mod + Space** to toggle the launcher. From a terminal, run [`dms ipc cal
 
 Open DMS history with **Mod + V**, select an item, then press **Ctrl + V** in the destination app. DMS collects and stores history.
 
+To interact with windows through the gaps beside the Island, [turn off scrolling in the empty strip](workarounds.md#dms-island).
+
 <a id="dms-notifications"></a>
 **Read notification details.** The compact Island may show only the summary. In the DMS bar settings, open **Notifications** and enable **Expand by default** to see the body on arrival. Enable **Use standard popups** for regular popups. Axial marks the force-quit warning as Critical, but DMS controls its size.
 
