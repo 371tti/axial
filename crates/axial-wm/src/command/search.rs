@@ -1,4 +1,4 @@
-use super::Candidate;
+use super::{COMMANDS, Candidate, Operation, Verb, lookup};
 use axial_management::Window;
 use std::ops::Range;
 
@@ -24,12 +24,13 @@ pub fn complete_command(
     let offset = input.len() - args.len();
     if cursor <= start + command.len() {
         let prefix = input[start..cursor.max(start)].to_ascii_lowercase();
-        return super::commands()
-            .filter(|name| name.starts_with(&prefix))
-            .map(|name| Candidate {
+        return COMMANDS
+            .iter()
+            .filter(|(name, ..)| name.starts_with(&prefix))
+            .map(|&(name, verb, _)| Candidate {
                 range: start..offset,
                 label: name.into(),
-                reference: if super::no_arg_command(name).is_some() {
+                reference: if matches!(verb, Verb::Session(_)) {
                     name.into()
                 } else {
                     format!("{name} ")
@@ -38,11 +39,14 @@ pub fn complete_command(
             })
             .collect();
     }
-    if super::no_arg_command(command).is_some() {
+    let Some((verb, _)) = lookup(command) else {
+        return Vec::new();
+    };
+    if matches!(verb, Verb::Session(_)) {
         return Vec::new();
     }
     let cursor = cursor - offset;
-    if command == "debug" {
+    if matches!(verb, Verb::Debug) {
         return "damage"
             .starts_with(args[..cursor].trim_start())
             .then(|| Candidate {
@@ -55,7 +59,7 @@ pub fn complete_command(
             .collect();
     }
     let mut target = args;
-    if matches!(command, "resize" | "place") {
+    if let Verb::Single(op @ (Operation::Resize | Operation::Place)) = verb {
         let mut parser = super::Parser::new(args);
         if parser.window().is_ok() {
             target = &args[..parser.i];
@@ -66,7 +70,7 @@ pub fn complete_command(
                 else {
                     break;
                 };
-                let dimension = if command == "place" {
+                let dimension = if matches!(op, Operation::Place) {
                     suffix.parse::<i64>().is_ok()
                 } else {
                     super::Length::parse(suffix).is_ok()

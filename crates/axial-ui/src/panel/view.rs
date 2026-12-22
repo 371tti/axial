@@ -1,7 +1,7 @@
 use super::{Action, Panel, row};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
-use axial_wm::command::{Candidate, Plan, Rect, State};
+use axial_wm::command::{Candidate, Plan, Rect, State, command_help};
 
 const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
 
@@ -243,10 +243,8 @@ impl Panel {
                         .text_color(c.on_surface_variant)
                         .child(if self.live {
                             self.editor.with(|e| {
-                                crate::command_help(
-                                    e.line.text.split_whitespace().next().unwrap_or(""),
-                                )
-                                .unwrap_or("Ready")
+                                command_help(e.line.text.split_whitespace().next().unwrap_or(""))
+                                    .unwrap_or("Ready")
                             })
                         } else {
                             "Preview only"
@@ -351,7 +349,7 @@ fn candidate(
                         })
                     }),
             );
-    } else if let Some(help) = crate::command_help(&item.label) {
+    } else if let Some(help) = command_help(&item.label) {
         r = r
             .child(
                 div()

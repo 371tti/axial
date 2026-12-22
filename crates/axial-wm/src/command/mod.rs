@@ -3,33 +3,58 @@ use std::ops::Range;
 mod search;
 pub use search::{complete, complete_command, complete_ranked};
 
-const WINDOW_COMMANDS: [(&str, WindowAction); 7] = [
-    ("maximize", WindowAction::Maximize),
-    ("fullscreen", WindowAction::Fullscreen),
-    ("minimize", WindowAction::Minimize),
-    ("restore", WindowAction::Restore),
-    ("close", WindowAction::Close(CloseMode::Request)),
-    ("disconnect", WindowAction::Close(CloseMode::Disconnect)),
-    ("kill", WindowAction::Close(CloseMode::Kill)),
-];
-const NO_ARG_COMMANDS: [(&str, SessionCommand); 2] = [
-    ("settings", SessionCommand::Settings),
-    ("reload", SessionCommand::Reload),
-];
-
-fn no_arg_command(name: &str) -> Option<SessionCommand> {
-    NO_ARG_COMMANDS
-        .iter()
-        .find(|(verb, _)| *verb == name)
-        .map(|(_, action)| *action)
+#[derive(Clone, Copy)]
+enum Verb {
+    Call,
+    Single(Operation),
+    Info,
+    Debug,
+    Session(SessionCommand),
 }
 
-pub fn commands() -> impl Iterator<Item = &'static str> {
-    ["call", "move", "place", "resize"]
-        .into_iter()
-        .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(["info", "debug"])
-        .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
+#[derive(Clone, Copy)]
+enum Operation {
+    Move,
+    Place,
+    Resize,
+    Action(WindowAction),
+}
+
+// Display order, grammar and help are shared by execution and the palette.
+#[rustfmt::skip]
+const COMMANDS: &[(&str, Verb, &str)] = {
+    use CloseMode::{Disconnect, Kill, Request};
+    use Operation::{Move, Place, Resize};
+    use Verb::{Call, Debug, Info, Session, Single};
+    use WindowAction::{Close, Fullscreen, Maximize, Minimize, Restore};
+    const fn action(op: WindowAction) -> Verb { Single(Operation::Action(op)) }
+    &[
+        ("call",       Call,                               "Bring windows here and arrange them"),
+        ("move",       Single(Move),                       "Move the viewport to a window"),
+        ("place",      Single(Place),                      "Position a window at World coordinates X Y"),
+        ("resize",     Single(Resize),                     "Set width and optional height, or use full"),
+        ("maximize",   action(Maximize),                   "Toggle maximization"),
+        ("fullscreen", action(Fullscreen),                 "Toggle fullscreen"),
+        ("minimize",   action(Minimize),                   "Hide a window"),
+        ("restore",    action(Restore),                    "Show a window or restore its size"),
+        ("close",      action(Close(Request)),             "Ask a window to close"),
+        ("disconnect", action(Close(Disconnect)),          "Disconnect the client and all its windows"),
+        ("kill",       action(Close(Kill)),                "Terminate the client and all its windows"),
+        ("info",       Info,                               "Inspect a window, its seats, viewports and process"),
+        ("debug",      Debug,                              "Toggle damage and redraw regions on this display"),
+        ("settings",   Session(SessionCommand::Settings),  "Edit appearance, motion, viewport and input"),
+        ("reload",     Session(SessionCommand::Reload),    "Reload the running session’s settings"),
+    ]
+};
+
+fn lookup(name: &str) -> Option<(Verb, &'static str)> {
+    COMMANDS
+        .iter()
+        .find_map(|&(n, verb, help)| (name == n).then_some((verb, help)))
+}
+
+pub fn command_help(name: &str) -> Option<&'static str> {
+    lookup(if name == "damage" { "debug" } else { name }).map(|(_, help)| help)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,45 +110,55 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
     parser.ws();
     let verb = parser.take_while(|c| c.is_ascii_alphabetic());
     let mut tiles = Vec::new();
-    let kind = if let Some(action) = no_arg_command(verb) {
-        parser.end()?;
-        PlanKind::Session(action)
-    } else if verb == "debug" {
-        if input[parser.i..].trim() != "damage" {
-            return Err("Expected debug damage".into());
+    let (verb, _) = lookup(verb).ok_or_else(|| {
+        let names: Vec<_> = COMMANDS.iter().map(|&(name, ..)| name).collect();
+        format!("expected one of {}", names.join(", "))
+    })?;
+    let kind = match verb {
+        Verb::Session(action) => {
+            parser.end()?;
+            PlanKind::Session(action)
         }
-        PlanKind::Session(SessionCommand::DebugDamage)
-    } else if verb == "info" {
-        let id = parser.window()?;
-        parser.end()?;
-        window(state, id)?;
-        PlanKind::Session(SessionCommand::Info(id))
-    } else if verb == "call" {
-        let layout = parser.layout(state, 0)?;
-        parser.end()?;
-        let area = state
-            .view
-            .grid_area(state.grid, layout.min)
-            .ok_or("Layout coordinate overflow")?;
-        layout.emit(state.grid, area, &mut tiles);
-        let mut ids = std::collections::HashSet::new();
-        for tile in &tiles {
-            let Some(id) = tile.id else { continue };
-            if !ids.insert(id) {
-                return Err("Duplicate window".into());
+        Verb::Debug => {
+            if input[parser.i..].trim() != "damage" {
+                return Err("Expected debug damage".into());
             }
-            if !window(state, id)?.limits.accepts(tile.rect) {
-                return Err("Window size outside client constraints".into());
+            PlanKind::Session(SessionCommand::DebugDamage)
+        }
+        Verb::Info => {
+            let id = parser.window()?;
+            parser.end()?;
+            window(state, id)?;
+            PlanKind::Session(SessionCommand::Info(id))
+        }
+        Verb::Call => {
+            let layout = parser.layout(state, 0)?;
+            parser.end()?;
+            let area = state
+                .view
+                .grid_area(state.grid, layout.min)
+                .ok_or("Layout coordinate overflow")?;
+            layout.emit(state.grid, area, &mut tiles);
+            let mut ids = std::collections::HashSet::new();
+            for tile in &tiles {
+                let Some(id) = tile.id else { continue };
+                if !ids.insert(id) {
+                    return Err("Duplicate window".into());
+                }
+                if !window(state, id)?.limits.accepts(tile.rect) {
+                    return Err("Window size outside client constraints".into());
+                }
             }
+            if ids.is_empty() {
+                return Err("Select a window".into());
+            }
+            PlanKind::Layout
         }
-        if ids.is_empty() {
-            return Err("Select a window".into());
+        Verb::Single(op) => {
+            let (kind, tile) = parser.single(op, state)?;
+            tiles.push(tile);
+            kind
         }
-        PlanKind::Layout
-    } else {
-        let (kind, tile) = parser.single(verb, state)?;
-        tiles.push(tile);
-        kind
     };
     Ok(Plan {
         revision: state.revision,
@@ -175,26 +210,19 @@ impl<'a> Parser<'a> {
     fn fail<T>(&self, msg: &str) -> Result<T, String> {
         Err(format!("{msg} at byte {}", self.i))
     }
-    fn single(mut self, verb: &str, state: &State) -> Result<(PlanKind, Tile), String> {
-        let action = WINDOW_COMMANDS
-            .iter()
-            .find_map(|&(name, action)| (name == verb).then_some(action));
-        if action.is_none() && !matches!(verb, "move" | "resize" | "place") {
-            return Err(format!(
-                "expected one of {}",
-                commands().collect::<Vec<_>>().join(", ")
-            ));
-        }
+    fn single(mut self, op: Operation, state: &State) -> Result<(PlanKind, Tile), String> {
         let id = self.window()?;
         let w = window(state, id)?;
         let args = &self.s[self.i..];
-        if matches!(verb, "resize" | "place") && !args.starts_with(char::is_whitespace) {
+        if matches!(op, Operation::Resize | Operation::Place)
+            && !args.starts_with(char::is_whitespace)
+        {
             return self.fail("expected command arguments");
         }
         let resize = |lengths| w.limits.resize(w.rect, state.view, state.grid, lengths);
-        let (kind, rect) = match verb {
-            "resize" => (PlanKind::Layout, resize(dimensions(args)?)?),
-            "place" => {
+        let (kind, rect) = match op {
+            Operation::Resize => (PlanKind::Layout, resize(dimensions(args)?)?),
+            Operation::Place => {
                 let mut coords = args.split_whitespace();
                 let (Some(x), Some(y), None) = (coords.next(), coords.next(), coords.next()) else {
                     return self.fail("expected place #id x y");
@@ -210,7 +238,7 @@ impl<'a> Parser<'a> {
                 }
                 (PlanKind::Place, rect)
             }
-            "move" => {
+            Operation::Move => {
                 self.end()?;
                 let (_, focus) = activation_group(
                     id,
@@ -224,9 +252,8 @@ impl<'a> Parser<'a> {
                     .revealing(window(state, focus)?.rect, state.grid, None);
                 (PlanKind::Move(camera), w.rect)
             }
-            _ => {
+            Operation::Action(action) => {
                 self.end()?;
-                let action = action.expect("validated window action");
                 (PlanKind::Window(action), state.action_rect(w, action)?)
             }
         };
@@ -455,7 +482,10 @@ mod tests {
     #[test]
     fn settings_and_reload_take_no_targets() {
         let state = state();
-        for (verb, action) in NO_ARG_COMMANDS {
+        for (verb, action) in [
+            ("settings", SessionCommand::Settings),
+            ("reload", SessionCommand::Reload),
+        ] {
             let plan = resolve(verb, &state).expect("session command");
             assert_eq!(plan.kind, PlanKind::Session(action));
             assert!(plan.tiles.is_empty());
