@@ -11,7 +11,7 @@ mod navigation;
 
 pub use axial_management::{InitialPosition, Length};
 use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
-use bindings::{Bindings, Command, Mode};
+use bindings::{Command, Keymap, Keys, Mode};
 use geometry::{GridMotion, Resize, Viewport};
 use std::collections::{BTreeMap, HashMap};
 use std::{ffi::OsString, time::Instant};
@@ -78,6 +78,7 @@ pub struct AxialWm {
     closing: Vec<animation::Closing>,
     views: BTreeMap<usize, Viewport>,
     animation: AnimationConfig,
+    keymap: Keymap,
     seats: Vec<Interaction>,
     terminal: Vec<OsString>,
     media: media::MediaControls,
@@ -86,8 +87,9 @@ pub struct AxialWm {
     initial_position: InitialPosition,
 }
 
+#[derive(Default)]
 struct Interaction {
-    bindings: Bindings,
+    keys: Keys,
     mod_view: Option<usize>,
     gesture: Gesture,
     pending_reveal: Option<WindowId>,
@@ -95,15 +97,6 @@ struct Interaction {
 }
 
 impl Interaction {
-    fn new(bindings: Bindings) -> Self {
-        Self {
-            bindings,
-            mod_view: None,
-            gesture: Gesture::default(),
-            pending_reveal: None,
-            key_edges: Default::default(),
-        }
-    }
     fn forget_window(&mut self, id: WindowId) {
         self.key_edges.remove(&id);
         if self.gesture.target == Some(id) {
@@ -166,7 +159,8 @@ impl AxialWm {
             closing: Vec::new(),
             views: BTreeMap::new(),
             animation,
-            seats: vec![Interaction::new(bindings)],
+            keymap: bindings,
+            seats: vec![Interaction::default()],
             media: Default::default(),
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
@@ -205,7 +199,7 @@ impl AxialWm {
         grid: [u32; 2],
         terminal: &[String],
         animation: AnimationConfig,
-    ) -> Result<Bindings, String> {
+    ) -> Result<Keymap, String> {
         animation.validate()?;
         if !grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
             return Err("grid needs two positive dimensions no greater than 2147483647".into());
@@ -215,16 +209,14 @@ impl AxialWm {
         {
             return Err("terminal needs an executable followed by optional arguments".into());
         }
-        Bindings::new(shortcuts)
+        Keymap::new(shortcuts)
     }
 
     /// The runtime waits for all seats to release their keys and buttons.
     pub fn reconfigure(&mut self, next: Self) {
         self.initial_size = next.initial_size;
         self.initial_position = next.initial_position;
-        for seat in &mut self.seats {
-            seat.bindings = next.seats[0].bindings.clone();
-        }
+        self.keymap = next.keymap;
         self.shaders = next.shaders;
         self.window_border = next.window_border;
         self.corner_radius = next.corner_radius;
@@ -471,12 +463,11 @@ impl WindowManager for AxialWm {
     }
 
     fn add_seat(&mut self) {
-        self.seats
-            .push(Interaction::new(self.seats[0].bindings.clone()));
+        self.seats.push(Interaction::default());
     }
 
     fn can_switch_viewport(&self) -> bool {
-        !self.seats[0].bindings.mod_held() && self.seats[0].gesture.drag.is_none()
+        !self.seats[0].keys.mod_held() && self.seats[0].gesture.drag.is_none()
     }
 
     fn shaders(&self) -> &[ShaderSource] {
@@ -518,9 +509,9 @@ impl WindowManager for AxialWm {
                 grabbed,
             } => {
                 let seat = &mut self.seats[desktop.seat];
-                let before = seat.bindings.mode();
-                let mod_before = seat.bindings.mod_held();
-                let (input, command) = seat.bindings.key(key, pressed, grabbed);
+                let before = seat.keys.mode(&self.keymap);
+                let mod_before = seat.keys.mod_held();
+                let (input, command) = seat.keys.key(&self.keymap, key, pressed, grabbed);
                 let repeat_action = command.as_ref().and_then(Command::repeat);
                 if repeat && repeat_action.is_none() {
                     return response;
@@ -530,8 +521,8 @@ impl WindowManager for AxialWm {
                 } else {
                     input
                 };
-                let after = seat.bindings.mode();
-                let held = seat.bindings.mod_held();
+                let after = seat.keys.mode(&self.keymap);
+                let held = seat.keys.mod_held();
                 if input == InputDisposition::EndDirections {
                     seat.key_edges.clear();
                 }
@@ -640,7 +631,9 @@ impl WindowManager for AxialWm {
                         }
                     }
                     response.input = InputDisposition::Consume;
-                } else if !grabbed && let Some(mode) = self.seats[desktop.seat].bindings.mode() {
+                } else if !grabbed
+                    && let Some(mode) = self.seats[desktop.seat].keys.mode(&self.keymap)
+                {
                     if let Some(delta) = delta {
                         self.relative_motion(mode, desktop, delta, actions);
                     }
@@ -652,10 +645,10 @@ impl WindowManager for AxialWm {
                 grabbed: false,
                 window,
             } => {
-                if let Some(action) = self.seats[desktop.seat].bindings.button(button) {
+                if let Some(action) = self.seats[desktop.seat].keys.button(&self.keymap, button) {
                     self.custom(action, actions);
                     response.input = InputDisposition::Consume;
-                } else if self.seats[desktop.seat].bindings.mode().is_some() {
+                } else if self.seats[desktop.seat].keys.mode(&self.keymap).is_some() {
                     response.input = InputDisposition::Consume;
                 } else if button == LEFT
                     && let Some(id) = window
@@ -689,7 +682,7 @@ impl WindowManager for AxialWm {
                 vertical,
                 grabbed: false,
                 ..
-            } if self.seats[desktop.seat].bindings.zoom() => {
+            } if self.seats[desktop.seat].keys.zoom(&self.keymap) => {
                 self.zoom_by(desktop, -vertical / 15., actions);
                 response.input = InputDisposition::Consume;
             }
