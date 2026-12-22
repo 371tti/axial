@@ -26,27 +26,9 @@ pub enum Page {
     Info,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Preferences {
-    pub capture: bool,
-    pub mcp: bool,
-    pub rd_server: Option<std::net::IpAddr>,
-    pub relative: bool,
-    pub accent: Option<[f64; 3]>,
-    pub unfocused_border_color: Option<[f64; 3]>,
-    pub window_corner_radius: u8,
-    pub animation: AnimationConfig,
-    pub initial_size: [Length; 2],
-    pub initial_position: axial_wm::InitialPosition,
-    pub thumbnail_fps: Option<u8>,
-    pub keyboard: axial_core::KeyboardConfig,
-    pub shortcuts: axial_wm::Shortcuts,
-    pub terminal: Vec<String>,
-    pub single_seat_apps: Vec<PathBuf>,
-    pub shaders: axial_wm::ShaderConfig,
-}
+use axial_wm::config::{Config as Preferences, Theme};
 
-type Edit = Option<(Preferences, Preferences)>;
+type Edit<'a> = Option<(&'a Preferences, &'a Preferences)>;
 pub const FONT: &str = "UDEV Gothic NFLG";
 const LOGO: &str = include_str!("../../../images/logo.svg");
 const BANNER: &[u8] = include_bytes!("../../../images/axial-banner.svg");
@@ -88,7 +70,6 @@ pub fn register_fonts() -> Result<(), NotAFont> {
 pub fn run(
     page: Page,
     path: PathBuf,
-    defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Some(instance) = instance::open(page, &path)? else {
@@ -107,7 +88,7 @@ pub fn run(
         .run(move || {
             let page = signal(page);
             instance.listen(page);
-            view(page, Some(path), defaults, edit)
+            view(page, Some(path), edit)
         })
 }
 
@@ -118,10 +99,9 @@ fn row() -> Div {
 pub fn view(
     page: Signal<Page>,
     path: Option<PathBuf>,
-    defaults: Preferences,
     edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
 ) -> Div {
-    let edits = live::Draft::new(defaults, edit, path.as_deref());
+    let edits = live::Draft::new(edit, path.as_deref());
     let palette = edits.palette;
     crate::theme::follow(move || palette.get().unwrap_or_default());
     let light = memo(|| color_scheme().surface.g > color_scheme().on_surface.g);

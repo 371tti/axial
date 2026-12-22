@@ -80,9 +80,9 @@ fn normal_state() -> ConfigureRequest {
 
 impl AxialWm {
     fn initial_rect(&self, id: WindowId, desktop: &DesktopView, size: [u32; 2]) -> Rect {
-        self.initial_position.place(
+        self.policy.initial_position.place(
             self.viewport(desktop.viewport),
-            self.grid,
+            self.policy.grid,
             size,
             desktop.parent(id).is_some(),
             self.windows.iter().filter(|w| !w.minimized).map(|w| w.rect),
@@ -102,11 +102,11 @@ impl AxialWm {
             .expect("mapped window belongs to the desktop")
             .size
             .expect("mapped window has committed geometry");
-        let grid = self.grid;
+        let grid = self.policy.grid;
         let limits = desktop
             .size_limits(id)
             .expect("mapped window has size limits");
-        let requested = geometry::initial_size(view, size, limits, grid, self.initial_size);
+        let requested = geometry::initial_size(view, size, limits, grid, self.policy.initial_size);
         let normal = self.initial_rect(id, desktop, requested);
         let window = self.window(id);
         // The launch token and final size limits can arrive after
@@ -159,7 +159,7 @@ impl AxialWm {
     }
 
     fn start_window(&mut self, id: WindowId, actions: &mut Vec<Action>) -> &mut Window {
-        let config = self.animation;
+        let config = self.policy.animation;
         let window = self.window(id);
         window.retarget(config, Instant::now());
         actions.push(Action::Redraw);
@@ -342,7 +342,7 @@ impl AxialWm {
         if !desktop.can_focus(id) {
             return;
         }
-        let animation = self.animation;
+        let animation = self.policy.animation;
         let w = self.window(id);
         if !w.reposition(target, animation, Instant::now()) {
             return;
@@ -379,7 +379,7 @@ impl AxialWm {
             self.finish(desktop, actions);
         }
         let view = self.viewport(desktop.viewport);
-        let grid = self.grid;
+        let grid = self.policy.grid;
         let window = self.window(id);
         let Some((target, fill)) = change.target(window.fill, window.rect, || {
             desktop
@@ -400,7 +400,7 @@ impl AxialWm {
         request: ConfigureRequest,
         actions: &mut Vec<Action>,
     ) {
-        let animation = self.animation;
+        let animation = self.policy.animation;
         let window = self.window(id);
         window.set_rect(rect, animation, Instant::now());
         actions.push(Action::Redraw);
@@ -413,7 +413,7 @@ impl AxialWm {
         delta: [i64; 2],
         actions: &mut Vec<Action>,
     ) -> bool {
-        let animation = self.animation;
+        let animation = self.policy.animation;
         let w = self.window(id);
         if let Some(rect) = w.rect.translated(delta)
             && w.reposition(rect, animation, Instant::now())
@@ -461,8 +461,8 @@ impl AxialWm {
             .collect();
         State {
             view: self.viewport(desktop.viewport),
-            grid: self.grid,
-            initial_position: self.initial_position,
+            grid: self.policy.grid,
+            initial_position: self.policy.initial_position,
             windows,
             ..State::default()
         }
@@ -500,7 +500,7 @@ impl AxialWm {
             let restore = kind == PlanKind::Layout && w.fill.take().is_some();
             let resize = w.rect.size() != rect.size();
             assert!(
-                w.reposition(rect, self.animation, now),
+                w.reposition(rect, self.policy.animation, now),
                 "validated restore rectangle"
             );
             if restore || resize {

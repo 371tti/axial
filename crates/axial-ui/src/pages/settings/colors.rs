@@ -51,13 +51,13 @@ fn parse_hex(text: &str) -> Result<[f64; 3], String> {
 }
 
 pub(super) fn colors(draft: Draft) -> Div {
-    let relative = memo(move || draft.get().relative);
+    let relative = memo(move || draft.get().theme == Theme::Relative);
     let selected = signal(Target::Accent);
     let hidden = memo(move || draft.get().unfocused_border_color.is_none());
     let modes = group(
         &["Fixed", "Desktop"],
         move |i| relative.get() == (i == 1),
-        move |i| draft.change(|p| p.relative = i == 1),
+        move |i| draft.change(|p| p.theme = [Theme::Fixed, Theme::Relative][i]),
     );
     let theme = row()
         .gap(10_f32)
@@ -70,8 +70,8 @@ pub(super) fn colors(draft: Draft) -> Div {
                 .flex_col()
                 .child(row().gap(4_f32).child("Color scheme").child(reset(
                     draft,
-                    |p, d| p.relative != d.relative,
-                    |p, d| p.relative = d.relative,
+                    |p, d| p.theme != d.theme,
+                    |p, d| p.theme = d.theme,
                 )))
                 .child(
                     div()

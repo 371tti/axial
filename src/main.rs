@@ -3,8 +3,8 @@ mod config;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 use axial_core::{Options, WindowManager};
+use axial_wm::AxialWm;
 use clap::{Parser, Subcommand};
-use config::Config;
 
 #[derive(Parser)]
 #[command(group = clap::ArgGroup::new("session").multiple(true), version, about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
@@ -217,7 +217,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         None => environment("AXIAL_MOD")?,
     };
     let load = |required| -> Result<_, Box<dyn std::error::Error>> {
-        let (mut config, label) = Config::load(path.as_deref(), required)?;
+        let (mut config, label) = config::load(path.as_deref(), required)?;
         if args.capture || args.no_capture {
             config.capture = args.capture;
         }
@@ -230,8 +230,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Ok((config, label))
     };
     let (mut config, label) = load(explicit)?;
-    let mut wm = config
-        .clone()
+    let policy = config
         .apply(&mut options)
         .map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
@@ -242,6 +241,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         println!("Configuration OK ({label})");
         return Ok(());
     }
+    let mut wm = AxialWm::new(policy);
     match axial_ui::ui_style() {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),

@@ -1,6 +1,8 @@
 mod animation;
 mod appearance;
 mod bindings;
+pub mod config;
+use config::{Config, Theme};
 pub mod command;
 mod geometry;
 mod keys;
@@ -62,29 +64,90 @@ pub struct ShaderConfig {
     pub grid: Option<std::path::PathBuf>,
 }
 
-pub struct AxialWm {
-    pub ui_style: axial_management::UiStyle,
+/// Settings compiled without constructing a desktop or borrowing a seat.
+pub struct Policy {
     shaders: Vec<ShaderSource>,
     window_border: ShaderId,
     unfocused_border: Option<[f32; 4]>,
     corner_radius: u8,
-    focus: HashMap<(usize, WindowId), animation::Focus>,
     fixed: Option<appearance::Theme>,
     relative: bool,
-    theme: Option<appearance::Theme>,
     viewport_border: ShaderId,
+    animation: AnimationConfig,
+    keymap: Keymap,
+    terminal: Vec<OsString>,
+    grid: [u32; 2],
+    initial_size: [Length; 2],
+    initial_position: InitialPosition,
+}
+
+impl Policy {
+    pub fn shaders(&self) -> &[ShaderSource] {
+        &self.shaders
+    }
+
+    fn compile(config: &Config) -> Result<Self, String> {
+        config.animation.validate()?;
+        if !config.grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
+            return Err("grid needs two positive dimensions no greater than 2147483647".into());
+        }
+        if config
+            .terminal
+            .first()
+            .is_none_or(|arg| arg.trim().is_empty())
+            || config.terminal.iter().any(|arg| arg.contains('\0'))
+        {
+            return Err("terminal needs an executable followed by optional arguments".into());
+        }
+        let keymap = Keymap::new(config.shortcuts.clone())?;
+        let compile = |path: &std::path::PathBuf| {
+            ShaderSource::decoration(path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let grid_shader = config
+            .shaders
+            .grid
+            .as_ref()
+            .map(compile)
+            .transpose()?
+            .unwrap_or(GRID_SHADER);
+        let mut shaders = vec![FADE_SHADER, grid_shader];
+        let mut border = |path| -> Result<ShaderId, String> {
+            let Some(path) = path else {
+                return Ok(ShaderId::DEFAULT);
+            };
+            let id = ShaderId::custom(shaders.len());
+            shaders.push(compile(path)?);
+            Ok(id)
+        };
+        Ok(Self {
+            keymap,
+            window_border: border(config.shaders.window_border.as_ref())?,
+            viewport_border: border(config.shaders.viewport_border.as_ref())?,
+            shaders,
+            corner_radius: config.window_corner_radius,
+            unfocused_border: config.unfocused_border_color.map(appearance::border_color),
+            relative: config.theme == Theme::Relative,
+            fixed: appearance::Theme::fixed(config.accent),
+            animation: config.animation,
+            terminal: config.terminal.iter().map(Into::into).collect(),
+            grid: config.grid,
+            initial_size: config.initial_size,
+            initial_position: config.initial_position,
+        })
+    }
+}
+
+pub struct AxialWm {
+    pub ui_style: axial_management::UiStyle,
+    policy: Policy,
+    focus: HashMap<(usize, WindowId), animation::Focus>,
+    theme: Option<appearance::Theme>,
     // Placement and stacking order (back to front) have one owner.
     windows: Vec<Window>,
     closing: Vec<animation::Closing>,
     views: BTreeMap<usize, Viewport>,
-    animation: AnimationConfig,
-    keymap: Keymap,
     seats: Vec<Interaction>,
-    terminal: Vec<OsString>,
     media: media::MediaControls,
-    grid: [u32; 2],
-    initial_size: [Length; 2],
-    initial_position: InitialPosition,
 }
 
 #[derive(Default)]
@@ -121,72 +184,25 @@ impl AxialWm {
         }
     }
 
-    pub fn new(
-        shortcuts: Shortcuts,
-        grid: [u32; 2],
-        initial_size: [Length; 2],
-        initial_position: InitialPosition,
-        terminal: Vec<String>,
-        animation: AnimationConfig,
-        config: ShaderConfig,
-    ) -> Result<Self, String> {
-        let bindings = Self::validate(shortcuts, grid, &terminal, animation)?;
-        let compile = |path: std::path::PathBuf| {
-            ShaderSource::decoration(&path).map_err(|e| format!("{}: {e}", path.display()))
-        };
-        let grid_shader = config.grid.map(compile).transpose()?.unwrap_or(GRID_SHADER);
-        let mut shaders = vec![FADE_SHADER, grid_shader];
-        let mut border = |path| -> Result<ShaderId, String> {
-            let Some(path) = path else {
-                return Ok(ShaderId::DEFAULT);
-            };
-            let id = ShaderId::custom(shaders.len());
-            shaders.push(compile(path)?);
-            Ok(id)
-        };
-        Ok(Self {
-            window_border: border(config.window_border)?,
-            corner_radius: DEFAULT_CORNER_RADIUS,
-            unfocused_border: Some(appearance::border_color(DEFAULT_UNFOCUSED_BORDER_COLOR)),
+    pub fn new(policy: Policy) -> Self {
+        Self {
+            policy,
             focus: HashMap::new(),
             ui_style: Default::default(),
-            relative: false,
-            fixed: None,
             theme: None,
-            viewport_border: border(config.viewport_border)?,
-            shaders,
             windows: Vec::new(),
             closing: Vec::new(),
             views: BTreeMap::new(),
-            animation,
-            keymap: bindings,
             seats: vec![Interaction::default()],
             media: Default::default(),
-            terminal: terminal.into_iter().map(Into::into).collect(),
-            grid,
-            initial_size,
-            initial_position,
-        })
-    }
-
-    pub fn set_theme(
-        &mut self,
-        relative: bool,
-        accent: Option<[f64; 3]>,
-        unfocused_border_color: Option<[f64; 3]>,
-        corner_radius: u8,
-    ) {
-        self.corner_radius = corner_radius;
-        self.relative = relative;
-        self.fixed = appearance::Theme::fixed(accent);
-        self.unfocused_border = unfocused_border_color.map(appearance::border_color);
+        }
     }
 
     fn theme(&self) -> Option<&appearance::Theme> {
-        if self.relative {
+        if self.policy.relative {
             self.theme.as_ref()
         } else {
-            self.fixed.as_ref()
+            self.policy.fixed.as_ref()
         }
     }
 
@@ -194,39 +210,9 @@ impl AxialWm {
         self.theme().map(|theme| theme.accent)
     }
 
-    fn validate(
-        shortcuts: Shortcuts,
-        grid: [u32; 2],
-        terminal: &[String],
-        animation: AnimationConfig,
-    ) -> Result<Keymap, String> {
-        animation.validate()?;
-        if !grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
-            return Err("grid needs two positive dimensions no greater than 2147483647".into());
-        }
-        if terminal.first().is_none_or(|arg| arg.trim().is_empty())
-            || terminal.iter().any(|arg| arg.contains('\0'))
-        {
-            return Err("terminal needs an executable followed by optional arguments".into());
-        }
-        Keymap::new(shortcuts)
-    }
-
     /// The runtime waits for all seats to release their keys and buttons.
-    pub fn reconfigure(&mut self, next: Self) {
-        self.initial_size = next.initial_size;
-        self.initial_position = next.initial_position;
-        self.keymap = next.keymap;
-        self.shaders = next.shaders;
-        self.window_border = next.window_border;
-        self.corner_radius = next.corner_radius;
-        self.unfocused_border = next.unfocused_border;
-        self.viewport_border = next.viewport_border;
-        self.relative = next.relative;
-        self.fixed = next.fixed;
-        self.terminal = next.terminal;
-        let animation = next.animation;
-        if self.animation != animation {
+    pub fn reconfigure(&mut self, next: Policy) {
+        if self.policy.animation != next.animation {
             // Never reinterpret old transitions with a new duration or curve.
             self.closing.clear();
             self.focus.retain(|_, state| state.finish());
@@ -237,8 +223,8 @@ impl AxialWm {
             for view in self.views.values_mut() {
                 view.motion = None;
             }
-            self.animation = animation;
         }
+        self.policy = next;
     }
 
     fn custom(&mut self, action: KeyAction, actions: &mut Vec<Action>) {
@@ -308,7 +294,7 @@ impl AxialWm {
         let next = state.motion(
             rect,
             delta,
-            self.grid,
+            self.policy.grid,
             desktop
                 .size_limits(id)
                 .expect("resize target belongs to the desktop"),
@@ -335,7 +321,7 @@ impl AxialWm {
             let movement = self.seats[desktop.seat]
                 .gesture
                 .motion
-                .advance(delta, self.grid);
+                .advance(delta, self.policy.grid);
             self.move_view(
                 desktop,
                 movement,
@@ -360,7 +346,7 @@ fn resizing(active: bool) -> ConfigureRequest {
 
 impl WindowManager for AxialWm {
     fn follows_appearance(&self) -> bool {
-        self.relative
+        self.policy.relative
     }
 
     fn appearance_changed(&mut self, settings: axial_core::Appearance) {
@@ -373,8 +359,8 @@ impl WindowManager for AxialWm {
             self.viewport(desktop.viewport),
             limits.min,
             limits,
-            self.grid,
-            self.initial_size,
+            self.policy.grid,
+            self.policy.initial_size,
         ))
     }
 
@@ -420,7 +406,7 @@ impl WindowManager for AxialWm {
     }
 
     fn set_viewport(&mut self, id: usize, rect: Rect) {
-        let view = Viewport::new(rect, self.grid);
+        let view = Viewport::new(rect, self.policy.grid);
         self.views
             .entry(id)
             .and_modify(|v| {
@@ -459,7 +445,7 @@ impl WindowManager for AxialWm {
         observer: Camera,
         size: [u32; 2],
     ) -> (Camera, bool) {
-        self.views[&id].observed_at(self.animation, now, observer, size)
+        self.views[&id].observed_at(self.policy.animation, now, observer, size)
     }
 
     fn add_seat(&mut self) {
@@ -471,7 +457,7 @@ impl WindowManager for AxialWm {
     }
 
     fn shaders(&self) -> &[ShaderSource] {
-        &self.shaders
+        self.policy.shaders()
     }
 
     fn update(&mut self, desktop: &DesktopView<'_>, event: Event) -> WmResponse {
@@ -509,9 +495,9 @@ impl WindowManager for AxialWm {
                 grabbed,
             } => {
                 let seat = &mut self.seats[desktop.seat];
-                let before = seat.keys.mode(&self.keymap);
+                let before = seat.keys.mode(&self.policy.keymap);
                 let mod_before = seat.keys.mod_held();
-                let (input, command) = seat.keys.key(&self.keymap, key, pressed, grabbed);
+                let (input, command) = seat.keys.key(&self.policy.keymap, key, pressed, grabbed);
                 let repeat_action = command.as_ref().and_then(Command::repeat);
                 if repeat && repeat_action.is_none() {
                     return response;
@@ -521,7 +507,7 @@ impl WindowManager for AxialWm {
                 } else {
                     input
                 };
-                let after = seat.keys.mode(&self.keymap);
+                let after = seat.keys.mode(&self.policy.keymap);
                 let held = seat.keys.mod_held();
                 if input == InputDisposition::EndDirections {
                     seat.key_edges.clear();
@@ -534,7 +520,11 @@ impl WindowManager for AxialWm {
                         .enumerate()
                         .any(|(i, s)| i != desktop.seat && s.mod_view == Some(desktop.viewport))
                     {
-                        let scale = if held { self.animation.mod_zoom } else { 1. };
+                        let scale = if held {
+                            self.policy.animation.mod_zoom
+                        } else {
+                            1.
+                        };
                         self.start_view(desktop).scale = scale;
                         actions.push(Action::Redraw);
                     }
@@ -554,7 +544,9 @@ impl WindowManager for AxialWm {
                     Some(Command::Screenshot(editor)) => actions.push(Action::Screenshot(
                         editor.into_iter().map(Into::into).collect(),
                     )),
-                    Some(Command::Terminal) => actions.push(Action::Launch(self.terminal.clone())),
+                    Some(Command::Terminal) => {
+                        actions.push(Action::Launch(self.policy.terminal.clone()))
+                    }
                     Some(Command::ForceClose { request_close }) => {
                         if let Some(id) = desktop.focused_window {
                             if request_close {
@@ -572,7 +564,7 @@ impl WindowManager for AxialWm {
                         if let Some(id) = desktop.focused_window
                             && let Some(rect) = desktop
                                 .size_limits(id)
-                                .and_then(|limits| limits.full(view.rect, self.grid))
+                                .and_then(|limits| limits.full(view.rect, self.policy.grid))
                         {
                             self.finish(desktop, actions);
                             self.apply(desktop, PlanKind::Layout, [(id.get(), rect)], actions);
@@ -594,7 +586,7 @@ impl WindowManager for AxialWm {
                         let reset = Viewport::new(
                             Rect::new([0; 2], desktop.output_size)
                                 .expect("active output has nonzero dimensions"),
-                            self.grid,
+                            self.policy.grid,
                         );
                         self.start_view(desktop).rect = reset.rect;
                         actions.push(Action::Redraw);
@@ -625,14 +617,14 @@ impl WindowManager for AxialWm {
                     if gesture.resize.is_some() {
                         self.resize_motion(desktop, id, world, actions);
                     } else {
-                        let movement = gesture.motion.advance(world, self.grid);
+                        let movement = gesture.motion.advance(world, self.policy.grid);
                         if movement != [0; 2] {
                             self.move_window(id, movement, actions);
                         }
                     }
                     response.input = InputDisposition::Consume;
                 } else if !grabbed
-                    && let Some(mode) = self.seats[desktop.seat].keys.mode(&self.keymap)
+                    && let Some(mode) = self.seats[desktop.seat].keys.mode(&self.policy.keymap)
                 {
                     if let Some(delta) = delta {
                         self.relative_motion(mode, desktop, delta, actions);
@@ -645,10 +637,17 @@ impl WindowManager for AxialWm {
                 grabbed: false,
                 window,
             } => {
-                if let Some(action) = self.seats[desktop.seat].keys.button(&self.keymap, button) {
+                if let Some(action) = self.seats[desktop.seat]
+                    .keys
+                    .button(&self.policy.keymap, button)
+                {
                     self.custom(action, actions);
                     response.input = InputDisposition::Consume;
-                } else if self.seats[desktop.seat].keys.mode(&self.keymap).is_some() {
+                } else if self.seats[desktop.seat]
+                    .keys
+                    .mode(&self.policy.keymap)
+                    .is_some()
+                {
                     response.input = InputDisposition::Consume;
                 } else if button == LEFT
                     && let Some(id) = window
@@ -682,7 +681,7 @@ impl WindowManager for AxialWm {
                 vertical,
                 grabbed: false,
                 ..
-            } if self.seats[desktop.seat].keys.zoom(&self.keymap) => {
+            } if self.seats[desktop.seat].keys.zoom(&self.policy.keymap) => {
                 self.zoom_by(desktop, -vertical / 15., actions);
                 response.input = InputDisposition::Consume;
             }
@@ -694,12 +693,13 @@ impl WindowManager for AxialWm {
     fn sync_decorations(&mut self, focused: &[(usize, WindowId)], now: Instant) {
         for window in &mut self.windows {
             for (&id, &view) in &self.views {
-                let target = window.corner_target(view, self.grid, self.corner_radius);
-                window.sync_corners(id, target, self.animation, now);
+                let target =
+                    window.corner_target(view, self.policy.grid, self.policy.corner_radius);
+                window.sync_corners(id, target, self.policy.animation, now);
             }
         }
         for (key, state) in &mut self.focus {
-            state.retarget(focused.contains(key), self.animation, now);
+            state.retarget(focused.contains(key), self.policy.animation, now);
         }
         for &key in focused {
             self.focus
@@ -710,18 +710,18 @@ impl WindowManager for AxialWm {
 
     fn expire_animations(&mut self, now: Instant) -> Option<Instant> {
         self.focus
-            .retain(|_, state| !state.expired(self.animation, now));
+            .retain(|_, state| !state.expired(self.policy.animation, now));
         self.closing.retain(|c| c.until > now);
         self.closing.iter().map(|c| c.until).min()
     }
 
     fn layout(&self, desktop: &DesktopView<'_>, now: Instant) -> Layout {
         let view = self.views[&desktop.viewport];
-        let (camera, guides, motion) = view.at(self.animation, now);
+        let (camera, guides, motion) = view.at(self.policy.animation, now);
         let mut next_frame = motion.is_some();
         let mut items =
             Vec::with_capacity(self.windows.len() + if guides.amount > 0. { 5 } else { 0 });
-        if guides.amount > 0. && self.animation.grid_opacity > 0. {
+        if guides.amount > 0. && self.policy.animation.grid_opacity > 0. {
             items.push(self.grid_guide(camera, desktop.output_size, guides));
         }
         let accent = animation::tint(self.accent().unwrap_or([0.035, 0.52, 1.]), 1.);
@@ -732,13 +732,13 @@ impl WindowManager for AxialWm {
             let blend = self
                 .focus
                 .get(&(desktop.viewport, window.id))
-                .map_or(animation::Blend::OFF, |s| s.at(self.animation, now));
-            if self.unfocused_border.is_none() && !blend.active && blend.progress == 1. {
+                .map_or(animation::Blend::OFF, |s| s.at(self.policy.animation, now));
+            if self.policy.unfocused_border.is_none() && !blend.active && blend.progress == 1. {
                 return None;
             }
             Some(axial_core::Outline {
-                decoration: blend.colors(self.unfocused_border.unwrap_or([0.; 4]), accent),
-                shader: self.window_border,
+                decoration: blend.colors(self.policy.unfocused_border.unwrap_or([0.; 4]), accent),
+                shader: self.policy.window_border,
             })
         };
         let mut closing = self.closing.iter().peekable();
@@ -761,14 +761,14 @@ impl WindowManager for AxialWm {
             }
         }
         if guides.amount > 0. {
-            let opacity = (self.animation.grid_opacity + 0.28).min(1.);
+            let opacity = (self.policy.animation.grid_opacity + 0.28).min(1.);
             animation::viewport_frame(
                 camera.scale,
                 desktop.output_size,
                 axial_core::Outline {
                     decoration: guides
                         .colors([0.; 4], animation::tint(desktop.viewport_color(), opacity)),
-                    shader: self.viewport_border,
+                    shader: self.policy.viewport_border,
                 },
                 &mut items,
             );
@@ -780,7 +780,7 @@ impl WindowManager for AxialWm {
             overview_border: axial_core::Outline {
                 // Each peer supplies its own hue when projected.
                 decoration: guides.colors([0.; 4], [0.85; 4]),
-                shader: self.viewport_border,
+                shader: self.policy.viewport_border,
             },
             camera: view.camera(),
             render_camera: camera,

@@ -11,7 +11,7 @@ use crate::{
     geometry::{pan, translate},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnimationConfig {
     pub duration_ms: u16,
@@ -263,7 +263,7 @@ impl AxialWm {
             .views
             .get_mut(&desktop.viewport)
             .expect("active viewport is registered");
-        let (from, grid_from, _) = view.at(self.animation, now);
+        let (from, grid_from, _) = view.at(self.policy.animation, now);
         view.motion = Some(ViewMotion {
             start: now,
             from,
@@ -282,10 +282,10 @@ impl AxialWm {
     }
 
     pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], guides: Blend) -> LayoutItem {
-        let pitch = self.grid.map(|n| f64::from(n) * camera.scale);
+        let pitch = self.policy.grid.map(|n| f64::from(n) * camera.scale);
         let phase = [0, 1].map(|i| {
             // Choose the nearest line before converting the phase to f32.
-            let step = i64::from(self.grid[i]);
+            let step = i64::from(self.policy.grid[i]);
             let offset = camera.origin[i].rem_euclid(step);
             let nearest = if offset > step / 2 {
                 offset - step
@@ -302,7 +302,7 @@ impl AxialWm {
                 [0.; 4],
                 tint(
                     self.accent().unwrap_or([0.28, 0.55, 0.92]),
-                    self.animation.grid_opacity,
+                    self.policy.animation.grid_opacity,
                 ),
             ),
             effect: Effect {
@@ -386,7 +386,7 @@ impl AxialWm {
         index: usize,
         desktop: &DesktopView,
     ) {
-        if window.minimized || self.animation.duration_ms == 0 {
+        if window.minimized || self.policy.animation.duration_ms == 0 {
             return;
         }
         let Some(snapshot) = desktop.take_window_snapshot(window.id) else {
@@ -394,12 +394,12 @@ impl AxialWm {
         };
         let now = Instant::now();
         // Reverse the map transition from its current sample, even mid-open.
-        window.retarget(self.animation, now);
+        window.retarget(self.policy.animation, now);
         window.minimized = true;
         for corners in window.corners.values_mut() {
-            corners.retarget([0; 4], self.animation, now);
+            corners.retarget([0; 4], self.policy.animation, now);
         }
-        let until = now + Duration::from_millis(self.animation.duration_ms.into());
+        let until = now + Duration::from_millis(self.policy.animation.duration_ms.into());
         let slot = self.closing.partition_point(|c| c.index <= index);
         self.closing.insert(
             slot,
@@ -538,7 +538,7 @@ impl Window {
         now: Instant,
         snapshot: Option<&WindowSnapshot>,
     ) -> Option<(WindowPlacement, bool)> {
-        let config = wm.animation;
+        let config = wm.policy.animation;
         let target = self.target();
         let transition = self.transition(config, now, target);
         if self.minimized && transition.is_none_or(|(from, ..)| from.opacity == 0.) {
@@ -552,7 +552,11 @@ impl Window {
             desktop.pending_size(self.id).unwrap_or(committed)
         };
         let corners = axial_core::Corners {
-            target: self.corner_target(wm.views[&desktop.viewport], wm.grid, wm.corner_radius),
+            target: self.corner_target(
+                wm.views[&desktop.viewport],
+                wm.policy.grid,
+                wm.policy.corner_radius,
+            ),
             animated: self
                 .corners
                 .get(&desktop.viewport)

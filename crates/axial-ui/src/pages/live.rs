@@ -17,7 +17,6 @@ pub(super) struct Draft {
 
 impl Draft {
     pub fn new(
-        defaults: Preferences,
         edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
         path: Option<&Path>,
     ) -> Self {
@@ -26,7 +25,7 @@ impl Draft {
             base: signal(None),
             palette: Self::palette(values),
             values,
-            defaults: signal(Rc::new(defaults)),
+            defaults: signal(Rc::default()),
             message: signal(String::new()),
             failed: signal(false),
             edit: signal(Rc::new(edit)),
@@ -70,7 +69,7 @@ impl Draft {
         });
         memo(move || {
             let p = values.get()?;
-            if p.relative {
+            if p.theme == Theme::Relative {
                 desktop.get()
             } else {
                 Some(axial_wm::fixed_palette(p.accent))
@@ -106,7 +105,7 @@ impl Draft {
         if base == next {
             return true;
         }
-        match self.edit.get_untracked()(Some(((*base).clone(), (*next).clone()))) {
+        match self.edit.get_untracked()(Some((&base, &next))) {
             Ok(_) => {
                 self.base.set(Some(next));
                 self.failed.set(false);

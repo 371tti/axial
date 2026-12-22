@@ -499,7 +499,6 @@ dependencies = [
  "axial-wm",
  "clap",
  "dirs",
- "serde",
  "serde-saphyr",
  "serde_json",
  "tempfile",

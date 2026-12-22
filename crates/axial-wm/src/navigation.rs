@@ -228,7 +228,7 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let view = self.viewport(desktop.viewport);
-        let next = view.revealing(target, self.grid, direction);
+        let next = view.revealing(target, self.policy.grid, direction);
         if view != next {
             self.start_view(desktop).rect = next;
             actions.push(Action::Redraw);
@@ -271,7 +271,7 @@ impl AxialWm {
         dir: i8,
         actions: &mut Vec<Action>,
     ) {
-        let grid = self.grid[axis];
+        let grid = self.policy.grid[axis];
         let unit = i64::from(dir) * i64::from(grid);
         let view = self.viewport(desktop.viewport);
         let distance = |resize: Option<(usize, i8)>| {
@@ -334,7 +334,7 @@ impl AxialWm {
                 for (index, next) in std::iter::once((i, plan.target)).chain(plan.group) {
                     let window = &mut self.windows[index];
                     assert!(
-                        window.reposition(next, self.animation, now),
+                        window.reposition(next, self.policy.animation, now),
                         "swap only moves normal windows"
                     );
                 }

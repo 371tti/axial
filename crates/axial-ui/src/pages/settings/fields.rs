@@ -31,18 +31,14 @@ fn field(
 
 pub(super) fn section(draft: Draft, page: Page) -> Div {
     let mut list = div().flex().flex_col().gap(3_f32);
-    macro_rules! item {
-        ($label:literal, $hint:literal, shortcuts.$key:ident) => {
-            list = list.child(field(
-                draft,
-                $label,
-                $hint,
-                None,
-                |p| p.shortcuts.$key.clone(),
-                |p, v| p.shortcuts.$key = v,
-            ));
-        };
-        ($label:literal, $hint:literal, shaders.$key:ident) => {
+    macro_rules! shortcuts {
+        ($($key:ident: $label:literal, $hint:literal;)*) => {$(
+            list = list.child(field(draft, $label, $hint, None,
+                |p| p.shortcuts.$key.clone(), |p, v| p.shortcuts.$key = v));
+        )*};
+    }
+    macro_rules! shader {
+        ($label:literal, $hint:literal, $key:ident) => {
             list = list.child(field(
                 draft,
                 $label,
@@ -65,93 +61,63 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).px(8_f32).mb(12_f32)
                     .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
             );
-            item!(
+            shader!(
                 "Window border",
                 "One outline for both focus states and the transition between them",
-                shaders.window_border
+                window_border
             );
-            item!(
+            shader!(
                 "Viewport",
                 "Your normal view and other viewports while zoomed out",
-                shaders.viewport_border
+                viewport_border
             );
-            item!("Grid", "Grid shown while holding Mod", shaders.grid);
+            shader!("Grid", "Grid shown while holding Mod", grid);
         }
         Page::Shortcuts => {
-            item!("Mod", "Modifier for window controls", shortcuts.modifier);
-            item!(
-                "Open terminal",
-                "Launch the configured terminal",
-                shortcuts.terminal
-            );
+            shortcuts! {
+                modifier: "Mod", "Modifier for window controls";
+                terminal: "Open terminal", "Launch the configured terminal";
+            }
             list = list.child(heading("Window actions"));
-            item!(
-                "Fill viewport",
-                "Resize to the viewport grid",
-                shortcuts.resize_full
-            );
-            item!("Close", "Request a normal close", shortcuts.close);
-            item!(
-                "Force close",
-                "Hold for five seconds",
-                shortcuts.force_close
-            );
-            item!("Minimize", "Hide the focused window", shortcuts.minimize);
-            item!("Restore", "Show the last hidden window", shortcuts.restore);
+            shortcuts! {
+                resize_full: "Fill viewport", "Resize to the viewport grid";
+                close: "Close", "Request a normal close";
+                force_close: "Force close", "Hold for five seconds";
+                minimize: "Minimize", "Hide the focused window";
+                restore: "Restore", "Show the last hidden window";
+            }
             list = list.child(heading("Viewport"));
-            item!(
-                "Reset view",
-                "Reset camera position and zoom",
-                shortcuts.reset_view
-            );
-            item!(
-                "Zoom in",
-                "Zoom in around the center with Mod",
-                shortcuts.zoom_in
-            );
-            item!(
-                "Zoom out",
-                "Zoom out around the center with Mod",
-                shortcuts.zoom_out
-            );
-            item!("Pan", "Move the viewport by one cell", shortcuts.pan);
-            item!(
-                "Pan to edge",
-                "Move to the next boundary",
-                shortcuts.pan_boundary
-            );
+            shortcuts! {
+                reset_view: "Reset view", "Reset camera position and zoom";
+                zoom_in: "Zoom in", "Zoom in around the center with Mod";
+                zoom_out: "Zoom out", "Zoom out around the center with Mod";
+                pan: "Pan", "Move the viewport by one cell";
+                pan_boundary: "Pan to edge", "Move to the next boundary";
+            }
             list = list.child(heading("Move and resize"));
-            item!(
-                "Carry",
-                "Move the viewport and window together",
-                shortcuts.carry
-            );
-            item!("Swap", "Approach, swap or align windows", shortcuts.swap);
-            item!("Resize", "Resize by one cell", shortcuts.resize);
-            item!(
-                "Resize to edge",
-                "Resize to the next boundary",
-                shortcuts.resize_boundary
-            );
+            shortcuts! {
+                carry: "Carry", "Move the viewport and window together";
+                swap: "Swap", "Approach, swap or align windows";
+                resize: "Resize", "Resize by one cell";
+                resize_boundary: "Resize to edge", "Resize to the next boundary";
+            }
             list = list.child(heading("Focus"));
-            item!("Focus", "Focus in a direction", shortcuts.focus);
-            item!(
-                "Focus visible",
-                "Skip fully obscured windows",
-                shortcuts.focus_visible
-            );
+            shortcuts! {
+                focus: "Focus", "Focus in a direction";
+                focus_visible: "Focus visible", "Skip fully obscured windows";
+            }
             list = list.child(heading("Mouse"));
-            item!(
-                "Carry and resize",
-                "Combine both pointer operations",
-                shortcuts.carry_resize
-            );
-            item!("Zoom", "Modifier for the scroll wheel", shortcuts.zoom);
+            shortcuts! {
+                carry_resize: "Carry and resize", "Combine both pointer operations";
+                zoom: "Zoom", "Modifier for the scroll wheel";
+            }
             list = list.child(heading("Direction keys"));
-            item!("Left", "Direction key", shortcuts.left);
-            item!("Right", "Direction key", shortcuts.right);
-            item!("Up", "Direction key", shortcuts.up);
-            item!("Down", "Direction key", shortcuts.down);
+            shortcuts! {
+                left: "Left", "Direction key";
+                right: "Right", "Direction key";
+                up: "Up", "Direction key";
+                down: "Down", "Direction key";
+            }
         }
         _ => unreachable!("text settings page"),
     }

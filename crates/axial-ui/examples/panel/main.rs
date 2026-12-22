@@ -2,7 +2,7 @@
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
-use axial_ui::pages::{self, Page, Preferences};
+use axial_ui::pages::{self, Page};
 use axial_wm::command::{Rect, State, Window};
 
 const EXAMPLES: [&str; 4] = [
@@ -54,27 +54,10 @@ fn settings_page(name: &str) -> Option<Page> {
 
 fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
-        let mock = signal(Preferences {
-            capture: true,
-            mcp: true,
-            rd_server: None,
-            accent: None,
-            unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
-            window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
-            relative: false,
-            animation: axial_wm::AnimationConfig::default(),
-            initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
-            initial_position: Default::default(),
-            thumbnail_fps: None,
-            keyboard: Default::default(),
-            terminal: vec!["konsole".into(), "--separate".into()],
-            single_seat_apps: vec![],
-            shortcuts: Default::default(),
-            shaders: Default::default(),
-        });
-        return pages::view(signal(page), None, mock.get(), move |change| {
+        let mock = signal(axial_wm::config::Config::default());
+        return pages::view(signal(page), None, move |change| {
             if let Some((_, new)) = change {
-                mock.set(new);
+                mock.set(new.clone());
             }
             Ok(mock.get())
         });
