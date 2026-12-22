@@ -237,7 +237,7 @@ A single CPU benchmark binary used the drawing items, damage calculation and his
 
 - The virtual output was 3840×2160. The default scene had ten 320×192 windows in a row with 32 px gaps and four 2 px border items per window. The 80-window case used ten columns and eight rows. Insertion and removal involved one bordered window immediately after the first window. A patch updated 16×16 px in a separate texture.
 - Timing covered `Layer::update` after preparing the previous snapshot. Each interval used ten batches of 64 updates, or four batches of 16 for 80 windows. Each run rotated the method order across seven intervals and took the median. The tables report the median of three runs.
-- Pixel counts sum the area of the current generation’s `Region`. Accumulated damage for older targets, whole-frame time, GPU time and energy remain unmeasured. Adoption is pending.
+- Pixel counts sum the area of the current generation’s `Region`. This prototype did not measure accumulated damage for older targets, whole-frame time, GPU time or energy. See the [renderer comparison](#draw-order-gpu).
 
 | Case | Baseline px | Two blocks px | ID px | Baseline ns | Two blocks ns | ID ns |
 |---|---:|---:|---:|---:|---:|---:|
@@ -284,4 +284,4 @@ A 12-pixel one-dimensional model used five item types, including different color
 
 Each column reports the median of six runs. Per run, pixels and draw calls are frame averages and times are p95. CPU timing spans composition preparation through command recording. GPU timing uses timestamp queries. Both times decreased in all six pairs for focus changes. A patch alone, a pan and a full reversal produced the same redraw areas and showed no speedup.
 
-The [offscreen suite](../../crates/axial-renderer/examples/offscreen.rs) exercised translucent overlap, different colors at identical bounds, targets of different ages, simultaneous insertion and recoloring, and reordering an item with disjoint blur regions. Every pixel matched a full repaint in all four orientations. Timing runs disabled readback and validation. Input-to-presentation latency and energy remain unmeasured, so adoption is pending.
+The [offscreen suite](../../crates/axial-renderer/examples/offscreen.rs) exercised translucent overlap, different colors at identical bounds, targets of different ages, simultaneous insertion and recoloring, and reordering an item with disjoint blur regions. Every pixel matched a full repaint in all four orientations. Timing runs disabled readback and validation. The change was adopted to prevent excessive redraws. Input-to-presentation latency and energy remain unmeasured.
