@@ -10,6 +10,21 @@ pub(super) struct Callbacks {
     pub wake: Option<Instant>,
 }
 
+impl Callbacks {
+    // Only a pending callback can arm a wakeup. Stop after one notification.
+    fn idle_pending(&mut self, surface: &WlSurface, now: Instant, period: Duration) -> bool {
+        let Some(at) = WaylandControl::callback_deadline(surface, now, period) else {
+            return false;
+        };
+        if at <= now {
+            WaylandControl::finish_idle_callbacks(surface, now);
+            return false;
+        }
+        self.wake = Some(self.wake.map_or(at, |prev| prev.min(at)));
+        true
+    }
+}
+
 // Valid for one dispatch batch at one animation timestamp. Never cache across
 // input or client dispatches. Occlusion for idle inhibition still needs its own test.
 pub(super) struct Prepared {
@@ -166,7 +181,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn callbacks(
-        &self,
+        &mut self,
         screens: &[Screen],
         now: Instant,
         interval: Option<Duration>,
@@ -180,7 +195,8 @@ impl<W: WindowManager> Runtime<W> {
             normal: bool,
             busy: bool,
         }
-        let mut clocks = std::collections::HashMap::new();
+        let refresh = |hz: u32| Duration::from_nanos(1_000_000_000_000 / u64::from(hz));
+        let mut clocks = HashMap::new();
         for (&id, view) in &self.desktop.views {
             let output = self.desktop.output_for(id);
             let (hz, busy) = if let Some(i) = output {
@@ -213,7 +229,7 @@ impl<W: WindowManager> Runtime<W> {
                         }),
                 )
             };
-            let period = Duration::from_nanos(1_000_000_000_000 / u64::from(hz));
+            let period = refresh(hz);
             for (set, normal) in [(&view.scene.normal, true), (&view.scene.previews, false)] {
                 for surface in set {
                     let clock = clocks.entry(surface).or_insert(Clock {
@@ -232,6 +248,27 @@ impl<W: WindowManager> Runtime<W> {
                 }
             }
         }
+        // Between captures a toolkit may hold further motion until its next
+        // frame callback. Grant only the hit surface one idle callback.
+        for input in &mut self.inputs {
+            let Some((id, surface)) = input.hover.take() else {
+                continue;
+            };
+            if clocks.contains_key(&surface) {
+                continue;
+            }
+            let Some(view) = self.desktop.views.get(&id) else {
+                continue;
+            };
+            let mut period = refresh(screens[0].mode.refresh_millihz);
+            if view.scene.previews.contains(&surface) {
+                let Some(limit) = interval else { continue };
+                period = period.max(limit);
+            }
+            if schedule.idle_pending(&surface, now, period) {
+                input.hover = Some((id, surface));
+            }
+        }
         for (surface, clock) in clocks {
             let limit = if clock.normal {
                 Duration::ZERO
@@ -242,21 +279,14 @@ impl<W: WindowManager> Runtime<W> {
             };
             // Busy outputs collect the callbacks into their real submission.
             // An idle callback only opens the next opportunity to draw.
-            let period = if clock.busy {
-                limit
-            } else {
-                limit.max(clock.period)
-            };
-            if let Some(at) = WaylandControl::callback_deadline(surface, now, period) {
-                if clock.busy {
-                    if at <= now {
-                        schedule.due.insert(surface.clone());
-                    }
-                } else if at <= now {
-                    WaylandControl::finish_idle_callbacks(surface, now);
-                } else {
-                    schedule.wake = Some(schedule.wake.map_or(at, |prev| prev.min(at)));
+            if clock.busy {
+                if WaylandControl::callback_deadline(surface, now, limit)
+                    .is_some_and(|at| at <= now)
+                {
+                    schedule.due.insert(surface.clone());
                 }
+            } else {
+                schedule.idle_pending(surface, now, limit.max(clock.period));
             }
         }
         schedule

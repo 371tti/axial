@@ -61,16 +61,22 @@ def test(axial):
     assert abs(delta[0] - 32) < 0.01 and abs(delta[1] - 16) < 0.01, delta
 
     # Track actual GTK hover positions, not just the last logical pointer value.
+    def hover(start, end, y):
+        apply("viewport", origin=[0, 0])
+        apply("act", actions=[dict(op="move", x=start, y=y)])
+        count = len(events("motion"))
+        apply("act", actions=[dict(op="move", x=end, y=y, duration_ms=250)])
+        axial.wait_until(lambda: len(events("motion")) > count + 1)
+        xs = [x for x, _ in events("motion")[count:]]
+        assert any(120 < x < 360 for x in xs), xs
+        assert xs == sorted(xs), xs
+
+    # Same path in the widget, first visible only on the zoomed-out camera,
+    # then also on the primary output. Do not capture between motion events.
+    hover(900, 980, 362)
     apply("viewport", zoom=1)
     apply("wmc", command=f"place #{button} 640 192")
-    apply("viewport", origin=[0, 0])
-    apply("act", actions=[dict(op="move", x=720, y=368)])
-    count = len(events("motion"))
-    apply("act", actions=[dict(op="move", x=1040, y=368, duration_ms=250)])
-    axial.wait_until(lambda: len(events("motion")) > count + 1)
-    xs = [x for x, _ in events("motion")[count:]]
-    assert any(120 < x < 360 for x in xs), xs
-    assert xs == sorted(xs), xs
+    hover(720, 1040, 368)
     # The left part of the button is inside the 1x view. The camera must
     # wait until release, even when GTK starts receiving drag motion.
     observer.wmc(f"place #{button} 1120 192")

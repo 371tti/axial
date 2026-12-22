@@ -30,6 +30,7 @@ pub(super) struct Input {
     prefix: Option<(Keycode, u32, Option<WlSurface>)>,
     buttons: HashMap<u32, bool>,
     last_hit: Option<Hit>,
+    pub(super) hover: Option<(usize, WlSurface)>,
     gesture: Option<Device>,
     time: u32,
     // One stack per axis, plus a separate repeat group for media keys.
@@ -71,6 +72,7 @@ impl Input {
             prefix: None,
             buttons: HashMap::new(),
             last_hit: None,
+            hover: None,
             gesture: None,
             time: 0,
             repeats: Default::default(),
@@ -170,6 +172,7 @@ impl<W: WindowManager> Runtime<W> {
         let input = &mut self.inputs[seat];
         input.prefix = None;
         input.last_hit = None;
+        input.hover = None;
         input.gesture = None;
         input.repeats = Default::default();
         input.close_hold = None;
@@ -567,7 +570,11 @@ impl<W: WindowManager> Runtime<W> {
             return Ok(());
         }
         self.set_pointer(position);
-        self.point_motion(self.hit()?, time, relative.as_ref());
+        let hit = self.hit()?;
+        if !primary && self.desktop.output_for(viewport).is_none() {
+            self.inputs[index].hover = hit.as_ref().map(|h| (viewport, h.surface.clone()));
+        }
+        self.point_motion(hit, time, relative.as_ref());
         Ok(())
     }
 

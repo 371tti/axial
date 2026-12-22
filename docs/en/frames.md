@@ -40,6 +40,8 @@ A Frame Callback prompts the client to supply the next frame. It is distinct fro
 
 A Window visible only outside the 1:1 frame (`Viewport.rect`) while zoomed out is a **thumbnail**. Apply this table in order across physical outputs and virtual outputs currently being captured. Do not include virtual outputs without an active capture request.
 
+Between captures, pointer motion on a virtual output allows one pending Frame Callback on the target Surface. Coalesce motion on the same Seat to its latest target. Respect the refresh interval and thumbnail limit, and give existing display or capture callbacks priority. Motion alone does not start a capture or a continuous render loop.
+
 | Window visibility | Notification frequency |
 |---|---|
 | Visible at least partially in any 1:1 frame | Normal |
