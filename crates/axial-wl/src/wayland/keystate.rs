@@ -2,9 +2,7 @@
 use super::{ProtocolState, is_shell};
 use smithay::{
     input::keyboard::LedState,
-    reexports::wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::ClientId,
-    },
+    reexports::wayland_server::{Client, DataInit, DisplayHandle, GlobalDispatch, New},
 };
 use wayland_protocols_plasma::keystate::server::org_kde_kwin_keystate::{
     Key, OrgKdeKwinKeystate as Listener, Request, State,
@@ -60,21 +58,15 @@ impl GlobalDispatch<Listener, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Listener, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        listener: &Listener,
-        req: Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Listener,
+    (),
+    |state, _, listener, req, _, _, _| {
         if let Request::FetchStates = req {
             report(listener, state.keys.leds);
         }
-    }
-    fn destroyed(state: &mut Self, _: ClientId, object: &Listener, _: &()) {
+    },
+    |state, _, object, _| {
         state.keys.listeners.retain(|listener| listener != object);
     }
-}
+);

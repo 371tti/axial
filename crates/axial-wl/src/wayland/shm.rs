@@ -10,7 +10,7 @@ use std::{
 
 use smithay::{
     reexports::wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, Resource,
+        Dispatch, Resource,
         backend::ObjectId,
         protocol::{wl_buffer::WlBuffer, wl_shm, wl_shm_pool},
     },
@@ -208,16 +208,10 @@ smithay::reexports::wayland_server::delegate_dispatch!(
     ProtocolState: [wl_shm::WlShm: ()] => ShmState
 );
 
-impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        pool: &wl_shm_pool::WlShmPool,
-        request: wl_shm_pool::Request,
-        data: &ShmPoolUserData,
-        display: &DisplayHandle,
-        data_init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    wl_shm_pool::WlShmPool,
+    ShmPoolUserData,
+    |state, client, pool, request, data, display, data_init| {
         // Smithay 0.7 reports zero size but continues into a NonZeroUsize unwrap.
         if let wl_shm_pool::Request::Resize { size } = &request
             && *size <= 0
@@ -233,4 +227,4 @@ impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for Protoc
             state, client, pool, request, data, display, data_init,
         );
     }
-}
+);

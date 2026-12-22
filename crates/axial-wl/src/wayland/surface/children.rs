@@ -3,7 +3,6 @@
 use smithay::{
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, Weak,
-        backend::ClientId,
         protocol::{
             wl_subsurface::{self, Request, WlSubsurface},
             wl_surface::{self, WlSurface},
@@ -119,16 +118,10 @@ impl ProtocolState {
     }
 }
 
-impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        sub: &WlSubsurface,
-        request: Request,
-        data: &SubsurfaceUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    WlSubsurface,
+    SubsurfaceUserData,
+    |state, client, sub, request, data, display, init| {
         let surface = data.surface();
         let Some(parent) = get_parent(surface) else {
             return;
@@ -175,17 +168,11 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
             );
             state.apply_children(client, display, init);
         }
-    }
-
-    fn destroyed(
-        state: &mut Self,
-        client: ClientId,
-        sub: &WlSubsurface,
-        data: &SubsurfaceUserData,
-    ) {
+    },
+    |state, client, sub, data| {
         <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::destroyed(
             state, client, sub, data,
         );
         state.events.push_back(WlEvent::TreeChanged);
     }
-}
+);

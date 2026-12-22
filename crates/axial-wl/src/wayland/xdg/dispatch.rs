@@ -8,10 +8,7 @@ use smithay::{
             xdg_toplevel::{self, XdgToplevel},
             xdg_wm_base::XdgWmBase,
         },
-        wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum, backend::ClientId,
-            delegate_dispatch, delegate_global_dispatch,
-        },
+        wayland_server::{Dispatch, Resource, WEnum, delegate_dispatch, delegate_global_dispatch},
     },
     wayland::shell::xdg::{
         XdgPositionerUserData, XdgShellState, XdgShellSurfaceUserData, XdgSurfaceUserData,
@@ -25,16 +22,10 @@ delegate_global_dispatch!(ProtocolState: [XdgWmBase: ()] => XdgShellState);
 delegate_dispatch!(ProtocolState: [XdgWmBase: XdgWmBaseUserData] => XdgShellState);
 delegate_dispatch!(ProtocolState: [XdgPopup: XdgShellSurfaceUserData] => XdgShellState);
 
-impl Dispatch<XdgPositioner, XdgPositionerUserData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        positioner: &XdgPositioner,
-        request: xdg_positioner::Request,
-        data: &XdgPositionerUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    XdgPositioner,
+    XdgPositionerUserData,
+    |state, client, positioner, request, data, display, init| {
         use xdg_positioner::Request::*;
         // Smithay computes anchor + offset + gravity and output constraints
         // in signed i32, including when it constructs the popup before new_popup.
@@ -72,18 +63,12 @@ impl Dispatch<XdgPositioner, XdgPositionerUserData> for ProtocolState {
             state, client, positioner, request, data, display, init,
         );
     }
-}
+);
 
-impl Dispatch<XdgSurface, XdgSurfaceUserData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        surface: &XdgSurface,
-        request: xdg_surface::Request,
-        data: &XdgSurfaceUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    XdgSurface,
+    XdgSurfaceUserData,
+    |state, client, surface, request, data, display, init| {
         if let xdg_surface::Request::SetWindowGeometry { width, height, .. } = request
             && (width <= 0 || height <= 0)
         {
@@ -97,18 +82,12 @@ impl Dispatch<XdgSurface, XdgSurfaceUserData> for ProtocolState {
             state, client, surface, request, data, display, init,
         );
     }
-}
+);
 
-impl Dispatch<XdgToplevel, XdgShellSurfaceUserData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        top: &XdgToplevel,
-        request: xdg_toplevel::Request,
-        data: &XdgShellSurfaceUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    XdgToplevel,
+    XdgShellSurfaceUserData,
+    |state, client, top, request, data, display, init| {
         use xdg_toplevel::{Error, Request};
         match request {
             Request::SetMinSize { width, height } | Request::SetMaxSize { width, height }
@@ -126,14 +105,8 @@ impl Dispatch<XdgToplevel, XdgShellSurfaceUserData> for ProtocolState {
                 state, client, top, request, data, display, init,
             ),
         }
-    }
-
-    fn destroyed(
-        state: &mut Self,
-        client: ClientId,
-        top: &XdgToplevel,
-        data: &XdgShellSurfaceUserData,
-    ) {
+    },
+    |state, client, top, data| {
         <XdgShellState as Dispatch<_, _, Self>>::destroyed(state, client, top, data);
     }
-}
+);

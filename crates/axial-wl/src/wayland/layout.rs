@@ -12,9 +12,8 @@ use smithay::{
             zwlr_output_mode_v1::ZwlrOutputModeV1 as Mode,
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
-            backend::{ClientId, ObjectId},
-            protocol::wl_output::Transform,
+            Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
+            backend::ObjectId, protocol::wl_output::Transform,
         },
     },
     utils::Transform as Orientation,
@@ -346,16 +345,10 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Manager,
+    (),
+    |_, _, manager, request, _, _, init| {
         match request {
             manager::Request::Stop => manager.finished(),
             manager::Request::CreateConfiguration { id, serial } => {
@@ -369,11 +362,11 @@ impl Dispatch<Manager, ()> for ProtocolState {
             }
             _ => unreachable!(),
         }
-    }
-    fn destroyed(state: &mut Self, _: ClientId, manager: &Manager, _: &()) {
+    },
+    |state, _, manager, _| {
         state.layout.clients.retain(|b| &b.manager != manager);
     }
-}
+);
 
 type OutputKey = (usize, Output);
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Head: OutputKey] => super::Ignore);
@@ -395,16 +388,10 @@ struct Change {
     unsupported: Option<&'static str>,
 }
 
-impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        config: &Config,
-        request: config::Request,
-        data: &Mutex<Proposal>,
-        dh: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Config,
+    Mutex<Proposal>,
+    |state, _, config, request, data, dh, init| {
         use config::Request::*;
         let mut p = data.lock().expect("shared state mutex is not poisoned");
         if matches!(request, Destroy) {
@@ -479,18 +466,12 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
             _ => unreachable!(),
         }
     }
-}
+);
 
-impl Dispatch<Settings, (Config, usize)> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        head: &Settings,
-        request: prop::Request,
-        (config, i): &(Config, usize),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Settings,
+    (Config, usize),
+    |_, _, head, request, (config, i), _, _| {
         use prop::Request::*;
         let mut p = config
             .data::<Mutex<Proposal>>()
@@ -561,7 +542,7 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
             head.post_error(prop::Error::AlreadySet, "duplicate property");
         }
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

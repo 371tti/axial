@@ -1,21 +1,48 @@
 // Stateless globals only bind a resource. Keep visibility policy at each registration.
 macro_rules! bind_global {
     ($ty:ty $(, |$client:ident| $visible:expr)?) => {
-        impl smithay::reexports::wayland_server::GlobalDispatch<$ty, ()> for ProtocolState {
-            $(fn can_view($client: Client, _: &()) -> bool {
+        impl $crate::wayland::GlobalDispatch<$ty, ()> for ProtocolState {
+            $(fn can_view($client: $crate::wayland::Client, _: &()) -> bool {
                 $visible
             })?
 
             fn bind(
                 _: &mut Self,
-                _: &DisplayHandle,
-                _: &Client,
-                id: smithay::reexports::wayland_server::New<$ty>,
+                _: &$crate::wayland::DisplayHandle,
+                _: &$crate::wayland::Client,
+                id: $crate::wayland::New<$ty>,
                 _: &(),
-                init: &mut DataInit<'_, Self>,
+                init: &mut $crate::wayland::DataInit<'_, Self>,
             ) {
                 init.init(id, ());
             }
+        }
+    };
+}
+
+// Same argument order as Dispatch::request and the optional Dispatch::destroyed.
+// Expand directly into trait methods so each protocol keeps its own validation,
+// borrowing and return paths, with no callback storage or runtime adapter.
+macro_rules! dispatch {
+    ($resource:ty, $data:ty,
+     |$state:pat_param, $client:pat_param, $object:pat_param, $request:pat_param,
+      $user:pat_param, $display:pat_param, $init:pat_param| $body:block
+     $(, |$owner:pat_param, $id:pat_param, $gone:pat_param, $value:pat_param| $destroy:block)?
+     $(,)?) => {
+        impl $crate::wayland::Dispatch<$resource, $data> for ProtocolState {
+            fn request(
+                $state: &mut Self,
+                $client: &$crate::wayland::Client,
+                $object: &$resource,
+                $request: <$resource as $crate::wayland::Resource>::Request,
+                $user: &$data,
+                $display: &$crate::wayland::DisplayHandle,
+                $init: &mut $crate::wayland::DataInit<'_, Self>,
+            ) $body
+
+            $(fn destroyed(
+                $owner: &mut Self, $id: $crate::wayland::ClientId, $gone: &$resource, $value: &$data,
+            ) $destroy)?
         }
     };
 }
@@ -93,7 +120,8 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
         wayland_server::{
-            Client, DataInit, Dispatch, Display, DisplayHandle, ListeningSocket, Resource,
+            Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, ListeningSocket,
+            New, Resource,
             backend::{
                 ClientData, ClientId, DisconnectReason, GlobalId, ObjectId, protocol::ProtocolError,
             },

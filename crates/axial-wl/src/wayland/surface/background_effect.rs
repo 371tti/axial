@@ -7,9 +7,7 @@ use smithay::reexports::{
             self as effect, ExtBackgroundEffectSurfaceV1 as Effect,
         },
     },
-    wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak,
-    },
+    wayland_server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource, Weak},
 };
 
 use smithay::{
@@ -49,43 +47,27 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::GetBackgroundEffect { id, surface } = request {
-            init.init(id, surface.downgrade());
-            with_states(&surface, |s| {
-                if s.data_map
-                    .get::<SurfaceInfo>()
-                    .is_some_and(|info| info.has_effect.replace(true))
-                {
-                    manager.post_error(
-                        manager::Error::BackgroundEffectExists,
-                        "surface already has a background effect",
-                    );
-                }
-            });
-        }
+dispatch!(Manager, (), |_, _, manager, request, _, _, init| {
+    if let manager::Request::GetBackgroundEffect { id, surface } = request {
+        init.init(id, surface.downgrade());
+        with_states(&surface, |s| {
+            if s.data_map
+                .get::<SurfaceInfo>()
+                .is_some_and(|info| info.has_effect.replace(true))
+            {
+                manager.post_error(
+                    manager::Error::BackgroundEffectExists,
+                    "surface already has a background effect",
+                );
+            }
+        });
     }
-}
+});
 
-impl Dispatch<Effect, Weak<WlSurface>> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        effect: &Effect,
-        request: effect::Request,
-        data: &Weak<WlSurface>,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Effect,
+    Weak<WlSurface>,
+    |_, _, effect, request, data, _, _| {
         let Ok(surface) = data.upgrade() else {
             if matches!(request, effect::Request::SetBlurRegion { .. }) {
                 effect.post_error(effect::Error::SurfaceDestroyed, "surface destroyed");
@@ -108,7 +90,7 @@ impl Dispatch<Effect, Weak<WlSurface>> for ProtocolState {
             set_blur(s, region.unwrap_or_default().into());
         });
     }
-}
+);
 
 // Both protocols stage a region for the next wl_surface.commit.
 fn set_blur(data: &SurfaceData, region: Arc<RegionAttributes>) {
@@ -125,73 +107,51 @@ struct KdeBlur {
 
 bind_global!(KdeManager);
 
-impl Dispatch<KdeManager, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &KdeManager,
-        req: kde::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            kde::Request::Create { id, surface } => {
-                init.init(
-                    id,
-                    KdeBlur {
-                        surface: surface.downgrade(),
-                        region: Mutex::default(),
-                    },
-                );
-            }
-            kde::Request::Unset { surface } => {
-                with_states(&surface, |s| set_blur(s, Arc::default()))
-            }
-            _ => {}
+dispatch!(KdeManager, (), |_, _, _, req, _, _, init| {
+    match req {
+        kde::Request::Create { id, surface } => {
+            init.init(
+                id,
+                KdeBlur {
+                    surface: surface.downgrade(),
+                    region: Mutex::default(),
+                },
+            );
         }
+        kde::Request::Unset { surface } => with_states(&surface, |s| set_blur(s, Arc::default())),
+        _ => {}
     }
-}
+});
 
-impl Dispatch<Blur, KdeBlur> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Blur,
-        req: blur::Request,
-        data: &KdeBlur,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        let Ok(surface) = data.surface.upgrade() else {
-            return;
-        };
-        match req {
-            blur::Request::SetRegion { region } => {
-                *data
-                    .region
-                    .lock()
-                    .expect("shared state mutex is not poisoned") =
-                    region.as_ref().map(|r| get_region_attributes(r).into());
-            }
-            blur::Request::Commit => {
-                // KDE null covers the entire surface, including future resizes.
-                let region = data
-                    .region
-                    .lock()
-                    .expect("shared state mutex is not poisoned")
-                    .clone()
-                    .unwrap_or_else(|| {
-                        Arc::new(RegionAttributes {
-                            rects: vec![(
-                                RectangleKind::Add,
-                                Rectangle::from_size((i32::MAX, i32::MAX).into()),
-                            )],
-                        })
-                    });
-                with_states(&surface, |s| set_blur(s, region));
-            }
-            _ => {}
+dispatch!(Blur, KdeBlur, |_, _, _, req, data, _, _| {
+    let Ok(surface) = data.surface.upgrade() else {
+        return;
+    };
+    match req {
+        blur::Request::SetRegion { region } => {
+            *data
+                .region
+                .lock()
+                .expect("shared state mutex is not poisoned") =
+                region.as_ref().map(|r| get_region_attributes(r).into());
         }
+        blur::Request::Commit => {
+            // KDE null covers the entire surface, including future resizes.
+            let region = data
+                .region
+                .lock()
+                .expect("shared state mutex is not poisoned")
+                .clone()
+                .unwrap_or_else(|| {
+                    Arc::new(RegionAttributes {
+                        rects: vec![(
+                            RectangleKind::Add,
+                            Rectangle::from_size((i32::MAX, i32::MAX).into()),
+                        )],
+                    })
+                });
+            with_states(&surface, |s| set_blur(s, region));
+        }
+        _ => {}
     }
-}
+});

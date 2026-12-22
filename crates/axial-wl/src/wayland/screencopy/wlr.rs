@@ -4,9 +4,7 @@ use smithay::reexports::{
     wayland_protocols_wlr::screencopy::v1::server::{
         zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as manager,
     },
-    wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, Resource, protocol::wl_shm::Format,
-    },
+    wayland_server::{Resource, protocol::wl_shm::Format},
 };
 use std::sync::{Mutex, Weak};
 
@@ -32,71 +30,55 @@ fn clip(size: [u32; 2], region: Option<[i32; 4]>) -> Option<Region> {
     bounds.intersection(Region::new((x, y).into(), (w, h).into()))
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let (frame, cursor, output, region) = match request {
-            manager::Request::CaptureOutput {
-                frame,
-                overlay_cursor,
-                output,
-            } => (frame, overlay_cursor, output, None),
-            manager::Request::CaptureOutputRegion {
-                frame,
-                overlay_cursor,
-                output,
-                x,
-                y,
-                width,
-                height,
-            } => (frame, overlay_cursor, output, Some([x, y, width, height])),
-            _ => return,
-        };
-        let offer = state
-            .output_source(&output)
-            .and_then(|(viewport, generation)| {
-                let region = clip(state.copies.targets[&viewport].size, region)?;
-                // A wl_shm_pool size is a signed 32-bit byte count.
-                region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
-                Some(Offer {
-                    viewport,
-                    generation,
-                    cursor: cursor != 0,
-                    region,
-                })
-            });
-        let size = offer.as_ref().map(|o| o.region.size);
-        let frame = init.init(frame, Mutex::new(offer));
-        if let Some(size) = size {
-            frame.buffer(
-                Format::Xrgb8888,
-                size.w as u32,
-                size.h as u32,
-                size.w as u32 * 4,
-            );
-        } else {
-            frame.failed();
-        }
+dispatch!(Manager, (), |state, _, _, request, _, _, init| {
+    let (frame, cursor, output, region) = match request {
+        manager::Request::CaptureOutput {
+            frame,
+            overlay_cursor,
+            output,
+        } => (frame, overlay_cursor, output, None),
+        manager::Request::CaptureOutputRegion {
+            frame,
+            overlay_cursor,
+            output,
+            x,
+            y,
+            width,
+            height,
+        } => (frame, overlay_cursor, output, Some([x, y, width, height])),
+        _ => return,
+    };
+    let offer = state
+        .output_source(&output)
+        .and_then(|(viewport, generation)| {
+            let region = clip(state.copies.targets[&viewport].size, region)?;
+            // A wl_shm_pool size is a signed 32-bit byte count.
+            region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
+            Some(Offer {
+                viewport,
+                generation,
+                cursor: cursor != 0,
+                region,
+            })
+        });
+    let size = offer.as_ref().map(|o| o.region.size);
+    let frame = init.init(frame, Mutex::new(offer));
+    if let Some(size) = size {
+        frame.buffer(
+            Format::Xrgb8888,
+            size.w as u32,
+            size.h as u32,
+            size.w as u32 * 4,
+        );
+    } else {
+        frame.failed();
     }
-}
+});
 
-impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        frame: &Frame,
-        request: frame::Request,
-        offer: &Mutex<Option<Offer>>,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Frame,
+    Mutex<Option<Offer>>,
+    |state, _, frame, request, offer, _, _| {
         let frame::Request::Copy { buffer } = request else {
             return;
         };
@@ -123,7 +105,7 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
             destination: None,
         });
     }
-}
+);
 
 pub(super) fn invalid_buffer(frame: &Frame) {
     frame.post_error(

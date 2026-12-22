@@ -7,8 +7,8 @@ use smithay::reexports::{
         ext_workspace_manager_v1::{self as manager, ExtWorkspaceManagerV1 as Manager},
     },
     wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-        backend::ClientId, protocol::wl_output::WlOutput,
+        Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+        protocol::wl_output::WlOutput,
     },
 };
 use wayland_protocols_plasma::{
@@ -109,21 +109,14 @@ macro_rules! notifier {
                 state.desktop.$list.push(resource);
             }
         }
-        impl Dispatch<$ty, ()> for ProtocolState {
-            fn request(
-                _: &mut Self,
-                _: &Client,
-                _: &$ty,
-                _: <$ty as Resource>::Request,
-                _: &(),
-                _: &DisplayHandle,
-                _: &mut DataInit<'_, Self>,
-            ) {
-            }
-            fn destroyed(state: &mut Self, _: ClientId, resource: &$ty, _: &()) {
+        dispatch!(
+            $ty,
+            (),
+            |_, _, _, _, _, _, _| {},
+            |state, _, resource, _| {
                 state.desktop.$list.retain(|r| r != resource);
             }
-        }
+        );
     };
 }
 notifier!(Order, orders, send_order);
@@ -166,37 +159,15 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::Stop = req {
-            state.desktop.groups.retain(|(m, _)| m != manager);
-            manager.finished();
-        }
+dispatch!(Manager, (), |state, _, manager, req, _, _, _| {
+    if let manager::Request::Stop = req {
+        state.desktop.groups.retain(|(m, _)| m != manager);
+        manager.finished();
     }
-}
+});
 
 // No workspace editing capabilities are advertised.
-impl Dispatch<Group, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Group,
-        _: group::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-    fn destroyed(state: &mut Self, _: ClientId, group: &Group, _: &()) {
-        state.desktop.groups.retain(|(_, g)| g != group);
-    }
-}
+dispatch!(Group, (), |_, _, _, _, _, _, _| {}, |state, _, group, _| {
+    state.desktop.groups.retain(|(_, g)| g != group);
+});
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Workspace: ()] => super::Ignore);

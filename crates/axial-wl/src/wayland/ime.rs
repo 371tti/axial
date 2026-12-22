@@ -8,8 +8,8 @@ use smithay::{
             zwp_virtual_keyboard_v1::{self as vk, ZwpVirtualKeyboardV1 as VirtualKeyboard},
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, delegate_dispatch,
-            delegate_global_dispatch, protocol::wl_surface::WlSurface,
+            Client, Dispatch, DisplayHandle, Resource, delegate_dispatch, delegate_global_dispatch,
+            protocol::wl_surface::WlSurface,
         },
     },
     utils::{Logical, Rectangle},
@@ -43,16 +43,10 @@ pub(super) fn register(display: &DisplayHandle) {
     VirtualKeyboardManagerState::new::<ProtocolState, _>(display, trusted);
 }
 
-impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        keyboard: &VirtualKeyboard,
-        req: vk::Request,
-        data: &VirtualKeyboardUserData<Self>,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    VirtualKeyboard,
+    VirtualKeyboardUserData<Self>,
+    |state, client, keyboard, req, data, display, init| {
         if !matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy) {
             let source = &state.routes[&client.id()].source;
             if state.lock.is_some() && !state.independent_seats.contains(source) {
@@ -100,7 +94,7 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
             state, client, keyboard, req, data, display, init,
         );
     }
-}
+);
 
 impl WaylandControl {
     pub fn independent_seat(&self, index: usize) -> bool {

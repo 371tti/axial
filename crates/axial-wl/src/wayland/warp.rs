@@ -3,7 +3,7 @@ use smithay::reexports::{
     wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{
         Request, WpPointerWarpV1,
     },
-    wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource},
+    wayland_server::{Client, DisplayHandle, Resource},
 };
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 
@@ -43,42 +43,32 @@ impl Enter {
 
 bind_global!(WpPointerWarpV1);
 
-impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        _: &WpPointerWarpV1,
-        request: Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        let Request::WarpPointer {
-            surface,
-            pointer,
-            x,
-            y,
-            serial,
-        } = request
-        else {
-            return;
-        };
-        let Some(wire) = PointerHandle::from_resource(&pointer) else {
-            return;
-        };
-        let Some(enter) = state.pointer_enters.values_mut().find(|enter| {
-            enter.serial == serial.into() && enter.wire == wire && enter.surface == surface
-        }) else {
-            return;
-        };
-        let scale = client
-            .get_data::<ClientState>()
-            .expect("client has initialized protocol state")
-            .compositor
-            .client_scale();
-        enter.pending = Some([x / scale, y / scale]);
-    }
-}
+dispatch!(WpPointerWarpV1, (), |state, client, _, request, _, _, _| {
+    let Request::WarpPointer {
+        surface,
+        pointer,
+        x,
+        y,
+        serial,
+    } = request
+    else {
+        return;
+    };
+    let Some(wire) = PointerHandle::from_resource(&pointer) else {
+        return;
+    };
+    let Some(enter) = state.pointer_enters.values_mut().find(|enter| {
+        enter.serial == serial.into() && enter.wire == wire && enter.surface == surface
+    }) else {
+        return;
+    };
+    let scale = client
+        .get_data::<ClientState>()
+        .expect("client has initialized protocol state")
+        .compositor
+        .client_scale();
+    enter.pending = Some([x / scale, y / scale]);
+});
 
 impl WaylandControl {
     pub fn take_pointer_warp(&mut self) -> Option<(String, WlSurface, [f64; 2])> {

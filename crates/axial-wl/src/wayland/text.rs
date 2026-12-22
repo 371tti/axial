@@ -13,10 +13,7 @@ use smithay::{
             zwp_input_method_v2::{self as method, ZwpInputMethodV2 as Method},
             zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2 as Popup,
         },
-        wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
-            delegate_dispatch, delegate_global_dispatch,
-        },
+        wayland_server::{Dispatch, Resource, delegate_dispatch, delegate_global_dispatch},
     },
     wayland::{
         input_method::{
@@ -110,50 +107,40 @@ impl WaylandControl {
 
 delegate_global_dispatch!(ProtocolState: [Manager: ()] => TextInputManagerState);
 delegate_dispatch!(ProtocolState: [Text: TextInputUserData] => TextInputManagerState);
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        manager: &Manager,
-        req: manager::Request,
-        data: &(),
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if state.text.with_ime {
-            return <TextInputManagerState as Dispatch<_, _, Self>>::request(
-                state, client, manager, req, data, display, init,
-            );
-        }
-        if let manager::Request::GetTextInput { id, seat } = req {
-            let seat = Input::from_resource(&seat).expect("live seat");
-            let focus = seat
-                .get_keyboard()
-                .and_then(|k| k.current_focus())
-                .filter(|t| state.destination(&t.0, &seat).is_some());
-            let mut field = Field {
-                seat,
-                resource: init.init(id, ()),
-                focus: None,
-                serial: 0,
-                enabled: false,
-                pending: None,
-            };
-            field.focus(focus.as_ref().map(|t| &t.0));
-            state.text.fields.push(field);
-        }
+dispatch!(Manager, (), |state,
+                        client,
+                        manager,
+                        req,
+                        data,
+                        display,
+                        init| {
+    if state.text.with_ime {
+        return <TextInputManagerState as Dispatch<_, _, Self>>::request(
+            state, client, manager, req, data, display, init,
+        );
     }
-}
-impl Dispatch<Text, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        resource: &Text,
-        req: text::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+    if let manager::Request::GetTextInput { id, seat } = req {
+        let seat = Input::from_resource(&seat).expect("live seat");
+        let focus = seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .filter(|t| state.destination(&t.0, &seat).is_some());
+        let mut field = Field {
+            seat,
+            resource: init.init(id, ()),
+            focus: None,
+            serial: 0,
+            enabled: false,
+            pending: None,
+        };
+        field.focus(focus.as_ref().map(|t| &t.0));
+        state.text.fields.push(field);
+    }
+});
+dispatch!(
+    Text,
+    (),
+    |state, _, resource, req, _, _, _| {
         let fields = &mut state.text.fields;
         let field = fields
             .iter_mut()
@@ -179,11 +166,11 @@ impl Dispatch<Text, ()> for ProtocolState {
             }
             _ => {}
         }
-    }
-    fn destroyed(state: &mut Self, _: ClientId, resource: &Text, _: &()) {
+    },
+    |state, _, resource, _| {
         state.text.fields.retain(|f| &f.resource != resource);
     }
-}
+);
 
 // Track the composition without retaining the IME's text. A keyboard grab
 // alone does not tell whether the IME has a preedit.
@@ -192,16 +179,10 @@ delegate_dispatch!(ProtocolState: [Grab: InputMethodKeyboardUserData<Self>] => I
 delegate_dispatch!(ProtocolState: [Popup: InputMethodPopupSurfaceUserData] => IM);
 delegate_dispatch!(ProtocolState: [Methods: ()] => IM);
 
-impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        object: &Method,
-        req: method::Request,
-        data: &InputMethodUserData<Self>,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Method,
+    InputMethodUserData<Self>,
+    |state, client, object, req, data, display, init| {
         let seat = &state.routes[&client.id()].source;
         match &req {
             method::Request::SetPreeditString { text, .. } => {
@@ -227,16 +208,11 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
             _ => {}
         }
         <IM as Dispatch<_, _, Self>>::request(state, client, object, req, data, display, init);
-    }
-    fn destroyed(
-        state: &mut Self,
-        client: ClientId,
-        object: &Method,
-        data: &InputMethodUserData<Self>,
-    ) {
+    },
+    |state, client, object, data| {
         if let Some(route) = state.routes.get(&client) {
             state.text.edits.remove(&route.source);
         }
         <IM as Dispatch<_, _, Self>>::destroyed(state, client, object, data);
     }
-}
+);

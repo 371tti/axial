@@ -105,7 +105,7 @@ use smithay::{
             zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle},
             zwlr_foreign_toplevel_manager_v1::Request as ManagerRequest,
         },
-        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::{ClientId,ObjectId}},
+        wayland_server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, backend::ObjectId},
     },
 };
 pub(super) use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1 as Manager;
@@ -239,36 +239,24 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: ManagerRequest,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Manager,
+    (),
+    |state, _, manager, request, _, _, _| {
         if let ManagerRequest::Stop = request {
             state.managers.retain(|m| m != manager);
             manager.finished();
         }
-    }
-    fn destroyed(state: &mut Self, _: ClientId, manager: &Manager, _: &()) {
+    },
+    |state, _, manager, _| {
         state.managers.retain(|m| m != manager);
     }
-}
+);
 
-impl Dispatch<Handle, ObjectId> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        resource: &Handle,
-        request: handle::Request,
-        key: &ObjectId,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Handle,
+    ObjectId,
+    |state, client, resource, request, key, _, _| {
         use handle::Request::*;
         let Some(mapped) = state.foreign_toplevel_handles.get(key) else {
             return;
@@ -304,10 +292,10 @@ impl Dispatch<Handle, ObjectId> for ProtocolState {
         state
             .events
             .push_back(WlEvent::ToplevelRequest(mapped.surface.clone(), op));
-    }
-    fn destroyed(state: &mut Self, _: ClientId, resource: &Handle, key: &ObjectId) {
+    },
+    |state, _, resource, key| {
         if let Some(mapped) = state.foreign_toplevel_handles.get_mut(key) {
             mapped.handles.retain(|h| h != resource);
         }
     }
-}
+);

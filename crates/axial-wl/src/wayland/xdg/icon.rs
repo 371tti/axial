@@ -8,8 +8,7 @@ use smithay::{
             xdg_toplevel_icon_v1::{self as icon, XdgToplevelIconV1 as Icon},
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            backend::{ClientId, ObjectId},
+            Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource, backend::ObjectId,
             protocol::wl_buffer::WlBuffer,
         },
     },
@@ -102,57 +101,41 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            manager::Request::CreateIcon { id } => {
-                let icon = init.init(id, ());
-                state.icons.live.insert(icon.id(), LiveIcon::default());
-            }
-            manager::Request::SetIcon { toplevel, icon } => {
-                let image = icon
-                    .map(|icon| {
-                        let live = state
-                            .icons
-                            .live
-                            .get_mut(&icon.id())
-                            .expect("icon is in the live icon map");
-                        live.assigned = true;
-                        live.image.clone()
-                    })
-                    .unwrap_or_default();
-                let top = state
-                    .shell
-                    .get_toplevel(&toplevel)
-                    .expect("shell contains the requested toplevel");
-                with_states(top.wl_surface(), |states| {
-                    *states.cached_state.get::<ToplevelIcon>().pending() = image;
-                });
-            }
-            manager::Request::Destroy => (),
-            _ => unreachable!(),
+dispatch!(Manager, (), |state, _, _, req, _, _, init| {
+    match req {
+        manager::Request::CreateIcon { id } => {
+            let icon = init.init(id, ());
+            state.icons.live.insert(icon.id(), LiveIcon::default());
         }
+        manager::Request::SetIcon { toplevel, icon } => {
+            let image = icon
+                .map(|icon| {
+                    let live = state
+                        .icons
+                        .live
+                        .get_mut(&icon.id())
+                        .expect("icon is in the live icon map");
+                    live.assigned = true;
+                    live.image.clone()
+                })
+                .unwrap_or_default();
+            let top = state
+                .shell
+                .get_toplevel(&toplevel)
+                .expect("shell contains the requested toplevel");
+            with_states(top.wl_surface(), |states| {
+                *states.cached_state.get::<ToplevelIcon>().pending() = image;
+            });
+        }
+        manager::Request::Destroy => (),
+        _ => unreachable!(),
     }
-}
+});
 
-impl Dispatch<Icon, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        icon: &Icon,
-        req: icon::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Icon,
+    (),
+    |state, _, icon, req, _, _, _| {
         if matches!(req, icon::Request::Destroy) {
             return;
         }
@@ -194,9 +177,8 @@ impl Dispatch<Icon, ()> for ProtocolState {
             }
             _ => unreachable!(),
         }
-    }
-
-    fn destroyed(state: &mut Self, _: ClientId, icon: &Icon, _: &()) {
+    },
+    |state, _, icon, _| {
         let live = state
             .icons
             .live
@@ -206,4 +188,4 @@ impl Dispatch<Icon, ()> for ProtocolState {
             state.icons.unlink(icon, buffer);
         }
     }
-}
+);

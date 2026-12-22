@@ -6,7 +6,7 @@ use smithay::{
             ext_idle_notification_v1::ExtIdleNotificationV1 as Notification,
             ext_idle_notifier_v1::{ExtIdleNotifierV1 as Notifier, Request},
         },
-        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId},
+        wayland_server::DisplayHandle,
     },
     wayland::idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
 };
@@ -64,57 +64,31 @@ impl IdleInhibitHandler for ProtocolState {
 
 bind_global!(Notifier);
 
-impl Dispatch<Notifier, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Notifier,
-        request: Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let (id, timeout, seat, input_only) = match request {
-            Request::GetIdleNotification { id, timeout, seat } => (id, timeout, seat, false),
-            Request::GetInputIdleNotification { id, timeout, seat } => (id, timeout, seat, true),
-            _ => return,
-        };
-        state
-            .idle
-            .watch(Listener::Ext(init.init(id, ())), &seat, timeout, input_only);
-    }
-}
+dispatch!(Notifier, (), |state, _, _, request, _, _, init| {
+    let (id, timeout, seat, input_only) = match request {
+        Request::GetIdleNotification { id, timeout, seat } => (id, timeout, seat, false),
+        Request::GetInputIdleNotification { id, timeout, seat } => (id, timeout, seat, true),
+        _ => return,
+    };
+    state
+        .idle
+        .watch(Listener::Ext(init.init(id, ())), &seat, timeout, input_only);
+});
 
 bind_global!(KdeIdle);
 
-impl Dispatch<KdeIdle, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &KdeIdle,
-        req: kde::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let kde::Request::GetIdleTimeout { id, seat, timeout } = req {
-            state
-                .idle
-                .watch(Listener::Kde(init.init(id, ())), &seat, timeout, false);
-        }
+dispatch!(KdeIdle, (), |state, _, _, req, _, _, init| {
+    if let kde::Request::GetIdleTimeout { id, seat, timeout } = req {
+        state
+            .idle
+            .watch(Listener::Kde(init.init(id, ())), &seat, timeout, false);
     }
-}
+});
 
-impl Dispatch<Timer, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        timer: &Timer,
-        req: timer::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    Timer,
+    (),
+    |state, _, timer, req, _, _, _| {
         // Simulated activity affects this timer alone, never the lock timer of another client.
         if let timer::Request::SimulateUserActivity = req
             && let Some(watch) = state
@@ -125,14 +99,14 @@ impl Dispatch<Timer, ()> for ProtocolState {
         {
             watch.activity(Instant::now());
         }
-    }
-    fn destroyed(state: &mut Self, _: ClientId, timer: &Timer, _: &()) {
+    },
+    |state, _, timer, _| {
         state
             .idle
             .watches
             .retain(|w| !matches!(&w.resource, Listener::Kde(t) if t == timer));
     }
-}
+);
 
 impl Watch {
     fn activity(&mut self, now: Instant) {
@@ -145,24 +119,17 @@ impl Watch {
     }
 }
 
-impl Dispatch<Notification, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Notification,
-        _: <Notification as smithay::reexports::wayland_server::Resource>::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-    fn destroyed(state: &mut Self, _: ClientId, object: &Notification, _: &()) {
+dispatch!(
+    Notification,
+    (),
+    |_, _, _, _, _, _, _| {},
+    |state, _, object, _| {
         state
             .idle
             .watches
             .retain(|w| !matches!(&w.resource, Listener::Ext(n) if n == object));
     }
-}
+);
 
 impl WaylandControl {
     pub fn input_activity(&mut self) {

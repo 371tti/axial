@@ -17,9 +17,8 @@ use smithay::{
     output::Output,
     reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     reexports::wayland_server::{
-        Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum,
-        backend::ClientId,
-        delegate_dispatch, delegate_global_dispatch,
+        Client, Dispatch, DisplayHandle, Resource, WEnum, delegate_dispatch,
+        delegate_global_dispatch,
         protocol::{
             wl_callback::WlCallback,
             wl_compositor::WlCompositor,
@@ -385,16 +384,10 @@ delegate_dispatch!(ProtocolState: [WlCompositor: ()] => CompositorState);
 delegate_dispatch!(ProtocolState: [WlSubcompositor: ()] => CompositorState);
 delegate_dispatch!(ProtocolState: [WlCallback: ()] => CompositorState);
 
-impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        region: &WlRegion,
-        request: wl_region::Request,
-        data: &RegionUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    WlRegion,
+    RegionUserData,
+    |state, client, region, request, data, display, init| {
         // Each add/subtract appends a rectangle to Smithay's region. Counting
         // protocol objects alone cannot bound a single long-lived region.
         if let wl_region::Request::Add { width, height, .. }
@@ -415,25 +408,18 @@ impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
         <CompositorState as Dispatch<_, RegionUserData, Self>>::request(
             state, client, region, request, data, display, init,
         );
-    }
-
-    fn destroyed(state: &mut Self, _: ClientId, region: &WlRegion, _: &RegionUserData) {
+    },
+    |state, _, region, _| {
         if let Some(len) = state.region_lengths.remove(&region.id()) {
             state.region_rects -= len;
         }
     }
-}
+);
 
-impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        surface: &WlSurface,
-        request: wl_surface::Request,
-        data: &SurfaceUserData,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    WlSurface,
+    SurfaceUserData,
+    |state, client, surface, request, data, display, init| {
         use wl_surface::Request;
         state.surface_requests += 1;
         if state.surface_requests > MAX_SURFACE_REQUESTS_PER_TURN {
@@ -628,14 +614,13 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             state, client, surface, request, data, display, init,
         );
         state.apply_children(client, display, init);
-    }
-
-    fn destroyed(state: &mut Self, client: ClientId, surface: &WlSurface, data: &SurfaceUserData) {
+    },
+    |state, client, surface, data| {
         <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::destroyed(
             state, client, surface, data,
         );
     }
-}
+);
 
 struct Submitted {
     surface: WlSurface,

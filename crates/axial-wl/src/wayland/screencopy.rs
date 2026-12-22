@@ -404,154 +404,92 @@ bind_global!(wlr::Manager, |client| matches!(
     Some(Access::View(_) | Access::Grim)
 ));
 
-impl Dispatch<Windows, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Windows,
-        req: window_manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
-        if let window_manager::Request::CreateSource {
-            source,
-            toplevel_handle,
-        } = req
-        {
-            let binding = ForeignToplevelHandle::from_resource(&toplevel_handle)
-                .filter(|h| !h.is_closed())
-                .and_then(|h| {
-                    state.bind_source(CaptureSource::Window(*h.user_data().get::<u64>()?))
-                });
-            init.init(source, binding);
-        }
+dispatch!(Windows, (), |state, _, _, req, _, _, init| {
+    use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
+    if let window_manager::Request::CreateSource {
+        source,
+        toplevel_handle,
+    } = req
+    {
+        let binding = ForeignToplevelHandle::from_resource(&toplevel_handle)
+            .filter(|h| !h.is_closed())
+            .and_then(|h| state.bind_source(CaptureSource::Window(*h.user_data().get::<u64>()?)));
+        init.init(source, binding);
     }
-}
+});
 
-impl Dispatch<Outputs, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Outputs,
-        req: output_manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let output_manager::Request::CreateSource { source, output } = req {
-            init.init(source, state.output_source(&output));
-        }
+dispatch!(Outputs, (), |state, _, _, req, _, _, init| {
+    if let output_manager::Request::CreateSource { source, output } = req {
+        init.init(source, state.output_source(&output));
     }
-}
+});
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Source: SourceBinding] => super::Ignore);
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            manager::Request::CreateSession {
-                session,
-                source,
-                options,
-            } => {
-                let Ok(options) = options.into_result() else {
-                    manager.post_error(manager::Error::InvalidOption, "invalid capture options");
-                    return;
-                };
-                let viewport = source
-                    .data::<SourceBinding>()
-                    .expect("capture source has a binding")
-                    .clone();
-                let session = init.init(
-                    session,
-                    Capture {
-                        cursor: options.contains(manager::Options::PaintCursors),
-                        viewport: viewport.clone(),
-                        current: Mutex::default(),
-                        progress: Progress::new(),
-                    },
-                );
-                let Some((viewport, _)) = viewport.filter(|(v, g)| state.current_source(*v, g))
-                else {
-                    session.stopped();
-                    return;
-                };
-                state
-                    .copies
-                    .sessions
-                    .entry(viewport)
-                    .or_default()
-                    .push(session.clone());
-                state.copies.constraints(&session, viewport);
-            }
-            manager::Request::CreatePointerCursorSession { session, .. } => {
-                init.init(session, Mutex::new(false));
-            }
-            _ => {}
-        }
-    }
-}
-impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        cursor: &Cursor,
-        req: cursor::Request,
-        used: &Mutex<bool>,
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let cursor::Request::GetCaptureSession { session } = req {
+dispatch!(Manager, (), |state, _, manager, req, _, _, init| {
+    match req {
+        manager::Request::CreateSession {
+            session,
+            source,
+            options,
+        } => {
+            let Ok(options) = options.into_result() else {
+                manager.post_error(manager::Error::InvalidOption, "invalid capture options");
+                return;
+            };
+            let viewport = source
+                .data::<SourceBinding>()
+                .expect("capture source has a binding")
+                .clone();
             let session = init.init(
                 session,
                 Capture {
-                    viewport: None,
-                    cursor: false,
+                    cursor: options.contains(manager::Options::PaintCursors),
+                    viewport: viewport.clone(),
                     current: Mutex::default(),
                     progress: Progress::new(),
                 },
             );
-            if std::mem::replace(
-                &mut *used.lock().expect("shared state mutex is not poisoned"),
-                true,
-            ) {
-                cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
-            }
-            session.stopped();
+            let Some((viewport, _)) = viewport.filter(|(v, g)| state.current_source(*v, g)) else {
+                session.stopped();
+                return;
+            };
+            state
+                .copies
+                .sessions
+                .entry(viewport)
+                .or_default()
+                .push(session.clone());
+            state.copies.constraints(&session, viewport);
         }
-    }
-}
-impl Dispatch<Session, Capture> for ProtocolState {
-    fn destroyed(
-        state: &mut Self,
-        _: smithay::reexports::wayland_server::backend::ClientId,
-        session: &Session,
-        data: &Capture,
-    ) {
-        if let Some((id, _)) = &data.viewport
-            && let Some(sessions) = state.copies.sessions.get_mut(id)
-        {
-            sessions.retain(|s| s != session);
+        manager::Request::CreatePointerCursorSession { session, .. } => {
+            init.init(session, Mutex::new(false));
         }
+        _ => {}
     }
-
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        session: &Session,
-        req: session::Request,
-        data: &Capture,
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+});
+dispatch!(Cursor, Mutex<bool>, |_, _, cursor, req, used, _, init| {
+    if let cursor::Request::GetCaptureSession { session } = req {
+        let session = init.init(
+            session,
+            Capture {
+                viewport: None,
+                cursor: false,
+                current: Mutex::default(),
+                progress: Progress::new(),
+            },
+        );
+        if std::mem::replace(
+            &mut *used.lock().expect("shared state mutex is not poisoned"),
+            true,
+        ) {
+            cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
+        }
+        session.stopped();
+    }
+});
+dispatch!(
+    Session,
+    Capture,
+    |_, _, session, req, data, _, init| {
         if let session::Request::CreateFrame { frame } = req {
             let mut current = data
                 .current
@@ -571,98 +509,96 @@ impl Dispatch<Session, Capture> for ProtocolState {
                 },
             ));
         }
-    }
-}
-impl Dispatch<Frame, FrameData> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        frame: &Frame,
-        req: frame::Request,
-        FrameData {
-            viewport,
-            cursor,
-            progress,
-            attachment,
-        }: &FrameData,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        let mut data = attachment
-            .lock()
-            .expect("shared state mutex is not poisoned");
-        if matches!(req, frame::Request::Destroy) {
-            return;
-        }
-        if data.captured {
-            frame.post_error(frame::Error::AlreadyCaptured, "capture already requested");
-            return;
-        }
-        match req {
-            frame::Request::AttachBuffer { buffer } => data.buffer = Some(buffer),
-            frame::Request::DamageBuffer {
-                x,
-                y,
-                width,
-                height,
-            } if x < 0 || y < 0 || width <= 0 || height <= 0 => {
-                frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage")
-            }
-            frame::Request::DamageBuffer {
-                x,
-                y,
-                width,
-                height,
-            } => {
-                data.damage.add(x, y, width, height);
-            }
-            frame::Request::Capture => {
-                data.captured = true;
-                let Some(buffer) = data.buffer.take() else {
-                    frame.post_error(frame::Error::NoBuffer, "missing buffer");
-                    return;
-                };
-                let Some((viewport, generation)) = viewport
-                    .as_ref()
-                    .filter(|(v, g)| state.current_source(*v, g))
-                else {
-                    frame.failed(frame::FailureReason::Stopped);
-                    return;
-                };
-                let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
-                    let format = dma.format();
-                    let [w, h] = state.copies.targets[viewport].size;
-                    if format.code != Fourcc::Xrgb8888
-                        || !state.copies.modifiers.contains(&format.modifier.into())
-                        || dma.size().w != w as i32
-                        || dma.size().h != h as i32
-                    {
-                        frame.failed(frame::FailureReason::BufferConstraints);
-                        return;
-                    }
-                    Some(state.dmabuf_leases.attach(buffer.clone(), dma.clone()))
-                } else {
-                    None
-                };
-                let size = state.copies.targets[viewport].size;
-                state.copies.enqueue(CopyRequest {
-                    update: Update {
-                        buffer: std::mem::take(&mut data.damage).clipped(size).collect(),
-                        ..Default::default()
-                    },
-                    viewport: *viewport,
-                    cursor: *cursor,
-                    frame: CopyFrame::Ext(frame.clone(), progress.clone()),
-                    buffer,
-                    destination,
-                    generation: generation.clone(),
-                    size,
-                });
-            }
-            _ => {}
+    },
+    |state, _, session, data| {
+        if let Some((id, _)) = &data.viewport
+            && let Some(sessions) = state.copies.sessions.get_mut(id)
+        {
+            sessions.retain(|s| s != session);
         }
     }
-}
+);
+dispatch!(Frame, FrameData, |state, _, frame, req, data, _, _| {
+    let FrameData {
+        viewport,
+        cursor,
+        progress,
+        attachment,
+    } = data;
+    let mut data = attachment
+        .lock()
+        .expect("shared state mutex is not poisoned");
+    if matches!(req, frame::Request::Destroy) {
+        return;
+    }
+    if data.captured {
+        frame.post_error(frame::Error::AlreadyCaptured, "capture already requested");
+        return;
+    }
+    match req {
+        frame::Request::AttachBuffer { buffer } => data.buffer = Some(buffer),
+        frame::Request::DamageBuffer {
+            x,
+            y,
+            width,
+            height,
+        } if x < 0 || y < 0 || width <= 0 || height <= 0 => {
+            frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage")
+        }
+        frame::Request::DamageBuffer {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            data.damage.add(x, y, width, height);
+        }
+        frame::Request::Capture => {
+            data.captured = true;
+            let Some(buffer) = data.buffer.take() else {
+                frame.post_error(frame::Error::NoBuffer, "missing buffer");
+                return;
+            };
+            let Some((viewport, generation)) = viewport
+                .as_ref()
+                .filter(|(v, g)| state.current_source(*v, g))
+            else {
+                frame.failed(frame::FailureReason::Stopped);
+                return;
+            };
+            let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                let format = dma.format();
+                let [w, h] = state.copies.targets[viewport].size;
+                if format.code != Fourcc::Xrgb8888
+                    || !state.copies.modifiers.contains(&format.modifier.into())
+                    || dma.size().w != w as i32
+                    || dma.size().h != h as i32
+                {
+                    frame.failed(frame::FailureReason::BufferConstraints);
+                    return;
+                }
+                Some(state.dmabuf_leases.attach(buffer.clone(), dma.clone()))
+            } else {
+                None
+            };
+            let size = state.copies.targets[viewport].size;
+            state.copies.enqueue(CopyRequest {
+                update: Update {
+                    buffer: std::mem::take(&mut data.damage).clipped(size).collect(),
+                    ..Default::default()
+                },
+                viewport: *viewport,
+                cursor: *cursor,
+                frame: CopyFrame::Ext(frame.clone(), progress.clone()),
+                buffer,
+                destination,
+                generation: generation.clone(),
+                size,
+            });
+        }
+        _ => {}
+    }
+});
 
 impl WaylandControl {
     pub fn enable_screencopy(
@@ -1142,43 +1078,39 @@ delegate_dispatch!(ProtocolState: [ZxdgOutputV1: XdgOutputUserData] => OutputMan
 
 // Capture clients see upright outputs. Normal desktop
 // clients receive the live layout and subsequent changes from Smithay.
-impl Dispatch<XdgOutputs, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        manager: &XdgOutputs,
-        request: xdg::Request,
-        data: &(),
-        handle: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match request {
-            xdg::Request::GetXdgOutput { id, output } if output.data::<Viewport>().is_some() => {
-                let view = &output
-                    .data::<Viewport>()
-                    .expect("output has viewport metadata")
-                    .output;
-                let xdg = init.init(id, ());
-                let size = super::layout::logical_size(view);
-                let (x, y) = capture_position(client, view);
-                xdg.logical_position(x, y);
-                xdg.logical_size(size.w, size.h);
-                if xdg.version() >= 2 {
-                    xdg.name(view.name());
-                    xdg.description(view.description());
-                }
-                if xdg.version() < 3 || output.version() < 2 {
-                    xdg.done();
-                } else {
-                    output.done();
-                }
+dispatch!(XdgOutputs, (), |state,
+                           client,
+                           manager,
+                           request,
+                           data,
+                           handle,
+                           init| {
+    match request {
+        xdg::Request::GetXdgOutput { id, output } if output.data::<Viewport>().is_some() => {
+            let view = &output
+                .data::<Viewport>()
+                .expect("output has viewport metadata")
+                .output;
+            let xdg = init.init(id, ());
+            let size = super::layout::logical_size(view);
+            let (x, y) = capture_position(client, view);
+            xdg.logical_position(x, y);
+            xdg.logical_size(size.w, size.h);
+            if xdg.version() >= 2 {
+                xdg.name(view.name());
+                xdg.description(view.description());
             }
-            other => <OutputManagerState as Dispatch<XdgOutputs, (), Self>>::request(
-                state, client, manager, other, data, handle, init,
-            ),
+            if xdg.version() < 3 || output.version() < 2 {
+                xdg.done();
+            } else {
+                output.done();
+            }
         }
+        other => <OutputManagerState as Dispatch<XdgOutputs, (), Self>>::request(
+            state, client, manager, other, data, handle, init,
+        ),
     }
-}
+});
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [ZxdgOutputV1: ()] => super::Ignore);
 
 pub(super) fn desktop_outputs(handle: &DisplayHandle) {

@@ -24,7 +24,7 @@ use smithay::{
             },
             wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1 as TimelineResource,
         },
-        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource},
+        wayland_server::{Client, DisplayHandle, Resource},
     },
     wayland::compositor::Barrier,
 };
@@ -256,59 +256,43 @@ pub(super) fn register(display: &DisplayHandle) {
 }
 bind_global!(Manager);
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let sync = state.sync.as_mut().expect("syncobj global enabled");
-        match request {
-            manager::Request::GetSurface { id, surface } => {
-                if sync.pending.contains_key(&surface) {
-                    manager.post_error(
-                        manager::Error::SurfaceExists,
-                        "surface already has explicit sync",
-                    );
-                    return;
-                }
-                let resource = init.init(id, surface.clone());
-                sync.pending.insert(
-                    surface,
-                    Pending {
-                        resource,
-                        acquire: None,
-                        release: None,
-                    },
+dispatch!(Manager, (), |state, _, manager, request, _, _, init| {
+    let sync = state.sync.as_mut().expect("syncobj global enabled");
+    match request {
+        manager::Request::GetSurface { id, surface } => {
+            if sync.pending.contains_key(&surface) {
+                manager.post_error(
+                    manager::Error::SurfaceExists,
+                    "surface already has explicit sync",
                 );
+                return;
             }
-            manager::Request::ImportTimeline { id, fd } => match Timeline::import(&sync.node, fd) {
-                Ok(timeline) => {
-                    init.init(id, Arc::new(timeline));
-                }
-                Err(e) => manager.post_error(manager::Error::InvalidTimeline, e.to_string()),
-            },
-            _ => {}
+            let resource = init.init(id, surface.clone());
+            sync.pending.insert(
+                surface,
+                Pending {
+                    resource,
+                    acquire: None,
+                    release: None,
+                },
+            );
         }
+        manager::Request::ImportTimeline { id, fd } => match Timeline::import(&sync.node, fd) {
+            Ok(timeline) => {
+                init.init(id, Arc::new(timeline));
+            }
+            Err(e) => manager.post_error(manager::Error::InvalidTimeline, e.to_string()),
+        },
+        _ => {}
     }
-}
+});
 
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [TimelineResource: Arc<Timeline>] => super::Ignore);
 
-impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        resource: &SyncSurface,
-        request: sync::Request,
-        surface: &WlSurface,
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    SyncSurface,
+    WlSurface,
+    |state, _, resource, request, surface, _, _| {
         let sync = state.sync.as_mut().expect("syncobj global enabled");
         if matches!(request, sync::Request::Destroy) {
             sync.pending.remove(surface);
@@ -334,7 +318,7 @@ impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
         let timeline = timeline.data::<Arc<Timeline>>().expect("imported timeline");
         *slot = Some(Point(timeline.clone(), u64::from(hi) << 32 | u64::from(lo)));
     }
-}
+);
 
 #[test]
 fn acquire_is_retired_once_even_if_a_child_still_holds_the_eventfd() -> io::Result<()> {

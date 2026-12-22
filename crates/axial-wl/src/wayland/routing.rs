@@ -123,16 +123,10 @@ delegate_dispatch!(ProtocolState: [WlKeyboard: KeyboardUserData<ProtocolState>] 
 delegate_dispatch!(ProtocolState: [WlPointer: PointerUserData<ProtocolState>] => SeatState<ProtocolState>);
 delegate_dispatch!(ProtocolState: [WlTouch: TouchUserData<ProtocolState>] => SeatState<ProtocolState>);
 
-impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        seat: &WlSeat,
-        request: wl_seat::Request,
-        data: &SeatUserData<Self>,
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
+dispatch!(
+    WlSeat,
+    SeatUserData<Self>,
+    |state, client, seat, request, data, display, init| {
         let device = match request {
             wl_seat::Request::GetKeyboard { .. } => Some(Project::Keyboard),
             wl_seat::Request::GetPointer { .. } => Some(Project::Pointer),
@@ -162,12 +156,11 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
                 _ => {}
             }
         }
-    }
-
-    fn destroyed(state: &mut Self, id: ClientId, seat: &WlSeat, data: &SeatUserData<Self>) {
+    },
+    |state, id, seat, data| {
         <SeatState<Self> as Dispatch<_, _, Self>>::destroyed(state, id, seat, data);
     }
-}
+);
 
 #[derive(Clone)]
 pub(super) struct Route {
