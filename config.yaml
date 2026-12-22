@@ -96,6 +96,8 @@ shortcuts:
     Mod+C: "call "
     Mod+Slash: ""
   reset_view: Mod+0      # Reset viewport position and zoom
+  zoom_in: Mod+PageUp    # Zoom keys must include Mod. Release Mod to return to 1:1.
+  zoom_out: Mod+PageDown
 
   # Each action uses these exact modifiers plus a direction key.
   # Pan, carry and resize also work with mouse motion, without a button.

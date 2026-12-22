@@ -139,6 +139,8 @@ shortcuts:
   resize_full: Mod+F
   minimize: Mod+H
   restore: Mod+Tab
+  zoom_in: Mod+PageUp
+  zoom_out: Mod+PageDown
   close: Mod+Q
   force_close: Mod+Q
   left: J
@@ -146,6 +148,8 @@ shortcuts:
   up: I
   down: K
 ```
+
+Include Mod in both `zoom_in` and `zoom_out`. Each press zooms by one wheel notch. Release Mod to return to 1:1.
 
 Each of the eight actions in the [arrow key reference](controls.md#arrow-key-reference) has its own binding. Changing `pan` leaves `pan_boundary` unchanged. Mouse motion also uses `pan`, `carry` and `resize`. Set `carry_resize` for combined mouse movement and resizing, and `focus` for directional keyboard focus.
 

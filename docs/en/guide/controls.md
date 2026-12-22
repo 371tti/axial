@@ -64,7 +64,7 @@ If a title bar is visible, drag it to move just the window. Drag an edge to resi
 
 </details>
 
-Hold **Mod** to zoom out slightly. Scroll to zoom in or out. Both actions keep the center of the screen fixed, wherever the pointer is. The light blue frame stays centered as you pan. Release Mod to return to 100% zoom inside the frame at your destination.
+Hold **Mod** to zoom out slightly. Scroll or press **Mod + PageUp** to zoom in and **Mod + PageDown** to zoom out. Hold either key to repeat. All zooming keeps the center of the screen fixed. The light blue frame stays centered as you pan. Release Mod to return to 100% zoom inside the frame at your destination.
 
 <details>
 <summary>Zoom and reset the camera</summary>
@@ -156,6 +156,7 @@ Replace `#12` with the window ID. To distinguish windows of the same app, type `
 | Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first. All Seats share this order. |
 | Mod + F | Resize to fill the Viewport grid. You can swap or resize immediately afterward. |
 | Mod + Q | Request a normal close. Hold to force quit |
+| Mod + PageUp / PageDown | Zoom in / out around the screen center |
 | Mod + 0 | Reset the camera to the origin |
 | PrintScreen | [Save the current viewport as a PNG](sharing.md#screenshots) (requires grim) |
 | Ctrl + Alt + F1–F12 | Switch virtual terminals from the physical keyboard |

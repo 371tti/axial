@@ -29,6 +29,8 @@ pub struct Shortcuts {
     pub restore: String,
     pub wmc: BTreeMap<String, String>,
     pub reset_view: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
     pub pan: String,
     pub pan_boundary: String,
     pub carry: String,
@@ -72,6 +74,8 @@ impl Default for Shortcuts {
                 ("Mod+Slash".into(), String::new()),
             ]),
             reset_view: "Mod+0".into(),
+            zoom_in: "Mod+PageUp".into(),
+            zoom_out: "Mod+PageDown".into(),
             pan: "Mod".into(),
             pan_boundary: "Mod+Shift".into(),
             carry: "Mod+Ctrl".into(),
@@ -121,6 +125,7 @@ pub(super) enum Command {
     ForceClose { request_close: bool },
     Management(String),
     ResetView,
+    Zoom(i8),
     Step(Step, usize, i8),
 }
 
@@ -128,7 +133,7 @@ impl Command {
     pub fn repeat(&self) -> Option<InputDisposition> {
         match self {
             Self::Step(_, axis, _) => Some(InputDisposition::RepeatDirection(*axis)),
-            Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown)) => {
+            Self::Zoom(_) | Self::Custom(KeyAction::Media(Media::VolumeUp | Media::VolumeDown)) => {
                 Some(InputDisposition::Repeat)
             }
             _ => None,
@@ -193,6 +198,13 @@ impl Bindings {
             (&s.reset_view, Command::ResetView),
         ] {
             bind(parse_chord(value, main)?, command, value)?;
+        }
+        for (value, step) in [(&s.zoom_in, 1), (&s.zoom_out, -1)] {
+            let chord = parse_chord(value, main)?;
+            if chord.modifiers & MOD == 0 {
+                return Err(format!("{value} must include Mod for temporary zoom"));
+            }
+            bind(chord, Command::Zoom(step), value)?;
         }
         let close = parse_chord(&s.close, main)?;
         let force = parse_chord(&s.force_close, main)?;

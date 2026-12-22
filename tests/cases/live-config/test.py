@@ -8,6 +8,23 @@ def test(axial):
         finally:
             seat.command("key 125 up")
 
+    def tap(key):
+        seat.command(f"key {key} down")
+        seat.command(f"key {key} up")
+        return seat.info().zoom
+
+    # Zoom around the same center as the wheel, even with the cursor off center.
+    seat.command("move 10 20")
+    seat.command("key 125 down")
+    before = seat.info()
+    enlarged = tap(104)  # PageUp
+    assert enlarged > before.zoom
+    seat.command("scroll 0 1")
+    assert abs(seat.info().zoom - before.zoom) < 1e-9
+    assert tap(109) < before.zoom  # PageDown
+    assert seat.info().origin == before.origin
+    seat.command("key 125 up")
+    assert seat.info().zoom == 1
     assert mod_zoom() == 0.9
     seat.command("key 125 down")
     replacement = axial.config.with_suffix(".new")

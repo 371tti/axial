@@ -33,7 +33,7 @@ pub(super) struct Input {
     pub(super) hover: Option<(usize, WlSurface)>,
     gesture: Option<Device>,
     time: u32,
-    // One stack per axis, plus a separate repeat group for media keys.
+    // One stack per axis, plus a separate repeat group for other shortcuts.
     repeats: [Vec<KeyRepeat>; 3],
     repeat_delay: Duration,
     repeat_interval: Option<Duration>,

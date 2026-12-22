@@ -115,6 +115,18 @@ impl Interaction {
 }
 
 impl AxialWm {
+    fn zoom_by(&mut self, desktop: &DesktopView, steps: f64, actions: &mut Vec<Action>) {
+        if self.seats[desktop.seat].gesture.drag.is_some() || steps == 0. {
+            return;
+        }
+        let current = self.views[&desktop.viewport].scale;
+        let scale = (current * (steps * 0.15).exp()).clamp(0.05, 20.);
+        if scale != current {
+            self.start_view(desktop).scale = scale;
+            actions.push(Action::Redraw);
+        }
+    }
+
     pub fn new(
         shortcuts: Shortcuts,
         grid: [u32; 2],
@@ -573,6 +585,7 @@ impl WindowManager for AxialWm {
                             self.window_action(id, action, desktop, actions);
                         }
                     }
+                    Some(Command::Zoom(step)) => self.zoom_by(desktop, step.into(), actions),
                     Some(Command::ResetView) => {
                         self.finish(desktop, actions);
                         let reset = Viewport::new(
@@ -665,13 +678,7 @@ impl WindowManager for AxialWm {
                 grabbed: false,
                 ..
             } if self.seats[desktop.seat].bindings.zoom() => {
-                if self.seats[desktop.seat].gesture.drag.is_none() && vertical != 0. {
-                    let scale = (view.scale * (-vertical * 0.01).exp()).clamp(0.05, 20.);
-                    if scale != view.scale {
-                        self.start_view(desktop).scale = scale;
-                        actions.push(Action::Redraw);
-                    }
-                }
+                self.zoom_by(desktop, -vertical / 15., actions);
                 response.input = InputDisposition::Consume;
             }
             _ => {}

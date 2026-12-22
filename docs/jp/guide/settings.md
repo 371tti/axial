@@ -139,6 +139,8 @@ shortcuts:
   resize_full: Mod+F
   minimize: Mod+H
   restore: Mod+Tab
+  zoom_in: Mod+PageUp
+  zoom_out: Mod+PageDown
   close: Mod+Q
   force_close: Mod+Q
   left: J
@@ -146,6 +148,8 @@ shortcuts:
   up: I
   down: K
 ```
+
+`zoom_in` と `zoom_out` には Mod を含めます。1 回でホイール 1 目盛り分のズームになり、Mod を離すと等倍に戻ります。
 
 [矢印キーの早見表](controls.md#矢印キーの早見表)の 8 通りはそれぞれ独立しています。例えば `pan` を変えても `pan_boundary` は変わりません。`pan`、`carry`、`resize` はマウス移動にも使います。マウスで運びながら広げる操作は `carry_resize`、矢印でのフォーカス移動は `focus` で別々に設定できます。
 

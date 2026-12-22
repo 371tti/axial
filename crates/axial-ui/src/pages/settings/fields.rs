@@ -104,6 +104,16 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 "Reset camera position and zoom",
                 shortcuts.reset_view
             );
+            item!(
+                "Zoom in",
+                "Zoom in around the center with Mod",
+                shortcuts.zoom_in
+            );
+            item!(
+                "Zoom out",
+                "Zoom out around the center with Mod",
+                shortcuts.zoom_out
+            );
             item!("Pan", "Move the viewport by one cell", shortcuts.pan);
             item!(
                 "Pan to edge",
