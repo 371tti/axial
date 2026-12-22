@@ -126,7 +126,7 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 "Move the viewport and window together",
                 shortcuts.carry
             );
-            item!("Swap", "Exchange windows along an edge", shortcuts.swap);
+            item!("Swap", "Approach, swap or align windows", shortcuts.swap);
             item!("Resize", "Resize by one cell", shortcuts.resize);
             item!(
                 "Resize to edge",

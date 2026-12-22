@@ -105,7 +105,7 @@ shortcuts:
   pan: Mod                        # Move the viewport by one cell
   pan_boundary: Mod+Shift         # Move to the next boundary
   carry: Mod+Ctrl                 # Move the viewport and focused window
-  swap: Mod+Ctrl+Shift            # Swap regions or move to the outer edge
+  swap: Mod+Ctrl+Shift            # Approach, swap adjacent regions, or align corners
   resize: Mod+Alt                 # Resize by one cell
   resize_boundary: Mod+Alt+Shift  # Resize to the next boundary
   focus: Mod+Ctrl+Alt             # Focus in the chosen direction

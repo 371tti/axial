@@ -84,18 +84,46 @@ fn boundary_carry(
     let near = |r| (edge(r, axis, -dir) - start) * sign;
     let far = |r| (edge(r, axis, dir) - start) * sign;
     let width = source.size()[axis];
-    let mut strip: Vec<_> = windows
-        .filter(|&(_, r)| overlaps(source, r, cross) && far(r) > -i128::from(width))
-        .collect();
-    let outer = strip.iter().map(|&(_, r)| far(r)).max()?;
+    let mut strip = Vec::new();
+    let mut corner = None;
+    for (i, r) in windows {
+        if overlaps(source, r, cross) {
+            if far(r) > -i128::from(width) {
+                strip.push((i, r));
+            }
+        } else if (r.end()[cross] == lo || r.origin()[cross] == hi) && overlaps(source, r, axis) {
+            // First line up the leading edges, then bring the trailing edge
+            // to the same corner. Keep the seams between adjacent windows.
+            let ahead = far(r);
+            let distance = if ahead > 0 {
+                ahead
+            } else {
+                ahead + i128::from(width)
+            };
+            corner = Some(corner.map_or(distance, |d: i128| d.min(distance)));
+        }
+    }
     strip.sort_unstable_by_key(|&(_, r)| near(r));
+    let distance = strip.first().map(|&(_, r)| near(r)).or(corner)?;
+    if distance != 0 {
+        let cells = distance / i128::from(grid);
+        if cells <= 0 {
+            return None;
+        }
+        let mut delta = [0; 2];
+        delta[axis] = i64::try_from(sign * cells * i128::from(grid)).ok()?;
+        return Some(BoundaryCarry {
+            target: source.translated(delta)?,
+            group: Vec::new(),
+        });
+    }
 
     // Track uninterrupted coverage of both sides parallel to travel.
     let (mut lower, mut upper, mut end) = (0, 0, 0);
     for (i, &(_, r)) in strip.iter().enumerate() {
         let a = r.origin()[cross];
         let b = r.end()[cross];
-        if near(r) < 0 || a < lo || b > hi || near(r) > lower.min(upper) {
+        if a < lo || b > hi || near(r) > lower.min(upper) {
             break;
         }
         end = end.max(far(r));
@@ -145,18 +173,7 @@ fn boundary_carry(
             group,
         });
     }
-    // Clear the whole row or column, including windows underneath the source.
-    let mut delta = [0; 2];
-    delta[axis] = i64::try_from(geometry::grid_line(
-        sign * (outer + i128::from(width)),
-        dir,
-        grid,
-    ))
-    .ok()?;
-    Some(BoundaryCarry {
-        target: source.translated(delta)?,
-        group: Vec::new(),
-    })
+    None
 }
 
 fn focus_rank(from: Rect, to: Rect, axis: usize, dir: i8) -> Option<(bool, i128, i128)> {
@@ -421,30 +438,67 @@ mod tests {
             rect(10, 0, 40, 10),
             rect(10, 30, 40, 10),
         ];
-        let down = |windows: [Rect; 4]| {
-            boundary_carry(source, windows.into_iter().enumerate(), 1, -1, 10)
-                .expect("window can move down")
-        };
-        assert_eq!(down(below).group.len(), 4);
+        let down =
+            |windows: [Rect; 4]| boundary_carry(source, windows.into_iter().enumerate(), 1, -1, 10);
+        assert_eq!(down(below).expect("complete perimeter").group.len(), 4);
         below[0] = rect(0, 0, 10, 39);
-        let plan = down(below);
-        assert!(plan.group.is_empty());
-        assert_eq!(plan.target, rect(0, -20, 60, 20));
+        assert!(down(below).is_none());
     }
 
     #[test]
-    fn overlapping_window_clears_the_entire_row_in_one_step() {
-        let source = rect(10, 10, 40, 40);
-        let row = [
-            rect(0, 0, 30, 60),
-            rect(30, 0, 63, 60),
-            rect(1000, 50, 10, 40),
-        ];
-        for (dir, x) in [(1, 100), (-1, -40)] {
-            let plan = boundary_carry(source, row.into_iter().enumerate(), 0, dir, 10)
-                .expect("overlapping window can leave the row");
-            assert_eq!(plan.target, rect(x, 10, 40, 40));
-            assert!(plan.group.is_empty());
+    fn swap_stops_at_the_first_gap_then_requires_a_complete_neighbor() {
+        let source = rect(-40, 0, 20, 20);
+        let neighbor = rect(0, 0, 40, 20);
+        let step = |r, next| {
+            boundary_carry(
+                r,
+                [(0, rect(70, 0, 20, 20)), (1, next)].into_iter(),
+                0,
+                1,
+                10,
+            )
+        };
+        let plan = step(source, neighbor).expect("close gap");
+        assert!(plan.group.is_empty());
+        assert_eq!(plan.target, rect(-20, 0, 20, 20));
+        let swap = step(plan.target, neighbor).expect("swap after contact");
+        assert_eq!(swap.target, rect(20, 0, 20, 20));
+        assert_eq!(swap.group, [(1, rect(-20, 0, 40, 20))]);
+        assert!(step(plan.target, rect(0, 0, 20, 10)).is_none());
+        assert!(step(plan.target, rect(-10, 0, 20, 20)).is_none());
+    }
+
+    #[test]
+    fn side_steps_keep_internal_corners_and_allow_perpendicular_swap() {
+        for (axis, dir) in [(0, 1), (0, -1), (1, 1), (1, -1)] {
+            let tile = |start: i64, span: u32, side: i64| {
+                let start = if dir > 0 {
+                    start
+                } else {
+                    -start - i64::from(span)
+                };
+                if axis == 0 {
+                    rect(start, side, span, 20)
+                } else {
+                    rect(side, start, 20, span)
+                }
+            };
+            let b = tile(0, 40, 0);
+            let a = tile(40, 20, 0);
+            let step = |r, i, d| boundary_carry(r, [b, a].into_iter().enumerate(), i, d, 10);
+            let mut c = tile(0, 20, 20);
+            for x in [20, 40, 60] {
+                let plan = step(c, axis, dir).expect("next side corner");
+                assert!(plan.group.is_empty());
+                c = plan.target;
+                assert_eq!(c, tile(x, 20, 20));
+                if x == 40 {
+                    let swap = step(c, 1 - axis, -1).expect("C swaps with A");
+                    assert_eq!(swap.target, a);
+                    assert_eq!(swap.group, [(1, c)]);
+                }
+            }
+            assert!(step(c, axis, dir).is_none());
         }
     }
 

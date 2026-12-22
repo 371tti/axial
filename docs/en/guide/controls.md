@@ -21,7 +21,7 @@ Hold the keys in the left column and press **← ↑ ↓ →**. Hold the arrow t
 | Mod | Move the camera one cell. Moving right makes windows slide left on screen. |
 | Mod + Shift | Move the camera to the next boundary. |
 | Mod + Ctrl | Move the camera and A one cell, keeping A in the same spot on screen. |
-| Mod + Ctrl + Shift | [Swap](#swap) A with the next region or move A to the end of the row. |
+| Mod + Ctrl + Shift | Move to the next region, [swap](#swap) on contact or align corners. |
 | Mod + Alt | Resize A one cell at a time. |
 | Mod + Alt + Shift | Resize A to the next boundary. |
 | Mod + Ctrl + Alt | [Focus](#focus) a window in that direction. |
@@ -85,15 +85,15 @@ In the last two rows, C completely covers B. Add **Shift** to skip B and select 
 
 ## Swap
 
-Press **Mod + Ctrl + Shift + arrow** to swap A with the adjacent area. Focus stays on A.
+Use **Mod + Ctrl + Shift + arrow** to approach a neighbor or trade places with it. With A focused, press Right to do the following.
 
-1. A and B can swap even if their widths differ, as long as their heights match and their edges line up.
-2. If B and C form a rectangle against the side of A, they swap as a pair. D stays in place.
-3. If A overlaps B or a swap is otherwise impossible, only A moves to the end of the row. The camera stays put if A still fits on screen.
+1. **Gap ahead** — A stops just before the nearest window B. Press again to try a swap.
+2. **Shared edge** — A swaps with a neighboring region of matching height. B and C can form that region together. If the edges do not line up, A stays put.
+3. **Nothing ahead** — A aligns its right edge with that of a window touching it above or below. Press again to bring A’s left edge to that point so only the corners touch.
 
-The same rules apply vertically. Minimized, maximized and fullscreen windows do not participate in swaps.
+The same rules apply in every direction. Focus stays on A. The camera stays put if A still fits on screen. Minimized, maximized and fullscreen windows do not participate.
 
-![Swap right to exchange A with B, swap A with the stacked pair B and C, or move an overlapping A to the right of D.](../../assets/window-swap.svg)
+![Moving right to close a gap, swap with one window or two, align right edges and touch at one corner.](../../assets/window-swap.svg)
 
 ## WMC
 

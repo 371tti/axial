@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="432" viewBox="0 0 816 432" role="img" aria-labelledby="title">
-  <title id="title">Swap A with B, swap A with B and C as a group, or take A out of an overlap to the end of the row.</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="816" height="720" viewBox="0 0 816 720" role="img" aria-labelledby="title">
+  <title id="title">Move A to the nearest edge, swap with one or two neighbors, align right edges and touch at one corner.</title>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M0 0H24M0 0V24" stroke="white" stroke-opacity=".12" stroke-width="2"/>
@@ -7,92 +7,88 @@
     <style>
       text { fill: #e6e8ec }
       .focus { stroke: #188aff; stroke-width: 3 }
-      .view { fill: none; stroke: #9ecfff; stroke-opacity: .6; stroke-width: 2 }
     </style>
-    <g id="scene1">
+    <g id="view">
       <rect width="288" height="144" fill="url(#grid)"/>
-      <rect class="focus" x="49.5" y="49.5" width="69" height="45"/>
-      <text x="84" y="78">A</text>
-      <rect x="120.5" y="48.5" width="47" height="47"/>
-      <text x="144" y="78">B</text>
+      <rect x="24" y="24" width="240" height="96" fill="none" stroke="#9ecfff" stroke-opacity=".6" stroke-width="2"/>
+    </g>
+    <g id="key">
+      <text x="408" y="66">Mod + Ctrl</text>
+      <text x="408" y="90">+ Shift + →</text>
+    </g>
+    <g id="a">
+      <rect class="focus" x="1.5" y="1.5" width="69" height="45"/>
+      <text x="36" y="30">A</text>
+    </g>
+    <g id="b">
+      <rect x=".5" y=".5" width="47" height="47"/>
+      <text x="24" y="30">B</text>
+    </g>
+    <g id="row">
+      <use xlink:href="#view"/>
       <rect x="168.5" y="48.5" width="71" height="47"/>
       <text x="204" y="78">D</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
     </g>
-    <g id="scene2">
-      <rect width="288" height="144" fill="url(#grid)"/>
-      <rect x="48.5" y="48.5" width="47" height="47"/>
-      <text x="72" y="78">B</text>
-      <rect class="focus" x="97.5" y="49.5" width="69" height="45"/>
-      <text x="132" y="78">A</text>
-      <rect x="168.5" y="48.5" width="71" height="47"/>
-      <text x="204" y="78">D</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
+    <g id="adjacent">
+      <use xlink:href="#row"/>
+      <use xlink:href="#a" x="48" y="48"/>
+      <use xlink:href="#b" x="120" y="48"/>
     </g>
-    <g id="scene3">
-      <rect width="288" height="144" fill="url(#grid)"/>
-      <rect class="focus" x="49.5" y="25.5" width="69" height="93"/>
-      <text x="84" y="78">A</text>
-      <rect x="120.5" y="24.5" width="47" height="47"/>
-      <text x="144" y="54">B</text>
-      <rect x="120.5" y="72.5" width="47" height="47"/>
-      <text x="144" y="102">C</text>
-      <rect x="168.5" y="24.5" width="71" height="95"/>
-      <text x="204" y="78">D</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
+    <g id="tall">
+      <rect class="focus" x="1.5" y="25.5" width="69" height="93"/>
+      <text x="36" y="78">A</text>
     </g>
-    <g id="scene4">
-      <rect width="288" height="144" fill="url(#grid)"/>
-      <rect x="48.5" y="24.5" width="47" height="47"/>
-      <text x="72" y="54">B</text>
-      <rect x="48.5" y="72.5" width="47" height="47"/>
-      <text x="72" y="102">C</text>
-      <rect class="focus" x="97.5" y="25.5" width="69" height="93"/>
-      <text x="132" y="78">A</text>
-      <rect x="168.5" y="24.5" width="71" height="95"/>
-      <text x="204" y="78">D</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
+    <g id="pair">
+      <use xlink:href="#b" y="24"/>
+      <rect x=".5" y="72.5" width="47" height="47"/>
+      <text x="24" y="102">C</text>
     </g>
-    <g id="scene5">
-      <rect width="288" height="144" fill="url(#grid)"/>
-      <rect x="48.5" y="36.5" width="71" height="71"/>
-      <text x="84" y="78">B</text>
-      <rect x="144.5" y="48.5" width="47" height="47"/>
-      <text x="168" y="78">D</text>
-      <rect class="focus" x="97.5" y="49.5" width="45" height="45"/>
-      <text x="120" y="78">A</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
+    <g id="side">
+      <use xlink:href="#view"/>
+      <rect x="48.5" y="72.5" width="119" height="47"/>
+      <text x="108" y="102">B</text>
     </g>
-    <g id="scene6">
-      <rect width="288" height="144" fill="url(#grid)"/>
-      <rect x="48.5" y="36.5" width="71" height="71"/>
-      <text x="84" y="78">B</text>
-      <rect x="144.5" y="48.5" width="47" height="47"/>
-      <text x="168" y="78">D</text>
-      <rect class="focus" x="193.5" y="49.5" width="45" height="45"/>
-      <text x="216" y="78">A</text>
-      <rect class="view" x="24" y="24" width="240" height="96"/>
+    <g id="aligned">
+      <use xlink:href="#side"/>
+      <use xlink:href="#a" x="96" y="24"/>
     </g>
   </defs>
-  <rect width="816" height="432" fill="#141619"/>
+  <rect width="816" height="720" fill="#141619"/>
   <g fill="#383c42" font-family="DejaVu Sans, sans-serif" font-size="18" text-anchor="middle">
-    <g transform="translate(0 0)">
-      <use x="12" xlink:href="#scene1"/>
-      <text x="408" y="66">Mod + Ctrl</text>
-      <text x="408" y="90">+ Shift + →</text>
-      <use x="516" xlink:href="#scene2"/>
+    <g>
+      <use x="12" xlink:href="#row"/>
+      <use x="36" y="48" xlink:href="#a"/>
+      <use x="132" y="48" xlink:href="#b"/>
+      <use xlink:href="#key"/>
+      <use x="516" xlink:href="#adjacent"/>
     </g>
     <g transform="translate(0 144)">
-      <use x="12" xlink:href="#scene3"/>
-      <text x="408" y="66">Mod + Ctrl</text>
-      <text x="408" y="90">+ Shift + →</text>
-      <use x="516" xlink:href="#scene4"/>
+      <use x="12" xlink:href="#adjacent"/>
+      <use xlink:href="#key"/>
+      <use x="516" xlink:href="#row"/>
+      <use x="564" y="48" xlink:href="#b"/>
+      <use x="612" y="48" xlink:href="#a"/>
     </g>
     <g transform="translate(0 288)">
-      <use x="12" xlink:href="#scene5"/>
-      <text x="408" y="66">Mod + Ctrl</text>
-      <text x="408" y="90">+ Shift + →</text>
-      <use x="516" xlink:href="#scene6"/>
+      <use x="12" xlink:href="#view"/>
+      <use x="60" xlink:href="#tall"/>
+      <use x="132" xlink:href="#pair"/>
+      <use xlink:href="#key"/>
+      <use x="516" xlink:href="#view"/>
+      <use x="564" xlink:href="#pair"/>
+      <use x="612" xlink:href="#tall"/>
+    </g>
+    <g transform="translate(0 432)">
+      <use x="12" xlink:href="#side"/>
+      <use x="60" y="24" xlink:href="#a"/>
+      <use xlink:href="#key"/>
+      <use x="516" xlink:href="#aligned"/>
+    </g>
+    <g transform="translate(0 576)">
+      <use x="12" xlink:href="#aligned"/>
+      <use xlink:href="#key"/>
+      <use x="516" xlink:href="#side"/>
+      <use x="684" y="24" xlink:href="#a"/>
     </g>
   </g>
 </svg>
