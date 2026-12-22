@@ -66,7 +66,7 @@ pub use layer::accepts_layer_input;
 use routing::Target;
 pub use screencopy::CaptureSource;
 pub use shm::{ShmContent, ShmFormat};
-pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
+pub use surface::{BufferUpdate, FrameSurfaces, SurfaceCommit, surface_position};
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -458,7 +458,7 @@ pub struct WaylandControl {
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     frames: Vec<surface::Frames>,
-    visible: HashMap<Output, HashSet<WlSurface>>,
+    visible: HashMap<Output, std::rc::Rc<FrameSurfaces>>,
 }
 
 impl ProtocolState {

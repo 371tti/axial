@@ -9,7 +9,7 @@ mod wayland;
 
 pub use kms::{KmsDevice, KmsOutput, OutputInfo, ScanoutTarget, probe_scanout};
 pub use wayland::{
-    BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent,
+    BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent, FrameSurfaces,
     KeyboardConfig, OutputMode, RouteChange, SharedDevices, ShmContent, ShmFormat, SurfaceCommit,
     ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input, surface_position,
 };

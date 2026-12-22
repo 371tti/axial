@@ -715,8 +715,12 @@ impl<W: WindowManager> Runtime<W> {
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
             self.submit_image(source, target, &list, time, false, None)?;
-            self.control
-                .begin_window_frame(&list.visible, &callbacks.physical);
+            self.control.begin_frame(
+                source,
+                list.surfaces.into(),
+                &callbacks.physical,
+                &callbacks.due,
+            );
             Ok(())
         })();
         match submit {
@@ -1395,7 +1399,6 @@ impl<W: WindowManager> Runtime<W> {
                             reasons |= Damage::CAPTURE;
                         }
                         if physical_copy.is_none() {
-                            view.scene.remember(&list);
                             view.reasons = if animate {
                                 Damage::ANIMATION
                             } else {
@@ -1403,9 +1406,7 @@ impl<W: WindowManager> Runtime<W> {
                             };
                         }
                         let measure = if let Some(stats) = &mut view.stats {
-                            if self.control.callbacks_requested(&list.visible)
-                                || self.control.callbacks_requested(&list.previews)
-                            {
+                            if list.surfaces.callbacks_requested() {
                                 reasons |= Damage::CALLBACK;
                             }
                             if let Some(csv) = &mut self.stats_csv {
@@ -1423,6 +1424,17 @@ impl<W: WindowManager> Runtime<W> {
                         } else {
                             None
                         };
+                        // A second, cursor-free copy of a physical output must not
+                        // replace its scanout membership or take presentation feedback.
+                        if physical_copy.is_none() {
+                            view.scene.surfaces = list.surfaces.into();
+                            self.control.begin_frame(
+                                source,
+                                view.scene.surfaces.clone(),
+                                &callbacks.physical,
+                                &callbacks.due,
+                            );
+                        }
                         last_offscreen = offscreen_due;
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
@@ -1430,19 +1442,7 @@ impl<W: WindowManager> Runtime<W> {
                         if offscreen_due {
                             last_window = false;
                             last_view = viewport;
-                            if let CaptureSource::Virtual(id) = source {
-                                self.control.begin_virtual_frame(
-                                    id,
-                                    list.visible,
-                                    &list.previews,
-                                    &callbacks.physical,
-                                    &callbacks.due,
-                                );
-                            }
                         } else {
-                            self.control.begin_frame(screen_id, list.visible);
-                            self.control
-                                .begin_previews(screen_id, &list.previews, &callbacks.due);
                             screens[screen_id].dirty = animate;
                             next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;

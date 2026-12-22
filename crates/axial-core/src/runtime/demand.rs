@@ -230,21 +230,19 @@ impl<W: WindowManager> Runtime<W> {
                 )
             };
             let period = refresh(hz);
-            for (set, normal) in [(&view.scene.normal, true), (&view.scene.previews, false)] {
-                for surface in set {
-                    let clock = clocks.entry(surface).or_insert(Clock {
-                        period,
-                        normal,
-                        busy,
-                    });
-                    clock.normal |= normal;
-                    if output.is_some() && schedule.physical.insert(surface.clone()) {
-                        clock.period = period;
-                        clock.busy = busy;
-                    } else if output.is_some() || !schedule.physical.contains(surface) {
-                        clock.period = clock.period.min(period);
-                        clock.busy |= busy;
-                    }
+            for (surface, normal) in view.scene.surfaces.iter() {
+                let clock = clocks.entry(surface).or_insert(Clock {
+                    period,
+                    normal,
+                    busy,
+                });
+                clock.normal |= normal;
+                if output.is_some() && schedule.physical.insert(surface.clone()) {
+                    clock.period = period;
+                    clock.busy = busy;
+                } else if output.is_some() || !schedule.physical.contains(surface) {
+                    clock.period = clock.period.min(period);
+                    clock.busy |= busy;
                 }
             }
         }
@@ -261,7 +259,7 @@ impl<W: WindowManager> Runtime<W> {
                 continue;
             };
             let mut period = refresh(screens[0].mode.refresh_millihz);
-            if view.scene.previews.contains(&surface) {
+            if view.scene.surfaces.previews.contains(&surface) {
                 let Some(limit) = interval else { continue };
                 period = period.max(limit);
             }

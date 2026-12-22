@@ -5,6 +5,7 @@ use std::{
 };
 
 use axial_renderer::{Content, Decoration, DrawItem, FULL_UV, RoundedClip, Transition};
+use axial_wl::FrameSurfaces;
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
@@ -106,25 +107,18 @@ pub(super) struct Scene {
     pub composition: axial_renderer::Composition,
     pub debug_damage: bool,
     pub camera: Option<crate::Camera>,
-    pub normal: HashSet<WlSurface>,
-    pub previews: HashSet<WlSurface>,
+    pub surfaces: std::rc::Rc<FrameSurfaces>,
 }
 
 impl Scene {
     pub fn affected(&self, changed: &HashSet<WlSurface>) -> bool {
-        !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
+        !self.surfaces.normal.is_disjoint(changed) || !self.surfaces.previews.is_disjoint(changed)
     }
 
     pub fn matches(&self, list: &DrawList, overlay: bool) -> bool {
         self.composition
             .matches(&list.items, list.cursor_start, overlay)
-            && self.normal == list.visible
-            && self.previews == list.previews
-    }
-
-    pub fn remember(&mut self, list: &DrawList) {
-        self.normal.clone_from(&list.visible);
-        self.previews.clone_from(&list.previews);
+            && *self.surfaces == list.surfaces
     }
 }
 
@@ -135,13 +129,12 @@ pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
     // A suffix of the same allocation. None means cursors were not requested.
     pub cursor_start: Option<usize>,
-    pub visible: HashSet<WlSurface>,
-    pub previews: HashSet<WlSurface>,
+    pub surfaces: FrameSurfaces,
 }
 
 impl DrawList {
     fn surface(&mut self, surface: &WlSurface, content: &Surface, rect: [f32; 4]) {
-        self.visible.insert(surface.clone());
+        self.surfaces.normal.insert(surface.clone());
         self.items.push(DrawItem {
             uv: content.uv,
             ..DrawItem::new(
@@ -986,7 +979,7 @@ impl Desktop {
             return list;
         };
         let [w, h] = content.size;
-        list.visible.insert(root);
+        list.surfaces.normal.insert(root);
         list.items.push(DrawItem {
             uv: content.uv,
             ..DrawItem::new(
@@ -1157,9 +1150,9 @@ impl Desktop {
                 ),
                 Source::Surface(_, surface, content, _, _) => {
                     if preview {
-                        list.previews.insert(surface.clone());
+                        list.surfaces.previews.insert(surface.clone());
                     } else {
-                        list.visible.insert(surface.clone());
+                        list.surfaces.normal.insert(surface.clone());
                     }
                     blur = &content.blur;
                     (
