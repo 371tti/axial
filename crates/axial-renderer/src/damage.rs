@@ -119,6 +119,10 @@ fn envelope([x, y, w, h]: [f32; 4], [a, b, c, d]: [f32; 4]) -> [f32; 4] {
 }
 
 impl<T> DrawItem<T> {
+    fn single_quad(&self) -> bool {
+        self.transition.is_none() && !matches!(self.content, Content::Blur(_))
+    }
+
     pub(super) fn rects(&self) -> &[[f32; 4]] {
         match &self.content {
             Content::Blur(regions) => regions,
@@ -218,6 +222,13 @@ impl Area {
         l < u && x < r && t < v && y < b
     }
 
+    fn intersection(self, other: Self) -> Option<Self> {
+        let [l, t, r, b] = self.0;
+        let [x, y, u, v] = other.0;
+        self.intersects(other)
+            .then(|| Self([l.max(x), t.max(y), r.min(u), b.min(v)]))
+    }
+
     pub fn rect(self) -> vk::Rect2D {
         let [l, t, r, b] = self.0;
         vk::Rect2D {
@@ -303,6 +314,24 @@ impl RenderTarget {
     }
 }
 
+// Try one split X Y -> Y X. Repeated rectangles can hide a swap, but
+// accepting one requires the entire geometry sequence to match.
+fn swapped_blocks<'a>(
+    old: &'a [Placement],
+    new: &[DrawItem],
+) -> Option<(&'a [Placement], &'a [Placement])> {
+    if old.len() != new.len() {
+        return None;
+    }
+    let first = new.first()?.rect;
+    let (x, y) = old.split_at(old.iter().position(|a| a.rect == first)?);
+    y.iter()
+        .chain(x)
+        .zip(new)
+        .all(|(a, b)| a.rect == b.rect && a.single_quad() && b.single_quad())
+        .then_some((x, y))
+}
+
 impl Layer {
     fn update(
         &mut self,
@@ -332,22 +361,54 @@ impl Layer {
         if old.len() == suffix && items.len() == suffix {
             return 0;
         }
-        for i in 0..old.len().max(items.len()) - suffix {
-            let a = old[..old.len() - suffix].get(i);
-            let b = items[..items.len() - suffix].get(i);
-            if a.zip(b).is_some_and(|(a, b)| unchanged(a, b)) {
-                continue;
+        let mut old = &old[..old.len() - suffix];
+        let mut new = &items[..items.len() - suffix];
+        // Geometry only selects comparison partners. Color, UV, texture
+        // history and time-dependent shaders still matter at the same rect.
+        let mut compare = |a: &Placement, b: &DrawItem| {
+            if !unchanged(a, b) && a.patch(b, &mut changed).is_none() {
+                changed(a.bounds());
+                changed(b.bounds());
             }
-            if a.zip(b)
-                .and_then(|(a, b)| a.patch(b, &mut changed))
-                .is_some()
-            {
-                continue;
+        };
+        while let ([a, xs @ ..], [b, ys @ ..]) = (old, new)
+            && a.rect == b.rect
+        {
+            compare(a, b);
+            (old, new) = (xs, ys);
+        }
+        while let ([xs @ .., a], [ys @ .., b]) = (old, new)
+            && a.rect == b.rect
+        {
+            compare(a, b);
+            (old, new) = (xs, ys);
+        }
+        if let Some((x, y)) = swapped_blocks(old, new) {
+            for (a, b) in y.iter().chain(x).zip(new) {
+                compare(a, b);
             }
-            if let Some(a) = a {
+            // Only cross-block overlaps change order. Bound the smaller
+            // block once instead of checking every pair of quads.
+            let (small, large) = if x.len() <= y.len() { (x, y) } else { (y, x) };
+            let pixels = |p: &Placement| bounds(size, p.rect);
+            if let Some(hull) = small.iter().filter_map(pixels).reduce(Area::union) {
+                for area in large
+                    .iter()
+                    .filter_map(pixels)
+                    .filter_map(|r| hull.intersection(r))
+                {
+                    areas.include(area);
+                    count += 1;
+                }
+            }
+        } else {
+            for (a, b) in old.iter().zip(new) {
+                compare(a, b);
+            }
+            for a in old.iter().skip(new.len()) {
                 changed(a.bounds());
             }
-            if let Some(b) = b {
+            for b in new.iter().skip(old.len()) {
                 changed(b.bounds());
             }
         }

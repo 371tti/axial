@@ -1,6 +1,6 @@
 # Damage optimization measurements
 
-[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance)
+[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance) · [Paint order prototype](#draw-order) · [Renderer comparison](#draw-order-gpu)
 
 ## Changes in v0.2.1
 
@@ -204,3 +204,84 @@ The GPU timing includes composition. Separately, average elapsed time per AV1 en
 Readback regions matched the corresponding pixels of a full capture, including rotated outputs. A separate headless check alternated two padded SHM buffers and submitted a wrong-sized buffer for rejection partway through. All nine captures matched the full frame and preserved row padding. Destination-only corruption was repaired while damage events after the first capture covered only the two source rows. Live Portal, RD receiver and lock transitions still need checking.
 
 With another Viewport of the same size present, each scoped capture connection advertised exactly one `wl_output`. One session alternated two XR24 DMA-BUFs. Alternating one and two scene updates per capture prevented stale pixels from matching by coincidence. On the fifth request the client destroyed the frame immediately after flushing and requested a full replacement. For nine captures in each cursor mode, every RGB pixel read through Vulkan matched a full SHM capture in the same mode. The opposite mode differed by 187 pixels. The test did not establish whether a GPU transfer was active at destruction.
+
+<a id="draw-order"></a>
+## 7. Separating DrawItem content changes from paint order changes (#128, prototype)
+
+Raising the backmost of ten non-overlapping windows changed every index in the list. Only the old and new focus borders changed color. The baseline reported **614,400 px** of damage. Detecting a swap of two contiguous blocks reduced that to **4,064 px**. The CPU time per update fell from 4,432 ns to 1,652 ns.
+
+### Matching the lists
+
+1. In [Layer::update](../../crates/axial-renderer/src/damage.rs), skip the unchanged suffix and prefix, then pair items with matching rectangles at both ends of the remaining lists. A rectangle identifies a candidate for comparison. For each pair, check for unchanged content, try a partial update from texture history, then invalidate both old and new bounds if needed.
+2. If the remaining lists have equal lengths, try one split at the first occurrence of the new leading rectangle in the old list. Given old blocks `X Y`, compare the corresponding contents in `Y X` order only if every rectangle matches the new list. Keep the actual paint order intact.
+3. Order within each block is unchanged, so only overlaps between blocks can be affected by the swap. Round bounds outwards to whole pixels within the output. Take the bounding box of the block with fewer items and add its intersections with each rectangle in the other block to the damage. This can include gaps inside the box.
+4. If the swap fails to match or either remaining block contains Blur or Transition, use the existing positional comparison and insertion/removal handling. Keep time-dependent invalidation, blur dependency expansion and independent cursor history.
+
+Matching takes O(n) time and O(1) extra space. Repeated rectangles can make the first split miss a valid swap. Reversing every window or moving another item during a focus change also showed no savings. The ID prototype reduced damage in those cases. Even with unique IDs supplied up front, constructing a `HashMap` and checking inverted pairs on every update cost extra CPU time.
+
+### Seven methods on a focus change
+
+| Method | Damage in px | CPU ns/update |
+|---|---:|---:|
+| Baseline index comparison | 614,400 | 4,432 |
+| Greedy match with 8-item lookahead | 63,472 | 1,368 |
+| Match rectangles at both ends only | 614,400 | 4,405 |
+| Match both ends and swap two blocks | 4,064 | 1,652 |
+| Hold up to 8 unmatched old items | 4,064 | 6,086 |
+| Detect a moved subsequence | 4,064 | 1,852 |
+| Match by ID and check inverted pairs | 4,064 | 6,755 |
+
+### Conditions and all 20 cases
+
+A single CPU benchmark binary used the drawing items, damage calculation and history from `a8aa3d5`, omitting GPU resources. It ran on logical CPU 20 of a Core Ultra 9 285K, compiled with rustc 1.100.1 and `-C opt-level=3 -C target-cpu=native`.
+
+- The virtual output was 3840×2160. The default scene had ten 320×192 windows in a row with 32 px gaps and four 2 px border items per window. The 80-window case used ten columns and eight rows. Insertion and removal involved one bordered window immediately after the first window. A patch updated 16×16 px in a separate texture.
+- Timing covered `Layer::update` after preparing the previous snapshot. Each interval used ten batches of 64 updates, or four batches of 16 for 80 windows. Each run rotated the method order across seven intervals and took the median. The tables report the median of three runs.
+- Pixel counts sum the area of the current generation’s `Region`. Accumulated damage for older targets, whole-frame time, GPU time and energy remain unmeasured. Adoption is pending.
+
+| Case | Baseline px | Two blocks px | ID px | Baseline ns | Two blocks ns | ID ns |
+|---|---:|---:|---:|---:|---:|---:|
+| Raise, no borders | 614,400 | 0 | 0 | 836 | 167 | 486 |
+| Undo raise, no borders | 614,400 | 0 | 0 | 758 | 167 | 484 |
+| No borders, 32 px overlap | 559,104 | 6,144 | 6,144 | 600 | 189 | 513 |
+| Raise, unchanged borders | 614,400 | 0 | 0 | 4,460 | 1,102 | 6,684 |
+| Focus change | 614,400 | 4,064 | 4,064 | 4,432 | 1,652 | 6,755 |
+| Undo focus change | 614,400 | 4,064 | 4,064 | 3,792 | 1,647 | 3,338 |
+| Focus, 32 px overlap | 559,104 | 63,472 | 63,472 | 3,184 | 1,695 | 6,884 |
+| Focus, 7 child items | 614,400 | 4,064 | 4,064 | 4,617 | 1,800 | 13,158 |
+| Focus, 16 child items | 614,400 | 4,064 | 4,064 | 5,453 | 1,982 | 21,151 |
+| No changes | 0 | 0 | 0 | 569 | 568 | 567 |
+| 16×16 patch | 324 | 324 | 324 | 1,150 | 1,117 | 1,157 |
+| Insert 5 items | 61,440 | 61,440 | 61,440 | 1,017 | 1,020 | 1,003 |
+| Remove 5 items + patch | 614,400 | 61,764 | 61,764 | 3,954 | 1,327 | 6,504 |
+| Insert 5 items + patch | 614,400 | 61,764 | 61,764 | 3,526 | 1,354 | 2,190 |
+| Focus + patch | 614,400 | 4,388 | 4,388 | 4,413 | 1,965 | 7,063 |
+| Above + move another item 1 px | 614,720 | 614,720 | 66,148 | 4,421 | 4,436 | 7,050 |
+| Swap windows 2 and 9 | 122,880 | 122,880 | 0 | 1,316 | 1,350 | 8,361 |
+| Reverse all windows | 614,400 | 614,400 | 0 | 4,762 | 4,776 | 24,890 |
+| Shift all items 1 px right | 616,320 | 616,320 | 616,320 | 4,513 | 4,477 | 5,437 |
+| Focus, 80 windows | 5,242,880 | 4,064 | 4,064 | 57,533 | 10,190 | 82,773 |
+
+### Checking for missed changes
+
+A 12-pixel one-dimensional model used five item types, including different colors in identical rectangles and a simplified blur with a two-pixel radius. Lists of length 0–4 with repetition gave 781 lists and 609,961 transitions. Both methods covered every changed reference pixel. The prototype covered fewer pixels in 6,822 cases, the same number in 603,139 and more in zero. Running the same transitions through the implemented `Frame::capture_damage` also found zero missed changes.
+
+<a id="draw-order-gpu"></a>
+## 8. Offscreen composition after paint order changes (#128)
+
+`a8aa3d5` → `e34f32e` (`opt/draw-order-damage`). The renderer alternated between the two scene states on one target with the 4K layout from the [previous section](#draw-order). Patches updated 16×16 px of the last window. The Release binaries ran on logical CPU 20 of a Core Ultra 9 285K with an RTX 4070 SUPER and driver 620.85.02. Each case used 60 warm-up frames followed by 300 measured frames. Six paired runs alternated which binary ran first.
+
+| Case | Redraw px | Draw calls | CPU recording p95 µs | GPU p95 µs |
+|---|---:|---:|---:|---:|
+| Focus change | 614,400 → 4,064 | 50 → 16 | 20.55 → 12.49 | 9.14 → 4.56 |
+| Focus, 32 px overlap | 559,104 → 63,472 | 50 → 22 | 12.03 → 11.39 | 8.58 → 4.54 |
+| Raise, unchanged borders | 614,400 → 0 | 50 → 0 | 20.55 → 3.21 | 9.15 → 0.06 |
+| Insert/remove + patch | 614,400 → 61,764 | 47.5 → 3.5 | 20.42 → 7.21 | 11.14 → 5.89 |
+| Patch only | 324 → 324 | 1 → 1 | 5.41 → 5.44 | 5.07 → 5.06 |
+| Shift all items 1 px | 616,320 → 616,320 | 50 → 50 | 20.68 → 20.73 | 9.47 → 9.49 |
+| Reverse all windows | 614,400 → 614,400 | 50 → 50 | 20.97 → 21.06 | 9.10 → 9.18 |
+| Focus, 80 windows | 5,242,880 → 4,064 | 400 → 16 | 121.59 → 30.80 | 42.18 → 4.48 |
+
+Each column reports the median of six runs. Per run, pixels and draw calls are frame averages and times are p95. CPU timing spans composition preparation through command recording. GPU timing uses timestamp queries. Both times decreased in all six pairs for focus changes. A patch alone, a pan and a full reversal produced the same redraw areas and showed no speedup.
+
+The [offscreen suite](../../crates/axial-renderer/examples/offscreen.rs) exercised translucent overlap, different colors at identical bounds, targets of different ages, simultaneous insertion and recoloring, and reordering an item with disjoint blur regions. Every pixel matched a full repaint in all four orientations. Timing runs disabled readback and validation. Input-to-presentation latency and energy remain unmeasured, so adoption is pending.
