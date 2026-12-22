@@ -27,7 +27,9 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 `settings` and the terminal command `axial info` share one regular window per Wayland display. `settings` restores the existing editor and keeps the current page. Close the window before switching configuration files.
 
-`reload` requests a live configuration reload. Both `settings` and `reload` take no arguments. Core checks panel ownership before executing any WMC session command. The external `wmc` control interface rejects all three.
+`debug damage` toggles the [damage overlay](guide/testing.md#comparing-performance) on the physical Viewport where the panel opened. It starts off and does not persist across sessions.
+
+`reload` requests a live configuration reload. Both `settings` and `reload` take no arguments. Core checks panel ownership before executing any WMC session command. The external `wmc` control interface rejects all session commands.
 
 <a id="panel"></a>
 ## Expanding panel
@@ -118,6 +120,6 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 
 The UI communicates over inherited private pipes using one JSON object per line. Core binds the session to the Seat and Viewport at launch. When placement state changes, Core advances the revision and sends the stacking order, parent relationships, Viewport and Grid. The UI previews the command and submits its text, the displayed revision and the history limit.
 
-For window commands, Core rejects a stale preview, sends the new state and reason, and waits for confirmation. The local panel commands `info`, `settings` and `reload` use the latest state of the invoking Seat even if another Seat has just changed the layout. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
+For window commands, Core rejects a stale preview, sends the new state and reason, and waits for confirmation. The local panel commands `info`, `settings`, `reload` and `debug damage` use the latest state of the invoking Seat even if another Seat has just changed the layout. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
 
 Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` is the resulting Rect with unchanged dimensions. When a modal child takes focus, `move` reveals that child. No layout tree is retained.

@@ -42,6 +42,18 @@ pub fn complete_command(
         return Vec::new();
     }
     let cursor = cursor - offset;
+    if command == "debug" {
+        return "damage"
+            .starts_with(args[..cursor].trim_start())
+            .then(|| Candidate {
+                range: offset..input.len(),
+                label: "damage".into(),
+                reference: "damage".into(),
+                id: 0,
+            })
+            .into_iter()
+            .collect();
+    }
     let mut target = args;
     if matches!(command, "resize" | "place") {
         let mut parser = super::Parser::new(args);
@@ -350,6 +362,7 @@ mod tests {
                 "disconnect",
                 "kill",
                 "info",
+                "debug",
                 "settings",
                 "reload",
             ]
@@ -364,6 +377,7 @@ mod tests {
             ("di", "disconnect "),
             ("ki", "kill "),
             ("in", "info "),
+            ("de", "debug "),
             ("se", "settings"),
             ("rel", "reload"),
         ] {

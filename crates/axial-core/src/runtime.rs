@@ -653,6 +653,7 @@ impl<W: WindowManager> Runtime<W> {
         list: &crate::draw::DrawList,
         time: f32,
         local: bool,
+        debug_front: Option<RenderTargetId>,
     ) -> Result<()> {
         let destination = self
             .control
@@ -675,7 +676,8 @@ impl<W: WindowManager> Runtime<W> {
                     .composition
             }
         };
-        let frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
+        let mut frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
+        frame.debug_front = debug_front;
         let regions = self
             .control
             .copy_regions(source, frame.revision, |old| frame.capture_damage(old));
@@ -712,7 +714,7 @@ impl<W: WindowManager> Runtime<W> {
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
-            self.submit_image(source, target, &list, time, false)?;
+            self.submit_image(source, target, &list, time, false, None)?;
             self.control
                 .begin_window_frame(&list.visible, &callbacks.physical);
             Ok(())
@@ -1370,7 +1372,20 @@ impl<W: WindowManager> Runtime<W> {
                         scene.composition = Default::default();
                         scene.camera = camera;
                     }
-                    self.submit_image(source, target, &list, time, local)
+                    let front = if scene.debug_damage
+                        && !locked
+                        && !local
+                        && !gpu_copy
+                        && (copy.is_none() || self.control.screenshot_only(source))
+                    {
+                        output
+                            .as_deref()
+                            .and_then(|kms| kms.front_target(output_id))
+                            .map(|slot| screens[output_id].targets[slot])
+                    } else {
+                        None
+                    };
+                    self.submit_image(source, target, &list, time, local, front)
                 });
                 match submission {
                     Ok(()) => {

@@ -111,12 +111,14 @@ impl Renderer {
         let started = frame.started;
         let nonlocal = frame.nonlocal;
         let local = nonlocal.is_none();
-        let redraw = frame.redraw(target);
+        let front = frame.debug_front.map(|id| &self.targets[&id]);
+        let (redraw, marks) = frame.redraw(target, front, copy.is_some());
+        let overlay = marks.as_deref().unwrap_or_default();
         let mut textures = Vec::new();
-        let mut draws = Vec::with_capacity(items.len());
+        let mut draws = Vec::with_capacity(items.len() + overlay.len());
         let mut slots = HashMap::new();
         let mut aliases = Vec::new();
-        for item in items {
+        items.iter().chain(overlay).try_for_each(|item| -> Result<()> {
             let texture = self.validate_item(item)?;
             if matches!(&copy, Some(CopyTo::Dmabuf(dst, _)) if dst.image.view == texture.image.view)
             {
@@ -134,7 +136,7 @@ impl Renderer {
                 1
             };
             if mask == 0 {
-                continue;
+                return Ok(());
             }
             let index = slots.entry(texture.image.view).or_insert_with(|| {
                 textures.push(Rc::clone(texture));
@@ -154,7 +156,8 @@ impl Renderer {
                 slot: *index,
                 mask,
             });
-        }
+            Ok(())
+        })?;
 
         let destination = match &copy {
             Some(CopyTo::Dmabuf(dst, _)) => {
@@ -274,6 +277,7 @@ impl Renderer {
             self.in_flight = Some(Submission {
                 target: id,
                 revision: Some(frame.revision),
+                marks,
                 _image: target_image,
                 textures,
                 readback,

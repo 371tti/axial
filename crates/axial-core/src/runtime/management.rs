@@ -299,6 +299,14 @@ impl<W: WindowManager> Runtime<W> {
             }
             PlanKind::Session(SessionCommand::Settings) => self.open_settings(state)?,
             PlanKind::Session(SessionCommand::Reload) => self.reload = true,
+            PlanKind::Session(SessionCommand::DebugDamage) => {
+                if self.desktop.output_for(state.viewport).is_none() {
+                    return Err("Damage display requires a physical output".into());
+                }
+                let scene = &mut self.desktop.viewport_mut(state.viewport).scene;
+                scene.debug_damage = !scene.debug_damage;
+                self.desktop.dirty |= Damage::OUTPUT;
+            }
             _ => {}
         }
         self.management

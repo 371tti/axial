@@ -105,6 +105,7 @@ pub(super) struct Cursor<'a> {
 #[derive(Default)]
 pub(super) struct Scene {
     pub composition: axial_renderer::Composition,
+    pub debug_damage: bool,
     pub camera: Option<crate::Camera>,
     pub normal: HashSet<WlSurface>,
     pub previews: HashSet<WlSurface>,

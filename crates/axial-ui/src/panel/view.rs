@@ -288,6 +288,7 @@ fn candidate(
             "settings" => icons::SETTINGS,
             "info" => icons::INFO,
             "reload" => icons::REFRESH,
+            "debug" | "damage" => icons::BUG_REPORT,
             _ => icons::KEYBOARD_TAB,
         }
     };

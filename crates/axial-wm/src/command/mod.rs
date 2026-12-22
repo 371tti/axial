@@ -28,7 +28,7 @@ pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
         .into_iter()
         .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(["info"])
+        .chain(["info", "debug"])
         .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
 }
 
@@ -88,6 +88,11 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
     let kind = if let Some(action) = no_arg_command(verb) {
         parser.end()?;
         PlanKind::Session(action)
+    } else if verb == "debug" {
+        if input[parser.i..].trim() != "damage" {
+            return Err("Expected debug damage".into());
+        }
+        PlanKind::Session(SessionCommand::DebugDamage)
     } else if verb == "info" {
         let id = parser.window()?;
         parser.end()?;
@@ -458,6 +463,19 @@ mod tests {
             let input = format!("{verb} ");
             assert!(complete_command(&input, input.len(), &state.windows, &[]).is_empty());
         }
+    }
+
+    #[test]
+    fn damage_toggle_is_local_and_never_completes_a_window() {
+        let state = state();
+        let input = "debug damage";
+        let plan = resolve_execution(input, &state, Some(state.revision)).expect("debug command");
+        assert_eq!(plan.kind, PlanKind::Session(SessionCommand::DebugDamage));
+        assert!(resolve_execution(input, &state, None).is_err());
+        assert!(resolve("debug damage #12", &state).is_err());
+        let choices = complete_command("debug d", 7, &state.windows, &[]);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].reference, "damage");
     }
 
     #[test]

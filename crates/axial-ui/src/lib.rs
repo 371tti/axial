@@ -26,6 +26,7 @@ pub fn command_help(verb: &str) -> Option<&'static str> {
         "info" => "Inspect a window, its seats, viewports and process",
         "settings" => "Edit appearance, motion, viewport and input",
         "reload" => "Reload the running session’s settings",
+        "debug" | "damage" => "Toggle damage and redraw regions on this display",
         _ => return None,
     })
 }

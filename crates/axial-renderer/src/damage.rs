@@ -2,6 +2,7 @@ use ash::vk;
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::VecDeque,
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -88,6 +89,8 @@ pub struct Frame<'a> {
     pub(super) started: Option<std::time::Instant>,
     pub(super) damage_rects: usize,
     pub revision: Revision,
+    /// When visualizing damage, compare against the image currently on screen.
+    pub debug_front: Option<super::RenderTargetId>,
 }
 
 // Retain geometry and immutable blur regions, never a texture or its buffer lease.
@@ -246,6 +249,11 @@ impl Area {
     pub fn pixels(self) -> u64 {
         let [l, t, r, b] = self.0;
         u64::from(r - l) * u64::from(b - t)
+    }
+
+    fn quad(self) -> [f32; 4] {
+        let [l, t, r, b] = self.0;
+        [l, t, r - l, b - t].map(|v| v as f32)
     }
 }
 
@@ -474,6 +482,7 @@ impl Composition {
         let revision = (self.content.history.revision, cursor);
         Frame {
             id,
+            debug_front: None,
             damage_rects,
             items,
             source: self,
@@ -533,10 +542,70 @@ impl Frame<'_> {
         self.damage(previous).0
     }
 
-    pub(super) fn redraw(&self, target: &RenderTarget) -> Region {
+    pub(super) fn redraw(
+        &self,
+        target: &RenderTarget,
+        front: Option<&RenderTarget>,
+        screenshot: bool,
+    ) -> (Region, Option<Rc<[DrawItem]>>) {
         let mut areas = self.damage(target.revision);
+        self.expand_blur(&mut areas);
+        // Freeze the ordinary redraw before adding the cost of clearing old
+        // marks. Screenshots reuse the displayed quads, not the copy's damage.
+        let marks = front.and_then(|front| {
+            if screenshot {
+                front.revision?;
+                front.marks.clone()
+            } else {
+                Self::marks(self.damage(front.revision), &areas)
+            }
+        });
+        if marks.is_some() || target.marks.is_some() {
+            // A screenshot can be rendered to a different, up-to-date image.
+            // Reconstruct the scene under both sets of marks before blending.
+            for item in marks
+                .iter()
+                .chain(&target.marks)
+                .flat_map(|items| items.iter())
+            {
+                if let Some(area) = bounds(self.source.extent, item.rect) {
+                    areas.include(area);
+                }
+            }
+            self.expand_blur(&mut areas);
+        }
+        for rect in &mut areas.0 {
+            *rect = target.rotate(Area(*rect)).0;
+        }
+        (areas, marks)
+    }
+
+    #[cold]
+    fn marks(changed: Region, redraw: &Region) -> Option<Rc<[DrawItem]>> {
+        use super::{Decoration, RoundedClip};
+        let mut overlay = Vec::with_capacity(changed.0.len() + redraw.0.len());
+        for area in changed.iter() {
+            overlay.push(DrawItem::new(
+                area.quad(),
+                Content::Solid([0., 0.05, 0.18, 0.18]),
+            ));
+        }
+        for area in redraw.iter() {
+            let frame = area.quad();
+            let border = Content::Decoration(Decoration::solid([1., 0.24, 0., 1.]));
+            let mut item = DrawItem::new(frame, border);
+            item.clip = Some(RoundedClip {
+                frame,
+                corners: [0.; 4],
+            });
+            overlay.push(item);
+        }
+        (!overlay.is_empty()).then(|| overlay.into())
+    }
+
+    fn expand_blur(&self, areas: &mut Region) {
         if areas.0.is_empty() {
-            return areas;
+            return;
         }
         // A redraw reconstructs the entire input of each intersecting blur.
         // Expanded areas can also touch blurs lower in the paint order.
@@ -549,10 +618,5 @@ impl Frame<'_> {
         {
             areas.include(footprints.swap_remove(i));
         }
-
-        for rect in &mut areas.0 {
-            *rect = target.rotate(Area(*rect)).0;
-        }
-        areas
     }
 }

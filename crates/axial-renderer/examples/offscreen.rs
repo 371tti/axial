@@ -284,6 +284,51 @@ fn check_order(renderer: &mut Renderer, ids: [RenderTargetId; 2]) -> Result<(), 
     check(ids[1], &items, 5 * 5 + 3 * 3)
 }
 
+// Walk one small window across two buffers, then capture the last marks on
+// a third image. Neither erasure nor a screenshot may feed the next revision.
+fn check_debug_damage(renderer: &mut Renderer) -> Result<(), Box<dyn Error>> {
+    let ids = [RenderTargetId::FIRST, RenderTargetId::SECOND];
+    let mut scene = axial_renderer::Composition::default();
+    let mut window = DrawItem::new([0., 0., 12., 12.], Content::Solid([0., 0., 0., 1.]));
+    for id in ids {
+        renderer.render_offscreen(&mut scene, id, std::slice::from_ref(&window), 0.)?;
+    }
+    for step in 1..=4 {
+        window.rect[0] = (step * 20) as f32;
+        let mut frame = scene.prepare(renderer, ids[step % 2], std::slice::from_ref(&window), None);
+        frame.debug_front = Some(ids[1 - step % 2]);
+        renderer.render(frame, 0.)?;
+        while renderer.poll_completion()?.is_none() {
+            std::thread::yield_now();
+        }
+    }
+    let capture = renderer.create_offscreen([147, 103])?;
+    let items = [window];
+    let mut frame = scene.prepare(renderer, capture, &items, None);
+    frame.debug_front = Some(ids[0]);
+    renderer.read_regions(frame, 0., None)?;
+    let copy = readback(renderer)?;
+    renderer.with_readback(copy, |_, parts| {
+        let pixels = parts[0].1.as_chunks::<4>().0;
+        let at = |x: usize| pixels[6 * 147 + x];
+        assert_eq!(at(20), [0, 0, 0, 255]); // erasure only
+        assert!(at(40)[2] > 240 && at(46)[0] == 0); // redraw only
+        assert!(at(66)[0] > 80 && at(86)[0] > 80); // previous and current positions
+    })?;
+    for id in [capture, ids[0], ids[1]] {
+        let clean = renderer.render_offscreen(&mut scene, id, &items, 0.)?;
+        assert!(
+            clean
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
+    }
+    renderer.remove_offscreen(capture);
+    Ok(())
+}
+
 // Compare every pixel with a fresh full repaint. Alternating the two targets
 // makes each one retain a different old window and cursor position.
 fn check_damage() -> Result<(), Box<dyn Error>> {
@@ -291,6 +336,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     use axial_renderer::Rotation::*;
     let mut renderer = Renderer::new(147, 103, None)?;
     renderer.enable_timing()?;
+    check_debug_damage(&mut renderer)?;
     check_capture(&mut renderer)?;
     let sample =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shaders/focus.slang");

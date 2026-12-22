@@ -885,6 +885,16 @@ impl WaylandControl {
         self.state.copies.gpu.as_ref()?.destination.as_ref()
     }
 
+    // A readback shared with a streaming client must stay free of debug marks.
+    pub fn screenshot_only(&self, source: CaptureSource) -> bool {
+        self.state
+            .copies
+            .submitted
+            .iter()
+            .filter(|r| r.viewport == source)
+            .all(|r| matches!(r.frame, CopyFrame::Wlr(..)))
+    }
+
     // Only for a rejected submission. A pending flip can still own the SHM
     // recipients on this output while an unrelated DMA-BUF copy fails.
     pub fn fail_copy(&mut self, source: CaptureSource) {

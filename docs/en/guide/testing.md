@@ -133,6 +133,10 @@ Repeat in alternating order under the same conditions. Compare J for equal work 
 
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
+**Damage overlay** — On a physical display, press **Mod + /**, enter `debug damage` and press **Enter**. Repeat to turn it off. Light blue shows changes since the previous displayed frame. Orange outlines show the normal redraw area, including buffer reuse and blur. The last marks stay visible while idle.
+
+Print Screen (grim) includes the displayed marks unless the screenshot shares a readback with a stream. Turn the overlay off before measuring performance because drawing and clearing it adds work.
+
 **Benchmarks** use `--stats-csv run.csv` instead of `--stats`. Existing files are never overwritten. Repeat the same actions in a release build, exclude warm-up and compare each Viewport and action separately. Record the Vulkan device, driver and selection reason from stderr, plus the DRM card and connector for physical outputs.
 
 Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals between `start` and `end` without events count as zero. No timer is scheduled for measurement. Empty fields are unavailable or inapplicable.

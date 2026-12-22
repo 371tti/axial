@@ -122,6 +122,7 @@ pub enum SessionCommand {
     Info(u64),
     Settings,
     Reload,
+    DebugDamage,
 }
 
 impl Plan {

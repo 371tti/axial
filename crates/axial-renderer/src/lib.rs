@@ -287,6 +287,7 @@ enum CopyTo {
 
 struct Submission {
     revision: Option<Revision>,
+    marks: Option<Rc<[DrawItem]>>,
     target: RenderTargetId,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
@@ -332,6 +333,7 @@ impl RenderTarget {
             image: Rc::new(Image::target(gpu, extent, buffer)?),
             rotation: Rotation::Normal,
             revision: None,
+            marks: None,
             layout: vk::ImageLayout::UNDEFINED,
         })
     }
@@ -364,6 +366,8 @@ impl RenderTarget {
 
 struct RenderTarget {
     revision: Option<Revision>,
+    // Only this image needs to erase its previous diagnostic overlay.
+    marks: Option<Rc<[DrawItem]>>,
     rotation: Rotation,
     image: Rc<Image>,
     layout: vk::ImageLayout,
@@ -935,18 +939,21 @@ impl Renderer {
                 None,
             )?
         };
+        // The built-in overlay shares a single white texture, even if every
+        // scene item already uses a distinct image.
+        let sets = MAX_DRAW_ITEMS as u32 + 1;
         let pool_sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLED_IMAGE)
-                .descriptor_count(MAX_DRAW_ITEMS as u32),
+                .descriptor_count(sets),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLER)
-                .descriptor_count(MAX_DRAW_ITEMS as u32),
+                .descriptor_count(sets),
         ];
         self.descriptor_pool = unsafe {
             device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(MAX_DRAW_ITEMS as u32)
+                    .max_sets(sets)
                     .pool_sizes(&pool_sizes),
                 None,
             )?
@@ -1095,10 +1102,12 @@ impl Renderer {
             .in_flight
             .take()
             .expect("completion requires a pending submission");
-        self.targets
+        let target = self
+            .targets
             .get_mut(&submission.target)
-            .expect("pending target")
-            .revision = submission.revision;
+            .expect("pending target");
+        target.revision = submission.revision;
+        target.marks = submission.marks;
         // Retain one completed upload within the renderer-owned memory budget.
         const MAX_SPARE_STAGING_BYTES: u64 = 4 * 1024 * 1024;
         for texture in &submission.textures {

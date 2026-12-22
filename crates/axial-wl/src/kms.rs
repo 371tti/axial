@@ -530,6 +530,10 @@ impl KmsOutput {
         self.outputs.get(output)?.scanout.available()
     }
 
+    pub fn front_target(&self, output: usize) -> Option<usize> {
+        self.outputs[output].scanout.front
+    }
+
     pub fn present(&mut self, index: usize, target: usize) -> io::Result<()> {
         if !self.is_active() {
             return Err(io::Error::other(
