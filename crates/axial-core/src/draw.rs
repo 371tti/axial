@@ -25,17 +25,16 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SurfaceBounds {
-    x0: i64,
-    y0: i64,
-    x1: i64,
-    y1: i64,
-}
+pub(super) struct SurfaceBounds(Rectangle<i64, Logical>);
 
 impl SurfaceBounds {
     // Subsurface bounds can span more than the xdg_toplevel size range.
     pub(super) fn size(self) -> [u32; 2] {
-        [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
+        [self.0.size.w, self.0.size.h].map(|n| n.min(i64::from(i32::MAX)) as u32)
+    }
+
+    fn offset(self, [x, y]: [i64; 2]) -> [i64; 2] {
+        [x - self.0.loc.x, y - self.0.loc.y]
     }
 }
 
@@ -171,6 +170,18 @@ struct Projection {
 }
 
 impl Projection {
+    fn unscaled(position: [f64; 2]) -> Self {
+        Self {
+            position,
+            scale: [1.; 2],
+        }
+    }
+
+    fn surface(self, content: &Surface) -> [f64; 4] {
+        self.offset(content.origin.map(i64::from))
+            .rect(content.size.map(f64::from))
+    }
+
     fn window([x, y, w, h]: [f64; 4], size: [u32; 2]) -> Result<Self> {
         let scale = [w / f64::from(size[0]), h / f64::from(size[1])];
         if !x.is_finite() || !y.is_finite() || !scale.iter().all(|&v| v.is_finite() && v > 0.) {
@@ -408,14 +419,7 @@ enum Source<'a> {
     Solid([f32; 4]),
     Guide(Decoration),
     Surface(
-        &'a WindowPlacement,
-        &'a WlSurface,
-        &'a Surface,
-        Projection,
-        &'a SurfaceData,
-    ),
-    Layer(
-        &'a WlSurface,
+        Owner<'a>,
         &'a WlSurface,
         &'a Surface,
         Projection,
@@ -423,15 +427,26 @@ enum Source<'a> {
     ),
 }
 
+enum Owner<'a> {
+    Window(&'a WindowPlacement),
+    Layer(&'a WlSurface),
+}
+
 impl Desktop {
     /// Walk front to back. A true return stops at the first hit or error.
     /// A missing ancestor buffer unmaps its entire subsurface branch.
-    fn tree(
+    fn tree<E>(
         &self,
         root: &WlSurface,
         origin: [i64; 2],
-        mut visit: impl FnMut(&WlSurface, &Surface, [i64; 2], &SurfaceData) -> bool,
-    ) {
+        mut visit: impl FnMut(
+            &WlSurface,
+            &Surface,
+            [i64; 2],
+            &SurfaceData,
+        ) -> std::result::Result<bool, E>,
+    ) -> std::result::Result<bool, E> {
+        let mut result = Ok(false);
         let stopped = Cell::new(false);
         with_surface_tree_downward(
             root,
@@ -451,38 +466,26 @@ impl Desktop {
                 if let Some(content) = self.surfaces.get(surface)
                     && let Some(origin) = surface_origin(data, *parent)
                 {
-                    stopped.set(visit(surface, content, origin, data));
+                    result = visit(surface, content, origin, data);
+                    stopped.set(!matches!(result, Ok(false)));
                 }
             },
             |_, _, _| !stopped.get(),
         );
+        result
     }
 
     pub(super) fn geometry(&self, root: &WlSurface) -> Option<SurfaceBounds> {
         if !root.is_alive() || !self.surfaces.contains_key(root) {
             return None;
         }
-        let mut bounds: Option<SurfaceBounds> = None;
-        self.tree(root, [0; 2], |_, content, origin, _| {
-            let x0 = origin[0] + i64::from(content.origin[0]);
-            let y0 = origin[1] + i64::from(content.origin[1]);
-            let rect = SurfaceBounds {
-                x0,
-                y0,
-                x1: x0 + i64::from(content.size[0]),
-                y1: y0 + i64::from(content.size[1]),
-            };
-            bounds = Some(if let Some(b) = bounds {
-                SurfaceBounds {
-                    x0: b.x0.min(x0),
-                    y0: b.y0.min(y0),
-                    x1: b.x1.max(rect.x1),
-                    y1: b.y1.max(rect.y1),
-                }
-            } else {
-                rect
-            });
-            false
+        let mut bounds: Option<Rectangle<i64, Logical>> = None;
+        let Ok(_) = self.tree::<std::convert::Infallible>(root, [0; 2], |_, content, [x, y], _| {
+            let [dx, dy] = content.origin.map(i64::from);
+            let [w, h] = content.size.map(i64::from);
+            let rect = Rectangle::new((x + dx, y + dy).into(), (w, h).into());
+            bounds = Some(bounds.map_or(rect, |b| b.merge(rect)));
+            Ok(false)
         });
         let bounds = bounds?;
         let geometry = with_states(root, |s| {
@@ -491,19 +494,13 @@ impl Desktop {
                 .current()
                 .geometry
         });
-        if let Some(g) = geometry {
-            let (x, y) = (i64::from(g.loc.x), i64::from(g.loc.y));
-            let clipped = SurfaceBounds {
-                x0: x.max(bounds.x0),
-                y0: y.max(bounds.y0),
-                x1: (x + i64::from(g.size.w)).min(bounds.x1),
-                y1: (y + i64::from(g.size.h)).min(bounds.y1),
-            };
-            if clipped.x0 < clipped.x1 && clipped.y0 < clipped.y1 {
-                return Some(clipped);
-            }
-        }
-        Some(bounds)
+        let clipped = geometry.and_then(|g| {
+            bounds.intersection(Rectangle::new(
+                (i64::from(g.loc.x), i64::from(g.loc.y)).into(),
+                (i64::from(g.size.w), i64::from(g.size.h)).into(),
+            ))
+        });
+        Some(SurfaceBounds(clipped.unwrap_or(bounds)))
     }
 
     /// XDG constrains a popup in the parent's window geometry. Use the
@@ -638,7 +635,6 @@ impl Desktop {
                                 }
                             }
                         }
-                        let mut result = Ok(false);
                         let mut order = 0;
                         self.tree(root, origin, |surface, content, local, state| {
                             let anchor = projection.offset(local);
@@ -655,7 +651,7 @@ impl Desktop {
                             let mut element = part.element(
                                 offset,
                                 content.size,
-                                Source::Surface(w, surface, content, anchor, state),
+                                Source::Surface(Owner::Window(w), surface, content, anchor, state),
                             );
                             if root != window {
                                 // Popups and IME candidates can extend beyond their parent.
@@ -670,15 +666,13 @@ impl Desktop {
                                 )
                             {
                                 if drawing {
-                                    return false;
+                                    return Ok(false);
                                 }
                                 // Preserve an existing grab on a fully clipped child.
                                 element.rect[2] = 0.;
                             }
-                            result = visit(element);
-                            !matches!(result, Ok(false))
-                        });
-                        result
+                            visit(element)
+                        })
                     };
                     // PopupManager returns the topmost popup first. Its offset is
                     // already relative to the toplevel's window geometry.
@@ -696,23 +690,23 @@ impl Desktop {
                             };
                             let cursor = ime.text_input_rectangle();
                             let Some(origin) = projection.candidate_origin(
-                                [
-                                    pos[0] + i64::from(cursor.loc.x) - parent.x0,
-                                    pos[1] + i64::from(cursor.loc.y) - parent.y0,
-                                ],
+                                parent.offset([
+                                    pos[0] + i64::from(cursor.loc.x),
+                                    pos[1] + i64::from(cursor.loc.y),
+                                ]),
                                 i64::from(cursor.size.h.max(0)),
-                                [g.x1 - g.x0, g.y1 - g.y0],
+                                [g.0.size.w, g.0.size.h],
                                 extent,
                             ) else {
                                 continue;
                             };
                             pos = origin;
                         }
-                        if tree(root, [pos[0] - g.x0, pos[1] - g.y0])? {
+                        if tree(root, g.offset(pos))? {
                             return Ok(());
                         }
                     }
-                    if tree(window, [-geometry.x0, -geometry.y0])? {
+                    if tree(window, geometry.offset([0; 2]))? {
                         return Ok(());
                     }
                 }
@@ -742,33 +736,31 @@ impl Desktop {
             if matches!(layer.layer(), Layer::Top | Layer::Overlay) != front {
                 continue;
             }
-            let projection = Projection {
-                position: position.map(f64::from),
-                scale: [1.; 2],
-            };
+            let projection = Projection::unscaled(position.map(f64::from));
             let mut tree = |root: &WlSurface, origin: [i64; 2]| {
-                let mut result = Ok(false);
                 self.tree(root, origin, |surface, content, local, state| {
                     let anchor = projection.offset(local);
-                    result = visit(Element {
+                    visit(Element {
                         crop: None,
                         clip: None,
-                        rect: anchor
-                            .offset(content.origin.map(i64::from))
-                            .rect(content.size.map(f64::from)),
+                        rect: anchor.surface(content),
                         transition: None,
                         effect: Effect::default(),
                         scale: 1.,
-                        source: Source::Layer(layer.wl_surface(), surface, content, anchor, state),
-                    });
-                    !matches!(result, Ok(false))
-                });
-                result
+                        source: Source::Surface(
+                            Owner::Layer(layer.wl_surface()),
+                            surface,
+                            content,
+                            anchor,
+                            state,
+                        ),
+                    })
+                })
             };
             for (popup, at) in PopupManager::popups_for_surface(layer.wl_surface()) {
                 let root = popup.wl_surface();
                 if let Some(g) = self.geometry(root)
-                    && tree(root, [i64::from(at.x) - g.x0, i64::from(at.y) - g.y0])?
+                    && tree(root, g.offset([at.x.into(), at.y.into()]))?
                 {
                     return Ok(true);
                 }
@@ -815,8 +807,7 @@ impl Desktop {
                 return Ok(false);
             }
             match element.source {
-                Source::Surface(_, surface, content, _, state)
-                | Source::Layer(_, surface, content, _, state) => {
+                Source::Surface(_, surface, content, _, state) => {
                     if content.opacity == 0. {
                         return Ok(false);
                     }
@@ -920,12 +911,12 @@ impl Desktop {
             }
             let (window, layer, surface, anchor, state) = match element.source {
                 Source::Solid(_) => return Ok(grab.is_none()),
-                Source::Surface(w, surface, _, anchor, state)
+                Source::Surface(Owner::Window(w), surface, _, anchor, state)
                     if w.accepts_input || grab.is_some() =>
                 {
                     (Some(w.window), None, surface, anchor, state)
                 }
-                Source::Layer(root, surface, _, anchor, state)
+                Source::Surface(Owner::Layer(root), surface, _, anchor, state)
                     if axial_wl::accepts_layer_input(root, seat) =>
                 {
                     (None, Some(root), surface, anchor, state)
@@ -1040,28 +1031,18 @@ impl Desktop {
                             .expect("Wayland surface state lock is not poisoned")
                             .hotspot
                     });
-                    let mut result = Ok(());
+                    let projection = Projection::unscaled(pointer);
                     self.tree(
                         root,
                         [-i64::from(hotspot.x), -i64::from(hotspot.y)],
-                        |surface, content, local, _| {
-                            let rect = Projection {
-                                position: pointer,
-                                scale: [1.; 2],
+                        |surface, content, local, _| -> Result<bool> {
+                            let rect = projection.offset(local).rect(content.size.map(f64::from));
+                            if let Some(rect) = visible_rect(rect, 1., effect, extent)? {
+                                list.surface(surface, content, rect);
                             }
-                            .offset(local)
-                            .rect(content.size.map(f64::from));
-                            match visible_rect(rect, 1., effect, extent) {
-                                Ok(Some(rect)) => {
-                                    list.surface(surface, content, rect);
-                                }
-                                Ok(None) => {}
-                                Err(e) => result = Err(e),
-                            }
-                            result.is_err()
+                            Ok(false)
                         },
-                    );
-                    result?;
+                    )?;
                 }
             }
             if list.items.len() > start
@@ -1083,34 +1064,29 @@ impl Desktop {
         let g = self.geometry(root).ok_or("unmapped capture target")?;
         let mut list = DrawList::default();
         let mut cursor = None;
-        self.tree(root, [-g.x0, -g.y0], |surface, content, local, _| {
-            let p = Projection {
-                position: local.map(|v| v as f64),
-                scale: [1.; 2],
-            };
-            let rect = p
-                .offset(content.origin.map(i64::from))
-                .rect(content.size.map(f64::from));
-            if rect[0] + rect[2] <= 0.
-                || rect[1] + rect[3] <= 0.
-                || rect[0] >= g.size()[0] as f64
-                || rect[1] >= g.size()[1] as f64
-            {
-                return false;
-            }
-            if let Some(hit) = &hit
-                && hit.surface == *surface
-            {
-                cursor = Some(Cursor {
-                    position: [0, 1].map(|i| p.position[i] + hit.local[i]),
-                    image: &self.cursor,
-                    sprites: &self.local_cursors,
-                    tag: None,
-                });
-            }
-            list.surface(surface, content, rect.map(|v| v as f32));
-            false
-        });
+        self.tree(
+            root,
+            g.offset([0; 2]),
+            |surface, content, local, _| -> Result<bool> {
+                let p = Projection::unscaled(local.map(|v| v as f64));
+                let rect = p.surface(content);
+                if outside(rect, g.size(), 0.) {
+                    return Ok(false);
+                }
+                if let Some(hit) = &hit
+                    && hit.surface == *surface
+                {
+                    cursor = Some(Cursor {
+                        position: [0, 1].map(|i| p.position[i] + hit.local[i]),
+                        image: &self.cursor,
+                        sprites: &self.local_cursors,
+                        tag: None,
+                    });
+                }
+                list.surface(surface, content, rect.map(|v| v as f32));
+                Ok(false)
+            },
+        )?;
         list.items.reverse();
         if hit.is_some() {
             self.draw_cursors(&mut list, g.size(), cursor.into_iter())?;
@@ -1149,9 +1125,8 @@ impl Desktop {
                 return Ok(false);
             };
             let preview = match &element.source {
-                Source::Surface(window, ..) if limit_previews => {
-                    let [x, y, w, h] = window.target_rect(layout.normal);
-                    x + w <= 0. || y + h <= 0. || x >= extent[0] as f64 || y >= extent[1] as f64
+                Source::Surface(Owner::Window(window), ..) if limit_previews => {
+                    outside(window.target_rect(layout.normal), extent, 0.)
                 }
                 _ => false,
             };
@@ -1180,8 +1155,7 @@ impl Desktop {
                     Content::Texture(image.texture.clone(), image.opacity),
                     image.uv,
                 ),
-                Source::Surface(_, surface, content, _, _)
-                | Source::Layer(_, surface, content, _, _) => {
+                Source::Surface(_, surface, content, _, _) => {
                     if preview {
                         list.previews.insert(surface.clone());
                     } else {
@@ -1295,6 +1269,13 @@ fn inside_window(clip: RoundedClip<f64>, pointer: [f64; 2]) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
+fn outside([x, y, w, h]: [f64; 4], viewport: [u32; 2], pad: f64) -> bool {
+    x + w + pad <= 0.
+        || y + h + pad <= 0.
+        || x - pad >= f64::from(viewport[0])
+        || y - pad >= f64::from(viewport[1])
+}
+
 fn visible_rect(
     rect: [f64; 4],
     scale: f64,
@@ -1311,11 +1292,7 @@ fn visible_rect(
         if !pad.is_finite() || pad < 0. {
             return Err("invalid visual bounds".into());
         }
-        if x + w + pad <= 0.
-            || y + h + pad <= 0.
-            || x - pad >= f64::from(viewport[0])
-            || y - pad >= f64::from(viewport[1])
-        {
+        if outside(rect, viewport, pad) {
             return Ok(None);
         }
     }
