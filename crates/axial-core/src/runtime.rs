@@ -395,9 +395,7 @@ pub fn run<W: WindowManager + 'static>(
             );
         }
     }
-    if let Err(error) = rt.clients.connect_input_method(&mut rt.control) {
-        eprintln!("axial: cannot connect Fcitx5: {error}");
-    }
+    rt.connect_input_methods();
     rt.clients.set_rd(options.rd_server, &mut rt.notifications);
     if !options.shell.is_empty() {
         rt.clients

@@ -41,7 +41,7 @@ pub(in crate::wayland) fn register(handle: &DisplayHandle) {
 
 bind_global!(Manager, |client| client
     .get_data::<super::ClientState>()
-    .is_some_and(|s| s.capture.get().is_none() && s.layer.is_none()));
+    .is_some_and(|s| s.capture.get().is_none() && s.binding.is_none()));
 
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(

@@ -296,7 +296,11 @@ impl Clients {
         self.spawn_for(viewer, control)
     }
 
-    pub fn connect_input_method(&mut self, control: &mut WaylandControl) -> Result<()> {
+    pub fn connect_input_method(
+        &mut self,
+        control: &mut WaylandControl,
+        index: usize,
+    ) -> Result<()> {
         if self.im_module.as_deref() != Some(OsStr::new("fcitx")) {
             return Ok(());
         }
@@ -314,7 +318,7 @@ impl Clients {
             "org.fcitx.Fcitx.Controller1.OpenWaylandConnectionSocket",
             "0",
         ])
-        .stdin(control.input_method_socket()?)
+        .stdin(control.input_method_socket(index)?)
         .stdout(Stdio::null());
         self.spawn(cmd)?;
         Ok(())

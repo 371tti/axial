@@ -66,14 +66,13 @@ Axial manages preallocation of Seats, lending them to connections, and assigning
 For external exposure, prefer an existing Wayland protocol that guarantees delivery to the authorized Seat. Do not bring source-specific protocols or connection methods into common processing.
 
 <a id="ime-seat"></a>
-### Per-Seat IME isolation (#127, planned)
+### Per-Seat IME isolation
 
-Keep input mode, preedit text, candidate selection and modifiers independent for each source Seat. A local user should be able to type Latin characters while two RD users compose and commit Japanese text in separate fields. Share dictionaries and learning data.
+When an application enables `text-input-v3` on the source Seat, Axial connects it to that Seat’s `input-method-v2`. One Fcitx5 process shares dictionaries and learning data. Use `ShareInputState=No` in Fcitx5 for separate input modes. Axial leaves the user’s settings unchanged.
 
-- **Connections.** Give one Fcitx5 process a dedicated Wayland connection for each Seat using the IME. Reuse [WMC’s Seat visibility rules](#connections-using-one-seat-for-input) to expose only the owner’s `wl_seat` and restrict the input method and virtual keyboard to that Seat. RD uses the existing key delivery path.
-- **Composition lifetime.** Anchor candidates and deliver commits to the field focused by that Seat. Moving or switching Viewports alone must preserve composition if the field stays focused. On Seat release, cancel unfinished composition and release grabs. Reject commits and keys from the old connection after reassignment.
-- **Input paths.** Prefer `text-input-v3` with `input-method-v2` where supported. Verify isolation with Fcitx5’s `ShareInputState=No`. Axial must leave the user’s Fcitx5 settings unchanged.
-- **Scope.** Test GTK and Qt modules that connect directly to Fcitx5 over D-Bus separately. For single-Seat applications, deliver input only from the Seat in control. Concurrent composition in the same field is outside the guarantee.
+- **Connections.** Axial provides a private Wayland connection at startup for each fixed Seat and on claim for each pooled Seat. [WMC’s Seat visibility rules](#connections-using-one-seat-for-input) expose only the owner’s `wl_seat`, restricting the input method and virtual keyboard to that Seat. View-only connections receive no IME.
+- **Composition lifetime.** Candidates and commits follow the field focused by that Seat. Moving or switching Viewports preserves composition when the same field stays focused. Returning a pooled Seat closes its private connection, cancels unfinished composition and releases grabs. Its next user gets a new connection.
+- **Scope.** Axial never commits text to another Seat’s field when the source Seat has no active field. The GTK and Qt `fcitx` modules connect directly to Fcitx5 over D-Bus, outside this isolation. Simultaneous composition in the same field is also outside the guarantee.
 
 <a id="ime-routing"></a>
 ### RD key and IME routing (#44 and #45, under investigation)
@@ -95,7 +94,7 @@ Core determines which Seat may operate the target. WL delivers events to the cli
 | Layer with an owner Seat | Use the owner of the dedicated connection managed by Core. For [WMC](wmc.md#panel), use the launching Seat from the first keyboard focus. Other Seats cannot claim the Layer by clicking. |
 | Unowned Layer or session lock | Keep normal per-Seat delivery. Neither Overlay placement nor exclusive keyboard mode grants ownership. |
 
-- Limit a dedicated connection to one owner Seat and target Viewport. At launch, Core records the owner Seat and output on the connection and passes it to the child through `WAYLAND_SOCKET`. Client-supplied names and output choices confer no authority. Exclude the Layer from focus and hit testing for other Seats so they can continue using the same Viewport.
+- Limit a dedicated panel connection to one owner Seat and target Viewport. At launch, Core records the owner Seat and output on the connection and passes it to the child through `WAYLAND_SOCKET`. Client-supplied names and output choices confer no authority. Exclude the Layer from focus and hit testing for other Seats so they can continue using the same Viewport.
 - Advertise only the owner's `wl_seat` on the dedicated connection. Bind Smithay’s actual Seat so keyboard, pointer, text input and clipboard use the same Seat regardless of the order devices are created.
 - For ordinary connections with one Seat's devices, forward only events from the authorized source. With no device, do not queue or replay events. With devices on multiple Seats, use native per-Seat delivery.
 - Mapping the Layer and creating devices can occur in either order. Once both are ready and the Layer has focus, deliver `enter` and modifier state before the first key. On handoff send `leave` on the old route first. Deliver key, modifier and pointer events only once.

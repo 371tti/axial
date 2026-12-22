@@ -9,7 +9,7 @@ use smithay::{
         },
         wayland_protocols_misc::zwp_input_method_v2::server::{
             zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2 as Grab,
-            zwp_input_method_manager_v2::{self as methods, ZwpInputMethodManagerV2 as Methods},
+            zwp_input_method_manager_v2::ZwpInputMethodManagerV2 as Methods,
             zwp_input_method_v2::{self as method, ZwpInputMethodV2 as Method},
             zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2 as Popup,
         },
@@ -190,22 +190,8 @@ impl Dispatch<Text, ()> for ProtocolState {
 delegate_global_dispatch!(ProtocolState: [Methods: InputMethodManagerGlobalData] => IM);
 delegate_dispatch!(ProtocolState: [Grab: InputMethodKeyboardUserData<Self>] => IM);
 delegate_dispatch!(ProtocolState: [Popup: InputMethodPopupSurfaceUserData] => IM);
-impl Dispatch<Methods, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        manager: &Methods,
-        req: methods::Request,
-        data: &(),
-        display: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let methods::Request::GetInputMethod { ref seat, .. } = req {
-            state.register_ime_device::<Method>(client, seat);
-        }
-        <IM as Dispatch<_, _, Self>>::request(state, client, manager, req, data, display, init);
-    }
-}
+delegate_dispatch!(ProtocolState: [Methods: ()] => IM);
+
 impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -216,30 +202,29 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        if let Some(seat) = state.ime_devices.get(&object.id()) {
-            match &req {
-                method::Request::SetPreeditString { text, .. } => {
-                    state
-                        .text
-                        .edits
-                        .entry(seat.clone())
-                        .or_default()
-                        .pending_preedit = !text.is_empty();
-                }
-                method::Request::CommitString { .. }
-                | method::Request::DeleteSurroundingText { .. } => {
-                    state.text.edits.entry(seat.clone()).or_default();
-                }
-                // Each commit replaces the preedit, even without an explicit clear.
-                method::Request::Commit { .. } => {
-                    if let Some(edit) = state.text.edits.get_mut(seat)
-                        && !std::mem::take(&mut edit.pending_preedit)
-                    {
-                        state.text.edits.remove(seat);
-                    }
-                }
-                _ => {}
+        let seat = &state.routes[&client.id()].source;
+        match &req {
+            method::Request::SetPreeditString { text, .. } => {
+                state
+                    .text
+                    .edits
+                    .entry(seat.clone())
+                    .or_default()
+                    .pending_preedit = !text.is_empty();
             }
+            method::Request::CommitString { .. }
+            | method::Request::DeleteSurroundingText { .. } => {
+                state.text.edits.entry(seat.clone()).or_default();
+            }
+            // Each commit replaces the preedit, even without an explicit clear.
+            method::Request::Commit { .. } => {
+                if let Some(edit) = state.text.edits.get_mut(seat)
+                    && !std::mem::take(&mut edit.pending_preedit)
+                {
+                    state.text.edits.remove(seat);
+                }
+            }
+            _ => {}
         }
         <IM as Dispatch<_, _, Self>>::request(state, client, object, req, data, display, init);
     }
@@ -249,8 +234,8 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         object: &Method,
         data: &InputMethodUserData<Self>,
     ) {
-        if let Some(seat) = state.ime_devices.remove(&object.id()) {
-            state.text.edits.remove(&seat);
+        if let Some(route) = state.routes.get(&client) {
+            state.text.edits.remove(&route.source);
         }
         <IM as Dispatch<_, _, Self>>::destroyed(state, client, object, data);
     }

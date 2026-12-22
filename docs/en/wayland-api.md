@@ -997,7 +997,7 @@ Shares identifiers with Stable tablet-v2.
 
 ### text-input-unstable-v3
 
-Exposed to applications when the IME socket is initialized.
+Available to applications even without an IME connection. Committing text requires an enabled field on the source Seat.
 
 - [x] `zwp_text_input_v3` Communicates application text-input state to the input method.
 - [x] `zwp_text_input_manager_v3` Creates text-input objects.
@@ -1334,7 +1334,7 @@ Version 1 for single-viewport capture connections and, with `--screencopy`, `/us
 
 ### input-method-unstable-v2
 
-Limited to trusted IMEs on the dedicated socket.
+Limited to the [private connection for each Seat](wayland.md#ime-seat). Only the owner’s `wl_seat` is visible.
 
 - [x] `zwp_input_method_v2` Provides an input method that composes text in cooperation with the text input target.
 - [x] `zwp_input_popup_surface_v2` Represents a popup used by an input method for candidate display and similar purposes.
@@ -1370,7 +1370,7 @@ Limited to trusted IMEs on the dedicated socket.
 
 ### virtual-keyboard-unstable-v1
 
-Limited to trusted IMEs on the dedicated socket.
+Limited to the [private connection for each Seat](wayland.md#ime-seat). Only the owner’s `wl_seat` is visible.
 
 - [x] `zwp_virtual_keyboard_v1` Sends input equivalent to a physical keyboard from a virtual keyboard.
 - [x] `zwp_virtual_keyboard_manager_v1` Creates a virtual keyboard input object.

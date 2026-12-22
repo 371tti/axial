@@ -168,7 +168,7 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(seat);
         self.control.release_grabs(time);
         self.control.reset_activation();
-        self.control.release_routes();
+        self.control.release_routes(axial_wl::RouteChange::Reset);
         let input = &mut self.inputs[seat];
         input.prefix = None;
         input.last_hit = None;

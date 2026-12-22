@@ -26,13 +26,33 @@ use smithay::{
         WaylandFocus,
     },
 };
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    io,
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    sync::Arc,
+};
 
 type Input = Seat<ProtocolState>;
 
-// A private panel can only use its owner. Publish one wl_seat for it and let
-// Smithay bind the actual owner, so every seat-scoped protocol (including
-// text-input and data-device) gets exactly the same native seat resource.
+pub(super) struct Binding {
+    pub seat: usize,
+    pub role: SeatRole,
+}
+
+pub(super) enum SeatRole {
+    Layer(smithay::output::Output),
+    InputMethod,
+}
+
+pub enum RouteChange {
+    Viewport,
+    Reset,
+    ReturnSeat,
+}
+
+// Publish a single wl_seat on private connections. Smithay binds the actual
+// owner, so all seat-scoped protocols receive the same native seat resource.
 struct OwnedSeat;
 
 pub(super) fn register_owned_seat(display: &DisplayHandle) {
@@ -44,7 +64,7 @@ pub(super) fn register_owned_seat(display: &DisplayHandle) {
 impl GlobalHandler<ProtocolState> for OwnedSeat {
     fn can_view(&self, _: ClientId, data: &Arc<dyn ClientData>, _: GlobalId) -> bool {
         data.downcast_ref::<ClientState>()
-            .is_some_and(|c| c.layer.is_some())
+            .is_some_and(|c| c.binding.is_some())
     }
 
     fn bind(
@@ -70,7 +90,7 @@ impl GlobalDispatch<WlSeat, SeatGlobalData<Self>> for ProtocolState {
     fn can_view(client: Client, _: &SeatGlobalData<Self>) -> bool {
         client
             .get_data::<ClientState>()
-            .is_none_or(|data| data.layer.is_none())
+            .is_none_or(|data| data.binding.is_none())
     }
 
     fn bind(
@@ -135,7 +155,7 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
 #[derive(Clone)]
 pub(super) struct Route {
     client: Client,
-    source: Input,
+    pub(super) source: Input,
     wire: Input,
 }
 
@@ -166,20 +186,21 @@ impl WaylandControl {
         &mut self,
         viewport: usize,
         physical: Option<usize>,
-    ) -> std::io::Result<std::os::fd::OwnedFd> {
+    ) -> io::Result<OwnedFd> {
         let output = self.layer_output(viewport, physical).clone();
-        let (server, peer) = std::os::unix::net::UnixStream::pair()?;
+        self.owned_socket(self.selected, SeatRole::Layer(output))
+    }
+
+    pub(super) fn owned_socket(&mut self, seat: usize, role: SeatRole) -> io::Result<OwnedFd> {
+        let (server, peer) = UnixStream::pair()?;
         let client = self.state.display.insert_client(
             server,
-            std::sync::Arc::new(ClientState {
-                layer: Some(super::layer::Owner {
-                    seat: self.selected,
-                    output,
-                }),
+            Arc::new(ClientState {
+                binding: Some(Binding { seat, role }),
                 ..Default::default()
             }),
         )?;
-        let source = self.inputs[self.selected].clone();
+        let source = self.inputs[seat].clone();
         self.clients.push_back(client.id());
         self.state.routes.insert(
             client.id(),
@@ -226,7 +247,12 @@ impl WaylandControl {
         {
             return true;
         }
-        if let Some(route) = self.state.routes.get(&client.id()).filter(|r| r.fixed()) {
+        if let Some(route) = self
+            .state
+            .routes
+            .get(&client.id())
+            .filter(|r| r.role().is_some())
+        {
             return route.source == self.inputs[self.selected];
         }
         let Some(wire) = self.single_input(&client) else {
@@ -295,16 +321,21 @@ impl WaylandControl {
         true
     }
 
-    pub fn release_routes(&mut self) {
+    pub fn release_routes(&mut self, change: RouteChange) {
         let released: Vec<_> = self
             .state
             .routes
             .iter()
             .filter(|(_, r)| r.source == self.inputs[self.selected])
+            .filter(|(_, r)| match r.role() {
+                Some(SeatRole::Layer(_)) => true,
+                Some(SeatRole::InputMethod) => matches!(change, RouteChange::ReturnSeat),
+                None => !matches!(change, RouteChange::Viewport),
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for client in released {
-            if self.state.routes[&client].fixed() {
+            if self.state.routes[&client].role().is_some() {
                 self.disconnect(client, super::DisconnectReason::ConnectionClosed);
             } else {
                 self.state.end_route(&client);
@@ -316,9 +347,8 @@ impl WaylandControl {
         let Some(route) = self.state.routes.get(id) else {
             return;
         };
-        // A click route ends when the single-device Seat disappears. A
-        // private panel always binds its owner, even after releasing devices.
-        if !route.fixed()
+        // Releasing devices can end a click route, never a private binding.
+        if route.role().is_none()
             && self
                 .single_input(&route.client)
                 .is_none_or(|i| self.inputs[i] != route.wire)
@@ -366,12 +396,13 @@ impl ProtocolState {
 }
 
 impl Route {
-    fn fixed(&self) -> bool {
+    fn role(&self) -> Option<&SeatRole> {
         self.client
             .get_data::<ClientState>()
             .expect("registered client")
-            .layer
-            .is_some()
+            .binding
+            .as_ref()
+            .map(|owner| &owner.role)
     }
 
     fn keyboard_enter(&self) {

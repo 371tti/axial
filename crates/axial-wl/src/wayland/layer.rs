@@ -17,18 +17,13 @@ use smithay::{
     },
 };
 
-use super::{ClientState, ProtocolState, WlEvent};
-
-pub(super) struct Owner {
-    pub seat: usize,
-    pub output: smithay::output::Output,
-}
+use super::{ClientState, ProtocolState, WlEvent, routing::SeatRole};
 
 /// Authority comes from the private connection, never from a namespace or PID.
 pub fn accepts_layer_input(root: &WlSurface, seat: usize) -> bool {
     root.client().is_some_and(|c| {
         c.get_data::<ClientState>()
-            .is_some_and(|data| data.layer.as_ref().is_none_or(|owner| owner.seat == seat))
+            .is_some_and(|data| data.binding.as_ref().is_none_or(|owner| owner.seat == seat))
     })
 }
 
@@ -55,10 +50,13 @@ impl WlrLayerShellHandler for ProtocolState {
         let Some(client) = surface.wl_surface().client() else {
             return;
         };
-        let bound = client
-            .get_data::<ClientState>()
-            .and_then(|s| s.layer.as_ref())
-            .map(|owner| &owner.output);
+        let bound =
+            client
+                .get_data::<ClientState>()
+                .and_then(|s| match &s.binding.as_ref()?.role {
+                    SeatRole::Layer(output) => Some(output),
+                    SeatRole::InputMethod => None,
+                });
         let Some(output) = if let Some(target) = bound {
             output
                 .as_ref()

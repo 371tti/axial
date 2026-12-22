@@ -543,15 +543,22 @@ fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = test_server("DP-5-Viewport")?;
-    let peer = server.input_method_socket()?;
+    server.add_seat("other", &Default::default())?;
+    let panel = server.layer_socket(0, Some(0))?;
+    let (_panel, _, _, panel) = registry_for(&mut server, panel.into())?;
+    let peer = server.input_method_socket(0)?;
     let (_ime, _, _, ime) = registry_for(&mut server, peer.into())?;
     let (_app, _, _, app) = connect(&mut server, &socket, &path)?;
+    assert_eq!(app.seats.len(), 2);
+    assert_eq!(ime.seats.len(), 1);
+    assert!(!ime.globals.contains_key("ext_session_lock_manager_v1"));
     assert!(app.globals.contains_key("zwp_text_input_manager_v3"));
     for name in [
         "zwp_input_method_manager_v2",
         "zwp_virtual_keyboard_manager_v1",
     ] {
         assert!(ime.globals.contains_key(name));
+        assert!(!panel.globals.contains_key(name));
         assert!(!app.globals.contains_key(name));
     }
     Ok(())
@@ -673,24 +680,15 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
 
     // An IME returns unconsumed keys via the source virtual keyboard. The
     // app only has a keyboard on the wire seat. The other source is inactive.
-    let peer = server.input_method_socket()?;
-    let (ime, iq, reg, globals) = registry_for(&mut server, peer.into())?;
-    let manager: VirtualKeys = reg.bind(
-        globals.globals["zwp_virtual_keyboard_manager_v1"],
-        1,
-        &iq,
-        (),
-    );
     let (fd, size) = client.keymap.as_ref().expect("wire keymap");
-    for (i, name) in globals.seats.iter().enumerate() {
-        let seat: wl_seat::WlSeat = reg.bind(*name, 5, &iq, ());
-        let vk = manager.create_virtual_keyboard(&seat, &iq, ());
+    for i in 0..2 {
+        let (ime, vk) = virtual_keyboard(&mut server, i)?;
         vk.keymap(1, fd.as_fd(), *size);
         vk.key(8, 40 + i as u32, 1);
         vk.key(9, 40 + i as u32, 0);
+        ime.flush()?;
+        server.dispatch();
     }
-    ime.flush()?;
-    server.dispatch();
     sync(&mut server, &mut client)?;
     assert_eq!(client.key_devices, [second_keyboard.id().protocol_id(); 4]);
     assert_eq!([client.keys[2].0, client.keys[3].0], [40; 2]);
@@ -862,7 +860,7 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
                 (next, "key")
             ]
         );
-        server.release_routes();
+        server.release_routes(axial_wl::RouteChange::Viewport);
         assert!(server.mapped_layers(0, Some(0)).is_empty());
     }
     Ok(())
@@ -2947,13 +2945,32 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
 delegate_noop!(Client: ignore VirtualKeys);
 delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
 
+fn virtual_keyboard(
+    server: &mut WaylandControl,
+    index: usize,
+) -> Result<(Connection, ZwpVirtualKeyboardV1)> {
+    let peer = server.input_method_socket(index)?;
+    let (conn, qh, registry, client) = registry_for(server, peer.into())?;
+    assert_eq!(client.seats.len(), 1);
+    let manager: VirtualKeys = registry.bind(
+        client.globals["zwp_virtual_keyboard_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let seat: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
+    Ok((conn, manager.create_virtual_keyboard(&seat, &qh, ())))
+}
+
 #[test]
 fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
     server.set_seat_source(1, Some(CaptureSource::Virtual(7)));
-    let peer = server.input_method_socket()?;
-    let (conn, _, registry, mut client) = registry_for(&mut server, peer.into())?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
     let mut queue = conn.new_event_queue::<Client>();
     let qh = queue.handle();
     let mut sync = |server: &mut WaylandControl, client: &mut Client| -> Result<()> {
@@ -2965,12 +2982,6 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
         queue.dispatch_pending(client)?;
         Ok(())
     };
-    let manager: VirtualKeys = registry.bind(
-        client.globals["zwp_virtual_keyboard_manager_v1"],
-        1,
-        &qh,
-        (),
-    );
     let locks: Manager = registry.bind(client.globals["ext_session_lock_manager_v1"], 1, &qh, ());
     let comp: wl_compositor::WlCompositor =
         registry.bind(client.globals["wl_compositor"], 5, &qh, ());
@@ -2979,10 +2990,7 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
     window.commit();
     let keyboards = [0, 1].map(|i| {
         let seat: wl_seat::WlSeat = registry.bind(client.seats[i], 5, &qh, ());
-        (
-            seat.get_keyboard(&qh, ()),
-            manager.create_virtual_keyboard(&seat, &qh, ()),
-        )
+        seat.get_keyboard(&qh, ())
     });
     sync(&mut server, &mut client)?;
     let surface = std::iter::from_fn(|| server.next_event())
@@ -2996,18 +3004,25 @@ fn locked_ime_only_forwards_keys_to_independent_seats() -> Result<()> {
         .keymap
         .take()
         .expect("test client must receive its keymap");
-    for (i, (_, vk)) in keyboards.iter().enumerate() {
+    sync(&mut server, &mut client)?;
+    let imes = [
+        virtual_keyboard(&mut server, 0)?,
+        virtual_keyboard(&mut server, 1)?,
+    ];
+    for (i, (ime, vk)) in imes.iter().enumerate() {
         server.select_seat(i);
         server.focus(Some(surface.clone()));
         vk.keymap(1, fd.as_fd(), size);
         vk.key(1, 30, 1);
         vk.key(2, 30, 0);
+        ime.flush()?;
     }
     sync(&mut server, &mut client)?;
     assert!(server.locked());
-    assert_eq!(client.key_devices, [keyboards[1].0.id().protocol_id(); 2]);
+    assert_eq!(client.key_devices, [keyboards[1].id().protocol_id(); 2]);
     server.set_seat_source(1, None);
-    keyboards[1].1.key(3, 30, 1);
+    imes[1].1.key(3, 30, 1);
+    imes[1].0.flush()?;
     sync(&mut server, &mut client)?;
     assert_eq!(client.key_devices.len(), 2);
     Ok(())
@@ -3020,9 +3035,11 @@ mod text_input {
         zwp_text_input_v3::{self as text, ZwpTextInputV3 as Text},
     };
     use wayland_protocols_misc::zwp_input_method_v2::client::{
+        zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2 as Grab,
         zwp_input_method_manager_v2::ZwpInputMethodManagerV2 as MethodManager,
         zwp_input_method_v2::ZwpInputMethodV2 as Method,
     };
+    delegate_noop!(Client: ignore Grab);
     delegate_noop!(Client: ignore MethodManager);
     delegate_noop!(Client: ignore Method);
     delegate_noop!(Client: ignore TextManager);
@@ -3047,6 +3064,47 @@ mod text_input {
         }
     }
 
+    fn input_method(server: &mut WaylandControl, index: usize) -> Result<(Connection, Method)> {
+        let peer = server.input_method_socket(index)?;
+        let (conn, qh, registry, client) = registry_for(server, peer.into())?;
+        let manager: MethodManager =
+            registry.bind(client.globals["zwp_input_method_manager_v2"], 1, &qh, ());
+        let seat: wl_seat::WlSeat = registry.bind(client.seats[0], 5, &qh, ());
+        let method = manager.get_input_method(&seat, &qh, ());
+        conn.flush()?;
+        server.dispatch();
+        Ok((conn, method))
+    }
+
+    #[test]
+    fn ime_grab_lasts_until_its_seat_is_returned() -> Result<()> {
+        use axial_wl::RouteChange;
+        let mut server = test_server("test")?;
+        server.add_seat("reserved", &Default::default())?;
+        let grab = |server: &mut WaylandControl, index| -> Result<Connection> {
+            let (conn, method) = input_method(server, index)?;
+            let _grab = method.grab_keyboard(&conn.new_event_queue::<Client>().handle(), ());
+            conn.flush()?;
+            server.dispatch();
+            server.select_seat(index);
+            assert!(server.any_keyboard_grab());
+            Ok(conn)
+        };
+        let _local = grab(&mut server, 0)?;
+        let old = grab(&mut server, 1)?;
+        server.release_routes(RouteChange::Viewport);
+        assert!(server.any_keyboard_grab());
+        server.release_routes(RouteChange::ReturnSeat);
+        assert!(!server.any_keyboard_grab());
+        server.select_seat(0);
+        assert!(server.any_keyboard_grab());
+        let _next = grab(&mut server, 1)?;
+        old.display()
+            .sync(&old.new_event_queue::<Client>().handle(), 0);
+        assert!(old.flush().is_err());
+        Ok(())
+    }
+
     #[test]
     fn commit_targets_only_the_enabled_field_on_the_selected_seat() -> Result<()> {
         check_field(false)?;
@@ -3060,15 +3118,7 @@ mod text_input {
         let mut server = test_server("test")?;
         server.add_seat("other", &Default::default())?;
         let ime = if with_ime {
-            let peer = server.input_method_socket()?;
-            let (conn, qh, registry, client) = registry_for(&mut server, peer.into())?;
-            let manager: MethodManager =
-                registry.bind(client.globals["zwp_input_method_manager_v2"], 1, &qh, ());
-            let seat: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
-            let method = manager.get_input_method(&seat, &qh, ());
-            conn.flush()?;
-            server.dispatch();
-            Some((conn, method))
+            Some(input_method(&mut server, 1)?)
         } else {
             None
         };

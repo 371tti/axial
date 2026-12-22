@@ -14,7 +14,7 @@ use std::{
 };
 
 use axial_renderer::{FrameReadback, TextureRef};
-use axial_wl::CaptureSource;
+use axial_wl::{CaptureSource, RouteChange};
 use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 use smithay::{
@@ -348,6 +348,18 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
+    pub(super) fn connect_input_methods(&mut self) {
+        for index in 0..self.controls.pool_start.unwrap_or(self.inputs.len()) {
+            self.connect_input_method(index);
+        }
+    }
+
+    fn connect_input_method(&mut self, index: usize) {
+        if let Err(error) = self.clients.connect_input_method(&mut self.control, index) {
+            eprintln!("axial: cannot connect Fcitx5 for seat {index}: {error}");
+        }
+    }
+
     fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) -> Result<()> {
         if index != 0 {
             self.controls.seats[index].tag =
@@ -516,20 +528,28 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn refresh_agent_focus(&mut self) {
         for index in 1..self.controls.seats.len() {
-            let agent = &mut self.controls.seats[index];
-            let Some(id) = agent.viewport else { continue };
-            let view = &self.desktop.views[&id];
+            let Some(id) = self.controls.seats[index].viewport else {
+                continue;
+            };
             self.control.select_seat(index);
             if !self.control.keyboard_is_grabbed() {
-                agent.focus = agent.focus.take().filter(|root| {
-                    self.desktop.surfaces.contains_key(root)
-                        && (self.desktop.id(root).is_some() || view.focusable_layer(root, index))
-                });
-                let target = view.exclusive_layer(index).or_else(|| agent.focus.clone());
-                self.set_focus(target);
+                self.focus_on_viewport(index, id);
             }
         }
         self.control.select_seat(0);
+    }
+
+    // Never send a leave/enter pair just because the camera changed. It would
+    // cancel composition in a field which still owns keyboard focus.
+    fn focus_on_viewport(&mut self, index: usize, id: usize) {
+        let agent = &mut self.controls.seats[index];
+        let view = &self.desktop.views[&id];
+        agent.focus = agent.focus.take().filter(|root| {
+            self.desktop.surfaces.contains_key(root)
+                && (self.desktop.id(root).is_some() || view.focusable_layer(root, index))
+        });
+        let target = view.exclusive_layer(index).or_else(|| agent.focus.clone());
+        self.set_focus(target);
     }
 
     pub(super) fn seat_viewport(&self, index: usize) -> usize {
@@ -714,10 +734,8 @@ impl<W: WindowManager> Runtime<W> {
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
         let seat = &self.controls.seats[index];
-        if self.controls.pool_start.is_some_and(|start| index >= start)
-            && seat.owner.is_none()
-            && !line.is_empty()
-        {
+        let pooled = self.controls.pool_start.is_some_and(|start| index >= start);
+        if pooled && seat.owner.is_none() && !line.is_empty() {
             let name = line.strip_prefix("claim ").unwrap_or("");
             let reply = if !valid_name(name)
                 || self
@@ -728,6 +746,7 @@ impl<W: WindowManager> Runtime<W> {
             {
                 "ERR expected claim NAME with a unique name".into()
             } else {
+                self.connect_input_method(index);
                 let seat = &mut self.controls.seats[index];
                 seat.owner = Some(name.into());
                 format!("OK {}", seat.name)
@@ -753,15 +772,18 @@ impl<W: WindowManager> Runtime<W> {
         let old = seat.viewport;
         self.control.select_seat(index);
         let result = self.command(index, line);
-        if line.is_empty() || self.controls.seats[index].viewport != old {
-            self.management.disconnect(
-                index,
-                index >= self.controls.pool_start.unwrap_or(usize::MAX),
-            );
+        let viewport = self.controls.seats[index].viewport;
+        if line.is_empty() || viewport != old {
+            self.management.disconnect(index, pooled);
             self.clients.forget_seat(index);
             self.window_seats.retain(|_, seat| *seat != index);
             self.control.reset_activation();
-            self.control.release_routes();
+            self.control
+                .release_routes(match (line.is_empty(), pooled, viewport) {
+                    (true, true, _) => RouteChange::ReturnSeat,
+                    (false, _, Some(_)) => RouteChange::Viewport,
+                    _ => RouteChange::Reset,
+                });
         }
         self.control.select_seat(0);
         let reply = match result {
@@ -873,19 +895,19 @@ impl<W: WindowManager> Runtime<W> {
                 if target == seat.viewport {
                     return Ok(String::new());
                 }
-                self.set_focus(None);
+                if target.is_none() {
+                    seat.focus = None;
+                    self.set_focus(None);
+                }
                 self.assign_viewport(index, target)?;
                 let seat = &mut self.controls.seats[index];
-                seat.focus = None;
                 self.control.pointer_motion(seat.pointer, None, time, None);
                 self.desktop.dirty |= Damage::CURSOR;
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(time)?;
+                    self.focus_on_viewport(index, id);
                 }
-                self.set_focus(
-                    target.and_then(|id| self.desktop.views[&id].exclusive_layer(index)),
-                );
             }
             ("", []) => {
                 for button in std::mem::take(&mut seat.buttons) {

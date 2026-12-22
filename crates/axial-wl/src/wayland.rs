@@ -49,6 +49,7 @@ mod keystate;
 mod layer;
 mod layout;
 mod routing;
+pub use routing::RouteChange;
 mod screencopy;
 mod shm;
 mod surface;
@@ -248,7 +249,7 @@ struct ClientState {
     // Only accepted client sockets have a peer. Internal socketpairs belong to Axial.
     peer: Option<Result<OwnedFd, nix::errno::Errno>>,
     role: std::sync::OnceLock<ClientRole>,
-    layer: Option<layer::Owner>,
+    binding: Option<routing::Binding>,
     capture: std::sync::OnceLock<screencopy::Access>,
     compositor: CompositorClientState,
     surfaces: Arc<AtomicUsize>,
@@ -296,7 +297,6 @@ struct ProtocolState {
     foreign: foreign::Foreign,
     seats: SeatState<Self>,
     text: text::TextState,
-    ime_devices: HashMap<ObjectId, Seat<Self>>,
     independent_seats: HashSet<Seat<Self>>,
     routes: HashMap<ClientId, routing::Route>,
     pointer_enters: HashMap<Seat<Self>, warp::Enter>,
@@ -575,6 +575,7 @@ impl WaylandControl {
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, "seat0");
         routing::register_owned_seat(&handle);
+        ime::register(&handle);
         let keyboard =
             seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
@@ -628,7 +629,6 @@ impl WaylandControl {
             foreign: Default::default(),
             seats,
             text: Default::default(),
-            ime_devices: HashMap::new(),
             independent_seats: HashSet::new(),
             routes: HashMap::new(),
             pointer_enters: HashMap::new(),
@@ -1058,13 +1058,13 @@ impl WaylandControl {
             .display
             .backend_handle()
             .kill_client(client.clone(), reason);
-        self.state.routes.remove(&client);
         // Outside request dispatch, kill_client only marks the connection dead.
         // Run the backend destructors now, even if the peer never writes again.
         let _ = self
             .display
             .backend()
-            .dispatch_single_client(&mut self.state, client);
+            .dispatch_single_client(&mut self.state, client.clone());
+        self.state.routes.remove(&client);
     }
 
     pub fn next_event(&mut self) -> Option<WlEvent> {

@@ -997,7 +997,7 @@ Stable の tablet-v2 と共通の識別子。
 
 ### text-input-unstable-v3
 
-IME ソケット初期化時にアプリへ公開。
+IME 接続の有無にかかわらずアプリへ公開。文字の確定には入力元 Seat で有効な入力欄が必要。
 
 - [x] `zwp_text_input_v3` アプリのテキスト入力状態を入力メソッドへ伝える。
 - [x] `zwp_text_input_manager_v3` テキスト入力オブジェクトを作成する。
@@ -1334,7 +1334,7 @@ v1。単一 Viewport の取得専用接続と、`--screencopy` 有効時の `/us
 
 ### input-method-unstable-v2
 
-専用ソケット上の信頼済み IME に限定。
+[Seat ごとの専用接続](wayland.md#ime-seat)に限定。所有者の `wl_seat` だけを公開。
 
 - [x] `zwp_input_method_v2` テキスト入力対象と連携して文字を合成する入力メソッドを提供する。
 - [x] `zwp_input_popup_surface_v2` 入力メソッドの候補表示などに使うポップアップを表す。
@@ -1370,7 +1370,7 @@ v1。単一 Viewport の取得専用接続と、`--screencopy` 有効時の `/us
 
 ### virtual-keyboard-unstable-v1
 
-専用ソケット上の信頼済み IME に限定。
+[Seat ごとの専用接続](wayland.md#ime-seat)に限定。所有者の `wl_seat` だけを公開。
 
 - [x] `zwp_virtual_keyboard_v1` 仮想キーボードから物理キーボード相当の入力を送る。
 - [x] `zwp_virtual_keyboard_manager_v1` 仮想キーボード入力オブジェクトを作成する。
