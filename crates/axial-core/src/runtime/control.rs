@@ -935,11 +935,11 @@ impl<W: WindowManager> Runtime<W> {
                 if op == "windows" {
                     return Ok(serde_json::to_string(&state)?);
                 }
-                let plan =
-                    self.execute_command(&state, command.trim_start()[op.len()..].trim_start())?;
-                if matches!(plan.kind, axial_management::PlanKind::Session(_)) {
-                    return Err("session commands require the local command panel".into());
-                }
+                let plan = self.execute_command(
+                    &state,
+                    command.trim_start()[op.len()..].trim_start(),
+                    None,
+                )?;
                 return Ok(serde_json::to_string(&plan)?);
             }
             ("view" | "pan", [_, _]) | ("zoom", [_]) if !primary => {

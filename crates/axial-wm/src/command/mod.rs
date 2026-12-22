@@ -56,6 +56,25 @@ fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
     })
 }
 
+/// Only the local panel submits a preview. Session commands have no window targets.
+pub(super) fn resolve_execution(
+    input: &str,
+    state: &State,
+    preview: Option<u64>,
+) -> Result<Plan, String> {
+    let plan = resolve(input, state)?;
+    match (plan.kind, preview) {
+        (PlanKind::Session(_), None) => {
+            Err("session commands require the local command panel".into())
+        }
+        (PlanKind::Session(_), Some(_)) => Ok(plan),
+        (_, Some(revision)) if revision != state.revision => {
+            Err("Windows changed. Review the new preview and press Enter again.".into())
+        }
+        _ => Ok(plan),
+    }
+}
+
 /// Resolve against one snapshot, both for preview and for execution.
 /// Parsing a split computes its minimum grid span before its parent is measured.
 pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
@@ -434,6 +453,16 @@ mod tests {
             let input = format!("{verb} ");
             assert!(complete_command(&input, input.len(), &state.windows, &[]).is_empty());
         }
+    }
+
+    #[test]
+    fn stale_panel_can_reopen_settings_but_cannot_apply_window_commands() {
+        let state = state();
+        let stale = Some(state.revision - 1);
+        assert!(resolve_execution("settings", &state, stale).is_ok());
+        assert!(resolve_execution("settings", &state, None).is_err());
+        assert!(resolve_execution("kill #12", &state, stale).is_err());
+        assert!(resolve_execution("kill #12", &state, Some(state.revision)).is_ok());
     }
 
     fn state() -> State {

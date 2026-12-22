@@ -387,8 +387,9 @@ impl WindowManager for AxialWm {
         desktop: &DesktopView,
         state: &axial_management::State,
         command: &str,
+        preview: Option<u64>,
     ) -> Result<(axial_management::Plan, Vec<Action>), String> {
-        let plan = command::resolve(command, state)?;
+        let plan = command::resolve_execution(command, state, preview)?;
         let tiles = plan
             .tiles
             .iter()

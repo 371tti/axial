@@ -305,6 +305,7 @@ pub trait WindowManager {
         _desktop: &DesktopView,
         _state: &axial_management::State,
         _command: &str,
+        _preview: Option<u64>,
     ) -> std::result::Result<(axial_management::Plan, Vec<Action>), String> {
         unreachable!("only managers issuing Action::Management execute commands")
     }

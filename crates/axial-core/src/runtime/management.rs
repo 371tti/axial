@@ -204,10 +204,19 @@ impl<W: WindowManager> Runtime<W> {
         self.control.select_seat(selected);
     }
 
-    pub(super) fn execute_command(&mut self, state: &State, command: &str) -> Result<Plan> {
+    pub(super) fn execute_command(
+        &mut self,
+        state: &State,
+        command: &str,
+        preview: Option<u64>,
+    ) -> Result<Plan> {
         let view = self.desktop.view_for(&self.control, state.viewport);
-        let (plan, actions) = self.wm.execute_command(&view, state, command)?;
-        self.actions(actions)?;
+        let (plan, actions) = self.wm.execute_command(&view, state, command, preview)?;
+        if let PlanKind::Session(action) = plan.kind {
+            self.session_command(action, state)?;
+        } else {
+            self.actions(actions)?;
+        }
         Ok(plan)
     }
 
@@ -258,22 +267,11 @@ impl<W: WindowManager> Runtime<W> {
         let Some(session) = self.management.sessions.remove(&seat) else {
             return Ok(());
         };
-        let applied = if execution.revision != session.state.revision {
-            Err("Windows changed. Review the new preview and press Enter again.".into())
-        } else {
-            let previous = self.control.selected_seat();
-            self.control.select_seat(seat);
-            let result = self
-                .execute_command(&session.state, &execution.command)
-                .and_then(|plan| {
-                    if let PlanKind::Session(action) = plan.kind {
-                        self.session_command(action, &session.state)?;
-                    }
-                    Ok(plan)
-                });
-            self.control.select_seat(previous);
-            result
-        };
+        let previous = self.control.selected_seat();
+        self.control.select_seat(seat);
+        let applied =
+            self.execute_command(&session.state, &execution.command, Some(execution.revision));
+        self.control.select_seat(previous);
         match applied {
             Ok(plan) => {
                 self.management
