@@ -6,6 +6,14 @@
 
 Choose checks for the part you changed. Headless tests can compare composited pixels. Physical output and VT recovery require [hardware checks](../../../todo.md#実機確認待ち).
 
+## Development branches and releases
+
+Develop and fix bugs on `dev`. Branch from `dev` and target it in pull requests. The `axial-git` package tracks `master`. Do not commit directly or force-push to `master`.
+
+1. [Build verification](../../../.github/workflows/dev.yml) builds and tests the workspace on Arch Linux and builds the Windows RD client. Pull requests stop here.
+2. After a push to `dev`, if both checks pass and the tested commit is still the tip of `dev`, CI fast-forwards `master` to that exact commit. If the branches have diverged, integrate the changes from `master` into `dev` and run the checks again.
+3. [Release Axial](../../../.github/workflows/release.yml) checks the version in the root `Cargo.toml` on `master`. An existing GitHub Release for that version keeps its original assets. To publish new binaries, update the version and `Cargo.lock` on `dev`.
+
 ## Automated verification
 
 Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.

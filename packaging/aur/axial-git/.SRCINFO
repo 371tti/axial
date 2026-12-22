@@ -40,7 +40,7 @@ pkgbase = axial-git
 	provides = axial=r277.g13e807f74e
 	conflicts = axial
 	options = !lto
-	source = axial::git+https://github.com/371tti/axial.git
+	source = axial::git+https://github.com/371tti/axial.git#branch=master
 	source = axial-session
 	source = axial.desktop
 	sha256sums = SKIP
