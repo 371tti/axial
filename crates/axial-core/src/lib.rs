@@ -42,6 +42,7 @@ pub enum Event {
     WindowMapped(WindowId),
     WindowUnmapped(WindowId),
     WindowDestroyed(WindowId),
+    FocusLost,
     ConfigureAck(WindowId),
     WindowActivateRequested(WindowId),
     WindowRequest(WindowId, ToplevelRequest),

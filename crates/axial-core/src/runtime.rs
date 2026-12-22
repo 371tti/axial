@@ -66,6 +66,7 @@ pub struct Options {
     pub shell: Vec<OsString>,
     pub shell_helpers: Vec<std::fs::Metadata>,
     pub clipboard_helpers: Vec<std::fs::Metadata>,
+    pub single_seat_apps: Vec<std::fs::Metadata>,
     pub headless: Option<[u32; 2]>,
     pub headless_gpu: Option<std::path::PathBuf>,
     pub preallocated_seats: usize,
@@ -173,6 +174,7 @@ impl LiveSettings<'_> {
 }
 
 pub struct Reload {
+    pub single_seat_apps: Vec<std::fs::Metadata>,
     pub mcp: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub restart: Vec<&'static str>,
@@ -317,6 +319,7 @@ pub fn run<W: WindowManager + 'static>(
         Clients::new(socket, mask, options.im_module),
     )?;
     rt.clients.clipboard_helpers = options.clipboard_helpers;
+    rt.clients.single_seat_apps = options.single_seat_apps;
     if let Some(path) = options.stats_csv {
         rt.stats_csv = Some(Trace::create(&path)?);
     }
@@ -494,7 +497,6 @@ pub(super) struct Runtime<W> {
     devices: Vec<UdevEvent>,
     auto_outputs: bool,
     controls: control::Controls,
-    wm_focus: Option<WindowId>,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
     wake: Wake,
@@ -543,7 +545,6 @@ impl<W: WindowManager> Runtime<W> {
             devices: Vec::new(),
             auto_outputs: false,
             controls: Default::default(),
-            wm_focus: None,
             stats_csv: None,
             offscreens: HashMap::new(),
             wake: Wake::empty(),
@@ -1137,7 +1138,7 @@ impl<W: WindowManager> Runtime<W> {
                     && self.wm.can_switch_viewport()
                 {
                     self.desktop.active = id;
-                    self.switched_output()?;
+                    self.switched_output();
                     self.motion(
                         self.desktop.pointer,
                         None,
@@ -1182,7 +1183,7 @@ impl<W: WindowManager> Runtime<W> {
                 self.reload = false;
                 let (font, palette) = self.wm.label_style();
                 let old_font = font.to_owned();
-                let result = reload(
+                let mut result = reload(
                     &mut self.wm,
                     &mut LiveSettings {
                         control: &mut self.control,
@@ -1190,6 +1191,9 @@ impl<W: WindowManager> Runtime<W> {
                         inputs: &mut self.inputs,
                     },
                 );
+                if let Ok(update) = &mut result {
+                    self.clients.single_seat_apps = std::mem::take(&mut update.single_seat_apps);
+                }
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
                 {
@@ -1665,7 +1669,6 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         // The view passed to WM includes every applied member of a synchronized tree.
-        let mut refresh_agents = layers_changed;
         for (mut seat, event) in updates {
             if let Event::WindowCreated(id)
             | Event::WindowMapped(id)
@@ -1686,8 +1689,6 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.select_seat(seat);
             }
             if self.current(event) {
-                refresh_agents |=
-                    matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_));
                 self.update(event)?;
             }
             if seat != 0 {
@@ -1729,17 +1730,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         self.desktop.detached.clear();
         if layers_changed {
-            let current = self.control.keyboard_focus();
-            if self.desktop.active_view().exclusive_layer(0).is_some()
-                || !current
-                    .as_ref()
-                    .is_some_and(|surface| self.desktop.active_view().focusable_layer(surface, 0))
-            {
-                self.focus(self.wm_focus)?;
-            }
-        }
-        if refresh_agents {
-            self.refresh_agent_focus();
+            self.refresh_all_focus();
         }
         if self.control.locked() && self.control.selected_seat() == 0 {
             self.lock_focus();
@@ -1792,13 +1783,12 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
-        let mut desktop = self.desktop.view_for(&self.control, self.input_target().0);
-        if matches!(event, Event::WindowDestroyed(_) | Event::WindowUnmapped(_)) {
-            // The surface may already be gone by the time the WM sees the event.
-            desktop.focused_window = self.wm_focus;
-        }
+        let desktop = self.desktop.view_for(&self.control, self.input_target().0);
         let response = self.wm.update(&desktop, event);
         self.actions(response.actions)?;
+        if let Event::WindowDestroyed(id) | Event::WindowUnmapped(id) = event {
+            self.clear_window_focus(id)?;
+        }
         Ok(response.input)
     }
 
@@ -1849,29 +1839,53 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    pub(super) fn switched_output(&mut self) -> Result<()> {
+    pub(super) fn switched_output(&mut self) {
         self.desktop.dirty |= Damage::WM;
-        self.focus(self.wm_focus)
+        self.refresh_focus();
+    }
+
+    pub(super) fn claim_input(&mut self, surface: &WlSurface, time: u32) -> bool {
+        let Ok(displaced) = self.control.claim_input(surface, time) else {
+            return false;
+        };
+        if let Some(old) = displaced
+            && let Some(window) = self.inputs[old].window
+            && let Some(top) = self.desktop.windows.get(&window)
+            && top.wl_surface().id().same_client_as(&surface.id())
+        {
+            self.inputs[old].window = None;
+            self.inputs[old].close_hold = None;
+            if top.wl_surface() != surface && !self.control.focused_elsewhere(top.wl_surface()) {
+                self.control.activate(top, false);
+            }
+            self.desktop.dirty |= Damage::WM;
+        }
+        true
     }
 
     fn focus(&mut self, id: Option<WindowId>) -> Result<()> {
-        if self.control.keyboard_is_grabbed() {
+        if self.input_locked() || self.control.keyboard_is_grabbed() {
             return Ok(());
         }
         let seat = self.control.selected_seat();
-        if seat == 0 {
-            self.wm_focus = id;
-        }
         let next = id.map(|id| self.desktop.toplevel(id)).transpose()?;
         if next.is_some_and(|top| !self.desktop.surfaces.contains_key(top.wl_surface())) {
             return Err("WM tried to focus an unmapped window".into());
         }
         let target = next.map(|top| top.wl_surface().clone());
+        if let Some(surface) = &target {
+            let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                .now()
+                .as_millis();
+            if !self.claim_input(surface, time) {
+                return Ok(());
+            }
+        }
+        self.inputs[seat].window = id;
         if let Some(id) = id {
             self.window_seats.insert(id, seat);
             self.management.focused(seat, id.get());
         }
-        self.remember_focus(target.clone());
         let layer = self.desktop.views[&self.input_target().0]
             .exclusive_layer(self.control.selected_seat());
         self.set_focus(layer.or(target));

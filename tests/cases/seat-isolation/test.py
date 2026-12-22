@@ -13,3 +13,16 @@ def test(axial):
     assert alice.info().pointer == (42, 64)
     assert bob.info().pointer == (200, 100)
     assert alice.capture().pixels == bob.capture().pixels
+
+    # Both Seats must recover focus when their shared window disappears.
+    check = axial.bin_dir / "examples/wayland_check"
+    axial.launch(check, "text")
+    first = axial.wait_until(lambda: alice.windows()["windows"])[0]["id"]
+    front = axial.launch(check, "text")
+    axial.wait_until(lambda: len(alice.windows()["windows"]) == 2)
+    second = next(w["id"] for w in alice.windows()["windows"] if w["id"] != first)
+    for seat in (alice, bob):
+        seat.wmc(f"move #{second}")
+        assert seat.info().focus == second
+    front.terminate()
+    axial.wait_until(lambda: alice.info().focus == bob.info().focus == first)

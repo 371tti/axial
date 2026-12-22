@@ -43,9 +43,6 @@ struct Agent {
     pointer: [f64; 2],
     cursor: CursorImageStatus,
     tag: Option<TextureRef>,
-    focus: Option<WlSurface>,
-    keys: HashSet<u32>,
-    buttons: HashSet<u32>,
 }
 
 #[derive(Default)]
@@ -140,9 +137,6 @@ impl Controls {
         for agent in &mut self.seats {
             if matches!(&agent.cursor, CursorImageStatus::Surface(root) if root == surface) {
                 agent.cursor = CursorImageStatus::default_named();
-            }
-            if agent.focus.as_ref() == Some(surface) {
-                agent.focus = None;
             }
         }
     }
@@ -271,9 +265,6 @@ impl<W: WindowManager> Runtime<W> {
                 pointer: self.desktop.pointer,
                 cursor: CursorImageStatus::default_named(),
                 tag: None,
-                focus: None,
-                keys: HashSet::new(),
-                buttons: HashSet::new(),
             });
             if index != 0 {
                 self.control.add_seat(&name, keyboard)?;
@@ -381,10 +372,6 @@ impl<W: WindowManager> Runtime<W> {
             if !self.control.independent_seat(index) {
                 self.reset_input(index)?;
                 self.management.disconnect(index, false);
-                if let Some(seat) = self.controls.seats.get_mut(index) {
-                    seat.keys.clear();
-                    seat.buttons.clear();
-                }
             }
         }
         if self.control.locked() {
@@ -511,44 +498,50 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn clear_window_focus(&mut self, id: crate::WindowId) -> Result<()> {
         let selected = self.control.selected_seat();
-        let root = self.desktop.toplevel(id)?.wl_surface();
-        for seat in &mut self.controls.seats {
-            if seat.focus.as_ref() == Some(root) {
-                seat.focus = None;
+        for index in 0..self.inputs.len() {
+            if self.inputs[index].window == Some(id) {
+                self.inputs[index].window = None;
+                self.control.select_seat(index);
+                self.refresh_focus();
+                self.update(crate::Event::FocusLost)?;
             }
         }
-        if self.wm_focus == Some(id) {
-            self.control.select_seat(0);
-            self.focus(None)?;
-        }
-        self.refresh_agent_focus();
         self.control.select_seat(selected);
         Ok(())
     }
 
-    pub(super) fn refresh_agent_focus(&mut self) {
-        for index in 1..self.controls.seats.len() {
-            let Some(id) = self.controls.seats[index].viewport else {
-                continue;
-            };
-            self.control.select_seat(index);
-            if !self.control.keyboard_is_grabbed() {
-                self.focus_on_viewport(index, id);
+    pub(super) fn refresh_all_focus(&mut self) {
+        for index in 0..self.inputs.len() {
+            if index == 0 || self.controls.seats[index].viewport.is_some() {
+                self.control.select_seat(index);
+                self.refresh_focus();
             }
         }
         self.control.select_seat(0);
     }
 
-    // Never send a leave/enter pair just because the camera changed. It would
-    // cancel composition in a field which still owns keyboard focus.
-    fn focus_on_viewport(&mut self, index: usize, id: usize) {
-        let agent = &mut self.controls.seats[index];
-        let view = &self.desktop.views[&id];
-        agent.focus = agent.focus.take().filter(|root| {
-            self.desktop.surfaces.contains_key(root)
-                && (self.desktop.id(root).is_some() || view.focusable_layer(root, index))
-        });
-        let target = view.exclusive_layer(index).or_else(|| agent.focus.clone());
+    // Camera changes alone must not cancel composition in a focused field.
+    pub(super) fn refresh_focus(&mut self) {
+        if self.control.keyboard_is_grabbed() {
+            return;
+        }
+        let index = self.control.selected_seat();
+        let view = &self.desktop.views[&self.seat_viewport(index)];
+        let target = view
+            .exclusive_layer(index)
+            .or_else(|| {
+                self.control
+                    .keyboard_focus()
+                    .filter(|s| view.focusable_layer(s, index))
+            })
+            .or_else(|| {
+                let top = self.desktop.windows.get(&self.inputs[index].window?)?;
+                let root = top.wl_surface();
+                self.desktop
+                    .surfaces
+                    .contains_key(root)
+                    .then(|| root.clone())
+            });
         self.set_focus(target);
     }
 
@@ -570,13 +563,6 @@ impl<W: WindowManager> Runtime<W> {
             self.controls.seats[index].pointer
         };
         (self.seat_viewport(index), pointer)
-    }
-
-    pub(crate) fn remember_focus(&mut self, target: Option<WlSurface>) {
-        let index = self.control.selected_seat();
-        if index != 0 {
-            self.controls.seats[index].focus = target;
-        }
     }
 
     pub(crate) fn set_pointer(&mut self, position: [f64; 2]) {
@@ -774,16 +760,21 @@ impl<W: WindowManager> Runtime<W> {
         let result = self.command(index, line);
         let viewport = self.controls.seats[index].viewport;
         if line.is_empty() || viewport != old {
-            self.management.disconnect(index, pooled);
-            self.clients.forget_seat(index);
-            self.window_seats.retain(|_, seat| *seat != index);
-            self.control.reset_activation();
-            self.control
-                .release_routes(match (line.is_empty(), pooled, viewport) {
-                    (true, true, _) => RouteChange::ReturnSeat,
-                    (false, _, Some(_)) => RouteChange::Viewport,
-                    _ => RouteChange::Reset,
-                });
+            let returned = pooled && line.is_empty();
+            self.management.disconnect(index, returned);
+            let change = if !line.is_empty() && viewport.is_some() {
+                RouteChange::Viewport
+            } else {
+                self.clients.forget_seat(index);
+                self.window_seats.retain(|_, seat| *seat != index);
+                self.control.reset_activation();
+                if returned {
+                    RouteChange::ReturnSeat
+                } else {
+                    RouteChange::Reset
+                }
+            };
+            self.control.release_routes(change);
         }
         self.control.select_seat(0);
         let reply = match result {
@@ -876,8 +867,7 @@ impl<W: WindowManager> Runtime<W> {
                 return Ok(id.to_string());
             }
             ("attach", [_]) | ("detach", []) if !primary => {
-                if !seat.buttons.is_empty()
-                    || !seat.keys.is_empty()
+                if !self.inputs[index].idle()
                     || self.control.pointer_is_grabbed()
                     || self.control.keyboard_is_grabbed()
                 {
@@ -896,7 +886,7 @@ impl<W: WindowManager> Runtime<W> {
                     return Ok(String::new());
                 }
                 if target.is_none() {
-                    seat.focus = None;
+                    self.inputs[index].window = None;
                     self.set_focus(None);
                 }
                 self.assign_viewport(index, target)?;
@@ -906,29 +896,23 @@ impl<W: WindowManager> Runtime<W> {
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(time)?;
-                    self.focus_on_viewport(index, id);
+                    self.refresh_focus();
                 }
             }
             ("", []) => {
-                for button in std::mem::take(&mut seat.buttons) {
-                    self.button(button, false, time)?;
-                }
-                for key in std::mem::take(&mut self.controls.seats[index].keys) {
-                    self.key(key.into(), KeyState::Released, time)?;
-                }
                 if !primary {
-                    self.controls.seats[index].focus = None;
+                    self.inputs[index].window = None;
                     self.set_focus(None);
-                    let seat = &mut self.controls.seats[index];
-                    if seat.owner.take().is_some() {
-                        if seat.viewport.is_some() {
-                            self.desktop.dirty |= Damage::CURSOR;
-                        }
-                        seat.pointer = self.desktop.pointer;
-                        seat.cursor = CursorImageStatus::default_named();
-                        self.control.pointer_motion(seat.pointer, None, time, None);
-                        self.assign_viewport(index, None)?;
+                }
+                self.cancel_input(index, time)?;
+                let seat = &mut self.controls.seats[index];
+                if seat.owner.take().is_some() {
+                    if seat.viewport.is_some() {
+                        self.desktop.dirty |= Damage::CURSOR;
                     }
+                    seat.pointer = self.desktop.pointer;
+                    seat.cursor = CursorImageStatus::default_named();
+                    self.assign_viewport(index, None)?;
                 }
             }
             _ if locked => return Err("session locked".into()),
@@ -1021,7 +1005,7 @@ impl<W: WindowManager> Runtime<W> {
                 if !(0x110..=0x11f).contains(&code) {
                     return Err("expected an evdev mouse button".into());
                 }
-                let pressed = change(&mut seat.buttons, code, state)?;
+                let pressed = change(self.inputs[index].button_down(code), state)?;
                 self.button(code, pressed, time)?;
             }
             ("key", [code, state]) => {
@@ -1030,7 +1014,7 @@ impl<W: WindowManager> Runtime<W> {
                     return Err("expected an evdev key".into());
                 }
                 let code = evdev + 8;
-                let state = if change(&mut seat.keys, code, state)? {
+                let state = if change(self.inputs[index].key_down(code), state)? {
                     KeyState::Pressed
                 } else {
                     KeyState::Released
@@ -1079,10 +1063,10 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-fn change(held: &mut HashSet<u32>, code: u32, state: &str) -> Result<bool> {
+fn change(held: bool, state: &str) -> Result<bool> {
     match state {
-        "down" if held.insert(code) => Ok(true),
-        "up" if held.remove(&code) => Ok(false),
+        "down" if !held => Ok(true),
+        "up" if held => Ok(false),
         _ => Err("invalid or unpaired input transition".into()),
     }
 }

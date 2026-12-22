@@ -27,6 +27,7 @@ pub struct Config {
     shell: Vec<String>,
     shell_helpers: Vec<PathBuf>,
     clipboard_helpers: Vec<PathBuf>,
+    single_seat_apps: Vec<PathBuf>,
     theme: Theme,
     accent: Option<[f64; 3]>,
     unfocused_border_color: Option<[f64; 3]>,
@@ -63,6 +64,7 @@ impl Default for Config {
             shell: Vec::new(),
             shell_helpers: Vec::new(),
             clipboard_helpers: Vec::new(),
+            single_seat_apps: Vec::new(),
             theme: Theme::Fixed,
             accent: None,
             unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
@@ -131,7 +133,8 @@ impl Config {
         wm: &AxialWm,
     ) -> Result<(Self, AxialWm, Reload), Box<dyn Error>> {
         // Validate the complete candidate before keeping the live subset.
-        let candidate = next.clone().apply(&mut Options::default())?;
+        let mut options = Options::default();
+        let candidate = next.clone().apply(&mut options)?;
         next.keyboard.check_keymap()?;
         let mut restart = Vec::new();
         let mut changed = Vec::new();
@@ -167,6 +170,7 @@ impl Config {
             )+};
         }
         live!(
+            single_seat_apps,
             theme,
             accent,
             unfocused_border_color,
@@ -185,6 +189,7 @@ impl Config {
             changed.push("shaders");
         }
         let report = Reload {
+            single_seat_apps: options.single_seat_apps,
             changed,
             restart,
             warning: None,
@@ -227,6 +232,11 @@ impl Config {
                 "clipboard_helpers",
                 self.clipboard_helpers,
                 &mut options.clipboard_helpers,
+            ),
+            (
+                "single_seat_apps",
+                self.single_seat_apps,
+                &mut options.single_seat_apps,
             ),
         ] {
             for path in paths {

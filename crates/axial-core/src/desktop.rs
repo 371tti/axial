@@ -16,7 +16,7 @@ use smithay::{
     },
     desktop::LayerSurface,
     input::pointer::CursorImageStatus,
-    reexports::wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
         shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
@@ -36,10 +36,22 @@ pub struct DesktopView<'a> {
     pub viewport: usize,
     pub seat: usize,
     pub focused_window: Option<WindowId>,
-    display: DisplayHandle,
+    control: &'a WaylandControl,
 }
 
 impl DesktopView<'_> {
+    pub fn can_focus(&self, id: WindowId) -> bool {
+        self.desktop
+            .windows
+            .get(&id)
+            .is_some_and(|top| self.control.can_claim_input(top.wl_surface()))
+    }
+
+    pub fn can_restore_focus(&self, id: WindowId) -> bool {
+        self.control
+            .can_restore_input(self.desktop.windows[&id].wl_surface())
+    }
+
     pub fn viewport_color(&self) -> [f32; 3] {
         self.desktop.views[&self.viewport].style.color
     }
@@ -102,7 +114,7 @@ impl DesktopView<'_> {
                 let pid = top
                     .wl_surface()
                     .client()
-                    .and_then(|client| client.get_credentials(&self.display).ok())
+                    .and_then(|client| client.get_credentials(&self.control.display_handle()).ok())
                     .map(|credentials| credentials.pid as u32);
                 let process = pid
                     .and_then(|pid| {
@@ -365,11 +377,7 @@ impl Desktop {
         self.views.get_mut(&id).expect("registered viewport")
     }
 
-    pub fn active_view(&self) -> &Viewport {
-        &self.views[&self.active]
-    }
-
-    pub fn view(&self, control: &WaylandControl) -> DesktopView<'_> {
+    pub fn view<'a>(&'a self, control: &'a WaylandControl) -> DesktopView<'a> {
         self.view_for(control, self.active)
     }
 
@@ -407,7 +415,7 @@ impl Desktop {
             .find_map(|(&id, v)| (v.name == name).then_some(id))
     }
 
-    pub fn view_for(&self, control: &WaylandControl, id: usize) -> DesktopView<'_> {
+    pub fn view_for<'a>(&'a self, control: &'a WaylandControl, id: usize) -> DesktopView<'a> {
         let view = &self.views[&id];
         let focused_window = control
             .keyboard_focus()
@@ -419,7 +427,7 @@ impl Desktop {
             viewport: id,
             seat: control.selected_seat(),
             focused_window,
-            display: control.display_handle(),
+            control,
         }
     }
 

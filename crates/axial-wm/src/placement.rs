@@ -127,13 +127,7 @@ impl AxialWm {
         self.show(id, desktop, actions);
     }
 
-    pub(super) fn remove_window(
-        &mut self,
-        id: WindowId,
-        destroyed: bool,
-        desktop: &DesktopView,
-        actions: &mut Vec<Action>,
-    ) {
+    pub(super) fn remove_window(&mut self, id: WindowId, destroyed: bool, desktop: &DesktopView) {
         let view = self.viewport(desktop.viewport);
         self.focus.retain(|&(_, window), _| window != id);
         for seat in &mut self.seats {
@@ -155,9 +149,6 @@ impl AxialWm {
                 }
             }
         }
-        if desktop.focused_window == Some(id) {
-            self.focus(self.top(desktop, false), desktop, None, actions);
-        }
     }
 
     pub(super) fn window(&mut self, id: WindowId) -> &mut Window {
@@ -175,7 +166,7 @@ impl AxialWm {
         window
     }
 
-    fn focus(
+    pub(super) fn focus(
         &mut self,
         id: Option<WindowId>,
         desktop: &DesktopView,
@@ -203,6 +194,9 @@ impl AxialWm {
                 (!w.minimized && desktop.window(w.id)?.mapped).then_some((parent, w.id, modal))
             }),
         );
+        if !desktop.can_focus(focus) {
+            return;
+        }
         if self.raise_group(group) {
             actions.push(Action::Redraw);
         }
@@ -252,11 +246,15 @@ impl AxialWm {
         self.windows
             .iter()
             .rev()
-            .find(|w| w.minimized == minimized && desktop.window(w.id).is_some_and(|v| v.mapped))
+            .find(|w| {
+                w.minimized == minimized
+                    && desktop.window(w.id).is_some_and(|v| v.mapped)
+                    && (minimized || desktop.can_restore_focus(w.id))
+            })
             .map(|w| w.id)
     }
 
-    fn hide(&mut self, id: WindowId, desktop: &DesktopView<'_>, actions: &mut Vec<Action>) {
+    fn hide(&mut self, id: WindowId, actions: &mut Vec<Action>) {
         let mut was_resizing = false;
         for seat in &mut self.seats {
             if seat.gesture.target == Some(id) {
@@ -270,9 +268,6 @@ impl AxialWm {
         // top(desktop, true) now restores in reverse hide order, across all seats.
         self.raise_one(id);
         self.start_window(id, actions).set_minimized(true, actions);
-        if desktop.focused_window == Some(id) {
-            self.focus(self.top(desktop, false), desktop, None, actions);
-        }
     }
 
     pub(super) fn show(
@@ -281,6 +276,9 @@ impl AxialWm {
         desktop: &DesktopView<'_>,
         actions: &mut Vec<Action>,
     ) {
+        if self.window(id).minimized && !desktop.can_focus(id) {
+            return;
+        }
         self.start_window(id, actions).set_minimized(false, actions);
         self.activate(id, desktop, Activation::Show, actions);
     }
@@ -341,6 +339,9 @@ impl AxialWm {
         desktop: &DesktopView,
         actions: &mut Vec<Action>,
     ) {
+        if !desktop.can_focus(id) {
+            return;
+        }
         let animation = self.animation;
         let w = self.window(id);
         if !w.reposition(target, animation, Instant::now()) {
@@ -361,7 +362,7 @@ impl AxialWm {
         let request = match change {
             WindowChange::Close(mode) => return actions.push(Action::Close(id, mode)),
             WindowChange::Minimized(value) if self.window(id).minimized == value => return,
-            WindowChange::Minimized(true) => return self.hide(id, desktop, actions),
+            WindowChange::Minimized(true) => return self.hide(id, actions),
             WindowChange::Minimized(false) => {
                 return self.start_window(id, actions).set_minimized(false, actions);
             }

@@ -34,6 +34,7 @@ pub(super) struct Clients {
     shell: Option<u32>,
     shell_helpers: Vec<fs::Metadata>,
     pub clipboard_helpers: Vec<fs::Metadata>,
+    pub single_seat_apps: Vec<fs::Metadata>,
     pub startup: Option<u32>,
 }
 
@@ -62,6 +63,7 @@ impl Clients {
             shell: None,
             shell_helpers: Vec::new(),
             clipboard_helpers: Vec::new(),
+            single_seat_apps: Vec::new(),
             startup: None,
         }
     }
@@ -114,7 +116,10 @@ impl Clients {
         if self.shell == Some(pid) {
             return Some(ClientRole::Shell);
         }
-        if self.shell_helpers.is_empty() && self.clipboard_helpers.is_empty() {
+        if self.shell_helpers.is_empty()
+            && self.clipboard_helpers.is_empty()
+            && self.single_seat_apps.is_empty()
+        {
             return None;
         }
         let exe = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
@@ -128,10 +133,13 @@ impl Clients {
             return Some(ClientRole::Shell);
         }
         // Clipboard providers can fork and outlive their caller.
-        self.clipboard_helpers
+        if self.clipboard_helpers.iter().any(matches) {
+            return Some(ClientRole::Clipboard);
+        }
+        self.single_seat_apps
             .iter()
             .any(matches)
-            .then_some(ClientRole::Clipboard)
+            .then_some(ClientRole::SingleSeat)
     }
 
     pub const BELL_PLAYER: &str = "/usr/bin/canberra-gtk-play";
@@ -397,6 +405,10 @@ mod tests {
         assert_eq!(clients.role(pid), None);
         clients.shell = None;
         assert_eq!(clients.role(pid), None);
+        clients
+            .single_seat_apps
+            .push(fs::metadata("/proc/self/exe")?);
+        assert_eq!(clients.role(pid), Some(ClientRole::SingleSeat));
         clients
             .clipboard_helpers
             .push(fs::metadata("/proc/self/exe")?);

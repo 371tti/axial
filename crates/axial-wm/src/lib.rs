@@ -406,6 +406,18 @@ impl WindowManager for AxialWm {
         preview: Option<u64>,
     ) -> Result<(axial_management::Plan, Vec<Action>), String> {
         let plan = command::resolve_execution(command, state, preview)?;
+        if matches!(
+            plan.kind,
+            PlanKind::Move(_)
+                | PlanKind::Layout
+                | PlanKind::Place
+                | PlanKind::Window(WindowAction::Restore)
+        ) && let Some(id) = plan.tiles.iter().rev().find_map(|tile| tile.id)
+            && let Some(w) = self.windows.iter().find(|w| w.id.get() == id)
+            && !desktop.can_focus(w.id)
+        {
+            return Err("input is busy on another seat".into());
+        }
         let tiles = plan
             .tiles
             .iter()
@@ -485,13 +497,9 @@ impl WindowManager for AxialWm {
             Event::WindowCreated(id) => self.windows.push(Window::new(id, view.rect)),
             Event::WindowMapped(id) => self.map_window(id, desktop, actions),
             Event::WindowUnmapped(id) | Event::WindowDestroyed(id) => {
-                self.remove_window(
-                    id,
-                    matches!(event, Event::WindowDestroyed(_)),
-                    desktop,
-                    actions,
-                );
+                self.remove_window(id, matches!(event, Event::WindowDestroyed(_)), desktop);
             }
+            Event::FocusLost => self.focus(self.top(desktop, false), desktop, None, actions),
             Event::WindowRequest(id, request) => self.request(id, request, desktop, actions),
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, actions);

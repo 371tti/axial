@@ -565,7 +565,7 @@ fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()
 }
 
 #[test]
-fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
+fn handoff_projects_only_single_seat_devices() -> Result<()> {
     use smithay::backend::input::{Axis, KeyState};
     use smithay::input::pointer::AxisFrame;
     let dir = tempfile::tempdir()?;
@@ -654,12 +654,25 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     server.focus(Some(surface.clone()));
     point(&mut server);
     assert_eq!(server.toplevel_seat(&surface), Some("other"));
-    assert!(!server.claim_input(&surface, 2, |_| true));
+    assert!(server.claim_input(&surface, 2).is_err());
     server.select_seat(1);
     server.pointer_button(272, false, 2);
+    server.keyboard_input(38u32.into(), KeyState::Pressed, 2);
     server.select_seat(0);
-    assert!(!server.claim_input(&surface, 3, |i| i != 1));
-    assert!(server.claim_input(&surface, 4, |_| true));
+    assert!(server.claim_input(&surface, 3).is_err());
+    server.select_seat(1);
+    server.keyboard_input(38u32.into(), KeyState::Released, 3);
+    sync(&mut server, &mut client)?;
+    client.key_devices.clear();
+    client.keys.clear();
+    server.select_seat(0);
+    // Ctrl on the incoming Seat may be part of the directional focus shortcut.
+    server.keyboard_input(37u32.into(), KeyState::Pressed, 4);
+    assert_eq!(server.claim_input(&surface, 4), Ok(Some(1)));
+    server.keyboard_input(37u32.into(), KeyState::Released, 4);
+    sync(&mut server, &mut client)?;
+    client.key_devices.clear();
+    client.keys.clear();
     point(&mut server);
     server.pointer_button(272, true, 4);
     server.pointer_button(272, false, 5);
@@ -736,7 +749,7 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     ));
     key(&mut server, 32);
     server.select_seat(1);
-    server.focus(Some(surface));
+    server.focus(Some(surface.clone()));
     key(&mut server, 33);
     sync(&mut server, &mut client)?;
     let a = first_keyboard.id().protocol_id();
@@ -747,6 +760,28 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     assert_eq!(server.recent_input_seat(std::process::id()), Some(1));
     server.reset_activation();
     assert_ne!(server.recent_input_seat(std::process::id()), Some(1));
+
+    // Only the singleton device is projected. Swap the capabilities on the
+    // same connection to exercise retirement of the previous projection too.
+    server.select_seat(0);
+    for expected in [a, b] {
+        assert_eq!(server.claim_input(&surface, 9), Ok(Some(1)));
+        server.focus(Some(surface.clone()));
+        point(&mut server);
+        client.key_devices.clear();
+        client.button_states.clear();
+        key(&mut server, 34);
+        server.pointer_button(272, true, 10);
+        server.pointer_button(272, false, 11);
+        sync(&mut server, &mut client)?;
+        assert_eq!(client.key_devices, [expected; 2]);
+        assert_eq!(client.button_states, [true, false]);
+        if expected == a {
+            first_keyboard.release();
+            first.get_pointer(&qh, ());
+            sync(&mut server, &mut client)?;
+        }
+    }
     Ok(())
 }
 
@@ -824,7 +859,7 @@ fn owned_layer_follows_its_source_across_device_changes() -> Result<()> {
         server.pointer_button(272, false, 2);
         key(&mut server);
         server.select_seat(0);
-        assert!(!server.claim_input(&root, 1, |_| true));
+        assert!(server.claim_input(&root, 1).is_err());
         point(&mut server);
         assert!(server.pointer_focus().is_none());
         server.focus(Some(root.clone()));
@@ -2430,20 +2465,30 @@ fn decorations_are_configured_before_surface_even_after_recreation() -> Result<(
 }
 
 #[test]
-fn clipboard_helpers_do_not_gain_shell_or_capture_access() -> Result<()> {
+fn seat_visibility_and_clipboard_access_do_not_grant_other_privileges() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wayland");
     let socket = ListeningSocket::bind_absolute(path.clone())?;
     let mut server = test_server("DP-5-Viewport")?;
     server.enable_screencopy(true, &[], None);
+    server.add_seat("other", &Default::default())?;
     let (_, _, _, app) = connect(&mut server, &socket, &path)?;
     let mut registry = |role| -> Result<_> {
         let stream = UnixStream::connect(&path)?;
         server.accept(&socket, |_| Some(role))?;
-        Ok(registry_for(&mut server, stream)?.3.globals)
+        Ok(registry_for(&mut server, stream)?.3)
     };
-    let shell = registry(axial_wl::ClientRole::Shell)?;
-    let helper = registry(axial_wl::ClientRole::Clipboard)?;
+    let limited = registry(axial_wl::ClientRole::SingleSeat)?;
+    assert_eq!(app.seats.len(), 2);
+    assert_eq!(limited.seats.len(), 1);
+    assert!(
+        limited
+            .globals
+            .keys()
+            .all(|name| app.globals.contains_key(name))
+    );
+    let shell = registry(axial_wl::ClientRole::Shell)?.globals;
+    let helper = registry(axial_wl::ClientRole::Clipboard)?.globals;
     for name in [
         "ext_data_control_manager_v1",
         "zwlr_data_control_manager_v1",

@@ -87,13 +87,24 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`initial_position`、`animation`、`thumbnail_fps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`initial_position`、`animation`、`thumbnail_fps`、`single_seat_apps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
 `--config` で指定したファイルも対象です。起動後に設定ディレクトリを作成した場合や、シンボリックリンクの参照先だけを更新した場合は、Axial 本体の PID に `kill -HUP <PID>` を送ると読み直せます。
 
 ファイルがなくても既定値で動作します。`--print-config` で既定の設定例を表示し、`--check-config --config ./config.yaml` で任意のファイルを画面切り替えなしで検証できます。
+
+<a id="single-seat-apps"></a>
+### 一つの Seat しか扱えないアプリ
+
+手元では操作できるのに RD や MCP から入力できない場合に使います。通常は自動判定するため、既定値は `[]` です。対象アプリが全 Seat を取得して先頭しか使わない場合は、Wayland に接続する実行ファイルの絶対パスを指定します。
+
+```yaml
+single_seat_apps: [/opt/example/bin/editor]
+```
+
+保存後に対象のアプリを終了して起動し直すと、新しい接続には `seat0` だけが見えます。クリックや WMC で操作する Seat を切り替えられます。他の Seat の IME 入力欄やクリップボードを使う権限は与えません。
 
 ### リモートアクセス
 

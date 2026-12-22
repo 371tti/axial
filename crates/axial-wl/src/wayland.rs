@@ -242,6 +242,7 @@ pub enum ClientRole {
     Xwayland,
     Shell,
     Clipboard,
+    SingleSeat,
 }
 
 #[derive(Default)]
@@ -574,7 +575,7 @@ impl WaylandControl {
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, "seat0");
-        routing::register_owned_seat(&handle);
+        routing::register_single_seat(&handle, seat.global().expect("published seat"));
         ime::register(&handle);
         let keyboard =
             seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;

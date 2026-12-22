@@ -24,6 +24,8 @@ use smithay::{
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
 
 pub(super) struct Input {
+    // Underlying toplevel, retained while a layer has keyboard focus.
+    pub(super) window: Option<crate::WindowId>,
     pub(super) cursor_motion: Option<crate::draw::CursorMotion>,
     keys: HashMap<u32, bool>,
     pub(super) close_hold: Option<crate::runtime::CloseHold>,
@@ -56,7 +58,15 @@ pub fn vt_number(code: u32) -> Option<i32> {
 
 impl Input {
     pub(super) fn idle(&self) -> bool {
-        self.keys.is_empty() && self.buttons.is_empty() && self.prefix.is_none()
+        self.keys.is_empty() && self.buttons.is_empty()
+    }
+
+    pub(super) fn key_down(&self, code: u32) -> bool {
+        self.keys.contains_key(&code)
+    }
+
+    pub(super) fn button_down(&self, code: u32) -> bool {
+        self.buttons.contains_key(&code)
     }
 
     fn ctrl_alt(&self) -> bool {
@@ -66,6 +76,7 @@ impl Input {
 
     pub(super) fn new(repeat_delay_ms: i32, repeat_rate: i32) -> Self {
         let mut input = Self {
+            window: None,
             keys: HashMap::new(),
             close_hold: None,
             cursor_motion: None,
@@ -166,11 +177,18 @@ impl<W: WindowManager> Runtime<W> {
             .now()
             .as_millis();
         self.control.select_seat(seat);
-        self.control.release_grabs(time);
+        self.cancel_input(seat, time)?;
         self.control.reset_activation();
         self.control.release_routes(axial_wl::RouteChange::Reset);
+        self.control.select_seat(0);
+        Ok(())
+    }
+
+    pub(super) fn cancel_input(&mut self, seat: usize, time: u32) -> Result<()> {
+        self.control.release_grabs(time);
         let input = &mut self.inputs[seat];
         input.prefix = None;
+        input.cursor_motion = None;
         input.last_hit = None;
         input.hover = None;
         input.gesture = None;
@@ -198,7 +216,6 @@ impl<W: WindowManager> Runtime<W> {
             }
             self.update(Event::PointerCancel)?;
         }
-        self.control.select_seat(0);
         Ok(())
     }
 
@@ -435,6 +452,8 @@ impl<W: WindowManager> Runtime<W> {
             }
         }
         if disposition == InputDisposition::DeferKey {
+            // A deferred key is held even before we decide whether to replay it.
+            self.inputs[index].keys.insert(code, false);
             self.inputs[index].prefix = Some((key, time, self.control.keyboard_focus()));
             return Ok(());
         }
@@ -552,7 +571,7 @@ impl<W: WindowManager> Runtime<W> {
         let size = desktop.views[&if primary { desktop.active } else { viewport }].size;
         let position = [0, 1].map(|i| position[i].clamp(0., f64::from(size[i]).next_down()));
         if old_output != desktop.active {
-            self.switched_output()?;
+            self.switched_output();
         }
         if self.input_locked() {
             self.set_pointer(position);
@@ -613,8 +632,7 @@ impl<W: WindowManager> Runtime<W> {
             && !grabbed
             && let Some(hit) = target.as_ref().filter(|hit| hit.window.is_some())
         {
-            self.control
-                .claim_input(&hit.surface, time, |i| self.inputs[i].idle())
+            self.claim_input(&hit.surface, time)
         } else {
             deliver
         };
@@ -629,7 +647,6 @@ impl<W: WindowManager> Runtime<W> {
                     .exclusive_layer(index)
                     .is_none()
             {
-                self.remember_focus(Some(root.clone()));
                 self.set_focus(Some(root.clone()));
             }
             self.control.pointer_button(button, true, time);

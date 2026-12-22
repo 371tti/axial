@@ -51,20 +51,26 @@ pub enum RouteChange {
     ReturnSeat,
 }
 
-// Publish a single wl_seat on private connections. Smithay binds the actual
-// owner, so all seat-scoped protocols receive the same native seat resource.
-struct OwnedSeat;
+// Private clients bind their owner. Compatibility clients see one stable
+// global even when the logical input source subsequently changes.
+struct SingleSeat(GlobalId);
 
-pub(super) fn register_owned_seat(display: &DisplayHandle) {
-    display
-        .backend_handle()
-        .create_global(WlSeat::interface(), 9, Arc::new(OwnedSeat));
+impl ClientState {
+    fn single_view(&self) -> bool {
+        self.binding.is_some() || self.role.get() == Some(&super::ClientRole::SingleSeat)
+    }
 }
 
-impl GlobalHandler<ProtocolState> for OwnedSeat {
+pub(super) fn register_single_seat(display: &DisplayHandle, primary: GlobalId) {
+    display
+        .backend_handle()
+        .create_global(WlSeat::interface(), 9, Arc::new(SingleSeat(primary)));
+}
+
+impl GlobalHandler<ProtocolState> for SingleSeat {
     fn can_view(&self, _: ClientId, data: &Arc<dyn ClientData>, _: GlobalId) -> bool {
         data.downcast_ref::<ClientState>()
-            .is_some_and(|c| c.binding.is_some())
+            .is_some_and(ClientState::single_view)
     }
 
     fn bind(
@@ -75,10 +81,14 @@ impl GlobalHandler<ProtocolState> for OwnedSeat {
         _: GlobalId,
         object: ObjectId,
     ) -> Arc<dyn ObjectData<ProtocolState>> {
-        let owner = state.routes[&client]
-            .source
-            .global()
-            .expect("owner is a Wayland seat");
+        let owner = state
+            .routes
+            .get(&client)
+            .filter(|r| r.role().is_some())
+            .map_or_else(
+                || self.0.clone(),
+                |r| r.source.global().expect("owner is a Wayland seat"),
+            );
         handle
             .get_global_handler::<ProtocolState>(owner.clone())
             .expect("live owner")
@@ -90,7 +100,7 @@ impl GlobalDispatch<WlSeat, SeatGlobalData<Self>> for ProtocolState {
     fn can_view(client: Client, _: &SeatGlobalData<Self>) -> bool {
         client
             .get_data::<ClientState>()
-            .is_none_or(|data| data.binding.is_none())
+            .is_none_or(|data| !data.single_view())
     }
 
     fn bind(
@@ -123,11 +133,14 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        let keyboard = matches!(request, wl_seat::Request::GetKeyboard { .. });
-        let pointer = matches!(request, wl_seat::Request::GetPointer { .. });
-        if (keyboard || pointer)
+        let device = match request {
+            wl_seat::Request::GetKeyboard { .. } => Some(Project::Keyboard),
+            wl_seat::Request::GetPointer { .. } => Some(Project::Pointer),
+            _ => None,
+        };
+        if let Some(device) = device
             && let Some(route) = state.routes.get(&client.id())
-            && route.wire != route.source
+            && route.projects(device)
             && !route.wire.owns(seat)
         {
             state.end_route(&client.id());
@@ -139,10 +152,14 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
             && route.wire.owns(seat)
         {
             // Only the newly created device needs the current focus.
-            if keyboard && route.source != route.wire {
-                route.keyboard_enter();
-            } else if pointer {
-                route.pointer_enter(state);
+            match device {
+                Some(Project::Keyboard) if route.projects(Project::Keyboard) => {
+                    route.keyboard_enter()
+                }
+                Some(Project::Pointer) if route.project != Project::Keyboard => {
+                    route.pointer_enter(state)
+                }
+                _ => {}
             }
         }
     }
@@ -157,15 +174,39 @@ pub(super) struct Route {
     client: Client,
     pub(super) source: Input,
     wire: Input,
+    project: Project,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Project {
+    Both,
+    Keyboard,
+    Pointer,
+}
+
+struct Handoff {
+    client: Client,
+    old: usize,
+    wire: usize,
+    project: Project,
 }
 
 impl ProtocolState {
     pub(super) fn destination(&self, surface: &WlSurface, source: &Input) -> Option<Input> {
+        self.resolve(surface, source, Project::Keyboard)
+    }
+    fn resolve(&self, surface: &WlSurface, source: &Input, device: Project) -> Option<Input> {
         if self.routes.is_empty() {
             return Some(source.clone());
         }
         match surface.client().and_then(|c| self.routes.get(&c.id())) {
-            Some(route) => (source == &route.source).then(|| route.wire.clone()),
+            Some(route) => (source == &route.source).then(|| {
+                if route.projects(device) {
+                    route.wire.clone()
+                } else {
+                    source.clone()
+                }
+            }),
             None => Some(source.clone()),
         }
     }
@@ -208,44 +249,69 @@ impl WaylandControl {
                 client,
                 source: source.clone(),
                 wire: source,
+                project: Project::Both,
             },
         );
         Ok(peer.into())
     }
 
-    fn single_input(&self, client: &Client) -> Option<usize> {
-        let mut seats = self.inputs.iter().enumerate().filter(|(_, seat)| {
+    fn shared_input(&self, client: &Client) -> Option<(usize, Project)> {
+        // A restricted registry can only create devices on the primary Seat,
+        // even when the client requests them after mapping its first window.
+        if client.get_data::<ClientState>()?.single_view() {
+            return Some((0, Project::Both));
+        }
+        // Count seats, not resources. Two matches suffice to disprove uniqueness.
+        enum Devices {
+            Absent,
+            Single(usize),
+            Multiple,
+        }
+        use Devices::*;
+        let devices = |has: fn(&Input, &Client) -> bool| {
+            let mut seats = self
+                .inputs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, seat)| has(seat, client).then_some(i));
+            match (seats.next(), seats.next()) {
+                (None, _) => Absent,
+                (Some(i), None) => Single(i),
+                _ => Multiple,
+            }
+        };
+        let keyboard = devices(|seat, client| {
+            seat.get_keyboard()
+                .expect("seat provides a keyboard")
+                .client_keyboards(client)
+                .next()
+                .is_some()
+        });
+        let pointer = devices(|seat, client| {
             seat.get_pointer()
                 .expect("seat provides a pointer")
                 .client_pointers(client)
                 .next()
                 .is_some()
-                || seat
-                    .get_keyboard()
-                    .expect("seat provides a keyboard")
-                    .client_keyboards(client)
-                    .next()
-                    .is_some()
         });
-        let (index, _) = seats.next()?;
-        seats.next().is_none().then_some(index)
+        match (keyboard, pointer) {
+            (Single(k), Single(p)) if k == p => Some((k, Project::Both)),
+            // A missing device can appear on the same Seat later.
+            (Single(i), Absent) | (Absent, Single(i)) => Some((i, Project::Both)),
+            (Single(k), Multiple) => Some((k, Project::Keyboard)),
+            (Multiple, Single(p)) => Some((p, Project::Pointer)),
+            _ => None,
+        }
     }
 
-    /// Only called for a forwarded window press, before starting its ClickGrab.
-    pub fn claim_input(
-        &mut self,
-        surface: &WlSurface,
-        time: u32,
-        idle: impl Fn(usize) -> bool,
-    ) -> bool {
-        let Some(client) = surface.client() else {
-            return false;
-        };
+    // Both WM preflight and the actual handoff use the same ownership rules.
+    fn handoff(&self, surface: &WlSurface) -> Result<Option<Handoff>, &'static str> {
+        let client = surface.client().ok_or("input client disconnected")?;
         if self
             .lock_id()
             .is_some_and(|id| id.same_client_as(&surface.id()))
         {
-            return true;
+            return Ok(None);
         }
         if let Some(route) = self
             .state
@@ -253,10 +319,12 @@ impl WaylandControl {
             .get(&client.id())
             .filter(|r| r.role().is_some())
         {
-            return route.source == self.inputs[self.selected];
+            return (route.source == self.inputs[self.selected])
+                .then_some(None)
+                .ok_or("input belongs to another seat");
         }
-        let Some(wire) = self.single_input(&client) else {
-            return true;
+        let Some((wire, project)) = self.shared_input(&client) else {
+            return Ok(None);
         };
         let old = self.state.routes.get(&client.id()).map_or(wire, |route| {
             self.inputs
@@ -266,24 +334,64 @@ impl WaylandControl {
         });
         let next = self.selected;
         if old == next {
-            return true;
+            return Ok(None);
         }
         let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
         for i in [old, next] {
             let seat = &self.inputs[i];
             let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
             let pointer = seat.get_pointer().expect("seat provides a pointer");
-            if (i == next
-                || keyboard.current_focus().as_ref().is_some_and(same)
-                || pointer.current_focus().as_ref().is_some_and(same))
-                && (!idle(i) || pointer.is_grabbed() || super::ime::blocks_focus(&keyboard))
+            // The incoming Seat may be holding the focus shortcut itself.
+            let focused = keyboard.current_focus().as_ref().is_some_and(same);
+            if (i == old && focused && !keyboard.pressed_keys().is_empty())
+                || ((i == next || focused) && super::ime::blocks_focus(&keyboard))
+                || ((i == next || pointer.current_focus().as_ref().is_some_and(same))
+                    && pointer.is_grabbed())
             {
-                return false;
+                return Err("input is busy on another seat");
             }
         }
+        Ok(Some(Handoff {
+            client,
+            old,
+            wire,
+            project,
+        }))
+    }
 
-        // End the old stream first. Re-enter the clicked surface even when
-        // the new seat had already focused it on hover or via a WM shortcut.
+    pub fn can_claim_input(&self, surface: &WlSurface) -> bool {
+        self.handoff(surface).is_ok()
+    }
+
+    // Automatic refocus after a removal must not displace another user's focus.
+    pub fn can_restore_input(&self, surface: &WlSurface) -> bool {
+        self.handoff(surface).is_ok_and(|change| {
+            change.is_none_or(|h| {
+                !self
+                    .keyboard_focus_for(h.old)
+                    .is_some_and(|root| root.id().same_client_as(&surface.id()))
+            })
+        })
+    }
+
+    /// End the previous stream before entering through the new seat.
+    /// Return the displaced seat so Core can retire its remembered focus.
+    pub fn claim_input(
+        &mut self,
+        surface: &WlSurface,
+        time: u32,
+    ) -> Result<Option<usize>, &'static str> {
+        let Some(Handoff {
+            client,
+            old,
+            wire,
+            project,
+        }) = self.handoff(surface)?
+        else {
+            return Ok(None);
+        };
+        let next = self.selected;
+        let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
         let focus = self.keyboard.current_focus().filter(same);
         for i in [old, next] {
             let seat = &self.inputs[i];
@@ -291,16 +399,7 @@ impl WaylandControl {
             if keyboard.current_focus().as_ref().is_some_and(same) {
                 keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
             }
-            let pointer = seat.get_pointer().expect("seat provides a pointer");
-            if pointer.current_focus().as_ref().is_some_and(same) {
-                let event = MotionEvent {
-                    location: pointer.current_location(),
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time,
-                };
-                pointer.motion(&mut self.state, None, &event);
-                pointer.frame(&mut self.state);
-            }
+            self.state.clear_pointer(seat, &client, time);
         }
         if next == wire {
             self.state.routes.remove(&client.id());
@@ -311,6 +410,7 @@ impl WaylandControl {
                     client,
                     source: self.inputs[next].clone(),
                     wire: self.inputs[wire].clone(),
+                    project,
                 },
             );
         }
@@ -318,10 +418,13 @@ impl WaylandControl {
             self.keyboard
                 .set_focus(&mut self.state, focus, SERIAL_COUNTER.next_serial());
         }
-        true
+        Ok(Some(old))
     }
 
     pub fn release_routes(&mut self, change: RouteChange) {
+        if matches!(change, RouteChange::ReturnSeat) {
+            self.keyboard.set_modifier_state(ModifiersState::default());
+        }
         let released: Vec<_> = self
             .state
             .routes
@@ -350,8 +453,8 @@ impl WaylandControl {
         // Releasing devices can end a click route, never a private binding.
         if route.role().is_none()
             && self
-                .single_input(&route.client)
-                .is_none_or(|i| self.inputs[i] != route.wire)
+                .shared_input(&route.client)
+                .is_none_or(|(i, kind)| self.inputs[i] != route.wire || kind != route.project)
         {
             self.state.end_route(id);
         }
@@ -359,32 +462,36 @@ impl WaylandControl {
 }
 
 impl ProtocolState {
+    fn clear_pointer(&mut self, seat: &Input, client: &Client, time: u32) {
+        let pointer = seat.get_pointer().expect("seat provides a pointer");
+        if pointer.current_focus().and_then(|t| t.0.client()).as_ref() == Some(client) {
+            let event = MotionEvent {
+                location: pointer.current_location(),
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            };
+            pointer.motion(self, None, &event);
+            pointer.frame(self);
+        }
+    }
+
     fn end_route(&mut self, id: &ClientId) {
         let route = self.routes[id].clone();
         let belongs = |target: &Target| target.0.client().as_ref() == Some(&route.client);
-        if let Some(target) = route
-            .source
-            .get_keyboard()
-            .expect("seat provides a keyboard")
-            .current_focus()
-            .filter(belongs)
+        if route.project != Project::Pointer
+            && let Some(target) = route
+                .source
+                .get_keyboard()
+                .expect("seat provides a keyboard")
+                .current_focus()
+                .filter(belongs)
         {
             target.keyboard_leave(&route.wire, &route.client, SERIAL_COUNTER.next_serial());
         }
-        let pointer = route.source.get_pointer().expect("seat provides a pointer");
-        let focus = pointer.current_focus().filter(belongs);
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .as_millis();
-        if let Some(target) = &focus {
-            PointerTarget::leave(
-                target,
-                &route.source,
-                self,
-                SERIAL_COUNTER.next_serial(),
-                time,
-            );
-        }
+        self.clear_pointer(&route.source, &route.client, time);
         // A muted focus never received enter. Discard it before allowing
         // native keys, so the next focus change starts a fresh stream.
         let keyboard = route.wire.get_keyboard().expect("seat provides a keyboard");
@@ -396,6 +503,10 @@ impl ProtocolState {
 }
 
 impl Route {
+    fn projects(&self, device: Project) -> bool {
+        self.source != self.wire && (self.project == Project::Both || self.project == device)
+    }
+
     fn role(&self) -> Option<&SeatRole> {
         self.client
             .get_data::<ClientState>()
@@ -575,7 +686,7 @@ impl KeyboardTarget<ProtocolState> for Target {
 macro_rules! forward_pointer {
     ($($event:ident($($arg:ident: $ty:ty),*);)*) => {$(
         fn $event(&self, seat: &Input, state: &mut ProtocolState, $($arg: $ty),*) {
-            if let Some(wire) = state.destination(&self.0, seat) {
+            if let Some(wire) = state.resolve(&self.0,seat,Project::Pointer) {
                 PointerTarget::$event(&self.0, &wire, state, $($arg),*);
             }
         }
@@ -584,7 +695,7 @@ macro_rules! forward_pointer {
 
 impl PointerTarget<ProtocolState> for Target {
     fn enter(&self, seat: &Input, state: &mut ProtocolState, event: &MotionEvent) {
-        let Some(wire) = state.destination(&self.0, seat) else {
+        let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) else {
             return;
         };
         state.pointer_enters.insert(
@@ -609,7 +720,7 @@ impl PointerTarget<ProtocolState> for Target {
     }
 
     fn leave(&self, seat: &Input, state: &mut ProtocolState, serial: Serial, time: u32) {
-        let Some(wire) = state.destination(&self.0, seat) else {
+        let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) else {
             return;
         };
         let enter = state.pointer_enters.remove(seat);
@@ -627,7 +738,7 @@ impl PointerTarget<ProtocolState> for Target {
     }
 
     fn motion(&self, seat: &Input, state: &mut ProtocolState, event: &MotionEvent) {
-        if let Some(wire) = state.destination(&self.0, seat) {
+        if let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) {
             if let Some(enter) = state.pointer_enters.get_mut(seat) {
                 enter.local = event.location;
             }
