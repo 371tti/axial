@@ -20,20 +20,28 @@ pub enum Ime {
     Inherit,
 }
 
-// Each field must declare its default and when a change can take effect.
-macro_rules! settings {
-    ($($field:ident : $ty:ty = $default:expr => $mode:ident;)*) => {
-        #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+// Keep serde defaults beside each field, including nested settings.
+macro_rules! defaults {
+    ($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty = $value:expr;)* }) => {
+        #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
         #[serde(default, deny_unknown_fields)]
-        pub struct Config {
-            $(pub $field: $ty,)*
+        pub struct $name {
+            $($(#[$attr])* pub $field: $ty,)*
         }
 
-        impl Default for Config {
+        impl Default for $name {
             fn default() -> Self {
-                Self { $($field: $default,)* }
+                Self { $($field: $value,)* }
             }
         }
+    };
+}
+pub(super) use defaults;
+
+// Each top-level field must also declare when a change can take effect.
+macro_rules! settings {
+    ($($field:ident : $ty:ty = $default:expr => $mode:ident;)*) => {
+        defaults!(Config { $($field: $ty = $default;)* });
 
         impl Config {
             fn reconcile(&self, next: &mut Self) -> (Vec<&'static str>, Vec<&'static str>) {
@@ -99,6 +107,12 @@ settings! {
     shaders: ShaderConfig = ShaderConfig::default() => Live;
 }
 
+pub(super) fn valid_command(argv: &[String]) -> bool {
+    argv.first()
+        .is_some_and(|program| !program.trim().is_empty())
+        && !argv.iter().any(|arg| arg.contains('\0'))
+}
+
 impl Config {
     pub fn prepare(
         &self,
@@ -140,9 +154,7 @@ impl Config {
 
     pub fn apply(&self, options: &mut Options) -> Result<Policy, Box<dyn Error>> {
         self.validate_colors()?;
-        if self.shell.first().is_some_and(|s| s.trim().is_empty())
-            || self.shell.iter().any(|s| s.contains('\0'))
-        {
+        if !self.shell.is_empty() && !valid_command(&self.shell) {
             return Err("shell needs an executable followed by optional arguments".into());
         }
         if self.shell.is_empty() && !self.shell_helpers.is_empty() {

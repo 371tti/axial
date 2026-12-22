@@ -91,12 +91,7 @@ impl Policy {
         if !config.grid.iter().all(|&n| n > 0 && n <= i32::MAX as u32) {
             return Err("grid needs two positive dimensions no greater than 2147483647".into());
         }
-        if config
-            .terminal
-            .first()
-            .is_none_or(|arg| arg.trim().is_empty())
-            || config.terminal.iter().any(|arg| arg.contains('\0'))
-        {
+        if !config::valid_command(&config.terminal) {
             return Err("terminal needs an executable followed by optional arguments".into());
         }
         let keymap = Keymap::new(config.shortcuts.clone())?;

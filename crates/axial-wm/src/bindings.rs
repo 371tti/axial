@@ -14,83 +14,49 @@ pub enum KeyAction {
     Launch(Vec<String>),
 }
 
-#[derive(serde::Serialize, Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Shortcuts {
-    #[serde(rename = "mod")]
-    pub modifier: String,
-    pub terminal: String,
-    pub screenshot_editor: Vec<String>,
-    pub commands: BTreeMap<String, Option<KeyAction>>,
-    pub resize_full: String,
-    pub close: String,
-    pub force_close: String,
-    pub minimize: String,
-    pub restore: String,
-    pub wmc: BTreeMap<String, String>,
-    pub reset_view: String,
-    pub zoom_in: String,
-    pub zoom_out: String,
-    pub pan: String,
-    pub pan_boundary: String,
-    pub carry: String,
-    pub swap: String,
-    pub resize: String,
-    pub resize_boundary: String,
-    pub carry_resize: String,
-    pub focus: String,
-    pub focus_visible: String,
-    pub zoom: String,
-    pub left: String,
-    pub right: String,
-    pub up: String,
-    pub down: String,
+crate::config::defaults! {
+    Shortcuts {
+        #[serde(rename = "mod")]
+        modifier: String = "Super".into();
+        terminal: String = "Home+Enter".into();
+        screenshot_editor: Vec<String> = Vec::new();
+        commands: BTreeMap<String, Option<KeyAction>> = BTreeMap::from([(
+            "Mod+Enter".into(),
+            Some(KeyAction::Launch(vec!["alacritty".into()])),
+        )]);
+        resize_full: String = "Mod+F".into();
+        close: String = "Mod+Q".into();
+        force_close: String = "Mod+Q".into();
+        minimize: String = "Mod+H".into();
+        restore: String = "Mod+Tab".into();
+        wmc: BTreeMap<String, String> = BTreeMap::from([
+            ("Mod+M".into(), "move ".into()),
+            ("Mod+C".into(), "call ".into()),
+            ("Mod+Slash".into(), String::new()),
+        ]);
+        reset_view: String = "Mod+0".into();
+        zoom_in: String = "Mod+PageUp".into();
+        zoom_out: String = "Mod+PageDown".into();
+        pan: String = "Mod".into();
+        pan_boundary: String = "Mod+Shift".into();
+        carry: String = "Mod+Ctrl".into();
+        swap: String = "Mod+Ctrl+Shift".into();
+        resize: String = "Mod+Alt".into();
+        resize_boundary: String = "Mod+Alt+Shift".into();
+        carry_resize: String = "Mod+Ctrl+Alt".into();
+        focus: String = "Mod+Ctrl+Alt".into();
+        focus_visible: String = "Mod+Ctrl+Alt+Shift".into();
+        zoom: String = "Mod".into();
+        left: String = "Left".into();
+        right: String = "Right".into();
+        up: String = "Up".into();
+        down: String = "Down".into();
+    }
 }
 
 impl Shortcuts {
     pub fn validate(&self) -> Result<(), String> {
         Keymap::new(self.clone()).map(drop)
-    }
-}
-
-impl Default for Shortcuts {
-    fn default() -> Self {
-        Self {
-            modifier: "Super".into(),
-            terminal: "Home+Enter".into(),
-            screenshot_editor: Vec::new(),
-            commands: BTreeMap::from([(
-                "Mod+Enter".into(),
-                Some(KeyAction::Launch(vec!["alacritty".into()])),
-            )]),
-            resize_full: "Mod+F".into(),
-            close: "Mod+Q".into(),
-            force_close: "Mod+Q".into(),
-            minimize: "Mod+H".into(),
-            restore: "Mod+Tab".into(),
-            wmc: BTreeMap::from([
-                ("Mod+M".into(), "move ".into()),
-                ("Mod+C".into(), "call ".into()),
-                ("Mod+Slash".into(), String::new()),
-            ]),
-            reset_view: "Mod+0".into(),
-            zoom_in: "Mod+PageUp".into(),
-            zoom_out: "Mod+PageDown".into(),
-            pan: "Mod".into(),
-            pan_boundary: "Mod+Shift".into(),
-            carry: "Mod+Ctrl".into(),
-            swap: "Mod+Ctrl+Shift".into(),
-            resize: "Mod+Alt".into(),
-            resize_boundary: "Mod+Alt+Shift".into(),
-            carry_resize: "Mod+Ctrl+Alt".into(),
-            focus: "Mod+Ctrl+Alt".into(),
-            focus_visible: "Mod+Ctrl+Alt+Shift".into(),
-            zoom: "Mod".into(),
-            left: "Left".into(),
-            right: "Right".into(),
-            up: "Up".into(),
-            down: "Down".into(),
-        }
     }
 }
 
@@ -146,6 +112,16 @@ struct Chord {
     modifiers: u8,
     prefix: Option<u32>,
     key: u32,
+}
+
+impl Chord {
+    fn direct(modifiers: u8, key: u32) -> Self {
+        Self {
+            modifiers,
+            prefix: None,
+            key,
+        }
+    }
 }
 
 pub(super) struct Keymap {
@@ -237,8 +213,7 @@ impl Keymap {
         let mut buttons = HashMap::new();
         for (key, action) in s.commands {
             if let Some(KeyAction::Launch(argv)) = &action
-                && (argv.first().is_none_or(|s| s.trim().is_empty())
-                    || argv.iter().any(|s| s.contains('\0')))
+                && !crate::config::valid_command(argv)
             {
                 return Err(format!(
                     "shortcuts.commands.{key} needs an executable and optional arguments"
@@ -268,21 +243,13 @@ impl Keymap {
                 bind(chord, Command::Custom(action), &key)?;
             }
         }
-        if s.screenshot_editor
-            .first()
-            .is_some_and(|arg| arg.trim().is_empty())
-            || s.screenshot_editor.iter().any(|arg| arg.contains('\0'))
-        {
+        if !s.screenshot_editor.is_empty() && !crate::config::valid_command(&s.screenshot_editor) {
             return Err("shortcuts.screenshot_editor needs a valid command or []".into());
         }
         // PC Print Screen normally sends KEY_SYSRQ. Some HID keyboards use KEY_PRINT.
         for name in ["SysRq", "Print"] {
             let key = keycode(name)?;
-            let chord = Chord {
-                modifiers: 0,
-                prefix: None,
-                key,
-            };
+            let chord = Chord::direct(0, key);
             if main.modifier(key) == 0 && !overrides.contains(&chord) {
                 bind(
                     chord,
@@ -322,13 +289,8 @@ impl Keymap {
         ] {
             let modifiers = parse_mode(value, main)?;
             for (name, key, axis, direction) in directions {
-                let chord = Chord {
-                    modifiers,
-                    prefix: None,
-                    key,
-                };
                 bind(
-                    chord,
+                    Chord::direct(modifiers, key),
                     Command::Step(step, axis, direction),
                     &format!("{value}+{name}"),
                 )?;
@@ -350,11 +312,7 @@ impl Keymap {
             ("PauseCD", Media::Pause),
         ] {
             let key = keycode(name)?;
-            let chord = Chord {
-                modifiers: 0,
-                prefix: None,
-                key,
-            };
+            let chord = Chord::direct(0, key);
             if main.modifier(key) == 0
                 && !overrides.contains(&chord)
                 && !commands.contains_key(&chord)
@@ -365,11 +323,7 @@ impl Keymap {
         let mut prefixes = HashSet::new();
         for chord in commands.keys() {
             if let Some(key) = chord.prefix {
-                if commands.contains_key(&Chord {
-                    key,
-                    prefix: None,
-                    ..*chord
-                }) {
+                if commands.contains_key(&Chord::direct(chord.modifiers, key)) {
                     return Err("a shortcut prefix is already bound to a command".into());
                 }
                 prefixes.insert((chord.modifiers, key));
@@ -493,17 +447,18 @@ fn parse_chord(value: &str, main: ModKey) -> Result<Chord, String> {
     let mut modifiers = 0;
     let mut prefix = None;
     for part in parts {
-        let flag = if let Some(flag) = main.named_modifier(part) {
-            flag
-        } else {
-            let code = keycode(part)?;
-            if main.modifier(code) == MOD {
-                MOD
-            } else {
-                if main.modifier(code) != 0 || code == key || prefix.replace(code).is_some() {
-                    return Err(format!("invalid prefix in shortcut {value:?}"));
+        let flag = match main.named_modifier(part) {
+            Some(flag) => flag,
+            None => {
+                let code = keycode(part)?;
+                match main.modifier(code) {
+                    MOD => MOD,
+                    0 if code != key && prefix.is_none() => {
+                        prefix = Some(code);
+                        continue;
+                    }
+                    _ => return Err(format!("invalid prefix in shortcut {value:?}")),
                 }
-                continue;
             }
         };
         if modifiers & flag != 0 {
@@ -536,6 +491,21 @@ fn parse_mode(value: &str, main: ModKey) -> Result<u8, String> {
 mod tests {
     use super::*;
     use InputDisposition::{Consume, ConsumeChord, DeferKey, Forward};
+
+    #[test]
+    fn joining_a_session_never_inherits_another_seats_shortcut() {
+        use crate::{AxialWm, Config, Policy, WindowManager};
+
+        // Both Home+Enter and Super+Enter are bound on the first seat.
+        for held in [110, 133] {
+            let mut wm = AxialWm::new(Policy::compile(&Config::default()).expect("defaults"));
+            wm.seats[0].keys.key(&wm.policy.keymap, held, true, false);
+            wm.add_seat();
+            let enter = |keys: &mut Keys| keys.key(&wm.policy.keymap, 36, true, false);
+            assert_eq!(enter(&mut wm.seats[1].keys), (Forward, None));
+            assert!(enter(&mut wm.seats[0].keys).1.is_some());
+        }
+    }
 
     #[test]
     fn home_alone_is_forwarded_but_home_enter_is_a_single_command() {
