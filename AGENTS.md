@@ -30,7 +30,7 @@
 
 ## ブランチ
 
-- 開発・修正と作業ブランチの分岐・統合は `dev` で行う。`master` は `axial-git` の配布元とし、直接 push せず、[検証に通った dev の同期](docs/jp/guide/testing.md#開発ブランチとリリース)に任せる。
+- 開発ブランチと push 先は `dev`。作業ブランチの分岐・統合先も `dev` とし、`master` は[検証後に CI が同期](docs/jp/guide/testing.md#開発ブランチとリリース)する。
 
 ## タスク管理
 

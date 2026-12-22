@@ -8,7 +8,7 @@ Choose checks for the part you changed. Headless tests can compare composited pi
 
 ## Development branches and releases
 
-Develop and fix bugs on `dev`. Branch from `dev` and target it in pull requests. The `axial-git` package tracks `master`. Do not commit directly or force-push to `master`.
+Develop on `dev` and push to `dev`. Branch from `dev` and target it in pull requests. Only CI updates `master`, which feeds the `axial-git` package.
 
 1. [Build verification](../../../.github/workflows/dev.yml) builds and tests the workspace on Arch Linux and builds the Windows RD client. Pull requests stop here.
 2. After a push to `dev`, if both checks pass and the tested commit is still the tip of `dev`, CI fast-forwards `master` to that exact commit. If the branches have diverged, integrate the changes from `master` into `dev` and run the checks again.
