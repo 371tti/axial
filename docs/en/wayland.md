@@ -55,6 +55,8 @@ Apply `keyboard-shortcuts-inhibit` to the pair of Seat and keyboard-focused Surf
 
 For `pointer-constraints`, determine activation during movement when keyboard and pointer focus belong to the same Seat. Constrain coordinates to the intersection of the Surface, input-region, and specified-region rectangles. Continue sending relative motion while locked. Do not activate constraints specified using multiple rectangles or exclusion regions.
 
+When the pointer enters a Surface, report its position with `wl_pointer.enter`. Do not send the incoming delta to that Surface. Subsequent movement within the same Surface also delivers relative motion.
+
 ### Seat-Scoped Input Interface
 
 Physical devices, virtual Wayland input, and RD input determine the target Seat and event at the input-source boundary, then pass them to common processing. Preserve per-Seat ordering of key/button presses and releases, pointer motion, and scrolling, and apply the same rules to WM operations and forwarding to Clients.

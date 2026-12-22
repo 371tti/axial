@@ -16,7 +16,9 @@
 
 ## 調査と修正
 
-- [ ] **#121 P1 ChatGPT アプリが起動直後から応答しない**　起動するたびに再現し、特定の操作は不要。描画の停止と入力の未到達を切り分け、別の Wayland コンポジタでの挙動と照合する。
+- [ ] **#121 P1 ChatGPT アプリが起動直後から応答しない**　起動するたびに再現し、特定の操作は不要。
+  - [x] Xwayland で Surface に入った直後のクリックに進入前の移動量が二重に加算される問題を修正。
+  - [ ] 起動直後から続く停止を別途切り分ける。既存の ChatGPT を終了した状態で、通常起動と `chatgpt --ozone-platform=wayland` で同じ画面を比較する。入力・再描画と GPU プロセスの同期待ちを区別する。
 
 - [ ] **#127 P1 手元と各 RD 接続の [IME を Seat ごとに分離](docs/jp/wayland.md#ime-seat)**
   - [ ] Fcitx5 1 プロセス・Seat ごとの専用 Wayland 接続・`ShareInputState=No` で同時変換を試す。GTK・Qt の D-Bus 経路と Wayland 経路の対応範囲を分けて確認する。

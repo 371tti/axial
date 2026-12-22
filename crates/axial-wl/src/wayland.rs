@@ -1168,6 +1168,11 @@ impl WaylandControl {
                 }
                 (Target(surface), location - local)
             });
+        // Enter already gives the destination position. Only motion within
+        // the same surface has a delta relative to its previous position.
+        let relative = relative.filter(|_| {
+            self.pointer.current_focus().as_ref() == focus.as_ref().map(|(target, _)| target)
+        });
         self.pointer.motion(
             &mut self.state,
             focus,

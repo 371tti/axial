@@ -588,6 +588,13 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     let second: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
     let second_keyboard = second.get_keyboard(&qh, ());
     let pointer = second.get_pointer(&qh, ());
+    let manager: ZwpRelativePointerManagerV1 = registry.bind(
+        client.globals["zwp_relative_pointer_manager_v1"],
+        1,
+        &qh,
+        (),
+    );
+    let _relative = manager.get_relative_pointer(&pointer, &qh, ());
     let gestures: ZwpPointerGesturesV1 =
         registry.bind(client.globals["zwp_pointer_gestures_v1"], 3, &qh, ());
     let _hold = gestures.get_hold_gesture(&pointer, &qh, ());
@@ -609,7 +616,27 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     };
     server.select_seat(1);
     server.focus(Some(surface.clone()));
-    point(&mut server);
+    // Enter establishes the local position. Xwayland would add the incoming
+    // delta again on the first click if there is no intervening motion.
+    let motion = smithay::input::pointer::RelativeMotionEvent {
+        delta: (1., 2.).into(),
+        delta_unaccel: (3., 4.).into(),
+        utime: 1000,
+    };
+    server.pointer_motion(
+        [4., 3.],
+        Some((surface.clone(), [2., 1.])),
+        1,
+        Some(&motion),
+    );
+    sync(&mut server, &mut client)?;
+    assert!(client.pointer_enter.is_some());
+    assert!(client.relative.is_empty());
+    server.pointer_motion([5.; 2], Some((surface.clone(), [3.; 2])), 2, Some(&motion));
+    sync(&mut server, &mut client)?;
+    assert_eq!(client.relative, [[1., 2., 3., 4.]]);
+    client.relative.clear();
+
     // Handing off an inactive one-shot lock must not consume it.
     let constraints: ZwpPointerConstraintsV1 =
         registry.bind(client.globals["zwp_pointer_constraints_v1"], 1, &qh, ());
@@ -674,25 +701,13 @@ fn input_follows_the_click_only_for_a_single_device_seat() -> Result<()> {
     warp.warp_pointer(&window, &pointer, 1., 1., serial);
     sync(&mut server, &mut client)?;
     assert!(server.take_pointer_warp().is_none());
-    let manager: ZwpRelativePointerManagerV1 = registry.bind(
-        client.globals["zwp_relative_pointer_manager_v1"],
-        1,
-        &qh,
-        (),
-    );
-    let _relative = manager.get_relative_pointer(&pointer, &qh, ());
-    sync(&mut server, &mut client)?;
     assert_eq!(
         server.constrain_pointer(&surface, [2., 2., 20., 20.], [1.; 2], [5.; 2], [6., 7.]),
         Some([5.; 2])
     );
     assert!(server.pointer_locked_on(&surface));
     let frames = client.pointer_frames;
-    server.pointer_relative_motion(&smithay::input::pointer::RelativeMotionEvent {
-        delta: (1., 2.).into(),
-        delta_unaccel: (3., 4.).into(),
-        utime: 7000,
-    });
+    server.pointer_relative_motion(&motion);
     sync(&mut server, &mut client)?;
     assert_eq!(client.relative, [[1., 2., 3., 4.]]);
     assert_eq!(client.pointer_frames, frames + 1);
