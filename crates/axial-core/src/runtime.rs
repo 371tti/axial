@@ -50,6 +50,7 @@ mod tests;
 mod xwayland;
 
 use clients::Clients;
+use demand::Work;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(16);
@@ -1242,47 +1243,37 @@ impl<W: WindowManager> Runtime<W> {
                     || self.control.scanout_pending(i)
             };
             let wants_primary = screens[0].dirty || capture_requested(0);
+            let can_scanout = active && self.pending_vt.is_none();
             let due = (next_screen..screens.len())
                 .chain(0..next_screen)
-                .filter(|&i| {
-                    let screen = &mut screens[i];
-                    active
-                        && self.pending_vt.is_none()
-                        && screen.flip.is_none()
-                        && screen.retry.ready(now)
-                        && (output.is_some() || now >= next_frame)
-                        && (capture_requested(i)
-                            || (self.desktop.outputs[i].connected && screen.dirty))
-                })
                 .find_map(|i| {
+                    let screen = &mut screens[i];
+                    let display = &self.desktop.outputs[i];
+                    if !can_scanout
+                        || screen.flip.is_some()
+                        || !screen.retry.ready(now)
+                        || (output.is_none() && now < next_frame)
+                        || !(display.connected && screen.dirty || capture_requested(i))
+                    {
+                        return None;
+                    }
                     let slot = output
                         .as_ref()
                         .map_or(Some(0), |kms| kms.available_target(i))?;
-                    Some((i, slot))
+                    Some(Work::View {
+                        viewport: display.viewport,
+                        scanout: Some(screen.targets[slot]),
+                    })
                 });
-            let views = &self.desktop.views;
-            let pending_view = views
-                .range(last_view + 1..)
-                .chain(views.range(..=last_view))
-                .map(|(&id, _)| id)
-                .find(|&id| {
-                    let source = self.desktop.capture_source(id);
-                    let can_read = screens[source.output()].can_read()
-                        && (source.physical().is_none() || active && self.pending_vt.is_none());
-                    self.control.offscreen_pending(source, can_read)
-                        || can_read && source.physical().is_none() && self.controls.pending(id)
-                });
-            // Cursor-free copies must not change the physical scanout.
-            // A primary readback owns the capture recipients until its page flip.
-            let window = self.control.pending_window(screens[0].can_read());
-            let offscreen_due =
-                (pending_view.is_some() || window.is_some()) && (due.is_none() || !last_offscreen);
-            let can_submit = !self.stop && gpu.is_none();
-            if can_submit
-                && offscreen_due
-                && let Some(id) = window
-                && (!last_window || pending_view.is_none())
-            {
+            let work = if self.stop || gpu.is_some() {
+                None
+            } else if last_offscreen && due.is_some() {
+                due
+            } else {
+                self.next_capture(screens, can_scanout, last_view, last_window)
+                    .or(due)
+            };
+            if let Some(Work::Window(id)) = work {
                 if self.capture_window(id, now, start.elapsed().as_secs_f32(), &callbacks)? {
                     if let Some(csv) = &mut self.stats_csv {
                         csv.submit(
@@ -1301,20 +1292,13 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 last_offscreen = true;
                 last_window = true;
-            } else if can_submit && (due.is_some() || offscreen_due) {
-                let (screen_id, slot) = due.unwrap_or_default();
-                let viewport = if offscreen_due {
-                    pending_view.expect("pending offscreen capture")
-                } else {
-                    self.desktop.outputs[screen_id].viewport
-                };
+            } else if let Some(Work::View { viewport, scanout }) = work {
                 let source = self.desktop.capture_source(viewport);
                 let output_id = source.output();
-                let physical_copy = source.physical().filter(|_| offscreen_due);
-                let target = if offscreen_due {
-                    self.offscreen_target(source, self.desktop.views[&viewport].size)
-                } else {
-                    Ok(screens[screen_id].targets[slot])
+                let physical_copy = scanout.is_none() && source.physical().is_some();
+                let target = match scanout {
+                    Some(target) => Ok(target),
+                    None => self.offscreen_target(source, self.desktop.views[&viewport].size),
                 };
                 let plan = plans
                     .entry(viewport)
@@ -1322,11 +1306,11 @@ impl<W: WindowManager> Runtime<W> {
                 let layout = &plan.layout;
                 let layout_time = plan.layout_time.take();
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
-                if !locked && viewport == self.desktop.active && !offscreen_due {
+                if !locked && viewport == self.desktop.active && scanout.is_some() {
                     self.refresh_pointer(layout)?;
                     self.drain_wayland()?;
                 }
-                let copy = self.control.begin_copy(source, offscreen_due);
+                let copy = self.control.begin_copy(source, scanout.is_none());
                 let cursor = copy.unwrap_or(true);
                 let gpu_copy = self.control.gpu_destination().is_some();
                 let (mut list, draw_time) = if let Some(prepared) =
@@ -1364,7 +1348,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 let time = start.elapsed().as_secs_f32();
-                let local = physical_copy.is_none()
+                let local = !physical_copy
                     && !gpu_copy
                     && cursor
                     && self.controls.begin_capture(viewport, output_id, view.size);
@@ -1398,13 +1382,6 @@ impl<W: WindowManager> Runtime<W> {
                         if capture {
                             reasons |= Damage::CAPTURE;
                         }
-                        if physical_copy.is_none() {
-                            view.reasons = if animate {
-                                Damage::ANIMATION
-                            } else {
-                                Damage::empty()
-                            };
-                        }
                         let measure = if let Some(stats) = &mut view.stats {
                             if list.surfaces.callbacks_requested() {
                                 reasons |= Damage::CALLBACK;
@@ -1426,7 +1403,12 @@ impl<W: WindowManager> Runtime<W> {
                         };
                         // A second, cursor-free copy of a physical output must not
                         // replace its scanout membership or take presentation feedback.
-                        if physical_copy.is_none() {
+                        if !physical_copy {
+                            view.reasons = if animate {
+                                Damage::ANIMATION
+                            } else {
+                                Damage::empty()
+                            };
                             view.scene.surfaces = list.surfaces.into();
                             self.control.begin_frame(
                                 source,
@@ -1435,16 +1417,16 @@ impl<W: WindowManager> Runtime<W> {
                                 &callbacks.due,
                             );
                         }
-                        last_offscreen = offscreen_due;
+                        last_offscreen = scanout.is_none();
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
                         }
-                        if offscreen_due {
+                        if scanout.is_none() {
                             last_window = false;
                             last_view = viewport;
                         } else {
-                            screens[screen_id].dirty = animate;
-                            next_screen = (screen_id + 1) % screens.len();
+                            screens[output_id].dirty = animate;
+                            next_screen = (output_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
                         gpu = Some(Submission {
@@ -1466,8 +1448,8 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                     Err(e) => {
-                        screens[screen_id].dirty = true;
-                        screens[screen_id].retry.failed(e)?;
+                        screens[output_id].dirty = true;
+                        screens[output_id].retry.failed(e)?;
                     }
                 }
             }
@@ -1487,7 +1469,7 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
             let wake = if gpu.is_none() && !self.stop {
-                if offscreen_due || due.is_some() {
+                if work.is_some() {
                     Some(now)
                 } else if wants_primary && output.is_none() && screens[0].retry.after.is_none() {
                     Some(next_frame)

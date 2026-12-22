@@ -1,5 +1,6 @@
 use crate::{Layout, draw::DrawList};
 use std::collections::{HashMap, HashSet};
+use std::ops::Bound::{Excluded, Unbounded};
 
 use super::*;
 
@@ -35,7 +36,51 @@ pub(super) struct Prepared {
 
 pub(super) type Plans = HashMap<usize, Prepared>;
 
+#[derive(Clone, Copy)]
+pub(super) enum Work {
+    Window(u64),
+    View {
+        viewport: usize,
+        scanout: Option<RenderTargetId>,
+    },
+}
+
 impl<W: WindowManager> Runtime<W> {
+    // Alternate window and viewport captures independently of intervening scanouts.
+    pub(super) fn next_capture(
+        &self,
+        screens: &[Screen],
+        active: bool,
+        last_view: usize,
+        last_window: bool,
+    ) -> Option<Work> {
+        // A primary readback owns its capture recipients until the page flip.
+        let window = self
+            .control
+            .pending_window(screens[0].can_read())
+            .map(Work::Window);
+        if !last_window && window.is_some() {
+            return window;
+        }
+        let views = &self.desktop.views;
+        views
+            .range((Excluded(last_view), Unbounded))
+            .chain(views.range(..=last_view))
+            .map(|(&id, _)| id)
+            .find(|&id| {
+                let source = self.desktop.capture_source(id);
+                let can_read =
+                    screens[source.output()].can_read() && (source.physical().is_none() || active);
+                self.control.offscreen_pending(source, can_read)
+                    || can_read && source.physical().is_none() && self.controls.pending(id)
+            })
+            .map(|viewport| Work::View {
+                viewport,
+                scanout: None,
+            })
+            .or(window)
+    }
+
     pub(super) fn prepare(&self, id: usize, now: Instant) -> Prepared {
         let start = self.renderer.timing().map(|_| Instant::now());
         let layout = self.render_layout(id, now);
