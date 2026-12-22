@@ -37,6 +37,7 @@ pub struct Preferences {
     pub window_corner_radius: u8,
     pub animation: AnimationConfig,
     pub initial_size: [Length; 2],
+    pub initial_position: axial_wm::InitialPosition,
     pub thumbnail_fps: Option<u8>,
     pub keyboard: axial_core::KeyboardConfig,
     pub shortcuts: axial_wm::Shortcuts,

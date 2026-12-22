@@ -47,6 +47,7 @@ fn preferences(cfg: &Config) -> Preferences {
         window_corner_radius: cfg.window_corner_radius,
         animation: cfg.animation,
         initial_size: cfg.initial_size,
+        initial_position: cfg.initial_position,
         thumbnail_fps: cfg.thumbnail_fps,
         keyboard: cfg.keyboard.clone(),
         terminal: cfg.terminal.clone(),
@@ -177,6 +178,15 @@ fn update(
         }
         doc.set("initial_size", size);
     }
+    if current.initial_position != next.initial_position {
+        cfg.initial_position = next.initial_position;
+        doc.set(
+            "initial_position",
+            serde_json::to_value(next.initial_position)?
+                .as_str()
+                .expect("position is a named option"),
+        );
+    }
     if current.thumbnail_fps != next.thumbnail_fps {
         cfg.thumbnail_fps = next.thumbnail_fps;
         doc.set("thumbnail_fps", next.thumbnail_fps);
@@ -249,6 +259,7 @@ mod tests {
                 duration_ms: 320,
             },
             initial_size: [axial_wm::Length::Full; 2],
+            initial_position: axial_wm::InitialPosition::Avoid,
             keyboard: axial_core::KeyboardConfig {
                 repeat_delay_ms: 450,
                 repeat_rate: 32,
@@ -281,6 +292,7 @@ mod tests {
             "unfocused_border_color",
             "window_corner_radius",
             "initial_size",
+            "initial_position",
             "animation",
             "thumbnail_fps",
             "mcp",

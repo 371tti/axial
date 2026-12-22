@@ -87,7 +87,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `animation`, `thumbnail_fps`, `mcp`, `rd_server`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
+**Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `initial_position`, `animation`, `thumbnail_fps`, `mcp`, `rd_server`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
 Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
@@ -113,6 +113,18 @@ initial_size: [50vw, 100vh]
 Mix the same units as [WMC `resize`](../wmc.md). Integers count grid cells, `px` measures logical pixels, and `vw` and `vh` are percentages of viewport width and height. Use `full` to fill an axis. For example, `[8, full]` gives eight columns and all available height. `[960px, 75vh]` gives 960 pixels of width and 75% of the viewport height.
 
 Changes apply to windows opened after saving. As with WMC, Axial rounds dimensions to grid cells using the entire viewport and respects application size limits. An always-visible panel can overlap the window. Popups and fixed-size windows retain their own dimensions.
+
+### Placement on launch and restore
+
+Choose **Viewport → Placement** in Settings or set `initial_position` in `config.yaml`. It applies to new windows and windows brought back with **Mod + Tab** or WMC `restore`. Restoring keeps the window size.
+
+| Value | Placement |
+|---|---|
+| `center` | Stack windows at the center |
+| `cascade` (default) | Step one cell down and right from the center. Stop each axis at its edge and restart at the center after reaching both edges. |
+| `avoid` | Search each row from the top left for free space. Use `cascade` when nothing fits. |
+
+With `initial_size: [50vw, 100vh]` and `initial_position: avoid`, the first two windows sit side by side in an empty viewport with an even number of columns. Dialogs with a parent stay centered.
 
 ### Title bars
 

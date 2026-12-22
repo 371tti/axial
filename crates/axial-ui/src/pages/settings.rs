@@ -490,6 +490,13 @@ fn viewport(draft: Draft) -> Div {
         [Length::Vw(75), Length::Vh(100)],
         [Length::Full; 2],
     ];
+    use axial_wm::InitialPosition::{Avoid, Cascade, Center};
+    let positions = [Center, Cascade, Avoid];
+    let position = group(
+        &["Center", "Cascade", "Avoid overlap"],
+        move |i| draft.get().initial_position == positions[i],
+        move |i| draft.change(|p| p.initial_position = positions[i]),
+    );
     const RATES: [Option<u8>; 5] = [None, Some(0), Some(15), Some(30), Some(60)];
     let sizes = group(
         &["Half", "Wide", "Full"],
@@ -568,6 +575,22 @@ fn viewport(draft: Draft) -> Div {
                 .text_size(13_f32)
                 .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("Width × height in grid cells, px, vw, vh or full."),
+        )
+        .child(
+            row()
+                .gap(12_f32)
+                .flex_wrap()
+                .mt(10_f32)
+                .child(description(
+                    "Placement",
+                    "Where new and restored windows appear",
+                ))
+                .child(reset(
+                    draft,
+                    |p, d| p.initial_position != d.initial_position,
+                    |p, d| p.initial_position = d.initial_position,
+                ))
+                .child(position),
         )
         .child(
             row()

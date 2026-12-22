@@ -79,6 +79,16 @@ fn normal_state() -> ConfigureRequest {
 }
 
 impl AxialWm {
+    fn initial_rect(&self, id: WindowId, desktop: &DesktopView, size: [u32; 2]) -> Rect {
+        self.initial_position.place(
+            self.viewport(desktop.viewport),
+            self.grid,
+            size,
+            desktop.parent(id).is_some(),
+            self.windows.iter().filter(|w| !w.minimized).map(|w| w.rect),
+        )
+    }
+
     pub(super) fn map_window(
         &mut self,
         id: WindowId,
@@ -92,16 +102,12 @@ impl AxialWm {
             .expect("mapped window belongs to the desktop")
             .size
             .expect("mapped window has committed geometry");
-        let cascade = if desktop.parent(id).is_some() {
-            0
-        } else {
-            (self.windows.len() - 1) % 6
-        };
         let grid = self.grid;
         let limits = desktop
             .size_limits(id)
             .expect("mapped window has size limits");
-        let normal = geometry::initial_rect(view, size, limits, grid, self.initial_size, cascade);
+        let requested = geometry::initial_size(view, size, limits, grid, self.initial_size);
+        let normal = self.initial_rect(id, desktop, requested);
         let window = self.window(id);
         // The launch token and final size limits can arrive after
         // an initial maximize request but before the first buffer.
@@ -317,13 +323,32 @@ impl AxialWm {
         let change = action.change(w.fill, w.minimized);
         // Explicit user restores also reveal and focus the target.
         if matches!(change, WindowChange::Minimized(false)) {
-            return self.show(id, desktop, actions);
+            let size = w.rect.size();
+            let target = self.initial_rect(id, desktop, size);
+            return self.restore_at(id, target, desktop, actions);
         }
         let reveal = w.minimized && matches!(change, WindowChange::Fill { .. });
         self.change_window(id, change, desktop, actions);
         if reveal {
             self.show(id, desktop, actions);
         }
+    }
+
+    fn restore_at(
+        &mut self,
+        id: WindowId,
+        target: Rect,
+        desktop: &DesktopView,
+        actions: &mut Vec<Action>,
+    ) {
+        let animation = self.animation;
+        let w = self.window(id);
+        if !w.reposition(target, animation, Instant::now()) {
+            return;
+        }
+        // Fade in at the destination, without crossing the World from the old camera.
+        w.motion = None;
+        self.show(id, desktop, actions);
     }
 
     fn change_window(
@@ -436,6 +461,7 @@ impl AxialWm {
         State {
             view: self.viewport(desktop.viewport),
             grid: self.grid,
+            initial_position: self.initial_position,
             windows,
             ..State::default()
         }
@@ -461,6 +487,9 @@ impl AxialWm {
                 .find(|w| w.id.get() == raw)
                 .expect("live placement target");
             let id = w.id;
+            if w.minimized && kind == PlanKind::Window(WindowAction::Restore) {
+                return self.restore_at(id, rect, desktop, actions);
+            }
             if let PlanKind::Window(action) = kind {
                 return self.window_action(id, action, desktop, actions);
             }

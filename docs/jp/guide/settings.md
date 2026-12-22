@@ -87,7 +87,7 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`animation`、`thumbnail_fps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`initial_position`、`animation`、`thumbnail_fps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
@@ -113,6 +113,18 @@ initial_size: [50vw, 100vh]
 [WMC の `resize`](../wmc.md) と同じ単位を組み合わせられます。整数はグリッドのマス数、`px` は論理ピクセル、`vw` と `vh` は画面の幅と高さに対する割合です。`full` はその軸いっぱいに広げます。例えば `[8, full]` は幅 8 マスで高さ全体、`[960px, 75vh]` は幅 960 ピクセルで高さ 75% です。
 
 保存後に開くウィンドウから適用します。WMC と同じく画面全体を基準にグリッドへ丸め、アプリのサイズ制限に合わせます。パネルの高さを引かないため、常時表示のパネルがウィンドウに重なることがあります。ポップアップと固定サイズのウィンドウには適用しません。
+
+### 起動と復元の位置
+
+設定画面の **Viewport → Placement** または `config.yaml` の `initial_position` で変更します。新規ウィンドウと **Mod + Tab**・WMC の `restore` で呼び戻すウィンドウに適用します。復元時はサイズを維持します。
+
+| 値 | 配置 |
+|---|---|
+| `center` | 画面中央に重ねる |
+| `cascade`（既定） | 中央から右下に 1 マスずつずらす。端に達した軸は止め、両軸が端に達したら中央から繰り返す |
+| `avoid` | 左上から行ごとに空きを探す。空きがなければ `cascade` を使う |
+
+`initial_size: [50vw, 100vh]` と `initial_position: avoid` を組み合わせると、偶数列の空の画面で最初の 2 枚が左右に並びます。親のあるダイアログは中央に表示します。
 
 ### タイトルバー
 

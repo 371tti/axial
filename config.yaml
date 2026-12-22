@@ -1,5 +1,5 @@
 # Axial settings — ~/.config/axial/config.yaml
-# Saving reloads mcp, rd_server, theme, accent, shortcuts, terminal, initial_size, animation, thumbnail_fps, keyboard and shaders.
+# Saving reloads mcp, rd_server, theme, accent, shortcuts, terminal, initial_size, initial_position, animation, thumbnail_fps, keyboard and shaders.
 # Other changes take effect at restart. Invalid settings cancel the reload.
 # Validate with axial --check-config --config ./config.yaml
 
@@ -53,6 +53,7 @@ unfocused_border_color: [0.32, 0.35, 0.40]  # sRGB in either theme. Set to null 
 window_corner_radius: 10  # Screen pixels, 0 to disable. Corners touching a viewport corner stay square.
 terminal: [konsole, --separate]
 initial_size: [50vw, 100vh]  # Width and height in grid cells, px, vw, vh, or full
+initial_position: cascade  # New and restored windows: center, cascade, or avoid
 thumbnail_fps: null     # Outside the 1:1 frame when zoomed out: null = normal, 0 = defer, positive = callbacks/s
 
 # Animation

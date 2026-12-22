@@ -64,6 +64,7 @@ fn preview(initial: &str) -> Div {
             relative: false,
             animation: axial_wm::AnimationConfig::default(),
             initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
+            initial_position: Default::default(),
             thumbnail_fps: None,
             keyboard: Default::default(),
             terminal: vec!["konsole".into(), "--separate".into()],

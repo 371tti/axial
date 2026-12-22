@@ -9,7 +9,7 @@ use placement::{Activation, Window};
 mod media;
 mod navigation;
 
-pub use axial_management::Length;
+pub use axial_management::{InitialPosition, Length};
 use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
 use bindings::{Bindings, Command, Mode};
 use geometry::{GridMotion, Resize, Viewport};
@@ -83,6 +83,7 @@ pub struct AxialWm {
     media: media::MediaControls,
     grid: [u32; 2],
     initial_size: [Length; 2],
+    initial_position: InitialPosition,
 }
 
 struct Interaction {
@@ -131,6 +132,7 @@ impl AxialWm {
         shortcuts: Shortcuts,
         grid: [u32; 2],
         initial_size: [Length; 2],
+        initial_position: InitialPosition,
         terminal: Vec<String>,
         animation: AnimationConfig,
         config: ShaderConfig,
@@ -169,6 +171,7 @@ impl AxialWm {
             terminal: terminal.into_iter().map(Into::into).collect(),
             grid,
             initial_size,
+            initial_position,
         })
     }
 
@@ -218,6 +221,7 @@ impl AxialWm {
     /// The runtime waits for all seats to release their keys and buttons.
     pub fn reconfigure(&mut self, next: Self) {
         self.initial_size = next.initial_size;
+        self.initial_position = next.initial_position;
         for seat in &mut self.seats {
             seat.bindings = next.seats[0].bindings.clone();
         }

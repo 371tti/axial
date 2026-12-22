@@ -24,13 +24,14 @@ Axial 本体は Toplevel の生成時に Wayland のオブジェクト ID から
 Window は World に置く。特定の Viewport に所属せず、配置、重なり順、確定済みの内容をすべての Viewport で共有する。移動では Rect の両端に同量を加え、リサイズでは対象の辺を動かす。SurfaceTree 内の座標は変更しない。
 
 - `Window.rect` は WM が決めた目標表示領域。クライアントの Buffer 寸法や応答のタイミングから Window や Viewport の位置を決め直さない。
-- 通常の Window の初期寸法は `initial_size: [50vw, 100vh]` を既定とする。最初の空の commit に対する configure から希望寸法を伝え、最初のバッファが届いた時点で起動先とサイズ制約を再確認する。幅・高さは [WMC の `resize`](wmc.md) と同じ単位と丸め規則で、起動先の等倍 Viewport を基準に計算する。起動と WMC で寸法計算を共通化し、パネルの予約領域は差し引かない。起動時はアプリの寸法制約に収め、中央を基準に配置する。Popup は対象外。
+- 通常の Window の初期寸法は `initial_size: [50vw, 100vh]` を既定とする。最初の空の commit に対する configure から希望寸法を伝え、最初のバッファが届いた時点で起動先とサイズ制約を再確認する。幅・高さは [WMC の `resize`](wmc.md) と同じ単位と丸め規則で、起動先の等倍 Viewport を基準に計算する。起動と WMC で寸法計算を共通化し、パネルの予約領域は差し引かない。起動時はアプリの寸法制約に収める。Popup は対象外。
 - リサイズ可能ならサイズ制約の範囲でグリッドに揃え、対応するサイズを Configure で要求する。固定サイズの Window は実寸を保ち、位置を揃える。
 - 要求を満たせない場合は、Surface のスケールや Window Geometry を反映した内容を通常の倍率で Rect 内に配置する。小さい内容は余白を許し、余白を埋めるための引き伸ばしは行わない。リサイズの遷移中も[内容の倍率を維持する](rendering.md#shader--animation)。
 - タイトルバーからの最大化、全画面、WMC の `resize <target> full` と単独の `call` は、操作先 Viewport 全体に収まるグリッドを中央に配置する。パネルの予約領域は差し引かない。アプリのサイズ制約を守り、配置できなければ要求を拒否する。最大化・全画面の状態は別々に通知し、両方を解除すると最初の Rect に戻す。カメラ移動、別の Viewport からの観測、Seat の切り替えでは再配置しない。
 - `shortcuts.resize_full`（Mod + F）はフォーカス中の Window に [WMC](wmc.md) の `resize <target> full` を適用する。カメラを動かさず通常状態で配置するので、すぐに Swap やリサイズができる。明示的な最大化と全画面への切り替えは WMC またはアプリから行う。
 - 最大化・全画面でも Mod + Ctrl の矢印とマウス、XDG move、WMC の `place` で移動できる。状態と寸法は保ち、復元用 Rect も同量移動する。対話的なリサイズと Swap は通常状態に限定する。
 - 最小化するときは対象だけを World の重なり順の最前面に移して隠す。Mod + Tab は全 Seat 共通で、最後に最小化した Window から順に復元する。WMC やアプリからの最小化も同じ順序に含める。すでに最小化中の Window への再要求では順序を変えない。
+- 起動時と、最小化中の Window に対する Mod + Tab・WMC `restore` は、操作先の等倍 Viewport 内で[同じ配置規則](guide/settings.md#起動と復元の位置)を使う。グリッド領域と交差する表示中の Window だけを数える。復元時は寸法・最大化・全画面状態を保ち、通常状態への復元用 Rect も同量移動する。WMC `move` やタスクバーでの選択は従来通り Window の位置を維持してカメラを移動する。
 
 ## Viewport と倍率
 

@@ -468,6 +468,7 @@ mod tests {
     fn state() -> State {
         State {
             revision: 7,
+            initial_position: InitialPosition::default(),
             viewport: 2,
             view: rect([0, 0], [120, 80]),
             grid: [10, 10],

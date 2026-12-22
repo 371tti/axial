@@ -13,6 +13,8 @@ mod length;
 pub use length::Length;
 mod window;
 pub use window::{CloseMode, Fill, WindowAction, WindowChange};
+mod position;
+pub use position::InitialPosition;
 mod rect;
 pub use rect::Rect;
 
@@ -88,6 +90,7 @@ pub struct State {
     pub viewport: usize,
     pub view: Rect,
     pub grid: [u32; 2],
+    pub initial_position: InitialPosition,
     pub windows: Vec<Window>,
 }
 
@@ -216,6 +219,21 @@ impl State {
     }
 
     pub fn action_rect(&self, w: &Window, action: WindowAction) -> Result<Rect, &'static str> {
+        if action == WindowAction::Restore && w.minimized {
+            let rect = self.initial_position.place(
+                self.view,
+                self.grid,
+                w.rect.size(),
+                w.parent.is_some(),
+                self.windows.iter().filter(|w| !w.minimized).map(|w| w.rect),
+            );
+            if w.fill
+                .is_some_and(|fill| fill.moved(w.rect, rect).is_none())
+            {
+                return Err("Restore rectangle outside World");
+            }
+            return Ok(rect);
+        }
         action
             .change(w.fill, w.minimized)
             .target(w.fill, w.rect, || w.limits.full(self.view, self.grid))

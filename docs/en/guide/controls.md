@@ -137,7 +137,7 @@ Replace `#12` with the window ID. To distinguish windows of the same app, type `
 | `resize #12 full` | Fill the viewport grid. |
 | `place #12 -240 0` | Move the bottom-left corner to the grid point nearest (−240, 0). |
 | `maximize #12` / `fullscreen #12` | Toggle maximization / fullscreen |
-| `minimize #12` / `restore #12` | Hide / show. On a visible window, `restore` returns to normal size |
+| `minimize #12` / `restore #12` | Hide / restore here. On a visible window, `restore` returns to normal size |
 | `close #12` | Ask the application to close the window |
 | `disconnect #12` | Close the target's Wayland connection |
 | `kill #12` | Disconnect the target and forcibly terminate its process |
@@ -153,7 +153,7 @@ Replace `#12` with the window ID. To distinguish windows of the same app, type `
 | Keys | Action |
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
-| Mod + H / Mod + Tab | Minimize / restore the most recently minimized window first. All Seats share this order. |
+| Mod + H / Mod + Tab | Minimize / restore the last minimized window to the current viewport. All Seats share this order. |
 | Mod + F | Resize to fill the Viewport grid. You can swap or resize immediately afterward. |
 | Mod + Q | Request a normal close. Hold to force quit |
 | Mod + PageUp / PageDown | Zoom in / out around the screen center |

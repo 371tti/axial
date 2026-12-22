@@ -91,31 +91,6 @@ pub(super) fn initial_size(
     })
 }
 
-pub(super) fn initial_rect(
-    view: Rect,
-    committed: [u32; 2],
-    limits: SizeLimits,
-    grid: [u32; 2],
-    requested: [Length; 2],
-    cascade: usize,
-) -> Rect {
-    let size = initial_size(view, committed, limits, grid, requested);
-    let area = view.grid_area(grid, [0; 2]).unwrap_or(view);
-    let shape = Rect::new([0; 2], size).expect("initial size respects positive client minima");
-    let center = shape.centered_origin(area, grid, [0; 2]);
-    let offset = [0, 1].map(|i| {
-        let space = if i == 0 {
-            area.end()[i] - center[i] - i64::from(size[i])
-        } else {
-            center[i] - area.origin()[i]
-        };
-        let step = i64::from(grid[i]);
-        (space.max(0) / step).min(cascade as i64) * step
-    });
-    Rect::new([center[0] + offset[0], center[1] - offset[1]], size)
-        .expect("cascade offset stays within available space")
-}
-
 /// Quantize the total displacement, not each individual device sample.
 #[derive(Default)]
 pub(super) struct GridMotion {
@@ -288,8 +263,17 @@ mod tests {
     fn startup_size_uses_the_launch_viewport_and_preserves_fixed_axes() {
         let view = Rect::new([-1920, 0], [1920, 1080]).expect("valid viewport");
         use Length::*;
-        let place =
-            |requested, limits| initial_rect(view, [403, 206], limits, [120, 135], requested, 0);
+        let place = |requested, limits| {
+            let grid = [120, 135];
+            let size = initial_size(view, [403, 206], limits, grid, requested);
+            axial_management::InitialPosition::default().place(
+                view,
+                grid,
+                size,
+                false,
+                std::iter::empty(),
+            )
+        };
         let normal = place([Vw(50), Vh(100)], SizeLimits::default());
         assert_eq!(normal.size(), [960, 1080]);
         assert_eq!(normal.origin(), [-1440, 0]);
@@ -328,13 +312,19 @@ mod tests {
             let view = Viewport::new(Rect::new([0, 0], size).expect("valid viewport"), grid).rect;
             let limits = SizeLimits::default();
             let full = limits.full(view, grid).expect("whole cells fit");
-            let normal = initial_rect(
+            let size = initial_size(
                 view,
                 [403, 206],
                 limits,
                 grid,
                 [Length::Vw(50), Length::Vh(100)],
-                5,
+            );
+            let normal = axial_management::InitialPosition::default().place(
+                view,
+                grid,
+                size,
+                false,
+                [full].into_iter(),
             );
             assert_eq!(normal.origin()[1], full.origin()[1]);
             assert_eq!(normal.end()[1], full.end()[1]);
