@@ -274,10 +274,18 @@ pub(super) struct Region(pub SmallVec<[[u32; 4]; 1]>);
 impl Region {
     pub fn new(rects: &[[u32; 4]]) -> Self {
         let mut region = Self(SmallVec::with_capacity(rects.len().min(COPY_RECTS)));
-        for &rect in rects {
-            region.include_up_to(Area(rect), COPY_RECTS);
-        }
+        region.extend_copy(rects);
         region
+    }
+
+    pub fn extend_copy(&mut self, rects: &[[u32; 4]]) {
+        for &rect in rects {
+            self.include_up_to(Area(rect), COPY_RECTS);
+        }
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.iter().map(|area| area.pixels() as usize * 4).sum()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Area> + '_ {

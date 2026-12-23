@@ -6,7 +6,7 @@ use std::{
     slice,
 };
 
-use super::damage::{DrawMask, Region};
+use super::damage::{Area, DrawMask, Region};
 use ash::vk;
 use smallvec::SmallVec;
 
@@ -23,7 +23,7 @@ fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
         .subresource_range(COLOR_RANGE)
 }
 
-pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
+fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
     vk::BufferImageCopy::default()
         .image_subresource(
             vk::ImageSubresourceLayers::default()
@@ -31,6 +31,29 @@ pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
                 .layer_count(1),
         )
         .image_extent(extent)
+}
+
+// Uploads and readbacks both pack disjoint BGRA rectangles without padding.
+fn packed_copies(areas: impl Iterator<Item = Area>) -> SmallVec<[vk::BufferImageCopy; 1]> {
+    let mut offset = 0;
+    areas
+        .map(|part| {
+            let area = part.rect();
+            let copy = copy_region(vk::Extent3D {
+                width: area.extent.width,
+                height: area.extent.height,
+                depth: 1,
+            })
+            .image_offset(vk::Offset3D {
+                x: area.offset.x,
+                y: area.offset.y,
+                z: 0,
+            })
+            .buffer_offset(offset);
+            offset += part.pixels() * 4;
+            copy
+        })
+        .collect()
 }
 
 struct Draw<'a> {
@@ -227,7 +250,7 @@ impl Renderer {
                 upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
                 copy_bytes: match &copy {
                     Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
-                    Some(CopyTo::Dmabuf(_, areas)) => areas.iter().map(|a| a.pixels() * 4).sum(),
+                    Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
                     None => 0,
                 },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
@@ -575,26 +598,7 @@ impl Renderer {
     }
 
     fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, regions: &Region) {
-        let mut offset = 0;
-        let copies: SmallVec<[_; 1]> = regions
-            .iter()
-            .map(|part| {
-                let area = target.rotate(part).rect();
-                let copy = copy_region(vk::Extent3D {
-                    width: area.extent.width,
-                    height: area.extent.height,
-                    depth: 1,
-                })
-                .image_offset(vk::Offset3D {
-                    x: area.offset.x,
-                    y: area.offset.y,
-                    z: 0,
-                })
-                .buffer_offset(offset);
-                offset += part.pixels() * 4;
-                copy
-            })
-            .collect();
+        let copies = packed_copies(regions.iter().map(|area| target.rotate(area)));
         self.prepare_copy(target);
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
@@ -804,9 +808,10 @@ impl Renderer {
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some((staging, regions)) = staging.as_ref() else {
+        let Some((staging, areas)) = staging.as_ref() else {
             return;
         };
+        let regions = packed_copies(areas.iter());
         let (layout, stage) =
             if regions.len() == 1 && regions[0].image_extent == texture.image.extent {
                 (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
@@ -844,7 +849,7 @@ impl Renderer {
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                regions,
+                &regions,
             );
             let to_sample = image_barrier(texture.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)

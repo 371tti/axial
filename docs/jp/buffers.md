@@ -40,7 +40,8 @@ Client SHM
 - Smithay の SHM 読み取り機構を利用し、Format・Extent・Stride・Offset・メモリ範囲を検証する。
 - ARGB8888 / XRGB8888 を初期対応 Format とする。
 - SHM プールは複数画像を格納できる。コピー対象の有効画素を1画像 64 MiB、コピー待ち合計 128 MiB までとし、プール全体のサイズと区別する。
-- 同じ寸法・形式で、直前の Upload が完了し、他の参照がなく、変更範囲が確定している場合だけ既存 Image の該当領域を更新する。それ以外は新規 Image に全体を転送する。
+- 同じ寸法・形式の SHM 画像を単独で所有し、部分更新の範囲が確定していれば既存 Image を使う。GPU が使用中の画像や終了アニメーションなどが参照する画像は更新せず、新規 Image を全面初期化する。
+- 遮蔽中などで未送信の更新があれば、今回の変更範囲と合わせて最新の SHM から詰め直す。初回の全面転送が未送信なら全面を維持する。合成履歴には今回の変更だけを記録し、コピーに成功してから未送信の Staging を置き換える。
 - 矩形を一度の SHM 読み取りで一つの Staging に順番に詰める。GPU には同じ順序のオフセットと範囲を一回のコピー命令で渡す。画像の全面初期化が必要な場合も、合成履歴には確定した変更範囲を使う。
 - 同じ `wl_buffer` の再 Attach も新たな Content として扱い、ID の一致だけでコピーを省略しない。
 - 新たな Buffer の Attach を伴わない Commit は、既存のコピー済み Content を維持して確定した Surface State を反映する。
@@ -53,7 +54,7 @@ GPU Allocation は実際の利用完了後に再利用してよい。
 
 GPU Upload は Texture が初めて描画される Submission に含める。独立した Upload Job Queue は持たない。描画前に置き換えられた未使用 Texture は破棄できる。
 
-GPU が使用中の Texture と Staging は Submission が保持する。GPU 完了確認後、Renderer は割り当てサイズが 4 MiB 以下の Staging を最大 1 本だけ保持し、ほかを解放する。待機中の分も Renderer の総メモリ上限に含める。
+GPU が使用中の Texture と Staging は Submission が保持する。GPU 完了を確認した Staging と、送信前に置き換えた Staging のうち、Renderer は割り当てサイズが 4 MiB 以下のものを最大 1 本だけ予備として保持する。待機中の分も Renderer の総メモリ上限に含める。
 
 次の Upload で容量が足りれば、そのバッファを Texture に引き渡す。足りなければ解放して必要なサイズを確保する。書き込み・転送・統計の対象は今回使う先頭の範囲だけとする。非 Coherent メモリの Flush はその範囲を `nonCoherentAtomSize` の境界または割り当て末尾まで広げる。
 

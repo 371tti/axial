@@ -93,6 +93,8 @@ def test(axial):
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` で、1 行、離れた 2 行、4×4 の 16 箇所、密集・分散した 64 箇所、フレーム通知のみを比較します。準備後の 120 回を計測します。
 
+`./test.sh bench damage-single damage-occluded damage-sparse damage-overlap` で、同じ更新を単独表示と重ねた状態で比較します。`damage-occluded` は帯状更新を完全に隠し、`damage-overlap` は分散更新の右半分を角丸の Window で覆います。GPU に送る `upload_bytes` と CPU が SHM からコピーする `shm_bytes` を別々に確認してください。
+
 `./test.sh bench capture-rows` は離れた 2 行を共有します。静止中に新しい画像が届かないことを確認し、再開から 60 回の取得を測ります。[session.yaml](../../../tests/benchmarks/capture-rows/session.yaml) の `AXIAL_TEST_CAPTURE` で `shm`（既定）、`dmabuf`（転送のみ）、`av1`（転送と符号化）を選べます。後者 2 つは RD の Vulkan Video エンコーダーを初期化します。ネットワーク接続は不要です。
 
 `Capture` 行の GPU p95 はコピーを含む提出全体の時間です。合成も含みます。AV1 の符号化呼び出しにかかった時間は `run.log` の `encode_ns` に 60 回分の合計として記録します。
