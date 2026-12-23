@@ -5,7 +5,7 @@ mod device;
 mod resource;
 mod shader;
 
-pub use damage::{Composition, Frame, Revision};
+pub use damage::{Composition, Frame, Occlusion, Revision};
 
 use ash::vk;
 use damage::Region;
@@ -40,7 +40,7 @@ pub enum TextureFormat {
     Xrgb8888 = 1,
 }
 
-type Upload = (Buffer, SmallVec<[vk::BufferImageCopy; 1]>);
+type Upload = (Buffer, Region);
 
 pub struct Texture {
     image: Rc<Image>,
@@ -508,14 +508,7 @@ impl Texture {
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
-            staging: RefCell::new(Some((
-                staging,
-                smallvec![commands::copy_region(vk::Extent3D {
-                    width,
-                    height,
-                    depth: 1,
-                })],
-            ))),
+            staging: RefCell::new(Some((staging, Region(smallvec![[0, 0, width, height]])))),
             history: Default::default(),
             dmabuf: None,
             explicit_sync: false,
@@ -635,8 +628,8 @@ impl Renderer {
         Ok(renderer)
     }
 
-    /// Reuse the image only when the previous upload completed and no other
-    /// consumer (including an in-flight draw or closing animation) holds it.
+    /// Reuse an image only when no other consumer (including an in-flight
+    /// draw or closing animation) holds it.
     pub fn upload_shm(
         &self,
         width: u32,
@@ -667,34 +660,18 @@ impl Renderer {
         let damage = damage::Region::new(rects);
         if let Some(texture) = Rc::get_mut(old)
             && texture.dmabuf.is_none()
-            && texture.staging.get_mut().is_none()
         {
-            // All rectangles are disjoint and inside the validated BGRA8 image.
-            // Pack them in the same order on both sides of a single upload.
-            let mut len = 0;
-            let regions = damage
-                .iter()
-                .map(|area| {
-                    let rect = area.rect();
-                    let region = commands::copy_region(vk::Extent3D {
-                        width: rect.extent.width,
-                        height: rect.extent.height,
-                        depth: 1,
-                    })
-                    .image_offset(vk::Offset3D {
-                        x: rect.offset.x,
-                        y: rect.offset.y,
-                        z: 0,
-                    })
-                    .buffer_offset(len);
-                    len += area.pixels() * 4;
-                    region
-                })
-                .collect();
-            let staging = Buffer::stage(&self.vulkan, spare, len as usize, |dst| {
-                fill(&damage.0, dst)
+            // Occluded commits may never reach the GPU. Repack all pending pixels
+            // from the latest SHM buffer, but advance history by this commit only.
+            let pending = texture.staging.get_mut();
+            let mut upload = damage.clone();
+            if let Some((_, areas)) = pending {
+                upload.extend_copy(&areas.0);
+            }
+            let staging = Buffer::stage(&self.vulkan, spare, upload.byte_len(), |dst| {
+                fill(&upload.0, dst)
             })?;
-            texture.staging.replace(Some((staging, regions)));
+            self.recycle_upload(pending.replace((staging, upload)));
             texture.history.advance(damage);
             Ok(old.clone())
         } else {
@@ -1013,7 +990,7 @@ impl Renderer {
         let extent = target.logical_extent();
         let regions =
             target.capture_regions(rects.unwrap_or(&[[0, 0, extent.width, extent.height]]))?;
-        let len = regions.iter().map(|area| area.pixels() as usize * 4).sum();
+        let len = regions.byte_len();
         if !id.is_offscreen() && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture) {
             return Err("scanout capture was not enabled".into());
         }
@@ -1097,6 +1074,15 @@ impl Renderer {
         }
     }
 
+    // Keep one unsubmitted or retired buffer within the renderer's spare budget.
+    fn recycle_upload(&self, upload: Option<Upload>) {
+        if let Some((buffer, _)) = upload
+            && buffer.allocation_size() <= 4 * 1024 * 1024
+        {
+            self.spare_staging.set(Some(buffer));
+        }
+    }
+
     fn complete(&mut self) -> CompletedFrame {
         let submission = self
             .in_flight
@@ -1108,14 +1094,8 @@ impl Renderer {
             .expect("pending target");
         target.revision = submission.revision;
         target.marks = submission.marks;
-        // Retain one completed upload within the renderer-owned memory budget.
-        const MAX_SPARE_STAGING_BYTES: u64 = 4 * 1024 * 1024;
         for texture in &submission.textures {
-            if let Some((buffer, _)) = texture.staging.take()
-                && buffer.allocation_size() <= MAX_SPARE_STAGING_BYTES
-            {
-                self.spare_staging.set(Some(buffer));
-            }
+            self.recycle_upload(texture.staging.take());
         }
         for semaphore in &submission.sync_semaphores {
             unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };

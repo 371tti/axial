@@ -8,8 +8,13 @@ use std::{
 
 use super::{Content, DrawItem, RenderTarget, Rotation, ShaderId};
 
-pub(super) type DrawMask = u16;
-const MAX_RECTS: usize = DrawMask::BITS as usize;
+mod visibility;
+pub use visibility::Occlusion;
+use visibility::Projection;
+
+pub(super) type DrawMask = u32;
+// Surface uploads and capture requests have an independent copy budget.
+const COPY_RECTS: usize = 16;
 
 // Identities are unique across sources and branches (including SHM snapshots).
 // Only rectangles are retained. A slow consumer outside this window repaints in full.
@@ -42,17 +47,13 @@ impl History {
         self.revision = generation();
     }
 
-    fn since(&self, revision: u64) -> Option<impl Iterator<Item = Area>> {
+    fn since(&self, revision: u64) -> Option<impl Iterator<Item = &Region>> {
         let start = if self.revision == revision {
             self.changes.len()
         } else {
             self.changes.iter().position(|(id, _)| *id == revision)?
         };
-        Some(
-            self.changes
-                .range(start..)
-                .flat_map(|(_, region)| region.iter()),
-        )
+        Some(self.changes.range(start..).map(|(_, region)| region))
     }
 
     pub fn next(&self, damage: Region) -> Self {
@@ -71,6 +72,7 @@ struct Layer {
 /// One logical scene, shared by the scanout and capture images of this source.
 #[derive(Default)]
 pub struct Composition {
+    occlusion: Occlusion,
     content: Layer,
     cursors: Layer,
     extent: vk::Extent2D,
@@ -84,7 +86,10 @@ pub type Revision = (u64, Option<u64>);
 pub struct Frame<'a> {
     pub(super) id: super::RenderTargetId,
     pub(super) items: &'a [DrawItem],
-    source: &'a Composition,
+    content: &'a Layer,
+    cursors: &'a Layer,
+    extent: vk::Extent2D,
+    visible: Option<Projection<'a>>,
     pub(super) nonlocal: Option<&'static str>,
     pub(super) started: Option<std::time::Instant>,
     pub(super) damage_rects: usize,
@@ -144,7 +149,11 @@ impl<T> DrawItem<T> {
 
     // When the blur itself moves, rebuild its shared backdrop in one pass.
     fn bounds(&self) -> [f32; 4] {
-        self.coverage().reduce(envelope).unwrap_or(self.rect)
+        if self.single_quad() {
+            self.rect
+        } else {
+            self.coverage().reduce(envelope).unwrap_or(self.rect)
+        }
     }
 }
 
@@ -172,7 +181,7 @@ impl Placement {
         {
             return None;
         }
-        for area in texture.history.since(*old)? {
+        for area in texture.history.since(*old)?.flat_map(Region::iter) {
             let axis = |corner: usize| {
                 let i = usize::from(self.uv[corner][0] == self.uv[0][0]);
                 let n = texture.size()[i] as f32;
@@ -209,10 +218,12 @@ impl Layer {
 
 // Half-open pixel bounds, logical until the final rotation. Each bit of a draw mask names one
 // disjoint area. Coalesce overlaps before recording so alpha is applied once.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Area(pub(super) [u32; 4]);
 
 impl Area {
+    const EMPTY: Self = Self([0; 4]);
+
     fn union(self, other: Self) -> Self {
         let [l, t, r, b] = self.0;
         let [x, y, u, v] = other.0;
@@ -262,18 +273,30 @@ pub(super) struct Region(pub SmallVec<[[u32; 4]; 1]>);
 
 impl Region {
     pub fn new(rects: &[[u32; 4]]) -> Self {
-        let mut region = Self(SmallVec::with_capacity(rects.len().min(MAX_RECTS)));
-        for &rect in rects {
-            region.include(Area(rect));
-        }
+        let mut region = Self(SmallVec::with_capacity(rects.len().min(COPY_RECTS)));
+        region.extend_copy(rects);
         region
+    }
+
+    pub fn extend_copy(&mut self, rects: &[[u32; 4]]) {
+        for &rect in rects {
+            self.include_up_to(Area(rect), COPY_RECTS);
+        }
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.iter().map(|area| area.pixels() as usize * 4).sum()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Area> + '_ {
         self.0.iter().copied().map(Area)
     }
 
-    fn include(&mut self, mut next: Area) {
+    fn include(&mut self, next: Area) {
+        self.include_up_to(next, DrawMask::BITS as usize);
+    }
+
+    fn include_up_to(&mut self, mut next: Area, limit: usize) {
         loop {
             // At capacity, merge into the area that adds the fewest undamaged pixels.
             // The enlarged box may overlap other areas, so check again.
@@ -286,7 +309,7 @@ impl Region {
                 }
                 cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
             }
-            if cheapest.0 != 0 && self.0.len() < MAX_RECTS {
+            if cheapest.0 != 0 && self.0.len() < limit {
                 self.0.push(next.0);
                 return;
             }
@@ -346,16 +369,11 @@ impl Layer {
         items: &[DrawItem],
         size: vk::Extent2D,
         pipelines: &[super::Pipeline],
+        visible: Option<Projection<'_>>,
     ) -> usize {
         let old = &self.snapshot;
         let mut areas = Region::default();
         let mut count = 0;
-        let mut changed = |rect| {
-            if let Some(area) = bounds(size, rect) {
-                count += 1;
-                areas.include(area);
-            }
-        };
         // Retain a common suffix across insertions and removals.
         let unchanged = |a: &Placement, b: &DrawItem| {
             pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && *a == b.placement()
@@ -371,29 +389,51 @@ impl Layer {
         }
         let mut old = &old[..old.len() - suffix];
         let mut new = &items[..items.len() - suffix];
-        // Geometry only selects comparison partners. Color, UV, texture
-        // history and time-dependent shaders still matter at the same rect.
-        let mut compare = |a: &Placement, b: &DrawItem| {
-            if !unchanged(a, b) && a.patch(b, &mut changed).is_none() {
-                changed(a.bounds());
-                changed(b.bounds());
+
+        let mut changed = |rect, slot| {
+            if let Some(area) = bounds(size, rect) {
+                count += 1;
+                if let (Some(view), Some(index)) = (visible, slot)
+                    && index < view.top
+                {
+                    view.clip(index, area, &mut areas);
+                } else {
+                    areas.include(area);
+                }
             }
         };
+        // A stationary quad can restrict both texel patches and full content
+        // changes to its visible pixels. Motion still repaints both footprints.
+        let mut compare = |index, a: &Placement, b: &DrawItem| {
+            if unchanged(a, b) {
+                return;
+            }
+            if a.rect == b.rect && a.single_quad() && b.single_quad() {
+                if a.patch(b, |r| changed(r, Some(index))).is_none() {
+                    changed(b.rect, Some(index));
+                }
+            } else {
+                changed(a.bounds(), None);
+                changed(b.bounds(), None);
+            }
+        };
+        let mut start = 0;
         while let ([a, xs @ ..], [b, ys @ ..]) = (old, new)
             && a.rect == b.rect
         {
-            compare(a, b);
+            compare(start, a, b);
+            start += 1;
             (old, new) = (xs, ys);
         }
         while let ([xs @ .., a], [ys @ .., b]) = (old, new)
             && a.rect == b.rect
         {
-            compare(a, b);
+            compare(start + ys.len(), a, b);
             (old, new) = (xs, ys);
         }
         if let Some((x, y)) = swapped_blocks(old, new) {
-            for (a, b) in y.iter().chain(x).zip(new) {
-                compare(a, b);
+            for (index, (a, b)) in y.iter().chain(x).zip(new).enumerate() {
+                compare(start + index, a, b);
             }
             // Only cross-block overlaps change order. Bound the smaller
             // block once instead of checking every pair of quads.
@@ -410,14 +450,14 @@ impl Layer {
                 }
             }
         } else {
-            for (a, b) in old.iter().zip(new) {
-                compare(a, b);
+            for (index, (a, b)) in old.iter().zip(new).enumerate() {
+                compare(start + index, a, b);
             }
             for a in old.iter().skip(new.len()) {
-                changed(a.bounds());
+                changed(a.bounds(), None);
             }
             for b in new.iter().skip(old.len()) {
-                changed(b.bounds());
+                changed(b.bounds(), None);
             }
         }
 
@@ -436,8 +476,15 @@ impl Layer {
     }
 
     fn accumulate(&self, from: u64, areas: &mut Region) -> Option<()> {
-        for area in self.history.since(from)? {
-            areas.include(area);
+        for change in self.history.since(from)? {
+            // The first region is already disjoint. Only merge subsequent changes.
+            if areas.0.is_empty() {
+                areas.0.clone_from(&change.0);
+            } else {
+                for area in change.iter() {
+                    areas.include(area);
+                }
+            }
         }
         Some(())
     }
@@ -458,6 +505,19 @@ impl Composition {
         items: &'a [DrawItem],
         cursors: Option<usize>,
     ) -> Frame<'a> {
+        self.prepare_view(renderer, id, items, cursors, None)
+    }
+
+    /// A shared cache belongs to the World. Windows captured on their own
+    /// and cameras at other scales keep their geometry local.
+    pub fn prepare_view<'a>(
+        &'a mut self,
+        renderer: &super::Renderer,
+        id: super::RenderTargetId,
+        items: &'a [DrawItem],
+        cursors: Option<usize>,
+        world: Option<&'a mut Occlusion>,
+    ) -> Frame<'a> {
         let started = renderer.timing.map(|_| std::time::Instant::now());
         let extent = renderer.targets[&id].logical_extent();
         let nonlocal = renderer.nonlocal(items);
@@ -474,9 +534,22 @@ impl Composition {
             };
         }
         let (content, tail) = items.split_at(cursors.unwrap_or(items.len()));
-        let mut damage_rects = self.content.update(content, extent, &renderer.pipelines);
+        // A one-shot local capture gains no reuse from building a cache.
+        let visible = if nonlocal.is_none()
+            && content.len() > 1
+            && (world.is_some() || !self.content.snapshot.is_empty())
+        {
+            world
+                .unwrap_or(&mut self.occlusion)
+                .prepare(content, extent)
+        } else {
+            None
+        };
+        let mut damage_rects = self
+            .content
+            .update(content, extent, &renderer.pipelines, visible);
         let cursor = cursors.map(|_| {
-            damage_rects += self.cursors.update(tail, extent, &renderer.pipelines);
+            damage_rects += self.cursors.update(tail, extent, &renderer.pipelines, None);
             self.cursors.history.revision
         });
         let revision = (self.content.history.revision, cursor);
@@ -485,7 +558,10 @@ impl Composition {
             debug_front: None,
             damage_rects,
             items,
-            source: self,
+            content: &self.content,
+            cursors: &self.cursors,
+            extent,
+            visible,
             started,
             nonlocal,
             revision,
@@ -493,23 +569,61 @@ impl Composition {
     }
 }
 
+fn blur_input([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [x - 2., y - 2., w + 4., h + 4.]
+}
+
 fn blurs(items: &[DrawItem], size: vk::Extent2D) -> impl Iterator<Item = (Area, Area)> {
     items
         .iter()
         .filter(|i| matches!(i.content, Content::Blur(_)))
         .flat_map(DrawItem::coverage)
-        .filter_map(move |[x, y, w, h]| {
-            Some((
-                bounds(size, [x - 2., y - 2., w + 4., h + 4.])?,
-                bounds(size, [x, y, w, h])?,
-            ))
-        })
+        .filter_map(move |r| Some((bounds(size, blur_input(r))?, bounds(size, r)?)))
 }
 
 impl Frame<'_> {
+    pub(super) fn draw_mask(
+        &self,
+        index: usize,
+        item: &DrawItem,
+        target: &RenderTarget,
+        redraw: &Region,
+    ) -> DrawMask {
+        if self.nonlocal.is_some() {
+            return 1;
+        }
+        // A fully covered update must not populate the other items' lazy regions.
+        if redraw.0.is_empty() {
+            return 0;
+        }
+        let mut mask = 0;
+        let mut mark = |bounds| {
+            for (i, area) in redraw.iter().enumerate() {
+                mask |= DrawMask::from(area.intersects(bounds)) << i;
+            }
+        };
+        if let Some(view) = self.visible
+            && index < view.top
+            && !matches!(item.content, Content::Blur(_))
+        {
+            let mut parts = view.visible(index);
+            if let [only] = redraw.0.as_slice() {
+                return DrawMask::from(parts.any(|a| target.rotate(a).intersects(Area(*only))));
+            }
+            for area in parts {
+                mark(target.rotate(area));
+            }
+        } else {
+            item.coverage()
+                .filter_map(|r| target.bounds(r))
+                .for_each(mark);
+        }
+        mask
+    }
+
     fn accumulate(&self, (content, cursors): Revision, areas: &mut Region) -> Option<()> {
-        self.source.content.accumulate(content, areas)?;
-        let layer = &self.source.cursors;
+        self.content.accumulate(content, areas)?;
+        let layer = self.cursors;
         if let Some(from) = cursors {
             layer.accumulate(from, areas)?;
         }
@@ -517,7 +631,7 @@ impl Frame<'_> {
         // when the pointer hasn't moved. Older positions are covered above.
         if cursors.is_some() != self.revision.1.is_some() {
             for rect in layer.snapshot.iter().map(DrawItem::bounds) {
-                if let Some(area) = bounds(self.source.extent, rect) {
+                if let Some(area) = bounds(self.extent, rect) {
                     areas.include(area);
                 }
             }
@@ -526,7 +640,7 @@ impl Frame<'_> {
     }
 
     fn damage(&self, previous: Option<Revision>) -> Region {
-        let size = self.source.extent;
+        let size = self.extent;
         let mut areas = Region::default();
         if previous
             .and_then(|r| self.accumulate(r, &mut areas))
@@ -568,7 +682,7 @@ impl Frame<'_> {
                 .chain(&target.marks)
                 .flat_map(|items| items.iter())
             {
-                if let Some(area) = bounds(self.source.extent, item.rect) {
+                if let Some(area) = bounds(self.extent, item.rect) {
                     areas.include(area);
                 }
             }
@@ -609,7 +723,7 @@ impl Frame<'_> {
         }
         // A redraw reconstructs the entire input of each intersecting blur.
         // Expanded areas can also touch blurs lower in the paint order.
-        let mut footprints: Vec<_> = blurs(self.items, self.source.extent)
+        let mut footprints: Vec<_> = blurs(self.items, self.extent)
             .map(|(input, _)| input)
             .collect();
         while let Some(i) = footprints

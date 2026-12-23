@@ -102,7 +102,6 @@ These restrictions apply to the compositor itself. The separate-process [RD vide
 - Fractional Scaling Protocol
 - FIFO / Commit Timing Protocol / built-in X11 window management ([handled by Satellite](wayland.md#session-and-shell))
 - Direct Scanout / Hardware Overlay / Hardware Cursor
-- Rendering occlusion culling
 - Compute compositing / HDR / ICC Profile / wide gamut
 - Bindless / large-scale Instancing / Texture Atlas
 - Generic WM operation IPC / GPU Device Recovery

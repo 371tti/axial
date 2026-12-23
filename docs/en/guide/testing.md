@@ -93,6 +93,8 @@ Use the same layout under `tests/benchmarks/<name>/`. Only submissions during `t
 
 `./test.sh bench damage-single damage-rows damage-square damage-dense damage-sparse damage-callbacks` compares one row, two distant rows, a 4×4 grid of 16 updates, 64 dense or scattered updates and frame callbacks alone over 120 iterations after warm-up.
 
+Run `./test.sh bench damage-single damage-occluded damage-sparse damage-overlap` to compare the same updates with and without a covering window. `damage-occluded` hides the entire row update. `damage-overlap` covers the right half of the scattered updates with a rounded window. Check GPU uploads (`upload_bytes`) and CPU copies from SHM (`shm_bytes`) separately.
+
 `./test.sh bench capture-rows` shares two distant rows. It checks that no fresh frame arrives while idle, then measures 60 captures starting with the first update after idle. Select `shm` (default), `dmabuf` (transfer only) or `av1` (transfer and encode) with `AXIAL_TEST_CAPTURE` in [session.yaml](../../../tests/benchmarks/capture-rows/session.yaml). Both DMA-BUF modes initialize the RD Vulkan Video encoder. No network connection is required.
 
 GPU p95 on the `Capture` line covers entire submissions containing a copy, including composition. For AV1, `encode_ns` in `run.log` sums the elapsed time of 60 encoder calls.

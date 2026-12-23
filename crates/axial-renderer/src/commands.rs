@@ -23,7 +23,7 @@ fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
         .subresource_range(COLOR_RANGE)
 }
 
-pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
+fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
     vk::BufferImageCopy::default()
         .image_subresource(
             vk::ImageSubresourceLayers::default()
@@ -31,6 +31,29 @@ pub(super) fn copy_region(extent: vk::Extent3D) -> vk::BufferImageCopy {
                 .layer_count(1),
         )
         .image_extent(extent)
+}
+
+// Uploads and readbacks both pack disjoint BGRA rectangles without padding.
+fn packed_copies(areas: impl Iterator<Item = Area>) -> SmallVec<[vk::BufferImageCopy; 1]> {
+    let mut offset = 0;
+    areas
+        .map(|part| {
+            let area = part.rect();
+            let copy = copy_region(vk::Extent3D {
+                width: area.extent.width,
+                height: area.extent.height,
+                depth: 1,
+            })
+            .image_offset(vk::Offset3D {
+                x: area.offset.x,
+                y: area.offset.y,
+                z: 0,
+            })
+            .buffer_offset(offset);
+            offset += part.pixels() * 4;
+            copy
+        })
+        .collect()
 }
 
 struct Draw<'a> {
@@ -107,10 +130,9 @@ impl Renderer {
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
-        let mut draw_calls = 0;
+        let draw_calls;
         let started = frame.started;
         let nonlocal = frame.nonlocal;
-        let local = nonlocal.is_none();
         let front = frame.debug_front.map(|id| &self.targets[&id]);
         let (redraw, marks) = frame.redraw(target, front, copy.is_some());
         let overlay = marks.as_deref().unwrap_or_default();
@@ -118,25 +140,15 @@ impl Renderer {
         let mut draws = Vec::with_capacity(items.len() + overlay.len());
         let mut slots = HashMap::new();
         let mut aliases = Vec::new();
-        items.iter().chain(overlay).try_for_each(|item| -> Result<()> {
+        for (item_index, item) in items.iter().chain(overlay).enumerate() {
             let texture = self.validate_item(item)?;
             if matches!(&copy, Some(CopyTo::Dmabuf(dst, _)) if dst.image.view == texture.image.view)
             {
                 return Err("aliased DMA-BUF capture destination".into());
             }
-            let mask = if local {
-                let mut mask = 0;
-                for bounds in item.coverage().filter_map(|rect| target.bounds(rect)) {
-                    for (i, area) in redraw.iter().enumerate() {
-                        mask |= DrawMask::from(area.intersects(bounds)) << i;
-                    }
-                }
-                mask
-            } else {
-                1
-            };
+            let mask = frame.draw_mask(item_index, item, target, &redraw);
             if mask == 0 {
-                return Ok(());
+                continue;
             }
             let index = slots.entry(texture.image.view).or_insert_with(|| {
                 textures.push(Rc::clone(texture));
@@ -156,8 +168,7 @@ impl Renderer {
                 slot: *index,
                 mask,
             });
-            Ok(())
-        })?;
+        }
 
         let destination = match &copy {
             Some(CopyTo::Dmabuf(dst, _)) => {
@@ -192,9 +203,7 @@ impl Renderer {
                 }
             }
             self.acquire(target, foreign);
-            for (index, area) in redraw.iter().enumerate() {
-                draw_calls += self.draw(target, &draws, &sets, time, area, 1 << index);
-            }
+            draw_calls = self.draw(target, &draws, &sets, time, &redraw);
             match &copy {
                 Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, region),
                 Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(target, dst, area),
@@ -241,7 +250,7 @@ impl Renderer {
                 upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
                 copy_bytes: match &copy {
                     Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
-                    Some(CopyTo::Dmabuf(_, areas)) => areas.iter().map(|a| a.pixels() * 4).sum(),
+                    Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
                     None => 0,
                 },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
@@ -589,26 +598,7 @@ impl Renderer {
     }
 
     fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, regions: &Region) {
-        let mut offset = 0;
-        let copies: SmallVec<[_; 1]> = regions
-            .iter()
-            .map(|part| {
-                let area = target.rotate(part).rect();
-                let copy = copy_region(vk::Extent3D {
-                    width: area.extent.width,
-                    height: area.extent.height,
-                    depth: 1,
-                })
-                .image_offset(vk::Offset3D {
-                    x: area.offset.x,
-                    y: area.offset.y,
-                    z: 0,
-                })
-                .buffer_offset(offset);
-                offset += part.pixels() * 4;
-                copy
-            })
-            .collect();
+        let copies = packed_copies(regions.iter().map(|area| target.rotate(area)));
         self.prepare_copy(target);
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
@@ -641,10 +631,12 @@ impl Renderer {
         draws: &[Draw<'_>],
         sets: &[vk::DescriptorSet],
         time: f32,
-        redraw: Area,
-        bit: DrawMask,
+        regions: &Region,
     ) -> usize {
-        let area = redraw.rect();
+        let Some(first) = regions.iter().next() else {
+            return 0;
+        };
+        let multi = regions.0.len() > 1;
         let mut draw_calls = 0;
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
@@ -655,7 +647,11 @@ impl Renderer {
             let attachment = vk::RenderingAttachmentInfo::default()
                 .image_view(target.image.view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .load_op(if multi {
+                    vk::AttachmentLoadOp::LOAD
+                } else {
+                    vk::AttachmentLoadOp::CLEAR
+                })
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(vk::ClearValue {
                     color: vk::ClearColorValue {
@@ -663,9 +659,11 @@ impl Renderer {
                     },
                 });
             let rendering = vk::RenderingInfo::default()
-                // CLEAR is confined to the render area. Replay in paint order
-                // with the original viewport so UVs and blending stay identical.
-                .render_area(area)
+                .render_area(if multi {
+                    vk::Rect2D::default().extent(extent)
+                } else {
+                    first.rect()
+                })
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&attachment));
             device.cmd_begin_rendering(self.command_buffer, &rendering);
@@ -681,105 +679,126 @@ impl Renderer {
                     max_depth: 1.0,
                 }],
             );
-            device.cmd_set_scissor(self.command_buffer, 0, &[area]);
-            for draw in draws.iter().filter(|draw| draw.mask & bit != 0) {
-                let item = draw.item;
-                let set = &sets[draw.slot];
-                let (kind, color) = match &item.content {
-                    Content::Solid(color) => (2, *color),
-                    Content::Decoration(d) => (4, d.accent),
-                    Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),
-                    Content::Blur(_) => {
-                        device.cmd_end_rendering(self.command_buffer);
-                        self.snapshot(target, area);
-                        let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
-                        let resume = rendering.color_attachments(slice::from_ref(&load));
-                        device.cmd_begin_rendering(self.command_buffer, &resume);
-                        (3, [1.; 4])
-                    }
-                };
-                let pipeline = &self.pipelines[item.shader.0];
-                device.cmd_bind_pipeline(
+            // One pass preserves pixels between disjoint scissors. A single
+            // rectangle uses the attachment clear without loading old pixels.
+            if multi {
+                let clear: SmallVec<[_; DrawMask::BITS as usize]> = regions
+                    .iter()
+                    .map(|r| vk::ClearRect::default().rect(r.rect()).layer_count(1))
+                    .collect();
+                device.cmd_clear_attachments(
                     self.command_buffer,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    pipeline.handle,
+                    &[vk::ClearAttachment::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .clear_value(attachment.clear_value)],
+                    &clear,
                 );
-                let logical = target.logical_extent();
-                let mut push = PushConstants {
-                    flags: kind
-                        | ((target.rotation as u32) << 3)
-                        | (((color[3] * 65535.).round() as u32) << 16),
-                    rect: item.rect,
-                    uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
-                    uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
-                    color,
-                    viewport_time: [
-                        logical.width as f32,
-                        logical.height as f32,
-                        if pipeline.uses_time { time } else { 0. },
-                        item.transition.map_or(1., |t| t.easing.t),
-                    ],
-                    parameters: item.parameters,
-                    from_rect: item.transition.map_or(item.rect, |t| t.from),
-                    easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
-                    radii: 0,
-                };
-                if let Some(clip) = item.clip {
-                    // Keep the push block at 128 bytes. Textures and blur need no
-                    // tint, and window outlines need no grid phase or pitch.
-                    if matches!(item.content, Content::Decoration(_)) {
-                        push.parameters = clip.frame;
-                    } else {
-                        push.color = clip.frame;
-                    }
-                    // Four independent 8.2 px radii. Store the whole pixels in
-                    // byte order and the fractional pairs above the clip bit.
-                    push.flags |= 1 << 5;
-                    for (i, radius) in clip.corners.into_iter().enumerate() {
-                        let quarters = (radius * 4.).round() as u32;
-                        push.radii |= (quarters >> 2) << (8 * i);
-                        push.flags |= (quarters & 3) << (6 + 2 * i);
-                    }
-                }
-                if let Content::Decoration(d) = &item.content {
-                    // Guides already have their sampled screen rect. Reuse the
-                    // geometry transition slots to keep the 128-byte push ABI.
-                    push.from_rect = d.base;
-                    push.easing_y = [d.amount, f32::from(d.active)];
-                    push.viewport_time[2] = d.progress;
-                    push.viewport_time[3] = d.motion_progress;
-                }
-                device.cmd_bind_descriptor_sets(
-                    self.command_buffer,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.pipeline_layout,
-                    0,
-                    std::slice::from_ref(set),
-                    &[],
-                );
-                let rects = item.rects();
-                for &rect in rects {
-                    if rects.len() > 1
-                        && pipeline.bounded
-                        && item.transition.is_none()
-                        && !target.bounds(rect).is_some_and(|a| a.intersects(redraw))
-                    {
-                        continue;
-                    }
-                    draw_calls += 1;
-                    let push = PushConstants { rect, ..push };
-                    let bytes = slice::from_raw_parts(
-                        (&push as *const PushConstants).cast::<u8>(),
-                        size_of::<PushConstants>(),
-                    );
-                    device.cmd_push_constants(
+            }
+            for (index, redraw) in regions.iter().enumerate() {
+                let bit = 1 << index;
+                let area = redraw.rect();
+                device.cmd_set_scissor(self.command_buffer, 0, &[area]);
+                for draw in draws.iter().filter(|draw| draw.mask & bit != 0) {
+                    let item = draw.item;
+                    let set = &sets[draw.slot];
+                    let (kind, color) = match &item.content {
+                        Content::Solid(color) => (2, *color),
+                        Content::Decoration(d) => (4, d.accent),
+                        Content::Texture(texture, opacity) => {
+                            (texture.format as u32, [*opacity; 4])
+                        }
+                        Content::Blur(_) => {
+                            device.cmd_end_rendering(self.command_buffer);
+                            self.snapshot(target, area);
+                            let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
+                            let resume = rendering.color_attachments(slice::from_ref(&load));
+                            device.cmd_begin_rendering(self.command_buffer, &resume);
+                            (3, [1.; 4])
+                        }
+                    };
+                    let pipeline = &self.pipelines[item.shader.0];
+                    device.cmd_bind_pipeline(
                         self.command_buffer,
-                        self.pipeline_layout,
-                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                        0,
-                        bytes,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipeline.handle,
                     );
-                    device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+                    let logical = target.logical_extent();
+                    let mut push = PushConstants {
+                        flags: kind
+                            | ((target.rotation as u32) << 3)
+                            | (((color[3] * 65535.).round() as u32) << 16),
+                        rect: item.rect,
+                        uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
+                        uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
+                        color,
+                        viewport_time: [
+                            logical.width as f32,
+                            logical.height as f32,
+                            if pipeline.uses_time { time } else { 0. },
+                            item.transition.map_or(1., |t| t.easing.t),
+                        ],
+                        parameters: item.parameters,
+                        from_rect: item.transition.map_or(item.rect, |t| t.from),
+                        easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
+                        radii: 0,
+                    };
+                    if let Some(clip) = item.clip {
+                        // Keep the push block at 128 bytes. Textures and blur need no
+                        // tint, and window outlines need no grid phase or pitch.
+                        if matches!(item.content, Content::Decoration(_)) {
+                            push.parameters = clip.frame;
+                        } else {
+                            push.color = clip.frame;
+                        }
+                        // Four independent 8.2 px radii. Store the whole pixels in
+                        // byte order and the fractional pairs above the clip bit.
+                        push.flags |= 1 << 5;
+                        for (i, radius) in clip.corners.into_iter().enumerate() {
+                            let quarters = (radius * 4.).round() as u32;
+                            push.radii |= (quarters >> 2) << (8 * i);
+                            push.flags |= (quarters & 3) << (6 + 2 * i);
+                        }
+                    }
+                    if let Content::Decoration(d) = &item.content {
+                        // Guides already have their sampled screen rect. Reuse the
+                        // geometry transition slots to keep the 128-byte push ABI.
+                        push.from_rect = d.base;
+                        push.easing_y = [d.amount, f32::from(d.active)];
+                        push.viewport_time[2] = d.progress;
+                        push.viewport_time[3] = d.motion_progress;
+                    }
+                    device.cmd_bind_descriptor_sets(
+                        self.command_buffer,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.pipeline_layout,
+                        0,
+                        std::slice::from_ref(set),
+                        &[],
+                    );
+                    let rects = item.rects();
+                    for &rect in rects {
+                        if rects.len() > 1
+                            && pipeline.bounded
+                            && item.transition.is_none()
+                            && !target.bounds(rect).is_some_and(|a| a.intersects(redraw))
+                        {
+                            continue;
+                        }
+                        draw_calls += 1;
+                        let push = PushConstants { rect, ..push };
+                        let bytes = slice::from_raw_parts(
+                            (&push as *const PushConstants).cast::<u8>(),
+                            size_of::<PushConstants>(),
+                        );
+                        device.cmd_push_constants(
+                            self.command_buffer,
+                            self.pipeline_layout,
+                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                            0,
+                            bytes,
+                        );
+                        device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+                    }
                 }
             }
             device.cmd_end_rendering(self.command_buffer);
@@ -789,9 +808,10 @@ impl Renderer {
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some((staging, regions)) = staging.as_ref() else {
+        let Some((staging, areas)) = staging.as_ref() else {
             return;
         };
+        let regions = packed_copies(areas.iter());
         let (layout, stage) =
             if regions.len() == 1 && regions[0].image_extent == texture.image.extent {
                 (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
@@ -829,7 +849,7 @@ impl Renderer {
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                regions,
+                &regions,
             );
             let to_sample = image_barrier(texture.image.handle)
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)

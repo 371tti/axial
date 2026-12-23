@@ -499,6 +499,7 @@ pub(super) struct Runtime<W> {
     controls: control::Controls,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
+    occlusion: axial_renderer::Occlusion,
     wake: Wake,
 }
 
@@ -547,6 +548,7 @@ impl<W: WindowManager> Runtime<W> {
             controls: Default::default(),
             stats_csv: None,
             offscreens: HashMap::new(),
+            occlusion: Default::default(),
             wake: Wake::empty(),
         })
     }
@@ -659,24 +661,29 @@ impl<W: WindowManager> Runtime<W> {
             .control
             .gpu_destination()
             .map(|dst| self.desktop.imports[&dst.dmabuf.weak()].attach(dst.clone(), false, None));
-        let composition = match source {
-            CaptureSource::Window(_) => self
-                .offscreens
-                .get_mut(&source)
-                .expect("window target")
-                .window
-                .get_or_insert_default()
-                .as_mut(),
-            CaptureSource::Virtual(id) => &mut self.desktop.viewport_mut(id).scene.composition,
-            CaptureSource::Physical(i) => {
-                &mut self
-                    .desktop
-                    .viewport_mut(self.desktop.outputs[i].viewport)
-                    .scene
-                    .composition
-            }
+        let viewport = match source {
+            CaptureSource::Virtual(id) => Some(id),
+            CaptureSource::Physical(i) => Some(self.desktop.outputs[i].viewport),
+            CaptureSource::Window(_) => None,
         };
-        let mut frame = composition.prepare(&self.renderer, target, &list.items, list.cursor_start);
+        let (composition, world) = if let Some(id) = viewport {
+            let scene = &mut self.desktop.viewport_mut(id).scene;
+            let shared = scene.camera.is_some_and(|camera| camera.scale == 1.);
+            (
+                &mut scene.composition,
+                shared.then_some(&mut self.occlusion),
+            )
+        } else {
+            let window = self.offscreens.get_mut(&source).expect("window target");
+            (window.window.get_or_insert_default().as_mut(), None)
+        };
+        let mut frame = composition.prepare_view(
+            &self.renderer,
+            target,
+            &list.items,
+            list.cursor_start,
+            world,
+        );
         frame.debug_front = debug_front;
         let regions = self
             .control

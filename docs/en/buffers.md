@@ -40,7 +40,8 @@ When a new SHM Buffer is committed, copy client memory into Renderer-owned Stagi
 - Use Smithay's SHM reading mechanism and validate Format, Extent, Stride, Offset, and memory range.
 - Initially support ARGB8888 / XRGB8888 formats.
 - An SHM pool may store multiple images. Limit the valid pixels copied to 64 MiB per image and total queued copies to 128 MiB. These limits are distinct from the total pool size.
-- Update only the changed region of an existing image when dimensions and format match, the previous upload completed, no other references remain and damage is known. Otherwise upload the entire buffer into a new image.
+- Reuse an exclusively owned SHM image of the same size and format when partial damage is known. If a GPU submission or another consumer such as a closing animation still holds the image, initialize a new image in full.
+- When earlier uploads are still pending, for example because of occlusion, combine their regions with the current damage and repack them from the latest SHM buffer. A pending initial upload still covers the whole image. Record only the current damage in composition history and replace pending staging only after the copy succeeds.
 - Pack all disjoint rectangles into a single staging buffer in one protected SHM access. Pass the corresponding offsets and extents in the same order in one GPU copy command. Even when a new image needs full initialization, keep known damage for composition.
 - Re-attaching the same `wl_buffer` is also new Content. Do not skip copying based on matching IDs alone.
 - A Commit without a new Buffer Attach preserves existing copied Content and applies the committed Surface State.
@@ -52,7 +53,7 @@ Treat Textures as logically immutable and replace references when updating them.
 
 Include GPU Upload in the first Submission that renders the Texture. Do not maintain a separate Upload Job Queue. An unused Texture replaced before rendering may be discarded.
 
-The Submission retains Textures and Staging still in use by the GPU. After confirmed GPU completion the Renderer keeps at most one staging allocation of up to 4 MiB and frees the others. The idle allocation counts towards the renderer memory limit.
+The submission retains textures and staging buffers still in use by the GPU. The renderer keeps at most one spare allocation of up to 4 MiB from completed uploads or staging buffers replaced before submission. The spare counts towards the renderer memory limit.
 
 The next upload takes ownership of the spare if it fits. Otherwise the Renderer frees the spare and allocates the requested size. Writes, transfers and statistics cover only the prefix used for the current upload. For non-coherent memory, extend the flush to the next `nonCoherentAtomSize` boundary or the end of the allocation.
 

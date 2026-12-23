@@ -1,0 +1,259 @@
+use super::{Area, Content, DrawItem, DrawMask, Region, ShaderId, blur_input};
+use ash::vk;
+use smallvec::{SmallVec, smallvec};
+use std::cell::OnceCell;
+
+// Translate only rounded endpoints. Translating floats before rounding can
+// erase a fractional edge and turn a partially covered pixel into an opaque one.
+fn pixel_rect([x, y]: [u32; 2], [l, t, r, b]: [f32; 4]) -> Option<Area> {
+    let rect = [
+        x.saturating_add_signed(l as i32),
+        y.saturating_add_signed(t as i32),
+        x.saturating_add_signed(r as i32),
+        y.saturating_add_signed(b as i32),
+    ];
+    (rect[0] < rect[2] && rect[1] < rect[3]).then_some(Area(rect))
+}
+
+fn outside(origin: [u32; 2], [x, y, w, h]: [f32; 4]) -> Option<Area> {
+    pixel_rect(
+        origin,
+        [x.floor(), y.floor(), (x + w).ceil(), (y + h).ceil()],
+    )
+}
+
+// Only the guaranteed opaque interior may remove pixels. Keep all corner boxes.
+fn cover(item: &DrawItem, origin: [u32; 2]) -> Option<[Area; 2]> {
+    // A fragment shader may discard pixels or change alpha even on XRGB.
+    if item.shader != ShaderId::DEFAULT {
+        return None;
+    }
+    match &item.content {
+        Content::Solid(c) if c[3] == 1. => (),
+        Content::Texture(t, 1.) if t.is_opaque() => (),
+        _ => return None,
+    }
+    let inside = |[x, y, w, h]: [f32; 4]| {
+        pixel_rect(
+            origin,
+            [x.ceil(), y.ceil(), (x + w).floor(), (y + h).floor()],
+        )
+    };
+    // The shader interpolates the rectangle. Keep the moving edge out of the
+    // opaque interior and keep the original swept bounds for repaint.
+    let rect = inside(match item.transition {
+        None => item.rect,
+        Some(t) => {
+            let k = t.easing.value();
+            let [x, y, w, h] = std::array::from_fn(|i| t.from[i] + (item.rect[i] - t.from[i]) * k);
+            [x + 1., y + 1., w - 2., h - 2.]
+        }
+    })?;
+    let empty = Area::EMPTY;
+    let Some(c) = item.clip else {
+        return Some([rect, empty]);
+    };
+    let [x, y, w, h] = c.frame;
+    let r = c.corners.into_iter().fold(0., f32::max).ceil();
+    Some(
+        [[x + r, y, w - 2. * r, h], [x, y + r, w, h - 2. * r]].map(|strip| {
+            inside(strip)
+                .and_then(|a| a.intersection(rect))
+                .unwrap_or(empty)
+        }),
+    )
+}
+
+// Cutting disjoint rectangles preserves disjointness. Keep the original
+// visible piece if a split would exceed the budget, never discard a pixel.
+fn subtract(parts: &mut Region, cover: Area) {
+    for i in (0..parts.0.len()).rev() {
+        let a = Area(parts.0[i]);
+        let Some(Area([l, t, r, b])) = a.intersection(cover) else {
+            continue;
+        };
+        let [x, y, u, v] = a.0;
+        let pieces = [[x, y, u, t], [x, b, u, v], [x, t, l, b], [r, t, u, b]]
+            .into_iter()
+            .filter(|[l, t, r, b]| l < r && t < b);
+        if parts.0.len() - 1 + pieces.clone().count() > DrawMask::BITS as usize {
+            continue;
+        }
+        parts.0.swap_remove(i);
+        parts.0.extend(pieces);
+    }
+}
+
+fn expose(area: Area, front: impl Iterator<Item = [Area; 2]>) -> Region {
+    let mut parts = Region(smallvec![area.0]);
+    for pair in front {
+        subtract(&mut parts, pair[0]);
+        if pair[1] != Area::EMPTY {
+            subtract(&mut parts, pair[1]);
+        }
+        if parts.0.is_empty() {
+            break;
+        }
+    }
+    parts
+}
+
+#[derive(Default)]
+struct Element {
+    rect: Option<Area>,
+    opaque: Option<[Area; 2]>,
+    visible: OnceCell<Region>,
+}
+
+/// Reusable geometry in paint order. Contains no textures, IDs or damage
+/// history. Two cameras may share it even when their draw lists diverge.
+#[derive(Default)]
+pub struct Occlusion {
+    elements: Vec<Element>,
+    late: Option<(usize, [Area; 2])>,
+}
+
+impl Occlusion {
+    pub(super) fn prepare(
+        &mut self,
+        items: &[DrawItem],
+        size: vk::Extent2D,
+    ) -> Option<Projection<'_>> {
+        // A pan moves every projected item by the same integral offset. Keep
+        // the negative part of the scene, so the same geometry can be reused
+        // across cameras without relying on World coordinates or stable IDs.
+        let [x, y] = items
+            .iter()
+            .fold([0f32; 2], |[x, y], item| {
+                [x.min(item.rect[0]), y.min(item.rect[1])]
+            })
+            .map(|n| (n.floor() as i32).unsigned_abs());
+        let view = Area([x, y, x + size.width, y + size.height]);
+        let origin = [x, y];
+        // Exclude one moving cover from the retained regions. Its position in
+        // paint order determines which elements it may hide on this frame.
+        self.late = None;
+        let mut top = 0;
+        let mut inputs = SmallVec::<[Area; 4]>::new();
+        // A removed foreground element may expose any earlier slot.
+        if items.len() < self.elements.len() {
+            self.elements.clear();
+        }
+        self.elements.resize_with(items.len(), Element::default);
+        let mut affected: Option<Area> = None;
+        let mut until = 0;
+        for (i, (entry, item)) in self.elements.iter_mut().zip(items).enumerate() {
+            // Later covers must preserve the inputs of all earlier blurs.
+            if matches!(item.content, Content::Blur(_)) {
+                inputs.extend(
+                    item.coverage()
+                        .filter_map(|r| outside(origin, blur_input(r))),
+                );
+            }
+            let rect = outside(origin, item.bounds());
+            let mut opaque = cover(item, origin)
+                .filter(|_| !rect.is_some_and(|r| inputs.iter().any(|input| input.intersects(r))));
+            if let Some(pair) = opaque {
+                top = i;
+                let moving =
+                    item.transition.is_some() || entry.rect.is_some() && rect != entry.rect;
+                if moving && self.late.is_none() {
+                    self.late = Some((i, pair));
+                    opaque = None;
+                }
+            }
+            if entry.opaque != opaque {
+                // One conservative envelope also bounds invalidation on bulk
+                // rearrangements. The visible pixels themselves stay precise.
+                for area in [entry.rect, rect].into_iter().flatten() {
+                    affected = Some(affected.map_or(area, |a| a.union(area)));
+                }
+                until = i;
+                entry.opaque = opaque;
+            }
+            if entry.rect != rect {
+                entry.visible.take();
+                entry.rect = rect;
+            }
+        }
+        if let Some(area) = affected {
+            for entry in &mut self.elements[..until] {
+                if entry.rect.is_some_and(|r| r.intersects(area)) {
+                    entry.visible.take();
+                }
+            }
+        }
+        // Nothing can be hidden above the top cover. In particular, do no
+        // pairwise searches when every surface may be translucent.
+        (top != 0).then_some(Projection {
+            state: self,
+            view,
+            top,
+        })
+    }
+
+    fn cover_above(&self, index: usize) -> Option<&[Area; 2]> {
+        self.late
+            .as_ref()
+            .filter(|(i, _)| index < *i)
+            .map(|(_, pair)| pair)
+    }
+
+    fn clip(&self, index: usize, area: Area, mut emit: impl FnMut(Area)) {
+        let parts = self.parts(index);
+        for part in parts.iter().filter_map(|r| r.intersection(area)) {
+            if let Some(pair) = self.cover_above(index) {
+                for fragment in expose(part, std::iter::once(*pair)).iter() {
+                    emit(fragment);
+                }
+            } else {
+                emit(part);
+            }
+        }
+    }
+
+    fn parts(&self, index: usize) -> &Region {
+        let item = &self.elements[index];
+        item.visible.get_or_init(|| {
+            let front = self.elements[index + 1..]
+                .iter()
+                .rev()
+                .filter_map(|s| s.opaque);
+            item.rect.map_or_else(Region::default, |a| expose(a, front))
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Projection<'a> {
+    state: &'a Occlusion,
+    view: Area,
+    pub(super) top: usize,
+}
+
+impl<'a> Projection<'a> {
+    // A partially covered fragment still needs its original scissor and UVs.
+    pub(super) fn visible(self, index: usize) -> impl Iterator<Item = Area> + 'a {
+        let [x, y, _, _] = self.view.0;
+        let late = self.state.cover_above(index);
+        self.state
+            .parts(index)
+            .iter()
+            .filter_map(move |part| part.intersection(self.view))
+            .filter(move |part| {
+                !late.is_some_and(|pair| pair.iter().any(|r| r.intersection(*part) == Some(*part)))
+            })
+            .map(move |Area([l, t, r, b])| Area([l - x, t - y, r - x, b - y]))
+    }
+
+    pub(super) fn clip(self, index: usize, Area([l, t, r, b]): Area, out: &mut Region) {
+        let [x, y, _, _] = self.view.0;
+        self.state.clip(
+            index,
+            Area([x + l, y + t, x + r, y + b]),
+            |Area([l, t, r, b])| {
+                out.include(Area([l - x, t - y, r - x, b - y]));
+            },
+        );
+    }
+}

@@ -10,12 +10,26 @@ def batch(client, count):
         raise RuntimeError("damage client exited before its last frame")
 
 
-def start(axial, rectangles):
-    axial.client = axial.launch(
+def launch(axial, rectangles):
+    client = axial.launch(
         axial.bin_dir / "examples/wayland_check", "bench", json.dumps(rectangles),
         stdin=PIPE, stdout=PIPE, text=True,
     )
-    batch(axial.client, 12)
+    batch(client, 12)
+    return client
+
+
+def start(axial, rectangles, *, cover_x=None):
+    axial.client = launch(axial, rectangles)
+    if cover_x is not None:
+        seat = axial.seat("mover")
+        seat.command("attach Axial-1")
+        launch(axial, [])
+        back, front = sorted(w["id"] for w in seat.windows()["windows"])
+        seat.wmc(f"place #{back} 0 0")
+        seat.wmc(f"place #{front} {cover_x} 0")
+        seat.command("view 0 0")
+        batch(axial.client, 12)
 
 
 def test(axial):
