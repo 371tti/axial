@@ -241,6 +241,44 @@ fn check_capture(renderer: &mut Renderer) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn check_occlusion(
+    renderer: &mut Renderer,
+    ids: [RenderTargetId; 2],
+) -> Result<(), Box<dyn Error>> {
+    let mut scene = axial_renderer::Composition::default();
+    let mut world = axial_renderer::Occlusion::default();
+    let mut items = vec![
+        DrawItem::new([40., 12., 2., 16.], Content::Solid([1.; 4])),
+        DrawItem::new([40., 8., 30., 24.], Content::Solid([0., 0., 0., 1.])),
+    ];
+    let mut previous = None;
+    for step in 0..6 {
+        match step {
+            1 => items[0].content = Content::Solid([1., 0., 0., 1.]),
+            2 => items[1].rect[0] += 4., // Reveal the latest hidden update.
+            3 => {
+                items[1].rect[0] = 40.;
+                // An earlier blur still reads two pixels behind the cover.
+                let strip = [-2., 12., 42., 16.];
+                items.insert(1, DrawItem::new(strip, Content::Blur([strip].into())));
+            }
+            4 => items[0].content = Content::Solid([0., 0., 1., 1.]),
+            5 => items.truncate(1),
+            _ => {}
+        }
+        let frame = scene.prepare_view(renderer, ids[0], &items, None, Some(&mut world));
+        assert_eq!(frame.capture_damage(previous).is_empty(), step == 1);
+        previous = Some(frame.revision);
+        renderer.read_regions(frame, 0., None)?;
+        let pending = readback(renderer)?;
+        let actual = renderer.with_readback(pending, |_, p| p[0].1.to_vec())?;
+        // A fresh local composition has no retained visibility or damage.
+        let full = renderer.render_offscreen(&mut Default::default(), ids[1], &items, 0.)?;
+        assert!(actual == full, "occlusion step {step}");
+    }
+    Ok(())
+}
+
 fn check_order(renderer: &mut Renderer, ids: [RenderTargetId; 2]) -> Result<(), Box<dyn Error>> {
     let mut scene = axial_renderer::Composition::default();
     let red = || Content::Solid([0.5, 0., 0., 0.5]);
@@ -383,6 +421,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
     assert_eq!(&pixels[4..12], &[255, 0, 0, 255, 0, 255, 0, 255]);
     for rotation in [Normal, Clockwise, Half, Counterclockwise] {
         let [width, _] = renderer.orient_scanout(ids, rotation);
+        check_occlusion(&mut renderer, ids)?;
         check_order(&mut renderer, ids)?;
         for i in 0..14 {
             let target = ids[i % 2];

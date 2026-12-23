@@ -5,7 +5,7 @@ mod device;
 mod resource;
 mod shader;
 
-pub use damage::{Composition, Frame, Revision};
+pub use damage::{Composition, Frame, Occlusion, Revision};
 
 use ash::vk;
 use damage::Region;
