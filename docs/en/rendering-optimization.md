@@ -4,7 +4,7 @@
 
 Reduce the energy required to complete the same interaction at the same quality and responsiveness. Compare GPU energy, latency, processing time and transfer volume separately.
 
-**Current limits** Uploads and composition each retain up to 16 rectangles and 8 generations. Distance alone never triggers a merge. [Comparing limits](#comparing-limits) · [Merge costs](#estimating-merge-cost) · [Adopted changes and measurements](damage-benchmarks.md)
+**Current limits** Uploads and capture copies retain up to 16 rectangles, [partial composition](rendering.md#partial-composition) up to 32. History spans eight generations. Distance alone never triggers a merge. [Comparing limits](#comparing-limits) · [Merge costs](#estimating-merge-cost) · [Adopted changes and measurements](damage-benchmarks.md)
 
 ## Decide what earns its place
 
@@ -88,7 +88,7 @@ Divide the extra pixels by the number of rectangles eliminated. Going from 16 to
 
 1. **Measure the full interval.** Compare [interval totals](../../tests/benchmark.py) using the [same measurement procedure](guide/testing.md#comparing-performance). Track submissions, presentations, CPU stages, GPU time, composited pixels, uploads and copies per output. `wake` counts dispatches. Count CPU-side SHM copies at commit separately because `upload_bytes` misses those replaced before submission. Count shared work once.
 2. **Change one variable at a time.** Compare the original 1 rectangle per Surface and 8 for composition with 8 throughout, then vary only the limit. Replay identical inputs for all candidates. Include typical updates of 1–2 rectangles, two distant rows in one commit, counts just below, at and above each limit, dense and sparse updates, different insertion orders and accumulated generations. Check pixel equality against full draws, reuse and release first with alternating targets, different scales, transparency and blur. Account for command counts and history memory use. Prefer the smaller limit when results are equivalent. Test the threshold separately at the chosen limit.
-3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Defer persistent caches, occlusion tests and RD-specific paths.
+3. **Follow the remaining cost.** For idle and single-output changes, check unnecessary wakes, layout builds and submissions. During streaming, isolate composition, copying and encoding. Skip subdivision when panning or zooming already requires a full redraw. Measure the benefit before adding caches or RD-specific paths.
 4. **Make the decision.** Repeat the same input sequence and idle period in Release with the same GPU, outputs, brightness and power settings. Alternate comparison order. Measure joules from the change in an energy counter or the integral of power over time. Check average watts at idle, input-to-presentation p95 and deadline miss rate during interaction. Distinguish whole-device readings from GPU readings. Report unavailable metrics as N/A. Work counts alone cannot establish energy savings.
 
 Avoid periodic wakeups for measurement. Preserve image quality, resolution, input responsiveness, output cadence and [synchronization and lifetimes](buffers.md). Keep the smallest change with a demonstrated benefit.

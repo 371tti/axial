@@ -1,6 +1,6 @@
 # Damage optimization measurements
 
-[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance) · [Paint order prototype](#draw-order) · [Renderer comparison](#draw-order-gpu)
+[日本語](../jp/damage-benchmarks.md) · [Design and acceptance criteria](rendering-optimization.md) · [Benchmark procedure](guide/testing.md#comparing-performance) · [Paint order prototype](#draw-order) · [Renderer comparison](#draw-order-gpu) · [Occlusion culling](#occlusion-wm)
 
 ## Changes in v0.2.1
 
@@ -285,3 +285,26 @@ A 12-pixel one-dimensional model used five item types, including different color
 Each column reports the median of six runs. Per run, pixels and draw calls are frame averages and times are p95. CPU timing spans composition preparation through command recording. GPU timing uses timestamp queries. Both times decreased in all six pairs for focus changes. A patch alone, a pan and a full reversal produced the same redraw areas and showed no speedup.
 
 The [offscreen suite](../../crates/axial-renderer/examples/offscreen.rs) exercised translucent overlap, different colors at identical bounds, targets of different ages, simultaneous insertion and recoloring, and reordering an item with disjoint blur regions. Every pixel matched a full repaint in all four orientations. Timing runs disabled readback and validation. The change was adopted to prevent excessive redraws. Input-to-presentation latency and energy remain unmeasured.
+
+<a id="occlusion-wm"></a>
+
+## Occlusion culling in the WM
+
+Compared `003c914` on `dev` with `533f18c` on `opt/occlusion-wm` in Release on an RTX 4070 SUPER, driver 620.85.02. Each frame sums three virtual 4K cameras. CPU p95 includes composition preparation and command recording. GPU time and draw calls are frame averages. Each entry is the median of six runs with counterbalanced order, 32 warm-up frames and 480 measured frames per run.
+
+| Offscreen workload | CPU recording p95 (µs) | GPU (µs) | Draw calls |
+|---|---:|---:|---:|
+| Update 1 of 8 | 8.18 → 7.03 | 34.43 → 23.49 | 18 → 3 |
+| Update 22 of 64 | 30.69 → 25.63 | 225.93 → 55.04 | 184 → 63 |
+| Update all 64 | 37.03 → 34.00 | 225.87 → 225.64 | 184 → 184 |
+| Pan over 64 fixed items | 41.81 → 34.42 | 221.44 → 220.60 | 184 → 181.5 |
+| Update 8 of 24 rounded items | 16.99 → 22.19 | 94.07 → 53.80 | 60 → 83 |
+| Checkerboard updates on 64 of 128 | 60.06 → 65.15 | 282.78 → 137.97 | 368 → 264 |
+| Custom border, blur and translucent fade | 88.42 → 35.29 | 402.77 → 108.01 | 193 → 92 |
+| All updates behind an opaque cover | 75.74 → 10.15 | 343.09 → 0.17 | 190 → 0 |
+
+**Window motion in the WM.** A headless session moved the topmost of 24 overlapping Wayland Windows back and forth. Images matched at seven positions in three views, including a negative origin and 0.75 scale, in all six pairs of runs. Excluding captures on the primary view, draw calls averaged 71.7 → 45.1 and GPU time averaged 73.10 → 62.05 µs. CPU recording rose from 127.21 to 139.29 µs on average and from 236.22 to 242.20 µs at p95. Individual p95 values for the integrated version ranged from 213 to 320 µs.
+
+**Assessment.** Hidden content updates saw the largest gains. GPU time barely changed when every item updated. Rounded corners and scattered updates increased CPU cost. Physical display latency and energy consumption remain unmeasured.
+
+The workloads came from `experiments/world_views.rs` and `experiments/move/uhd` at `652a4ff`. The integrated version passed each camera’s projected list and a shared `&mut Occlusion` to `prepare_view`. The content and effects suites each matched full composition for 10 cases × 16 frames × 3 views. The [GPU regression suite](../../crates/axial-renderer/examples/offscreen.rs) checks complete occlusion, exposure and the blur sampling edge in all four rotations.

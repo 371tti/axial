@@ -82,7 +82,15 @@ When paint order changes, pair items with matching rectangles from both ends and
 
 Surfaces and both layers retain the last eight changes as regions without holding client images or buffer references. Repaint the entire frame if composition history is insufficient.
 
-Clip old and new bounds to the logical output and round outwards. Merge overlaps and retain up to 16 disjoint areas. At capacity, merge the next area where it adds the fewest pixels. Record visible changes to backdrop blur in history. Expand the input footprint needed for reconstruction at draw time. Rotate into physical coordinates, clear each area using the same render area and scissor, then replay intersecting items in paint order. Prepare uploads and synchronization only for sampled images. Empty damage preserves required synchronization, copies and presentation.
+Clip old and new bounds to the logical output and round outwards. Retain up to 32 rectangles for composition and 16 for uploads and capture copies. Merge overlaps and, at capacity, merge the next rectangle where it adds the fewest pixels. Record visible changes to backdrop blur in history. Expand the input footprint needed for reconstruction at draw time.
+
+[Occlusion culling](../../crates/axial-renderer/src/damage/visibility.rs) retains each item's visible region in paint order after subtracting opaque foreground pixels. Use this region both to clip content changes on stationary quads and to select draw commands. Repaint both footprints when an item moves. Keep tracking image revisions while hidden so that newly exposed pixels show the latest content.
+
+- Only fully opaque solid colors and XRGB textures at full opacity with the default shader can hide other items. Round inwards and preserve corner boxes and moving edges. Exclude covers overlapping inputs of earlier blurs. Keep a visible rectangle intact if splitting it would exceed the limit.
+- Unit-scale Viewports share geometry only. Normalize projected integer coordinates and compare bounds and opaque interiors in paint order. Recompute regions affected by placement changes on demand. Handle one moving cover separately at its current position. Other scales and individual Window captures keep local geometry.
+- Keep images per target and histories per source. Occlusion does not change [frame callbacks](frames.md) or idle inhibition.
+
+After rotation into physical pixels, clear a single rectangle using its render area. For multiple rectangles, begin rendering once, clear the affected areas and switch scissors per rectangle. Keep paint order within each rectangle. Prepare uploads and synchronization only for sampled images. Empty damage preserves required synchronization, copies and presentation.
 
 Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Check each fragment sharing a backdrop for changes within a two-pixel margin. Rebuild the affected fragments and propagate changes through overlapping blurs. Group fragments when the blur itself moves. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
 
