@@ -45,7 +45,8 @@
 ### 起床・待機・描画の削減
 
 - [ ] **#117 P1 アイドル時の消費電力**
-  - [ ] `./test.sh bench idle damage-callbacks` で完全静止と通知のみを比較する。定期ポーリングを加えず、起床元・CPU 時間・GPU 提出・Flip を分けて不要な仕事を止める。
+  - [x] [静止と通知のみを比較](docs/jp/damage-benchmarks.md#occlusion-shm)。ヘッドレスでどちらも GPU 提出なし。静止は起床なし、通知のみは Wayland と期限で起床。
+  - [ ] `damage-occluded` で描画 0 件でも残る GPU 提出を調べる。Frame Callback・表示完了・取得・同期を維持して省略できる範囲と効果を確認する。
   - [ ] 実機で #84・#94 と同じ条件で静止時の平均 W と操作再開時の初回表示遅延を比較する。入力・取得・アニメーションの再開を落とさない。
 
 - [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](crates/axial-core/src/runtime.rs)・[同期条件](docs/jp/buffers.md)
@@ -66,7 +67,8 @@
   - [x] **統合案の選定**　`opt/occlusion-world` を採用候補に決定。比較結果と取捨選択は `opt/occlusion-culling` の `docs/jp/occlusion-experiment.md#decision` にまとめた。
   - [x] **WM への統合**　可視領域を変更範囲と描画命令の選別に共用。移動中の遮蔽元 1 件を分離し、Blur の背景を保護する。[合成 32・転送 16 の測定](docs/jp/damage-benchmarks.md#occlusion-wm)
   - [x] **World 共有の範囲**　等倍の Viewport は投影した形状を照合。異倍率と単独 Window 取得は個別計算。画像と履歴は独立させる。
-  - [ ] **採否**　角丸・散在更新・Window 移動で増える CPU 記録時間を #84 の電力量・遅延と合わせて判断する。
+  - [x] **採否**　[遮蔽時の SHM 再転送を修正して比較](docs/jp/damage-benchmarks.md#occlusion-shm)。転送量・描画命令数の削減を理由に残す。GPU ボードの省電力効果は未確認。
+  - [ ] **実機確認**　#84 で物理画面の角丸・散在更新・Window 移動と再露出を確認。CPU 記録時間・電力量・入力から表示までの遅延を比較する。
   - [ ] **正しさ**　実アプリのスクロール・動画・移動・再露出で全面合成と照合し、透過・角丸・Blur・独自 Shader・単独 Window 取得を含める。Frame Callback と消灯抑止の判定は変えない。
   - [ ] **実機確認**　#84 の条件で GPU 時間・電力量・表示遅延を測り、#90・#95 の同期と #91 の取得を確認する。維持費に見合う案だけ残す。
 
