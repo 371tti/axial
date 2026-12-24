@@ -146,6 +146,8 @@ PrintScreen（grim）は表示中の印も保存します。配信と同じ読�
 - `wake` はイベントループの dispatch 1 回です。`wake` 列は Wayland 1、入力 2、DRM 4、制御 8、期限到達 16、GPU 通知 32、システム 64 のビット和です。初回や待ち時間ゼロの処理も含み、CPU のスリープ復帰回数とは異なります。
 - `submit`、`gpu`、`flip` は同じ `frame` で結びます。提出時刻、GPU 完了を処理した時刻、物理 PageFlip 時刻を示します。個別ウィンドウ取得では `viewport` に `window-ID` が入ります。
 - `layout_ns`、`list_ns`、`record_ns` は CPU 時間、`gpu_ns` は GPU 時間です。`redraw_pixels` は合成画素数、`full_redraw` は全面描画の理由（初回・無効化、変更範囲、遷移、シェーダー、ぼかし）です。`upload_bytes` はステージング転送量、`copy_bytes` は画面取得のコピー量です。
+- `scanout_copy_bytes` は表示用に GPU コピーを指示した領域のバイト数です。直結と PRIME 直接描画では 0 です。バス上の実転送量は計測しません。
+- `flip` の `refresh_millihz` から画面ごとの表示周期を求めます。`over_interval_total` は提出から PageFlip までが 1 周期を超えた回数です。表示期限の超過を直接測る指標ではありません。
 - `inspect` は更新の判定に使い、描画には使わなかった Layout・DrawList の構築時間です。提出の時間とは分けて `inspect_*_samples` と `inspect_*_total` に集計します。
 - `shm` は Commit 時の CPU コピーです。`shm_bytes` は提出前に差し替えた分も含めて一度だけ数えます。`damage_rects` は合成層で統合する前の変更数、`redraw_rects` は実際の再描画矩形数、`draw_calls` は描画命令数です。
 - `reasons` は Surface 1、WM 2、カーソル 4、アニメーション 8、Callback 16、取得 32、出力変更 64 のビット和です。
@@ -181,6 +183,13 @@ target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60 --gpu /dev/dri/r
 
 ```bash
 target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
+```
+
+カードをまたぐ場合は `--list-gpus` で接続先を確認し、端子名と周波数を置き換えます。片側で動画を再生しながら他方で入力し、ケーブルの抜き差し、VT 復帰、画面共有も確認します。描画 GPU を固定して比較するには `--gpu` を追加します。
+
+```bash
+target/debug/axial --config ./config.yaml --output card1-eDP-1 --hz 60 \
+  --secondary card2-DP-1 120 1920 0 --stats-csv displays.csv --duration 120
 ```
 
 **Home + Enter** で端末を開けます。既定の端末は Konsole です。**Mod + Q** で端末を閉じても Axial は動作を続けます。**Ctrl + Alt + Esc** で Axial を終了します。`--config` を省くとユーザーの設定、`--duration` を省くと時間制限なしで起動します。

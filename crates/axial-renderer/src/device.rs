@@ -49,6 +49,7 @@ enum GpuClass {
 }
 
 /// A render-capable Vulkan physical device. No KMS or logical device is open yet.
+#[derive(Clone)]
 pub struct Gpu {
     instance: Rc<Instance>,
     physical: vk::PhysicalDevice,
@@ -100,7 +101,7 @@ pub(super) struct Vulkan {
     pub queue: vk::Queue,
     pub queue_family: u32,
     pub timestamp_bits: u32,
-    pub scanout: Option<Scanout>,
+    pub display: Option<Gpu>,
     pub import_formats: Vec<(u32, u64)>,
     pub capture_modifiers: Vec<u64>,
     pub render_device: Option<(u32, u32)>,
@@ -304,7 +305,7 @@ impl Gpu {
     pub(super) fn offscreen(node: Option<&Path>, extent: vk::Extent2D) -> Result<Rc<Vulkan>> {
         for gpu in Self::enumerate(node)? {
             if gpu.fits(extent) && gpu.supports_intermediate() {
-                return gpu.open(None);
+                return gpu.open(false);
             }
         }
         Err("no compatible Vulkan device for the requested offscreen extent and BGRA format".into())
@@ -351,7 +352,7 @@ impl Gpu {
         })
     }
 
-    pub(super) fn open(&self, scanout: Option<Scanout>) -> Result<Rc<Vulkan>> {
+    pub(super) fn open(&self, display: bool) -> Result<Rc<Vulkan>> {
         let instance = &self.instance.raw;
         let gpu = self.physical;
         let queue_family = self.queue_family;
@@ -372,7 +373,7 @@ impl Gpu {
             .dynamic_rendering(true)
             .synchronization2(true);
         let mut extensions = Vec::new();
-        if scanout.is_some() || !import_formats.is_empty() {
+        if display || !import_formats.is_empty() {
             extensions.extend(IMPORT_EXTENSIONS.iter().map(|name| name.as_ptr()));
         }
         if !import_formats.is_empty() {
@@ -401,7 +402,7 @@ impl Gpu {
             queue,
             queue_family,
             timestamp_bits: self.timestamp_bits,
-            scanout,
+            display: display.then(|| self.clone()),
             import_formats,
             capture_modifiers,
             render_device: self.render,

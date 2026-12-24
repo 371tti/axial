@@ -36,7 +36,7 @@ struct Args {
         help_heading = "Display"
     )]
     probe: Option<PathBuf>,
-    /// Select the main connector (default: automatic layout)
+    /// Select the main connector, e.g. DP-1 or card2-DP-1 (default: automatic layout)
     #[arg(
         long,
         value_name = "NAME",

@@ -330,11 +330,19 @@ impl Rotation {
 }
 
 impl RenderTarget {
-    fn new(gpu: &Rc<Vulkan>, extent: vk::Extent2D, buffer: Option<DmabufInfo>) -> Result<Self> {
+    fn new(
+        gpu: &Rc<Vulkan>,
+        extent: vk::Extent2D,
+        buffer: Option<(&device::Scanout, DmabufInfo)>,
+    ) -> Result<Self> {
+        let readable = buffer
+            .as_ref()
+            .is_none_or(|(s, _)| s.usage != ScanoutUsage::Direct);
         let (image, scanout_copy) = Image::target(gpu, extent, buffer)?;
         Ok(Self {
             image: Rc::new(image),
             scanout_copy: scanout_copy.map(Rc::new),
+            readable,
             rotation: Rotation::Normal,
             revision: None,
             marks: None,
@@ -376,6 +384,7 @@ struct RenderTarget {
     image: Rc<Image>,
     // This display buffer always has the same revision as its private attachment.
     scanout_copy: Option<Rc<Image>>,
+    readable: bool,
     layout: vk::ImageLayout,
 }
 
@@ -445,6 +454,7 @@ pub struct SubmissionTime {
     pub full_redraw: Option<&'static str>,
     pub upload_bytes: u64,
     pub copy_bytes: u64,
+    pub scanout_copy_bytes: u64,
     pub submitted: Duration,
 }
 
@@ -522,68 +532,32 @@ impl Texture {
     }
 }
 
-/// The Vulkan device must be selected before the display allocator chooses a layout.
-pub struct DrmRenderer {
-    vulkan: Rc<Vulkan>,
-    extent: vk::Extent2D,
-}
-
-impl DrmRenderer {
-    pub fn new(
-        gpu: &Gpu,
-        width: u32,
-        height: u32,
-        format: u32,
-        modifiers: &[u64],
-        usage: ScanoutUsage,
-    ) -> Result<Self> {
-        if !matches!(&format.to_le_bytes(), b"AR24" | b"XR24") || modifiers.is_empty() {
-            return Err("KMS must supply AR24 or XR24 and explicit DRM modifiers".into());
-        }
-        byte_len(width, height)?;
-        let extent = vk::Extent2D { width, height };
-        let scanout = gpu.scanout(extent, format, modifiers, usage)?;
-        let vulkan = gpu.open(Some(scanout))?;
-        Ok(Self { vulkan, extent })
-    }
-
-    pub fn modifiers(&self) -> &[u64] {
-        &self
-            .vulkan
-            .scanout
-            .as_ref()
-            .expect("scanout negotiation provides modifiers")
-            .modifiers
-    }
-
-    pub fn bind(self, [first, second]: [DmabufInfo; 2]) -> Result<Renderer> {
-        if first.modifier != second.modifier || first.size != second.size {
-            return Err("scanout buffers must have a common extent and modifier".into());
-        }
-        Renderer::new_inner(self.vulkan, self.extent, [Some(first), Some(second)])
-    }
-}
+/// Only publish the imported pair after KMS has tested both framebuffers.
+pub struct ScanoutPair([RenderTarget; 2]);
 
 impl Renderer {
     pub fn new(width: u32, height: u32, node: Option<&std::path::Path>) -> Result<Self> {
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        Self::new_inner(Gpu::offscreen(node, extent)?, extent, [None, None])
+        let mut renderer = Self::new_inner(Gpu::offscreen(node, extent)?)?;
+        for id in [RenderTargetId::FIRST, RenderTargetId::SECOND] {
+            renderer
+                .targets
+                .insert(id, RenderTarget::new(&renderer.vulkan, extent, None)?);
+        }
+        renderer.next_target = 2;
+        Ok(renderer)
     }
 
-    fn new_inner(
-        vulkan: Rc<Vulkan>,
-        extent: vk::Extent2D,
-        buffers: [Option<DmabufInfo>; 2],
-    ) -> Result<Self> {
-        let [first, second] = buffers.map(|buffer| RenderTarget::new(&vulkan, extent, buffer));
+    pub fn for_display(gpu: &Gpu) -> Result<Self> {
+        Self::new_inner(gpu.open(true)?)
+    }
+
+    fn new_inner(vulkan: Rc<Vulkan>) -> Result<Self> {
         let mut renderer = Self {
             shader_epoch: 0,
-            targets: HashMap::from([
-                (RenderTargetId::FIRST, first?),
-                (RenderTargetId::SECOND, second?),
-            ]),
-            next_target: 2,
+            targets: HashMap::new(),
+            next_target: 0,
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
@@ -692,55 +666,45 @@ impl Renderer {
         self.vulkan.render_device
     }
 
+    pub fn display_gpu(&self) -> &Gpu {
+        self.vulkan.display.as_ref().expect("physical renderer")
+    }
+
     pub fn supports_backdrop(&self) -> bool {
-        self.vulkan
-            .scanout
-            .as_ref()
-            .is_none_or(|s| s.usage != ScanoutUsage::Direct)
+        self.targets.values().all(|target| target.readable)
     }
 
-    /// Modifiers negotiated for physical scanout targets on this device.
-    pub fn scanout_modifiers(&self) -> &[u64] {
-        self.vulkan
-            .scanout
-            .as_ref()
-            .map_or(&[], |scanout| scanout.modifiers.as_slice())
-    }
-
-    /// Add another double-buffered physical output using the device's negotiated DRM format.
-    pub fn add_scanout(&mut self, buffers: [DmabufInfo; 2]) -> Result<[RenderTargetId; 2]> {
-        let ids = [self.next_target, self.next_target + 1].map(RenderTargetId::Output);
-        self.bind_scanout(ids, buffers)?;
-        self.next_target += 2;
-        Ok(ids)
-    }
-
-    fn bind_scanout(&mut self, ids: [RenderTargetId; 2], buffers: [DmabufInfo; 2]) -> Result<()> {
-        let [first, second] = &buffers;
-        if self.vulkan.scanout.is_none() {
-            return Err("renderer was not created for physical scanout".into());
+    /// Negotiate the actual plane's extent, format and usage on the shared GPU.
+    pub fn prepare_scanout<T>(
+        &self,
+        [width, height]: [u32; 2],
+        format: u32,
+        modifiers: &[u64],
+        usage: ScanoutUsage,
+        allocate: impl FnOnce(&[u64]) -> Result<(T, [DmabufInfo; 2])>,
+    ) -> Result<(T, ScanoutPair)> {
+        if !matches!(format, DRM_FORMAT_ARGB8888 | DRM_FORMAT_XRGB8888) || modifiers.is_empty() {
+            return Err("KMS must supply AR24 or XR24 and explicit DRM modifiers".into());
         }
-        if first.modifier != second.modifier || first.size != second.size {
-            return Err("scanout buffers must have a common extent and modifier".into());
-        }
-        let [width, height] = first.size;
         byte_len(width, height)?;
-        if width.max(height) > self.vulkan.limits.max_image_dimension2_d
-            || width
-                > self.vulkan.limits.max_viewport_dimensions[0]
-                    .min(self.vulkan.limits.max_framebuffer_width)
-            || height
-                > self.vulkan.limits.max_viewport_dimensions[1]
-                    .min(self.vulkan.limits.max_framebuffer_height)
-        {
-            return Err("scanout extent exceeds Vulkan device limits".into());
-        }
-
         let extent = vk::Extent2D { width, height };
-        let [first, second] =
-            buffers.map(|buffer| RenderTarget::new(&self.vulkan, extent, Some(buffer)));
-        self.targets.extend(ids.into_iter().zip([first?, second?]));
-        Ok(())
+        let scanout = self
+            .display_gpu()
+            .scanout(extent, format, modifiers, usage)?;
+        let (owner, buffers) = allocate(&scanout.modifiers)?;
+        if buffers[0].modifier != buffers[1].modifier {
+            return Err("scanout buffers must have a common modifier".into());
+        }
+        let [a, b] =
+            buffers.map(|buffer| RenderTarget::new(&self.vulkan, extent, Some((&scanout, buffer))));
+        Ok((owner, ScanoutPair([a?, b?])))
+    }
+
+    pub fn add_scanout(&mut self, pair: ScanoutPair) -> [RenderTargetId; 2] {
+        let ids = [self.next_target, self.next_target + 1].map(RenderTargetId::Output);
+        self.targets.extend(ids.into_iter().zip(pair.0));
+        self.next_target += 2;
+        ids
     }
 
     /// Import the allocation once. Each attach carries its own release lifetime.
@@ -763,23 +727,18 @@ impl Renderer {
         })
     }
 
-    /// Replace an idle scanout pair while retaining its scheduler IDs and orientation.
-    pub fn replace_scanout(
-        &mut self,
-        ids: [RenderTargetId; 2],
-        buffers: [DmabufInfo; 2],
-    ) -> Result<[u32; 2]> {
-        assert!(self.in_flight.is_none());
-        let rotation = self.targets[&ids[0]].rotation;
-        self.bind_scanout(ids, buffers)?;
-        Ok(self.orient_scanout(ids, rotation))
-    }
-
-    /// Roll back a new pair before publishing it to the frame scheduler.
     pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
         for id in ids {
             self.targets.remove(&id);
         }
+    }
+
+    /// Replace an idle scanout pair while retaining its scheduler IDs and orientation.
+    pub fn replace_scanout(&mut self, ids: [RenderTargetId; 2], pair: ScanoutPair) -> [u32; 2] {
+        assert!(self.in_flight.is_none());
+        let rotation = self.targets[&ids[0]].rotation;
+        self.targets.extend(ids.into_iter().zip(pair.0));
+        self.orient_scanout(ids, rotation)
     }
 
     pub fn rotation(&self, id: RenderTargetId) -> Rotation {
@@ -975,7 +934,7 @@ impl Renderer {
         let regions =
             target.capture_regions(rects.unwrap_or(&[[0, 0, extent.width, extent.height]]))?;
         let len = regions.byte_len();
-        if !id.is_offscreen() && !self.supports_backdrop() {
+        if !target.readable {
             return Err("scanout capture was not enabled".into());
         }
         let buffer = match self.readback_buffers.remove(&len) {
@@ -994,7 +953,7 @@ impl Renderer {
         items: &[DrawItem],
         time: f32,
     ) -> Result<Vec<u8>> {
-        if self.vulkan.scanout.is_some() {
+        if self.vulkan.display.is_some() {
             return Err("cannot read back externally owned scanout images".into());
         }
         let frame = source.prepare(self, id, items, None);

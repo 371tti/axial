@@ -82,6 +82,12 @@ pub struct Options {
     pub im_module: Option<OsString>,
 }
 
+impl Options {
+    pub(super) fn auto_outputs(&self) -> bool {
+        self.output.is_none() && self.secondary.is_empty() && self.hz.is_none()
+    }
+}
+
 fn scanout_rotation(transform: OutputTransform) -> Rotation {
     match transform {
         OutputTransform::Normal => Rotation::Normal,
@@ -198,6 +204,8 @@ pub fn run<W: WindowManager + 'static>(
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
     let mut screens = Vec::new();
+    let mut additional = Vec::new();
+    let auto_outputs = options.auto_outputs();
     let (primary, mode, mut renderer, mut output) = if let Some([width, height]) = options.headless
     {
         if !options.secondary.is_empty() || options.output.is_some() || width == 0 || height == 0 {
@@ -225,8 +233,15 @@ pub fn run<W: WindowManager + 'static>(
         let gpus = output::display_gpus(options.gpu.as_deref())?;
         let (session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
-        let (primary, mode, renderer, kms) = output::open(&gpus, &session, &udev, &options)?;
-        screens.push(Screen::new(mode, TARGETS));
+        let (renderer, kms, mut displays) = output::open(&gpus, &session, &udev, &options)?;
+        let output::Display {
+            name: primary,
+            mode,
+            targets,
+            ..
+        } = displays.remove(0);
+        additional = displays;
+        screens.push(Screen::new(mode, targets));
         let backend = axial_wl::input_backend(&session)?;
         let mut input = backend.context().clone();
         handle.insert_source(notifier, move |event, _, rt| {
@@ -268,7 +283,10 @@ pub fn run<W: WindowManager + 'static>(
             .map(|(name, transform)| (format!("{name}-Viewport"), transform))
             .collect();
         control.enable_output_management(state.join("axial/outputs.json"), defaults);
-        renderer.orient_scanout(TARGETS, scanout_rotation(control.output_transform(0)))
+        renderer.orient_scanout(
+            screens[0].targets,
+            scanout_rotation(control.output_transform(0)),
+        )
     } else {
         [mode.width, mode.height]
     };
@@ -315,15 +333,9 @@ pub fn run<W: WindowManager + 'static>(
     if let Some(path) = options.stats_csv {
         rt.stats_csv = Some(Trace::create(&path)?);
     }
-    rt.auto_outputs =
-        options.output.is_none() && options.secondary.is_empty() && options.hz.is_none();
-    if let Some(kms) = output.as_mut() {
-        if rt.auto_outputs {
-            rt.discover_outputs(kms, &mut screens)?;
-        }
-        for (name, hz, origin) in &options.secondary {
-            rt.add_screen(kms, &mut screens, name, Some(*hz), Some(*origin))?;
-        }
+    rt.auto_outputs = auto_outputs;
+    for display in additional {
+        rt.add_screen(&mut screens, display)?;
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
@@ -356,18 +368,19 @@ pub fn run<W: WindowManager + 'static>(
             Err(e) => eprintln!("axial: X11 disabled: {e}"),
         }
     }
-    let drm_token = if let Some(kms) = &output {
-        Some(handle.insert_source(
-            Generic::new(kms.event_fd()?, Interest::READ, Mode::Level),
-            |_, _, rt| {
-                rt.drm_ready = true;
-                rt.wake |= Wake::DRM;
-                Ok(PostAction::Continue)
-            },
-        )?)
-    } else {
-        None
-    };
+    let mut drm_tokens = Vec::new();
+    if let Some(kms) = &output {
+        for (card, fd) in kms.event_fds().enumerate() {
+            drm_tokens.push(handle.insert_source(
+                Generic::new(fd?, Interest::READ, Mode::Level),
+                move |_, _, rt| {
+                    rt.drm_ready.push(card);
+                    rt.wake |= Wake::DRM;
+                    Ok(PostAction::Continue)
+                },
+            )?);
+        }
+    }
 
     eprintln!(
         "Axial listening on {}. Ctrl+Alt+Esc to exit.",
@@ -462,12 +475,14 @@ pub fn run<W: WindowManager + 'static>(
         }
         Ok(())
     });
-    let (Some(drm_token), Some(output)) = (drm_token, output) else {
+    let Some(output) = output else {
         return result;
     };
     // Close the duplicated poll fd before returning the original fd to libseat.
     // Keep the session notifier alive until the DRM device has been returned.
-    handle.remove(drm_token);
+    for token in drm_tokens {
+        handle.remove(token);
+    }
     let shutdown = output.shutdown();
     match (result, shutdown) {
         (Err(e), Err(cleanup)) => Err(format!("{e}, KMS shutdown also failed: {cleanup}").into()),
@@ -488,7 +503,7 @@ pub(super) struct Runtime<W> {
     pub stop: bool,
     reload: bool,
     error: Option<Box<dyn std::error::Error>>,
-    drm_ready: bool,
+    drm_ready: Vec<usize>,
     resumed: bool,
     pub(super) pending_vt: Option<i32>,
     devices: Vec<UdevEvent>,
@@ -537,7 +552,7 @@ impl<W: WindowManager> Runtime<W> {
             stop: false,
             reload: false,
             error: None,
-            drm_ready: false,
+            drm_ready: Vec::new(),
             resumed: false,
             pending_vt: None,
             devices: Vec::new(),
@@ -774,30 +789,37 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn discover_outputs(&mut self, kms: &mut KmsOutput, screens: &mut Vec<Screen>) -> Result<()> {
-        for name in kms.other_connectors()? {
-            if let Err(e) = self.add_screen(kms, screens, &name, None, None) {
+        for port in kms.connectors()? {
+            let readable = self.renderer.supports_backdrop();
+            let result = output::add(&mut self.renderer, kms, &port, None, None, readable)
+                .and_then(|display| {
+                    let targets = display.targets;
+                    self.add_screen(screens, display).inspect_err(|_| {
+                        self.renderer.discard_new_scanout(targets);
+                        kms.discard_last();
+                    })
+                });
+            if let Err(e) = result {
                 if is_device_lost(e.as_ref()) {
                     return Err(e);
                 }
-                eprintln!("axial: skipping unavailable {name}: {e}");
+                eprintln!("axial: skipping unavailable {}: {e}", port.name);
             }
         }
         Ok(())
     }
 
-    fn add_screen(
-        &mut self,
-        kms: &mut KmsOutput,
-        screens: &mut Vec<Screen>,
-        name: &str,
-        hz: Option<u32>,
-        origin: Option<[i64; 2]>,
-    ) -> Result<()> {
-        let label = format!("{name}-Viewport");
-        if self.desktop.viewport_id(&label).is_some() {
-            return Err(format!("viewport {label} already exists").into());
+    fn add_screen(&mut self, screens: &mut Vec<Screen>, display: output::Display) -> Result<()> {
+        let output::Display {
+            name,
+            mode,
+            targets,
+            origin,
+        } = display;
+        if self.desktop.viewport_id(&name).is_some() {
+            return Err(format!("viewport {name} already exists").into());
         }
-        let rotation = scanout_rotation(self.control.initial_transform(&label));
+        let rotation = scanout_rotation(self.control.initial_transform(&name));
         let origin = origin.unwrap_or_else(|| {
             let x = self
                 .desktop
@@ -807,45 +829,23 @@ impl<W: WindowManager> Runtime<W> {
                 .sum();
             [x, 0]
         });
-        let modifiers = self.renderer.scanout_modifiers().to_vec();
-        let (mode, ids, view, rect) = kms.add_output(name, hz, &modifiers, |info, targets| {
-            use crate::output::export;
-            let ids = self
-                .renderer
-                .add_scanout([export(&targets[0])?, export(&targets[1])?])?;
-            let [width, height] = self.renderer.orient_scanout(ids, rotation);
-            let mode = info.mode;
-            let result = (|| {
-                let view = self.desktop.prepare_viewport(
-                    &self.renderer,
-                    label,
-                    [width, height],
-                    ViewportIcon::Physical,
-                    self.wm.label_style(),
-                )?;
-                let rect = axial_management::Rect::new(origin, [width, height])
-                    .ok_or("viewport outside World")?;
-                self.control.add_output(&view.name, mode)?;
-                Ok((mode, ids, view, rect))
-            })();
-            if result.is_err() {
-                self.renderer.discard_new_scanout(ids);
-            }
-            result
-        })?;
-        eprintln!(
-            "{name}: {}×{} at {:.3} Hz",
-            mode.width,
-            mode.height,
-            f64::from(mode.refresh_millihz) / 1000.
-        );
+        let size = self.renderer.orient_scanout(targets, rotation);
+        let view = self.desktop.prepare_viewport(
+            &self.renderer,
+            name,
+            size,
+            ViewportIcon::Physical,
+            self.wm.label_style(),
+        )?;
+        let rect = axial_management::Rect::new(origin, size).ok_or("viewport outside World")?;
+        self.control.add_output(&view.name, mode)?;
         let viewport = self.desktop.insert_viewport(view);
         self.wm.set_viewport(viewport, rect);
         self.desktop.outputs.push(crate::desktop::DisplayBinding {
             viewport,
             connected: true,
         });
-        screens.push(Screen::new(mode, ids));
+        screens.push(Screen::new(mode, targets));
         Ok(())
     }
 
@@ -935,7 +935,6 @@ impl<W: WindowManager> Runtime<W> {
         let end = duration
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
-        let modifiers = self.renderer.scanout_modifiers().to_vec();
         let mut gpu: Option<Submission> = None;
         let mut pause_deadline = None;
         let mut next_screen = 0;
@@ -978,7 +977,8 @@ impl<W: WindowManager> Runtime<W> {
                 }
             }
             if active && let Some(kms) = output.as_deref_mut() {
-                if std::mem::take(&mut self.resumed) {
+                let resumed = std::mem::take(&mut self.resumed);
+                if resumed {
                     kms.resume().map_err(|e| format!("VT resume failed: {e}"))?;
                     self.desktop.dirty |= Damage::OUTPUT;
                     for screen in screens.iter_mut() {
@@ -992,7 +992,7 @@ impl<W: WindowManager> Runtime<W> {
                         screen.retry = Retry::default();
                     }
                 }
-                if !self.devices.is_empty() {
+                if resumed || !self.devices.is_empty() {
                     for event in self.devices.drain(..) {
                         kms.check_device(event)?;
                     }
@@ -1006,10 +1006,11 @@ impl<W: WindowManager> Runtime<W> {
             let now = Instant::now();
             self.stop |= end.is_some_and(|until| now >= until);
 
-            if std::mem::take(&mut self.drm_ready)
-                && let Some(kms) = output.as_deref_mut()
-            {
-                for (index, timestamp, sequence) in kms.receive_page_flips()? {
+            while let Some(card) = self.drm_ready.pop() {
+                let kms = output
+                    .as_deref_mut()
+                    .expect("only physical cards report flips");
+                for (index, timestamp, sequence) in kms.receive_page_flips(card)? {
                     let flip = screens[index]
                         .flip
                         .take()
@@ -1017,7 +1018,12 @@ impl<W: WindowManager> Runtime<W> {
                     if let Some(submission) = flip.timing {
                         let id = self.desktop.outputs[index].viewport;
                         if let Some(csv) = &mut self.stats_csv {
-                            csv.flip(id, submission.frame_id, timestamp)?;
+                            csv.flip(
+                                id,
+                                submission.frame_id,
+                                timestamp,
+                                screens[index].mode.refresh_millihz,
+                            )?;
                         }
                         self.desktop
                             .viewport_mut(id)
@@ -1096,16 +1102,17 @@ impl<W: WindowManager> Runtime<W> {
                         screen.retry = Retry::default();
                     }
                     if gpu.is_none() && !kms.connected(i) {
-                        let change = kms.reconfigure(i, &modifiers, |info, targets| {
-                            use crate::output::export;
-                            let size = self.renderer.replace_scanout(
-                                screen.targets,
-                                [export(&targets[0])?, export(&targets[1])?],
-                            )?;
-                            Ok((info.mode, size))
+                        let change = kms.reconfigure(i, |info, route| {
+                            output::allocate(
+                                &self.renderer,
+                                info,
+                                route,
+                                self.renderer.supports_backdrop(),
+                            )
                         });
                         match change {
-                            Ok(Some((mode, size))) => {
+                            Ok(Some((mode, pair))) => {
+                                let size = self.renderer.replace_scanout(screen.targets, pair);
                                 screen.mode = mode;
                                 self.resize_output(i, size, start.elapsed().as_millis() as u32)?;
                                 eprintln!(

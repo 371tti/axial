@@ -8,7 +8,8 @@ mod kms;
 mod wayland;
 
 pub use kms::{
-    KmsDevice, KmsOutput, OutputInfo, ScanoutBuffers, ScanoutPath, ScanoutTarget, probe_scanout,
+    Connector, KmsDevice, KmsOutput, OutputInfo, ScanoutBuffers, ScanoutPath, ScanoutTarget,
+    probe_scanout,
 };
 pub use wayland::{
     BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent,

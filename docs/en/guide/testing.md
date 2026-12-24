@@ -146,6 +146,8 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 - A `wake` row represents one event loop dispatch. The `wake` bitmask combines Wayland 1, input 2, DRM 4, control 8, elapsed deadline 16, GPU notification 32 and system 64. This includes initial and zero-timeout dispatches, so counts can differ from CPU wakeups.
 - Join `submit`, `gpu` and `flip` on `frame`. Their timestamps mark submission, processing GPU completion and physical PageFlip respectively. Window captures have a `window-ID` value in `viewport`.
 - `layout_ns`, `list_ns` and `record_ns` are CPU timings and `gpu_ns` is GPU time. `redraw_pixels` counts composited pixels. `full_redraw` identifies first use or invalidation, damage, transition, shader or blur. `upload_bytes` counts staging transfers and `copy_bytes` counts capture copies.
+- `scanout_copy_bytes` counts bytes explicitly copied by the GPU for display. It is zero for local and PRIME direct rendering. It does not measure bus traffic.
+- Each `flip` records the display’s `refresh_millihz`. The `over_interval_total` count indicates how often submission to page flip took longer than one refresh interval. This is an estimate of delay, not a direct measurement of missed deadlines.
 - `inspect` records layout and draw-list preparation for update checks that the rendering path did not consume. `inspect_*_samples` and `inspect_*_total` keep these costs separate from submissions.
 - `shm` records CPU copies at commit. `shm_bytes` counts each copy once, including content replaced before submission. `damage_rects` counts changes before merging in the composition layers, `redraw_rects` counts final redraw regions and `draw_calls` counts draw commands.
 - The `reasons` bitmask combines Surface 1, WM 2, cursor 4, animation 8, callback 16, capture 32 and output changes 64.
@@ -181,6 +183,13 @@ Log in on another TTY and launch as a regular user from the repository root. Thi
 
 ```bash
 target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120
+```
+
+For a mixed-card setup, substitute the connectors from `--list-gpus` and supported refresh rates. Play video on one display while typing on the other. Check cable reconnection, VT resume and screen sharing. Add `--gpu` to compare specific render GPUs.
+
+```bash
+target/debug/axial --config ./config.yaml --output card1-eDP-1 --hz 60 \
+  --secondary card2-DP-1 120 1920 0 --stats-csv displays.csv --duration 120
 ```
 
 Press **Home + Enter** to open a terminal. The default terminal is Konsole. Axial continues running after **Mod + Q** closes the terminal. Press **Ctrl + Alt + Esc** to exit Axial. If `--config` is omitted, the user's configuration is used. If `--duration` is omitted, there is no time limit.

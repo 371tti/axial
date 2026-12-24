@@ -149,14 +149,10 @@ impl Image {
     pub fn target(
         gpu: &Rc<Vulkan>,
         extent: vk::Extent2D,
-        buffer: Option<DmabufInfo>,
+        buffer: Option<(&super::device::Scanout, DmabufInfo)>,
     ) -> Result<(Self, Option<Self>)> {
         let mut copy = None;
-        if let Some(target) = buffer {
-            let scanout = gpu
-                .scanout
-                .as_ref()
-                .ok_or("DMA-BUF target requires scanout negotiation")?;
+        if let Some((scanout, target)) = buffer {
             if target.size != [extent.width, extent.height]
                 || target.format != scanout.format
                 || !scanout.modifiers.contains(&target.modifier)

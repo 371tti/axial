@@ -417,12 +417,12 @@ Run `axial --list-gpus` to list render candidates and display cards. For manual 
 gpu: /dev/dri/by-path/pci-0000:00:02.0-render
 ```
 
-A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). All active displays must currently connect to one display card.
+A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). Simultaneous display across multiple cards is experimental and still needs hardware verification.
 
-If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. Replace both connector names in this example with your own.
+If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. For duplicate connector names, prefix the port with the card name from `axial --list-gpus` as shown below. Unique names can use the short form, such as `DP-1`.
 
 ```bash
-axial --output DP-5 --hz 60 --secondary DP-2 30 3840 0 --duration 120
+axial --output card1-DP-1 --hz 60 --secondary card2-DP-1 30 3840 0 --duration 120
 ```
 
 `--secondary connector Hz X Y` may be specified repeatedly. X and Y are the additional display's lower-left World coordinates. Right and up are positive. Negative coordinates are allowed. The central grid area aligns to the nearest intersection. Specify `0 0` to show the same area as the primary display. Each display has its own refresh cycle and Buffers.
@@ -440,6 +440,6 @@ Axial saves positions and rotations by output name in `$XDG_STATE_HOME/axial/out
 
 All physical displays share seat0. Move the pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
 
-If `--output`, `--secondary`, and `--hz` are all omitted, add displays connected to free connectors on the same card at the right after startup. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
+If `--output`, `--secondary`, and `--hz` are all omitted, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 
 Set the initial rotation for displays without a saved layout in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.

@@ -1,17 +1,18 @@
 use axial_renderer::{
-    Content, DmabufInfo, DrawItem, DrmRenderer, Gpu, RenderTargetId, Renderer, ScanoutUsage,
+    Content, DmabufInfo, DrawItem, Gpu, RenderTargetId, Renderer, ScanoutPair, ScanoutUsage,
     ShaderId, drm_sysfs,
 };
 use axial_wl::{
-    KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutPath, ScanoutTarget,
+    Connector, KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutPath,
+    ScanoutTarget,
 };
 use nix::libc::{dev_t, major, minor};
 use smithay::backend::{session::libseat::LibSeatSession, udev::UdevBackend};
 use std::{
-    cmp::Reverse,
     collections::HashMap,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -19,7 +20,7 @@ use crate::{Options, Result};
 
 pub(super) const TARGETS: [RenderTargetId; 2] = [RenderTargetId::FIRST, RenderTargetId::SECOND];
 
-// Connector status is only a ranking hint. Atomic KMS makes the final decision.
+// Informational only. Startup discovers connectors through KMS.
 fn connected(id: dev_t) -> Vec<String> {
     let mut ports = Vec::new();
     if let Ok(entries) = std::fs::read_dir(drm_sysfs(id)) {
@@ -131,84 +132,31 @@ pub(super) fn display_gpus(node: Option<&Path>) -> Result<Vec<Gpu>> {
     Ok(gpus)
 }
 
-// Ordered lexicographically. Keep the policy independent of driver enumeration order.
-#[derive(Eq, PartialEq, Ord, PartialOrd)]
-struct Preference {
-    missing: usize,
-    disconnected: bool,
-    transfer: u8,
-    displays: Reverse<usize>,
-    renderer: usize,
+pub(super) struct Display {
+    pub name: String,
+    pub mode: OutputMode,
+    pub targets: [RenderTargetId; 2],
+    pub origin: Option<[i64; 2]>,
 }
 
-fn preference(
-    ports: &[String],
-    requested: &[&str],
-    path: ScanoutPath,
-    renderer: usize,
-) -> Preference {
-    Preference {
-        missing: requested
-            .iter()
-            .filter(|name| !ports.iter().any(|p| p == **name))
-            .count(),
-        disconnected: ports.is_empty(),
-        transfer: match path {
-            ScanoutPath::Local => 0,
-            ScanoutPath::Prime(_) => 1,
-            ScanoutPath::Copy => 2,
-        },
-        displays: Reverse(ports.len()),
-        renderer,
+fn routes(gpu: &Gpu, card: dev_t) -> impl Iterator<Item = ScanoutPath> + use<> {
+    use ScanoutPath::*;
+    if gpu.primary() == Some(card) {
+        [Some(Local), None]
+    } else {
+        [gpu.render_node().map(Prime), Some(Copy)]
     }
+    .into_iter()
+    .flatten()
 }
 
-fn select<'a, T>(
-    gpus: &[Gpu],
-    cards: impl IntoIterator<Item = (dev_t, &'a Path)>,
-    requested: &[&str],
-    attempt: impl Fn(&Gpu, &Path, ScanoutPath) -> Result<T>,
-) -> Result<T> {
-    let mut pairs = Vec::new();
-    for (id, path) in cards {
-        let ports = connected(id);
-        // Enumeration already orders renderers by Boot VGA, type and DRM number.
-        for (renderer, gpu) in gpus.iter().enumerate() {
-            let mut add = |route| {
-                let rank = preference(&ports, requested, route, renderer);
-                pairs.push(((rank, id), gpu, path, route));
-            };
-            if gpu.primary() == Some(id) {
-                add(ScanoutPath::Local);
-            } else {
-                if let Some(node) = gpu.render_node() {
-                    add(ScanoutPath::Prime(node));
-                }
-                add(ScanoutPath::Copy);
-            }
-        }
-    }
-    if pairs.is_empty() {
-        return Err("no DRM cards on this seat".into());
-    }
-    pairs.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut errors = Vec::new();
-    for (_, gpu, path, route) in pairs {
-        match attempt(gpu, path, route) {
-            Ok(output) => {
-                for error in errors {
-                    eprintln!("Axial skipped GPU/output pair: {error}");
-                }
-                return Ok(output);
-            }
-            Err(e) => errors.push(format!(
-                "{} → {} ({route}): {e}",
-                gpu.name(),
-                path.display()
-            )),
-        }
-    }
-    Err(format!("no usable GPU/output pair ({})", errors.join("; ")).into())
+// A proxy for full-frame transfer load, not measured DMA traffic.
+fn transfer_cost(primary: Option<dev_t>, modes: &[(dev_t, OutputMode)]) -> u128 {
+    modes
+        .iter()
+        .filter(|(card, _)| Some(*card) != primary)
+        .map(|(_, m)| u128::from(m.width) * u128::from(m.height) * u128::from(m.refresh_millihz))
+        .sum()
 }
 
 pub(super) fn open(
@@ -216,37 +164,188 @@ pub(super) fn open(
     session: &LibSeatSession,
     devices: &UdevBackend,
     options: &Options,
-) -> Result<(String, OutputMode, Renderer, KmsOutput)> {
-    let name = options.output.as_deref();
-    let requested: Vec<_> = name
-        .into_iter()
-        .chain(options.secondary.iter().map(|(p, ..)| p.as_str()))
+) -> Result<(Renderer, KmsOutput, Vec<Display>)> {
+    let mut nodes: Vec<_> = devices.device_list().collect();
+    nodes.sort_by_key(|&(id, _)| id);
+    let mut devices = Vec::new();
+    for (_, path) in nodes {
+        match KmsDevice::open(session, path) {
+            Ok(card) => devices.push(card),
+            Err(e) => eprintln!("axial: skipping {}: {e}", path.display()),
+        }
+    }
+    let devices: Rc<[_]> = devices.into();
+    let ports = KmsOutput::new(devices.clone()).connectors()?;
+    if ports.is_empty() {
+        return Err("no connected monitors on usable DRM cards".into());
+    }
+    let find = |name: &str| {
+        ports
+            .iter()
+            .find(|p| p.name == name || p.qualified == name)
+            .ok_or_else(|| {
+                format!(
+                    "unknown or ambiguous connector {name}, available: {}",
+                    ports
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+    };
+    let primary = options.output.as_deref().map(find).transpose()?;
+    let mut requested = Vec::new();
+    for (name, hz, origin) in &options.secondary {
+        let port = find(name)?;
+        if primary.is_some_and(|p| p.name == port.name)
+            || requested
+                .iter()
+                .any(|(p, _, _): &(&Connector, _, _)| p.name == port.name)
+        {
+            return Err(format!("duplicate connector {name}").into());
+        }
+        requested.push((port, *hz, *origin));
+    }
+    let auto = options.auto_outputs();
+    let candidates: Vec<_> = ports
+        .iter()
+        .filter(|p| {
+            primary.is_none_or(|first| first.name == p.name)
+                && !requested.iter().any(|(s, _, _)| s.name == p.name)
+        })
         .collect();
-    select(
-        gpus,
-        devices.device_list(),
-        &requested,
-        |gpu, path, route| {
-            let device = KmsDevice::open(session, path, name, options.hz)?;
-            let info = device.info();
-            let (renderer, buffers) =
-                allocate(gpu, info, route, options.capture || options.screencopy)?;
-            Ok((
-                format!("{}-Viewport", info.name),
-                info.mode,
-                renderer,
-                device.bind(buffers)?,
-            ))
-        },
-    )
+    if candidates.is_empty() {
+        return Err("no connector available for the primary output".into());
+    }
+    let mut modes = Vec::new();
+    for &(port, hz, _) in &requested {
+        modes.push((port.device, port.mode(Some(hz))?));
+    }
+    if auto || primary.is_some() {
+        modes.extend(
+            candidates
+                .iter()
+                .filter_map(|p| Some((p.device, p.mode(options.hz).ok()?))),
+        );
+    }
+    let mut ranked: Vec<_> = gpus.iter().collect();
+    ranked.sort_by_key(|gpu| {
+        (
+            transfer_cost(gpu.primary(), &modes),
+            !candidates.iter().any(|p| Some(p.device) == gpu.primary()),
+        )
+    });
+
+    // TEST_ONLY never changes the active display. Keep the most complete
+    // automatic set until a renderer succeeds on every requested connector.
+    let expected = if auto {
+        ports.len()
+    } else {
+        1 + requested.len()
+    };
+    let mut best = None;
+    let mut errors = Vec::new();
+    for gpu in ranked {
+        let mut renderer = match Renderer::for_display(gpu) {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                errors.push(format!("{}: {e}", gpu.name()));
+                continue;
+            }
+        };
+        let mut kms = KmsOutput::new(devices.clone());
+        let mut displays = Vec::new();
+        let mut ordered = candidates.clone();
+        ordered.sort_by_key(|p| Some(p.device) != gpu.primary());
+        let mut attach = |port: &Connector, hz, origin| -> Result<Option<Display>> {
+            match add(
+                &mut renderer,
+                &mut kms,
+                port,
+                hz,
+                origin,
+                options.capture || options.screencopy,
+            ) {
+                Ok(display) => Ok(Some(display)),
+                Err(e) if axial_renderer::is_device_lost(e.as_ref()) => Err(e),
+                Err(e) => {
+                    errors.push(format!("{} → {}: {e}", gpu.name(), port.qualified));
+                    Ok(None)
+                }
+            }
+        };
+        for port in ordered {
+            if let Some(display) = attach(port, options.hz, None)? {
+                displays.push(display);
+                if !auto {
+                    break;
+                }
+            }
+        }
+        if displays.is_empty() {
+            continue;
+        }
+        for &(port, hz, origin) in &requested {
+            if let Some(display) = attach(port, Some(hz), Some(origin))? {
+                displays.push(display);
+            }
+        }
+        if displays.len() == expected {
+            best = Some((renderer, kms, displays));
+            break;
+        }
+        if auto
+            && best
+                .as_ref()
+                .is_none_or(|(_, _, old)| displays.len() > old.len())
+        {
+            best = Some((renderer, kms, displays));
+        }
+    }
+    let display =
+        best.ok_or_else(|| format!("no usable display configuration ({})", errors.join("; ")))?;
+    for error in errors {
+        eprintln!("axial: skipped GPU/output pair: {error}");
+    }
+    Ok(display)
 }
 
-fn allocate(
-    gpu: &Gpu,
+pub(super) fn add(
+    renderer: &mut Renderer,
+    kms: &mut KmsOutput,
+    port: &Connector,
+    hz: Option<u32>,
+    origin: Option<[i64; 2]>,
+    readable: bool,
+) -> Result<Display> {
+    let mut errors = Vec::new();
+    for path in routes(renderer.display_gpu(), port.device) {
+        match kms.add_output(port, hz, |info| allocate(renderer, info, path, readable)) {
+            Ok((mode, pair)) => {
+                for error in errors {
+                    eprintln!("axial: {}: {error}", port.name);
+                }
+                return Ok(Display {
+                    name: format!("{}-Viewport", port.name),
+                    mode,
+                    targets: renderer.add_scanout(pair),
+                    origin,
+                });
+            }
+            Err(e) if axial_renderer::is_device_lost(e.as_ref()) => return Err(e),
+            Err(e) => errors.push(format!("{path}: {e}")),
+        }
+    }
+    Err(errors.join("; ").into())
+}
+
+pub(super) fn allocate(
+    renderer: &Renderer,
     info: &OutputInfo,
     route: ScanoutPath,
     capture: bool,
-) -> Result<(Renderer, ScanoutBuffers)> {
+) -> Result<(ScanoutBuffers, ScanoutPair)> {
     let mode = &info.mode;
     const LINEAR: u64 = 0;
     let modifiers = if route == ScanoutPath::Local {
@@ -261,21 +360,28 @@ fn allocate(
         _ if capture => ScanoutUsage::Readable,
         _ => ScanoutUsage::Direct,
     };
-    let device = DrmRenderer::new(gpu, mode.width, mode.height, info.format, modifiers, usage)?;
-    let buffers = info.allocate(device.modifiers(), route)?;
-    let [first, second] = &buffers.targets;
-    let renderer = device.bind([export(first)?, export(second)?])?;
     eprintln!(
-        "Axial KMS: {} {}x{} @ {} mHz on DRM {}:{} via {} ({route})",
+        "Axial KMS: testing {} {}x{} @ {} mHz on DRM {}:{} via {} ({route})",
         info.name,
         mode.width,
         mode.height,
         mode.refresh_millihz,
         major(info.device),
         minor(info.device),
-        gpu.name(),
+        renderer.display_gpu().name(),
     );
-    Ok((renderer, buffers))
+    renderer.prepare_scanout(
+        [mode.width, mode.height],
+        info.format,
+        modifiers,
+        usage,
+        |common| {
+            let buffers = info.allocate(common, route)?;
+            let [first, second] = &buffers.targets;
+            let descriptors = [export(first)?, export(second)?];
+            Ok((buffers, descriptors))
+        },
+    )
 }
 
 pub(super) fn export(bo: &ScanoutTarget) -> Result<DmabufInfo> {
@@ -305,26 +411,39 @@ pub fn probe(path: &Path, node: Option<&Path>, name: Option<&str>, hz: Option<u3
         .metadata()
         .map_err(|e| format!("{}: {e}", path.display()))?
         .rdev();
-    select(
-        &gpus,
-        [(card, path)],
-        name.as_slice(),
-        |gpu, path, route| {
-            axial_wl::probe_scanout(path, name, hz, |info| {
-                let (mut renderer, buffers) = allocate(gpu, info, route, true)?;
-                check_scanout(
-                    &mut renderer,
-                    info.mode,
-                    (route == ScanoutPath::Copy).then_some(&buffers.targets),
-                )?;
-                Ok(buffers)
-            })
-        },
-    )?;
-    eprintln!(
-        "Both scanout readbacks matched and DRM framebuffers registered. No display commit was requested."
-    );
-    Ok(())
+    let mut choices: Vec<_> = gpus
+        .iter()
+        .flat_map(|gpu| routes(gpu, card).map(move |route| (gpu, route)))
+        .collect();
+    choices.sort_by_key(|&(_, route)| match route {
+        ScanoutPath::Local => 0,
+        ScanoutPath::Prime(_) => 1,
+        ScanoutPath::Copy => 2,
+    });
+    let mut errors = Vec::new();
+    for (gpu, route) in choices {
+        let result = axial_wl::probe_scanout(path, name, hz, |info| {
+            let mut renderer = Renderer::for_display(gpu)?;
+            let (buffers, pair) = allocate(&renderer, info, route, true)?;
+            renderer.add_scanout(pair);
+            check_scanout(
+                &mut renderer,
+                info.mode,
+                (route == ScanoutPath::Copy).then_some(&buffers.targets),
+            )?;
+            Ok(buffers)
+        });
+        match result {
+            Ok(()) => {
+                eprintln!(
+                    "Both scanout readbacks matched and DRM framebuffers registered. No display commit was requested."
+                );
+                return Ok(());
+            }
+            Err(e) => errors.push(format!("{} ({route}): {e}", gpu.name())),
+        }
+    }
+    Err(errors.join("; ").into())
 }
 
 fn check_scanout(
@@ -407,22 +526,21 @@ fn check_scanout(
 
 #[cfg(test)]
 mod tests {
-    use super::{ScanoutPath::*, preference};
+    use super::*;
 
     #[test]
-    fn prefer_requested_displays_then_avoid_transfers_then_rank_gpus() {
-        let ports = ["DP-1".to_owned(), "DP-2".to_owned()];
-        let (first, second) = (0, 1);
-        let rank = |n, path, gpu| preference(&ports[..n], &[], path, gpu);
-        assert!(rank(1, Copy, second) < rank(0, Local, first));
-        assert!(rank(1, Local, second) < rank(2, Prime(1), first));
-        assert!(rank(1, Prime(1), second) < rank(1, Copy, first));
-        assert!(rank(1, Copy, first) < rank(1, Copy, second));
-        assert!(rank(2, Local, second) < rank(1, Local, first));
-        let requested = ["DP-1", "DP-2"];
-        assert!(
-            preference(&ports, &requested, Copy, second)
-                < preference(&ports[..1], &requested, Local, first)
-        );
+    fn prefer_keeping_the_largest_pixel_rate_local() {
+        let mode = |width, height, hz| OutputMode {
+            width,
+            height,
+            refresh_millihz: hz,
+        };
+        let screens = [
+            (1, mode(1920, 1080, 60000)),
+            (1, mode(1920, 1080, 60000)),
+            (2, mode(3840, 2160, 120000)),
+        ];
+        assert!(transfer_cost(Some(2), &screens) < transfer_cost(Some(1), &screens));
+        assert!(transfer_cost(Some(1), &screens) < transfer_cost(None, &screens));
     }
 }

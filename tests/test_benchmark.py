@@ -20,27 +20,40 @@ class Benchmark(unittest.TestCase):
         (self.out / "interval.json").write_text(json.dumps(self.window))
         with (self.out / "trace.csv").open("w") as f:
             fields = ("event at_ns viewport frame gpu_ns shm_bytes layout_ns list_ns record_ns "
-                      "redraw_pixels upload_bytes copy_bytes damage_rects redraw_rects draw_calls")
+                      "redraw_pixels upload_bytes copy_bytes damage_rects redraw_rects draw_calls "
+                      "scanout_copy_bytes refresh_millihz")
             writer = csv.DictWriter(f, fields.split())
             writer.writeheader()
             for event, at, view, frame, gpu in [
                 ("start", 0, "", "", ""), ("submit", 90, 0, 1, ""), ("gpu", 110, "", 1, 5),
                 ("submit", 120, 0, 2, ""), ("submit", 180, 1, 3, ""), ("gpu", 190, "", 2, 10),
-                ("gpu", 210, "", 3, 0), ("flip", 240, 0, 2, ""), ("end", 250, "", "", ""),
+                ("submit", 195, 2, 4, ""), ("gpu", 210, "", 3, 0), ("gpu", 235, "", 4, 10),
+                ("flip", 20_000_120, 0, 2, ""), ("flip", 20_000_195, 2, 4, ""),
+                ("end", 20_000_250, "", "", ""),
             ]:
                 writer.writerow(dict(event=event, at_ns=at, viewport=view, frame=frame, gpu_ns=gpu,
-                                     copy_bytes=64 if event == "submit" and frame == 2 else 0))
+                                     copy_bytes=64 if event == "submit" and frame == 2 else 0,
+                                     scanout_copy_bytes=128 if event == "submit" and frame == 3 else 0,
+                                     refresh_millihz={0: 60000, 2: 30000}[view] if event == "flip" else ""))
 
     def test_latency_follows_submissions(self):
         views = benchmark.stats(self.out)["views"]
         self.assertEqual(views["0"]["completion_ns_total"], 70)
-        self.assertEqual(views["0"]["presentation_ns_p95"], 120)
+        self.assertEqual(views["0"]["presentation_ns_p95"], 20_000_000)
         self.assertEqual(views["0"]["flips"], 0)
         self.assertEqual(views["0"]["capture_gpu_ns_p95"], 10)
-        self.assertNotIn("capture_gpu_ns_p95", views["1"])
         self.assertEqual(views["1"]["gpu_ns_p95"], 0)
         self.assertEqual(views["1"]["completion_ns_p95"], 30)
         self.assertNotIn("presentation_ns_p95", views["1"])
+
+    def test_scanout_is_accounted_per_output(self):
+        views = benchmark.stats(self.out)["views"]
+        # The same 20 ms exceeds one period at 60 Hz, but fits at 30 Hz.
+        self.assertEqual(views["0"]["over_interval_total"], 1)
+        self.assertEqual(views["2"]["over_interval_total"], 0)
+        self.assertEqual(views["1"]["over_interval_samples"], 0)
+        self.assertEqual(views["1"]["scanout_copy_bytes_total"], 128)
+        self.assertNotIn("capture_gpu_ns_p95", views["1"])
 
     def test_discharge_and_counter_interval(self):
         path = self.out / "energy_now"

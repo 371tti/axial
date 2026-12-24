@@ -139,7 +139,7 @@ impl Trace {
         let mut trace = Self(BufWriter::new(File::create_new(path)?));
         writeln!(
             trace.0,
-            "event,at_ns,viewport,frame,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels,full_redraw,upload_bytes,copy_bytes,wake,damage_rects,redraw_rects,draw_calls,shm_bytes"
+            "event,at_ns,viewport,frame,layout_ns,list_ns,record_ns,gpu_ns,reasons,redraw_pixels,full_redraw,upload_bytes,copy_bytes,wake,damage_rects,redraw_rects,draw_calls,shm_bytes,scanout_copy_bytes,refresh_millihz"
         )?;
         trace.event("start", Wake::empty())?;
         Ok(trace)
@@ -155,7 +155,7 @@ impl Trace {
     pub fn event(&mut self, event: &str, wake: Wake) -> Result<()> {
         writeln!(
             self.0,
-            "{event},{},,,,,,,,,,,,{},,,,",
+            "{event},{},,,,,,,,,,,,{},,,,,,",
             Self::now(),
             wake.bits()
         )?;
@@ -164,7 +164,7 @@ impl Trace {
 
     // A commit can be replaced before upload or sampled by several views.
     pub fn shm(&mut self, bytes: u64) -> Result<()> {
-        writeln!(self.0, "shm,{},,,,,,,,,,,,,,,,{bytes}", Self::now())?;
+        writeln!(self.0, "shm,{},,,,,,,,,,,,,,,,{bytes},,", Self::now())?;
         Ok(())
     }
 
@@ -181,7 +181,7 @@ impl Trace {
                 write!(self.0, "{}", time.as_nanos())?;
             }
         }
-        writeln!(self.0, ",,,,,,,,,,,,")?;
+        writeln!(self.0, ",,,,,,,,,,,,,,")?;
         Ok(())
     }
 
@@ -205,7 +205,7 @@ impl Trace {
         }
         writeln!(
             self.0,
-            ",{},,{},{},{},{},{},,{},{},{},",
+            ",{},,{},{},{},{},{},,{},{},{},,{},",
             time.recording.as_nanos(),
             reasons.bits(),
             time.redraw_pixels,
@@ -214,7 +214,8 @@ impl Trace {
             time.copy_bytes,
             time.damage_rects,
             time.redraw_rects,
-            time.draw_calls
+            time.draw_calls,
+            time.scanout_copy_bytes
         )?;
         Ok(())
     }
@@ -224,14 +225,20 @@ impl Trace {
         if let Some(time) = gpu {
             write!(self.0, "{}", time.as_nanos())?;
         }
-        writeln!(self.0, ",,,,,,,,,,")?;
+        writeln!(self.0, ",,,,,,,,,,,,")?;
         Ok(())
     }
 
-    pub fn flip(&mut self, view: usize, frame: u64, time: Duration) -> Result<()> {
+    pub fn flip(
+        &mut self,
+        view: usize,
+        frame: u64,
+        time: Duration,
+        refresh_millihz: u32,
+    ) -> Result<()> {
         writeln!(
             self.0,
-            "flip,{},{view},{frame},,,,,,,,,,,,,,",
+            "flip,{},{view},{frame},,,,,,,,,,,,,,,,{refresh_millihz}",
             time.as_nanos()
         )?;
         Ok(())

@@ -97,7 +97,7 @@ impl Renderer {
             .get(&id)
             .ok_or("render target is not enabled")?;
         if items.iter().any(|i| matches!(i.content, Content::Blur(..))) {
-            if !id.is_offscreen() && !self.supports_backdrop() {
+            if !target.readable {
                 return Err("blur requires a transfer source render target".into());
             }
             let extent = target.image.extent;
@@ -127,7 +127,7 @@ impl Renderer {
             }
         }
         let foreign =
-            self.vulkan.scanout.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
+            self.vulkan.display.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
@@ -272,14 +272,14 @@ impl Renderer {
                     })
                 }),
                 upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
-                copy_bytes: scanout_copy
+                scanout_copy_bytes: scanout_copy
                     .as_ref()
-                    .map_or(0, |_| redraw.byte_len() as u64)
-                    + match &copy {
-                        Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
-                        Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
-                        None => 0,
-                    },
+                    .map_or(0, |_| redraw.byte_len() as u64),
+                copy_bytes: match &copy {
+                    Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
+                    Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
+                    None => 0,
+                },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }

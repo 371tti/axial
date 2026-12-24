@@ -21,13 +21,13 @@ def stats(output):
         raise ValueError("incomplete trace")
     # Attribute GPU work to its submission, even when it completes after end.
     gpu = {r["frame"]: r for r in rows if r["event"] == "gpu"}
-    presented = {r["frame"]: int(r["at_ns"]) for r in rows if r["event"] == "flip"}
+    presented = {r["frame"]: r for r in rows if r["event"] == "flip"}
     frames = defaultdict(list)
     inspected = defaultdict(Counter)
     flips = Counter()
     wakes = shm_bytes = shm_commits = 0
     for row in rows:
-        if None in row or row["shm_bytes"] is None:
+        if None in row or row["refresh_millihz"] is None:
             raise ValueError("malformed trace row")
         if start <= int(row["at_ns"]) < end:
             if row["event"] == "submit":
@@ -36,7 +36,11 @@ def stats(output):
                 # Includes composition in the same submission as the capture.
                 row["capture_gpu_ns"] = row["gpu_ns"] if int(row["copy_bytes"] or 0) else ""
                 row["completion_ns"] = int(gpu[frame]["at_ns"]) - submitted
-                row["presentation_ns"] = presented[frame] - submitted if frame in presented else ""
+                row["presentation_ns"] = row["over_interval"] = ""
+                if frame in presented:
+                    flip = presented[frame]
+                    row["presentation_ns"] = int(flip["at_ns"]) - submitted
+                    row["over_interval"] = int(row["presentation_ns"] * int(flip["refresh_millihz"]) > 10**12)
                 frames[row["viewport"]].append(row)
             elif row["event"] == "inspect":
                 counters = inspected[row["viewport"]]
@@ -68,7 +72,7 @@ def stats(output):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
         for key in ("layout_ns", "list_ns", "record_ns", "gpu_ns", "capture_gpu_ns", "completion_ns",
-                    "presentation_ns", "redraw_pixels",
+                    "presentation_ns", "over_interval", "redraw_pixels", "scanout_copy_bytes",
                     "upload_bytes", "copy_bytes", "damage_rects", "redraw_rects", "draw_calls"):
             values = sorted(int(r[key]) for r in samples if r[key] != "")
             metrics[key + "_samples"] = len(values)
@@ -182,6 +186,10 @@ def display_metrics(metrics, *, delta=False):
         if "redraw_pixels_total" in data:
             print(f"{prefix}  Work  {data['redraw_pixels_total']:,} px, "
                   f"{data['draw_calls_total']:,} draws, {data['upload_bytes_total']:,} B uploaded")
+        if data.get("scanout_copy_bytes_total"):
+            print(f"{prefix}  Scanout  {data['scanout_copy_bytes_total']:,} B copied")
+        if not delta and data.get("over_interval_samples"):
+            print(f"{prefix}  Late flips (>1 interval)  {data['over_interval_total']}/{data['over_interval_samples']}")
         if data.get("copy_bytes_total"):
             print(f"{prefix}  Capture  {data['copy_bytes_total']:,} B copied, "
                   f"submission GPU p95 {p95('capture_gpu')}")

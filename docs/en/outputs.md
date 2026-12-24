@@ -16,17 +16,17 @@ Before opening KMS, check Vulkan 1.3, a graphics queue, dynamic rendering, synch
 
 At startup, `--gpu` overrides `gpu` in the configuration file. An explicit selection limits rendering to the matching DRM device number. If it is unavailable, startup fails with a diagnostic. The display card is selected independently. `--probe` skips the configuration file and checks only the specified display card. Pass `--gpu` with `--probe` to pin the renderer.
 
-Automatic selection uses the following priorities in order. Each step breaks ties from the preceding one.
+Explicit connector requests must all succeed together. Automatic mode tries all connected displays. If no render GPU can drive them all, choose the configuration with the most usable displays. Log rejected paths and their causes.
 
-1. More matching connectors from `--output` and `--secondary`. Connector status only determines the search order. KMS validates the ports and modes.
-2. A card with connected displays.
-3. The paths listed below, in order. For example, an integrated GPU driving the only display takes precedence to avoid a cross-GPU transfer.
-4. More connected displays.
-5. The render GPU used for boot graphics (PCI `boot_vga=1`). Devices without this attribute have no preference.
-6. Vulkan device type in order of preference — discrete, integrated, virtual, other, CPU.
-7. Lower DRM device number for the render GPU, then Vulkan enumeration order for a tie. Finally, prefer the lower display card DRM device number.
+Try render GPUs in this order. For equal display counts, keep the first successful candidate.
 
-VRAM capacity is displayed for reference only. Headless and `--list-gpus` rank render candidates starting at step 5.
+1. Lowest sum of width × height × Hz for displays on other cards. Include all displays in automatic mode or the explicitly named connectors otherwise. This estimates pixel volume for full redraws.
+2. A direct connection to a candidate primary display. When no primary is specified, try local connectors first.
+3. The render GPU used for boot graphics (PCI `boot_vga=1`).
+4. Vulkan device type in order of preference — discrete, integrated, virtual, other, CPU.
+5. Lower render GPU DRM device number, then Vulkan enumeration order.
+
+VRAM capacity is for display only. Headless and `--list-gpus` rank render candidates starting at step 3. Try the following paths for each connector.
 
 | Priority | Buffer allocation | Rendering and presentation |
 |---|---|---|
@@ -36,7 +36,7 @@ VRAM capacity is displayed for reference only. Headless and `--list-gpus` rank r
 
 Both cross-GPU paths are experimental. The display card can operate without Vulkan. Direct rendering requires PRIME import. The copy path requires GBM on the display side and DMA-BUF import as a transfer destination on the rendering side. Both require explicit single-plane LINEAR support. At startup, import both buffers into Vulkan, register them with DRM, verify the layouts and run atomic `TEST_ONLY`. Report rejected candidates and try the next pair.
 
-For GPU copies, keep one private composition image per display buffer. Transfer only the physical regions redrawn in that submission. The first frame and expired damage history require a full transfer. Normal presentation skips CPU readback and submits to KMS after GPU completion. Additional displays and mode changes retain the selected GPU and path. Validate [client image imports](buffers.md#linux-dma-buf) separately.
+For GPU copies, keep one private composition image per display buffer. Transfer only the physical regions redrawn in that submission. The first frame and expired damage history require a full transfer. Normal presentation skips CPU readback and submits to KMS after GPU completion. Choose a path for each new display on the same render GPU. On a mode change, allocate new buffers using that display’s path. Validate [client image imports](buffers.md#linux-dma-buf) separately.
 
 Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Framebuffers and KMS-use state. Core coordinates Target ID mappings and usage ordering.
 
@@ -49,18 +49,16 @@ Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Frame
 - Do not interpret the internal structure of Modifiers independently.
 - Manage FD lifetimes and ownership transfer with RAII.
 
-Support multiple physical outputs on the same DRM card. See [multiple physical outputs](guide/settings.md#multiple-physical-outputs) for startup options.
+### Simultaneous output on multiple cards
 
-### Simultaneous output on multiple cards (proposal)
-
-- For displays spanning several cards, evaluate replacing the display count with the sum of width × height × Hz for outputs requiring a cross-GPU transfer. This estimates pixel volume for full redraws. Measure actual damage transfers separately.
-- Keep one World, texture set and Vulkan logical device. Each card owns its KMS file descriptor, event handling and VT recovery. Identify an output by card and connector so identically named ports remain distinct.
-- Each output owns its render targets and presentation state. Negotiate formats and modifiers per output so a remote card's LINEAR constraint does not affect a local display. A page flip on one card must never release buffers on another.
-- For cards without a shared layout, evaluate transferring the rendered image to a CPU-writable display buffer. Accumulate damage since each buffer's last presentation and transfer the entire image if history is insufficient. Present only after the transfer completes.
+- Share one World, texture set and Vulkan rendering device. Each card has its own KMS file descriptor and event handling. Check pending page flips per card on VT resume.
+- Identify a connector by card and port. Count disconnected ports when checking for duplicate names. Qualify duplicates as `card2-DP-1-Viewport`. See [startup options](guide/settings.md#multiple-physical-outputs).
+- Choose formats and modifiers per display. A remote card’s LINEAR constraint does not affect local displays. Release the previous buffer only on the display matching both the card and CRTC of the page flip.
+- Simultaneous display across cards still needs hardware verification. CPU transfers for cards that cannot share DMA-BUFs are unsupported.
 
 ## Multiple Outputs
 
-If `--output`, `--secondary`, and `--hz` are all omitted, detect connected displays on the DRM card selected at startup and arrange them to the right in detection order. For each display, select a mode by highest pixel count and then highest refresh rate. Explicit connector and frequency selections take precedence.
+If `--output`, `--secondary`, and `--hz` are all omitted, detect usable displays on all DRM cards opened at startup and arrange them to the right, starting with local displays. For each display, select a mode by highest pixel count and then highest refresh rate. Explicit connector and frequency selections take precedence.
 
 - Each DRM Connector has its own Output ID, Mode, physical dimensions, Transform, Refresh Rate, Scanout Buffer, and PageFlip state.
 - Each physical Output observes the same logical Window space through an independent Viewport. Different Outputs may show the same logical area. Treat overlap as mirrored display. Do not duplicate Window or Texture state.
@@ -82,7 +80,7 @@ Advertise output management up to v3 and create heads and modes at the version n
 
 ## Output Hotplug
 
-- In automatic-selection mode, detect new connectors on the same card and place displays without a saved position at the right edge. With explicit selection, handle only connect/disconnect events for the connectors selected at startup.
+- In automatic-selection mode, detect new connections on any card opened at startup and place displays without a saved position at the right edge. Adding a GPU requires a restart. With explicit selection, handle only connect/disconnect events for the connectors selected at startup.
 - On disconnect, stop physical display output for the target, unpublish its `wl_output`, and close sharing between its panel and physical display. Keep the Viewport and ID.
 - On reconnect, select a Mode using startup conditions and publish a new `wl_output`. Retain the configured position for that connector. Do not rearrange other displays by detection order. Keep an output disabled if it cannot meet the requested Hz. Screen sharing requires selection again.
 - Retain in-use Buffers until GPU and PageFlip completion are confirmed. Do not reuse them based only on elapsed time if a notification is missing.
