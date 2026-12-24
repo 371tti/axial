@@ -208,18 +208,10 @@ pub(super) fn section(draft: Draft) -> Div {
         )
         .on_click(move |_| open.set(true));
         list = list.child(
-            row()
-                .flex_wrap()
-                .flex_none()
-                .gap(12_f32)
-                .dyn_style(|s| s.bg(color_scheme().surface_container))
-                .rounded(12_f32)
-                .px(18_f32)
-                .py(14_f32)
+            field_row()
                 .child(description(title, hint))
                 .child(restore)
-                .child(input.w(198.))
-                .child(button)
+                .child(row().gap(12_f32).child(input.w(FIELD_WIDTH)).child(button))
                 .child(dialog(
                     move || open.get(),
                     move || open.set(false),

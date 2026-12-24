@@ -157,7 +157,6 @@ impl Config {
             gpu,
             outputs,
             grid,
-            physical_seats,
             preallocated_seats,
             xwayland,
             capture
@@ -174,6 +173,7 @@ impl Config {
             )+};
         }
         live!(
+            physical_seats,
             single_seat_apps,
             theme,
             accent,
@@ -387,19 +387,19 @@ mod tests {
         next.physical_seats[0].name = "Local".into();
         next.terminal = vec!["foot".into()];
         let (active, wm, report) = initial.prepare(next.clone(), &wm).expect("partial update");
-        assert_eq!(report.changed, ["terminal"]);
-        assert_eq!(report.restart, ["grid", "physical_seats"]);
+        assert_eq!(report.changed, ["physical_seats", "terminal"]);
+        assert_eq!(report.restart, ["grid"]);
         assert_eq!(active.grid, initial.grid);
-        assert_eq!(active.physical_seats, initial.physical_seats);
+        assert_eq!(active.physical_seats, next.physical_seats);
         let (_, _, report) = active.prepare(next.clone(), &wm).expect("resave");
-        assert_eq!(report.restart, ["grid", "physical_seats"]);
+        assert_eq!(report.restart, ["grid"]);
         assert!(report.changed.is_empty());
         next.grid = [0, 24];
         next.terminal = vec!["other".into()];
         assert!(active.prepare(next, &wm).is_err());
         let (_, _, report) = active.prepare(initial, &wm).expect("revert");
         assert!(report.restart.is_empty());
-        assert_eq!(report.changed, ["terminal"]);
+        assert_eq!(report.changed, ["physical_seats", "terminal"]);
     }
 
     #[test]
@@ -432,7 +432,7 @@ mod tests {
             "physical_seats: [{name: Desk}, {name: Desk}]",
             "physical_seats: [{name: reserved-1}]",
             "physical_seats: [{name: Desk}, {name: Guest, devices: [/dev/input/event5]}]",
-            "physical_seats: [{name: Desk}, {name: A, devices: [/dev/input/by-path/test-event-kbd]}, {name: B, devices: [/dev/input/by-path/test-event-kbd]}]",
+            "physical_seats: [{name: Desk}, {name: A, devices: [/dev/input/by-path/test-event-kbd, /dev/input/by-path/test-event-kbd]}]",
             "grid: [0, 32]",
             "outputs: [{connector: ''}]",
             "outputs: [{connector: DP-1, hz: 0}]",

@@ -49,7 +49,17 @@ The EventLoop processing boundary provides atomicity. Do not provide atomicity o
 
 ## Input
 
-Axial advertises [physical seats](guide/settings.md#physical-input-seats) as `wl_seat` globals in configuration order at startup. An additional physical seat has no dedicated viewport or control socket. Renaming the primary seat keeps the socket name `axial-seat0.sock`. On device addition or resume, Axial matches udev paths and groups devices into logical libinput seats. Each seat aggregates the first press and last release of a given key or button independently.
+[Physical seats](guide/settings.md#physical-input-seats) are advertised in configuration order at startup. The primary control socket remains `axial-seat0.sock`. Additional physical seats have no dedicated viewport or control socket.
+
+### Shared devices and keyboard focus
+
+1. Keep eligible seats in configuration order for each device. A path can appear on several seats. Use the primary seat for unassigned devices and the first eligible seat when there is no activity history.
+2. The first key or button press on a device selects its seat. Shared devices choose the most recently selected eligible seat, with exactly one destination. Motion, scrolling, key repeat, RD and MCP leave that selection unchanged. `next_seat` cycles within the physical keyboard’s assignments.
+3. Pin a device to its destination for the entire chord, drag or gesture. A selection on another device cannot redirect releases. Aggregate the first press and last release per seat and code. Unplugging removes that device’s presses.
+4. Apply the chosen seat’s keyboard focus, grab, IME, shortcuts and lock policy. Switching preserves independent window focus. A seat with no focus cannot redirect typing to another seat. Single-seat compatibility projection follows physical routing.
+5. Reload once all input is released. Keep the primary slot and match additional seats by name. Prefer active physical slots for renames. Use free physical slots before unused spares. A control connection holds its slot from acceptance through disconnect cleanup. Defer the entire assignment change if capacity is insufficient. Clear focus, IME and input routes before returning a removed seat.
+
+### Input management
 
 WL manages Input Devices, Seats, Serials, Focus, and Grabs. WM decides whether to consume input, focus policy, and Window operations.
 

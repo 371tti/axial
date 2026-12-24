@@ -259,7 +259,14 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     }
     axial_core::run(wm, options, path.as_deref(), |wm, live| {
         let (next, _) = load(explicit)?;
-        let (effective, candidate, mut report) = config.prepare(next, wm)?;
+        let (mut effective, candidate, mut report) = config.prepare(next, wm)?;
+        if effective.physical_seats != config.physical_seats
+            && !live.plan_physical_seats(&effective.physical_seats)?
+        {
+            effective.physical_seats.clone_from(&config.physical_seats);
+            report.changed.retain(|&key| key != "physical_seats");
+            report.restart.push("physical_seats");
+        }
         if !report.changed.is_empty() {
             live.install(
                 &config.keyboard,

@@ -24,12 +24,12 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Appearance](#follow-the-shell-colors) | **Fixed** lets you choose the accent and [unfocused border color](#unfocused-border) separately. **Desktop** follows the shell accent. You can also adjust [corner rounding](#window-corners). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
 | [Motion](#animation) | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
 | [Viewport](#initial-window-size) | Set grid cell dimensions, zoom and grid opacity while holding Mod, initial window size and placement, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
-| [Input seats](#physical-input-seats) | Add or rename seats and assign keyboards and pointers. |
+| [Input seats](#physical-input-seats) | Name seats, reserve spares and choose dedicated or shared devices. |
 | [Keyboard](#keyboard-and-japanese-input) | Choose the IME, layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Session](#session-and-shell) | Choose a desktop shell, manage helper permissions and configure X11 and application title bars. |
-| [Remote access](#remote-access) | Manage capture, spare seats, the RD listen address, MCP pointer timing and idle timeout. |
+| [Remote access](#remote-access) | Manage capture, the RD listen address, MCP pointer timing and idle timeout. |
 | [Graphics](#multiple-physical-outputs) | Arrange and rotate displays. Choose the rendering GPU, displays, primary display, refresh rates and initial World positions for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
@@ -96,7 +96,7 @@ The table shows when changes to `config.yaml` take effect. Axial applies live ch
 |---|---|---|
 | [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `grid` |
 | [Applications and shell](#launching-the-shell-and-applications) | `terminal` | `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland` |
-| [Input](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime`, `physical_seats`, `preallocated_seats` |
+| [Input](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps`, `physical_seats` | `ime`, `preallocated_seats` |
 | [Appearance](#window-appearance) | `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shaders` | `decorations` |
 | [Animation](#animation) | `animation`, `thumbnail_fps` | — |
 | [Remote access](#remote-access) | `mcp`, `rd_server` (requires `capture: true` at startup) | `capture` |
@@ -138,7 +138,7 @@ Use **Remote access** in Settings to toggle [remote desktop](remote-desktop.md) 
 - **Remote desktop** defaults to off (`rd_server: null`). When you first turn it on in Settings, it listens on `127.0.0.1` for connections from this PC only. To connect from another device, set the [host address](remote-desktop.md#host-setup). Turning it off (`null`) or changing the IP disconnects clients of the server started by Axial. Manually started servers are unaffected.
 - Turning off **Axial MCP** (default `mcp: true`) releases its input seats and closes active views, including read-only shares. Other applications can continue capturing.
 
-**Screen capture** and **Spare seats** take effect when Axial restarts. Turn off remote desktop before disabling capture. Each interactive RD or MCP session uses one spare seat. Read-only sharing works with zero.
+**Screen capture** and **Input seats → Spare seats** take effect when Axial restarts. Turn off remote desktop before disabling capture. Each interactive RD or MCP session uses one spare seat. Read-only sharing works with zero.
 
 Under **Axial MCP**, **Pointer move** sets the duration in milliseconds (0–1000, default 0 for instant motion). **Idle timeout** sets how long to wait before releasing idle connections in seconds (minimum 1, default 300). The settings are saved as `mcp_defaults.cursor_duration_ms` and `mcp_defaults.idle_timeout_secs` in `config.yaml`. Restart `axial-mcp` to load them. [Host arguments](viewport.md#mcp-server-options) take precedence and control all input and viewing permissions.
 
@@ -351,24 +351,32 @@ Elapsed fractions use `animation.duration_ms` and equal 1 after the transition o
 
 ## Physical input seats
 
-Open **Settings → Input seats** to give two people independent pointers and keyboard focus.
+In **Settings → Input seats**, select **Add seat**. Each seat has its own pointer and keyboard focus. Use unique names of 1–32 ASCII letters, digits, hyphens or underscores. Only the first (primary) seat can use `seat0`. Names starting with `reserved-` are reserved.
 
-1. Click **Add seat** and enter a name such as `Guest`. You can also rename the primary seat.
-2. Under **Device assignments**, select **Guest** for both the second keyboard and its mouse. If media keys appear separately, assign that row too. Click **Refresh** after connecting devices.
-3. Changes save automatically and take effect the next time Axial starts. Each seat starts on the primary display. Seats can share a display or move to adjacent displays independently.
+Under **Device assignments**, choose seats for each device. Interfaces that libinput groups together appear on one row. Select **Refresh** after plugging in devices. **Show all & paths** reveals paths and extra devices such as power buttons.
 
-The first seat is the primary seat. It receives unassigned devices and devices from seats you **Remove**. Use unique names of 1–32 ASCII letters, digits, hyphens or underscores. Only the primary seat can use `seat0`. Names starting with `reserved-` are reserved.
+- **Dedicated device** — Leave only its destination checked. Unassigned devices go to the primary seat.
+- **Shared device** — Check several seats. With a shared keyboard and one mouse per seat, click with a mouse to type on that seat. Moving a pointer or scrolling alone keeps the current selection.
+- **Manual switch** — Press **Mod + F6** on a shared keyboard to cycle through its seats in configuration order. Release all keys before typing. Change the binding under **Shortcuts → Next seat**.
+
+Changes save automatically and apply once keys, buttons and gestures are released. Adding a seat at runtime requires a free slot. If none is available, Axial keeps the active assignments and reports that a restart is required. **Spare seats** sets the number to reserve on the next start for new physical seats and interactive RD and MCP sessions. Axial labels update live. The `wl_seat.name` already advertised to applications stays the same until restart.
+
+This example shares a keyboard and assigns only the second mouse to Guest. Replace the paths with your own.
 
 ```yaml
 physical_seats:
   - name: Desk
+    devices:
+      - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
   - name: Guest
     devices:
       - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
       - /dev/input/by-path/pci-0000:00:14.0-usb-0:3:1.0-event-mouse
+shortcuts:
+  next_seat: Mod+F6
 ```
 
-The paths above are examples. Settings prefers the port-specific `by-path` link and uses `by-id` when no port link exists. Reconnect a device assigned by port to the same port. Saved assignments remain visible while devices are disconnected. Devices without stable paths use the primary seat.
+Settings prefers the port-specific `by-path` link and uses `by-id` when no port link exists. Reconnect a device assigned by port to the same port. Saved assignments remain visible while devices are disconnected. Devices without stable paths use the primary seat.
 
 ## Keyboard and Japanese Input
 

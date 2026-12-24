@@ -226,7 +226,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
         let mut button = row()
             .flex_none()
             .gap(16_f32)
-            .px(18_f32)
+            .px(INSET)
             .py(15_f32)
             .cursor(CursorIcon::Pointer)
             .focusable()

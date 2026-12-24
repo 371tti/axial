@@ -154,6 +154,10 @@ pub fn view(
 ) -> Div {
     let edits = live::Draft::new(defaults, edit, path.as_deref());
     let palette = edits.palette;
+    // Keep the editor wide enough for a label and its controls, even when tiled.
+    let narrow = signal(false);
+    let rail = signal(false);
+    let short = signal(false);
     crate::theme::follow(move || palette.get().unwrap_or_default());
     let light = memo(|| color_scheme().surface.g > color_scheme().on_surface.g);
     let logo = img(move || {
@@ -229,21 +233,47 @@ pub fn view(
         (Page::Info, "Info", "Version and project", icons::INFO),
     ];
     let mut menu = div()
-        .w(290.)
+        .dyn_style(move |s| {
+            if rail.get() {
+                s.w(126.).px(8_f32)
+            } else if narrow.get() {
+                s.w(208.).px(10_f32)
+            } else {
+                s.w(290.).px(14_f32)
+            }
+        })
         .flex_none()
         .h_full()
         .flex()
         .flex_col()
         .overflow_y_scroll()
-        .p(14_f32)
+        .py(12_f32)
         .gap(3_f32)
-        .child(div().flex_none().p(16_f32).child(logo.w(124.).h(34.)));
+        .child(
+            row().flex_none().h(60.).px(12_f32).child(
+                logo.h(34.)
+                    .dyn_style(move |s| s.w(if rail.get() { 86. } else { 124. })),
+            ),
+        );
+    let nav_row = move || {
+        row().flex_none().dyn_style(move |s| {
+            if rail.get() {
+                s.flex_col()
+                    .justify_center()
+                    .h(62.)
+                    .gap(1_f32)
+                    .text_size(12_f32)
+            } else if narrow.get() {
+                s.h(48.).px(10_f32).gap(8_f32)
+            } else {
+                s.h(if short.get() { 49. } else { 55. })
+                    .px(14_f32)
+                    .gap(12_f32)
+            }
+        })
+    };
     for (id, label, hint, icon) in sections {
-        let item = row()
-            .flex_none()
-            .h(55.)
-            .px(14_f32)
-            .gap(12_f32)
+        let item = nav_row()
             .focusable()
             .cursor(CursorIcon::Pointer)
             .transition(Transition::ms(160).ease_out())
@@ -287,32 +317,45 @@ pub fn view(
                 div().flex().flex_col().gap(4_f32).child(label).child(
                     div()
                         .text_size(12_f32)
-                        .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+                        .dyn_style(move |s| {
+                            if narrow.get() {
+                                s.hidden()
+                            } else {
+                                s.text_color(color_scheme().on_surface_variant)
+                            }
+                        })
                         .child(hint),
                 ),
             )
             .on_click(move |_| page.set(id));
         if matches!(id, Page::Keyboard | Page::Session) {
-            menu = menu.child(div().flex_none().h(10.));
+            menu = menu.child(div().flex_none().h(6.));
         }
         menu = menu.child(item);
     }
     let open_error = shared_signal(String::new());
     if let Some(path) = path {
         let status = open_error.clone();
-        let edit_file = row()
+        let edit_file = nav_row()
             .focusable()
             .cursor(CursorIcon::Pointer)
-            .gap(12_f32)
-            .flex_none()
-            .h(56.)
-            .px(14_f32)
             .rounded(16_f32)
             .sheet(|| {
                 Rc::new(Sheet::default().hover(|s| s.bg(color_scheme().surface_container_high)))
             })
-            .child(sized_icon(icons::EDIT_DOCUMENT, 22.))
-            .child("Edit config.yaml")
+            .child(
+                row()
+                    .size(36.)
+                    .justify_center()
+                    .child(sized_icon(icons::EDIT_DOCUMENT, 22.)),
+            )
+            .child(text(move || {
+                if rail.get() {
+                    "Edit YAML"
+                } else {
+                    "Edit config.yaml"
+                }
+            }))
             .on_click(move |_| {
                 if !path.exists() {
                     return status.set("Change a setting to create the file first.".into());
@@ -322,12 +365,17 @@ pub fn view(
         menu = menu.child(div().flex_1()).child(edit_file);
     }
     let error = open_error.clone();
-    menu = menu.child(
+    menu = menu.child(dyn_view(move || {
+        let message = error.get();
+        if message.is_empty() {
+            return div().hidden();
+        }
         div()
+            .flex_none()
             .text_size(13_f32)
             .dyn_style(|s| s.text_color(color_scheme().error))
-            .child(text(move || error.get())),
-    );
+            .child(message)
+    }));
     let ready = memo(move || edits.values.get().is_some());
     let panel = move |(section, ready): (Page, bool)| {
         let title = sections
@@ -355,6 +403,7 @@ pub fn view(
         }
         let status = div()
             .flex_1()
+            .min_w(0.)
             .max_h(84.)
             .overflow_y_scroll()
             .text_size(13_f32)
@@ -370,8 +419,8 @@ pub fn view(
         let error = open_error.clone();
         let header = row()
             .flex_none()
-            .gap(20_f32)
-            .child(div().text_size(24_f32).child(title))
+            .gap(12_f32)
+            .child(div().flex_none().text_size(24_f32).child(title))
             .child(status)
             .child(dyn_view(move || {
                 if edits.failed.get() {
@@ -406,6 +455,11 @@ pub fn view(
         .transition(Transition::ms(200).cubic_bezier(0.85, 0.2, 0., 0.9));
     row()
         .size_full()
+        .on_resized(move |w, h| {
+            narrow.set_if_changed(w < 1024.);
+            rail.set_if_changed(w < 800.);
+            short.set_if_changed(h < 880.);
+        })
         .dyn_style(|s| {
             let c = color_scheme();
             s.bg(c.surface).text_color(c.on_surface)
@@ -421,7 +475,8 @@ pub fn view(
                 .flex()
                 .flex_col()
                 .items_center()
-                .p(28_f32)
+                .py(24_f32)
+                .dyn_style(move |s| s.px(if narrow.get() { 16_f32 } else { 28_f32 }))
                 .child(div().relative().size_full().max_w(920.).child(content)),
         )
 }

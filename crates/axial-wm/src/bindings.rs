@@ -20,6 +20,7 @@ pub struct Shortcuts {
     #[serde(rename = "mod")]
     pub modifier: String,
     pub terminal: String,
+    pub next_seat: String,
     pub screenshot_editor: Vec<String>,
     pub commands: BTreeMap<String, Option<KeyAction>>,
     pub resize_full: String,
@@ -58,6 +59,7 @@ impl Default for Shortcuts {
         Self {
             modifier: "Super".into(),
             terminal: "Home+Enter".into(),
+            next_seat: "Mod+F6".into(),
             screenshot_editor: Vec::new(),
             commands: BTreeMap::from([(
                 "Mod+Enter".into(),
@@ -118,6 +120,7 @@ pub(super) enum Step {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Command {
     Terminal,
+    NextSeat,
     Screenshot(Vec<String>),
     Custom(KeyAction),
     Window(WindowAction),
@@ -192,6 +195,7 @@ impl Bindings {
         };
         for (value, command) in [
             (&s.terminal, Command::Terminal),
+            (&s.next_seat, Command::NextSeat),
             (&s.resize_full, Command::ResizeFull),
             (&s.minimize, Command::Window(WindowAction::Minimize)),
             (&s.restore, Command::Window(WindowAction::Restore)),

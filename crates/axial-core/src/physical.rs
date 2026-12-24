@@ -20,16 +20,10 @@ impl Default for PhysicalSeat {
 }
 
 pub fn validate_physical_seats(seats: &[PhysicalSeat]) -> Result<(), String> {
-    let Some(primary) = seats.first() else {
+    if seats.is_empty() {
         return Err("physical_seats requires a primary seat".into());
-    };
-    if !primary.devices.is_empty() {
-        return Err(
-            "The first seat receives all unassigned devices. Omit its devices list.".into(),
-        );
     }
     let mut names = HashSet::new();
-    let mut devices = HashSet::new();
     for (i, seat) in seats.iter().enumerate() {
         let name = &seat.name;
         if !axial_management::control::valid_name(name)
@@ -39,6 +33,7 @@ pub fn validate_physical_seats(seats: &[PhysicalSeat]) -> Result<(), String> {
         {
             return Err(format!("Invalid, reserved or duplicate seat name {name:?}"));
         }
+        let mut devices = HashSet::new();
         for path in &seat.devices {
             if device_key(path).is_none() || !devices.insert(path) {
                 return Err(format!("Invalid or duplicate input device {path:?}"));
@@ -59,50 +54,73 @@ fn device_key(path: &str) -> Option<(usize, &str)> {
         })
 }
 
-fn device_path(device: &udev::Device) -> Option<&str> {
-    device
-        .property_value("DEVLINKS")?
-        .to_str()?
+fn device_paths(device: &udev::Device) -> Vec<String> {
+    let mut paths: Vec<_> = device
+        .property_value("DEVLINKS")
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
         .split_ascii_whitespace()
         .filter_map(device_key)
-        .min()
-        .map(|(_, path)| path)
+        .collect();
+    paths.sort_unstable();
+    paths.into_iter().map(|(_, path)| path.to_owned()).collect()
 }
 
-pub fn input_devices() -> std::io::Result<BTreeMap<String, String>> {
+#[derive(Clone, Default)]
+pub struct InputDevice {
+    pub name: String,
+    pub paths: Vec<String>,
+    pub keyboard: bool,
+    pub pointer: bool,
+}
+
+pub fn input_devices(seats: &[PhysicalSeat]) -> std::io::Result<Vec<InputDevice>> {
+    let assigned: HashSet<_> = seats.iter().flat_map(|s| &s.devices).collect();
     let mut devices = udev::Enumerator::new()?;
     devices.match_subsystem("input")?;
-    let mut names = BTreeMap::new();
+    let mut groups = BTreeMap::<String, InputDevice>::new();
     for device in devices.scan_devices()? {
-        if ![
-            "ID_INPUT_KEY",
-            "ID_INPUT_KEYBOARD",
-            "ID_INPUT_MOUSE",
-            "ID_INPUT_TOUCHPAD",
-            "ID_INPUT_POINTINGSTICK",
-        ]
-        .iter()
-        .any(|key| device.property_value(key).is_some())
-        {
+        let links = device_paths(&device);
+        let Some(path) = links
+            .iter()
+            .find(|p| assigned.contains(*p))
+            .or_else(|| links.first())
+        else {
+            continue;
+        };
+        let has = |key: &str| device.property_value(key).is_some();
+        let keyboard = has("ID_INPUT_KEYBOARD");
+        let pointer =
+            has("ID_INPUT_MOUSE") || has("ID_INPUT_TOUCHPAD") || has("ID_INPUT_POINTINGSTICK");
+        if !(keyboard || pointer || has("ID_INPUT_KEY")) {
             continue;
         }
-        if let Some(path) = device_path(&device) {
-            let name = device
-                .attribute_value("device/name")
-                .unwrap_or(device.sysname());
-            names.insert(path.to_owned(), name.to_string_lossy().into_owned());
+        // A keyboard's media keys and pointer can be separate event nodes.
+        let group = device
+            .property_value("LIBINPUT_DEVICE_GROUP")
+            .and_then(|v| v.to_str())
+            .unwrap_or(path);
+        let entry = groups.entry(group.to_owned()).or_default();
+        let name = device
+            .attribute_value("device/name")
+            .unwrap_or(device.sysname())
+            .to_string_lossy();
+        if entry.name.is_empty() || name.len() < entry.name.len() {
+            entry.name = name.into_owned();
+        }
+        entry.keyboard |= keyboard;
+        entry.pointer |= pointer;
+        // Consumer and system keys may advertise the exact same event link.
+        if !entry.paths.contains(path) {
+            entry.paths.push(path.clone());
         }
     }
-    Ok(names)
+    let mut devices: Vec<_> = groups.into_values().collect();
+    devices.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(devices)
 }
 
-pub(super) fn assignment(seats: &[PhysicalSeat], sysname: &str) -> std::io::Result<usize> {
+pub(super) fn input_paths(sysname: &str) -> std::io::Result<Vec<String>> {
     let device = udev::Device::from_subsystem_sysname("input".into(), sysname.into())?;
-    let Some(path) = device_path(&device) else {
-        return Ok(0);
-    };
-    Ok(seats
-        .iter()
-        .position(|seat| seat.devices.iter().any(|d| d == path))
-        .unwrap_or(0))
+    Ok(device_paths(&device))
 }

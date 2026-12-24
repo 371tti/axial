@@ -172,6 +172,7 @@ Replace `#12` with the window ID. To distinguish windows of the same app, type `
 | Keys | Action |
 |---|---|
 | Mod + Enter / Home + Enter | Open Alacritty / the configured terminal (Konsole by default) |
+| Mod + F6 | Switch a [shared keyboard](settings.md#physical-input-seats) to its next seat. |
 | Mod + H / Mod + Tab | Minimize / restore the last minimized window to the current viewport. All Seats share this order. |
 | Mod + F | Resize to fill the Viewport grid. You can swap or resize immediately afterward. |
 | Mod + Q | Request a normal close. Hold to force quit |

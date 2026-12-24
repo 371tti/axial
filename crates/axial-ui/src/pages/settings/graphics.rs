@@ -262,12 +262,13 @@ fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
 }
 
 fn origin(draft: Draft, index: usize) -> Div {
-    let mut line = row().flex_wrap().gap(10_f32).child(description(
+    let line = row().flex_wrap().gap(10_f32).child(description(
         "World origin",
         "Bottom-left of this Viewport in pixels.",
     ));
+    let mut fields = row().gap(10_f32);
     for (axis, label) in ["X", "Y"].into_iter().enumerate() {
-        line = line.child(label).child(entry(
+        fields = fields.child(label).child(entry(
             draft,
             Some("Auto"),
             move |p| {
@@ -286,7 +287,7 @@ fn origin(draft: Draft, index: usize) -> Div {
             },
         ));
     }
-    line.child(reset(
+    line.child(fields).child(reset(
         draft,
         move |p, _| p.outputs.get(index).is_some_and(|o| o.origin.is_some()),
         move |p, _| p.outputs[index].origin = None,

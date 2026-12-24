@@ -16,7 +16,7 @@ mod draw;
 mod input;
 mod output;
 mod physical;
-pub use physical::{PhysicalSeat, input_devices, validate_physical_seats};
+pub use physical::{InputDevice, PhysicalSeat, input_devices, validate_physical_seats};
 mod runtime;
 mod stats;
 
@@ -96,6 +96,7 @@ pub enum Action {
     /// Executable and arguments, without an intermediate shell.
     Launch(Vec<OsString>),
     Management(String),
+    NextSeat(u32),
     Screenshot(Vec<OsString>),
     Focus(Option<WindowId>),
     Minimized(WindowId, bool),

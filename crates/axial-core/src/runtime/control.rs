@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{fs::MetadataExt, net::UnixStream},
-    sync::{Arc, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -38,7 +38,9 @@ type Answer = mpsc::Sender<Reply>;
 type Request = (Option<usize>, String, Answer);
 
 struct Agent {
+    // wl_seat.name is immutable. Axial labels may change independently.
     name: String,
+    connected: bool,
     owner: Option<String>,
     viewport: Option<usize>,
     pointer: [f64; 2],
@@ -53,6 +55,7 @@ pub(super) struct Controls {
     // outstanding MCP sessions, including read-only captures with no seat.
     mcp_sessions: Option<(OwnedFd, OwnedFd)>,
     seats: Vec<Agent>,
+    local_count: usize,
     pool_start: Option<usize>,
     temporary: HashSet<usize>,
     pending: VecDeque<(usize, Answer)>,
@@ -60,6 +63,61 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    // Keep the same wl_seat (including its focus) across reorder and rename.
+    // Only idle pool slots can extend the startup set of physical seats.
+    pub(super) fn physical_plan(
+        &self,
+        seats: &[crate::PhysicalSeat],
+    ) -> Result<Option<Vec<(usize, crate::PhysicalSeat)>>> {
+        let mut free = Vec::new();
+        for (i, slot) in self.seats.iter().enumerate().skip(1) {
+            if i < self.local_count
+                || (self.pool_start.is_some_and(|start| i >= start) && !slot.connected)
+            {
+                free.push(i);
+            } else if seats
+                .iter()
+                .any(|s| s.name == slot.name || Some(&s.name) == slot.owner.as_ref())
+            {
+                return Err(format!(
+                    "Seat name is in use: {}",
+                    slot.owner.as_ref().unwrap_or(&slot.name)
+                )
+                .into());
+            }
+        }
+        if free.len() < seats.len() - 1 {
+            return Ok(None);
+        }
+        let mut slots = vec![None; seats.len()];
+        slots[0] = Some(0);
+        for (slot, seat) in slots.iter_mut().zip(seats).skip(1) {
+            if let Some(pos) = free
+                .iter()
+                .position(|&i| self.seats[i].owner.as_ref() == Some(&seat.name))
+            {
+                *slot = Some(free.remove(pos));
+            }
+        }
+        // Reuse a renamed active seat before taking another idle slot.
+        free.sort_by_key(|&i| self.seats[i].owner.is_none());
+        let mut free = free.into_iter();
+        Ok(Some(
+            slots
+                .into_iter()
+                .zip(seats.iter().cloned())
+                .map(|(slot, seat)| {
+                    (
+                        slot.unwrap_or_else(|| {
+                            free.next().expect("checked physical seat capacity")
+                        }),
+                        seat,
+                    )
+                })
+                .collect(),
+        ))
+    }
+
     pub(super) fn set_mcp(&mut self, enabled: bool) {
         self.mcp_enabled = enabled;
         if !enabled {
@@ -206,6 +264,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         self.controls.seats.push(Agent {
             name,
+            connected: false,
             owner: None,
             viewport: None,
             pointer: self.desktop.pointer,
@@ -214,6 +273,21 @@ impl<W: WindowManager> Runtime<W> {
         });
         self.assign_viewport(index, viewport)?;
         Ok(index)
+    }
+
+    pub(super) fn register_physical(
+        &mut self,
+        physical: &[crate::PhysicalSeat],
+        keyboard: &KeyboardConfig,
+    ) -> Result<()> {
+        self.controls.local_count = physical.len();
+        for seat in physical {
+            let i = self.register_seat(seat.name.clone(), Some(0), keyboard)?;
+            self.controls.seats[i].owner = Some(seat.name.clone());
+        }
+        self.physical_seats = (0..physical.len()).collect();
+        self.routes.configure(physical.iter().enumerate());
+        Ok(())
     }
 
     pub(super) fn register_controls(
@@ -225,9 +299,6 @@ impl<W: WindowManager> Runtime<W> {
         capture: bool,
         headless: bool,
     ) -> Result<()> {
-        for index in 0..self.physical_seats.len() {
-            self.register_seat(self.physical_seats[index].name.clone(), Some(0), keyboard)?;
-        }
         if !capture && names.is_empty() && reserved == 0 {
             return Ok(());
         }
@@ -243,7 +314,8 @@ impl<W: WindowManager> Runtime<W> {
             return Err("--agent seat0 requires --headless".into());
         }
         let mut unique: HashSet<_> = self
-            .physical_seats
+            .controls
+            .seats
             .iter()
             .map(|seat| seat.name.as_str())
             .filter(|&name| name != "seat0")
@@ -312,25 +384,26 @@ impl<W: WindowManager> Runtime<W> {
         let socket = format!("axial-{name}.sock");
         let listener = ListeningSocket::bind(&socket)?;
         eprintln!("Axial {name} socket {socket}");
-        let seats: Vec<_> = indices.map(|i| (i, Arc::new(()))).collect();
         let tx = tx.clone();
         event_loop.handle().insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
             move |_, listener, rt| {
                 rt.wake |= super::Wake::CONTROL;
                 if let Some(stream) = listener.accept()? {
-                    let slot = seats
-                        .iter()
-                        .find(|(_, guard)| Arc::strong_count(guard) == 1)
-                        .cloned();
-                    if !seats.is_empty() && slot.is_none() {
+                    let index = indices.clone().find(|&i| {
+                        !rt.controls.seats[i].connected
+                            && (i == 0 || !rt.physical_seats.contains(&i))
+                    });
+                    if let Some(i) = index {
+                        // Reserve before the connection's first claim, until cleanup on the event loop.
+                        rt.controls.seats[i].connected = true;
+                    } else if !indices.is_empty() {
                         return Ok(PostAction::Continue);
                     }
                     let tx = tx.clone();
                     std::thread::Builder::new()
                         .name(socket.clone())
                         .spawn(move || {
-                            let index = slot.as_ref().map(|(i, _)| *i);
                             if let Err(err) = serve(stream, index, readonly, &tx) {
                                 eprintln!("axial: control connection: {err}");
                             }
@@ -343,6 +416,41 @@ impl<W: WindowManager> Runtime<W> {
                 Ok(PostAction::Continue)
             },
         )?;
+        Ok(())
+    }
+
+    pub(super) fn apply_physical_seats(
+        &mut self,
+        plan: Vec<(usize, crate::PhysicalSeat)>,
+    ) -> Result<()> {
+        let slots: std::rc::Rc<[usize]> = plan.iter().map(|(i, _)| *i).collect();
+        for &i in self.physical_seats.clone().iter().skip(1) {
+            if !slots.contains(&i) {
+                self.on_physical_seat(i, |rt| {
+                    rt.release_seat(i)?;
+                    rt.end_route(i, RouteChange::ReturnSeat);
+                    Ok(())
+                })?;
+            }
+        }
+        for (i, seat) in &plan {
+            let added = !self.physical_seats.contains(i);
+            let slot = &mut self.controls.seats[*i];
+            if added || slot.owner.as_ref() != Some(&seat.name) {
+                slot.owner = Some(seat.name.clone());
+                let viewport = slot.viewport.unwrap_or(self.desktop.active);
+                self.assign_viewport(*i, Some(viewport))?;
+            }
+            if added {
+                self.connect_input_method(*i);
+                self.on_physical_seat(*i, |rt| {
+                    rt.refresh_focus();
+                    rt.repoint(Clock::<Monotonic>::new().now().as_millis())
+                })?;
+            }
+        }
+        self.routes.configure(plan.iter().map(|(i, s)| (*i, s)));
+        self.physical_seats = slots;
         Ok(())
     }
 
@@ -491,11 +599,9 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn seat_label(&self, index: usize) -> String {
-        if index == 0 {
-            return self.physical_seats[0].name.clone();
-        }
         let seat = &self.controls.seats[index];
         match &seat.owner {
+            Some(owner) if self.physical_seats.contains(&index) => owner.clone(),
             Some(owner) => format!("{owner} ({})", seat.name),
             None => seat.name.clone(),
         }
@@ -585,7 +691,7 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn draw_lock(&self, output: usize) -> DrawList {
         let id = self.desktop.outputs[output].viewport;
-        let pointers = (0..self.physical_seats.len()).filter_map(|index| {
+        let pointers = self.physical_seats.iter().copied().filter_map(|index| {
             let (viewport, pointer) = self.seat_target(index);
             (viewport == id).then_some(pointer)
         });
@@ -747,6 +853,9 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn request(&mut self, index: usize, line: &str, answer: Answer) -> Result<()> {
+        if line.is_empty() {
+            self.controls.seats[index].connected = false;
+        }
         let seat = &self.controls.seats[index];
         let pooled = self.controls.pool_start.is_some_and(|start| index >= start);
         if pooled && seat.owner.is_none() && !line.is_empty() {
@@ -790,20 +899,14 @@ impl<W: WindowManager> Runtime<W> {
         let viewport = self.controls.seats[index].viewport;
         if line.is_empty() || viewport != old {
             let returned = pooled && line.is_empty();
-            self.management.disconnect(index, returned);
             let change = if !line.is_empty() && viewport.is_some() {
                 RouteChange::Viewport
+            } else if returned {
+                RouteChange::ReturnSeat
             } else {
-                self.clients.forget_seat(index);
-                self.window_seats.retain(|_, seat| *seat != index);
-                self.control.reset_activation();
-                if returned {
-                    RouteChange::ReturnSeat
-                } else {
-                    RouteChange::Reset
-                }
+                RouteChange::Reset
             };
-            self.control.release_routes(change);
+            self.end_route(index, change);
         }
         self.control.select_seat(0);
         let reply = match result {
@@ -812,6 +915,38 @@ impl<W: WindowManager> Runtime<W> {
         };
         let _ = answer.send(Reply::Line(reply));
         self.drain_wayland()
+    }
+
+    fn release_seat(&mut self, index: usize) -> Result<()> {
+        let time = Clock::<Monotonic>::new().now().as_millis();
+        if index != 0 {
+            self.inputs[index].window = None;
+            if self.input_locked() {
+                self.control.focus(None);
+            } else {
+                self.set_focus(None);
+            }
+        }
+        self.cancel_input(index, time)?;
+        let seat = &mut self.controls.seats[index];
+        if index != 0 && seat.owner.take().is_some() {
+            self.control.pointer_motion(seat.pointer, None, time, None);
+            seat.pointer = self.desktop.pointer;
+            seat.cursor = CursorImageStatus::default_named();
+            self.assign_viewport(index, None)?;
+        }
+        Ok(())
+    }
+
+    fn end_route(&mut self, index: usize, change: RouteChange) {
+        self.management
+            .disconnect(index, matches!(change, RouteChange::ReturnSeat));
+        if !matches!(change, RouteChange::Viewport) {
+            self.clients.forget_seat(index);
+            self.window_seats.retain(|_, seat| *seat != index);
+            self.control.reset_activation();
+        }
+        self.control.release_routes(change);
     }
 
     fn destroy_viewport(&mut self, id: usize) {
@@ -928,22 +1063,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.refresh_focus();
                 }
             }
-            ("", []) => {
-                if !primary {
-                    self.inputs[index].window = None;
-                    self.set_focus(None);
-                }
-                self.cancel_input(index, time)?;
-                let seat = &mut self.controls.seats[index];
-                if seat.owner.take().is_some() {
-                    if seat.viewport.is_some() {
-                        self.desktop.dirty |= Damage::CURSOR;
-                    }
-                    seat.pointer = self.desktop.pointer;
-                    seat.cursor = CursorImageStatus::default_named();
-                    self.assign_viewport(index, None)?;
-                }
-            }
+            ("", []) => self.release_seat(index)?,
             _ if locked => return Err("session locked".into()),
             _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
             ("info", []) => {
@@ -1160,6 +1280,38 @@ mod tests {
         fcntl::{FcntlArg, OFlag, fcntl},
         unistd::read,
     };
+
+    #[test]
+    fn reload_keeps_matching_seats_and_skips_connected_pool_slots() -> crate::Result<()> {
+        let mut controls = Controls {
+            local_count: 2,
+            pool_start: Some(3),
+            ..Default::default()
+        };
+        for name in ["Desk", "Guest", "agent", "reserved-1", "reserved-2"] {
+            controls.seats.push(super::Agent {
+                name: name.into(),
+                connected: name == "reserved-1", // accepted, claim not received yet
+                owner: (name == "Guest").then(|| name.to_owned()),
+                viewport: None,
+                pointer: [0.; 2],
+                cursor: super::CursorImageStatus::default_named(),
+                tag: None,
+            });
+        }
+        let mut next = ["Desk", "New", "Guest", "Fourth"].map(|name| crate::PhysicalSeat {
+            name: name.to_owned(),
+            devices: vec![],
+        });
+        assert!(controls.physical_plan(&next)?.is_none());
+        let plan = controls
+            .physical_plan(&next[..3])?
+            .expect("one unused slot");
+        assert_eq!(plan.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 4, 1]);
+        next[1].name = "agent".into();
+        assert!(controls.physical_plan(&next[..3]).is_err());
+        Ok(())
+    }
 
     #[test]
     fn disabling_mcp_revokes_idle_hosts_even_after_reenable() -> crate::Result<()> {

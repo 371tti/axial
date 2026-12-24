@@ -29,3 +29,24 @@ def test(axial):
         assert seat.info().focus == second
     front.terminate()
     axial.wait_until(lambda: alice.info().focus == bob.info().focus == first)
+
+    # Borrow the spare seat, return it, then reload while an agent owns it.
+    initial = axial.config.read_text()
+    extra = initial.replace("grid:", "  - name: Studio\ngrid:")
+
+    def reload(text, expected):
+        offset = len(axial.log.read_text())
+        replacement = axial.config.with_suffix(".new")
+        replacement.write_text(text)
+        replacement.replace(axial.config)
+        axial.wait_until(lambda: expected in axial.log.read_text()[offset:])
+        assert alice.info().focus == bob.info().focus == first
+
+    reload(extra, "Applied: physical_seats")
+    reload(initial, "Applied: physical_seats")
+    pool = axial.seat("pool")
+    assert pool.command("claim remote") == "reserved-1"
+    pool.command("attach alice")
+    before = pool.info()
+    reload(extra, "Restart required: physical_seats")
+    assert pool.info() == before

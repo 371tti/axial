@@ -22,66 +22,8 @@ use smithay::{
 
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
 
-// Split libinput's first-press/last-release counters along the same boundary
-// as wl_seat. Changing a logical seat removes and re-adds the device.
-#[derive(Default)]
-pub(super) struct DeviceRoutes(HashMap<Device, usize>);
-
-impl DeviceRoutes {
-    pub(super) fn route(
-        &mut self,
-        seats: &[crate::PhysicalSeat],
-        event: &InputEvent<LibinputInputBackend>,
-    ) -> Option<usize> {
-        if seats.len() == 1 {
-            return Some(0);
-        }
-        let device = match event {
-            InputEvent::DeviceAdded { device } => {
-                let index = match crate::physical::assignment(seats, device.sysname()) {
-                    Ok(i) => i,
-                    Err(e) => {
-                        eprintln!("axial: cannot identify {}: {e}", device.sysname());
-                        return None;
-                    }
-                };
-                if index != 0 {
-                    let logical = format!("axial-{index}");
-                    if device.seat().logical_name() != logical {
-                        if device.clone().set_seat_logical_name(&logical).is_err() {
-                            eprintln!(
-                                "axial: cannot assign {} to {}",
-                                device.sysname(),
-                                seats[index].name
-                            );
-                        }
-                        return None;
-                    }
-                }
-                self.0.insert(device.clone(), index);
-                return None;
-            }
-            InputEvent::DeviceRemoved { device } => {
-                return self.0.remove(device);
-            }
-            InputEvent::Keyboard { event } => event.device(),
-            InputEvent::PointerMotion { event } => event.device(),
-            InputEvent::PointerMotionAbsolute { event } => event.device(),
-            InputEvent::PointerButton { event } => event.device(),
-            InputEvent::PointerAxis { event } => event.device(),
-            InputEvent::GestureSwipeBegin { event } => event.device(),
-            InputEvent::GestureSwipeUpdate { event } => event.device(),
-            InputEvent::GestureSwipeEnd { event } => event.device(),
-            InputEvent::GesturePinchBegin { event } => event.device(),
-            InputEvent::GesturePinchUpdate { event } => event.device(),
-            InputEvent::GesturePinchEnd { event } => event.device(),
-            InputEvent::GestureHoldBegin { event } => event.device(),
-            InputEvent::GestureHoldEnd { event } => event.device(),
-            _ => return None,
-        };
-        self.0.get(&device).copied()
-    }
-}
+mod devices;
+pub(super) use devices::DeviceRoutes;
 
 pub(super) struct Input {
     // Underlying toplevel, retained while a layer has keyboard focus.
@@ -314,30 +256,27 @@ impl<W: WindowManager> Runtime<W> {
         result
     }
 
-    pub(super) fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
+    fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
         let index = self.control.selected_seat();
         match event {
             InputEvent::Keyboard { event } => {
-                // Multiple devices share a seat. Report only the first press and last release.
                 let state = event.state();
-                if event.count() == u32::from(state == KeyState::Pressed) {
-                    // Only physical devices may switch the host VT, even during a grab.
-                    let code = event.key_code().raw();
-                    if let Some(vt) = vt_number(code) {
-                        let input = &self.inputs[index];
-                        if state == KeyState::Pressed && input.ctrl_alt() {
-                            self.pending_vt = Some(vt);
-                            return Ok(());
-                        }
-                        if state == KeyState::Released
-                            && !input.keys.contains_key(&code)
-                            && !input.prefix.as_ref().is_some_and(|(k, ..)| k.raw() == code)
-                        {
-                            return Ok(());
-                        }
+                let code = event.key_code().raw();
+                // Only physical devices may switch the host VT, even during a grab.
+                if let Some(vt) = vt_number(code) {
+                    let input = &self.inputs[index];
+                    if state == KeyState::Pressed && input.ctrl_alt() {
+                        self.pending_vt = Some(vt);
+                        return Ok(());
                     }
-                    self.key(event.key_code(), state, event.time_msec())?;
+                    if state == KeyState::Released
+                        && !input.keys.contains_key(&code)
+                        && !input.prefix.as_ref().is_some_and(|(k, ..)| k.raw() == code)
+                    {
+                        return Ok(());
+                    }
                 }
+                self.key(event.key_code(), state, event.time_msec())?;
             }
             InputEvent::PointerMotion { event } => {
                 let delta = event.delta();
@@ -359,9 +298,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             InputEvent::PointerButton { event } => {
                 let pressed = event.state() == ButtonState::Pressed;
-                if event.seat_button_count() == u32::from(pressed) {
-                    self.button(event.button_code(), pressed, event.time_msec())?;
-                }
+                self.button(event.button_code(), pressed, event.time_msec())?;
             }
             InputEvent::PointerAxis { event } => {
                 let (amount, frame) = axis_frame(&event)?;
@@ -410,13 +347,6 @@ impl<W: WindowManager> Runtime<W> {
             InputEvent::GestureHoldEnd { event } if self.end_gesture(&event.device()) => {
                 self.control
                     .gesture_hold_end(event.time_msec(), event.cancelled());
-            }
-            InputEvent::DeviceRemoved { device } if self.end_gesture(&device) => {
-                self.control.cancel_gestures(
-                    smithay::utils::Clock::<smithay::utils::Monotonic>::new()
-                        .now()
-                        .as_millis(),
-                );
             }
             _ => {}
         }
@@ -493,7 +423,7 @@ impl<W: WindowManager> Runtime<W> {
         // Releases still clear any bindings held before the focus change.
         let inhibited = pressed && self.control.shortcuts_inhibited();
         let keys = &self.inputs[index].keys;
-        if index < self.physical_seats.len()
+        if self.physical_seats.contains(&index)
             && pressed
             && code == 9
             && self.inputs[index].ctrl_alt()
@@ -631,7 +561,7 @@ impl<W: WindowManager> Runtime<W> {
         });
         let mut position = constrained.unwrap_or(position);
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if index < self.physical_seats.len()
+        if self.physical_seats.contains(&index)
             && constrained.is_none()
             && !grabbed
             && delta.is_some()

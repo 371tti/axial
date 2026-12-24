@@ -158,9 +158,16 @@ pub struct LiveSettings<'a> {
     control: &'a mut WaylandControl,
     renderer: &'a mut Renderer,
     inputs: &'a mut [Input],
+    controls: &'a control::Controls,
+    seats: &'a mut Option<Vec<(usize, crate::PhysicalSeat)>>,
 }
 
 impl LiveSettings<'_> {
+    pub fn plan_physical_seats(&mut self, seats: &[crate::PhysicalSeat]) -> Result<bool> {
+        *self.seats = self.controls.physical_plan(seats)?;
+        Ok(self.seats.is_some())
+    }
+
     pub fn install(
         &mut self,
         old: &KeyboardConfig,
@@ -258,7 +265,8 @@ pub fn run<W: WindowManager + 'static>(
                 SessionEvent::PauseSession => {
                     rt.pending_vt = None;
                     input.suspend();
-                    for index in 0..rt.physical_seats.len() {
+                    rt.routes.clear();
+                    for &index in rt.physical_seats.clone().iter() {
                         rt.reset_input(index)?;
                     }
                     Ok(())
@@ -270,16 +278,10 @@ pub fn run<W: WindowManager + 'static>(
                 }
             });
         })?;
-        let mut routes = crate::input::DeviceRoutes::default();
         handle.insert_source(backend, move |event, _, rt| {
             rt.wake |= Wake::INPUT;
-            if let Some(index) = routes.route(&rt.physical_seats, &event)
-                && session.is_active()
-            {
-                rt.process(|rt| {
-                    rt.on_physical_seat(index, |rt| rt.input_event(event))?;
-                    rt.drain_wayland()
-                });
+            if session.is_active() {
+                rt.process(|rt| rt.physical_event(event));
             }
         })?;
         handle.insert_source(udev, |event, _, rt| {
@@ -362,7 +364,8 @@ pub fn run<W: WindowManager + 'static>(
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
-    rt.physical_seats = options.physical_seats;
+
+    rt.register_physical(&options.physical_seats, &options.keyboard)?;
     rt.controls.set_mcp(options.mcp);
     rt.register_controls(
         &event_loop,
@@ -519,7 +522,8 @@ pub(super) struct Runtime<W> {
     pub desktop: Desktop,
     pub control: WaylandControl,
     pub inputs: Vec<Input>,
-    pub(super) physical_seats: Vec<crate::PhysicalSeat>,
+    pub(super) physical_seats: std::rc::Rc<[usize]>,
+    pub(super) routes: crate::input::DeviceRoutes,
     clients: Clients,
     notifications: notifications::Notifications,
     window_seats: HashMap<WindowId, usize>,
@@ -566,7 +570,8 @@ impl<W: WindowManager> Runtime<W> {
             wm,
             control,
             inputs: vec![input],
-            physical_seats: vec![Default::default()],
+            physical_seats: std::rc::Rc::from([0]),
+            routes: Default::default(),
             clients,
             notifications: Default::default(),
             window_seats: Default::default(),
@@ -1183,7 +1188,7 @@ impl<W: WindowManager> Runtime<W> {
                     .find(|o| o.connected)
                     .map(|o| o.viewport)
                 {
-                    for index in 0..self.physical_seats.len() {
+                    for &index in self.physical_seats.clone().iter() {
                         let viewport = self.seat_viewport(index);
                         let output = self
                             .desktop
@@ -1240,19 +1245,29 @@ impl<W: WindowManager> Runtime<W> {
                 self.control.confirm_lock();
             }
             // A completed submission no longer references the old shader set.
-            if self.reload && gpu.is_none() && self.inputs.iter().all(Input::idle) {
+            if self.reload
+                && gpu.is_none()
+                && self.inputs.iter().all(Input::idle)
+                && self.routes.idle()
+            {
                 self.reload = false;
                 let (font, palette) = self.wm.label_style();
                 let old_font = font.to_owned();
+                let mut seats = None;
                 let mut result = reload(
                     &mut self.wm,
                     &mut LiveSettings {
                         control: &mut self.control,
                         renderer: &mut self.renderer,
                         inputs: &mut self.inputs,
+                        controls: &self.controls,
+                        seats: &mut seats,
                     },
                 );
                 if let Ok(update) = &mut result {
+                    if let Some(plan) = seats {
+                        self.apply_physical_seats(plan)?;
+                    }
                     self.clients.single_seat_apps = std::mem::take(&mut update.single_seat_apps);
                 }
                 if let Ok(update) = &result
@@ -1378,7 +1393,7 @@ impl<W: WindowManager> Runtime<W> {
                 let layout_time = plan.layout_time.take();
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
                 if !locked && !offscreen_due {
-                    for index in 0..self.physical_seats.len() {
+                    for &index in self.physical_seats.clone().iter() {
                         if self.seat_viewport(index) == viewport {
                             self.on_physical_seat(index, |rt| rt.refresh_pointer(layout))?;
                             self.drain_wayland()?;
@@ -1732,7 +1747,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
-                    if seat != self.physical_seats[0].name {
+                    if self.assigned_seat(&seat) != Some(0) {
                         self.controls.cursor(&seat, image);
                         self.desktop.dirty |= Damage::CURSOR;
                         continue;
@@ -1836,7 +1851,7 @@ impl<W: WindowManager> Runtime<W> {
             self.refresh_all_focus();
         }
         if self.control.locked() && self.control.selected_seat() == 0 {
-            for index in 0..self.physical_seats.len() {
+            for &index in self.physical_seats.clone().iter() {
                 self.control.select_seat(index);
                 self.lock_focus();
             }
@@ -1936,6 +1951,12 @@ impl<W: WindowManager> Runtime<W> {
                     req.resizing,
                 )?,
                 Action::Close(id, mode) => self.close_window(id, mode)?,
+                Action::NextSeat(key) => {
+                    if let Some(seat) = self.routes.cycle(self.control.selected_seat(), key) {
+                        self.notifications
+                            .show("Shared keyboard", self.seat_label(seat));
+                    }
+                }
                 Action::HoldClose(id) => {
                     let seat = self.control.selected_seat();
                     self.inputs[seat].arm_close(id);

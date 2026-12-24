@@ -45,6 +45,8 @@ fn settings_page(name: &str) -> Option<Page> {
     match name {
         "info" => Some(Page::Info),
         "settings" => Some(Page::Appearance),
+        "motion" => Some(Page::Motion),
+        "shortcuts" => Some(Page::Shortcuts),
         "applications" => Some(Page::Programs),
         "session" => Some(Page::Session),
         "viewport" => Some(Page::Viewport),
@@ -59,6 +61,12 @@ fn settings_page(name: &str) -> Option<Page> {
 
 fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
+        let devices = axial_core::input_devices(&[]).expect("input inventory");
+        let shared = devices
+            .iter()
+            .find(|d| d.keyboard && !d.pointer)
+            .map(|d| d.paths.clone())
+            .unwrap_or_default();
         let mock = signal(Preferences {
             gpu: None,
             outputs: Vec::new(),
@@ -84,13 +92,21 @@ fn preview(initial: &str) -> Div {
             initial_position: Default::default(),
             thumbnail_fps: None,
             physical_seats: vec![
-                Default::default(),
+                axial_core::PhysicalSeat {
+                    devices: shared.clone(),
+                    ..Default::default()
+                },
                 axial_core::PhysicalSeat {
                     name: "Guest".into(),
-                    devices: axial_core::input_devices()
-                        .expect("input inventory")
-                        .into_keys()
-                        .take(2)
+                    devices: shared
+                        .into_iter()
+                        .chain(
+                            devices
+                                .iter()
+                                .filter(|d| d.pointer)
+                                .take(1)
+                                .flat_map(|d| d.paths.clone()),
+                        )
                         .collect(),
                 },
             ],
@@ -143,16 +159,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pages::register_fonts()?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [line, file] => {
+        [line, file] | [line, file, _, _] => {
             let (w, h) = if settings_page(line).is_some() {
                 (1120, 820)
             } else {
                 (860, 520)
             };
+            let (w, h) = match &args[2..] {
+                [width, height] => (width.parse()?, height.parse()?),
+                _ => (w, h),
+            };
             return headless::render_png(file, w, h, 1.0, || preview(line));
         }
         [] => (),
-        _ => return Err("usage: panel [COMMAND OUTPUT.png]".into()),
+        _ => return Err("usage: panel [COMMAND OUTPUT.png [WIDTH HEIGHT]]".into()),
     }
     App::new()
         .app_id("axial-wmc")

@@ -12,21 +12,14 @@ fn field(
         draft.change(|p| set(p, text.into()));
         Ok(())
     });
-    row()
-        .flex_none()
-        .flex_wrap()
-        .gap(12_f32)
-        .dyn_style(|s| s.bg(color_scheme().surface_container))
-        .rounded(12_f32)
-        .px(18_f32)
-        .py(14_f32)
+    field_row()
         .child(description(label, hint))
         .child(reset(
             draft,
             move |p, d| read(p) != read(d),
             move |p, d| set(p, read(d)),
         ))
-        .child(input.w(224.))
+        .child(input.w(FIELD_WIDTH))
 }
 
 pub(super) fn section(draft: Draft, page: Page) -> Div {
@@ -62,7 +55,7 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
     match page {
         Page::Shaders => {
             list = list.child(
-                div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).px(8_f32).mb(12_f32)
+                div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).mb(12_f32)
                     .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
             );
             item!(
@@ -83,6 +76,11 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 "Open terminal",
                 "Launch the configured terminal",
                 shortcuts.terminal
+            );
+            item!(
+                "Next seat",
+                "Switch a shared keyboard to its next seat",
+                shortcuts.next_seat
             );
             list = list.child(heading("Window actions"));
             item!(

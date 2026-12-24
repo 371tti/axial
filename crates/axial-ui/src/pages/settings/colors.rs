@@ -382,7 +382,9 @@ fn picker(draft: Draft, target: Target) -> Div {
         .flex()
         .flex_col()
         .gap(6_f32)
-        .w(300.)
+        .flex_1()
+        .min_w(228.)
+        .max_w(300.)
         .child(spectrum(picker))
         .child(track(picker, Hsv, 0, true));
     let detail = div()
@@ -496,8 +498,8 @@ fn spectrum(picker: Picker) -> Div {
                 .stroke_width(2_f32),
         );
     div()
-        .w(300.)
-        .h(160.)
+        .w_full()
+        .aspect_ratio(300. / 160.)
         .rounded(10_f32)
         .overflow_clip()
         .child(square)

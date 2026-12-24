@@ -5,36 +5,6 @@ use std::net::{IpAddr, Ipv4Addr};
 pub(super) fn section(draft: Draft) -> Div {
     let capture = memo(move || draft.get().capture);
     let serving = memo(move || draft.get().rd_server.is_some());
-    let seats = [0, 1, 2, 4, 8];
-    let capacity = row()
-        .gap(12_f32)
-        .flex_wrap()
-        .child(description(
-            "Spare seats",
-            "One per interactive RD or MCP session.",
-        ))
-        .child(reset(
-            draft,
-            |p, d| p.preallocated_seats != d.preallocated_seats,
-            |p, d| p.preallocated_seats = d.preallocated_seats,
-        ))
-        .child(group(
-            &seats.map(|n| n.to_string()),
-            move |i| draft.get().preallocated_seats == seats[i],
-            move |i| draft.change(|p| p.preallocated_seats = seats[i]),
-        ))
-        .child(entry(
-            draft,
-            None,
-            |p| p.preallocated_seats.to_string(),
-            move |s| {
-                let n = s
-                    .parse::<u8>()
-                    .map_err(|_| "Enter a seat count from 0 to 255.")?;
-                draft.change(|p| p.preallocated_seats = n.into());
-                Ok(())
-            },
-        ));
     let startup = card()
         .child(row().child(restart_badge()))
         .child(dyn_view(move || {
@@ -51,8 +21,7 @@ pub(super) fn section(draft: Draft) -> Div {
                 |p| p.capture,
                 |p, on| p.capture = on,
             )
-        }))
-        .child(capacity);
+        }));
     div()
         .flex()
         .flex_col()
@@ -139,13 +108,20 @@ fn mcp(draft: Draft) -> Div {
                                 p.mcp_defaults.idle_timeout_secs = d.mcp_defaults.idle_timeout_secs
                             },
                         ))
-                        .child(group(
-                            &["1 min", "5 min", "10 min"],
-                            move |i| draft.get().mcp_defaults.idle_timeout_secs == times[i],
-                            move |i| draft.change(|p| p.mcp_defaults.idle_timeout_secs = times[i]),
-                        ))
-                        .child(idle)
-                        .child("s"),
+                        .child(
+                            row()
+                                .gap(10_f32)
+                                .child(group(
+                                    &["1 min", "5 min", "10 min"],
+                                    move |i| draft.get().mcp_defaults.idle_timeout_secs == times[i],
+                                    move |i| {
+                                        draft
+                                            .change(|p| p.mcp_defaults.idle_timeout_secs = times[i])
+                                    },
+                                ))
+                                .child(idle)
+                                .child(div().w(48.).text_size(13_f32).child("s")),
+                        ),
                 )
         }))
 }
@@ -205,6 +181,6 @@ fn rd(draft: Draft) -> Div {
                     "Listen address",
                     "127.0.0.1 is local only. 0.0.0.0 listens on all IPv4 interfaces.",
                 ))
-                .child(input.w(240.))
+                .child(input.w(FIELD_WIDTH))
         }))
 }

@@ -13,6 +13,9 @@ mod seats;
 mod xkb;
 use colors::colors;
 
+const INSET: f32 = 20.;
+const FIELD_WIDTH: f32 = 224.;
+
 pub(super) fn editor(prefs: Draft, section: Page) -> Div {
     let heading = match section {
         Page::Appearance => "Desktop preview",
@@ -23,7 +26,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Shortcuts => "General",
         Page::Programs => "Default applications",
         Page::Session => "Desktop integration",
-        Page::Remote => "Capture and input",
+        Page::Remote => "Screen capture",
         Page::Graphics => "Physical displays",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
@@ -52,13 +55,14 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
     div()
         .flex_1()
         .min_h(0.0)
+        .mr(-12_f32)
+        .pr(12_f32)
         .overflow_y_scroll()
         .child(body.child(controls))
 }
 
 fn caption(label: &'static str) -> Div {
     div()
-        .pl(8_f32)
         .text_size(14_f32)
         .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
         .child(label)
@@ -137,9 +141,24 @@ fn card() -> Div {
         .flex_col()
         .flex_none()
         .dyn_style(|s| s.bg(color_scheme().surface_container))
-        .p(22_f32)
+        .p(INSET)
         .rounded(22_f32)
         .gap(16_f32)
+}
+
+fn field_row() -> Div {
+    row()
+        .flex_none()
+        .flex_wrap()
+        .gap(12_f32)
+        .dyn_style(|s| s.bg(color_scheme().surface_container))
+        .rounded(12_f32)
+        .px(INSET)
+        .py(14_f32)
+}
+
+fn dimensions(width: Div, height: Div) -> Div {
+    row().gap(12_f32).child(width).child("×").child(height)
 }
 
 fn group(
@@ -154,7 +173,13 @@ fn group(
             .flex_none()
             .h(40.)
             .relative()
-            .px(20_f32)
+            .dyn_style(move |s| {
+                if active.get() {
+                    s.pl(27_f32).pr(13_f32)
+                } else {
+                    s.px(20_f32)
+                }
+            })
             .justify_center()
             .cursor(CursorIcon::Pointer)
             .focusable()
@@ -181,7 +206,7 @@ fn group(
             .child(
                 div()
                     .absolute()
-                    .left(5.)
+                    .left(7.)
                     .top(13.)
                     .dyn_style(move |s| s.opacity(if active.get() { 1_f32 } else { 0_f32 }))
                     .child(sized_icon(icons::CHECK, 14.)),
@@ -286,6 +311,14 @@ enum Scale {
     Rate,
 }
 
+fn value_label(label: &'static str, restore: Div) -> Div {
+    row()
+        .flex_none()
+        .w(148.)
+        .child(div().flex_1().child(label))
+        .child(restore)
+}
+
 fn slider(
     draft: Draft,
     label: &'static str,
@@ -351,31 +384,23 @@ fn slider(
             Ok(())
         },
     );
-    let r = row()
-        .gap(10_f32)
-        .child(
-            row()
-                .flex_none()
-                .w(if unit.is_empty() { 54. } else { 148. })
-                .gap(4_f32)
-                .child(label)
-                .child(reset(
-                    draft,
-                    move |p, d| read(p) != read(d),
-                    move |p, d| write(p, read(d)),
-                )),
-        )
-        .child(
-            styled_slider(value, SliderStyle::new().range(range).track(6.0))
-                .flex_1()
-                .min_w(40.0),
-        )
-        .child(field);
-    if unit.is_empty() {
-        r
-    } else {
-        r.child(div().w(48.).text_size(13_f32).child(unit))
+    let restore = reset(
+        draft,
+        move |p, d| read(p) != read(d),
+        move |p, d| write(p, read(d)),
+    );
+    let mut name = value_label(label, restore);
+    if curve {
+        name = name.w(54.);
     }
+    let controls = row()
+        .flex_1()
+        .min_w(if curve { 190. } else { 260. })
+        .gap(10_f32)
+        .child(styled_slider(value, SliderStyle::new().range(range).track(6.0)).flex_1())
+        .child(field)
+        .children((!curve).then(|| div().w(48.).text_size(13_f32).child(unit)));
+    row().flex_wrap().gap(10_f32).child(name).child(controls)
 }
 
 fn easing(draft: Draft) -> Div {
@@ -575,15 +600,12 @@ fn viewport(draft: Draft) -> Div {
         row()
             .flex_wrap()
             .gap(12_f32)
-            .child(description("Grid cell", "Width × height in logical pixels"))
-            .child(reset(
-                draft,
-                |p, d| p.grid != d.grid,
-                |p, d| p.grid = d.grid,
+            .child(value_label(
+                "Grid cell (px)",
+                reset(draft, |p, d| p.grid != d.grid, |p, d| p.grid = d.grid),
             ))
-            .child(cell(0))
-            .child("×")
-            .child(cell(1))
+            .child(dimensions(cell(0), cell(1)))
+            .child(div().flex_1())
             .child(restart_badge()),
     );
     div().flex().flex_col().gap(14_f32).child(grid).child(
@@ -606,14 +628,15 @@ fn viewport(draft: Draft) -> Div {
                 row()
                     .gap(12_f32)
                     .flex_wrap()
-                    .child(row().w(148.).child("New window").child(reset(
-                        draft,
-                        |p, d| p.initial_size != d.initial_size,
-                        |p, d| p.initial_size = d.initial_size,
-                    )))
-                    .child(size(0))
-                    .child("×")
-                    .child(size(1))
+                    .child(value_label(
+                        "New window",
+                        reset(
+                            draft,
+                            |p, d| p.initial_size != d.initial_size,
+                            |p, d| p.initial_size = d.initial_size,
+                        ),
+                    ))
+                    .child(dimensions(size(0), size(1)))
                     .child(div().flex_1())
                     .child(sizes),
             )
@@ -644,11 +667,14 @@ fn viewport(draft: Draft) -> Div {
                     .gap(12_f32)
                     .flex_wrap()
                     .mt(10_f32)
-                    .child(row().w(148.).child("Thumbnail FPS").child(reset(
-                        draft,
-                        |p, d| p.thumbnail_fps != d.thumbnail_fps,
-                        |p, d| p.thumbnail_fps = d.thumbnail_fps,
-                    )))
+                    .child(value_label(
+                        "Thumbnail FPS",
+                        reset(
+                            draft,
+                            |p, d| p.thumbnail_fps != d.thumbnail_fps,
+                            |p, d| p.thumbnail_fps = d.thumbnail_fps,
+                        ),
+                    ))
                     .child(rate)
                     .child(div().flex_1())
                     .child(fps),
