@@ -65,6 +65,7 @@ ChatGPT / Codex への登録は **Enter** で見送れます。許可すると [
 | パネルやランチャーを追加する | [DMS とクリップボード履歴](guide/settings.md#シェルとアプリの起動) |
 | 配色や動きを変える | [設定画面](guide/settings.md#設定画面) · [アニメーション](guide/settings.md#アニメーション) · [設定ファイル](guide/settings.md#設定ファイルの選び方) |
 | キーや画面を設定する | [日本語入力](guide/settings.md#キーボードと日本語入力) · [複数モニターと回転](guide/settings.md#複数の物理出力) |
+| 2 台のマウスでキーボードを共有する | [機器の割り当てと入力先の切り替え](guide/settings.md#物理入力の-seat) |
 | 撮影・配信する | [PrintScreen と画面共有](guide/sharing.md) |
 | 別の端末や AI から操作する | [リモートデスクトップ](guide/remote-desktop.md) · [MCP](guide/viewport.md#axial-mcp) |
 

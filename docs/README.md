@@ -12,7 +12,7 @@
 | [DMS](jp/guide/settings.md#dux-modular-shelldmsの設定例) · [日本語入力](jp/guide/settings.md#キーボードと日本語入力) · [複数画面](jp/guide/settings.md#複数の物理出力) · [X11](jp/guide/settings.md#x11-アプリを使う) | [DMS](en/guide/settings.md#dux-modular-shell-dms-example) · [Keyboard and IME](en/guide/settings.md#keyboard-and-japanese-input) · [Displays](en/guide/settings.md#multiple-physical-outputs) · [X11](en/guide/settings.md#run-x11-applications) |
 | [画面共有](jp/guide/sharing.md) · [スクリーンショット](jp/guide/sharing.md#スクリーンショット) · [画面ロック](jp/guide/sharing.md#画面ロック) | [Screen sharing](en/guide/sharing.md) · [Screenshots](en/guide/sharing.md#screenshots) · [Screen locking](en/guide/sharing.md#screen-locking) |
 | [リモートデスクトップ](jp/guide/remote-desktop.md) · [画質と帯域](jp/guide/remote-desktop.md#画質と帯域) | [Remote desktop](en/guide/remote-desktop.md) · [Quality and bandwidth](en/guide/remote-desktop.md#image-quality-and-bandwidth) |
-| [Viewport と Seat](jp/guide/viewport.md) · [AI から操作する](jp/guide/viewport.md#axial-mcp) | [Viewports and seats](en/guide/viewport.md) · [Control Axial with MCP](en/guide/viewport.md#axial-mcp) |
+| [Viewport と Seat](jp/guide/viewport.md) · [入力機器の割り当てと共有](jp/guide/settings.md#物理入力の-seat) · [AI から操作する](jp/guide/viewport.md#axial-mcp) | [Viewports and seats](en/guide/viewport.md) · [Assign and share devices](en/guide/settings.md#physical-input-seats) · [Control Axial with MCP](en/guide/viewport.md#axial-mcp) |
 | [更新と削除](jp/guide.md#更新と削除) · [既知の問題と回避策](jp/guide/workarounds.md) | [Update or uninstall](en/guide.md#update-or-uninstall) · [Known issues and workarounds](en/guide/workarounds.md) |
 
 <a id="開発者向け--development"></a>

@@ -4,7 +4,7 @@
 
 [設定画面](#設定画面) · [設定ファイル](#設定ファイルの選び方) · [コマンド一覧](#コマンドの使い分け) · [保存時の反映](#セッションの設定)
 
-[キーボードと日本語入力](#キーボードと日本語入力) · [DMS](#dux-modular-shelldmsの設定例) · [X11](#x11-アプリを使う) · [複数画面](#複数の物理出力)
+[物理入力の Seat](#物理入力の-seat) · [キーボードと日本語入力](#キーボードと日本語入力) · [DMS](#dux-modular-shelldmsの設定例) · [X11](#x11-アプリを使う) · [複数画面](#複数の物理出力)
 
 <!-- Keep section IDs stable for links from Axial Settings. See ../../README.md. -->
 ## 設定画面
@@ -24,8 +24,8 @@
 | [Appearance](#shell-の配色に合わせる) | **Fixed** ではアクセント色と[非フォーカス枠の色](#非フォーカス枠)を個別に選べます。**Desktop** ではアクセント色が Shell の配色に従います。[角の丸み](#ウィンドウの角丸)も調整できます。色見本や RGB・HEX・HSV・HSL・OKLCH の数値で色を選び、**Copy HEX** で色コードをコピーできます。 |
 | [Motion](#アニメーション) | 所要時間と曲線の 4 座標を調整します。プリセットは Default、Linear、Ease in、Ease out、Ease in-out、Overshoot の 6 種類です。上の矢印はクリックするたびに反対側まで動きます。 |
 | [Viewport](#ウィンドウの起動サイズ) | グリッドの幅と高さ、Mod 押下時の倍率とグリッドの濃さ、新しいウィンドウのサイズと位置、サムネイルの FPS を指定します。幅と高さには WMC の `resize` と同じ単位が使えます。 |
-| [Input seats](#物理入力の-seat) | Seat の名前と予備数を設定し、機器ごとに専用・共有を選びます。 |
 | [Keyboard](#キーボードと日本語入力) | IME、キーボードの配列・モデル・バリアント・オプション、キーリピートの開始時間と毎秒の回数を指定します。回数が 0 ならリピートしません。 |
+| [Input seats](#物理入力の-seat) | Seat の名前と予備数を設定し、機器ごとに専用・共有を選びます。 |
 | [Shortcuts](#ショートカット) | Mod と操作ごとのキーを変更します。移動やフォーカスの欄には修飾キーを、方向キーには各方向のキー名を入力します。 |
 | [Applications](#アプリと起動キー) | 端末、スクリーンショット、[アプリ別の Seat 設定](#single-seat-apps)、アプリ起動・メディア操作・WMC のキー割り当てを変更できます。 |
 | [Session](#セッションとシェル) | シェルの起動、補助アプリの権限、X11 アプリ、タイトルバーを設定します。 |
@@ -96,7 +96,8 @@ axial --check-config
 |---|---|---|
 | [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`grid` |
 | [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
-| [入力](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps`、`physical_seats` | `ime`、`preallocated_seats` |
+| [キーボード](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime` |
+| [物理入力の Seat](#物理入力の-seat) | `physical_seats`（追加には空き枠が必要） | `preallocated_seats` |
 | [外観](#ウィンドウの外観) | `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shaders` | `decorations` |
 | [アニメーション](#アニメーション) | `animation`、`thumbnail_fps` | — |
 | [リモートアクセス](#リモートアクセス) | `mcp`、`rd_server`（起動時に `capture: true` が必要） | `capture` |
@@ -133,12 +134,12 @@ single_seat_apps: [/opt/example/bin/editor]
 
 ### リモートアクセス
 
-設定の **Remote access** で [リモートデスクトップ](remote-desktop.md) と [Axial MCP](viewport.md#axial-mcp) を個別に切り替えられます。どちらも起動時に `capture: true`（既定）が必要です。
+設定の [**Remote access**](../../assets/screenshots/remote.png) で [リモートデスクトップ](remote-desktop.md) と [Axial MCP](viewport.md#axial-mcp) を個別に切り替えられます。どちらも起動時に `capture: true`（既定）が必要です。
 
 - **Remote desktop** は既定でオフ（`rd_server: null`）です。設定画面で初めてオンにすると、待受 IP は同じ PC 内からだけ接続できる `127.0.0.1` になります。別の端末から接続するには[ホストのアドレス](remote-desktop.md#ホストの設定)を指定します。オフ（`null`）にするか IP を変更すると、Axial が起動したサーバーへの接続が切れます。手動起動したサーバーには影響しません。
 - **Axial MCP**（`mcp: true` が既定）をオフにすると、操作用 Seat を返却し、閲覧中の画面も閉じます。ほかのアプリの画面取得は続きます。
 
-**Screen capture** と **Input seats → Spare seats** は Axial の再起動で反映します。画面取得を無効にするときは先に RD をオフにします。同時に操作する RD・MCP 接続ごとに予備 Seat が 1 つ必要です。閲覧だけなら 0 でも使えます。
+**Screen capture** の変更は Axial の再起動で反映します。画面取得を無効にするときは先に RD をオフにします。操作する RD・MCP 接続ごとに[予備 Seat](#予備-seat-の数) が 1 枠必要です。閲覧だけなら 0 枠でも使えます。
 
 **Axial MCP** の **Pointer move** は移動時間（0〜1000 ms、既定 0 で即時）、**Idle timeout** は未操作時に接続を解放するまでの秒数（1 以上、既定 300）です。`config.yaml` の `mcp_defaults.cursor_duration_ms` と `mcp_defaults.idle_timeout_secs` に保存し、`axial-mcp` の次回起動時に読みます。ホストの[起動引数](viewport.md#mcp-の起動設定)が優先されます。操作や閲覧を許可する範囲はホスト側で指定します。
 
@@ -351,21 +352,36 @@ float4 decorate(Decoration d) {
 
 ## 物理入力の Seat
 
-**Settings → Input seats** の **Add seat** で Seat を追加します。各 Seat は独立したカーソルとキーボードフォーカスを持ちます。名前には半角英数字・`-`・`_` を 1〜32 文字使えます。重複はできません。`seat0` は先頭の主 Seat 専用、`reserved-` で始まる名前は予約済みです。
+**Settings → Input seats** で、キーボードとマウスの割り当てを同じ一覧から変更できます。各 Seat は自分のカーソルとキーボードフォーカスを持ちます。
 
-**Device assignments** で機器ごとに送り先を選びます。複数の端子を持つキーボードは、libinput が同じ機器と識別したものを一行にまとめます。接続後は **Refresh**、機器のパスや電源ボタンなどは **Show all & paths** で確認できます。
+### キーボード 1 台とマウス 2 台を使う
 
-- **専用にする**　使いたい Seat だけにチェックを残します。未指定の機器は主 Seat が受け取ります。
-- **共有する**　複数の Seat にチェックを入れます。例えばキーボードを共有し、マウスを 1 台ずつ割り当てると、最後にクリックした側で入力できます。ポインター移動やスクロールだけでは切り替わりません。
-- **手動で切り替える**　共有キーボードで **Mod + F6** を押すと、割り当て順に次の Seat を選びます。キーをすべて離してから入力します。変更は **Shortcuts → Next seat** で行えます。
+1. **Add seat** を押し、追加した Seat の名前を `Guest` に変えます。先頭の `seat0` が主 Seat です。
+2. **Device assignments** で、マウスはそれぞれ別の Seat だけを選び、共有するキーボードは両方を選びます。未指定の機器は主 Seat が受け取ります。
+3. `Guest` のマウスで入力欄をクリックして文字を入力します。`seat0` のマウスで別の入力欄をクリックすると、同じキーボードでそちらに入力できます。
 
-設定は自動保存され、押しているキーやボタンを離してジェスチャーが終わると反映されます。起動後の追加には空きが必要です。空きがなければ現在の割り当てを維持し、再起動が必要な項目として通知します。**Spare seats** は次回起動時に確保する予備数です。新しい物理 Seat と操作用の RD・MCP 接続が共用します。表示名はすぐに変わりますが、アプリに公開済みの `wl_seat.name` は次回起動まで変わりません。
+<img src="../../assets/screenshots/seats.png" width="720" alt="2 台のマウスを seat0 と Guest に分け、G913 KEYBOARD を両方に割り当てた例">
 
-次の例ではキーボードを共有し、2 台目のマウスだけを Guest に割り当てます。実際のパスは環境に合わせてください。
+共有機器の入力は、割り当て先のうち最後にキーかボタンを押した **1 つの Seat** だけに届きます。ポインター移動やスクロールでは切り替わりません。キーの同時押しやドラッグは、その操作を始めた Seat で完了します。
+
+共有キーボードで **Mod + F6** を押して離すと、設定順に次の Seat へ切り替わります。切り替え先で最後にフォーカスしたウィンドウに入力できます。キーは **Shortcuts → Next seat** で変更できます。[フォーカスの詳しい規則](../wayland.md#共有デバイスとキーボードフォーカス)
+
+**Refresh** で接続した機器を再検出します。libinput が同じ機器と識別した端子は 1 行にまとまります。**Show all & paths** で機器のパスや電源ボタンなどを確認できます。
+
+### 予備 Seat の数
+
+**Spare seats** は次回起動時に追加で確保する枠数です。既定は **16 枠** で、物理 Seat を 2 つ設定して起動すると、合わせて 18 個の Seat がアプリに公開されます。起動後に追加する物理 Seat と操作用の RD・MCP 接続で予備枠を共有します。
+
+- **再起動なしで反映**　機器の割り当て、Seat の追加・削除・改名は自動保存され、すべてのキーとボタンを離し、ジェスチャーが終わると反映されます。空きが足りない場合は現在の割り当てと接続を維持し、再起動が必要なことを通知します。
+- **再起動で反映**　予備枠数とアプリに公開する `wl_seat.name` の変更です。更新前の `config.yaml` に `preallocated_seats: 1` が残っている場合は、**Spare seats** で **16** を選び、Axial を再起動してください。
+
+### 設定ファイルで割り当てる
+
+同じ機器を共有するには、各 Seat の `devices` に同じパスを書きます。次の例では 1 台目のマウスは未指定なので `seat0` が受け取ります。パスは環境に合わせてください。
 
 ```yaml
 physical_seats:
-  - name: Desk
+  - name: seat0
     devices:
       - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
   - name: Guest
@@ -375,6 +391,8 @@ physical_seats:
 shortcuts:
   next_seat: Mod+F6
 ```
+
+名前には半角英数字・`-`・`_` を 1〜32 文字使えます。重複はできません。`seat0` は先頭の主 Seat 専用、`reserved-` で始まる名前は予約済みです。
 
 設定画面で選ぶと、接続ポートを示す `by-path` を優先し、なければ `by-id` を保存します。`by-path` の場合は同じポートへ接続してください。未接続でも保存した割り当ては残ります。安定したパスがない機器は主 Seat で使えます。
 

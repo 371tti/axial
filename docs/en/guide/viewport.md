@@ -14,7 +14,7 @@ The robot marks a viewport created by MCP. A monitor marks a physical display, a
 
 [Assign physical keyboards and pointers](settings.md#physical-input-seats) to use independent pointers on the same display. Physical seats configured at startup are separate from the reserve. Seats added later share the reserve with RD and MCP.
 
-Axial advertises 16 spare seats by default for applications that discover seats only at startup. Change `preallocated_seats` and restart Axial to adjust the count. Reserving seats neither creates viewports nor limits their number.
+Axial advertises 16 spare seats by default for applications that discover seats only at startup. Changes to the [spare seat count](settings.md#spare-seat-count) take effect on restart. Reserving seats neither creates viewports nor limits their number.
 
 ## axial-mcp
 

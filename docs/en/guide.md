@@ -65,6 +65,7 @@ The default keyboard layout is Japanese. To change it, select **Keyboard** in Se
 | Add a panel or launcher | [DMS and clipboard history](guide/settings.md#launching-the-shell-and-applications) |
 | Change colors and motion | [Settings window](guide/settings.md#settings-window) · [Animation](guide/settings.md#animation) · [Configuration files](guide/settings.md#choosing-a-configuration-file) |
 | Set up input and displays | [Keyboard layout and IME](guide/settings.md#keyboard-and-japanese-input) · [Multiple monitors and rotation](guide/settings.md#multiple-physical-outputs) |
+| Share a keyboard between two mice | [Assign devices and switch seats](guide/settings.md#physical-input-seats) |
 | Capture or share your screen | [PrintScreen and screen sharing](guide/sharing.md) |
 | Control Axial from another device or an AI agent | [Remote desktop](guide/remote-desktop.md) · [MCP](guide/viewport.md#axial-mcp) |
 
