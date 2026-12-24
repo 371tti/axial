@@ -56,14 +56,15 @@ mod shm;
 mod surface;
 mod syncobj;
 mod text;
+mod toplevel;
 mod toplevel_list;
 mod warp;
 mod workspace;
 mod xdg;
 mod xwm;
 use smithay::xwayland::XWaylandClientData;
+pub use toplevel::Toplevel;
 pub use xdg::icon::ToplevelIcon;
-pub use xwm::Toplevel;
 
 pub use dmabuf::DmabufContent;
 pub use layer::accepts_layer_input;

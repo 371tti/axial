@@ -1,13 +1,17 @@
+use super::{ForeignToplevelHandle, OutputHandler, ProtocolState, Toplevel, ToplevelRequest, WaylandControl, WlEvent, WlSurface, wl_output};
 use smithay::{
-    reexports::wayland_server::Resource,
-    wayland::{
-        compositor::with_states,
-        foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState},
-        shell::xdg::XdgToplevelSurfaceData,
+    wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState},
+    input::Seat,
+    output::Output,
+    reexports::{
+        wayland_protocols_wlr::foreign_toplevel::v1::server::{
+            zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle},
+            zwlr_foreign_toplevel_manager_v1::Request as ManagerRequest,
+        },
+        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::{ClientId, ObjectId}},
     },
 };
-
-use super::{ProtocolState, Toplevel, WlSurface};
+pub(super) use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1 as Manager;
 
 impl ForeignToplevelListHandler for ProtocolState {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
@@ -25,27 +29,10 @@ impl ProtocolState {
         let handle = self
             .foreign_toplevel_list
             .new_toplevel::<ProtocolState>(title, app_id);
-        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
-        let flags = match surface {
-            Toplevel::Wayland(top) => {
-                let states = top.with_committed_state(|state| {
-                    state
-                        .expect("mapped toplevel acknowledged configure")
-                        .states
-                        .clone()
-                });
-                [
-                    states.contains(State::Maximized),
-                    false,
-                    states.contains(State::Activated),
-                ]
-            }
-            Toplevel::X11(_, x) => [x.is_maximized(), x.is_hidden(), x.is_activated()],
-        };
         let mut mapped = Mapped {
             surface: surface.wl_surface().clone(),
             list: handle,
-            flags,
+            flags: surface.flags(),
             handles: Vec::new(),
             outputs: Vec::new(),
         };
@@ -85,46 +72,6 @@ impl ProtocolState {
         }
     }
 }
-
-impl Toplevel {
-    pub fn metadata(&self) -> (String, String) {
-        if let Toplevel::X11(_, x) = self {
-            let class = x.class();
-            let app_id = if class.is_empty() {
-                x.instance()
-            } else {
-                class
-            };
-            return (x.title(), app_id);
-        }
-        with_states(self.wl_surface(), |states| {
-            let attributes = states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .expect("toplevel has compositor state")
-                .lock()
-                .expect("XDG toplevel state lock is not poisoned");
-            (
-                attributes.title.clone().unwrap_or_default(),
-                attributes.app_id.clone().unwrap_or_default(),
-            )
-        })
-    }
-}
-
-use super::{ForeignToplevelHandle, OutputHandler, ToplevelRequest, WaylandControl, WlEvent, wl_output};
-use smithay::{
-    input::Seat,
-    output::Output,
-    reexports::{
-        wayland_protocols_wlr::foreign_toplevel::v1::server::{
-            zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1 as Handle},
-            zwlr_foreign_toplevel_manager_v1::Request as ManagerRequest,
-        },
-        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::{ClientId,ObjectId}},
-    },
-};
-pub(super) use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1 as Manager;
 
 pub(super) struct Mapped {
     surface: WlSurface,
@@ -208,7 +155,7 @@ impl Mapped {
 }
 
 impl WaylandControl {
-    fn set_flag(&mut self, surface: &Toplevel, flag: handle::State, value: bool) {
+    pub(super) fn set_flag(&mut self, surface: &Toplevel, flag: handle::State, value: bool) {
         if let Some(mapped) = self
             .state
             .foreign_toplevel_handles
@@ -220,21 +167,6 @@ impl WaylandControl {
                 mapped.send_state(resource);
             }
         }
-    }
-
-    pub fn set_minimized(&mut self, surface: &Toplevel, value: bool) {
-        self.set_flag(surface, handle::State::Minimized, value);
-        if let Toplevel::X11(_, x) = surface
-            && let Err(e) = x.set_hidden(value)
-        {
-            eprintln!("axial: setting X window state: {e}");
-        }
-    }
-    pub(super) fn set_maximized(&mut self, surface: &Toplevel, value: bool) {
-        self.set_flag(surface, handle::State::Maximized, value);
-    }
-    pub(super) fn set_activated(&mut self, surface: &Toplevel, value: bool) {
-        self.set_flag(surface, handle::State::Activated, value);
     }
 }
 

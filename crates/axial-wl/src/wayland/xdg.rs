@@ -1,8 +1,6 @@
 mod dispatch;
 pub(super) mod icon;
 
-use std::error::Error;
-
 use smithay::{
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, find_popup_root_surface,
@@ -497,86 +495,5 @@ impl XdgShellHandler for ProtocolState {
     fn popup_destroyed(&mut self, _: PopupSurface) {
         self.cleanup_popups();
         self.events.push_back(WlEvent::TreeChanged);
-    }
-}
-
-impl WaylandControl {
-    pub fn configure(
-        &mut self,
-        surface: &super::Toplevel,
-        size: Option<[u32; 2]>,
-        maximized: Option<bool>,
-        fullscreen: Option<bool>,
-        resizing: Option<bool>,
-    ) -> Result<(), Box<dyn Error>> {
-        let size = size
-            .map(|[width, height]| {
-                if width == 0 || height == 0 {
-                    return Err(Box::<dyn Error>::from(
-                        "configured window extent must be nonzero",
-                    ));
-                }
-                Ok((i32::try_from(width)?, i32::try_from(height)?).into())
-            })
-            .transpose()?;
-        if let Some(value) = maximized {
-            self.set_maximized(surface, value);
-        }
-        let super::Toplevel::Wayland(surface) = surface else {
-            self.state
-                .configure_x11(surface, size, maximized, fullscreen);
-            return Ok(());
-        };
-        surface.with_pending_state(|state| {
-            state.size = size;
-            for (flag, enabled) in [
-                (xdg_toplevel::State::Maximized, maximized),
-                (xdg_toplevel::State::Fullscreen, fullscreen),
-                (xdg_toplevel::State::Resizing, resizing),
-            ] {
-                match enabled {
-                    Some(true) => {
-                        state.states.set(flag);
-                    }
-                    Some(false) => {
-                        state.states.unset(flag);
-                    }
-                    None => {}
-                }
-            }
-        });
-        if surface.is_initial_configure_sent() {
-            surface.send_configure();
-        }
-        Ok(())
-    }
-
-    pub fn activate(&mut self, surface: &super::Toplevel, active: bool) {
-        self.set_activated(surface, active);
-        let super::Toplevel::Wayland(surface) = surface else {
-            self.state.activate_x11(surface, active);
-            return;
-        };
-        surface.with_pending_state(|state| {
-            if active {
-                state.states.set(xdg_toplevel::State::Activated);
-            } else {
-                state.states.unset(xdg_toplevel::State::Activated);
-            }
-        });
-        if surface.is_initial_configure_sent() {
-            surface.send_pending_configure();
-        }
-    }
-
-    pub fn close(&mut self, surface: &super::Toplevel) {
-        match surface {
-            super::Toplevel::Wayland(top) => top.send_close(),
-            super::Toplevel::X11(_, x) => {
-                if let Err(e) = x.close() {
-                    eprintln!("axial: closing X window: {e}");
-                }
-            }
-        }
     }
 }

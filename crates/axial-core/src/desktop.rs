@@ -207,34 +207,26 @@ impl DesktopView<'_> {
         })
     }
 
-    /// Committed XDG size hints, in window geometry coordinates.
+    /// X11 dimensions are 16-bit. Both protocols use zero for an unset maximum.
     pub fn size_limits(&self, id: WindowId) -> Option<axial_management::SizeLimits> {
-        let top = self.desktop.windows.get(&id)?;
-        if let Toplevel::X11(_, x) = top {
-            let min = x.min_size().or_else(|| x.base_size()).unwrap_or_default();
-            let max = x.max_size().unwrap_or_default();
-            let min = [min.w, min.h].map(|v| v.clamp(1, u16::MAX as i32) as u32);
-            let max = [max.w, max.h].map(|v| {
-                if v <= 0 {
-                    u16::MAX as u32
-                } else {
-                    v.min(u16::MAX as i32) as u32
-                }
-            });
-            return Some(axial_management::SizeLimits {
-                min,
-                max: [max[0].max(min[0]), max[1].max(min[1])],
-            });
-        }
-        Some(with_states(top.wl_surface(), |states| {
-            let mut cached = states.cached_state.get::<SurfaceCachedState>();
-            let attrs = cached.current();
-            axial_management::SizeLimits {
-                min: [attrs.min_size.w, attrs.min_size.h].map(|n| n.max(1) as u32),
-                max: [attrs.max_size.w, attrs.max_size.h]
-                    .map(|n| if n == 0 { i32::MAX as u32 } else { n as u32 }),
-            }
-        }))
+        let (min, max, limit) = match self.desktop.windows.get(&id)? {
+            Toplevel::X11(_, x) => (
+                x.min_size().or_else(|| x.base_size()).unwrap_or_default(),
+                x.max_size().unwrap_or_default(),
+                i32::from(u16::MAX),
+            ),
+            Toplevel::Wayland(top) => with_states(top.wl_surface(), |states| {
+                let mut cached = states.cached_state.get::<SurfaceCachedState>();
+                let attrs = cached.current();
+                (attrs.min_size, attrs.max_size, i32::MAX)
+            }),
+        };
+        let min = [min.w, min.h].map(|n| n.clamp(1, limit) as u32);
+        let max = [max.w, max.h].map(|n| if n <= 0 { limit } else { n.min(limit) } as u32);
+        Some(axial_management::SizeLimits {
+            min,
+            max: [max[0].max(min[0]), max[1].max(min[1])],
+        })
     }
 
     /// A size change is pending through ACK until commit. A focus-only

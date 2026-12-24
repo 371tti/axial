@@ -1,10 +1,9 @@
 //! Xwayland owns X11 protocol state. Only associated surfaces enter the desktop.
 mod selection;
 use super::{
-    ClientRole, ClientState, OutputMode, ProtocolState, ToplevelRequest, WaylandControl, WlEvent,
-    layout, screencopy,
+    ClientRole, ClientState, OutputMode, ProtocolState, Toplevel, ToplevelRequest, WaylandControl,
+    WlEvent, layout, screencopy,
 };
-use smithay::wayland::selection::SelectionTarget;
 use smithay::{
     reexports::{
         calloop::{EventLoop, LoopHandle},
@@ -15,10 +14,8 @@ use smithay::{
         },
     },
     utils::{Logical, Rectangle, Size},
-    wayland::{
-        shell::xdg::ToplevelSurface,
-        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
-    },
+    wayland::selection::SelectionTarget,
+    wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
         xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
@@ -34,40 +31,6 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-
-// Retain the root of this mapping even after Xwayland releases the association.
-#[derive(Clone, Debug)]
-pub enum Toplevel {
-    Wayland(ToplevelSurface),
-    X11(WlSurface, Rc<X11Surface>),
-}
-
-impl From<ToplevelSurface> for Toplevel {
-    fn from(top: ToplevelSurface) -> Self {
-        Self::Wayland(top)
-    }
-}
-
-impl Toplevel {
-    pub fn wl_surface(&self) -> &WlSurface {
-        match self {
-            Self::Wayland(t) => t.wl_surface(),
-            Self::X11(root, _) => root,
-        }
-    }
-
-    pub fn pid(&self, display: &smithay::reexports::wayland_server::DisplayHandle) -> Option<u32> {
-        match self {
-            Self::Wayland(t) => t
-                .wl_surface()
-                .client()?
-                .get_credentials(display)
-                .ok()
-                .map(|c| c.pid as u32),
-            Self::X11(_, x) => client_pid(x),
-        }
-    }
-}
 
 pub(super) fn client_pid(x: &X11Surface) -> Option<u32> {
     *x.user_data()
@@ -89,6 +52,36 @@ pub(super) struct Server {
 }
 
 impl Server {
+    pub(super) fn configure(
+        &self,
+        x: &X11Surface,
+        size: Option<Size<i32, Logical>>,
+        maximized: Option<bool>,
+        fullscreen: Option<bool>,
+    ) {
+        if let Some(value) = maximized {
+            report(x.set_maximized(value));
+        }
+        if let Some(value) = fullscreen {
+            report(x.set_fullscreen(value));
+        }
+        if let Some(size) = size {
+            report(x.configure(geometry(x, self.size, size)));
+        }
+    }
+
+    pub(super) fn activate(&mut self, root: &WlSurface, x: &X11Surface, active: bool) {
+        if active {
+            self.focused = Some(root.clone());
+            if let Some(wm) = &mut self.wm {
+                report(wm.raise_window(x));
+            }
+        } else if self.focused.as_ref() == Some(root) {
+            self.focused = None;
+        }
+        report(x.set_activated(active));
+    }
+
     fn popup_parent(&self, popup: &X11Surface) -> Option<(&WlSurface, &Rc<X11Surface>)> {
         // A submenu may refer to another override-redirect window. The chain
         // is supplied by the client and need not be acyclic.
@@ -301,7 +294,7 @@ fn geometry(
     )
 }
 
-fn report<T, E: std::fmt::Display>(r: std::result::Result<T, E>) {
+pub(super) fn report<T, E: std::fmt::Display>(r: std::result::Result<T, E>) {
     if let Err(e) = r {
         eprintln!("axial: X11: {e}");
     }
@@ -310,43 +303,6 @@ fn report<T, E: std::fmt::Display>(r: std::result::Result<T, E>) {
 impl ProtocolState {
     pub(super) fn xwindow(&self, root: &WlSurface) -> Option<&Rc<X11Surface>> {
         self.x11.as_ref()?.windows.get(root)
-    }
-
-    pub(super) fn configure_x11(
-        &self,
-        top: &Toplevel,
-        size: Option<Size<i32, Logical>>,
-        maximized: Option<bool>,
-        fullscreen: Option<bool>,
-    ) {
-        let (Some(server), Toplevel::X11(_, x)) = (&self.x11, top) else {
-            return;
-        };
-        if let Some(value) = maximized {
-            report(x.set_maximized(value));
-        }
-        if let Some(value) = fullscreen {
-            report(x.set_fullscreen(value));
-        }
-        if let Some(size) = size {
-            let rect = geometry(x, server.size, size);
-            report(x.configure(rect));
-        }
-    }
-
-    pub(super) fn activate_x11(&mut self, top: &Toplevel, active: bool) {
-        let (Some(server), Toplevel::X11(root, x)) = (&mut self.x11, top) else {
-            return;
-        };
-        if active {
-            server.focused = Some(root.clone());
-            if let Some(wm) = &mut server.wm {
-                report(wm.raise_window(x.as_ref()));
-            }
-        } else if server.focused.as_ref() == Some(root) {
-            server.focused = None;
-        }
-        report(x.set_activated(active));
     }
 
     fn remove_x11(&mut self, root: WlSurface, window: &X11Surface) {
@@ -421,10 +377,12 @@ impl XWaylandShellHandler for ProtocolState {
             return;
         }
         let server = self.x11.as_mut().expect("XWM running");
-        let x = Rc::new(x);
-        if server.windows.insert(root.clone(), x.clone()).is_some() {
+        let std::collections::hash_map::Entry::Vacant(slot) = server.windows.entry(root.clone())
+        else {
             return;
-        }
+        };
+        let x = Rc::new(x);
+        slot.insert(x.clone());
         if let Some(output) = &server.output {
             root.enter(output);
         }
@@ -432,7 +390,7 @@ impl XWaylandShellHandler for ProtocolState {
             self.x11_popup(&x);
             return;
         }
-        let top = Toplevel::X11(root.clone(), x.clone());
+        let top = Toplevel::X11(root, x.clone());
         self.events.push_back(WlEvent::ToplevelCreated(top));
         if x.is_fullscreen() {
             self.request_x11(&x, ToplevelRequest::Fullscreen(true));
@@ -480,20 +438,19 @@ impl XwmHandler for ProtocolState {
     ) {
         let Some(server) = &self.x11 else { return };
         let size = x.last_configure().size;
-        let requested = [w.unwrap_or(size.w as u32), h.unwrap_or(size.h as u32)];
+        let requested = Size::from((
+            w.map_or(size.w, |w| w as i32),
+            h.map_or(size.h, |h| h as i32),
+        ));
         if x.wl_surface().is_none() {
-            report(x.configure(geometry(
-                &x,
-                server.size,
-                (requested[0] as i32, requested[1] as i32).into(),
-            )));
-        } else if x.is_fullscreen()
-            || x.is_maximized()
-            || requested == [size.w as u32, size.h as u32]
-        {
+            report(x.configure(geometry(&x, server.size, requested)));
+        } else if x.is_fullscreen() || x.is_maximized() || requested == size {
             report(x.configure(None));
         } else {
-            self.request_x11(&x, ToplevelRequest::Resize(requested));
+            self.request_x11(
+                &x,
+                ToplevelRequest::Resize([requested.w as u32, requested.h as u32]),
+            );
         }
     }
     fn configure_notify(
