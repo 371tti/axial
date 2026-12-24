@@ -10,6 +10,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | [Clicks in the gaps beside the DMS Island do not reach windows](#dms-island) | Turn off **Scroll on empty strip** |
 | The title bar’s Close button does not respond | Tap **Mod + Q**. If the application itself is frozen, read the [force-quit precautions](controls.md#common-shortcuts). |
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
+| [X11 apps quit together when an MCP task ends](#xwayland-output) | Use a patched `xwayland-satellite` |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
@@ -42,6 +43,30 @@ Compare the OBS and Axial logs from the same time. These symptoms have separate 
 - **No capture sources.** An `Invalid binding of zwlr_screencopy_manager_v1 version 2` error means the portal disconnected after requesting v2 from a v1 interface. Updated builds expose ext-image-copy-capture to the portal. See the [screen sharing checks](sharing.md).
 
 Log back into Axial after updating. In a headless session holding 30 imported 4K DMA-BUFs, OBS 33.0.3 started and listed both monitor and window sources.
+
+<a id="xwayland-output"></a>
+## X11 apps quit together when an MCP task ends
+
+When `finish`, an idle timeout or a disconnect removes a temporary viewport, `xwayland-satellite 0.8.3` can crash on a removal notification for an output it never saw. All apps using that X server lose their connection, including those launched outside MCP. Until you have the fix, [use `--share-current` alone to view an existing display](viewport.md#axial-mcp) without creating a temporary one.
+
+Compare the timestamps in this log with the time the apps quit.
+
+```sh
+journalctl --user -b _COMM=xwayland-satell -g 'panicked at src/server/mod.rs:831:79'
+```
+
+Use a package that includes [upstream fix #560](https://github.com/Supreeeme/xwayland-satellite/pull/560). If your package lacks the fix, you can apply it to 0.8.3 with the following steps. Install the [build dependencies](https://github.com/Supreeeme/xwayland-satellite/tree/v0.8.3#building) first. Check that `~/.local/bin` precedes `/usr/bin` in the `PATH` used to launch Axial and that you have no existing user copy at that path.
+
+```sh
+git clone --branch v0.8.3 https://github.com/Supreeeme/xwayland-satellite.git
+cd xwayland-satellite
+git cherry-pick --no-commit 79aaba68930a674540f7deac8a5dd6106cf15dd7
+cargo build --locked --release
+install -Dm755 target/release/xwayland-satellite "$HOME/.local/bin/xwayland-satellite"
+command -v xwayland-satellite
+```
+
+**Save your work and log back into Axial.** Killing the running Satellite process disconnects X11 apps. Other sessions with the same `PATH` also prefer the user copy. When your distribution ships the fix, remove the `~/.local/bin/xwayland-satellite` installed above and log back in.
 
 <a id="electron-seat"></a>
 ## Electron windows are visible but ignore input over RD

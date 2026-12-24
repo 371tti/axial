@@ -84,6 +84,8 @@ Set `size` in `start` to override the initial size for one viewport. Set `durati
 
 Call `finish({})` when the task ends to release the seat and capture connections. The server also releases them after the idle interval set by `--idle-timeout`. Call `start` to create another work viewport. To share a display again after closing it, restart `axial-mcp` from the host.
 
+Ending an MCP session leaves apps open. See [what to do if X11 apps quit when the temporary viewport disappears](workarounds.md#xwayland-output).
+
 ---
 
 The following sections cover developer tools. Run the Python tools from the repository root. For scripted sessions, see the [test API](testing.md#adding-a-case).

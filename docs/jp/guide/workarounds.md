@@ -10,6 +10,7 @@
 | [DMS の Island 横の空白でクリックが通らない](#dms-island) | **Scroll on empty strip** をオフにする |
 | タイトルバーの閉じるボタンが反応しない | **Mod + Q** を短く押す。アプリ自体が応答しない場合は[強制終了の注意点](controls.md#よく使うキー)を確認 |
 | [OBS が起動直後に終了する、画面取得の候補が出ない](#obs) | 4K ヘッドレス環境で修正確認 |
+| [MCP の作業終了時に X11 アプリがまとめて落ちる](#xwayland-output) | `xwayland-satellite` の修正版を使う |
 | [RD で Electron のウィンドウが見えても操作できない](#electron-seat) | Chromium で手元と RD の切り替えを実機確認 |
 | [Windows RD で半角／全角が初回しか効かない](#ime) | 手動切り替え可。未解決 |
 | [Windows RD で Enter 周辺の記号がずれる](#jis) | ThinkPad E14 で改善確認 |
@@ -42,6 +43,30 @@ OBS のログと同時刻の Axial のログを照合します。二つの症状
 - **画面取得の候補がない**　`Invalid binding of zwlr_screencopy_manager_v1 version 2` が出る場合、Portal が v1 の取得用接続に v2 を要求して切断されています。修正版では Portal が ext-image-copy-capture を使います。[画面共有の確認手順](sharing.md)も参照してください。
 
 更新後は Axial にログインし直します。4K の DMA-BUF を 30 枚保持したヘッドレス環境で、OBS 33.0.3 の起動とモニター・ウィンドウ両方の候補表示を確認しました。
+
+<a id="xwayland-output"></a>
+## MCP の作業終了時に X11 アプリがまとめて落ちる
+
+`finish`、タイムアウト、切断で一時 Viewport が消えるとき、`xwayland-satellite 0.8.3` は自分に公開されなかった出力の削除通知を受けて異常終了することがあります。同じ X サーバーを使うアプリは、MCP で起動していないものも接続を失います。修正までは [`--share-current` だけで既存画面を閲覧](viewport.md#axial-mcp)すると、一時画面を作らずに済みます。
+
+次のログの時刻とアプリが落ちた時刻を照合します。
+
+```sh
+journalctl --user -b _COMM=xwayland-satell -g 'panicked at src/server/mod.rs:831:79'
+```
+
+[上流の修正 #560](https://github.com/Supreeeme/xwayland-satellite/pull/560) を含むパッケージを使ってください。未修正の環境では、次の手順で 0.8.3 にこの修正だけを適用できます。[ビルド依存関係](https://github.com/Supreeeme/xwayland-satellite/tree/v0.8.3#building) が必要です。Axial 起動時の `PATH` で `~/.local/bin` が `/usr/bin` より先にあり、同名のユーザー版がないことを確認してください。
+
+```sh
+git clone --branch v0.8.3 https://github.com/Supreeeme/xwayland-satellite.git
+cd xwayland-satellite
+git cherry-pick --no-commit 79aaba68930a674540f7deac8a5dd6106cf15dd7
+cargo build --locked --release
+install -Dm755 target/release/xwayland-satellite "$HOME/.local/bin/xwayland-satellite"
+command -v xwayland-satellite
+```
+
+**作業を保存して Axial に再ログイン**します。起動中の Satellite を強制終了すると X11 アプリも切断されます。ユーザー版は同じ `PATH` の他のセッションでも優先されます。配布版に修正が入ったら、上の手順で置いた `~/.local/bin/xwayland-satellite` を削除して再ログインします。
 
 <a id="electron-seat"></a>
 ## RD で Electron のウィンドウが見えても操作できない
