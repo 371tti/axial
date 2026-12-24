@@ -1001,7 +1001,11 @@ impl Desktop {
 
     // A separate allow-list over the renderer's opaque clear. No normal
     // surfaces, effects, client-supplied cursors, previews or overlays.
-    pub fn draw_lock(&self, output: usize, root: Option<WlSurface>) -> DrawList {
+    pub fn draw_lock(
+        &self,
+        root: Option<WlSurface>,
+        pointers: impl Iterator<Item = [f64; 2]>,
+    ) -> DrawList {
         let mut list = DrawList::default();
         let Some(root) = root else { return list };
         let Some(content) = self.surfaces.get(&root) else {
@@ -1016,10 +1020,10 @@ impl Desktop {
                 Content::Texture(content.texture.clone(), 1.),
             )
         });
-        if self.active_output() == output {
+        for pointer in pointers {
             list.items.push(
                 self.local_cursors
-                    .item(smithay::input::pointer::CursorIcon::Default, self.pointer),
+                    .item(smithay::input::pointer::CursorIcon::Default, pointer),
             );
         }
         list

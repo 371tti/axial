@@ -9,6 +9,7 @@ mod graphics;
 mod layout;
 mod programs;
 mod remote;
+mod seats;
 mod xkb;
 use colors::colors;
 
@@ -18,6 +19,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Motion => "Window animations",
         Page::Viewport => "Viewport preview",
         Page::Keyboard => "Key repeat",
+        Page::Seats => "Physical seats",
         Page::Shortcuts => "General",
         Page::Programs => "Default applications",
         Page::Session => "Desktop integration",
@@ -40,6 +42,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Motion => easing(prefs),
         Page::Viewport => viewport(prefs),
         Page::Keyboard => keyboard(prefs),
+        Page::Seats => seats::section(prefs),
         Page::Programs | Page::Session => programs::section(prefs, section),
         Page::Remote => remote::section(prefs),
         Page::Graphics => graphics::section(prefs),

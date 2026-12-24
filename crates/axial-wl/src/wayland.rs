@@ -297,6 +297,7 @@ struct ProtocolState {
     wlr_control: wlr_data_control::DataControlState,
     foreign: foreign::Foreign,
     seats: SeatState<Self>,
+    primary_seat: Seat<Self>,
     text: text::TextState,
     independent_seats: HashSet<Seat<Self>>,
     routes: HashMap<ClientId, routing::Route>,
@@ -388,7 +389,7 @@ impl SeatHandler for ProtocolState {
     }
 
     fn led_state_changed(&mut self, seat: &Seat<Self>, leds: smithay::input::keyboard::LedState) {
-        if seat.name() == "seat0" {
+        if seat == &self.primary_seat {
             self.keys.changed(leds);
         }
     }
@@ -522,6 +523,7 @@ impl WaylandControl {
         mode: OutputMode,
         config: &KeyboardConfig,
         decorations: Decorations,
+        primary_name: &str,
     ) -> Result<Self, Box<dyn Error>> {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
@@ -574,7 +576,7 @@ impl WaylandControl {
         let dmabuf = DmabufState::new();
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
-        let mut seat = seats.new_wl_seat(&handle, "seat0");
+        let mut seat = seats.new_wl_seat(&handle, primary_name);
         routing::register_single_seat(&handle, seat.global().expect("published seat"));
         ime::register(&handle);
         let keyboard =
@@ -629,6 +631,7 @@ impl WaylandControl {
             wlr_control,
             foreign: Default::default(),
             seats,
+            primary_seat: seat.clone(),
             text: Default::default(),
             independent_seats: HashSet::new(),
             routes: HashMap::new(),

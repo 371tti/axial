@@ -1,4 +1,3 @@
-use crate::stats::Damage;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -22,6 +21,67 @@ use smithay::{
 };
 
 use crate::{Event, InputDisposition, Layout, Result, WindowManager, draw::Hit, runtime::Runtime};
+
+// Split libinput's first-press/last-release counters along the same boundary
+// as wl_seat. Changing a logical seat removes and re-adds the device.
+#[derive(Default)]
+pub(super) struct DeviceRoutes(HashMap<Device, usize>);
+
+impl DeviceRoutes {
+    pub(super) fn route(
+        &mut self,
+        seats: &[crate::PhysicalSeat],
+        event: &InputEvent<LibinputInputBackend>,
+    ) -> Option<usize> {
+        if seats.len() == 1 {
+            return Some(0);
+        }
+        let device = match event {
+            InputEvent::DeviceAdded { device } => {
+                let index = match crate::physical::assignment(seats, device.sysname()) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        eprintln!("axial: cannot identify {}: {e}", device.sysname());
+                        return None;
+                    }
+                };
+                if index != 0 {
+                    let logical = format!("axial-{index}");
+                    if device.seat().logical_name() != logical {
+                        if device.clone().set_seat_logical_name(&logical).is_err() {
+                            eprintln!(
+                                "axial: cannot assign {} to {}",
+                                device.sysname(),
+                                seats[index].name
+                            );
+                        }
+                        return None;
+                    }
+                }
+                self.0.insert(device.clone(), index);
+                return None;
+            }
+            InputEvent::DeviceRemoved { device } => {
+                return self.0.remove(device);
+            }
+            InputEvent::Keyboard { event } => event.device(),
+            InputEvent::PointerMotion { event } => event.device(),
+            InputEvent::PointerMotionAbsolute { event } => event.device(),
+            InputEvent::PointerButton { event } => event.device(),
+            InputEvent::PointerAxis { event } => event.device(),
+            InputEvent::GestureSwipeBegin { event } => event.device(),
+            InputEvent::GestureSwipeUpdate { event } => event.device(),
+            InputEvent::GestureSwipeEnd { event } => event.device(),
+            InputEvent::GesturePinchBegin { event } => event.device(),
+            InputEvent::GesturePinchUpdate { event } => event.device(),
+            InputEvent::GesturePinchEnd { event } => event.device(),
+            InputEvent::GestureHoldBegin { event } => event.device(),
+            InputEvent::GestureHoldEnd { event } => event.device(),
+            _ => return None,
+        };
+        self.0.get(&device).copied()
+    }
+}
 
 pub(super) struct Input {
     // Underlying toplevel, retained while a layer has keyboard focus.
@@ -220,21 +280,42 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn lock_focus(&mut self) {
+        let (viewport, pos) = self.input_target();
+        let output = self
+            .desktop
+            .output_for(viewport)
+            .expect("lock is bound to an output");
         let target = self
             .control
-            .lock_surface(self.desktop.active_output())
+            .lock_surface(output)
             .filter(|s| self.desktop.surfaces.contains_key(s));
         if self.control.keyboard_focus() != target {
             self.control.focus(target.clone());
         }
         if self.control.pointer_focus() != target {
-            let pos = self.desktop.pointer;
+            let time = self.inputs[self.control.selected_seat()].time;
             self.control
-                .pointer_motion(pos, target.map(|s| (s, pos)), self.inputs[0].time, None);
+                .pointer_motion(pos, target.map(|s| (s, pos)), time, None);
         }
     }
 
-    pub fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
+    // Outside local input dispatch, the event loop operates on the primary seat.
+    pub(super) fn on_physical_seat(
+        &mut self,
+        index: usize,
+        action: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        if index == 0 {
+            return action(self);
+        }
+        self.control.select_seat(index);
+        let result = action(self);
+        self.control.select_seat(0);
+        result
+    }
+
+    pub(super) fn input_event(&mut self, event: InputEvent<LibinputInputBackend>) -> Result<()> {
+        let index = self.control.selected_seat();
         match event {
             InputEvent::Keyboard { event } => {
                 // Multiple devices share a seat. Report only the first press and last release.
@@ -243,7 +324,7 @@ impl<W: WindowManager> Runtime<W> {
                     // Only physical devices may switch the host VT, even during a grab.
                     let code = event.key_code().raw();
                     if let Some(vt) = vt_number(code) {
-                        let input = &self.inputs[0];
+                        let input = &self.inputs[index];
                         if state == KeyState::Pressed && input.ctrl_alt() {
                             self.pending_vt = Some(vt);
                             return Ok(());
@@ -260,7 +341,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             InputEvent::PointerMotion { event } => {
                 let delta = event.delta();
-                let [x, y] = self.desktop.pointer;
+                let [x, y] = self.input_target().1;
                 self.motion(
                     [x + delta.x, y + delta.y],
                     Some(RelativeMotionEvent {
@@ -272,7 +353,7 @@ impl<W: WindowManager> Runtime<W> {
                 )?;
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let [w, h] = self.desktop.views[&self.desktop.active].size;
+                let [w, h] = self.desktop.views[&self.input_target().0].size;
                 let pos = event.position_transformed((w as i32, h as i32).into());
                 self.motion([pos.x, pos.y], None, event.time_msec())?;
             }
@@ -291,7 +372,7 @@ impl<W: WindowManager> Runtime<W> {
                     .gesture_swipe_begin(event.time_msec(), event.fingers());
             }
             InputEvent::GestureSwipeUpdate { event }
-                if self.inputs[0].gesture == Some(event.device()) =>
+                if self.inputs[index].gesture == Some(event.device()) =>
             {
                 self.control
                     .gesture_swipe_update(pointer::GestureSwipeUpdateEvent {
@@ -308,7 +389,7 @@ impl<W: WindowManager> Runtime<W> {
                     .gesture_pinch_begin(event.time_msec(), event.fingers());
             }
             InputEvent::GesturePinchUpdate { event }
-                if self.inputs[0].gesture == Some(event.device()) =>
+                if self.inputs[index].gesture == Some(event.device()) =>
             {
                 self.control
                     .gesture_pinch_update(pointer::GesturePinchUpdateEvent {
@@ -339,7 +420,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             _ => {}
         }
-        self.drain_wayland()
+        Ok(())
     }
 
     // libinput serializes gestures per device. The protocol requires one
@@ -348,16 +429,17 @@ impl<W: WindowManager> Runtime<W> {
         &mut self,
         event: &impl GestureBeginEvent<LibinputInputBackend>,
     ) -> Result<bool> {
-        if self.inputs[0].gesture.is_some() {
+        let index = self.control.selected_seat();
+        if self.inputs[index].gesture.is_some() {
             return Ok(false);
         }
         self.repoint(event.time_msec())?;
-        self.inputs[0].gesture = Some(event.device());
+        self.inputs[index].gesture = Some(event.device());
         Ok(true)
     }
 
     fn end_gesture(&mut self, device: &Device) -> bool {
-        self.inputs[0]
+        self.inputs[self.control.selected_seat()]
             .gesture
             .take_if(|active| active == device)
             .is_some()
@@ -411,7 +493,7 @@ impl<W: WindowManager> Runtime<W> {
         // Releases still clear any bindings held before the focus change.
         let inhibited = pressed && self.control.shortcuts_inhibited();
         let keys = &self.inputs[index].keys;
-        if index == 0
+        if index < self.physical_seats.len()
             && pressed
             && code == 9
             && self.inputs[index].ctrl_alt()
@@ -547,32 +629,28 @@ impl<W: WindowManager> Runtime<W> {
             self.control
                 .constrain_pointer(&hit.surface, hit.rect, hit.scale, previous, position)
         });
-        let primary = index == 0;
-        let desktop = &mut self.desktop;
-        let old_output = desktop.active;
         let mut position = constrained.unwrap_or(position);
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
-        if primary
+        if index < self.physical_seats.len()
             && constrained.is_none()
             && !grabbed
             && delta.is_some()
-            && !self.management.active(0)
+            && !self.management.active(index)
         {
-            let (id, local) =
-                self.control
-                    .pointer_output(desktop.active_output(), desktop.pointer, position);
-            let id = desktop.outputs[id].viewport;
-            if id != desktop.active && self.wm.can_switch_viewport() {
-                desktop.active = id;
-                desktop.dirty |= Damage::CURSOR;
+            let output = self
+                .desktop
+                .output_for(viewport)
+                .expect("physical viewport");
+            let (id, local) = self.control.pointer_output(output, previous, position);
+            let id = self.desktop.outputs[id].viewport;
+            if id != viewport && self.wm.can_switch_viewport(index) {
+                self.switch_output(id)?;
                 position = local;
             }
         }
-        let size = desktop.views[&if primary { desktop.active } else { viewport }].size;
+        let viewport = self.input_target().0;
+        let size = self.desktop.views[&viewport].size;
         let position = [0, 1].map(|i| position[i].clamp(0., f64::from(size[i]).next_down()));
-        if old_output != desktop.active {
-            self.switched_output();
-        }
         if self.input_locked() {
             self.set_pointer(position);
             self.lock_focus();
@@ -590,7 +668,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         self.set_pointer(position);
         let hit = self.hit()?;
-        if !primary && self.desktop.output_for(viewport).is_none() {
+        if self.desktop.output_for(viewport).is_none() {
             self.inputs[index].hover = hit.as_ref().map(|h| (viewport, h.surface.clone()));
         }
         self.point_motion(hit, time, relative.as_ref());
@@ -656,11 +734,13 @@ impl<W: WindowManager> Runtime<W> {
 
     fn hit(&self) -> Result<Option<Hit>> {
         let (id, pointer) = self.input_target();
-        let layout = self
-            .wm
-            .layout(&self.desktop.view_for(&self.control, id), Instant::now());
+        let layout = self.render_layout(id, Instant::now());
+        self.hit_at(&layout, id, pointer)
+    }
+
+    fn hit_at(&self, layout: &Layout, id: usize, pointer: [f64; 2]) -> Result<Option<Hit>> {
         self.desktop.hit_on(
-            &layout,
+            layout,
             self.control.implicit_grab_surface().as_ref(),
             pointer,
             id,
@@ -709,9 +789,8 @@ impl<W: WindowManager> Runtime<W> {
         if self.inputs[index].buttons.values().any(|forward| !forward) {
             return Ok(());
         }
-        let hit = self
-            .desktop
-            .hit(layout, self.control.implicit_grab_surface().as_ref())?;
+        let (id, pointer) = self.input_target();
+        let hit = self.hit_at(layout, id, pointer)?;
         self.point(hit, self.inputs[index].time);
         Ok(())
     }

@@ -103,7 +103,7 @@ impl WindowManager for FixedLayout {
     fn render_camera(&self, _: usize, _: Instant, _: Camera, _: [u32; 2]) -> (Camera, bool) {
         (Camera::default(), false)
     }
-    fn can_switch_viewport(&self) -> bool {
+    fn can_switch_viewport(&self, _: usize) -> bool {
         false
     }
 
@@ -491,7 +491,7 @@ const MODE: OutputMode = OutputMode {
 };
 
 fn test_server(name: &str) -> Result<WaylandControl> {
-    WaylandControl::new(name, MODE, &Default::default(), Default::default())
+    WaylandControl::new(name, MODE, &Default::default(), Default::default(), "seat0")
 }
 
 fn read_events(conn: &Connection) -> std::result::Result<usize, WaylandError> {
@@ -946,7 +946,13 @@ fn keyboard_advertises_repeat_rate_and_delay_in_wire_order() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &keyboard, Default::default())?;
+        let mut server = WaylandControl::new(
+            "DP-5-Viewport",
+            MODE,
+            &keyboard,
+            Default::default(),
+            "seat0",
+        )?;
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();
@@ -2519,7 +2525,8 @@ fn decorations_are_configured_before_surface_even_after_recreation() -> Result<(
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
-        let mut server = WaylandControl::new("DP-5-Viewport", MODE, &Default::default(), policy)?;
+        let mut server =
+            WaylandControl::new("DP-5-Viewport", MODE, &Default::default(), policy, "seat0")?;
         let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
         let mut queue = conn.new_event_queue::<Client>();
         let qh = queue.handle();

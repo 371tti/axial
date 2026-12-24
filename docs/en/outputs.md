@@ -66,7 +66,7 @@ If the list is empty and `--output`, `--secondary`, and `--hz` are all omitted, 
 - Each physical Output observes the same logical Window space through an independent Viewport. Different Outputs may show the same logical area. Treat overlap as mirrored display. Do not duplicate Window or Texture state.
 - Publish one `wl_output` per Output. Enabling, disabling, or changing the Mode of an Output updates only resources owned by that Output and does not stop Scanout on another.
 - Apply an Output's Refresh Rate only to its rendering deadline. Do not synchronize Outputs with different periods to one common FrameClock, and do not force rendering on an Output that is waiting.
-- Physical displays share `seat0`. When the pointer crosses a shared edge in any direction, move the input target to the display touching that point. At an edge with no adjacent display, keep the pointer there. Do not switch displays during a Grab or Mod operation.
+- Each physical seat starts on the primary display. When its pointer crosses a shared edge in any direction, move the input target to the display touching that point. At an edge with no adjacent display, keep the pointer there. Do not switch displays during a Grab or Mod operation.
 - GPU rendering and KMS submission for multiple Outputs have independent per-Output ownership state. A shared Queue serializes Submits, but completion of another Output's PageFlip must not block deadline processing for the target Output.
 
 ## Physical Display Arrangement

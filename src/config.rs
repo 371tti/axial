@@ -24,6 +24,7 @@ pub struct Config {
     outputs: Vec<axial_core::OutputConfig>,
     rotations: std::collections::BTreeMap<String, u16>,
     decorations: Decorations,
+    pub physical_seats: Vec<axial_core::PhysicalSeat>,
     pub keyboard: KeyboardConfig,
     ime: Ime,
     terminal: Vec<String>,
@@ -54,6 +55,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             decorations: Decorations::default(),
+            physical_seats: vec![Default::default()],
             keyboard: KeyboardConfig::default(),
             ime: Ime::Fcitx5,
             terminal: vec!["konsole".into(), "--separate".into()],
@@ -155,6 +157,7 @@ impl Config {
             gpu,
             outputs,
             grid,
+            physical_seats,
             preallocated_seats,
             xwayland,
             capture
@@ -216,6 +219,8 @@ impl Config {
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
         self.validate_colors()?;
         self.mcp_defaults.validate()?;
+        axial_core::validate_physical_seats(&self.physical_seats)?;
+        options.physical_seats = self.physical_seats;
         if self.shell.first().is_some_and(|s| s.trim().is_empty())
             || self.shell.iter().any(|s| s.contains('\0'))
         {
@@ -379,13 +384,15 @@ mod tests {
             .expect("valid defaults");
         let mut next = initial.clone();
         next.grid = [24, 24];
+        next.physical_seats[0].name = "Local".into();
         next.terminal = vec!["foot".into()];
         let (active, wm, report) = initial.prepare(next.clone(), &wm).expect("partial update");
         assert_eq!(report.changed, ["terminal"]);
-        assert_eq!(report.restart, ["grid"]);
+        assert_eq!(report.restart, ["grid", "physical_seats"]);
         assert_eq!(active.grid, initial.grid);
+        assert_eq!(active.physical_seats, initial.physical_seats);
         let (_, _, report) = active.prepare(next.clone(), &wm).expect("resave");
-        assert_eq!(report.restart, ["grid"]);
+        assert_eq!(report.restart, ["grid", "physical_seats"]);
         assert!(report.changed.is_empty());
         next.grid = [0, 24];
         next.terminal = vec!["other".into()];
@@ -421,6 +428,11 @@ mod tests {
             "shortcuts: {teminal: Mod+Enter}",
             "ime: fcitx5\nime: ibus",
             "keyboard: {repeat_rate: -1}",
+            "physical_seats: []",
+            "physical_seats: [{name: Desk}, {name: Desk}]",
+            "physical_seats: [{name: reserved-1}]",
+            "physical_seats: [{name: Desk}, {name: Guest, devices: [/dev/input/event5]}]",
+            "physical_seats: [{name: Desk}, {name: A, devices: [/dev/input/by-path/test-event-kbd]}, {name: B, devices: [/dev/input/by-path/test-event-kbd]}]",
             "grid: [0, 32]",
             "outputs: [{connector: ''}]",
             "outputs: [{connector: DP-1, hz: 0}]",

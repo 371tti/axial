@@ -51,6 +51,7 @@ fn preferences(cfg: &Config) -> Preferences {
         initial_size: cfg.initial_size,
         initial_position: cfg.initial_position,
         thumbnail_fps: cfg.thumbnail_fps,
+        physical_seats: cfg.physical_seats.clone(),
         keyboard: cfg.keyboard.clone(),
         terminal: cfg.terminal.clone(),
         single_seat_apps: cfg.single_seat_apps.clone(),
@@ -137,6 +138,7 @@ fn update(
     cfg.validate_colors()?;
     cfg.animation.validate()?;
     cfg.mcp_defaults.validate()?;
+    axial_core::validate_physical_seats(&cfg.physical_seats)?;
     let current = preferences(&cfg);
     let Some((original, next)) = change else {
         return Ok(current);
@@ -272,6 +274,19 @@ mod tests {
             clipboard_helpers: vec![std::env::current_exe().expect("test executable")],
             xwayland: true,
             decorations: axial_core::Decorations::Client,
+            physical_seats: vec![
+                axial_core::PhysicalSeat {
+                    name: "Desk".into(),
+                    devices: vec![],
+                },
+                axial_core::PhysicalSeat {
+                    name: "Guest".into(),
+                    devices: vec![
+                        "/dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd".into(),
+                        "/dev/input/by-path/pci-0000:00:14.0-usb-0:3:1.0-event-mouse".into(),
+                    ],
+                },
+            ],
             preallocated_seats: 2,
             capture: false,
             mcp_defaults: pages::McpDefaults {

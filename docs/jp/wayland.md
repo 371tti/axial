@@ -49,6 +49,8 @@ Protocol Commit
 
 ## Input
 
+[物理 Seat](guide/settings.md#物理入力の-seat) は起動時に設定順で `wl_seat` を公開する。追加の物理 Seat に制御ソケットや専用の Viewport は作らない。主 Seat の改名後も制御ソケット名は `axial-seat0.sock` のままとする。機器の追加・復帰時に udev のパスを照合し、libinput の論理 Seat を分ける。同じキーやボタンの最初の押下と最後の解放は Seat 内で集約する。
+
 WL は Input Device・Seat・Serial・Focus・Grab を管理する。WM は操作の消費・Focus 方針・Window 操作を決定する。
 
 `keyboard-shortcuts-inhibit` は Seat とキーボードフォーカス中の Surface の組に適用し、メディアキーを含むショートカットを転送する。物理キーボードによる VT 切り替えと主 Seat の `Ctrl + Alt + Shift + Esc` による Axial 終了は手元に残す。抑止中の `Ctrl + Alt + Esc` はアプリに渡す。
@@ -86,7 +88,7 @@ Seat の事前確保、接続への貸し出し、Viewport への割り当ては
 
 WL は接続ごとに、生きている `wl_keyboard` と `wl_pointer` が属する Seat を機器種別ごとに数える。`wl_seat` の取得だけでは数えない。単一 Seat の機器だけをその配送先へ転送する。たとえばキーボードを全 Seat、ポインターを一つだけ取得した接続では、キーは入力元のキーボードに届く。両種別が別々の単一 Seat にある場合は対応を推測せず、通常配送を維持する。
 
-全 Seat の機器を取得して一つしか扱わないアプリには [`single_seat_apps`](guide/settings.md#single-seat-apps) で `seat0` だけを公開できる。公開する機器を限定しても、実際に操作する Seat や権限は変えない。
+全 Seat の機器を取得して一つしか扱わないアプリには [`single_seat_apps`](guide/settings.md#single-seat-apps) で主 Seat だけを公開できる。公開する機器を限定しても、実際に操作する Seat や権限は変えない。
 
 | 対象 | 入力元の決定 |
 |---|---|

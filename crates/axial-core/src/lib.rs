@@ -15,6 +15,8 @@ mod desktop;
 mod draw;
 mod input;
 mod output;
+mod physical;
+pub use physical::{PhysicalSeat, input_devices, validate_physical_seats};
 mod runtime;
 mod stats;
 
@@ -329,7 +331,7 @@ pub trait WindowManager {
         observer: Camera,
         size: [u32; 2],
     ) -> (Camera, bool);
-    fn can_switch_viewport(&self) -> bool;
+    fn can_switch_viewport(&self, seat: usize) -> bool;
 
     fn update(&mut self, desktop: &DesktopView, event: Event) -> WmResponse;
 

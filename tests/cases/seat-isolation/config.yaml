@@ -1,3 +1,7 @@
 ime: inherit
+physical_seats:
+  - name: Desk
+  - name: Guest
+    devices: [/dev/input/by-path/test-event-mouse]
 grid: [16, 16]
 animation: {duration_ms: 0}

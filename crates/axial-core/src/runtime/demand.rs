@@ -107,7 +107,7 @@ impl<W: WindowManager> Runtime<W> {
             if self.control.locked()
                 && let Some(i) = output
             {
-                let list = self.desktop.draw_lock(i, self.control.lock_surface(i));
+                let list = self.draw_lock(i);
                 if damage.contains(Damage::OUTPUT)
                     || view.scene.affected(&self.desktop.changed)
                     || !view.scene.matches(&list, false)

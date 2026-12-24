@@ -83,6 +83,7 @@ pub struct Options {
     pub rd_server: Option<std::net::IpAddr>,
     pub screencopy: bool,
     pub decorations: crate::Decorations,
+    pub physical_seats: Vec<crate::PhysicalSeat>,
     pub keyboard: KeyboardConfig,
     pub im_module: Option<OsString>,
 }
@@ -257,7 +258,10 @@ pub fn run<W: WindowManager + 'static>(
                 SessionEvent::PauseSession => {
                     rt.pending_vt = None;
                     input.suspend();
-                    rt.reset_input(0)
+                    for index in 0..rt.physical_seats.len() {
+                        rt.reset_input(index)?;
+                    }
+                    Ok(())
                 }
                 SessionEvent::ActivateSession => {
                     input.resume().map_err(|_| "cannot resume libinput")?;
@@ -266,10 +270,16 @@ pub fn run<W: WindowManager + 'static>(
                 }
             });
         })?;
+        let mut routes = crate::input::DeviceRoutes::default();
         handle.insert_source(backend, move |event, _, rt| {
             rt.wake |= Wake::INPUT;
-            if session.is_active() {
-                rt.process(|rt| rt.input_event(event));
+            if let Some(index) = routes.route(&rt.physical_seats, &event)
+                && session.is_active()
+            {
+                rt.process(|rt| {
+                    rt.on_physical_seat(index, |rt| rt.input_event(event))?;
+                    rt.drain_wayland()
+                });
             }
         })?;
         handle.insert_source(udev, |event, _, rt| {
@@ -281,7 +291,13 @@ pub fn run<W: WindowManager + 'static>(
     let (ping, source) = calloop::ping::make_ping()?;
     handle.insert_source(source, |(), _, rt| rt.wake |= Wake::GPU)?;
     renderer.notify_completion(move || ping.ping())?;
-    let mut control = WaylandControl::new(&primary, mode, &options.keyboard, options.decorations)?;
+    let mut control = WaylandControl::new(
+        &primary,
+        mode,
+        &options.keyboard,
+        options.decorations,
+        &options.physical_seats[0].name,
+    )?;
     let size = if output.is_some() {
         let state = dirs::state_dir().ok_or("no state directory for physical output positions")?;
         let defaults = options
@@ -346,6 +362,7 @@ pub fn run<W: WindowManager + 'static>(
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.register_wayland(&event_loop, clients)?;
+    rt.physical_seats = options.physical_seats;
     rt.controls.set_mcp(options.mcp);
     rt.register_controls(
         &event_loop,
@@ -502,6 +519,7 @@ pub(super) struct Runtime<W> {
     pub desktop: Desktop,
     pub control: WaylandControl,
     pub inputs: Vec<Input>,
+    pub(super) physical_seats: Vec<crate::PhysicalSeat>,
     clients: Clients,
     notifications: notifications::Notifications,
     window_seats: HashMap<WindowId, usize>,
@@ -548,6 +566,7 @@ impl<W: WindowManager> Runtime<W> {
             wm,
             control,
             inputs: vec![input],
+            physical_seats: vec![Default::default()],
             clients,
             notifications: Default::default(),
             window_seats: Default::default(),
@@ -1157,23 +1176,35 @@ impl<W: WindowManager> Runtime<W> {
                         }
                     }
                 }
-                if !self.desktop.outputs[self.desktop.active_output()].connected
-                    && !self.control.pointer_is_grabbed()
-                    && let Some(id) = self
-                        .desktop
-                        .outputs
-                        .iter()
-                        .find(|o| o.connected)
-                        .map(|o| o.viewport)
-                    && self.wm.can_switch_viewport()
+                if let Some(id) = self
+                    .desktop
+                    .outputs
+                    .iter()
+                    .find(|o| o.connected)
+                    .map(|o| o.viewport)
                 {
-                    self.desktop.active = id;
-                    self.switched_output();
-                    self.motion(
-                        self.desktop.pointer,
-                        None,
-                        start.elapsed().as_millis() as u32,
-                    )?;
+                    for index in 0..self.physical_seats.len() {
+                        let viewport = self.seat_viewport(index);
+                        let output = self
+                            .desktop
+                            .output_for(viewport)
+                            .expect("physical viewport");
+                        if !self.desktop.outputs[output].connected
+                            && self.wm.can_switch_viewport(index)
+                        {
+                            self.on_physical_seat(index, |rt| {
+                                if !rt.control.pointer_is_grabbed() {
+                                    rt.switch_output(id)?;
+                                    rt.motion(
+                                        rt.input_target().1,
+                                        None,
+                                        start.elapsed().as_millis() as u32,
+                                    )?;
+                                }
+                                Ok(())
+                            })?;
+                        }
+                    }
                 }
             }
             let flip_deadline = if active {
@@ -1346,9 +1377,13 @@ impl<W: WindowManager> Runtime<W> {
                 let layout = &plan.layout;
                 let layout_time = plan.layout_time.take();
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
-                if !locked && viewport == self.desktop.active && !offscreen_due {
-                    self.refresh_pointer(layout)?;
-                    self.drain_wayland()?;
+                if !locked && !offscreen_due {
+                    for index in 0..self.physical_seats.len() {
+                        if self.seat_viewport(index) == viewport {
+                            self.on_physical_seat(index, |rt| rt.refresh_pointer(layout))?;
+                            self.drain_wayland()?;
+                        }
+                    }
                 }
                 let copy = self.control.begin_copy(source, offscreen_due);
                 let cursor = copy.unwrap_or(true);
@@ -1363,8 +1398,7 @@ impl<W: WindowManager> Runtime<W> {
                 } else {
                     let start = self.renderer.timing().map(|_| Instant::now());
                     let list = if locked {
-                        self.desktop
-                            .draw_lock(output_id, self.control.lock_surface(output_id))
+                        self.draw_lock(output_id)
                     } else {
                         self.draw_viewport(layout, viewport, cursor, now)?
                     };
@@ -1698,7 +1732,7 @@ impl<W: WindowManager> Runtime<W> {
                     }
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
-                    if seat != "seat0" {
+                    if seat != self.physical_seats[0].name {
                         self.controls.cursor(&seat, image);
                         self.desktop.dirty |= Damage::CURSOR;
                         continue;
@@ -1802,7 +1836,11 @@ impl<W: WindowManager> Runtime<W> {
             self.refresh_all_focus();
         }
         if self.control.locked() && self.control.selected_seat() == 0 {
-            self.lock_focus();
+            for index in 0..self.physical_seats.len() {
+                self.control.select_seat(index);
+                self.lock_focus();
+            }
+            self.control.select_seat(0);
         }
         // Hit-test against all committed geometry and lock changes in this batch.
         while let Some((name, surface, local)) = self.control.take_pointer_warp() {
@@ -1908,9 +1946,14 @@ impl<W: WindowManager> Runtime<W> {
         Ok(())
     }
 
-    pub(super) fn switched_output(&mut self) {
-        self.desktop.dirty |= Damage::WM;
+    pub(super) fn switch_output(&mut self, viewport: usize) -> Result<()> {
+        let index = self.control.selected_seat();
+        if index == 0 {
+            self.desktop.active = viewport;
+        }
+        self.assign_viewport(index, Some(viewport))?;
         self.refresh_focus();
+        Ok(())
     }
 
     pub(super) fn claim_input(&mut self, surface: &WlSurface, time: u32) -> bool {

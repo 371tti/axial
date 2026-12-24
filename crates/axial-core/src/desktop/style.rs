@@ -17,7 +17,6 @@ pub(crate) struct ViewStyle {
     tabs: TextureRef,
     fill: [u8; 3],
     ink: [u8; 3],
-    pub primary_tag: Option<TextureRef>,
 }
 
 // Consecutive IDs are separated by the golden angle. Opening or closing a
@@ -54,17 +53,12 @@ impl ViewStyle {
         } else {
             [250, 252, 255]
         };
-        // Cache seat0 on the outputs it can cross without rasterizing on motion.
-        let primary_tag = (id == 0 || matches!(icon, ViewportIcon::Physical))
-            .then(|| seat_tag(renderer, family, "seat0", fill, ink))
-            .transpose()?;
         Ok(Self {
             color: [r, g, b],
             cursors: Cursors::new(renderer, fill, ink)?,
             tabs: upload(renderer, tabs(family, name, icon, fill, ink)?)?,
             fill,
             ink,
-            primary_tag,
         })
     }
 

@@ -419,11 +419,6 @@ impl Desktop {
             .map_or(CaptureSource::Virtual(viewport), CaptureSource::Physical)
     }
 
-    pub fn active_output(&self) -> usize {
-        self.output_for(self.active)
-            .expect("active desktop viewport has an output")
-    }
-
     pub fn viewport_mut(&mut self, id: usize) -> &mut Viewport {
         self.views.get_mut(&id).expect("registered viewport")
     }

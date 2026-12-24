@@ -49,6 +49,8 @@ The EventLoop processing boundary provides atomicity. Do not provide atomicity o
 
 ## Input
 
+Axial advertises [physical seats](guide/settings.md#physical-input-seats) as `wl_seat` globals in configuration order at startup. An additional physical seat has no dedicated viewport or control socket. Renaming the primary seat keeps the socket name `axial-seat0.sock`. On device addition or resume, Axial matches udev paths and groups devices into logical libinput seats. Each seat aggregates the first press and last release of a given key or button independently.
+
 WL manages Input Devices, Seats, Serials, Focus, and Grabs. WM decides whether to consume input, focus policy, and Window operations.
 
 Apply `keyboard-shortcuts-inhibit` to the pair of Seat and keyboard-focused Surface, and forward shortcuts including media keys. Keep physical-keyboard VT switching and Axial exit via `Ctrl + Alt + Shift + Esc` on the primary Seat. While inhibition is active, pass `Ctrl + Alt + Esc` to the application.
@@ -86,7 +88,7 @@ When an application enables `text-input-v3` on the source Seat, Axial connects i
 
 For each connection, WL counts the distinct Seats with live `wl_keyboard` and `wl_pointer` objects separately. Binding `wl_seat` alone does not count. Redirect only the device type used on a single Seat. For example, if a client requests all keyboards and one pointer, keys still go to the source keyboard. If each type has a different sole Seat, keep native delivery for both.
 
-For clients that request devices on every Seat but listen to just one, [`single_seat_apps`](guide/settings.md#single-seat-apps) exposes only `seat0`. This does not change the input source or grant permissions.
+For clients that request devices on every Seat but listen to just one, [`single_seat_apps`](guide/settings.md#single-seat-apps) exposes only the primary seat. This does not change the input source or grant permissions.
 
 | Target | Input source |
 |---|---|

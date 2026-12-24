@@ -580,6 +580,7 @@ mod tests {
             mode,
             &Default::default(),
             Default::default(),
+            "seat0",
         )
         .expect("test Wayland control initializes");
         wl.add_output("DP-6-Viewport", mode)

@@ -24,6 +24,7 @@
 | [Appearance](#shell-の配色に合わせる) | **Fixed** ではアクセント色と[非フォーカス枠の色](#非フォーカス枠)を個別に選べます。**Desktop** ではアクセント色が Shell の配色に従います。[角の丸み](#ウィンドウの角丸)も調整できます。色見本や RGB・HEX・HSV・HSL・OKLCH の数値で色を選び、**Copy HEX** で色コードをコピーできます。 |
 | [Motion](#アニメーション) | 所要時間と曲線の 4 座標を調整します。プリセットは Default、Linear、Ease in、Ease out、Ease in-out、Overshoot の 6 種類です。上の矢印はクリックするたびに反対側まで動きます。 |
 | [Viewport](#ウィンドウの起動サイズ) | グリッドの幅と高さ、Mod 押下時の倍率とグリッドの濃さ、新しいウィンドウのサイズと位置、サムネイルの FPS を指定します。幅と高さには WMC の `resize` と同じ単位が使えます。 |
+| [Input seats](#物理入力の-seat) | Seat を追加・改名し、キーボードやマウスの割り当て先を選びます。 |
 | [Keyboard](#キーボードと日本語入力) | IME、キーボードの配列・モデル・バリアント・オプション、キーリピートの開始時間と毎秒の回数を指定します。回数が 0 ならリピートしません。 |
 | [Shortcuts](#ショートカット) | Mod と操作ごとのキーを変更します。移動やフォーカスの欄には修飾キーを、方向キーには各方向のキー名を入力します。 |
 | [Applications](#アプリと起動キー) | 端末、スクリーンショット、[アプリ別の Seat 設定](#single-seat-apps)、アプリ起動・メディア操作・WMC のキー割り当てを変更できます。 |
@@ -95,7 +96,7 @@ axial --check-config
 |---|---|---|
 | [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`grid` |
 | [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
-| [入力](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime`、`preallocated_seats` |
+| [入力](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime`、`physical_seats`、`preallocated_seats` |
 | [外観](#ウィンドウの外観) | `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shaders` | `decorations` |
 | [アニメーション](#アニメーション) | `animation`、`thumbnail_fps` | — |
 | [リモートアクセス](#リモートアクセス) | `mcp`、`rd_server`（起動時に `capture: true` が必要） | `capture` |
@@ -121,7 +122,7 @@ DMS などのデスクトップ通知と標準エラー出力で、反映した�
 single_seat_apps: [/opt/example/bin/editor]
 ```
 
-指定したアプリの新しい接続には `seat0` だけが見えます。クリックや WMC で操作する Seat を切り替えられます。他の Seat の IME 入力欄やクリップボードを使う権限は与えません。
+指定したアプリの新しい接続には主 Seat（既定は `seat0`）だけが見えます。クリックや WMC で操作する Seat を切り替えられます。他の Seat の IME 入力欄やクリップボードを使う権限は与えません。
 
 ### セッションとシェル
 
@@ -348,6 +349,27 @@ float4 decorate(Decoration d) {
 
 経過時間は `animation.duration_ms` を基準にします。動作が終わったときや継続時間が 0 のときは 1 です。色は入力・出力ともにリニア RGB の乗算済みアルファです。枠の関数には内側を含む矩形全体が渡るので、内容を透かす部分では `0.0` を返します。
 
+## 物理入力の Seat
+
+2 人で別々のカーソルとキーボードフォーカスを使うには、**Settings → Input seats** を開きます。
+
+1. **Add seat** で Seat を追加し、名前の欄に `Guest` などと入力します。主 Seat の名前も変更できます。
+2. **Device assignments** で 2 人目のキーボードとマウスの両方に **Guest** を選びます。メディアキーなどが別の行に出る場合は、その行でも選びます。機器を接続した後は **Refresh** で一覧を更新します。
+3. 設定は自動保存されます。次に Axial を起動すると反映されます。各 Seat は主画面から始まり、同じ画面を共有したり、個別に隣の画面へ移ったりできます。
+
+先頭の Seat が主 Seat です。未指定の機器と **Remove** で削除した Seat の機器は主 Seat が受け取ります。名前は半角英数字・`-`・`_` の 1〜32 文字で、重複はできません。`seat0` は主 Seat 専用で、`reserved-` で始まる名前は予約済みです。
+
+```yaml
+physical_seats:
+  - name: Desk
+  - name: Guest
+    devices:
+      - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
+      - /dev/input/by-path/pci-0000:00:14.0-usb-0:3:1.0-event-mouse
+```
+
+パスは例です。設定画面で選ぶと、接続ポートを示す `by-path` を優先し、なければ `by-id` を保存します。`by-path` の場合は同じポートへ接続してください。未接続でも保存した割り当ては残ります。安定したパスがない機器は主 Seat で使えます。
+
 ## キーボードと日本語入力
 
 **Keyboard** で **Choose** を押すと、この環境の XKB に登録された候補を選べます。名前やコード（`Japanese`、`jp106` など）を入力し、**↑ / ↓** と **Enter** またはクリックで選びます。コードの直接入力もできます。
@@ -479,7 +501,7 @@ wlr-randr --output DP-6-Viewport --transform 270 --pos -2160,0
 
 位置と回転は出力名ごとに `$XDG_STATE_HOME/axial/outputs.json`（通常は `~/.local/state/axial/outputs.json`）に保存され、再起動や再接続後も復元されます。初期配置に戻すには Axial の終了後にこのファイルを削除します。画面の並べ替えで World 上のカメラは移動しません。
 
-すべての物理画面で seat0 を共有し、ポインタを上下左右の接している辺から移すと移動先のカメラを Mod で操作できます。操作中と Grab 中は移動しません。パネルとそのポップアップは Shell が指定した出力に表示します。出力を省略した場合は主画面に表示します。画面共有は出力ごとに選べます。端子を外すと Viewport を保持したまま wl_output を解除し、パネルとその出力の画面共有を閉じます。再接続したら、共有先を選び直してください。
+各物理 Seat のポインタを上下左右の接している辺から移すと移動先のカメラを Mod で操作できます。操作中と Grab 中は移動しません。パネルとそのポップアップは Shell が指定した出力に表示します。出力を省略した場合は主画面に表示します。画面共有は出力ごとに選べます。端子を外すと Viewport を保持したまま wl_output を解除し、パネルとその出力の画面共有を閉じます。再接続したら、共有先を選び直してください。
 
 自動検出時は、起動時に開いたどのカードでも、空き端子につないだ画面を右端に追加します。明示指定時は指定した端子だけを使用します。再接続時は起動時と同じ条件で表示モードを選び直します。明示した Hz に対応しない端子は停止したままになります。仮想画面のサイズは起動時のままです。詳細は[物理出力の仕様](../outputs.md)を参照してください。
 

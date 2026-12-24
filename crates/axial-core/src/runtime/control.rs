@@ -155,7 +155,7 @@ impl<W: WindowManager> Runtime<W> {
         for (&id, view) in &mut self.desktop.views {
             view.style = ViewStyle::new(&self.renderer, id, &view.name, view.icon, style)?;
         }
-        for index in 1..self.controls.seats.len() {
+        for index in 0..self.controls.seats.len() {
             let seat = &self.controls.seats[index];
             self.controls.seats[index].tag = self.seat_tag(seat, seat.viewport)?;
         }
@@ -188,6 +188,34 @@ impl<W: WindowManager> Runtime<W> {
         Ok(id)
     }
 
+    fn register_seat(
+        &mut self,
+        name: String,
+        viewport: Option<usize>,
+        keyboard: &KeyboardConfig,
+    ) -> Result<usize> {
+        let index = self.controls.seats.len();
+        // WaylandControl and the WM already own the primary seat.
+        if index != 0 {
+            self.control.add_seat(&name, keyboard)?;
+            self.inputs.push(crate::input::Input::new(
+                keyboard.repeat_delay_ms,
+                keyboard.repeat_rate,
+            ));
+            self.wm.add_seat();
+        }
+        self.controls.seats.push(Agent {
+            name,
+            owner: None,
+            viewport: None,
+            pointer: self.desktop.pointer,
+            cursor: CursorImageStatus::default_named(),
+            tag: None,
+        });
+        self.assign_viewport(index, viewport)?;
+        Ok(index)
+    }
+
     pub(super) fn register_controls(
         &mut self,
         event_loop: &EventLoop<'_, Self>,
@@ -197,6 +225,9 @@ impl<W: WindowManager> Runtime<W> {
         capture: bool,
         headless: bool,
     ) -> Result<()> {
+        for index in 0..self.physical_seats.len() {
+            self.register_seat(self.physical_seats[index].name.clone(), Some(0), keyboard)?;
+        }
         if !capture && names.is_empty() && reserved == 0 {
             return Ok(());
         }
@@ -211,7 +242,12 @@ impl<W: WindowManager> Runtime<W> {
         if primary_input && !headless {
             return Err("--agent seat0 requires --headless".into());
         }
-        let mut unique = HashSet::new();
+        let mut unique: HashSet<_> = self
+            .physical_seats
+            .iter()
+            .map(|seat| seat.name.as_str())
+            .filter(|&name| name != "seat0")
+            .collect();
         for name in names {
             if (capture && name == "views")
                 || (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
@@ -240,54 +276,24 @@ impl<W: WindowManager> Runtime<W> {
                 });
             }
         })?;
-        let secondary = names
-            .iter()
-            .map(String::as_str)
-            .filter(|&name| name != "seat0");
-        let pool_start = 1 + secondary.clone().count();
-        self.controls.pool_start = (reserved > 0).then_some(pool_start);
-        let fixed = std::iter::once("seat0").chain(secondary).map(String::from);
-        let pool = (1..=reserved).map(|n| format!("reserved-{n}"));
-        for (index, name) in fixed.chain(pool).enumerate() {
-            let pooled = index >= pool_start && reserved > 0;
-            let viewport = if index == 0 || pooled {
-                (index == 0).then_some(0)
-            } else {
-                if self.desktop.viewport_id(&name).is_some() {
-                    return Err(format!("agent name conflicts with viewport {name:?}").into());
-                }
-                let id = self.create_viewport(&name, self.desktop.size, ViewportIcon::Virtual)?;
-                Some(id)
-            };
-            self.controls.seats.push(Agent {
-                name: name.clone(),
-                owner: None,
-                viewport: None,
-                pointer: self.desktop.pointer,
-                cursor: CursorImageStatus::default_named(),
-                tag: None,
-            });
-            if index != 0 {
-                self.control.add_seat(&name, keyboard)?;
+        if capture || primary_input {
+            self.listen(event_loop, &tx, "seat0", 0..1, !primary_input)?;
+        }
+        for name in names.iter().filter(|s| *s != "seat0") {
+            if self.desktop.viewport_id(name).is_some() {
+                return Err(format!("agent name conflicts with viewport {name:?}").into());
             }
-            self.assign_viewport(index, viewport)?;
-            if index != 0 {
-                self.inputs.push(crate::input::Input::new(
-                    keyboard.repeat_delay_ms,
-                    keyboard.repeat_rate,
-                ));
-                self.wm.add_seat();
-                if index > pool_start {
-                    continue;
-                }
-            } else if !capture && !primary_input {
-                continue;
+            let id = self.create_viewport(name, self.desktop.size, ViewportIcon::Virtual)?;
+            let index = self.register_seat(name.clone(), Some(id), keyboard)?;
+            self.listen(event_loop, &tx, name, index..index + 1, false)?;
+        }
+        if reserved > 0 {
+            let start = self.controls.seats.len();
+            self.controls.pool_start = Some(start);
+            for n in 1..=reserved {
+                self.register_seat(format!("reserved-{n}"), None, keyboard)?;
             }
-            let readonly = index == 0 && !primary_input;
-            let pooled = index == pool_start;
-            let name = if pooled { "pool" } else { &name };
-            let count = if pooled { reserved } else { 1 };
-            self.listen(event_loop, &tx, name, index..index + count, readonly)?;
+            self.listen(event_loop, &tx, "pool", start..start + reserved, false)?;
         }
         if capture {
             self.listen(event_loop, &tx, "views", 0..0, false)?;
@@ -352,11 +358,8 @@ impl<W: WindowManager> Runtime<W> {
         }
     }
 
-    fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) -> Result<()> {
-        if index != 0 {
-            self.controls.seats[index].tag =
-                self.seat_tag(&self.controls.seats[index], viewport)?;
-        }
+    pub(super) fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) -> Result<()> {
+        self.controls.seats[index].tag = self.seat_tag(&self.controls.seats[index], viewport)?;
         self.controls.seats[index].viewport = viewport;
         self.desktop.dirty |= Damage::WM;
         self.control
@@ -489,7 +492,7 @@ impl<W: WindowManager> Runtime<W> {
 
     pub(super) fn seat_label(&self, index: usize) -> String {
         if index == 0 {
-            return "seat0".into();
+            return self.physical_seats[0].name.clone();
         }
         let seat = &self.controls.seats[index];
         match &seat.owner {
@@ -568,13 +571,26 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(crate) fn input_target(&self) -> (usize, [f64; 2]) {
-        let index = self.control.selected_seat();
+        self.seat_target(self.control.selected_seat())
+    }
+
+    fn seat_target(&self, index: usize) -> (usize, [f64; 2]) {
         let pointer = if index == 0 {
             self.desktop.pointer
         } else {
             self.controls.seats[index].pointer
         };
         (self.seat_viewport(index), pointer)
+    }
+
+    pub(super) fn draw_lock(&self, output: usize) -> DrawList {
+        let id = self.desktop.outputs[output].viewport;
+        let pointers = (0..self.physical_seats.len()).filter_map(|index| {
+            let (viewport, pointer) = self.seat_target(index);
+            (viewport == id).then_some(pointer)
+        });
+        self.desktop
+            .draw_lock(self.control.lock_surface(output), pointers)
     }
 
     pub(crate) fn set_pointer(&mut self, position: [f64; 2]) {
@@ -590,7 +606,7 @@ impl<W: WindowManager> Runtime<W> {
         *pointer = position;
     }
 
-    pub(super) fn render_layout(&self, id: usize, now: Instant) -> Layout {
+    pub(crate) fn render_layout(&self, id: usize, now: Instant) -> Layout {
         self.wm
             .layout(&self.desktop.view_for(&self.control, id), now)
     }
@@ -673,7 +689,7 @@ impl<W: WindowManager> Runtime<W> {
             desktop.active,
             desktop.pointer,
             &desktop.cursor,
-            desktop.views[&desktop.active].style.primary_tag.as_ref(),
+            seats.first().and_then(|s| s.tag.as_ref()),
             self.inputs[0].cursor_motion,
         );
         let others = seats
@@ -735,7 +751,8 @@ impl<W: WindowManager> Runtime<W> {
         let pooled = self.controls.pool_start.is_some_and(|start| index >= start);
         if pooled && seat.owner.is_none() && !line.is_empty() {
             let name = line.strip_prefix("claim ").unwrap_or("");
-            let reply = if !valid_name(name)
+            let reply = if name == "seat0"
+                || !valid_name(name)
                 || self
                     .controls
                     .seats

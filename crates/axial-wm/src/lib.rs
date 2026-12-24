@@ -475,8 +475,8 @@ impl WindowManager for AxialWm {
             .push(Interaction::new(self.seats[0].bindings.clone()));
     }
 
-    fn can_switch_viewport(&self) -> bool {
-        !self.seats[0].bindings.mod_held() && self.seats[0].gesture.drag.is_none()
+    fn can_switch_viewport(&self, seat: usize) -> bool {
+        !self.seats[seat].bindings.mod_held() && self.seats[seat].gesture.drag.is_none()
     }
 
     fn shaders(&self) -> &[ShaderSource] {

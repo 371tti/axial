@@ -66,7 +66,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - 各物理 Output は独立した Viewport を通して、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。
 - Output ごとに `wl_output` を公開する。Output の有効化・無効化・Mode 変更は対象 Output の所有資源だけを更新し、別 Output の Scanout を停止しない。
 - Output の Refresh Rate はその Output の描画期限にだけ適用する。異なる周期の Output を単一の共通 FrameClock に揃えず、待機中の Output に描画を強制しない。
-- 物理画面は `seat0` を共有する。ポインタが上下左右の共有辺を越えると、その位置で接する画面へ入力先を移す。隣の画面がない部分では端に留める。Grab 中と Mod 操作中は画面を移らない。
+- 各物理 Seat は主画面から開始する。Seat ごとにポインタが上下左右の共有辺を越えると、その位置で接する画面へ入力先を移す。隣の画面がない部分では端に留める。Grab 中と Mod 操作中は画面を移らない。
 - 複数 Output の GPU 描画と KMS 提出は Output ごとに独立した所有状態を持つ。共有 Queue は Submit を直列化するが、他 Output の PageFlip 完了を待って対象 Output の期限処理を止めない。
 
 ## 実画面の配置

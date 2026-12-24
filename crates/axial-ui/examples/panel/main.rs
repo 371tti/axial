@@ -49,6 +49,7 @@ fn settings_page(name: &str) -> Option<Page> {
         "session" => Some(Page::Session),
         "viewport" => Some(Page::Viewport),
         "keyboard" => Some(Page::Keyboard),
+        "seats" => Some(Page::Seats),
         "remote" => Some(Page::Remote),
         "graphics" => Some(Page::Graphics),
         "shaders" => Some(Page::Shaders),
@@ -82,6 +83,17 @@ fn preview(initial: &str) -> Div {
             initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
             initial_position: Default::default(),
             thumbnail_fps: None,
+            physical_seats: vec![
+                Default::default(),
+                axial_core::PhysicalSeat {
+                    name: "Guest".into(),
+                    devices: axial_core::input_devices()
+                        .expect("input inventory")
+                        .into_keys()
+                        .take(2)
+                        .collect(),
+                },
+            ],
             keyboard: Default::default(),
             terminal: vec!["konsole".into(), "--separate".into()],
             single_seat_apps: vec![],

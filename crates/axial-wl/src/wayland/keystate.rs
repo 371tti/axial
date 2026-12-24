@@ -1,4 +1,4 @@
-//! KDE keystate has no Seat argument. Only the launched shell sees seat0's LEDs.
+//! KDE keystate has no Seat argument. Only the launched shell sees the primary seat's LEDs.
 use super::{ProtocolState, is_shell};
 use smithay::{
     input::keyboard::LedState,

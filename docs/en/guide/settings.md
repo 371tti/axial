@@ -24,6 +24,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Appearance](#follow-the-shell-colors) | **Fixed** lets you choose the accent and [unfocused border color](#unfocused-border) separately. **Desktop** follows the shell accent. You can also adjust [corner rounding](#window-corners). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
 | [Motion](#animation) | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
 | [Viewport](#initial-window-size) | Set grid cell dimensions, zoom and grid opacity while holding Mod, initial window size and placement, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
+| [Input seats](#physical-input-seats) | Add or rename seats and assign keyboards and pointers. |
 | [Keyboard](#keyboard-and-japanese-input) | Choose the IME, layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
@@ -95,7 +96,7 @@ The table shows when changes to `config.yaml` take effect. Axial applies live ch
 |---|---|---|
 | [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `grid` |
 | [Applications and shell](#launching-the-shell-and-applications) | `terminal` | `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland` |
-| [Input](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime`, `preallocated_seats` |
+| [Input](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime`, `physical_seats`, `preallocated_seats` |
 | [Appearance](#window-appearance) | `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shaders` | `decorations` |
 | [Animation](#animation) | `animation`, `thumbnail_fps` | — |
 | [Remote access](#remote-access) | `mcp`, `rd_server` (requires `capture: true` at startup) | `capture` |
@@ -121,7 +122,7 @@ In the configuration file, list the absolute paths of the executables.
 single_seat_apps: [/opt/example/bin/editor]
 ```
 
-New connections from listed apps see only `seat0`. Clicking or using WMC can switch which Seat controls the app. This setting grants no access to another Seat's IME text field or clipboard.
+New connections from listed apps see only the primary seat (initially `seat0`). Clicking or using WMC can switch which Seat controls the app. This setting grants no access to another Seat's IME text field or clipboard.
 
 ### Session and shell
 
@@ -348,6 +349,27 @@ float4 decorate(Decoration d) {
 
 Elapsed fractions use `animation.duration_ms` and equal 1 after the transition or when duration is zero. Input and output colors use linear RGB with premultiplied alpha. A border shader covers the entire rectangle, so return `0.0` wherever the content should show through.
 
+## Physical input seats
+
+Open **Settings → Input seats** to give two people independent pointers and keyboard focus.
+
+1. Click **Add seat** and enter a name such as `Guest`. You can also rename the primary seat.
+2. Under **Device assignments**, select **Guest** for both the second keyboard and its mouse. If media keys appear separately, assign that row too. Click **Refresh** after connecting devices.
+3. Changes save automatically and take effect the next time Axial starts. Each seat starts on the primary display. Seats can share a display or move to adjacent displays independently.
+
+The first seat is the primary seat. It receives unassigned devices and devices from seats you **Remove**. Use unique names of 1–32 ASCII letters, digits, hyphens or underscores. Only the primary seat can use `seat0`. Names starting with `reserved-` are reserved.
+
+```yaml
+physical_seats:
+  - name: Desk
+  - name: Guest
+    devices:
+      - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
+      - /dev/input/by-path/pci-0000:00:14.0-usb-0:3:1.0-event-mouse
+```
+
+The paths above are examples. Settings prefers the port-specific `by-path` link and uses `by-id` when no port link exists. Reconnect a device assigned by port to the same port. Saved assignments remain visible while devices are disconnected. Devices without stable paths use the primary seat.
+
 ## Keyboard and Japanese Input
 
 On **Keyboard**, select **Choose** to browse the system XKB registry. Search by name or code (such as `Japanese` or `jp106`), then click a result or use **↑ / ↓** and **Enter**. You can also type codes directly.
@@ -479,7 +501,7 @@ Negative coordinates place displays to the left or above. Keep all outputs enabl
 
 Axial saves positions and rotations by output name in `$XDG_STATE_HOME/axial/outputs.json` (normally `~/.local/state/axial/outputs.json`) and restores them on restart or reconnect. To reset the layout, exit Axial and delete that file. Rearranging displays leaves the cameras in place in the World.
 
-All physical displays share seat0. Move the pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
+Each physical seat can move its pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
 
 In automatic mode, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 

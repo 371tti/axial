@@ -466,7 +466,8 @@ mod tests {
             height: 2160,
             refresh_millihz: 60000,
         };
-        let mut server = WaylandControl::new("A", mode, &Default::default(), Default::default())?;
+        let mut server =
+            WaylandControl::new("A", mode, &Default::default(), Default::default(), "seat0")?;
         server.enable_output_management(file.clone(), Default::default());
         server.add_output("B", mode)?;
         let client = thread::spawn(move || {

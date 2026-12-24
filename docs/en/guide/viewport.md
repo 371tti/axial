@@ -12,6 +12,8 @@ Hold **Mod** to reveal the other viewports. In this example **Iris** operates **
 
 The robot marks a viewport created by MCP. A monitor marks a physical display, a monitor with an arrow marks RD, and overlapping squares mark other virtual displays. Sharing an existing viewport keeps its icon.
 
+[Assign physical keyboards and pointers](settings.md#physical-input-seats) to use independent pointers on the same display. Physical seats do not consume spare seats for RD or MCP.
+
 For GUI applications that discover seats only at startup, `preallocated_seats: 2` advertises two spare seats. The default is one. Reserving seats neither creates more shared screens nor limits the number of viewports.
 
 ## axial-mcp

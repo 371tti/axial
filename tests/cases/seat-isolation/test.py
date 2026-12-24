@@ -1,4 +1,7 @@
 def test(axial):
+    # Local seat names are never agent sockets.
+    for name in ("Desk", "Guest"):
+        assert not (axial.runtime / f"axial-{name}.sock").exists()
     alice, bob = axial.seat("alice"), axial.seat("bob")
     before = bob.info()
     alice.command("pan -80 48")

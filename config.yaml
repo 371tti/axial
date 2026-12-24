@@ -39,6 +39,14 @@ mcp_defaults:
 # rd_server: 127.0.0.1  # Set a listen IP to start the server. 0.0.0.0 listens on all IPv4 interfaces.
 
 # Input devices
+# The first seat receives all unassigned devices. Edit in Settings > Input seats.
+# Names and assignments take effect on the next Axial start.
+physical_seats:
+  - name: seat0
+  # - name: Guest
+  #   devices:
+  #     - /dev/input/by-path/pci-0000:00:14.0-usb-0:2:1.0-event-kbd
+  #     - /dev/input/by-path/pci-0000:00:14.0-usb-0:3:1.0-event-mouse
 single_seat_apps: []    # Absolute executable paths to expose one wl_seat on new connections
 keyboard:
   layout: jp             # Use jp for Japanese or us for US English
