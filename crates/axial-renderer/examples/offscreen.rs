@@ -5,7 +5,7 @@ use std::{error::Error, rc::Rc};
 
 use axial_renderer::{
     BezierSample, Content, Decoration, DrawItem, FADE_SHADER, FULL_UV as UV, GRID_SHADER,
-    RenderTargetId, Renderer, ShaderId, ShaderSource, TextureFormat, TextureRef, Transition,
+    RenderTargetId, Renderer, ShaderSource, TextureFormat, TextureRef, Transition,
 };
 
 fn quad(texture: TextureRef, x: f32) -> DrawItem {
@@ -40,16 +40,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
         quad(overlay, 0.),
         DrawItem {
-            rect: [2880., 0., 960., 1080.],
-            clip: None,
-            uv: UV,
-            content: Content::Solid([1.; 4]),
             shader,
             parameters: [0.5, 1., 0., 0.],
             transition: Some(Transition {
                 from: [2880., 0., 960., 1080.],
                 easing: BezierSample { t: 0., y: [1., 1.] },
             }),
+            ..DrawItem::new([2880., 0., 960., 1080.], Content::Solid([1.; 4]))
         },
     ];
 
@@ -117,12 +114,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         (1., [0., 0.5], [1200, 600, 600, 600]),
     ] {
         let item = DrawItem {
-            rect: [1200., 600., 600., 600.],
-            clip: None,
-            uv: UV,
-            content: Content::Solid([1.; 4]),
-            shader: ShaderId::DEFAULT,
-            parameters: [0.; 4],
             transition: Some(Transition {
                 from: [400., 200., 1000., 200.],
                 easing: BezierSample {
@@ -130,6 +121,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     y: control_y,
                 },
             }),
+            ..DrawItem::new([1200., 600., 600., 600.], Content::Solid([1.; 4]))
         };
         let pixels = renderer.render_offscreen(&mut source_state, target, &[item], progress)?;
         let sample = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 3840 + x];
@@ -152,13 +144,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // The brighter intersections and thin lines must track independent pitches.
     let grid = DrawItem {
-        clip: None,
-        rect: [0., 0., 3840., 2160.],
-        uv: UV,
-        content: Content::Decoration(Decoration::solid([0.018, 0.033, 0.055, 0.06])),
         shader: grid_shader,
         parameters: [4., -8., 64., 48.],
-        transition: None,
+        ..DrawItem::new(
+            [0., 0., 3840., 2160.],
+            Content::Decoration(Decoration::solid([0.018, 0.033, 0.055, 0.06])),
+        )
     };
     let pixels = renderer.render_offscreen(&mut source_state, target, &[grid], 0.)?;
     let blue = |x: usize, y: usize| pixels[(y * 3840 + x) * 4];
@@ -247,9 +238,15 @@ fn check_occlusion(
 ) -> Result<(), Box<dyn Error>> {
     let mut scene = axial_renderer::Composition::default();
     let mut world = axial_renderer::Occlusion::default();
+    // The foreground uses alpha-capable buffers and declares an opaque interior.
+    let front =
+        renderer.upload_texture(1, 1, TextureFormat::Argb8888Premultiplied, &[0, 0, 0, 255])?;
     let mut items = vec![
         DrawItem::new([40., 12., 2., 16.], Content::Solid([1.; 4])),
-        DrawItem::new([40., 8., 30., 24.], Content::Solid([0., 0., 0., 1.])),
+        DrawItem {
+            opaque: Some([[0., 0., 1., 1.]].into()),
+            ..DrawItem::new([40., 8., 30., 24.], Content::Texture(front, 1.))
+        },
     ];
     let mut previous = None;
     for step in 0..6 {

@@ -105,6 +105,7 @@ impl DrawItem {
     fn placement(&self) -> Placement {
         Placement {
             rect: self.rect,
+            opaque: self.opaque.clone(),
             clip: self.clip,
             uv: self.uv,
             transition: self.transition,
@@ -169,6 +170,7 @@ impl Placement {
         if *old == texture.history.revision
             || a != b
             || self.rect != item.rect
+            || self.opaque != item.opaque
             || self.clip != item.clip
             || self.uv != item.uv
             // A changed edge texel can affect an entire extended strip.
@@ -222,8 +224,6 @@ impl Layer {
 pub(super) struct Area(pub(super) [u32; 4]);
 
 impl Area {
-    const EMPTY: Self = Self([0; 4]);
-
     fn union(self, other: Self) -> Self {
         let [l, t, r, b] = self.0;
         let [x, y, u, v] = other.0;

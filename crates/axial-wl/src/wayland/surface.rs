@@ -92,10 +92,43 @@ pub struct SurfaceCommit {
     /// Half-open texel bounds. An empty list requires a full update on attach.
     pub damage: smallvec::SmallVec<[[u32; 4]; 1]>,
     pub opacity: f32,
-    pub blur: Option<Arc<RegionAttributes>>,
+    /// Disjoint rectangles normalized to the committed logical surface.
+    pub opaque: Vec<[f32; 4]>,
+    pub blur: Vec<[f32; 4]>,
     pub size: Option<[u32; 2]>,
     pub uv: [[f32; 2]; 4],
     pub delta: Option<Point<i32, Logical>>,
+}
+
+// Normalize once per commit. Bound the work for adversarial, highly fragmented regions.
+fn normalized_region(region: &RegionAttributes, size: [u32; 2]) -> Vec<[f32; 4]> {
+    use smithay::{utils::Rectangle, wayland::compositor::RectangleKind};
+    let bounds = Rectangle::from_size((size[0] as i32, size[1] as i32).into());
+    let mut rects = Vec::new();
+    for &(kind, rect) in &region.rects {
+        let Some(part) = bounds.intersection(rect) else {
+            continue;
+        };
+        rects = Rectangle::subtract_rects_many_in_place(rects, [part]);
+        if matches!(kind, RectangleKind::Add) {
+            rects.push(part);
+        }
+        if rects.len() > 256 {
+            return Vec::new();
+        }
+    }
+    let [w, h] = size.map(|n| n as f32);
+    rects
+        .into_iter()
+        .map(|r| {
+            [
+                r.loc.x as f32 / w,
+                r.loc.y as f32 / h,
+                r.size.w as f32 / w,
+                r.size.h as f32 / h,
+            ]
+        })
+        .collect()
 }
 
 struct FrameCallback(WlCallback);
@@ -317,11 +350,18 @@ impl CompositorHandler for ProtocolState {
             if info.alpha_multiplier.replace(alpha) != alpha {
                 changed = true;
             }
+            let regions = |region: Option<&RegionAttributes>| {
+                region
+                    .zip(size)
+                    .filter(|_| changed)
+                    .map_or_else(Vec::new, |(r, size)| normalized_region(r, size))
+            };
             Some((
                 SurfaceCommit {
                     surface: surface.clone(),
                     opacity: alpha,
-                    blur: changes.blur.clone(),
+                    opaque: regions(attrs.opaque_region.as_ref()),
+                    blur: regions(changes.blur.as_deref()),
                     damage: size
                         .zip(buffer)
                         .map(|(size, buffer)| {
@@ -606,6 +646,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     }
                     if let Some(opaque) = pending.opaque.take() {
                         attrs.opaque_region = opaque;
+                        pending.changed = true;
                     }
                     if let Some(input) = pending.input.take() {
                         attrs.input_region = input;

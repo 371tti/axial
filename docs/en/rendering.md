@@ -86,7 +86,8 @@ Clip old and new bounds to the logical output and round outwards. Retain up to 3
 
 [Occlusion culling](../../crates/axial-renderer/src/damage/visibility.rs) retains each item's visible region in paint order after subtracting opaque foreground pixels. Use this region both to clip content changes on stationary quads and to select draw commands. Repaint both footprints when an item moves. Keep tracking image revisions while hidden so that newly exposed pixels show the latest content.
 
-- Only fully opaque solid colors and XRGB textures at full opacity with the default shader can hide other items. Round inwards and preserve corner boxes and moving edges. Exclude covers overlapping inputs of earlier blurs. Keep a visible rectangle intact if splitting it would exceed the limit.
+- With the default shader at full opacity, solid colors and XRGB textures cover their whole rectangle. ARGB textures cover only the regions the client declares with `wl_surface.set_opaque_region`. Changes and removals take effect with the surface commit, even without a new buffer attachment.
+- Round covers inwards. Preserve corner boxes, moving edges and boundaries where downsampling can mix in transparent pixels. Exclude covers overlapping inputs of earlier blurs. Keep a visible rectangle intact if splitting it would exceed the limit.
 - Unit-scale Viewports share geometry only. Normalize projected integer coordinates and compare bounds and opaque interiors in paint order. Recompute regions affected by placement changes on demand. Handle one moving cover separately at its current position. Other scales and individual Window captures keep local geometry.
 - Keep images per target and histories per source. Occlusion does not change [frame callbacks](frames.md) or idle inhibition.
 

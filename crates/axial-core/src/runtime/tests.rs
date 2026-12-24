@@ -1534,6 +1534,45 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     assert_eq!(pixels[0], [0, 0, 255, 255]);
     assert_eq!(pixels[4], [0, 255, 0, 255]);
     assert_eq!(pixels[7], [255, 0, 0, 255]);
+
+    // A rotated ARGB child covers an updating strip. Region-only commits
+    // (including removal) must take effect with the parent, in surface space.
+    let region = comp.create_region(&qh, ());
+    region.add(0, 0, 1, 2);
+    let mut composition = axial_renderer::Composition::default();
+    let mut check = |rt: &Runtime<FixedLayout>, expected: &[[u32; 4]]| -> Result<()> {
+        use axial_renderer::{Content, DrawItem};
+        let target = RenderTargetId::FIRST;
+        let mut items = rt.desktop.draw(&layout)?.items;
+        items[0] = DrawItem::new(items[1].rect, Content::Solid([1.; 4]));
+        let from = composition
+            .prepare(&rt.renderer, target, &items, None)
+            .revision;
+        items[0].content = Content::Solid([0., 0., 0., 1.]);
+        let frame = composition.prepare(&rt.renderer, target, &items, None);
+        assert_eq!(frame.capture_damage(Some(from)).as_slice(), expected);
+        Ok(())
+    };
+    child.set_opaque_region(Some(&region));
+    child.commit();
+    sync(&mut client, &mut server)?;
+    check(&server, &[[11, 10, 15, 18]])?;
+    root.commit();
+    sync(&mut client, &mut server)?;
+    check(&server, &[])?;
+    region.subtract(0, 1, 1, 1);
+    child.set_opaque_region(Some(&region));
+    region.destroy();
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    check(&server, &[[11, 14, 15, 18]])?;
+    child.set_opaque_region(None);
+    child.commit();
+    root.commit();
+    sync(&mut client, &mut server)?;
+    check(&server, &[[11, 10, 15, 18]])?;
+
     // Two opaque areas together hide the entire tree. Leaving a strip visible
     // must restore inhibition, independently of the render list.
     for left in [0., 12.] {

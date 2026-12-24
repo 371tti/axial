@@ -331,3 +331,11 @@ When a window is completely covered, its changed pixels can remain pending indef
 - GPU p95 improved in every pair for partial coverage and motion. Motion CPU recording p95 rose from 255 to 264 µs. Notification p95 differences varied from −120 to +91 µs for partial coverage and −59 to +61 µs for motion.
 
 **Decision.** Keep the change for reduced transfer and drawing under occlusion. Across 24 intervals per version, board energy was 2,260.17 → 2,254.77 J over about 54.4 seconds each. Paired energy differences changed sign in every scenario, so energy savings remain unconfirmed. Access to CPU package energy was unavailable. Latency to a physical display remains unmeasured.
+
+<a id="occlusion-argb"></a>
+
+### Opaque regions on ARGB surfaces
+
+On an RTX 4070 SUPER with a development build running headless at 1280×720 and 60 Hz, we replaced the foreground client in `damage-occluded` with Axial Settings. The Wayland trace confirmed an ARGB DMA-BUF and a full-surface `set_opaque_region`. The SHM client behind it updated an 880×500 px rectangle at (200, 110) 30 times.
+
+At `1c3b758`, each update redrew 442,764 px, uploaded 1,760,000 B and issued 6 draw calls. With the declared opaque region included in occlusion culling, all three counts fell to zero on every update. Both runs still submitted 30 times. Video decoding and power consumption were outside this measurement.
