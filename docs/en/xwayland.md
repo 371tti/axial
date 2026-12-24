@@ -6,9 +6,11 @@
 
 ## First milestone
 
-**X11 apps should open and respond normally. Viewing a Window from another Viewport must preserve its position, resolution and input destination.** Run one Xwayland server per session. X11 sees one display and accepts input from one Seat at a time. Axial retains its existing displays and Seats.
+**The first milestone must support everyday work across X11 and Wayland apps.** Viewing a Window from another Viewport must preserve its position, resolution and input destination.
 
-Cover application launch and close, move, resize, fullscreen and restore, menus, keyboard and mouse input. Defer clipboard, PRIMARY and drag and drop across X11 and Wayland, custom IME integration, on-demand Xwayland startup and automatic server restart.
+In addition to launch and close, move, resize, fullscreen and restore, menus, keyboard and mouse input, require **Japanese input, bidirectional copy and paste, and middle-click paste of selected text**.
+
+Run one Xwayland server per session. X11 sees one display and accepts input from one Seat at a time. Axial retains its existing displays and Seats.
 
 ### Observations
 
@@ -74,6 +76,22 @@ One Seat at a time controls each X server. This restriction spans different X11 
 - Finish leave on the old route before enter on the new one. Use X11Surface keyboard handling for X focus and `WM_TAKE_FOCUS`, avoiding duplicate wl_surface events. On lock, disconnect or target destruction, release affected held input and constraints. Relative motion and pointer lock follow the source Seat.
 - Use verified launch context and parentage for placement. Send close to the individual X Window. Reject forced disconnect and kill for X11 in the first milestone to protect the shared server and unrelated apps.
 
+### Clipboard and primary selection
+
+Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to Smithay’s XWM. Keep `CLIPBOARD` and `PRIMARY` independent. Require UTF-8 text including Japanese and PNG images for the clipboard, and selected text for the primary selection.
+
+- When an X11 app copies, offer its formats to the controlling Seat. In the reverse direction, announce available formats when that Seat focuses X11 or changes its selection. Transfer only the requested format through a file descriptor on paste. Suppress echoes to the source. The Shell continues to manage history.
+- After the same Seat switches focus from X11 to Wayland, pasting still works while the X11 source is valid. An X11 request to read a Wayland selection requires X11 focus and read access on the controlling Seat.
+- On handoff, lock or disconnection of the controlling Seat, or Xwayland exit, withdraw the offers published by the XWM. Never redirect old requests to a new Seat. Preserve selections owned by Wayland apps. Applications on a shared X server are not isolated from each other.
+
+### Japanese input
+
+Reuse the [application launcher’s IME settings](../../crates/axial-core/src/runtime/clients.rs). Preserve [per-Seat IME handling](wayland.md#ime-seat) for Wayland apps. Provide X11 apps with the environment for GTK and Qt input modules and XIM.
+
+- For `ime: fcitx5`, set `XMODIFIERS=@im=fcitx` following [Fcitx5’s X11 guidance](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland). Once the XWM is ready, use [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) if the running Fcitx5 instance has no connection to Axial’s DISPLAY. Leave other sessions connected.
+- For `ime: ibus`, set `XMODIFIERS=@im=ibus`. For `ime: inherit`, preserve inherited input settings. Use the same DISPLAY and IME settings for direct launches and private D-Bus activation.
+- Do not send keys routed to X11 through the Wayland IME a second time. Position X11 candidate windows relative to the input Window even across processes, preserving keyboard focus. On a change of controlling Seat or input target, notify the previous target of focus loss. Never transfer preedit text to a new target. XIM and toolkit input modules may share input modes across Seats.
+
 ## Startup and failures
 
 - With `xwayland: false`, start nothing. When enabled, the prototype starts [Smithay 0.7.0 XWayland::spawn](https://docs.rs/smithay/0.7.0/src/smithay/xwayland/xserver.rs.html) at session startup. Smithay reserves DISPLAY and the listeners, replacing the existing early bind.
@@ -89,8 +107,10 @@ On hardware, verify that both applications use X11. Compare the same actions aga
 
 | Target | Expected behavior |
 |---|---|
-| Discord | After moving and resizing, menu items respond where they appear and typing works. The app can close and reopen |
+| Discord | After moving and resizing, menu items respond where they appear. The app can close and reopen |
+| Japanese input | In Discord and an XIM application, toggle Japanese input repeatedly with the Hankaku/Zenkaku key. After moving the Window, select candidates near the input field, commit and cancel. Switching focus during composition never commits text to another field |
+| Copy and paste | Paste Japanese text and PNGs in both directions between X11 and Wayland. Paste a screenshot into Discord. Middle-click pasting selected text leaves the clipboard unchanged |
 | Endfield | Keyboard and relative mouse input work after fullscreen changes and switching back from another app. Losing focus releases pointer lock |
-| Landscape and portrait 4K displays plus MCP | Starting and ending observation leaves display and local input unchanged. Explicitly transferring control and returning it leaves no stuck or duplicate input |
+| Landscape and portrait 4K displays plus MCP | Starting and ending observation leaves display and local input unchanged. Transferring control and returning it leaves no stuck or duplicate input and grants no access to another Seat’s Wayland clipboard |
 
-Evaluate misalignment and input freezes separately. Decide whether to replace Satellite after reviewing these results and the impact of missing features.
+Evaluate misalignment and input freezes separately. Handle drag and drop across X11 and Wayland separately. Decide whether to replace Satellite after reviewing these results and the impact on everyday use.
