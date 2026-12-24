@@ -4,11 +4,10 @@ use anti_webui_md3e::components::radio_button;
 pub(super) fn section(draft: Draft) -> Div {
     let refresh = signal(());
     let header = row()
+        .flex_wrap()
         .gap(12_f32)
-        .child(description(
-            "Choose a renderer",
-            "Changes apply the next time Axial starts.",
-        ))
+        .child(restart_badge())
+        .child(div().flex_1())
         .child(reset(draft, |p, _| p.gpu.is_some(), |p, _| p.gpu = None))
         .child(
             styled_button("Refresh", ButtonStyle::text().trailing_icon(icons::REFRESH))

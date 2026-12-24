@@ -58,6 +58,22 @@ fn caption(label: &'static str) -> Div {
         .child(label)
 }
 
+fn restart_badge() -> Div {
+    row()
+        .flex_none()
+        .gap(6_f32)
+        .px(12_f32)
+        .h(28.)
+        .rounded(14_f32)
+        .text_size(13_f32)
+        .dyn_style(|s| {
+            let c = color_scheme();
+            s.bg(c.secondary_container).text_color(c.on_surface)
+        })
+        .child(sized_icon(icons::UPDATE, 16.))
+        .child("Applies when Axial restarts")
+}
+
 fn description(label: impl Into<String>, hint: impl Into<String>) -> Div {
     div()
         .flex()
@@ -449,7 +465,9 @@ fn remote(draft: Draft) -> Div {
     });
     div().child(dyn_view(move || {
         if !capture.get() {
-            return card().child(description("Capture is disabled", "Set capture: true in config.yaml and restart Axial to use these services."));
+            return card().child(row().flex_wrap().gap(12_f32)
+                .child(description("Capture is disabled", "Set capture: true in config.yaml, then restart Axial to enable these services."))
+                .child(restart_badge()));
         }
         let rd = switch(Binding::new(
             move || enabled.get(),

@@ -31,7 +31,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Graphics](#multiple-physical-outputs) | Choose the rendering GPU for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+Changes save automatically after a short pause. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
