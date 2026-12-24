@@ -1395,42 +1395,53 @@ impl<W: WindowManager> Runtime<W> {
                 let capture = local || copy.is_some();
                 let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {
-                    let scene = &mut self.desktop.viewport_mut(viewport).scene;
+                    let view = self.desktop.viewport_mut(viewport);
+                    let scene = &mut view.scene;
                     if locked || scene.camera != camera {
                         scene.composition = Default::default();
                         scene.camera = camera;
                     }
                     // The available back buffer can lag behind the image on screen.
-                    let displayed = output.as_deref().map_or(Some(target), |kms| {
-                        kms.front_target(output_id)
-                            .map(|slot| screens[output_id].targets[slot])
-                    });
+                    let displayed = output
+                        .as_deref()
+                        .and_then(|kms| kms.front_target(output_id))
+                        .map(|slot| screens[output_id].targets[slot]);
                     let front = if scene.debug_damage
                         && !locked
                         && !local
                         && !gpu_copy
                         && (copy.is_none() || self.control.screenshot_only(source))
                     {
-                        output.as_deref().and(displayed).map(Front::Debug)
+                        displayed.map(Front::Debug)
                     } else if !capture
                         && !offscreen_due
                         && !locked
                         && !animate
-                        && scene.normal == list.visible
-                        && scene.previews == list.previews
-                        && self.desktop.views[&viewport].reasons == Damage::SURFACE
+                        && view.reasons == Damage::SURFACE
+                        && scene.same_surfaces(&list)
                     {
-                        displayed.map(Front::Reuse)
+                        // Headless output draws into a single image.
+                        displayed
+                            .or_else(|| output.is_none().then_some(target))
+                            .map(Front::Reuse)
                     } else {
                         None
                     };
                     self.submit_image(source, target, &list, time, local, front)
                 });
+                // An unchanged output also yields its turn to other screens and captures.
+                last_offscreen = offscreen_due;
+                if !offscreen_due {
+                    next_screen = (screen_id + 1) % screens.len();
+                }
                 match submission {
                     Ok(false) => {
                         // Leaving callbacks on the surfaces lets the idle scheduler pace them.
                         self.desktop.viewport_mut(viewport).reasons = Damage::empty();
                         screens[screen_id].dirty = false;
+                        if let Some(csv) = &mut self.stats_csv {
+                            csv.inspect(viewport, layout_time, draw_time)?;
+                        }
                     }
                     Ok(true) => {
                         let view = self.desktop.viewport_mut(viewport);
@@ -1467,7 +1478,6 @@ impl<W: WindowManager> Runtime<W> {
                         } else {
                             None
                         };
-                        last_offscreen = offscreen_due;
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
                         }
@@ -1488,7 +1498,6 @@ impl<W: WindowManager> Runtime<W> {
                             self.control
                                 .begin_previews(screen_id, &list.previews, &callbacks.due);
                             screens[screen_id].dirty = animate;
-                            next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
                         gpu = Some(Submission {

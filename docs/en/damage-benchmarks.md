@@ -339,3 +339,11 @@ When a window is completely covered, its changed pixels can remain pending indef
 On an RTX 4070 SUPER with a development build running headless at 1280×720 and 60 Hz, we replaced the foreground client in `damage-occluded` with Axial Settings. The Wayland trace confirmed an ARGB DMA-BUF and a full-surface `set_opaque_region`. The SHM client behind it updated an 880×500 px rectangle at (200, 110) 30 times.
 
 At `1c3b758`, each update redrew 442,764 px, uploaded 1,760,000 B and issued 6 draw calls. With the declared opaque region included in occlusion culling, all three counts fell to zero on every update. Both runs still submitted 30 times. Video decoding and power consumption were outside this measurement.
+
+<a id="skip-empty-submit"></a>
+
+### Skipping submissions when the displayed revision matches
+
+Under the same conditions, we compared `fb7a051` with the [displayed revision check](frames.md#rendering-demand-and-event-loop). With full coverage, GPU submissions fell from 30 to 0 and all 30 frame callbacks arrived. Both runs recorded 90 event loop wakeups. Moving Settings 640 px to the right restored 30 submissions with 221,382 pixels redrawn per update in both builds. Readback after uncovering the client showed the latest color committed while hidden.
+
+The [standard release benchmarks](guide/testing.md#comparing-performance) ran 120 updates each. Full coverage (`damage-occluded`) and callbacks alone (`damage-callbacks`) produced zero GPU submissions. Partial coverage (`damage-overlap`) and an uncovered window (`damage-single`) produced 120 each. Under full coverage, the CPU still copied 11,980,800 B from SHM.

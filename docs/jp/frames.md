@@ -15,6 +15,8 @@ Mod 中に表示する他の Viewport の枠と名前タブ、そこに属する
 - Submit 成功時に今回の需要を消費する。`layout.next_frame` が true の場合や、他の Viewport の枠またはカーソルの移動が画面に影響する間は、次回の需要を維持する。
 - Submit 後の状態変更は Dirty を再設定する。
 - Submit / KMS Commit の失敗時は再描画需要を失わない。再試行には有限の間隔・回数を設ける。
+- Surface 更新だけがあり、通常表示とサムネイルの対象が変わらない場合、遮蔽判定後の合成結果を現在表示中の画像と比較する。同じ世代なら GPU 提出と PageFlip を省き、Frame Callback はアイドル時の規則で通知する。物理出力では表示中のバッファ、ヘッドレスではその出力の描画先を参照する。
+- 画面取得、Presentation Feedback の要求、ロック、アニメーション、`debug damage` の表示や消去には通常の提出経路を使う。
 - 表示内容が変わらず Frame Callback だけが残る場合は、最後の通知から出力の更新間隔（サムネイルではその制限も適用）を空け、GPU 提出や PageFlip を行わずに通知する。複数の物理画面に映る場合は最も短い更新間隔を使う。実際の描画や表示完了を待つ間はその経路を優先する。通知だけで Presentation Feedback の成功や Buffer Release を返さない。
 - 非表示 Surface の Callback だけで描画を継続しない。
 

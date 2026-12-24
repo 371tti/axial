@@ -119,8 +119,11 @@ impl Scene {
     pub fn matches(&self, list: &DrawList, overlay: bool) -> bool {
         self.composition
             .matches(&list.items, list.cursor_start, overlay)
-            && self.normal == list.visible
-            && self.previews == list.previews
+            && self.same_surfaces(list)
+    }
+
+    pub fn same_surfaces(&self, list: &DrawList) -> bool {
+        self.normal == list.visible && self.previews == list.previews
     }
 
     pub fn remember(&mut self, list: &DrawList) {
