@@ -148,13 +148,17 @@ impl Desktop {
                 serial,
                 ..Self::default()
             };
-            // Revocation cancels the in-flight operation and drops the seat and
-            // both displays. Keep the stdio host alive for a new explicit start.
+            // Drop all session resources together on finish, expiry or revocation.
+            // Observation IDs must never repeat across sessions on this host.
             let mut signal = [0];
             tokio::select! {
                 biased;
                 revoked = permit.read(&mut signal) => { revoked?; },
-                result = session.run(&mut host, &mut calls, (request,reply)) => return result,
+                result = session.run(&mut host, &mut calls, (request,reply)) => {
+                    if let Err(e) = result {
+                        eprintln!("axial-mcp: session ended: {e:#}");
+                    }
+                },
             }
             serial = session.serial;
         }
@@ -279,20 +283,33 @@ impl Desktop {
             let (request, mut reply) = if let Some(call) = first.take() {
                 call
             } else {
-                tokio::select! {
-                    biased;
-                    result = Screen::dispatch(&mut self.work) => { result?; continue; },
-                    result = Screen::dispatch(&mut self.shared) => {
-                        if result.is_err() { self.stop_sharing(); }
-                        continue;
-                    },
-                    call = calls.recv() => match call { Some(call) => call, None => return Ok(()) },
+                // Only tool calls count as activity. Wayland events can arrive continuously.
+                let idle = tokio::time::sleep(Duration::from_secs(host.idle_timeout.into()));
+                tokio::pin!(idle);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = &mut idle => return Ok(()),
+                        result = Screen::dispatch(&mut self.work) => result?,
+                        result = Screen::dispatch(&mut self.shared) => {
+                            if result.is_err() { self.stop_sharing(); }
+                        },
+                        call = calls.recv() => match call { Some(call) => break call, None => return Ok(()) },
+                    }
                 }
             };
             if reply.is_closed() {
                 continue;
             }
             let args = Value::Object(request.arguments.unwrap_or_default());
+            if request.name == "finish" {
+                if let Err(e) = from_value::<NoArgs>(args) {
+                    let _ = reply.send(error(e));
+                    continue;
+                }
+                let _ = reply.send(Reply::structured(json!({"finished":true})));
+                return Ok(());
+            }
             if let Some(size) = host.create
                 && self.work.is_none()
             {
@@ -309,10 +326,7 @@ impl Desktop {
                     Err(e) => error(format!("{e:#}")),
                 };
                 if reply.send(response).is_err() {
-                    *self = Self {
-                        serial: self.serial,
-                        ..Self::default()
-                    };
+                    return Ok(());
                 }
                 continue;
             }
@@ -338,7 +352,7 @@ impl Desktop {
                         }
                     }
                     Err(_) => {
-                        let _ = reply.send(error("control timed out; restart axial-mcp"));
+                        let _ = reply.send(error("control timed out; start a new session"));
                         return Ok(());
                     }
                 }
@@ -451,12 +465,9 @@ impl Desktop {
                 let view = if std::mem::take(&mut host.share_current) {
                     View::current()?
                 } else {
-                    View::open(
-                        &host
-                            .viewport
-                            .take()
-                            .context("sharing disabled or stopped")?,
-                    )?
+                    View::open(&host.viewport.take().context(
+                        "sharing disabled or stopped; restart axial-mcp to share again",
+                    )?)?
                 };
                 self.shared = Some(Screen::new(view)?);
             }

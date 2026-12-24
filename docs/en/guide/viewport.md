@@ -58,6 +58,8 @@ After registration, log in to Axial and restart the MCP server in the host. If y
 - In the `actions` list for `act`, use `{"op":"text","text":"日本語 🙂"}` to commit text to a compatible field or `{"op":"move","x":400,"y":300,"duration_ms":250}` for a timed move.
 - Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
+Call `finish({})` when the task ends. After 5 minutes without a tool call the server also releases the seat and capture connections automatically. Use `--idle-timeout 600` for 10 minutes. Call `start` to create another work viewport. To share a display again after closing it, restart `axial-mcp` from the host.
+
 ---
 
 The following sections cover developer tools. Run the Python tools from the repository root. For scripted sessions, see the [test API](testing.md#adding-a-case).

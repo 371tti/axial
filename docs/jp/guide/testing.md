@@ -42,6 +42,7 @@
 | --- | --- |
 | `explicit-sync` | Acquire の遅延、2 画面からの取得、同じ DMA-BUF の再 Attach、Surface 破棄・切断時の各 Release 点 |
 | `shm-damage` | Viewport ごとの枠色、角丸とカスタム枠の再読み込み、Frame Callback の進行、負座標での 1 px 更新、同一 Commit で両座標系から対角を更新、余白付き SHM 2 枚の交互利用と Release |
+| `mcp-session` | 作業終了・無操作時の解放、同じプロセスでの Seat 再利用、古い観察 ID の拒否 |
 | `mcp-size` | 4K 横・縦と奇数寸法での PNG サイズ、四隅の座標、上限超過の拒否 |
 | `mcp-share` | 予備 Seat なしの閲覧専用共有、静止とパン・ズーム後の更新 |
 | `mcp-text` | `text-input-v3` を有効にした Seat への Unicode と改行の配送 |

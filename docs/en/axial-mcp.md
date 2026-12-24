@@ -12,7 +12,7 @@ A session can use one temporary work Viewport and one read-only shared Viewport.
 
 The initialization instructions and tool descriptions explain the shared World, the Viewport camera, independent Seat input and focus, coordinate systems and tool order. Initialization and tool discovery allocate no desktop resources.
 
-Call `start` first only with `--create`. With `--create 1280x720 --input`, the agent chooses descriptive names such as `{"viewport":"work","seat":"Writer"}`. Supply `viewport` only with `--create` and `seat` only with `--input`. Each is required in its respective mode. Use 1–32 ASCII letters, digits, hyphens or underscores. Retry collisions with a different name. A successful call binds the session until disconnect. The cursor tag displays the chosen `seat` name. Wayland keeps its preallocated Seat name.
+Call `start` first only with `--create`. With `--create 1280x720 --input`, the agent chooses descriptive names such as `{"viewport":"work","seat":"Writer"}`. Supply `viewport` only with `--create` and `seat` only with `--input`. Each is required in its respective mode. Use 1–32 ASCII letters, digits, hyphens or underscores. Retry collisions with a different name. A successful call fixes the target for the work session. The cursor tag displays the chosen `seat` name. Wayland keeps its preallocated Seat name.
 
 ```sh
 axial-mcp --viewport DP-5-Viewport
@@ -27,12 +27,19 @@ axial-mcp --create 1280x720 --input
 - Multiple Seats may control the same Viewport. Focus and pressed inputs belong to each Seat. The camera and Windows are shared. Temporary Viewports see the same World. Use a separate session to isolate sensitive data.
 - On EOF, abnormal disconnection or target loss, release held inputs, return the Seat and close the capture connection. Core collects a temporary Viewport when its last user leaves. Preserve existing Viewports and Windows.
 
+### Ending a task
+
+- Call `finish({})` on completion or interruption to release the work Seat, both capture connections, retained image and observation ID together. Windows stay open.
+- `--idle-timeout SECONDS` accepts positive integers and defaults to 300. The interval runs between the end of a tool call and the next call. It never interrupts an active `wait` or input operation. Display events, host pings and `tools/list` do not extend it.
+- Stdio stays connected after completion or timeout. With `--create`, call `start` to begin a new session. Old observation IDs are invalid. Consumed sharing permissions are single-use. Restart the server from the host to share again.
+
 ## MCP and tools
 
 Use [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) with stdout reserved for protocol messages. Implement [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) via `tools/list` and `tools/call`. Serialize operations within the process and accept cancellation and disconnection during waits.
 
 | Tool | Arguments | Result |
 |---|---|---|
+| `finish` | None | End the session and return `{"finished":true}`. Available in read-only mode too |
 | `start` | `viewport`, `seat` with input, optional `size: [w,h]` | Return work session names and pixel dimensions |
 | `viewports` | None | Return the work camera name and each camera’s name, output binding, size, position, zoom and visible area |
 | `windows` | None | Return the normal Viewport rectangle, grid and all shared World windows in back-to-front order |
@@ -102,7 +109,7 @@ When the host permits sharing, `observe({"source":"shared"})` captures the same 
 
 - The host selects a source with `--viewport NAME` or uses `--share-current` to choose the local primary Seat’s active display at the first shared capture. These options are mutually exclusive. Either can accompany `--create`. Sharing is off by default. A name listed by `viewports` never grants permission to open that display.
 - Core resolves the source while processing the capture request and returns the existing type of capture connection. Pin its ID and publication generation. Moving the pointer to another monitor cannot change the source. On physical lock of the source or source loss, stop its captures and waits and discard the retained image. Never follow a republished or same-name display automatically.
-- Sharing alone requires no `start`. Expose only `observe` and `wait`, even with zero spare Seats. Require `--create` for `--input`. Never assign a Seat to the shared display or change its resolution, focus or pointer.
+- Sharing alone requires no `start`. Expose only `observe`, `wait` and `finish`, even with zero spare Seats. Require `--create` for `--input`. Never assign a Seat to the shared display or change its resolution, focus or pointer.
 - When both are available, `observe({})` always selects the work Viewport. In share-only mode it selects the shared display. Return `source` (`work` or `shared`), name and actual size. `wait` inherits the preceding observation’s source and region.
 - Keep only the latest observation across both sources. A shared observation ID is valid only for `wait`. Require the latest work observation ID for `act`, `viewport` and `wmc`. Observe the work Viewport again after viewing the shared display. Since both show the same World, Window changes in the work Viewport may also be visible on the shared display.
 

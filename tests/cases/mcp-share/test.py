@@ -5,7 +5,7 @@ def test(axial):
     alice = axial.seat("alice")
     assert not (axial.runtime / "axial-pool.sock").exists()
     shared = Mcp(axial, "--share-current")
-    assert {t["name"] for t in shared.rpc("tools/list")["tools"]} == {"observe", "wait"}
+    assert {t["name"] for t in shared.rpc("tools/list")["tools"]} == {"observe", "wait", "finish"}
     image = shared.call("observe")
     assert image["seat"] is None and image["viewport"] == "Axial-1", image["viewport"]
     idle = shared.call("wait", observation_id=image["observation_id"], timeout_ms=100)
@@ -25,4 +25,6 @@ def test(axial):
     changed = shared.call("wait", observation_id=restored["observation_id"])
     assert changed["changed"] and changed["png"] != restored["png"]
     alice.command("key 125 up")
+    shared.call("finish")
+    shared.call("observe", reject=True)  # A finished share must not follow the active output.
     shared.close()

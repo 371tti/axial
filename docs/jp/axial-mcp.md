@@ -12,7 +12,7 @@
 
 初期化時の `instructions` とツールの説明に、共有 World、カメラに相当する Viewport、独立した入力とフォーカスを持つ Seat、座標系、操作手順を含める。初期化とツール一覧取得ではまだ Axial に接続しない。
 
-`--create` を指定した場合だけ、最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、入力用 Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は接続終了まで対象を固定する。カーソルの名前タグには `seat` の利用名を表示する。予約済みの Wayland Seat 名は維持する。
+`--create` を指定した場合だけ、最初に `start` を呼ぶ。例えば `--create 1280x720 --input` なら `{"viewport":"work","seat":"Writer"}` として AI が作業に合った名前を選ぶ。新規 Viewport の名前は `--create` のときだけ、入力用 Seat の利用名は `--input` のときだけ必須。それ以外は各フィールドを省く。1〜32 文字の英数字（ASCII）、`-`、`_` を使う。重複時は別名で再試行できる。成功後は作業セッションの終了まで対象を固定する。カーソルの名前タグには `seat` の利用名を表示する。予約済みの Wayland Seat 名は維持する。
 
 ```sh
 axial-mcp --viewport DP-5-Viewport
@@ -27,12 +27,19 @@ axial-mcp --create 1280x720 --input
 - 同じ Viewport を複数 Seat が操作できる。フォーカスと押下状態は Seat ごとに持ち、カメラと Window は共有する。一時 Viewport も同じ World を見るため、機密データの隔離には別セッションを使う。
 - EOF、異常切断、対象消失で押下を解放し、Seat と取得接続を返す。一時 Viewport は最後の利用者が離れたときに Core が回収する。既存 Viewport や Window は破棄しない。
 
+### 作業の終了
+
+- 完了・中断時に `finish({})` を呼ぶと、作業用 Seat、作業画面と共有画面の取得接続、保持画像、観察 ID をまとめて解放する。Window は残る。
+- `--idle-timeout SECONDS` は 1 秒以上、既定 300 秒。ツールの処理終了から次の呼び出しまでの時間を測る。実行中の `wait` や入力は中断しない。画面更新、ホストの ping、`tools/list` では延長しない。
+- 終了・時間切れ後も stdio は維持する。`--create` では `start` から新しい作業を始める。以前の ID は無効。消費した共有許可は再利用せず、再共有にはホストからプロセスを再起動する。
+
 ## MCP と操作
 
 [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) を使い、標準出力にはプロトコルだけを流す。[Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) の `tools/list` と `tools/call` を提供する。操作はプロセス内で直列化し、キャンセルと切断は待機中も受け付ける。
 
 | ツール | 引数 | 結果 |
 |---|---|---|
+| `finish` | なし | 作業を終了し `{"finished":true}` を返す。閲覧専用でも利用可能 |
 | `start` | `viewport`、入力時は `seat`、任意の `size: [w,h]` | 作業画面の名前とピクセル寸法を返す |
 | `viewports` | なし | 作業画面の名前と、各カメラの名前・出力種別・寸法・位置・倍率・表示範囲を返す |
 | `windows` | なし | 操作先の等倍矩形、グリッド、共有 World の全ウィンドウを背面から順に返す |
@@ -102,7 +109,7 @@ axial-mcp --create 1280x720 --input
 
 - ホストは共有元を `--viewport NAME` で固定するか、`--share-current` で初回の共有取得時に手元の主 Seat が見ている画面を選ぶ。両者は排他で、どちらも `--create` と併用できる。未指定なら共有不可。`--input` で一覧に表示された名前から共有先を選ぶことはできない。
 - Core が取得要求の処理中に共有元を解決し、既存の取得接続を返す。ID と公開世代を固定し、別モニターへのポインター移動では切り替えない。物理画面のロックや共有元の消失時はその取得と待機を終了し、保持画像を破棄する。再公開や同名画面に自動追従しない。
-- 共有だけなら `start` は不要。`observe` と `wait` のみ公開し、予備 Seat がゼロでも使える。`--input` は `--create` に限る。共有元には Seat を割り当てず、解像度・フォーカス・ポインターを変えない。
+- 共有だけなら `start` は不要。`observe`・`wait`・`finish` のみ公開し、予備 Seat がゼロでも使える。`--input` は `--create` に限る。共有元には Seat を割り当てず、解像度・フォーカス・ポインターを変えない。
 - 併用時、`observe({})` は常に作業画面を指す。共有のみなら省略時も共有画面を指す。応答に `source`（`work` または `shared`）、画面名、実寸を含める。`wait` は直前の観察元と領域を引き継ぐ。
 - 観察は両画面を通じて最新の一件だけを保持する。共有の観察 ID は `wait` 専用。`act`、`viewport`、`wmc` は作業画面の最新 ID だけを受け付ける。共有を見た後は作業画面を再観察する。World は共通なので、作業画面での Window 操作は共有画面にも見える。
 
