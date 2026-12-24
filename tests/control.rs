@@ -106,6 +106,10 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     // until a second seat joins the same viewport.
     let with_alice = primary.frame("capture")?;
     assert_ne!(with_alice, bob.frame("capture")?);
+    // A fixed seat keeps its projected cursor across a control disconnect.
+    drop(bob);
+    let mut bob = session.connect("bob")?;
+    assert!(primary.frame("capture")? == with_alice);
     assert_eq!(alice.request("view 100 -50")?, "OK");
     let primary_pixels = primary.frame("capture")?;
     let bob_pixels = bob.frame("capture")?;

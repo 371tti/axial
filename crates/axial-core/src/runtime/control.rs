@@ -469,7 +469,7 @@ impl<W: WindowManager> Runtime<W> {
     pub(super) fn assign_viewport(&mut self, index: usize, viewport: Option<usize>) -> Result<()> {
         self.controls.seats[index].tag = self.seat_tag(&self.controls.seats[index], viewport)?;
         self.controls.seats[index].viewport = viewport;
-        self.desktop.dirty |= Damage::WM;
+        self.desktop.dirty |= Damage::WM | Damage::CURSOR;
         self.control
             .set_seat_source(index, viewport.map(|id| self.desktop.capture_source(id)));
         Ok(())
@@ -1056,7 +1056,6 @@ impl<W: WindowManager> Runtime<W> {
                 self.assign_viewport(index, target)?;
                 let seat = &mut self.controls.seats[index];
                 self.control.pointer_motion(seat.pointer, None, time, None);
-                self.desktop.dirty |= Damage::CURSOR;
                 if let Some(id) = target {
                     seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
                     self.repoint(time)?;

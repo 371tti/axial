@@ -190,7 +190,6 @@ impl<W: WindowManager> Runtime<W> {
         self.control.release_grabs(time);
         let input = &mut self.inputs[seat];
         input.prefix = None;
-        input.cursor_motion = None;
         input.last_hit = None;
         input.hover = None;
         input.gesture = None;
