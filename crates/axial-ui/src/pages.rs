@@ -22,12 +22,14 @@ pub enum Page {
     Shortcuts,
     Programs,
     Remote,
+    Graphics,
     Shaders,
     Info,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
+    pub gpu: Option<PathBuf>,
     pub capture: bool,
     pub mcp: bool,
     pub rd_server: Option<std::net::IpAddr>,
@@ -61,6 +63,7 @@ fn guide(section: Page) -> String {
         Page::Shortcuts => ("ショートカット", "shortcuts"),
         Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
         Page::Remote => ("リモートアクセス", "remote-access"),
+        Page::Graphics => ("複数の物理出力", "multiple-physical-outputs"),
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
         Page::Info => unreachable!("Info links to the project"),
     };
@@ -176,6 +179,7 @@ pub fn view(
             "Remote desktop and MCP",
             icons::SCREEN_SHARE,
         ),
+        (Page::Graphics, "Graphics", "Rendering GPU", icons::MEMORY),
         (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
         (Page::Info, "Info", "Version and project", icons::INFO),
     ];
@@ -192,7 +196,7 @@ pub fn view(
     for (id, label, hint, icon) in sections {
         let item = row()
             .flex_none()
-            .h(64.)
+            .h(59.)
             .px(14_f32)
             .gap(12_f32)
             .focusable()
@@ -243,7 +247,7 @@ pub fn view(
                 ),
             )
             .on_click(move |_| page.set(id));
-        if matches!(id, Page::Keyboard | Page::Shaders) {
+        if matches!(id, Page::Keyboard | Page::Graphics) {
             menu = menu.child(div().flex_none().h(10.));
         }
         menu = menu.child(item);

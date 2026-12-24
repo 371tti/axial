@@ -47,6 +47,7 @@ fn settings_page(name: &str) -> Option<Page> {
         "settings" => Some(Page::Appearance),
         "applications" => Some(Page::Programs),
         "remote" => Some(Page::Remote),
+        "graphics" => Some(Page::Graphics),
         "shaders" => Some(Page::Shaders),
         _ => None,
     }
@@ -55,6 +56,7 @@ fn settings_page(name: &str) -> Option<Page> {
 fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
         let mock = signal(Preferences {
+            gpu: None,
             capture: true,
             mcp: true,
             rd_server: None,

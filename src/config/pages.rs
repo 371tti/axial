@@ -38,6 +38,7 @@ fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
 
 fn preferences(cfg: &Config) -> Preferences {
     Preferences {
+        gpu: cfg.gpu.clone(),
         capture: cfg.capture,
         mcp: cfg.mcp,
         rd_server: cfg.rd_server,
@@ -106,6 +107,14 @@ fn update(
     } else {
         source.parse()?
     };
+    if current.gpu != next.gpu {
+        cfg.gpu.clone_from(&next.gpu);
+        if let Some(path) = &next.gpu {
+            doc.set("gpu", path.to_str().ok_or("GPU path must be UTF-8")?);
+        } else {
+            doc.remove("gpu");
+        }
+    }
     if current.mcp != next.mcp {
         cfg.mcp = next.mcp;
         doc.set("mcp", next.mcp);
@@ -258,6 +267,7 @@ mod tests {
         fs::write(&path, super::super::EXAMPLE).expect("default config");
         let old = update(&path, None).expect("read");
         let new = Preferences {
+            gpu: old.gpu.clone(),
             capture: old.capture,
             mcp: false,
             rd_server: Some("127.0.0.1".parse().expect("loopback")),
@@ -322,6 +332,31 @@ mod tests {
         assert_eq!(update(&path, None).expect("reread"), new);
         update(&path, Some((new, old.clone()))).expect("reset");
         assert_eq!(update(&path, None).expect("reset config"), old);
+    }
+
+    #[test]
+    fn gpu_override_is_restart_only_and_automatic_removes_it() {
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, super::super::EXAMPLE).expect("default config");
+        let auto = update(&path, None).expect("read");
+        let manual = Preferences {
+            gpu: Some("/dev/dri/by-path/pci-0000:00:02.0-render".into()),
+            ..auto.clone()
+        };
+        update(&path, Some((auto.clone(), manual.clone()))).expect("pin");
+        assert_eq!(update(&path, None).expect("read pin"), manual);
+        let (saved, _) = Config::load(Some(&path), true).expect("saved");
+        let wm = Config::default()
+            .apply(&mut Options::default())
+            .expect("WM");
+        let (live, _, report) = Config::default().prepare(saved, &wm).expect("reload");
+        assert_eq!(report.restart, ["gpu"]);
+        assert_eq!(live.gpu, None);
+        update(&path, Some((manual, auto))).expect("automatic");
+        let saved = read(&path).expect("saved");
+        assert!(!saved.lines().any(|line| line.starts_with("gpu:")));
+        assert!(saved.contains("# gpu: /dev/dri/by-path/"));
     }
 
     #[test]

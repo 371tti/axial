@@ -1,6 +1,6 @@
 use axial_renderer::{
-    Content, DmabufInfo, DrawItem, DrmRenderer, Gpu, GpuClass, RenderTargetId, Renderer,
-    ScanoutUsage, ShaderId,
+    Content, DmabufInfo, DrawItem, DrmRenderer, Gpu, RenderTargetId, Renderer, ScanoutUsage,
+    ShaderId, drm_sysfs,
 };
 use axial_wl::{
     KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutPath, ScanoutTarget,
@@ -9,8 +9,9 @@ use nix::libc::{dev_t, major, minor};
 use smithay::backend::{session::libseat::LibSeatSession, udev::UdevBackend};
 use std::{
     cmp::Reverse,
+    collections::HashMap,
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -18,14 +19,10 @@ use crate::{Options, Result};
 
 pub(super) const TARGETS: [RenderTargetId; 2] = [RenderTargetId::FIRST, RenderTargetId::SECOND];
 
-fn sysfs(id: dev_t) -> std::path::PathBuf {
-    format!("/sys/dev/char/{}:{}", major(id), minor(id)).into()
-}
-
 // Connector status is only a ranking hint. Atomic KMS makes the final decision.
 fn connected(id: dev_t) -> Vec<String> {
     let mut ports = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(sysfs(id)) {
+    if let Ok(entries) = std::fs::read_dir(drm_sysfs(id)) {
         for entry in entries.flatten() {
             if let Some((_, name)) = entry.file_name().to_string_lossy().split_once('-')
                 && std::fs::read_to_string(entry.path().join("status"))
@@ -39,23 +36,73 @@ fn connected(id: dev_t) -> Vec<String> {
     ports
 }
 
+fn node_path(id: dev_t) -> Option<PathBuf> {
+    let link = drm_sysfs(id).read_link().ok()?;
+    Some(Path::new("/dev/dri").join(link.file_name()?))
+}
+
+/// An editable render adapter, independent of the Vulkan instance used for discovery.
+pub struct GpuChoice {
+    pub name: String,
+    pub description: String,
+    pub ports: Vec<String>,
+    pub path: PathBuf,
+    nodes: [Option<dev_t>; 2],
+}
+
+impl GpuChoice {
+    pub fn matches(&self, path: &Path) -> bool {
+        path.metadata()
+            .is_ok_and(|m| self.nodes.contains(&Some(m.rdev())))
+    }
+}
+
+pub fn gpu_choices() -> Result<Vec<GpuChoice>> {
+    // Prefer a persistent symlink even when DRM numbering changes at boot.
+    let mut links = HashMap::new();
+    if let Ok(entries) = std::fs::read_dir("/dev/dri/by-path") {
+        for entry in entries.flatten() {
+            if let Ok(device) = entry.path().metadata() {
+                links.insert(device.rdev(), entry.path());
+            }
+        }
+    }
+    let mut choices = Vec::new();
+    for gpu in display_gpus(None)? {
+        let nodes = [gpu.render_node(), gpu.primary()];
+        let ids = nodes.into_iter().flatten();
+        let path = ids
+            .clone()
+            .find_map(|id| links.get(&id).cloned())
+            .or_else(|| ids.filter_map(node_path).find(|p| p.exists()));
+        if let Some(path) = path {
+            choices.push(GpuChoice {
+                name: gpu.name().into(),
+                description: gpu.description(),
+                ports: gpu.primary().map(connected).unwrap_or_default(),
+                path,
+                nodes,
+            });
+        }
+    }
+    if choices.is_empty() {
+        return Err("No accessible DRM nodes for Vulkan GPUs".into());
+    }
+    Ok(choices)
+}
+
 pub fn list_gpus() -> Result<()> {
     let node = |id: Option<dev_t>| {
         let Some(id) = id else { return "-".into() };
-        sysfs(id)
-            .read_link()
-            .ok()
-            .and_then(|p| {
-                p.file_name()
-                    .map(|n| format!("/dev/dri/{}", n.to_string_lossy()))
-            })
+        node_path(id)
+            .map(|path| path.display().to_string())
             .unwrap_or_else(|| format!("{}:{}", major(id), minor(id)))
     };
     for gpu in Gpu::enumerate(None)? {
         println!(
             "{}  {}  card={}  render={}  DMA-BUF={}",
             gpu.name(),
-            gpu.class(),
+            gpu.description(),
             node(gpu.primary()),
             node(gpu.render_node()),
             gpu.supports_dmabuf_import()
@@ -91,14 +138,14 @@ struct Preference {
     disconnected: bool,
     transfer: u8,
     displays: Reverse<usize>,
-    class: GpuClass,
+    renderer: usize,
 }
 
 fn preference(
     ports: &[String],
     requested: &[&str],
     path: ScanoutPath,
-    class: GpuClass,
+    renderer: usize,
 ) -> Preference {
     Preference {
         missing: requested
@@ -112,7 +159,7 @@ fn preference(
             ScanoutPath::Copy => 2,
         },
         displays: Reverse(ports.len()),
-        class,
+        renderer,
     }
 }
 
@@ -125,9 +172,10 @@ fn select<'a, T>(
     let mut pairs = Vec::new();
     for (id, path) in cards {
         let ports = connected(id);
-        for gpu in gpus {
+        // Enumeration already orders renderers by Boot VGA, type and DRM number.
+        for (renderer, gpu) in gpus.iter().enumerate() {
             let mut add = |route| {
-                let rank = preference(&ports, requested, route, gpu.class());
+                let rank = preference(&ports, requested, route, renderer);
                 pairs.push(((rank, id), gpu, path, route));
             };
             if gpu.primary() == Some(id) {
@@ -359,23 +407,22 @@ fn check_scanout(
 
 #[cfg(test)]
 mod tests {
-    use super::{GpuClass::*, ScanoutPath::*, preference};
-    use std::cmp::Reverse;
+    use super::{ScanoutPath::*, preference};
 
     #[test]
     fn prefer_requested_displays_then_avoid_transfers_then_rank_gpus() {
         let ports = ["DP-1".to_owned(), "DP-2".to_owned()];
-        let discrete = Discrete(Reverse(8 << 30));
-        let rank = |n, path, class| preference(&ports[..n], &[], path, class);
-        assert!(rank(1, Copy, Integrated) < rank(0, Local, discrete));
-        assert!(rank(1, Local, Integrated) < rank(2, Prime(1), discrete));
-        assert!(rank(1, Prime(1), Integrated) < rank(1, Copy, discrete));
-        assert!(rank(1, Copy, discrete) < rank(1, Copy, Integrated));
-        assert!(rank(1, Local, discrete) < rank(1, Local, Discrete(Reverse(4 << 30))));
+        let (first, second) = (0, 1);
+        let rank = |n, path, gpu| preference(&ports[..n], &[], path, gpu);
+        assert!(rank(1, Copy, second) < rank(0, Local, first));
+        assert!(rank(1, Local, second) < rank(2, Prime(1), first));
+        assert!(rank(1, Prime(1), second) < rank(1, Copy, first));
+        assert!(rank(1, Copy, first) < rank(1, Copy, second));
+        assert!(rank(2, Local, second) < rank(1, Local, first));
         let requested = ["DP-1", "DP-2"];
         assert!(
-            preference(&ports, &requested, Copy, Integrated)
-                < preference(&ports[..1], &requested, Local, discrete)
+            preference(&ports, &requested, Copy, second)
+                < preference(&ports[..1], &requested, Local, first)
         );
     }
 }

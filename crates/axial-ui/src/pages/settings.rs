@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::live::Draft;
 mod colors;
 mod fields;
+mod graphics;
 mod programs;
 mod xkb;
 use colors::colors;
@@ -18,6 +19,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Shortcuts => "General",
         Page::Programs => "Default applications",
         Page::Remote => "Session services",
+        Page::Graphics => "Rendering GPU",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -37,6 +39,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Keyboard => keyboard(prefs),
         Page::Programs => programs::section(prefs),
         Page::Remote => remote(prefs),
+        Page::Graphics => graphics::section(prefs),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };

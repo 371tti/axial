@@ -22,10 +22,11 @@ Automatic selection uses the following priorities in order. Each step breaks tie
 2. A card with connected displays.
 3. The paths listed below, in order. For example, an integrated GPU driving the only display takes precedence to avoid a cross-GPU transfer.
 4. More connected displays.
-5. Vulkan device type as a rough performance indicator, in descending order of preference — discrete, integrated, virtual, other, CPU. For discrete GPUs, prefer more device-local memory. This ranking does not measure throughput.
-6. Lower DRM device number for the display card, then for the render GPU. Preserve Vulkan enumeration order for any remaining ties.
+5. The render GPU used for boot graphics (PCI `boot_vga=1`). Devices without this attribute have no preference.
+6. Vulkan device type in order of preference — discrete, integrated, virtual, other, CPU.
+7. Lower DRM device number for the render GPU, then Vulkan enumeration order for a tie. Finally, prefer the lower display card DRM device number.
 
-Headless skips connector and path comparisons. It uses the same render GPU ranking as `--list-gpus`.
+VRAM capacity is displayed for reference only. Headless and `--list-gpus` rank render candidates starting at step 5.
 
 | Priority | Buffer allocation | Rendering and presentation |
 |---|---|---|
@@ -52,6 +53,7 @@ Support multiple physical outputs on the same DRM card. See [multiple physical o
 
 ### Simultaneous output on multiple cards (proposal)
 
+- For displays spanning several cards, evaluate replacing the display count with the sum of width × height × Hz for outputs requiring a cross-GPU transfer. This estimates pixel volume for full redraws. Measure actual damage transfers separately.
 - Keep one World, texture set and Vulkan logical device. Each card owns its KMS file descriptor, event handling and VT recovery. Identify an output by card and connector so identically named ports remain distinct.
 - Each output owns its render targets and presentation state. Negotiate formats and modifiers per output so a remote card's LINEAR constraint does not affect a local display. A page flip on one card must never release buffers on another.
 - For cards without a shared layout, evaluate transferring the rendered image to a CPU-writable display buffer. Accumulate damage since each buffer's last presentation and transfer the entire image if history is insufficient. Present only after the transfer completes.

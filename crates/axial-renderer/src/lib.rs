@@ -10,7 +10,7 @@ pub use damage::{Composition, Frame, Occlusion, Revision};
 use ash::vk;
 use damage::Region;
 use device::Vulkan;
-pub use device::{Gpu, GpuClass, ScanoutUsage};
+pub use device::{Gpu, ScanoutUsage, drm_sysfs};
 use resource::{Buffer, Image};
 use smallvec::{SmallVec, smallvec};
 use std::{

@@ -1,6 +1,5 @@
 use std::{
     cell::Cell,
-    cmp::Reverse,
     ffi::CStr,
     mem::size_of,
     os::unix::fs::{FileTypeExt, MetadataExt},
@@ -9,7 +8,7 @@ use std::{
 };
 
 use ash::{Entry, vk};
-use nix::libc::{dev_t, makedev};
+use nix::libc::{dev_t, major, makedev, minor};
 
 use super::{
     COLOR_FORMAT, DMA_BUF, DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, PushConstants, Result,
@@ -35,23 +34,18 @@ impl Drop for Instance {
     }
 }
 
-/// Coarse preference, not a benchmark. Only compare local memory between discrete GPUs.
+pub fn drm_sysfs(id: dev_t) -> std::path::PathBuf {
+    format!("/sys/dev/char/{}:{}", major(id), minor(id)).into()
+}
+
+// A final tie-breaker. Memory capacity does not predict rendering speed.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum GpuClass {
-    Discrete(Reverse<u64>),
+enum GpuClass {
+    Discrete,
     Integrated,
     Virtual,
     Other,
     Cpu,
-}
-
-impl std::fmt::Display for GpuClass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Discrete(Reverse(bytes)) => write!(f, "Discrete ({} MiB)", bytes >> 20),
-            other => write!(f, "{other:?}"),
-        }
-    }
 }
 
 /// A render-capable Vulkan physical device. No KMS or logical device is open yet.
@@ -60,6 +54,7 @@ pub struct Gpu {
     physical: vk::PhysicalDevice,
     name: String,
     class: GpuClass,
+    boot_vga: bool,
     memory: vk::PhysicalDeviceMemoryProperties,
     primary: Option<dev_t>,
     render: Option<(u32, u32)>,
@@ -157,6 +152,7 @@ impl Gpu {
         }
         devices.sort_by_key(|gpu| {
             (
+                !gpu.boot_vga,
                 gpu.class,
                 gpu.primary
                     .or_else(|| gpu.render_node())
@@ -227,20 +223,18 @@ impl Gpu {
         };
         let memory = unsafe { instance.get_physical_device_memory_properties(gpu) };
         let class = match props.device_type {
-            vk::PhysicalDeviceType::DISCRETE_GPU => {
-                let bytes = memory.memory_heaps[..memory.memory_heap_count as usize]
-                    .iter()
-                    .filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
-                    .map(|h| h.size)
-                    .sum();
-                GpuClass::Discrete(Reverse(bytes))
-            }
+            vk::PhysicalDeviceType::DISCRETE_GPU => GpuClass::Discrete,
             vk::PhysicalDeviceType::INTEGRATED_GPU => GpuClass::Integrated,
             vk::PhysicalDeviceType::VIRTUAL_GPU => GpuClass::Virtual,
             vk::PhysicalDeviceType::CPU => GpuClass::Cpu,
             _ => GpuClass::Other,
         };
+        let boot_vga = primary
+            .or_else(|| render_device.map(|(a, b)| makedev(a, b)))
+            .and_then(|id| std::fs::read_to_string(drm_sysfs(id).join("device/boot_vga")).ok())
+            .is_some_and(|s| s.trim() == "1");
         Ok(Some(Self {
+            boot_vga,
             class,
             memory,
             instance: owner.clone(),
@@ -258,8 +252,20 @@ impl Gpu {
         }))
     }
 
-    pub fn class(&self) -> GpuClass {
-        self.class
+    pub fn description(&self) -> String {
+        let mut label = format!("{:?}", self.class);
+        if self.class == GpuClass::Discrete {
+            let bytes: u64 = self.memory.memory_heaps[..self.memory.memory_heap_count as usize]
+                .iter()
+                .filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+                .map(|h| h.size)
+                .sum();
+            label.push_str(&format!(" ({} MiB)", bytes >> 20));
+        }
+        if self.boot_vga {
+            label.push_str(" · Boot VGA");
+        }
+        label
     }
 
     pub fn name(&self) -> &str {

@@ -28,9 +28,10 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
+| [Graphics](#multiple-physical-outputs) | Choose the rendering GPU for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
@@ -406,7 +407,11 @@ After confirming it opens correctly this way, to use your usual settings, close 
 
 ## Multiple Physical Outputs
 
-Run `axial --list-gpus` to see Vulkan render candidates and the connected ports on each DRM card. Axial normally renders on the GPU driving the displays. With equal paths and display counts, it prefers a discrete GPU over an integrated GPU. See [selection priority](../outputs.md#selection-priority). To choose a different renderer, set `gpu` to an absolute DRM node path and restart Axial. Select a connector independently with `--output`.
+Open **Settings → Graphics** to select the rendering GPU. Leave **Automatic** selected to favor paths that minimize cross-GPU transfers for the requested connectors and connected displays. See [selection priority](../outputs.md#selection-priority).
+
+To pin a GPU, check its name and connected ports and select its row. Axial saves your choice automatically and applies it at the next startup. Select **Refresh** to rescan. If the selected GPU is missing, choose **Automatic** to clear the `gpu` override before restarting.
+
+Run `axial --list-gpus` to list render candidates and display cards. For manual configuration, use an absolute DRM node path. Settings prefers a stable `/dev/dri/by-path/` link when available. Select a connector independently with `--output`.
 
 ```yaml
 gpu: /dev/dri/by-path/pci-0000:00:02.0-render
