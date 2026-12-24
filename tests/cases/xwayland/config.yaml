@@ -1,0 +1,5 @@
+ime: inherit
+xwayland: true
+grid: [16, 16]
+animation: {duration_ms: 0}
+initial_size: [640px, 720px]

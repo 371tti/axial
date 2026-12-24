@@ -1,6 +1,5 @@
 use super::{ProtocolState, Seat, WaylandControl, WlSurface};
 use smithay::{
-    delegate_idle_inhibit,
     reexports::{
         wayland_protocols::ext::idle_notify::v1::server::{
             ext_idle_notification_v1::ExtIdleNotificationV1 as Notification,
@@ -45,8 +44,6 @@ struct Watch {
     // None between idled and resumed.
     deadline: Option<Instant>,
 }
-
-delegate_idle_inhibit!(ProtocolState);
 
 impl IdleInhibitHandler for ProtocolState {
     fn inhibit(&mut self, surface: WlSurface) {

@@ -24,9 +24,8 @@ enum RemoteDesktop {
 pub(super) struct Clients {
     rd: RemoteDesktop,
     bell: Option<u32>,
-    satellite: Option<u32>,
     pub display: OsString,
-    pub x11: Option<super::xwayland::Satellite>,
+    pub x11: Option<String>,
     mask: SigSet,
     im_module: Option<OsString>,
     running: Vec<Child>,
@@ -59,7 +58,6 @@ impl Clients {
             launches: Default::default(),
             rd: RemoteDesktop::Off,
             bell: None,
-            satellite: None,
             shell: None,
             shell_helpers: Vec::new(),
             clipboard_helpers: Vec::new(),
@@ -110,9 +108,6 @@ impl Clients {
     }
 
     pub fn role(&self, pid: u32) -> Option<ClientRole> {
-        if self.satellite == Some(pid) {
-            return Some(ClientRole::Xwayland);
-        }
         if self.shell == Some(pid) {
             return Some(ClientRole::Shell);
         }
@@ -184,15 +179,48 @@ impl Clients {
         self.spawn_service(cmd)
     }
 
-    pub fn activate_x11(&mut self) -> Result<()> {
-        if let Some(x11) = &self.x11
-            && self.satellite.is_none()
+    fn fcitx(method: &str) -> Command {
+        let mut cmd = Command::new("gdbus");
+        cmd.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.fcitx.Fcitx5",
+            "--object-path",
+            "/controller",
+            "--method",
+            method,
+        ])
+        .stdout(Stdio::null());
+        cmd
+    }
+
+    pub fn connect_xim(&mut self) -> Result<()> {
+        // On our private bus, activation already starts Fcitx with DISPLAY.
+        // Attach to an existing daemon only on a shared session bus.
+        if std::env::var_os("AXIAL_PRIVATE_BUS").is_none()
+            && self.im_module.as_deref() == Some(OsStr::new("fcitx"))
+            && let Some(display) = &self.x11
         {
-            let mut cmd = self.command(&["xwayland-satellite".into()])?;
-            x11.configure(&mut cmd);
-            self.satellite = Some(self.spawn_service(cmd)?);
+            let mut cmd = Self::fcitx("org.fcitx.Fcitx.Controller1.OpenX11Connection");
+            cmd.arg(display);
+            self.spawn(cmd)?;
         }
         Ok(())
+    }
+
+    pub fn input_environment(&self, cmd: &mut Command) {
+        if let Some(x11) = &self.x11 {
+            cmd.env("DISPLAY", x11);
+            if let Some(module) = &self.im_module {
+                let mut xim = OsString::from("@im=");
+                xim.push(module);
+                cmd.env("XMODIFIERS", xim);
+            }
+        }
+        if let Some(module) = &self.im_module {
+            cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
+        }
     }
 
     fn spawn_service(&mut self, mut cmd: Command) -> Result<u32> {
@@ -224,12 +252,7 @@ impl Clients {
             .env_remove("VSCODE_IPC_HOOK_CLI")
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY");
-        if let Some(x11) = &self.x11 {
-            cmd.env("DISPLAY", &x11.display);
-        }
-        if let Some(module) = &self.im_module {
-            cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
-        }
+        self.input_environment(&mut cmd);
         Ok(cmd)
     }
 
@@ -314,20 +337,8 @@ impl Clients {
         }
         // gdbus sends descriptor 0 as a Unix FD. The session bus activates
         // Fcitx5 if necessary and leaves other desktops' connections intact.
-        let mut cmd = Command::new("gdbus");
-        cmd.args([
-            "call",
-            "--session",
-            "--dest",
-            "org.fcitx.Fcitx5",
-            "--object-path",
-            "/controller",
-            "--method",
-            "org.fcitx.Fcitx.Controller1.OpenWaylandConnectionSocket",
-            "0",
-        ])
-        .stdin(control.input_method_socket(index)?)
-        .stdout(Stdio::null());
+        let mut cmd = Self::fcitx("org.fcitx.Fcitx.Controller1.OpenWaylandConnectionSocket");
+        cmd.arg("0").stdin(control.input_method_socket(index)?);
         self.spawn(cmd)?;
         Ok(())
     }
@@ -367,9 +378,6 @@ impl Clients {
                 self.launches.remove(&pid);
                 if Some(pid) == self.bell {
                     self.bell = None;
-                }
-                if Some(pid) == self.satellite {
-                    self.satellite = None;
                 }
                 if Some(pid) == self.shell {
                     self.shell = None;

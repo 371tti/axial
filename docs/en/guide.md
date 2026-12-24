@@ -39,7 +39,7 @@ Press **Enter** to skip registration with ChatGPT or Codex. If you allow registr
 <summary>Installer options and file locations</summary>
 
 - Preview changes with `bash ./install.sh --dry-run`. Pass `--dms` to select DMS without the desktop prompt.
-- Both installers include `xwayland-satellite` and enable X11 apps in new configurations by default. Pass `--no-xwayland` for a Wayland-only setup. Check [X11 settings](guide/settings.md#run-x11-applications) if you keep an existing configuration.
+- Both installers include `xorg-xwayland` and enable X11 apps in new configurations by default. Pass `--no-xwayland` for a Wayland-only setup. Check [X11 settings](guide/settings.md#run-x11-applications) if you keep an existing configuration.
 - Both install `axial`, `axial-session`, `axial-rd-server`, `axial-rd-client` and `axial-mcp` in `/usr/bin/`. You can move or remove the downloaded files or repository after installation.
 - If the installer detects a legacy login entry pointing to `/usr/local/bin/axial-session`, run `bash ./install.sh uninstall` first.
 

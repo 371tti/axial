@@ -1,0 +1,480 @@
+//! Xwayland owns X11 protocol state. Only associated surfaces enter the desktop.
+mod selection;
+use super::{
+    ClientRole, ClientState, OutputMode, ProtocolState, ToplevelRequest, WaylandControl, WlEvent,
+    layout, screencopy,
+};
+use smithay::wayland::selection::SelectionTarget;
+use smithay::{
+    reexports::{
+        calloop::{EventLoop, LoopHandle},
+        wayland_server::{
+            Client, Resource,
+            backend::GlobalId,
+            protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+        },
+    },
+    utils::{Logical, Rectangle, Size},
+    wayland::{
+        shell::xdg::ToplevelSurface,
+        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
+    },
+    xwayland::{
+        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
+    },
+};
+use std::{
+    collections::HashMap,
+    error::Error,
+    os::fd::{AsFd, OwnedFd},
+    process::Stdio,
+    rc::Rc,
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+// Retain the root of this mapping even after Xwayland releases the association.
+#[derive(Clone, Debug)]
+pub enum Toplevel {
+    Wayland(ToplevelSurface),
+    X11(WlSurface, Rc<X11Surface>),
+}
+
+impl From<ToplevelSurface> for Toplevel {
+    fn from(top: ToplevelSurface) -> Self {
+        Self::Wayland(top)
+    }
+}
+
+impl Toplevel {
+    pub fn wl_surface(&self) -> &WlSurface {
+        match self {
+            Self::Wayland(t) => t.wl_surface(),
+            Self::X11(root, _) => root,
+        }
+    }
+
+    pub fn pid(&self, display: &smithay::reexports::wayland_server::DisplayHandle) -> Option<u32> {
+        match self {
+            Self::Wayland(t) => t
+                .wl_surface()
+                .client()?
+                .get_credentials(display)
+                .ok()
+                .map(|c| c.pid as u32),
+            Self::X11(_, x) => client_pid(x),
+        }
+    }
+}
+
+pub(super) fn client_pid(x: &X11Surface) -> Option<u32> {
+    *x.user_data()
+        .get_or_insert(|| x.get_client_pid().ok().filter(|&pid| pid > 0))
+}
+
+pub(super) struct Server {
+    pub(super) client: Client,
+    selections: selection::Selections,
+    shell: XWaylandShellState,
+    handle: LoopHandle<'static, ProtocolState>,
+    wm: Option<X11Wm>,
+    size: Size<i32, Logical>,
+    global: GlobalId,
+    pub(super) output: Option<WlOutput>,
+    windows: HashMap<WlSurface, Rc<X11Surface>>,
+    focused: Option<WlSurface>,
+    stopped: bool,
+}
+
+impl WaylandControl {
+    pub fn map_x11(&mut self, top: &Toplevel) {
+        if matches!(top, Toplevel::X11(..)) {
+            self.state.map_toplevel(top);
+        }
+    }
+
+    pub fn start_xwayland(&mut self) -> Result<(String, OwnedFd)> {
+        let primary = &self.state.outputs[0];
+        let size = layout::logical_size(primary);
+        let output = Self::make_output(
+            "X11",
+            OutputMode {
+                width: size.w as u32,
+                height: size.h as u32,
+                refresh_millihz: primary.current_mode().ok_or("no primary mode")?.refresh as u32,
+            },
+            (0, 0),
+        )?;
+        let events = EventLoop::<ProtocolState>::try_new()?;
+        let fd = events.as_fd().try_clone_to_owned()?;
+        let dh = &self.state.display;
+        let (server, client) = XWayland::spawn(
+            dh,
+            None,
+            std::iter::empty::<(&str, &str)>(),
+            std::iter::empty::<&str>(),
+            true,
+            Stdio::null(),
+            Stdio::inherit(),
+            |data| {
+                data.insert_if_missing_threadsafe(|| ClientState {
+                    role: ClientRole::Xwayland.into(),
+                    ..Default::default()
+                });
+            },
+        )?;
+        let name = format!(":{}", server.display_number());
+        events.handle().insert_source(server, |event, _, state| {
+            let server = state.x11.as_mut().expect("Xwayland event source is active");
+            let result = match event {
+                XWaylandEvent::Ready { x11_socket, .. } => X11Wm::start_wm(
+                    server.handle.clone(),
+                    &state.display,
+                    x11_socket,
+                    server.client.clone(),
+                ),
+                XWaylandEvent::Error => Err("Xwayland exited during startup".into()),
+            };
+            match result {
+                Ok(wm) => {
+                    server.wm = Some(wm);
+                    state.events.push_back(WlEvent::X11Ready);
+                }
+                Err(e) => {
+                    eprintln!("axial: XWM startup failed: {e}");
+                    server.stopped = true;
+                }
+            }
+        })?;
+        self.clients.push_back(client.id());
+        self.state.x11 = Some(Server {
+            client,
+            selections: Default::default(),
+            shell: XWaylandShellState::new::<ProtocolState>(dh),
+            handle: events.handle(),
+            wm: None,
+            size: (size.w, size.h).into(),
+            global: screencopy::x11_output(dh, output),
+            output: None,
+            windows: HashMap::new(),
+            focused: None,
+            stopped: false,
+        });
+        self.x11_loop = Some(events);
+        Ok((name, fd))
+    }
+
+    pub fn dispatch_x11(&mut self) -> bool {
+        let Some(events) = &mut self.x11_loop else {
+            return false;
+        };
+        if let Err(e) = events.dispatch(Duration::ZERO, &mut self.state) {
+            eprintln!("axial: Xwayland dispatch: {e}");
+            self.stop_x11();
+        } else if self.state.x11.as_ref().is_some_and(|x| x.stopped) {
+            self.stop_x11();
+        }
+        self.x11_loop.is_some()
+    }
+
+    fn stop_x11(&mut self) {
+        if let Some(mut x) = self.state.x11.take() {
+            x.withdraw(&self.state.display);
+            self.x11_loop = None;
+            self.state.display.remove_global::<ProtocolState>(x.global);
+            self.state
+                .display
+                .remove_global::<ProtocolState>(x.shell.global());
+            for (root, window) in x.windows {
+                self.state.remove_x11(root, &window);
+            }
+            self.state.events.push_back(WlEvent::X11Stopped);
+        }
+    }
+}
+
+fn geometry(screen: Size<i32, Logical>, size: Size<i32, Logical>) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        (
+            ((screen.w - size.w) / 2).max(0),
+            ((screen.h - size.h) / 2).max(0),
+        )
+            .into(),
+        size,
+    )
+}
+
+fn report<T, E: std::fmt::Display>(r: std::result::Result<T, E>) {
+    if let Err(e) = r {
+        eprintln!("axial: X11: {e}");
+    }
+}
+
+impl ProtocolState {
+    pub(super) fn xwindow(&self, root: &WlSurface) -> Option<&Rc<X11Surface>> {
+        self.x11.as_ref()?.windows.get(root)
+    }
+
+    pub(super) fn configure_x11(
+        &self,
+        top: &Toplevel,
+        size: Option<Size<i32, Logical>>,
+        maximized: Option<bool>,
+        fullscreen: Option<bool>,
+    ) {
+        let (Some(server), Toplevel::X11(_, x)) = (&self.x11, top) else {
+            return;
+        };
+        if let Some(value) = maximized {
+            report(x.set_maximized(value));
+        }
+        if let Some(value) = fullscreen {
+            report(x.set_fullscreen(value));
+        }
+        if let Some(size) = size {
+            let rect = geometry(server.size, size);
+            report(x.configure(rect));
+        }
+    }
+
+    pub(super) fn activate_x11(&mut self, top: &Toplevel, active: bool) {
+        let (Some(server), Toplevel::X11(root, x)) = (&mut self.x11, top) else {
+            return;
+        };
+        if active {
+            server.focused = Some(root.clone());
+            if let Some(wm) = &mut server.wm {
+                report(wm.raise_window(x.as_ref()));
+            }
+        } else if server.focused.as_ref() == Some(root) {
+            server.focused = None;
+        }
+        report(x.set_activated(active));
+    }
+
+    fn remove_x11(&mut self, root: WlSurface, window: &X11Surface) {
+        if window.is_override_redirect() {
+            self.events.push_back(WlEvent::X11Popup(root, None));
+        } else {
+            self.unmap_toplevel(&root);
+            self.events.push_back(WlEvent::ToplevelDestroyed(root));
+        }
+    }
+
+    pub(super) fn forget_x11(&mut self, root: &WlSurface) {
+        if let Some(server) = &mut self.x11
+            && let Some(x) = server.windows.remove(root)
+        {
+            if server.focused.as_ref() == Some(root) {
+                server.focused = None;
+            }
+            self.remove_x11(root.clone(), &x);
+        }
+    }
+
+    fn x11_popup(&mut self, x: &X11Surface) {
+        let Some(root) = x.wl_surface() else { return };
+        let Some(server) = &self.x11 else { return };
+        let transient = x.is_transient_for();
+        let parent = server
+            .windows
+            .iter()
+            .find(|(_, w)| Some(w.window_id()) == transient && !w.is_override_redirect())
+            .or_else(|| server.windows.get_key_value(server.focused.as_ref()?));
+        if let Some((parent, w)) = parent {
+            let offset = x.last_configure().loc - w.last_configure().loc;
+            self.events.push_back(WlEvent::X11Popup(
+                root,
+                Some((parent.clone(), [offset.x.into(), offset.y.into()])),
+            ));
+        }
+    }
+
+    fn drag_x11(&mut self, x: X11Surface, button: u32, edges: Option<[i8; 2]>) {
+        let Some(root) = x.wl_surface() else { return };
+        let server = self.x11.as_ref().expect("XWM running");
+        let seat = self.input_seat(self.primary_seat.clone(), &server.client.id());
+        let Some((name, pressed, point)) = self.click_grab(&root, seat, None) else {
+            return;
+        };
+        // _NET_WM_MOVERESIZE carries an X button number, not a Wayland serial.
+        let expected = match button {
+            1 => 0x110,
+            2 => 0x112,
+            3 => 0x111,
+            _ => return,
+        };
+        if pressed == expected {
+            self.events
+                .push_back(WlEvent::DragRequest(name, root, pressed, point, edges));
+        }
+    }
+
+    fn request_x11(&mut self, x: &X11Surface, request: ToplevelRequest) {
+        if let Some(root) = x.wl_surface() {
+            self.events
+                .push_back(WlEvent::ToplevelRequest(root, request));
+        }
+    }
+}
+
+impl XWaylandShellHandler for ProtocolState {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.x11.as_mut().expect("Xwayland shell registered").shell
+    }
+
+    fn surface_associated(&mut self, _: XwmId, root: WlSurface, x: X11Surface) {
+        if !root.is_alive() {
+            return;
+        }
+        let server = self.x11.as_mut().expect("XWM running");
+        let x = Rc::new(x);
+        if server.windows.insert(root.clone(), x.clone()).is_some() {
+            return;
+        }
+        if let Some(output) = &server.output {
+            root.enter(output);
+        }
+        if x.is_override_redirect() {
+            self.x11_popup(&x);
+            return;
+        }
+        let top = Toplevel::X11(root.clone(), x.clone());
+        self.events.push_back(WlEvent::ToplevelCreated(top));
+        if x.is_fullscreen() {
+            self.request_x11(&x, ToplevelRequest::Fullscreen(true));
+        } else if x.is_maximized() {
+            self.request_x11(&x, ToplevelRequest::Maximized(true));
+        }
+    }
+}
+
+impl XwmHandler for ProtocolState {
+    fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
+        self.x11
+            .as_mut()
+            .and_then(|s| s.wm.as_mut())
+            .expect("XWM event source registered")
+    }
+    fn new_window(&mut self, _: XwmId, _: X11Surface) {}
+    fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
+    fn map_window_request(&mut self, _: XwmId, x: X11Surface) {
+        if let Some(server) = &self.x11 {
+            report(x.configure(geometry(server.size, x.last_configure().size)));
+        }
+        report(x.set_mapped(true));
+    }
+    fn mapped_override_redirect_window(&mut self, _: XwmId, x: X11Surface) {
+        self.x11_popup(&x);
+    }
+    fn unmapped_window(&mut self, _: XwmId, x: X11Surface) {
+        if let Some(root) = x.wl_surface() {
+            self.forget_x11(&root);
+        }
+    }
+    fn destroyed_window(&mut self, id: XwmId, x: X11Surface) {
+        self.unmapped_window(id, x);
+    }
+    fn configure_request(
+        &mut self,
+        _: XwmId,
+        x: X11Surface,
+        _: Option<i32>,
+        _: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        _: Option<Reorder>,
+    ) {
+        let Some(server) = &self.x11 else { return };
+        let size = x.last_configure().size;
+        let requested = [w.unwrap_or(size.w as u32), h.unwrap_or(size.h as u32)];
+        if x.wl_surface().is_none() {
+            report(x.configure(geometry(
+                server.size,
+                (requested[0] as i32, requested[1] as i32).into(),
+            )));
+        } else if x.is_fullscreen()
+            || x.is_maximized()
+            || requested == [size.w as u32, size.h as u32]
+        {
+            report(x.configure(None));
+        } else {
+            self.request_x11(&x, ToplevelRequest::Resize(requested));
+        }
+    }
+    fn configure_notify(
+        &mut self,
+        _: XwmId,
+        x: X11Surface,
+        _: Rectangle<i32, Logical>,
+        _: Option<u32>,
+    ) {
+        if x.is_override_redirect() {
+            self.x11_popup(&x);
+        }
+    }
+    fn property_notify(&mut self, _: XwmId, x: X11Surface, property: WmWindowProperty) {
+        if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class)
+            && let Some(root) = x.wl_surface()
+            && let Some(window) = self.xwindow(&root).cloned()
+        {
+            self.update_toplevel(&Toplevel::X11(root, window));
+        }
+    }
+    fn maximize_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Maximized(true));
+    }
+    fn unmaximize_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Maximized(false));
+    }
+    fn fullscreen_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Fullscreen(true));
+    }
+    fn unfullscreen_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Fullscreen(false));
+    }
+    fn minimize_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Minimized(true));
+    }
+    fn unminimize_request(&mut self, _: XwmId, x: X11Surface) {
+        self.request_x11(&x, ToplevelRequest::Minimized(false));
+    }
+    fn move_request(&mut self, _: XwmId, x: X11Surface, button: u32) {
+        self.drag_x11(x, button, None);
+    }
+    fn resize_request(&mut self, _: XwmId, x: X11Surface, button: u32, edge: ResizeEdge) {
+        use ResizeEdge::*;
+        let edges = match edge {
+            Left => [-1, 0],
+            Right => [1, 0],
+            Top => [0, 1],
+            Bottom => [0, -1],
+            TopLeft => [-1, 1],
+            TopRight => [1, 1],
+            BottomLeft => [-1, -1],
+            BottomRight => [1, -1],
+        };
+        self.drag_x11(x, button, Some(edges));
+    }
+    fn allow_selection_access(&mut self, _: XwmId, _: SelectionTarget) -> bool {
+        self.x11_seat().is_some()
+    }
+    fn send_selection(&mut self, _: XwmId, target: SelectionTarget, mime: String, fd: OwnedFd) {
+        self.send_to_x11(target, mime, fd);
+    }
+    fn new_selection(&mut self, _: XwmId, target: SelectionTarget, types: Vec<String>) {
+        self.receive_x11_selection(target, types);
+    }
+    fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
+        if let Some(server) = &self.x11 {
+            server.clear_offer(&self.display, target);
+        }
+    }
+    fn disconnected(&mut self, _: XwmId) {
+        if let Some(x) = &mut self.x11 {
+            x.stopped = true;
+        }
+    }
+}

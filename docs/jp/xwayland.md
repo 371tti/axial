@@ -1,8 +1,8 @@
-# XWayland の直接統合案
+# Xwayland の直接統合
 
 [English](../en/xwayland.md) · [設計の目次](architecture.md) · [現行の X11 設定](guide/settings.md#x11-アプリを使う) · [#136](../../todo.md#調査と修正)
 
-**検討中 · `feat/native-xwm`**　現行版は [Satellite 経由](wayland.md#セッションとシェル)。この案では X サーバーに引き続きシステムの `Xwayland` を使い、X11 のウィンドウ管理（XWM）を Smithay 経由で Axial に組み込む。採否は同じ環境での比較後に決める。
+**試作中 · `feat/native-xwm`**　システムの Xwayland を起動し、[Smithay 経由で X11 のウィンドウ管理を行う](../../crates/axial-wl/src/wayland/xwm.rs)。実機で Satellite 版と比較して採否を決める。
 
 ## 初版の範囲
 
@@ -36,7 +36,7 @@ Wayland app ── xdg + wl_surface ───┤
 | `axial-core` | セッション内の WindowId、起動元 Seat の解決、マップ中の Surface と Texture、既存の描画・入力経路への接続 |
 | `axial-wm` | World の目標 Rect、順序、フォーカス方針、サイズ制約、最大化・全画面・復元 |
 
-[Desktop の Window 表](../../crates/axial-core/src/desktop.rs)は現在 `ToplevelSurface` 固定。Smithay の `desktop::WindowSurface`（Wayland / X11）を使い、タイトル、クラス、親、寸法制約、configure、activate、close の差だけを境界に置く。描画とヒットテストには関連付いた `WlSurface` を渡す。WMC、Shell、RD、MCP、Renderer に X11 用の配置やコピー処理を増やさない。
+[Desktop の Window 表](../../crates/axial-core/src/desktop.rs)は XDG と X11 の両方を `Toplevel` として保持する。X11 は関連付け解除後の後始末にも使うため、対応する `WlSurface` を保持する。描画、ヒットテスト、WMC、Shell、RD、MCP で同じ配置とバッファを使う。
 
 ## X11 に見せる画面
 
@@ -63,10 +63,10 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 
 ## Window の寿命
 
-1. 管理対象の最初の MapRequest で WindowId を発行する。初期配置と `set_mapped(true)` を進める。ここで Buffer 到着を待つとマップできない。
-2. [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) の serial で X11Surface と wl_surface を対応付ける。X11 通知と Wayland commit の順序に依存しない。マップ、関連付け、表示可能な内容が揃ってから描画・入力・Shell 一覧の対象にする。
+1. MapRequest で初期配置と `set_mapped(true)` を進める。ここで Buffer 到着を待つとマップできない。
+2. [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) の serial で X11Surface と wl_surface が関連付いた時点で、管理対象に WindowId を発行する。Wayland の初回 commit が先に届いていても同じように扱う。表示可能な内容が揃ってから描画・入力・Shell 一覧の対象にする。
 3. Unmap で表示、フォーカス、Grab、Surface の対応を外す。同じ X Window の再マップでは ID を維持し、新しい Surface に関連付ける。Destroy またはサーバー切断で ID を廃止する。XID の再利用で古い操作を復活させない。
-4. 通常の一時ダイアログも管理対象とする。`override_redirect` のメニューやツールチップは X11 の位置・順序を尊重し、グリッド配置、強制 configure、通常のフォーカス巡回から外す。親は有効な transient 関係、次に同じ X クライアント内で起動操作を受けた Window から決める。特定できなければ操作元の等倍画面を基準に独立表示し、別アプリの子にしない。
+4. 一時ダイアログは管理対象とする。`override_redirect` のメニューや候補窓はグリッド配置やフォーカス巡回から外す。試作では transient の親を優先し、指定がなければフォーカス中の X11 Window からの相対位置で描画・入力判定する。親を特定できない独立したポップアップは未対応。
 
 ## 入力
 
@@ -74,6 +74,7 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 
 - Xwayland にだけ安定した一つの `wl_seat` を見せ、[単一 Seat への配送](wayland.md#入力に使う-seat-が一つの接続)を再利用する。クリックや明示的なフォーカス要求で操作権を移す。観察、ホバー、スクロールでは移さない。押下・Grab 中の競合は拒否し、後で再生しない。
 - 旧経路の leave を完了してから新しい対象へ enter する。X11Surface のキーボード処理で X のフォーカスと `WM_TAKE_FOCUS` を扱い、同じイベントを wl_surface に二重送信しない。ロック、切断、対象消滅では押下と制約を解除する。相対移動とポインター固定は元の Seat に従う。
+- XWM と Wayland のソケットは独立している。X11 のフォーカス切替時だけ XRes の応答を待ち、最初のクリックより前に X サーバーが重なり順とフォーカスを反映するようにする。
 - 起動先は確認できた起動元と親で決める。通常の close は対象の X Window に送る。共有サーバーの切断や他アプリの終了を防ぐため、初版では X11 への強制切断・kill は受け付けない。
 
 ### クリップボードと主選択
@@ -84,24 +85,34 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 - 同じ Seat で X11 から Wayland にフォーカスを移しても、X11 のコピー元が有効なら貼り付けられる。X11 から Wayland の選択を読むには、操作元 Seat に X11 フォーカスと読み取り権限が必要。
 - 別 Seat への引き継ぎ、操作元のロック・切断、Xwayland 終了時は、XWM が提示した選択を取り下げる。古い要求を新しい Seat に転送しない。Wayland アプリが所有する選択は消さない。同じ X サーバー内のアプリ同士は隔離されない。
 
+**試作時の制限**　Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の PNG を貼ると、分割転送（INCR）が止まる場合がある。GTK が受信に使う InputOnly Window で Smithay がプロパティ削除を監視していないため。通常のビルドはこの制限を含む。比較用の [Smithay 修正](../../packaging/patches/smithay-xwm-incr.patch) を試す場合はリポジトリ直下で次を実行する。
+
+```sh
+smithay=$(mktemp -d)
+git clone https://github.com/Smithay/smithay "$smithay"
+git -C "$smithay" checkout --detach d54371145b17a8408d28ba9948af90f2887a9e36
+git -C "$smithay" apply "$PWD/packaging/patches/smithay-xwm-incr.patch"
+cargo build --locked -p axial --config "paths=[\"$smithay\"]"
+```
+
 ### 日本語入力
 
 [アプリ起動時の IME 設定](../../crates/axial-core/src/runtime/clients.rs)を共通で使う。Wayland アプリは従来の [Seat ごとの IME](wayland.md#ime-seat) を維持する。X11 アプリには GTK・Qt の入力モジュールと XIM を利用できる環境を渡す。
 
-- `ime: fcitx5` では [Fcitx5 の X11 設定](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)に合わせて `XMODIFIERS=@im=fcitx` を設定する。XWM の準備後、起動済みの Fcitx5 が Axial の DISPLAY に未接続なら、[OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) で接続する。別セッションの接続は切らない。
+- `ime: fcitx5` では `XMODIFIERS=@im=fcitx` を設定する。専用 D-Bus では起動時の DISPLAY を使う。共有バスでは XWM の準備後に [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) で接続し、他の接続を維持する。
 - `ime: ibus` では `XMODIFIERS=@im=ibus` を使い、`ime: inherit` では入力設定を継承する。直接起動と専用 D-Bus 経由の起動で DISPLAY と IME 設定を揃える。
 - X11 に送ったキーは Wayland の IME に重ねて送らない。X11 の候補窓は別プロセスでも入力先 Window を基準に位置を変換し、キーボードフォーカスを奪わない。操作元や入力先が変わるときは旧入力先にフォーカス喪失を伝える。変換途中の文字を新しい入力先へ渡さない。XIM や入力モジュール内の変換モードは Seat ごとの独立を保証しない。
 
 ## 起動と障害処理
 
-- `xwayland: false` では起動しない。有効時はセッション開始時に [Smithay 0.7.0 の XWayland::spawn](https://docs.rs/smithay/0.7.0/src/smithay/xwayland/xserver.rs.html) で起動する。Smithay が DISPLAY と待受ソケットを確保するため、現行の先行 bind を併用しない。
+- `xwayland: false` では起動しない。有効時は [XWayland::spawn](https://github.com/Smithay/smithay/blob/d54371145b17a8408d28ba9948af90f2887a9e36/src/xwayland/xserver.rs) が待受ソケットを確保する。起動時にアプリと専用 D-Bus へ DISPLAY を渡し、Ready を待つ間も Wayland の処理を続ける。
 - [WaylandControl](../../crates/axial-wl/src/wayland.rs) は返された Client を dispatch 対象に登録する。Smithay の `XWaylandClientData` の compositor state を使い、Axial の接続別上限と配送情報は user data から参照する。通常の接続と共通の参照箇所で解決し、専用接続だけに XWayland Shell を許可する。
-- `ProtocolState` が両ハンドラを実装する。[X11Wm::start_wm](https://docs.rs/smithay/0.7.0/src/smithay/xwayland/xwm/mod.rs.html) は同じ型の LoopHandle を要求するため、WL 内の `EventLoop<ProtocolState>` の FD を Core の `EventLoop<Runtime<W>>` で監視する。同一スレッドで準備完了時のみ待ち時間ゼロで dispatch する。Ready で XWM を開始し、起動アプリと専用 D-Bus に DISPLAY を公開する。通常の Wayland 処理を止めて Ready を待たない。
+- Ready で `X11Wm::start_wm` を呼ぶ。WL 内の `EventLoop<ProtocolState>` の FD を Core の `EventLoop<Runtime<W>>` で監視し、通知時だけ同じスレッドで待ち時間ゼロで dispatch する。
 - 起動失敗は理由を通知し、Wayland の起動を続ける。Xwayland が終了したら当該 XWM のイベントソース、入力経路、Window だけを片付ける。Xwayland の再起動には再ログインが必要。
 
 ## 初版の合格条件
 
-隔離環境で X11 の Window を二つ離して置く。X11 内では重なっていてもクリックした方に正しい座標が届き、Xwayland 終了後も Wayland アプリを操作できることを確認する。
+`./test.sh case xwayland` で X11 Window 二つを World 上で離し、別々の Seat から最初のクリック位置とキー入力、全画面化と復元後の実寸を確認する。Xwayland だけを終了し、残った Wayland アプリへの入力も確認する。
 
 実機では両アプリが X11 経由で動いていることを確認し、[終了時クラッシュの修正](https://github.com/Supreeeme/xwayland-satellite/pull/560)を適用した Satellite 版と同じ操作で比較する。
 

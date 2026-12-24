@@ -36,12 +36,13 @@
   - [x] クリック・WMC・方向フォーカス・復元の操作権判定を統一する。競合時は入力元を奪わず、Window 消滅後のフォーカスを各 Seat で選ぶ。
   - [ ] 実機で手元と RD の切り替え、IME、クリップボード、ドラッグ、ロック中の分離を確認する。
 
-- [ ] **#136 P1 [XWayland の位置ずれと入力停止、XWM の直接統合案](docs/jp/xwayland.md)**　横 4K と縦 4K に MCP の 1280×720 を追加。同じ Window を複数の Viewport に映すと、X11 の主画面と表示寸法が切り替わる。入力停止との因果は未確定。#135 の終了時クラッシュとは分ける。
+- [ ] **#136 P1 [XWayland の位置ずれと入力停止、XWM の直接統合](docs/jp/xwayland.md)**　横 4K と縦 4K に MCP の 1280×720 を追加。同じ Window を複数の Viewport に映すと、X11 の主画面と表示寸法が切り替わる。入力停止との因果は未確定。#135 の終了時クラッシュとは分ける。
   - [x] `feat/native-xwm` で初版を設計。X11 側は固定画面一枚、同時操作は一つの Seat。IME とクリップボード連携を必須にする。
-  - [ ] Smithay で起動・終了、Window の表示・配置・全画面、メニュー、入力と操作権の引き継ぎを実装。
-  - [ ] 操作元 Seat のクリップボードと PRIMARY を X11 と双方向に接続する。Seat 切替時に古い要求を引き継がない。
-  - [ ] 既存の IME 設定を X11 の起動環境に反映し、Fcitx5 の DISPLAY 接続、XIM・入力モジュール、候補窓の配置に対応。
-  - [ ] 隔離環境で X11 Window 二つのクリック先と座標、Xwayland 終了後の Wayland 入力を確認。
+  - [x] Smithay で起動・終了、Window の表示・配置・全画面、メニュー、入力と操作権の引き継ぎを実装。
+  - [x] 操作元 Seat のクリップボードと PRIMARY を X11 と双方向に接続する。Seat 切替時に古い要求を引き継がない。
+  - [x] 既存の IME 設定を X11 の起動環境に反映し、Fcitx5 の DISPLAY 接続、XIM・入力モジュール、候補窓の配置に対応。
+  - [x] 隔離環境で X11 Window 二つのクリック先と座標、Xwayland 終了後の Wayland 入力を確認。
+  - [ ] Wayland → GTK 3 の X11 アプリで 64 KiB 以上の画像の INCR 転送が止まる。InputOnly の PropertyNotify を受ける[比較用修正](packaging/patches/smithay-xwm-incr.patch)を通常ビルドへ取り込めるようにする。
   - [ ] 実機で Discord と XIM 対応アプリの日本語変換・候補位置・確定先、日本語と PNG の双方向貼り付け、中クリック、Seat 間の分離を確認。
   - [ ] 実機で Discord のメニュー、Endfield の照準とフォーカス復帰、MCP の閲覧・操作引き継ぎを Satellite 版と比較。
 

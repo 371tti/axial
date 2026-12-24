@@ -104,8 +104,7 @@ impl Copies {
         if self.enabled && !(self.outputs_locked && matches!(source, CaptureSource::Physical(_))) {
             let viewers = Arc::new(());
             let view = Viewport {
-                source,
-                generation: Arc::downgrade(&viewers),
+                binding: Some((source, Arc::downgrade(&viewers))),
                 output: output.clone(),
             };
             let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
@@ -207,9 +206,9 @@ impl ProtocolState {
     }
 
     fn output_source(&self, output: &WlOutput) -> SourceBinding {
-        let view = output.data::<Viewport>()?;
-        self.current_source(view.source, &view.generation)
-            .then(|| (view.source, view.generation.clone()))
+        let (source, generation) = output.data::<Viewport>()?.binding.as_ref()?;
+        self.current_source(*source, generation)
+            .then(|| (*source, generation.clone()))
     }
 
     fn current_source(&self, id: CaptureSource, key: &std::sync::Weak<()>) -> bool {
@@ -1027,8 +1026,7 @@ impl WaylandControl {
 // Capture clients see only the permitted outputs, independent of the desktop layout.
 #[derive(Clone)]
 struct Viewport {
-    source: CaptureSource,
-    generation: std::sync::Weak<()>,
+    binding: SourceBinding,
     output: smithay::output::Output,
 }
 
@@ -1054,16 +1052,19 @@ fn capture_position(client: &Client, output: &smithay::output::Output) -> (i32, 
 
 impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     fn can_view(client: Client, view: &Viewport) -> bool {
+        let Some((source, generation)) = &view.binding else {
+            return client.get_data::<super::XWaylandClientData>().is_some();
+        };
         match access(&client) {
             Some(Access::Portal) => true,
-            Some(Access::Grim) => matches!(view.source, CaptureSource::Physical(_)),
-            Some(Access::View(lease)) => Arc::as_ptr(lease) == view.generation.as_ptr(),
+            Some(Access::Grim) => matches!(source, CaptureSource::Physical(_)),
+            Some(Access::View(lease)) => Arc::as_ptr(lease) == generation.as_ptr(),
             None => false,
         }
     }
 
     fn bind(
-        _: &mut Self,
+        state: &mut Self,
         _: &DisplayHandle,
         client: &Client,
         id: New<WlOutput>,
@@ -1071,6 +1072,11 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         let output = init.init(id, view.clone());
+        if view.binding.is_none()
+            && let Some(server) = &mut state.x11
+        {
+            server.output = Some(output.clone());
+        }
         let mode = view
             .output
             .current_mode()
@@ -1107,20 +1113,17 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [WlOutput: Viewport] => super::Ignore);
 
 use smithay::{
-    reexports::{
-        wayland_protocols::xdg::xdg_output::zv1::server::{
-            zxdg_output_manager_v1::{self as xdg, ZxdgOutputManagerV1 as XdgOutputs},
-            zxdg_output_v1::ZxdgOutputV1,
-        },
-        wayland_server::{delegate_dispatch, delegate_global_dispatch},
+    reexports::wayland_protocols::xdg::xdg_output::zv1::server::{
+        zxdg_output_manager_v1::{self as xdg, ZxdgOutputManagerV1 as XdgOutputs},
+        zxdg_output_v1::ZxdgOutputV1,
     },
-    wayland::output::{OutputManagerState, OutputUserData, WlOutputData, XdgOutputUserData},
+    wayland::output::{OutputUserData, WlOutputData, XdgOutputUserData},
 };
 
 // Delegate Smithay's desktop outputs while filtering out private capture clients.
 impl GlobalDispatch<WlOutput, WlOutputData> for ProtocolState {
     fn can_view(client: Client, _: &WlOutputData) -> bool {
-        access(&client).is_none()
+        access(&client).is_none() && client.get_data::<super::XWaylandClientData>().is_none()
     }
     fn bind(
         state: &mut Self,
@@ -1130,25 +1133,23 @@ impl GlobalDispatch<WlOutput, WlOutputData> for ProtocolState {
         data: &WlOutputData,
         init: &mut DataInit<'_, Self>,
     ) {
-        <OutputManagerState as GlobalDispatch<WlOutput, WlOutputData, Self>>::bind(
-            state, handle, client, id, data, init,
-        );
+        smithay::wayland::GlobalDispatch2::bind(data, state, handle, client, id, init);
     }
 }
-delegate_dispatch!(ProtocolState: [WlOutput: OutputUserData] => OutputManagerState);
-delegate_global_dispatch!(ProtocolState: [XdgOutputs: ()] => OutputManagerState);
+impl super::forward::Forward<OutputUserData> for WlOutput {}
+impl super::forward::Forward<super::forward::Bind<smithay::wayland::GlobalData>> for XdgOutputs {}
 
-delegate_dispatch!(ProtocolState: [ZxdgOutputV1: XdgOutputUserData] => OutputManagerState);
+impl super::forward::Forward<XdgOutputUserData> for ZxdgOutputV1 {}
 
 // Capture clients see upright outputs. Normal desktop
 // clients receive the live layout and subsequent changes from Smithay.
-impl Dispatch<XdgOutputs, ()> for ProtocolState {
+impl Dispatch<XdgOutputs, smithay::wayland::GlobalData> for ProtocolState {
     fn request(
         state: &mut Self,
         client: &Client,
         manager: &XdgOutputs,
         request: xdg::Request,
-        data: &(),
+        data: &smithay::wayland::GlobalData,
         handle: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
@@ -1173,14 +1174,27 @@ impl Dispatch<XdgOutputs, ()> for ProtocolState {
                     output.done();
                 }
             }
-            other => <OutputManagerState as Dispatch<XdgOutputs, (), Self>>::request(
-                state, client, manager, other, data, handle, init,
+            other => smithay::wayland::Dispatch2::request(
+                data, state, client, manager, other, handle, init,
             ),
         }
     }
 }
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [ZxdgOutputV1: ()] => super::Ignore);
 
+pub(super) fn x11_output(
+    handle: &DisplayHandle,
+    output: smithay::output::Output,
+) -> super::GlobalId {
+    handle.create_global::<ProtocolState, WlOutput, _>(
+        4,
+        Viewport {
+            binding: None,
+            output,
+        },
+    )
+}
+
 pub(super) fn desktop_outputs(handle: &DisplayHandle) {
-    handle.create_global::<ProtocolState, XdgOutputs, _>(3, ());
+    handle.create_global::<ProtocolState, XdgOutputs, _>(3, smithay::wayland::GlobalData);
 }

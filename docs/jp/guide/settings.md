@@ -173,13 +173,15 @@ initial_size: [50vw, 100vh]
 
 ### X11 アプリを使う
 
-標準インストールでは `xwayland-satellite` と `Xwayland` が入り、新規の `config.yaml` で次の設定が有効になります。後から追加する場合は `sudo pacman -S --needed xwayland-satellite` を実行し、既存の `config.yaml` の最上位で有効にしてから Axial に再ログインします。
+標準インストールでは `xorg-xwayland` が入り、新規の `config.yaml` で次の設定が有効になります。後から追加する場合は `sudo pacman -S --needed xorg-xwayland` を実行し、既存の `config.yaml` の最上位で有効にしてから Axial に再ログインします。
 
 ```yaml
 xwayland: true
 ```
 
-有効にすると Axial が空いている `DISPLAY` を確保し、最初の X11 接続で Satellite を起動します。サービスを別途起動する必要はありません。Axial 内の端末で `echo "$DISPLAY"` を実行すると接続先を確認できます。`xdpyinfo` があれば接続も試せます。`false` または設定の省略で無効になります。
+有効にするとセッション開始時に Axial が Xwayland を起動し、アプリに `DISPLAY` を渡します。サービスを別途起動する必要はありません。Axial 内の端末で `echo "$DISPLAY"` を実行すると接続先を確認できます。`xdpyinfo` があれば接続も試せます。`false` または設定の省略で無効になります。
+
+この試作版では X11 アプリが固定画面一枚と一つの操作用 Seat を共有します。大きい画像の貼り付けには[制限があります](../xwayland.md#クリップボードと主選択)。
 
 ## ショートカット
 

@@ -1,5 +1,4 @@
 use smithay::{
-    delegate_layer_shell,
     desktop::{LayerSurface, PopupKind, layer_map_for_output},
     reexports::wayland_server::{
         Resource,
@@ -22,7 +21,7 @@ use super::{ClientState, ProtocolState, WlEvent, routing::SeatRole};
 /// Authority comes from the private connection, never from a namespace or PID.
 pub fn accepts_layer_input(root: &WlSurface, seat: usize) -> bool {
     root.client().is_some_and(|c| {
-        c.get_data::<ClientState>()
+        ClientState::get(&c)
             .is_some_and(|data| data.binding.as_ref().is_none_or(|owner| owner.seat == seat))
     })
 }
@@ -39,6 +38,7 @@ impl WlrLayerShellHandler for ProtocolState {
         _layer: Layer,
         namespace: String,
     ) {
+        super::surface::track_shell_buffer(surface.wl_surface());
         // A new role object on a reused wl_surface starts without anchors.
         with_states(surface.wl_surface(), |states| {
             states
@@ -107,8 +107,6 @@ impl WlrLayerShellHandler for ProtocolState {
     }
 }
 
-delegate_layer_shell!(ProtocolState);
-
 impl ProtocolState {
     pub(super) fn close_layers(&mut self, target: &smithay::output::Output) {
         let surfaces: Vec<_> = self
@@ -142,21 +140,9 @@ impl ProtocolState {
             return true;
         };
         let protocol = layer.layer_surface();
-        if mapped && !protocol.ensure_configured() {
-            return false;
-        }
         let mut map = layer_map_for_output(output);
         if was_mapped && !mapped {
             map.unmap_layer(layer);
-            with_states(surface, |states| {
-                states
-                    .data_map
-                    .get::<LayerSurfaceData>()
-                    .expect("layer surface has compositor state")
-                    .lock()
-                    .expect("layer surface has compositor state")
-                    .initial_configure_sent = false;
-            });
         } else if mapped {
             if was_mapped {
                 map.arrange();

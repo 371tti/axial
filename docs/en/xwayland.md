@@ -1,8 +1,8 @@
-# Direct Xwayland integration proposal
+# Direct Xwayland integration
 
 [日本語](../jp/xwayland.md) · [Architecture](architecture.md) · [Current X11 settings](guide/settings.md#run-x11-applications) · [#136](../../todo.md#調査と修正)
 
-**Under review · `feat/native-xwm`**. Axial currently [uses Satellite](wayland.md#session-and-shell). This proposal keeps the system `Xwayland` server and brings X11 window management (XWM) into Axial through Smithay. Adoption depends on a comparison in the same environment.
+**Prototype · `feat/native-xwm`**. Axial runs the system Xwayland server and [manages X11 windows through Smithay](../../crates/axial-wl/src/wayland/xwm.rs). Adoption depends on comparison with Satellite on hardware.
 
 ## First milestone
 
@@ -36,7 +36,7 @@ Wayland app ── xdg + wl_surface ───┤
 | `axial-core` | Session-wide WindowId, launching Seat, mapped Surfaces and Textures, integration with existing rendering and input |
 | `axial-wm` | Target Rect in the World, stacking order, focus policy, size constraints, maximization, fullscreen and restore |
 
-The [Desktop window table](../../crates/axial-core/src/desktop.rs) currently requires a `ToplevelSurface`. Use Smithay’s `desktop::WindowSurface` (Wayland / X11) and handle the differences in title, class, parent, size hints, configure, activate and close at the protocol boundary. Rendering and hit-testing consume the associated `WlSurface`. WMC, Shell, RD, MCP and Renderer keep their common placement and buffer paths.
+The [Desktop window table](../../crates/axial-core/src/desktop.rs) stores both XDG and X11 windows as `Toplevel`. The X11 variant retains its `WlSurface` for cleanup after disassociation. Rendering, hit-testing, WMC, Shell, RD and MCP share placement and buffers.
 
 ## The display exposed to X11
 
@@ -63,10 +63,10 @@ For example, a parent at (960,540) in X11 and a menu at (1040,570) differ by (80
 
 ## Window lifetime
 
-1. Assign a WindowId on the first managed MapRequest. Proceed with initial placement and `set_mapped(true)`. Waiting for a buffer here can prevent mapping.
-2. Match the X11Surface and wl_surface by [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) serial, independent of X11 event and Wayland commit order. Require a map, an association and drawable content before rendering, accepting input or listing the Window in the Shell.
+1. On MapRequest, set the initial position and call `set_mapped(true)` without waiting for a buffer.
+2. Assign a WindowId on the first [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) serial association between a managed X11Surface and a wl_surface. The initial Wayland commit may arrive first. Require drawable content before rendering, accepting input or listing the Window in the Shell.
 3. On unmap, remove the presentation, focus, grabs and Surface association. Keep the ID on remap of the same X Window and associate the new Surface. Retire the ID on destroy or server disconnect. Reused XIDs must never revive stale operations.
-4. Manage ordinary transient dialogs. For `override_redirect` menus and tooltips, honor X11 geometry and order. Exclude them from grid placement, forced configure and normal focus traversal. Prefer a valid transient parent, then the Window of the same X client that received the triggering action. If neither is known, position it independently relative to the initiating view at normal zoom. Never attach it to an unrelated app.
+4. Manage transient dialogs. Exclude `override_redirect` menus and candidate windows from the grid and focus traversal. Draw and hit-test relative to the transient parent or the focused X11 window. Standalone popups without either anchor are not supported yet.
 
 ## Input
 
@@ -74,6 +74,7 @@ One Seat at a time controls each X server. This restriction spans different X11 
 
 - Expose one stable `wl_seat` to Xwayland and reuse [single-Seat routing](wayland.md#connections-using-one-seat-for-input). Transfer control on click or explicit focus requests. Observation, hover and scroll never transfer it. Reject conflicting requests during held input or a grab, without replay.
 - Finish leave on the old route before enter on the new one. Use X11Surface keyboard handling for X focus and `WM_TAKE_FOCUS`, avoiding duplicate wl_surface events. On lock, disconnect or target destruction, release affected held input and constraints. Relative motion and pointer lock follow the source Seat.
+- XWM and Wayland use separate sockets. On X11 focus changes, wait for one XRes reply so the X server processes stacking and focus before hit-testing the first click.
 - Use verified launch context and parentage for placement. Send close to the individual X Window. Reject forced disconnect and kill for X11 in the first milestone to protect the shared server and unrelated apps.
 
 ### Clipboard and primary selection
@@ -84,24 +85,34 @@ Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to
 - After the same Seat switches focus from X11 to Wayland, pasting still works while the X11 source is valid. An X11 request to read a Wayland selection requires X11 focus and read access on the controlling Seat.
 - On handoff, lock or disconnection of the controlling Seat, or Xwayland exit, withdraw the offers published by the XWM. Never redirect old requests to a new Seat. Preserve selections owned by Wayland apps. Applications on a shared X server are not isolated from each other.
 
+**Prototype limitation**. Pasting a PNG of 64 KiB or more from Wayland into a GTK 3 X11 application can stall during incremental transfer (INCR). Smithay does not monitor property deletion on the InputOnly window used by GTK. The default build has this limitation. To compare with the [experimental Smithay fix](../../packaging/patches/smithay-xwm-incr.patch), run these commands at the repository root.
+
+```sh
+smithay=$(mktemp -d)
+git clone https://github.com/Smithay/smithay "$smithay"
+git -C "$smithay" checkout --detach d54371145b17a8408d28ba9948af90f2887a9e36
+git -C "$smithay" apply "$PWD/packaging/patches/smithay-xwm-incr.patch"
+cargo build --locked -p axial --config "paths=[\"$smithay\"]"
+```
+
 ### Japanese input
 
 Reuse the [application launcher’s IME settings](../../crates/axial-core/src/runtime/clients.rs). Preserve [per-Seat IME handling](wayland.md#ime-seat) for Wayland apps. Provide X11 apps with the environment for GTK and Qt input modules and XIM.
 
-- For `ime: fcitx5`, set `XMODIFIERS=@im=fcitx` following [Fcitx5’s X11 guidance](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland). Once the XWM is ready, use [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) if the running Fcitx5 instance has no connection to Axial’s DISPLAY. Leave other sessions connected.
+- For `ime: fcitx5`, set `XMODIFIERS=@im=fcitx`. On a private D-Bus, Fcitx inherits DISPLAY at activation. On a shared bus, call [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) once the XWM is ready and keep other sessions connected.
 - For `ime: ibus`, set `XMODIFIERS=@im=ibus`. For `ime: inherit`, preserve inherited input settings. Use the same DISPLAY and IME settings for direct launches and private D-Bus activation.
 - Do not send keys routed to X11 through the Wayland IME a second time. Position X11 candidate windows relative to the input Window even across processes, preserving keyboard focus. On a change of controlling Seat or input target, notify the previous target of focus loss. Never transfer preedit text to a new target. XIM and toolkit input modules may share input modes across Seats.
 
 ## Startup and failures
 
-- With `xwayland: false`, start nothing. When enabled, the prototype starts [Smithay 0.7.0 XWayland::spawn](https://docs.rs/smithay/0.7.0/src/smithay/xwayland/xserver.rs.html) at session startup. Smithay reserves DISPLAY and the listeners, replacing the existing early bind.
+- With `xwayland: false`, start nothing. Otherwise [XWayland::spawn](https://github.com/Smithay/smithay/blob/d54371145b17a8408d28ba9948af90f2887a9e36/src/xwayland/xserver.rs) reserves the listeners. Pass DISPLAY to apps and private D-Bus activation at startup and keep dispatching Wayland while waiting for Ready.
 - [WaylandControl](../../crates/axial-wl/src/wayland.rs) registers the returned Client in its dispatch queue. Use the compositor state in Smithay’s `XWaylandClientData` and keep Axial’s per-connection limits and routing information in user data. Resolve both client types at a common access point. Restrict XWayland Shell to the private connection.
-- `ProtocolState` implements both handlers. [X11Wm::start_wm](https://docs.rs/smithay/0.7.0/src/smithay/xwayland/xwm/mod.rs.html) needs a LoopHandle for that type, so Core’s `EventLoop<Runtime<W>>` watches the FD of WL’s `EventLoop<ProtocolState>`. Dispatch it on the same thread with zero timeout only when ready. On Ready, start the XWM and publish DISPLAY to launched apps and private D-Bus activation. Keep dispatching Wayland during startup.
+- On Ready, call `X11Wm::start_wm`. The Core `EventLoop<Runtime<W>>` watches the FD of the WL `EventLoop<ProtocolState>`. Dispatch on the same thread with zero timeout only when ready.
 - Report startup failure and continue Wayland startup. If Xwayland exits, remove only this XWM’s event sources, input routes and Windows. Restarting Xwayland requires a new login.
 
 ## Acceptance criteria
 
-In an isolated session, place two X11 Windows apart in the World. Even when they overlap in X11, a click must reach the intended Window at the correct coordinates. Wayland apps must still respond to input after Xwayland exits.
+Run `./test.sh case xwayland` to place two X11 windows apart in the World, check the first click and key delivery from different Seats and the client sizes after entering and leaving fullscreen, then stop Xwayland and verify input to the surviving Wayland app.
 
 On hardware, verify that both applications use X11. Compare the same actions against Satellite with the [exit crash fix](https://github.com/Supreeeme/xwayland-satellite/pull/560) applied.
 

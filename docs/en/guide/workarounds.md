@@ -47,6 +47,8 @@ Log back into Axial after updating. In a headless session holding 30 imported 4K
 <a id="xwayland-output"></a>
 ## X11 apps quit together when an MCP task ends
 
+This applies only to older versions running Satellite. Skip these steps when using the [built-in XWM](../xwayland.md).
+
 When `finish`, an idle timeout or a disconnect removes a temporary viewport, `xwayland-satellite 0.8.3` can crash on a removal notification for an output it never saw. All apps using that X server lose their connection, including those launched outside MCP. Until you have the fix, [use `--share-current` alone to view an existing display](viewport.md#axial-mcp) without creating a temporary one.
 
 Compare the timestamps in this log with the time the apps quit.

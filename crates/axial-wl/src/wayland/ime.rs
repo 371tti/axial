@@ -8,8 +8,7 @@ use smithay::{
             zwp_virtual_keyboard_v1::{self as vk, ZwpVirtualKeyboardV1 as VirtualKeyboard},
         },
         wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, delegate_dispatch,
-            delegate_global_dispatch, protocol::wl_surface::WlSurface,
+            Client, DataInit, Dispatch, DisplayHandle, Resource, protocol::wl_surface::WlSurface,
         },
     },
     utils::{Logical, Rectangle},
@@ -19,9 +18,7 @@ use smithay::{
             InputMethodHandler, InputMethodKeyboardGrab, InputMethodManagerState, PopupSurface,
         },
         shell::xdg::SurfaceCachedState,
-        virtual_keyboard::{
-            VirtualKeyboardManagerGlobalData, VirtualKeyboardManagerState, VirtualKeyboardUserData,
-        },
+        virtual_keyboard::{VirtualKeyboardManagerState, VirtualKeyboardUserData},
     },
 };
 
@@ -29,8 +26,7 @@ use super::{
     CaptureSource, ClientState, ProtocolState, WaylandControl, WlEvent, routing::SeatRole,
 };
 
-delegate_global_dispatch!(ProtocolState: [Manager: VirtualKeyboardManagerGlobalData] => VirtualKeyboardManagerState);
-delegate_dispatch!(ProtocolState: [Manager: ()] => VirtualKeyboardManagerState);
+impl<U> super::forward::Forward<U> for Manager {}
 
 pub(super) fn register(display: &DisplayHandle) {
     let trusted = |client: &Client| {
@@ -96,9 +92,7 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
                 }
             }
         }
-        <VirtualKeyboardManagerState as Dispatch<_, _, Self>>::request(
-            state, client, keyboard, req, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, keyboard, req, display, init);
     }
 }
 

@@ -9,7 +9,7 @@ use axial_management::BlurMode;
 use axial_renderer::{
     DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
 };
-use axial_wl::{BufferUpdate, CaptureSource, ShmFormat, SurfaceCommit, WaylandControl};
+use axial_wl::{BufferUpdate, CaptureSource, ShmFormat, SurfaceCommit, Toplevel, WaylandControl};
 use smithay::{
     backend::allocator::{
         Buffer,
@@ -20,7 +20,7 @@ use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
-        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
+        shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
     },
 };
 
@@ -98,18 +98,7 @@ impl DesktopView<'_> {
     /// Metadata exposed to window management clients.
     pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
         let top = self.desktop.windows.get(&id)?;
-        let (title, app) = with_states(top.wl_surface(), |states| {
-            let attrs = states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .expect("Wayland surface has its XDG toplevel state")
-                .lock()
-                .expect("Wayland surface state lock is not poisoned");
-            (
-                attrs.title.clone().unwrap_or_default(),
-                attrs.app_id.clone().unwrap_or_default(),
-            )
-        });
+        let (title, app) = top.metadata();
         let tag = with_states(top.wl_surface(), |states| {
             states
                 .data_map
@@ -120,11 +109,7 @@ impl DesktopView<'_> {
         // Credentials belong to the connection. Resolve its executable once per surface.
         let (pid, process) = with_states(top.wl_surface(), |states| {
             let meta = states.data_map.get_or_insert(|| {
-                let pid = top
-                    .wl_surface()
-                    .client()
-                    .and_then(|client| client.get_credentials(&self.control.display_handle()).ok())
-                    .map(|credentials| credentials.pid as u32);
+                let pid = top.pid(&self.control.display_handle());
                 Process(
                     pid,
                     pid.and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok()),
@@ -201,21 +186,47 @@ impl DesktopView<'_> {
 
     /// XDG parent relationships can span clients through xdg-foreign.
     pub fn parent(&self, id: WindowId) -> Option<(WindowId, bool)> {
-        let root = self.desktop.windows.get(&id)?.wl_surface();
-        with_states(root, |states| {
+        let top = self.desktop.windows.get(&id)?;
+        if let Toplevel::X11(_, x) = top {
+            let parent = x.is_transient_for()?;
+            return self.desktop.windows.iter().find_map(|(&id, t)| {
+                matches!(t, Toplevel::X11(_, w) if w.window_id() == parent)
+                    .then_some((id, x.is_modal()))
+            });
+        }
+        with_states(top.wl_surface(), |states| {
             let role = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()?
                 .lock()
                 .expect("Wayland surface state lock is not poisoned");
-            Some((self.desktop.id(role.parent.as_ref()?)?, role.modal))
+            Some((
+                self.desktop.id(role.parent.as_ref()?)?,
+                role.dialog_hint == smithay::wayland::shell::xdg::dialog::ToplevelDialogHint::Modal,
+            ))
         })
     }
 
     /// Committed XDG size hints, in window geometry coordinates.
     pub fn size_limits(&self, id: WindowId) -> Option<axial_management::SizeLimits> {
-        let root = self.desktop.windows.get(&id)?.wl_surface();
-        Some(with_states(root, |states| {
+        let top = self.desktop.windows.get(&id)?;
+        if let Toplevel::X11(_, x) = top {
+            let min = x.min_size().unwrap_or_default();
+            let max = x.max_size().unwrap_or_default();
+            let min = [min.w, min.h].map(|v| v.clamp(1, u16::MAX as i32) as u32);
+            let max = [max.w, max.h].map(|v| {
+                if v <= 0 {
+                    u16::MAX as u32
+                } else {
+                    v.min(u16::MAX as i32) as u32
+                }
+            });
+            return Some(axial_management::SizeLimits {
+                min,
+                max: [max[0].max(min[0]), max[1].max(min[1])],
+            });
+        }
+        Some(with_states(top.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             let attrs = cached.current();
             axial_management::SizeLimits {
@@ -229,8 +240,17 @@ impl DesktopView<'_> {
     /// A size change is pending through ACK until commit. A focus-only
     /// configure must not stretch a client that chose a smaller geometry.
     pub fn pending_size(&self, id: WindowId) -> Option<[u32; 2]> {
-        let root = self.desktop.windows.get(&id)?.wl_surface();
-        with_states(root, |states| {
+        let top = self.desktop.windows.get(&id)?;
+        let toplevel = match top {
+            Toplevel::Wayland(t) => t,
+            Toplevel::X11(root, x) => {
+                let size = x.last_configure().size;
+                let requested = [size.w as u32, size.h as u32];
+                return (self.desktop.geometry(root)?.size() != requested).then_some(requested);
+            }
+        };
+        let committed = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
+        with_states(top.wl_surface(), |states| {
             let xdg = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
@@ -238,7 +258,7 @@ impl DesktopView<'_> {
                 .lock()
                 .expect("Wayland surface state lock is not poisoned");
             let size = xdg.current_server_state().size?;
-            (Some(size) != xdg.current.size).then_some([size.w as u32, size.h as u32])
+            (Some(size) != committed).then_some([size.w as u32, size.h as u32])
         })
     }
 }
@@ -356,7 +376,8 @@ pub(super) struct Desktop {
     pub outputs: Vec<DisplayBinding>,
     pub thumbnail_fps: Option<u8>,
     pub active: usize,
-    pub windows: HashMap<WindowId, ToplevelSurface>,
+    pub windows: HashMap<WindowId, Toplevel>,
+    pub x11_popups: Vec<(WlSurface, WlSurface, [i64; 2])>,
     pub blur: BlurSettings,
     pub imports: HashMap<WeakDmabuf, ImportedTexture>,
     next_id: u64,
@@ -395,6 +416,7 @@ impl Desktop {
                 windows: HashMap::new(),
             },
             imports: HashMap::new(),
+            x11_popups: Vec::new(),
             next_id: 0,
             surfaces: HashMap::new(),
             detached: Vec::new(),
@@ -477,9 +499,19 @@ impl Desktop {
         }
     }
 
-    pub fn create(&mut self, top: ToplevelSurface) -> Result<WindowId> {
-        self.next_id = self.next_id.checked_add(1).ok_or("window IDs exhausted")?;
-        let id = WindowId(self.next_id);
+    pub fn create(&mut self, top: Toplevel) -> Result<WindowId> {
+        let id = if let Toplevel::X11(_, x) = &top
+            && let Some(id) = x.user_data().get::<WindowId>()
+        {
+            *id
+        } else {
+            self.next_id = self.next_id.checked_add(1).ok_or("window IDs exhausted")?;
+            let id = WindowId(self.next_id);
+            if let Toplevel::X11(_, x) = &top {
+                x.user_data().insert_if_missing(|| id);
+            }
+            id
+        };
         self.windows.insert(id, top);
         Ok(id)
     }
@@ -490,7 +522,7 @@ impl Desktop {
             .find_map(|(&id, top)| (top.wl_surface() == root).then_some(id))
     }
 
-    pub fn toplevel(&self, id: WindowId) -> Result<&ToplevelSurface> {
+    pub fn toplevel(&self, id: WindowId) -> Result<&Toplevel> {
         self.windows
             .get(&id)
             .ok_or_else(|| "unknown window in WM action".into())

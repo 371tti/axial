@@ -5,14 +5,12 @@ use smithay::{
     backend::input::KeyState,
     desktop::PopupKind,
     input::{
-        SeatState,
         keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
         pointer::*,
     },
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
         backend::{ClientData, GlobalHandler, GlobalId, Handle, ObjectData, ObjectId},
-        delegate_dispatch,
         protocol::{
             wl_keyboard::WlKeyboard,
             wl_pointer::WlPointer,
@@ -21,10 +19,7 @@ use smithay::{
         },
     },
     utils::{IsAlive, SERIAL_COUNTER, Serial},
-    wayland::seat::{
-        KeyboardUserData, PointerUserData, SeatGlobalData, SeatUserData, TouchUserData,
-        WaylandFocus,
-    },
+    wayland::seat::{SeatGlobalData, SeatUserData, WaylandFocus},
 };
 use std::{
     borrow::Cow,
@@ -57,7 +52,11 @@ struct SingleSeat(GlobalId);
 
 impl ClientState {
     fn single_view(&self) -> bool {
-        self.binding.is_some() || self.role.get() == Some(&super::ClientRole::SingleSeat)
+        self.binding.is_some()
+            || matches!(
+                self.role.get(),
+                Some(super::ClientRole::SingleSeat | super::ClientRole::Xwayland)
+            )
     }
 }
 
@@ -69,8 +68,10 @@ pub(super) fn register_single_seat(display: &DisplayHandle, primary: GlobalId) {
 
 impl GlobalHandler<ProtocolState> for SingleSeat {
     fn can_view(&self, _: ClientId, data: &Arc<dyn ClientData>, _: GlobalId) -> bool {
-        data.downcast_ref::<ClientState>()
-            .is_some_and(ClientState::single_view)
+        data.is::<super::XWaylandClientData>()
+            || data
+                .downcast_ref::<ClientState>()
+                .is_some_and(ClientState::single_view)
     }
 
     fn bind(
@@ -98,9 +99,7 @@ impl GlobalHandler<ProtocolState> for SingleSeat {
 
 impl GlobalDispatch<WlSeat, SeatGlobalData<Self>> for ProtocolState {
     fn can_view(client: Client, _: &SeatGlobalData<Self>) -> bool {
-        client
-            .get_data::<ClientState>()
-            .is_none_or(|data| !data.single_view())
+        ClientState::get(&client).is_none_or(|data| !data.single_view())
     }
 
     fn bind(
@@ -111,17 +110,15 @@ impl GlobalDispatch<WlSeat, SeatGlobalData<Self>> for ProtocolState {
         global: &SeatGlobalData<Self>,
         init: &mut DataInit<'_, Self>,
     ) {
-        <SeatState<Self> as GlobalDispatch<_, _, Self>>::bind(
-            state, display, client, resource, global, init,
-        )
+        smithay::wayland::GlobalDispatch2::bind(global, state, display, client, resource, init)
     }
 }
 
 // Smithay sends enter inside get_keyboard if the native Seat already has focus.
 // Retire any projected stream before it creates that device.
-delegate_dispatch!(ProtocolState: [WlKeyboard: KeyboardUserData<ProtocolState>] => SeatState<ProtocolState>);
-delegate_dispatch!(ProtocolState: [WlPointer: PointerUserData<ProtocolState>] => SeatState<ProtocolState>);
-delegate_dispatch!(ProtocolState: [WlTouch: TouchUserData<ProtocolState>] => SeatState<ProtocolState>);
+impl<U> super::forward::Forward<U> for WlKeyboard {}
+impl<U> super::forward::Forward<U> for WlPointer {}
+impl<U> super::forward::Forward<U> for WlTouch {}
 
 impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
     fn request(
@@ -145,9 +142,7 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
         {
             state.end_route(&client.id());
         }
-        <SeatState<Self> as Dispatch<_, _, Self>>::request(
-            state, client, seat, request, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, seat, request, display, init);
         if let Some(route) = state.routes.get(&client.id())
             && route.wire.owns(seat)
         {
@@ -165,7 +160,7 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
     }
 
     fn destroyed(state: &mut Self, id: ClientId, seat: &WlSeat, data: &SeatUserData<Self>) {
-        <SeatState<Self> as Dispatch<_, _, Self>>::destroyed(state, id, seat, data);
+        smithay::wayland::Dispatch2::destroyed(data, state, id, seat);
     }
 }
 
@@ -264,7 +259,7 @@ impl WaylandControl {
     fn shared_input(&self, client: &Client) -> Option<(usize, Project)> {
         // A restricted registry can only create devices on the primary Seat,
         // even when the client requests them after mapping its first window.
-        if client.get_data::<ClientState>()?.single_view() {
+        if ClientState::get(client)?.single_view() {
             return Some((0, Project::Both));
         }
         // Count seats, not resources. Two matches suffice to disprove uniqueness.
@@ -321,9 +316,9 @@ impl WaylandControl {
 
     pub fn client_info(&self, surface: &WlSurface) -> Option<ClientInfo> {
         let client = surface.client()?;
-        let data = client.get_data::<ClientState>()?;
+        let data = ClientState::get(&client)?;
         Some(ClientInfo {
-            single_seat: data.role.get() == Some(&super::ClientRole::SingleSeat),
+            single_seat: data.single_view(),
             input_owner: self
                 .shared_input(&client)
                 .map(|(wire, device)| (self.input_owner(&client, wire), device)),
@@ -444,6 +439,15 @@ impl WaylandControl {
     }
 
     pub fn release_routes(&mut self, change: RouteChange) {
+        if !matches!(change, RouteChange::Viewport)
+            && let Some(server) = &mut self.state.x11
+        {
+            server.release_selection(
+                &self.inputs[self.selected],
+                matches!(change, RouteChange::ReturnSeat),
+                &self.state.display,
+            );
+        }
         if matches!(change, RouteChange::ReturnSeat) {
             self.keyboard.set_modifier_state(ModifiersState::default());
         }
@@ -530,8 +534,7 @@ impl Route {
     }
 
     fn role(&self) -> Option<&SeatRole> {
-        self.client
-            .get_data::<ClientState>()
+        ClientState::get(&self.client)
             .expect("registered client")
             .binding
             .as_ref()
@@ -660,7 +663,18 @@ impl KeyboardTarget<ProtocolState> for Target {
                 kbd.enter(serial.into(), &self.0, pressed);
             }
         }
-        KeyboardTarget::enter(&self.0, seat, state, keys, serial);
+        if let Some(x) = state.xwindow(&self.0).cloned() {
+            KeyboardTarget::enter(x.as_ref(), seat, state, keys, serial);
+            // XWM requests and wl_pointer events use different sockets. Xwayland
+            // must process the raise and focus before it hit-tests the first
+            // click. Smithay exposes an XRes round trip on this connection,
+            // but no standalone sync. Only pay for it on X11 focus changes.
+            if let Err(error) = x.get_client_pid() {
+                eprintln!("axial: synchronizing X11 focus: {error}");
+            }
+        } else {
+            KeyboardTarget::enter(&self.0, seat, state, keys, serial);
+        }
     }
 
     fn leave(&self, seat: &Input, state: &mut ProtocolState, serial: Serial) {
@@ -672,10 +686,14 @@ impl KeyboardTarget<ProtocolState> for Target {
         {
             self.keyboard_leave(&wire, &client, serial);
         }
-        if let Some(enter) = state.pointer_enters.get(seat) {
-            enter.release_constraint();
+        if let Some(enter) = state.pointer_enters.get(seat).cloned() {
+            enter.release_constraint(state);
         }
-        KeyboardTarget::leave(&self.0, seat, state, serial);
+        if let Some(x) = state.xwindow(&self.0).cloned() {
+            KeyboardTarget::leave(x.as_ref(), seat, state, serial);
+        } else {
+            KeyboardTarget::leave(&self.0, seat, state, serial);
+        }
     }
 
     fn key(
@@ -752,7 +770,7 @@ impl PointerTarget<ProtocolState> for Target {
             PointerTarget::leave(&self.0, seat, state, serial, time);
         } else if let Some(client) = self.0.client() {
             if let Some(enter) = enter {
-                enter.release_constraint();
+                enter.release_constraint(state);
             }
             super::gestures::cancel(state, &self.0, &wire, serial, time);
             self.pointer_leave(&wire, &client, serial);
@@ -781,5 +799,52 @@ impl PointerTarget<ProtocolState> for Target {
         gesture_pinch_end(event: &GesturePinchEndEvent);
         gesture_hold_begin(event: &GestureHoldBeginEvent);
         gesture_hold_end(event: &GestureHoldEndEvent);
+    }
+}
+
+use smithay::{
+    input::dnd::{DndFocus, Source},
+    utils::{Logical, Point},
+};
+
+impl DndFocus<ProtocolState> for Target {
+    type OfferData<S: Source> = <WlSurface as DndFocus<ProtocolState>>::OfferData<S>;
+
+    fn enter<S: Source>(
+        &self,
+        state: &mut ProtocolState,
+        display: &DisplayHandle,
+        source: Arc<S>,
+        seat: &Input,
+        location: Point<f64, Logical>,
+        serial: &Serial,
+    ) -> Option<Self::OfferData<S>> {
+        DndFocus::enter(&self.0, state, display, source, seat, location, serial)
+    }
+    fn motion<S: Source>(
+        &self,
+        state: &mut ProtocolState,
+        offer: Option<&mut Self::OfferData<S>>,
+        seat: &Input,
+        location: Point<f64, Logical>,
+        time: u32,
+    ) {
+        DndFocus::motion::<S>(&self.0, state, offer, seat, location, time)
+    }
+    fn leave<S: Source>(
+        &self,
+        state: &mut ProtocolState,
+        offer: Option<&mut Self::OfferData<S>>,
+        seat: &Input,
+    ) {
+        DndFocus::leave::<S>(&self.0, state, offer, seat)
+    }
+    fn drop<S: Source>(
+        &self,
+        state: &mut ProtocolState,
+        offer: Option<&mut Self::OfferData<S>>,
+        seat: &Input,
+    ) {
+        DndFocus::drop::<S>(&self.0, state, offer, seat)
     }
 }

@@ -296,6 +296,22 @@ impl AxialWm {
         actions: &mut Vec<Action>,
     ) {
         let change = match request {
+            ToplevelRequest::Resize(size) => {
+                let view = self.viewport(desktop.viewport);
+                let grid = self.grid;
+                let window = self.window(id);
+                let limits = desktop
+                    .size_limits(id)
+                    .expect("mapped window has size limits");
+                let lengths = size.map(|v| Some(axial_management::Length::Pixels(v)));
+                if window.normal()
+                    && let Ok(rect) = limits.resize(window.rect, view, grid, lengths)
+                    && rect != window.rect
+                {
+                    return self.place(id, rect, ConfigureRequest::default(), actions);
+                }
+                return actions.push(window.configure(ConfigureRequest::default()));
+            }
             ToplevelRequest::Close => WindowChange::Close(axial_management::CloseMode::Request),
             ToplevelRequest::Minimized(v) => WindowChange::Minimized(v),
             ToplevelRequest::Maximized(v) => WindowChange::Fill {

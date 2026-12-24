@@ -134,7 +134,7 @@ Output Position
 ## Session and Shell
 
 - Give applications and Shell the same Wayland destination and IME settings. Do not inherit the parent's X11 connection, fixed Wayland FD, launch token, or CLI connection to another Window. Use the user's home directory, application settings, and authentication state. Do not move or delete an existing separate profile.
-- Only when `xwayland: true`, reserve session-specific X11 sockets and publish `DISPLAY` to launched clients and the private D-Bus activation environment. On the first connection, pass the sockets to [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite#compositor-integration) via `-listenfd`. If a binary is missing or socket reservation fails, log the reason and continue with Wayland only.
+- With `xwayland: true`, launch one Xwayland per session and pass `DISPLAY` to apps and the private D-Bus. The [built-in XWM](xwayland.md) exposes a single fixed display. Keep the Wayland session running on startup failure or disconnection.
 - Shortcut launches get a fresh `XDG_ACTIVATION_TOKEN` for the invoking Seat. A valid token received before the first map identifies the Seat for initial placement and focus. Activating an already mapped Window navigates the camera.
 - Prefer the input Seat of a parent Window when present. Identify the launcher using recent input to the Wayland client PID or its ancestors and live child processes started by the WM. Process ancestry grants no Shell privileges.
 - Input from the last five seconds can identify a launcher across focus changes. This does not extend the validity of input serials.

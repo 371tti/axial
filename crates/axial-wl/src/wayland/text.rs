@@ -13,17 +13,11 @@ use smithay::{
             zwp_input_method_v2::{self as method, ZwpInputMethodV2 as Method},
             zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2 as Popup,
         },
-        wayland_server::{
-            Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
-            delegate_dispatch, delegate_global_dispatch,
-        },
+        wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId},
     },
     wayland::{
-        input_method::{
-            InputMethodKeyboardUserData, InputMethodManagerGlobalData,
-            InputMethodManagerState as IM, InputMethodPopupSurfaceUserData, InputMethodUserData,
-        },
-        text_input::{TextInputManagerState, TextInputSeat, TextInputUserData},
+        input_method::InputMethodUserData,
+        text_input::{TextInputSeat, TextInputUserData},
     },
 };
 type Input = Seat<ProtocolState>;
@@ -108,21 +102,21 @@ impl WaylandControl {
     }
 }
 
-delegate_global_dispatch!(ProtocolState: [Manager: ()] => TextInputManagerState);
-delegate_dispatch!(ProtocolState: [Text: TextInputUserData] => TextInputManagerState);
-impl Dispatch<Manager, ()> for ProtocolState {
+impl super::forward::Forward<super::forward::Bind<smithay::wayland::GlobalData>> for Manager {}
+impl super::forward::Forward<TextInputUserData> for Text {}
+impl Dispatch<Manager, smithay::wayland::GlobalData> for ProtocolState {
     fn request(
         state: &mut Self,
         client: &Client,
         manager: &Manager,
         req: manager::Request,
-        data: &(),
+        data: &smithay::wayland::GlobalData,
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
         if state.text.with_ime {
-            return <TextInputManagerState as Dispatch<_, _, Self>>::request(
-                state, client, manager, req, data, display, init,
+            return smithay::wayland::Dispatch2::request(
+                data, state, client, manager, req, display, init,
             );
         }
         if let manager::Request::GetTextInput { id, seat } = req {
@@ -187,10 +181,10 @@ impl Dispatch<Text, ()> for ProtocolState {
 
 // Track the composition without retaining the IME's text. A keyboard grab
 // alone does not tell whether the IME has a preedit.
-delegate_global_dispatch!(ProtocolState: [Methods: InputMethodManagerGlobalData] => IM);
-delegate_dispatch!(ProtocolState: [Grab: InputMethodKeyboardUserData<Self>] => IM);
-delegate_dispatch!(ProtocolState: [Popup: InputMethodPopupSurfaceUserData] => IM);
-delegate_dispatch!(ProtocolState: [Methods: ()] => IM);
+
+impl<U> super::forward::Forward<U> for Grab {}
+impl<U> super::forward::Forward<U> for Popup {}
+impl<U> super::forward::Forward<U> for Methods {}
 
 impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
     fn request(
@@ -226,7 +220,7 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
             }
             _ => {}
         }
-        <IM as Dispatch<_, _, Self>>::request(state, client, object, req, data, display, init);
+        smithay::wayland::Dispatch2::request(data, state, client, object, req, display, init);
     }
     fn destroyed(
         state: &mut Self,
@@ -237,6 +231,6 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         if let Some(route) = state.routes.get(&client) {
             state.text.edits.remove(&route.source);
         }
-        <IM as Dispatch<_, _, Self>>::destroyed(state, client, object, data);
+        smithay::wayland::Dispatch2::destroyed(data, state, client, object);
     }
 }

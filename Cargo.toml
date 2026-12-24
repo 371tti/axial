@@ -20,6 +20,9 @@ members = [
 ]
 resolver = "3"
 
+[workspace.dependencies]
+smithay = { git = "https://github.com/Smithay/smithay", rev = "d54371145b17a8408d28ba9948af90f2887a9e36", default-features = false, features = ["desktop", "wayland_frontend"] }
+
 [workspace.lints.clippy]
 unwrap_used = "deny"
 

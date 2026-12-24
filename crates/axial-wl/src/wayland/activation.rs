@@ -126,7 +126,6 @@ impl XdgActivationHandler for ProtocolState {
         }
     }
 }
-smithay::delegate_xdg_activation!(ProtocolState);
 
 impl super::WaylandControl {
     pub fn launch_token(&mut self) -> String {
@@ -146,10 +145,13 @@ impl super::WaylandControl {
             .iter()
             .filter(|(_, (focus, at))| {
                 at.elapsed() <= LIFETIME
-                    && focus
-                        .client()
-                        .and_then(|c| c.get_credentials(&self.state.display).ok())
-                        .is_some_and(|c| c.pid as u32 == pid)
+                    && match self.state.xwindow(focus) {
+                        Some(x) => super::xwm::client_pid(x) == Some(pid),
+                        None => focus
+                            .client()
+                            .and_then(|c| c.get_credentials(&self.state.display).ok())
+                            .is_some_and(|c| c.pid as u32 == pid),
+                    }
             })
             .max_by_key(|(_, (_, at))| *at)
             .and_then(|(seat, _)| self.inputs.iter().position(|s| s == seat))

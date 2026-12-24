@@ -10,8 +10,8 @@ use smithay::{
         },
     },
     wayland::compositor::{
-        CompositorState, SubsurfaceUserData, SurfaceData, SurfaceUserData, get_parent,
-        is_sync_subsurface, with_states,
+        SubsurfaceUserData, SurfaceData, SurfaceUserData, get_parent, is_sync_subsurface,
+        with_states,
     },
 };
 
@@ -110,8 +110,8 @@ impl ProtocolState {
                     } else {
                         Request::PlaceBelow { sibling }
                     };
-                    <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::request(
-                        self, client, &sub, request, data, display, init,
+                    smithay::wayland::Dispatch2::request(
+                        data, self, client, &sub, request, display, init,
                     );
                 }
             }
@@ -159,17 +159,17 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
             _ => {}
         }
         let desync = matches!(request, Request::SetDesync) && is_sync_subsurface(surface);
-        <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::request(
-            state, client, sub, request, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, sub, request, display, init);
         if desync && !is_sync_subsurface(surface) {
             // Flush the cached commits without consuming any pending wl_surface requests.
-            <CompositorState as Dispatch<_, SurfaceUserData, Self>>::request(
+            smithay::wayland::Dispatch2::request(
+                surface
+                    .data::<SurfaceUserData>()
+                    .expect("surface has compositor state"),
                 state,
                 client,
                 surface,
                 wl_surface::Request::Commit,
-                surface.data().expect("surface has compositor state"),
                 display,
                 init,
             );
@@ -183,9 +183,7 @@ impl Dispatch<WlSubsurface, SubsurfaceUserData> for ProtocolState {
         sub: &WlSubsurface,
         data: &SubsurfaceUserData,
     ) {
-        <CompositorState as Dispatch<_, SubsurfaceUserData, Self>>::destroyed(
-            state, client, sub, data,
-        );
+        smithay::wayland::Dispatch2::destroyed(data, state, client, sub);
         state.events.push_back(WlEvent::TreeChanged);
     }
 }

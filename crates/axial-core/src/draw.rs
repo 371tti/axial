@@ -690,6 +690,11 @@ impl Desktop {
                         });
                         result
                     };
+                    for (parent, popup, offset) in self.x11_popups.iter().rev() {
+                        if parent == window && tree(popup, *offset)? {
+                            return Ok(());
+                        }
+                    }
                     // PopupManager returns the topmost popup first. Its offset is
                     // already relative to the toplevel's window geometry.
                     for (popup, at) in PopupManager::popups_for_surface(window) {

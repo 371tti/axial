@@ -2687,7 +2687,7 @@ mod foreign {
         server.dispatch();
         let mut tops = std::iter::from_fn(|| server.next_event())
             .filter_map(|e| match e {
-                WlEvent::ToplevelCreated(top) => Some(top),
+                WlEvent::ToplevelCreated(axial_wl::Toplevel::Wayland(top)) => Some(top),
                 _ => None,
             })
             .collect::<Vec<_>>();
