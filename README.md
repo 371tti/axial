@@ -4,12 +4,8 @@
   <img src="images/axial-description.svg" width="720" alt="A Wayland compositor for Linux with an infinite desktop you can pan and zoom.">
 </p>
 
-> [!WARNING]
-> **v0.2.1 の GPU 互換性**
->
-> - **NVIDIA GeForce RTX 4070 SUPER** で動作確認済みです。
-> - **Mesa** での画面出力は実機未確認です。対応予定ではあります。
-> - **複数の GPU にまたがる同時出力**は未実装です。現在は同じ GPU に接続した複数の画面を使えます。
+> [!NOTE]
+> Mesa での画面出力、および描画と出力に別々の GPU を使う構成は実機未確認です。
 
 二次元のgrid空間に自由にウィンドウを並べて、カメラを動かして使う Linux 向けの Vulkan ベースの Wayland コンポジタです。
 
