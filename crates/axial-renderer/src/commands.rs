@@ -126,7 +126,8 @@ impl Renderer {
                 }));
             }
         }
-        let foreign = self.vulkan.scanout.is_some() && !id.is_offscreen();
+        let foreign =
+            self.vulkan.scanout.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
         let cmd = self.command_buffer;
@@ -135,6 +136,13 @@ impl Renderer {
         let nonlocal = frame.nonlocal;
         let front = frame.debug_front.map(|id| &self.targets[&id]);
         let (redraw, marks) = frame.redraw(target, front, copy.is_some());
+        // Redraw is already in physical coordinates, including blur and debug marks.
+        let scanout_copy = target
+            .scanout_copy
+            .as_ref()
+            .filter(|_| !redraw.0.is_empty())
+            .cloned();
+        let copying = copy.is_some() || scanout_copy.is_some();
         let overlay = marks.as_deref().unwrap_or_default();
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len() + overlay.len());
@@ -204,13 +212,29 @@ impl Renderer {
             }
             self.acquire(target, foreign);
             draw_calls = self.draw(target, &draws, &sets, time, &redraw);
+            if copying {
+                self.prepare_copy(target);
+            }
+            if let Some(dst) = &scanout_copy {
+                self.copy_dmabuf(
+                    target,
+                    dst.handle,
+                    redraw.iter().map(Area::rect),
+                    target.layout != vk::ImageLayout::UNDEFINED,
+                );
+            }
             match &copy {
                 Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, region),
-                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(target, dst, area),
+                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(
+                    target,
+                    dst.image.handle,
+                    area.iter().map(|a| target.rotate(a).rect()),
+                    true,
+                ),
                 None => {}
             }
             if foreign {
-                self.release(target, copy.is_some());
+                self.release(target, copying);
             }
             for texture in &textures {
                 if texture.dmabuf.is_some() {
@@ -248,11 +272,14 @@ impl Renderer {
                     })
                 }),
                 upload_bytes: textures.iter().map(|t| t.staged_bytes()).sum(),
-                copy_bytes: match &copy {
-                    Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
-                    Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
-                    None => 0,
-                },
+                copy_bytes: scanout_copy
+                    .as_ref()
+                    .map_or(0, |_| redraw.byte_len() as u64)
+                    + match &copy {
+                        Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
+                        Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
+                        None => 0,
+                    },
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }
@@ -263,7 +290,7 @@ impl Renderer {
             let target = self.targets.get_mut(&id).expect("submitted target");
             target.layout = if foreign {
                 vk::ImageLayout::GENERAL
-            } else if copy.is_some() {
+            } else if copying {
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL
             } else {
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
@@ -288,6 +315,7 @@ impl Renderer {
                 revision: Some(frame.revision),
                 marks,
                 _image: target_image,
+                _scanout_copy: scanout_copy,
                 textures,
                 readback,
                 sync_semaphores,
@@ -565,27 +593,29 @@ impl Renderer {
         );
     }
 
-    fn copy_dmabuf(&self, target: &RenderTarget, dst: &Texture, regions: &Region) {
-        self.prepare_copy(target);
-        let image = dst.image.handle;
+    fn copy_dmabuf(
+        &self,
+        target: &RenderTarget,
+        image: vk::Image,
+        areas: impl Iterator<Item = vk::Rect2D>,
+        acquire: bool,
+    ) {
         let queue = self.vulkan.queue_family;
         let foreign = vk::QUEUE_FAMILY_FOREIGN_EXT;
         let copy = vk::PipelineStageFlags2::COPY;
-        self.barrier(
-            image_barrier(image)
+        let mut barrier = image_barrier(image)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .dst_stage_mask(copy)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE);
+        if acquire {
+            barrier = barrier
                 .src_queue_family_index(foreign)
                 .dst_queue_family_index(queue)
-                .old_layout(vk::ImageLayout::GENERAL)
-                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                .dst_stage_mask(copy)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
-        );
+                .old_layout(vk::ImageLayout::GENERAL);
+        }
+        self.barrier(barrier);
         // Raw image copy preserves the sRGB bytes in the UNORM DMA-BUF.
-        self.copy_image(
-            target,
-            image,
-            regions.iter().map(|a| target.rotate(a).rect()),
-        );
+        self.copy_image(target, image, areas);
         self.barrier(
             image_barrier(image)
                 .src_queue_family_index(queue)
@@ -599,7 +629,6 @@ impl Renderer {
 
     fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, regions: &Region) {
         let copies = packed_copies(regions.iter().map(|area| target.rotate(area)));
-        self.prepare_copy(target);
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)

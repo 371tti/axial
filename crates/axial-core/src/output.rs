@@ -1,7 +1,10 @@
 use axial_renderer::{
-    Content, DmabufInfo, DrawItem, DrmRenderer, Gpu, RenderTargetId, Renderer, ShaderId,
+    Content, DmabufInfo, DrawItem, DrmRenderer, Gpu, GpuClass, RenderTargetId, Renderer,
+    ScanoutUsage, ShaderId,
 };
-use axial_wl::{KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutTarget};
+use axial_wl::{
+    KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutPath, ScanoutTarget,
+};
 use nix::libc::{dev_t, major, minor};
 use smithay::backend::{session::libseat::LibSeatSession, udev::UdevBackend};
 use std::{
@@ -50,8 +53,9 @@ pub fn list_gpus() -> Result<()> {
     };
     for gpu in Gpu::enumerate(None)? {
         println!(
-            "{}  card={}  render={}  DMA-BUF={}",
+            "{}  {}  card={}  render={}  DMA-BUF={}",
             gpu.name(),
+            gpu.class(),
             node(gpu.primary()),
             node(gpu.render_node()),
             gpu.supports_dmabuf_import()
@@ -80,48 +84,80 @@ pub(super) fn display_gpus(node: Option<&Path>) -> Result<Vec<Gpu>> {
     Ok(gpus)
 }
 
-// Prefer requested connectors, then a connected local card. An idle GPU
-// with no attached outputs can still supply buffers to a display-only card.
+// Ordered lexicographically. Keep the policy independent of driver enumeration order.
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct Preference {
+    missing: usize,
+    disconnected: bool,
+    transfer: u8,
+    displays: Reverse<usize>,
+    class: GpuClass,
+}
+
 fn preference(
     ports: &[String],
     requested: &[&str],
-    local: bool,
-) -> (usize, bool, bool, Reverse<usize>) {
-    let missing = requested
-        .iter()
-        .filter(|name| !ports.iter().any(|p| p == **name))
-        .count();
-    (missing, ports.is_empty(), !local, Reverse(ports.len()))
+    path: ScanoutPath,
+    class: GpuClass,
+) -> Preference {
+    Preference {
+        missing: requested
+            .iter()
+            .filter(|name| !ports.iter().any(|p| p == **name))
+            .count(),
+        disconnected: ports.is_empty(),
+        transfer: match path {
+            ScanoutPath::Local => 0,
+            ScanoutPath::Prime(_) => 1,
+            ScanoutPath::Copy => 2,
+        },
+        displays: Reverse(ports.len()),
+        class,
+    }
 }
 
 fn select<'a, T>(
     gpus: &[Gpu],
     cards: impl IntoIterator<Item = (dev_t, &'a Path)>,
     requested: &[&str],
-    attempt: impl Fn(&Gpu, &Path) -> Result<T>,
+    attempt: impl Fn(&Gpu, &Path, ScanoutPath) -> Result<T>,
 ) -> Result<T> {
     let mut pairs = Vec::new();
     for (id, path) in cards {
         let ports = connected(id);
         for gpu in gpus {
-            let rank = preference(&ports, requested, gpu.primary() == Some(id));
-            pairs.push((rank, id, gpu, path));
+            let mut add = |route| {
+                let rank = preference(&ports, requested, route, gpu.class());
+                pairs.push(((rank, id), gpu, path, route));
+            };
+            if gpu.primary() == Some(id) {
+                add(ScanoutPath::Local);
+            } else {
+                if let Some(node) = gpu.render_node() {
+                    add(ScanoutPath::Prime(node));
+                }
+                add(ScanoutPath::Copy);
+            }
         }
     }
     if pairs.is_empty() {
         return Err("no DRM cards on this seat".into());
     }
-    pairs.sort_by_key(|&(rank, id, ..)| (rank, id));
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
     let mut errors = Vec::new();
-    for (_, _, gpu, path) in pairs {
-        match attempt(gpu, path) {
+    for (_, gpu, path, route) in pairs {
+        match attempt(gpu, path, route) {
             Ok(output) => {
                 for error in errors {
                     eprintln!("Axial skipped GPU/output pair: {error}");
                 }
                 return Ok(output);
             }
-            Err(e) => errors.push(format!("{} → {}: {e}", gpu.name(), path.display())),
+            Err(e) => errors.push(format!(
+                "{} → {} ({route}): {e}",
+                gpu.name(),
+                path.display()
+            )),
         }
     }
     Err(format!("no usable GPU/output pair ({})", errors.join("; ")).into())
@@ -138,46 +174,51 @@ pub(super) fn open(
         .into_iter()
         .chain(options.secondary.iter().map(|(p, ..)| p.as_str()))
         .collect();
-    select(gpus, devices.device_list(), &requested, |gpu, path| {
-        let device = KmsDevice::open(session, path, name, options.hz)?;
-        let info = device.info();
-        let (renderer, buffers) = allocate(gpu, info, options.capture || options.screencopy)?;
-        Ok((
-            format!("{}-Viewport", info.name),
-            info.mode,
-            renderer,
-            device.bind(buffers)?,
-        ))
-    })
+    select(
+        gpus,
+        devices.device_list(),
+        &requested,
+        |gpu, path, route| {
+            let device = KmsDevice::open(session, path, name, options.hz)?;
+            let info = device.info();
+            let (renderer, buffers) =
+                allocate(gpu, info, route, options.capture || options.screencopy)?;
+            Ok((
+                format!("{}-Viewport", info.name),
+                info.mode,
+                renderer,
+                device.bind(buffers)?,
+            ))
+        },
+    )
 }
 
-fn allocate(gpu: &Gpu, info: &OutputInfo, capture: bool) -> Result<(Renderer, ScanoutBuffers)> {
+fn allocate(
+    gpu: &Gpu,
+    info: &OutputInfo,
+    route: ScanoutPath,
+    capture: bool,
+) -> Result<(Renderer, ScanoutBuffers)> {
     let mode = &info.mode;
     const LINEAR: u64 = 0;
-    let (modifiers, source) = if gpu.primary() == Some(info.device) {
-        (info.modifiers.as_slice(), None)
+    let modifiers = if route == ScanoutPath::Local {
+        info.modifiers.as_slice()
+    } else if info.modifiers.contains(&LINEAR) {
+        &[LINEAR]
     } else {
-        if !info.modifiers.contains(&LINEAR) {
-            return Err("display plane does not advertise LINEAR for cross-GPU scanout".into());
-        }
-        let node = gpu
-            .render_node()
-            .ok_or("cross-GPU scanout requires a DRM render node")?;
-        (&[LINEAR][..], Some(node))
+        return Err("display plane does not advertise LINEAR for cross-GPU scanout".into());
     };
-    let device = DrmRenderer::new(
-        gpu,
-        mode.width,
-        mode.height,
-        info.format,
-        modifiers,
-        capture,
-    )?;
-    let buffers = info.allocate(device.modifiers(), source)?;
+    let usage = match route {
+        ScanoutPath::Copy => ScanoutUsage::Copy,
+        _ if capture => ScanoutUsage::Readable,
+        _ => ScanoutUsage::Direct,
+    };
+    let device = DrmRenderer::new(gpu, mode.width, mode.height, info.format, modifiers, usage)?;
+    let buffers = info.allocate(device.modifiers(), route)?;
     let [first, second] = &buffers.targets;
     let renderer = device.bind([export(first)?, export(second)?])?;
     eprintln!(
-        "Axial KMS: {} {}x{} @ {} mHz on DRM {}:{} via {} ({})",
+        "Axial KMS: {} {}x{} @ {} mHz on DRM {}:{} via {} ({route})",
         info.name,
         mode.width,
         mode.height,
@@ -185,11 +226,6 @@ fn allocate(gpu: &Gpu, info: &OutputInfo, capture: bool) -> Result<(Renderer, Sc
         major(info.device),
         minor(info.device),
         gpu.name(),
-        if source.is_some() {
-            "DRM PRIME"
-        } else {
-            "local"
-        }
     );
     Ok((renderer, buffers))
 }
@@ -221,20 +257,33 @@ pub fn probe(path: &Path, node: Option<&Path>, name: Option<&str>, hz: Option<u3
         .metadata()
         .map_err(|e| format!("{}: {e}", path.display()))?
         .rdev();
-    select(&gpus, [(card, path)], name.as_slice(), |gpu, path| {
-        axial_wl::probe_scanout(path, name, hz, |info| {
-            let (mut renderer, buffers) = allocate(gpu, info, true)?;
-            check_scanout(&mut renderer, info.mode)?;
-            Ok(buffers)
-        })
-    })?;
+    select(
+        &gpus,
+        [(card, path)],
+        name.as_slice(),
+        |gpu, path, route| {
+            axial_wl::probe_scanout(path, name, hz, |info| {
+                let (mut renderer, buffers) = allocate(gpu, info, route, true)?;
+                check_scanout(
+                    &mut renderer,
+                    info.mode,
+                    (route == ScanoutPath::Copy).then_some(&buffers.targets),
+                )?;
+                Ok(buffers)
+            })
+        },
+    )?;
     eprintln!(
         "Both scanout readbacks matched and DRM framebuffers registered. No display commit was requested."
     );
     Ok(())
 }
 
-fn check_scanout(renderer: &mut Renderer, mode: OutputMode) -> Result<()> {
+fn check_scanout(
+    renderer: &mut Renderer,
+    mode: OutputMode,
+    copies: Option<&[ScanoutTarget; 2]>,
+) -> Result<()> {
     let (w, h) = (mode.width as usize, mode.height as usize);
     let mut scene = axial_renderer::Composition::default();
     // Visit both allocation and subsequent acquisition paths on each target.
@@ -274,18 +323,34 @@ fn check_scanout(renderer: &mut Renderer, mode: OutputMode) -> Result<()> {
             } else {
                 [0, 255, 0, 255]
             };
-            let mismatch = renderer.with_readback(image, |_, parts| {
-                let bytes = &parts[0].1;
-                let pixels = bytes.as_chunks::<4>().0;
-                bytes.len() != w * h * 4
-                    || pixels.chunks_exact(w).enumerate().any(|(y, row)| {
-                        let (left, right) = row.split_at(if y < h / 2 { w / 3 } else { 0 });
-                        left.iter().any(|p| *p != color)
-                            || right.iter().any(|p| *p != [0, 0, 0, 255])
+            let matches = |bytes: &[u8], stride: usize| {
+                stride >= w * 4
+                    && bytes.len() >= h * stride
+                    && bytes
+                        .chunks_exact(stride)
+                        .take(h)
+                        .enumerate()
+                        .all(|(y, row)| {
+                            let (left, right) = row[..w * 4]
+                                .as_chunks::<4>()
+                                .0
+                                .split_at(if y < h / 2 { w / 3 } else { 0 });
+                            left.iter().all(|p| *p == color)
+                                && right.iter().all(|p| *p == [0, 0, 0, 255])
+                        })
+            };
+            if !renderer.with_readback(image, |_, parts| matches(&parts[0].1, w * 4))? {
+                return Err("render readback mismatch".into());
+            }
+            if let Some(buffers) = copies {
+                let valid = buffers[step - 2]
+                    .map(0, 0, mode.width, mode.height, |map| {
+                        matches(map.buffer(), map.stride() as usize)
                     })
-            })?;
-            if mismatch {
-                return Err("scanout readback mismatch".into());
+                    .map_err(|e| format!("cannot verify GPU copy destination: {e}"))?;
+                if !valid {
+                    return Err("scanout copy mismatch".into());
+                }
             }
         }
     }
@@ -294,17 +359,23 @@ fn check_scanout(renderer: &mut Renderer, mode: OutputMode) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::preference;
+    use super::{GpuClass::*, ScanoutPath::*, preference};
+    use std::cmp::Reverse;
 
     #[test]
-    fn connected_outputs_take_priority_over_local_rendering() {
-        let internal = ["eDP-1".to_owned()];
-        let external = ["DP-1".to_owned(), "DP-2".to_owned()];
-        assert!(preference(&external, &[], false) < preference(&[], &[], true));
-        assert!(preference(&internal, &[], true) < preference(&external, &[], false));
+    fn prefer_requested_displays_then_avoid_transfers_then_rank_gpus() {
+        let ports = ["DP-1".to_owned(), "DP-2".to_owned()];
+        let discrete = Discrete(Reverse(8 << 30));
+        let rank = |n, path, class| preference(&ports[..n], &[], path, class);
+        assert!(rank(1, Copy, Integrated) < rank(0, Local, discrete));
+        assert!(rank(1, Local, Integrated) < rank(2, Prime(1), discrete));
+        assert!(rank(1, Prime(1), Integrated) < rank(1, Copy, discrete));
+        assert!(rank(1, Copy, discrete) < rank(1, Copy, Integrated));
+        assert!(rank(1, Local, discrete) < rank(1, Local, Discrete(Reverse(4 << 30))));
         let requested = ["DP-1", "DP-2"];
         assert!(
-            preference(&external, &requested, false) < preference(&external[..1], &requested, true)
+            preference(&ports, &requested, Copy, Integrated)
+                < preference(&ports[..1], &requested, Local, discrete)
         );
     }
 }

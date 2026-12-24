@@ -10,16 +10,32 @@
 
 ### 描画 GPU と出力カード
 
-1. KMS を開く前に Vulkan 1.3、Graphics Queue、Dynamic Rendering、Synchronization2、画像形式とデバイス上限を検査する。物理出力では DMA-BUF 取り込みも必須とする。`--gpu` または設定で指定された場合は DRM のデバイス番号が一致する候補だけを残す。
-2. Seat の DRM カードを描画候補と組み合わせる。指定端子がそろうこと、接続画面があること、描画と出力が同じ GPU であること、接続数の多さを順に優先する。端子情報は優先順位付けにのみ使う。
-3. 候補ごとに KMS のモードと Plane を調べ、寸法と Format / Modifier の共通条件を満たす場合に Vulkan 論理デバイスを作る。2 枚とも Vulkan へ取り込み、DRM に登録してレイアウトを照合し、起動時の Atomic `TEST_ONLY` まで通った組を採用する。全候補が失敗した場合は組ごとに原因を報告する。
+KMS を開く前に Vulkan 1.3、Graphics Queue、Dynamic Rendering、Synchronization2、画像形式とデバイス上限を検査する。物理出力では DRM ノードと DMA-BUF 取り込みも必須とする。
 
-| 経路 | 描画用バッファを確保する場所 | 出力カードでの登録 |
+#### 選択の優先順位
+
+通常起動では `--gpu` が設定の `gpu` より優先される。指定時は DRM デバイス番号が一致する描画 GPU に限定し、使えなければ理由を示して終了する。出力カードは描画 GPU とは独立に選ぶ。`--probe` は設定ファイルを読まず、指定した出力カードだけを調べる。描画 GPU も固定する場合は `--gpu` を併用する。
+
+自動選択は次の順で比較する。上位の条件が同じ場合だけ次の条件を使う。
+
+1. `--output` と `--secondary` の指定端子が多くそろうカード。接続情報は探索順の目安とし、実際の端子とモードは KMS で検証する。
+2. 接続画面のあるカード。
+3. 下表の経路順。GPU 間転送を避けるため、内蔵 GPU にしか画面がない場合はその GPU を優先する。
+4. 接続画面の多いカード。
+5. 描画 GPU の性能の目安として Vulkan のデバイス種別を使う。単体 GPU → 内蔵 GPU → 仮想 GPU → その他 → CPU。同種の単体 GPU はデバイスローカルメモリの大きい順。実測速度を示すものではない。
+6. 出力カードの DRM デバイス番号、描画 GPU の DRM デバイス番号の昇順。区別できない場合は Vulkan の列挙順。
+
+Headless は端子と経路を比較せず、同じ描画 GPU の優先順を使う。`--list-gpus` はこの順で描画候補を表示する。
+
+| 優先順 | バッファの確保 | 描画と表示 |
 |---|---|---|
-| 同じ GPU | KMS カードの GBM で `SCANOUT \| RENDERING` | 同じ DRM ファイルの GEM ハンドルを使用 |
-| 別 GPU（実験段階） | 描画 GPU の render node で GBM の `RENDERING`、単一プレーンの LINEAR | DMA-BUF を DRM PRIME で取り込み、出力側の GEM ハンドルで AddFB2 |
+| 1. 同一 GPU・直接描画 | 出力側 GBM、`SCANOUT \| RENDERING` | 共通の Modifier で表示バッファに描画 |
+| 2. 別 GPU・直接描画 | 描画側 GBM、`RENDERING` | LINEAR に描画し、出力カードが DRM PRIME で取り込む |
+| 3. 別 GPU・GPU コピー | 出力側 GBM、`SCANOUT` | 描画 GPU 内で合成し、出力側の LINEAR バッファへコピー |
 
-別 GPU では、出力側に Vulkan や GBM を要求しない。出力側は Atomic KMS、明示的な LINEAR、PRIME 取り込みに対応する必要がある。通常描画では GPU 完了後にそのバッファを表示し、CPU への読み戻しは行わない。追加画面とモード変更にも選択済みの描画 GPU を使う。[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)は別に検証する。
+別 GPU の経路は実験段階。出力側は Vulkan 不要。直接描画には PRIME 取り込み、コピーには出力側の GBM と描画側の転送先としての DMA-BUF 取り込みが必要。いずれも単一プレーンの LINEAR を明示できること。各組で 2 枚とも Vulkan への取り込み、DRM 登録とレイアウト照合、起動時の Atomic `TEST_ONLY` を確認する。失敗した候補は理由を記録し、次の候補を試す。
+
+GPU コピーでは表示バッファごとに合成画像を 1 枚保持し、その画像に今回描き直した物理領域だけを同じ GPU 提出内で転送する。初回と履歴不足時は全面転送。通常表示は CPU へ読み戻さず、GPU 完了後に KMS へ提出する。追加画面とモード変更にも選択済みの描画 GPU と経路を使う。[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)は別に検証する。
 
 Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
 

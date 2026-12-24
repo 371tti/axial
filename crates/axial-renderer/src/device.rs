@@ -1,5 +1,6 @@
 use std::{
     cell::Cell,
+    cmp::Reverse,
     ffi::CStr,
     mem::size_of,
     os::unix::fs::{FileTypeExt, MetadataExt},
@@ -34,11 +35,32 @@ impl Drop for Instance {
     }
 }
 
+/// Coarse preference, not a benchmark. Only compare local memory between discrete GPUs.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum GpuClass {
+    Discrete(Reverse<u64>),
+    Integrated,
+    Virtual,
+    Other,
+    Cpu,
+}
+
+impl std::fmt::Display for GpuClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Discrete(Reverse(bytes)) => write!(f, "Discrete ({} MiB)", bytes >> 20),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
 /// A render-capable Vulkan physical device. No KMS or logical device is open yet.
 pub struct Gpu {
     instance: Rc<Instance>,
     physical: vk::PhysicalDevice,
     name: String,
+    class: GpuClass,
+    memory: vk::PhysicalDeviceMemoryProperties,
     primary: Option<dev_t>,
     render: Option<(u32, u32)>,
     queue_family: u32,
@@ -48,10 +70,33 @@ pub struct Gpu {
     limits: vk::PhysicalDeviceLimits,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanoutUsage {
+    Direct,
+    Readable,
+    Copy,
+}
+
+impl ScanoutUsage {
+    pub(super) fn image(self) -> (vk::Format, vk::ImageUsageFlags, vk::FormatFeatureFlags) {
+        use vk::{FormatFeatureFlags as Feature, ImageUsageFlags as Usage};
+        let attachment = Feature::COLOR_ATTACHMENT | Feature::COLOR_ATTACHMENT_BLEND;
+        match self {
+            Self::Direct => (COLOR_FORMAT, Usage::COLOR_ATTACHMENT, attachment),
+            Self::Readable => (
+                COLOR_FORMAT,
+                Usage::COLOR_ATTACHMENT | Usage::TRANSFER_SRC,
+                attachment | Feature::TRANSFER_SRC,
+            ),
+            Self::Copy => (TEXTURE_FORMAT, Usage::TRANSFER_DST, Feature::TRANSFER_DST),
+        }
+    }
+}
+
 pub(super) struct Scanout {
     pub format: u32,
     pub modifiers: Vec<u64>,
-    pub capture: bool,
+    pub usage: ScanoutUsage,
 }
 
 pub(super) struct Vulkan {
@@ -110,6 +155,14 @@ impl Gpu {
             let target = node.map_or(String::new(), |p| format!(" matching {}", p.display()));
             return Err(format!("no compatible Vulkan 1.3 graphics device{target} (Dynamic Rendering, Synchronization2 and BGRA sampling required)").into());
         }
+        devices.sort_by_key(|gpu| {
+            (
+                gpu.class,
+                gpu.primary
+                    .or_else(|| gpu.render_node())
+                    .unwrap_or(dev_t::MAX),
+            )
+        });
         Ok(devices)
     }
 
@@ -172,7 +225,24 @@ impl Gpu {
         else {
             return Ok(None);
         };
+        let memory = unsafe { instance.get_physical_device_memory_properties(gpu) };
+        let class = match props.device_type {
+            vk::PhysicalDeviceType::DISCRETE_GPU => {
+                let bytes = memory.memory_heaps[..memory.memory_heap_count as usize]
+                    .iter()
+                    .filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+                    .map(|h| h.size)
+                    .sum();
+                GpuClass::Discrete(Reverse(bytes))
+            }
+            vk::PhysicalDeviceType::INTEGRATED_GPU => GpuClass::Integrated,
+            vk::PhysicalDeviceType::VIRTUAL_GPU => GpuClass::Virtual,
+            vk::PhysicalDeviceType::CPU => GpuClass::Cpu,
+            _ => GpuClass::Other,
+        };
         Ok(Some(Self {
+            class,
+            memory,
             instance: owner.clone(),
             physical: gpu,
             name: props.device_name_as_c_str()?.to_string_lossy().into_owned(),
@@ -186,6 +256,10 @@ impl Gpu {
                 && sync_fd_supported(instance, gpu),
             limits,
         }))
+    }
+
+    pub fn class(&self) -> GpuClass {
+        self.class
     }
 
     pub fn name(&self) -> &str {
@@ -211,18 +285,19 @@ impl Gpu {
             && limits.max_viewport_dimensions[1].min(limits.max_framebuffer_height) >= extent.height
     }
 
+    fn supports_intermediate(&self) -> bool {
+        let (format, _, features) = ScanoutUsage::Readable.image();
+        let properties = unsafe {
+            self.instance
+                .raw
+                .get_physical_device_format_properties(self.physical, format)
+        };
+        properties.optimal_tiling_features.contains(features)
+    }
+
     pub(super) fn offscreen(node: Option<&Path>, extent: vk::Extent2D) -> Result<Rc<Vulkan>> {
         for gpu in Self::enumerate(node)? {
-            let format = unsafe {
-                gpu.instance
-                    .raw
-                    .get_physical_device_format_properties(gpu.physical, COLOR_FORMAT)
-            };
-            if gpu.fits(extent)
-                && format
-                    .optimal_tiling_features
-                    .contains(attachment_features() | vk::FormatFeatureFlags::TRANSFER_SRC)
-            {
+            if gpu.fits(extent) && gpu.supports_intermediate() {
                 return gpu.open(None);
             }
         }
@@ -234,32 +309,38 @@ impl Gpu {
         extent: vk::Extent2D,
         format: u32,
         modifiers: &[u64],
-        capture: bool,
+        mut usage: ScanoutUsage,
     ) -> Result<Scanout> {
         if !self.can_import || !self.fits(extent) {
             return Err("GPU cannot import a scanout image of this size".into());
         }
         let instance = &self.instance.raw;
         let gpu = self.physical;
-        // Only advertise blur if scanout permits a GPU-side snapshot. Preserve
-        // every otherwise usable modifier when screen capture wasn't requested.
-        let common =
-            importable_modifiers(instance, gpu, Usage::Scanout(modifiers, extent, capture))?;
-        let capture = capture || {
-            let readable =
-                importable_modifiers(instance, gpu, Usage::Scanout(&common, extent, true))?;
-            common.iter().all(|m| readable.contains(m))
-        };
+        if usage == ScanoutUsage::Copy && !self.supports_intermediate() {
+            return Err("GPU cannot copy from a private sRGB attachment".into());
+        }
+        let common = importable_modifiers(instance, gpu, Usage::Scanout(modifiers, extent, usage))?;
         if common.is_empty() {
             return Err(format!(
-                "no common single-plane sRGB render/import modifier for DRM {:#x} {}x{}",
+                "no common single-plane {usage:?} modifier for DRM {:#x} {}x{}",
                 format, extent.width, extent.height
             )
             .into());
         }
+        // Enable blur without narrowing the list of direct-rendering modifiers.
+        if usage == ScanoutUsage::Direct {
+            let readable = importable_modifiers(
+                instance,
+                gpu,
+                Usage::Scanout(&common, extent, ScanoutUsage::Readable),
+            )?;
+            if common.iter().all(|m| readable.contains(m)) {
+                usage = ScanoutUsage::Readable;
+            }
+        }
         Ok(Scanout {
             format,
-            capture,
+            usage,
             modifiers: common,
         })
     }
@@ -300,7 +381,6 @@ impl Gpu {
         let mut vk11 = vk::PhysicalDeviceVulkan11Properties::default();
         let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut vk11);
         unsafe { instance.get_physical_device_properties2(gpu, &mut props) };
-        let memory = unsafe { instance.get_physical_device_memory_properties(gpu) };
         eprintln!(
             "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={:?}",
             self.name,
@@ -320,7 +400,7 @@ impl Gpu {
             capture_modifiers,
             render_device: self.render,
             limits: props.properties.limits,
-            memory,
+            memory: self.memory,
             max_allocation_size: vk11.max_memory_allocation_size,
             allocations: Cell::new(0),
             owned_bytes: Cell::new(0),
@@ -341,10 +421,6 @@ fn sampled_features() -> vk::FormatFeatureFlags {
     vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR
 }
 
-fn attachment_features() -> vk::FormatFeatureFlags {
-    vk::FormatFeatureFlags::COLOR_ATTACHMENT | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
-}
-
 fn sync_fd_supported(instance: &ash::Instance, gpu: vk::PhysicalDevice) -> bool {
     let info = vk::PhysicalDeviceExternalSemaphoreInfo::default()
         .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
@@ -361,7 +437,7 @@ fn sync_fd_supported(instance: &ash::Instance, gpu: vk::PhysicalDevice) -> bool 
 enum Usage<'a> {
     Sample,
     Capture,
-    Scanout(&'a [u64], vk::Extent2D, bool),
+    Scanout(&'a [u64], vk::Extent2D, ScanoutUsage),
 }
 
 fn importable_modifiers(
@@ -370,15 +446,7 @@ fn importable_modifiers(
     kind: Usage<'_>,
 ) -> Result<Vec<u64>> {
     let (format, usage, features) = match kind {
-        Usage::Scanout(_, _, capture) => {
-            let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-            let mut features = attachment_features();
-            if capture {
-                usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-                features |= vk::FormatFeatureFlags::TRANSFER_SRC;
-            }
-            (COLOR_FORMAT, usage, features)
-        }
+        Usage::Scanout(_, _, mode) => mode.image(),
         Usage::Sample => (
             TEXTURE_FORMAT,
             vk::ImageUsageFlags::SAMPLED,

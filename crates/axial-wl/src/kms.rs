@@ -42,6 +42,23 @@ pub struct OutputInfo {
     card: OwnedFd,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanoutPath {
+    Local,
+    Prime(libc::dev_t),
+    Copy,
+}
+
+impl std::fmt::Display for ScanoutPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Local => "local",
+            Self::Prime(_) => "DRM PRIME",
+            Self::Copy => "GPU copy",
+        })
+    }
+}
+
 pub struct ScanoutBuffers {
     pub targets: [ScanoutTarget; 2],
     allocator: Allocator,
@@ -49,16 +66,12 @@ pub struct ScanoutBuffers {
 
 struct Allocator {
     gbm: gbm::Device<OwnedFd>,
-    shared: bool,
+    path: ScanoutPath,
 }
 
 impl OutputInfo {
-    pub fn allocate(
-        &self,
-        modifiers: &[u64],
-        render_node: Option<libc::dev_t>,
-    ) -> Result<ScanoutBuffers> {
-        let fd = if let Some(id) = render_node {
+    pub fn allocate(&self, modifiers: &[u64], path: ScanoutPath) -> Result<ScanoutBuffers> {
+        let fd = if let ScanoutPath::Prime(id) = path {
             let path = drm::node::DrmNode::from_dev_id(id)?
                 .dev_path()
                 .ok_or("missing DRM render node")?;
@@ -76,7 +89,7 @@ impl OutputInfo {
         };
         let allocator = Allocator {
             gbm: gbm::Device::new(fd)?,
-            shared: render_node.is_some(),
+            path,
         };
         Ok(ScanoutBuffers {
             targets: allocator.allocate(self, modifiers)?,
@@ -91,10 +104,11 @@ impl Allocator {
         if modifiers.is_empty() || !modifiers.iter().all(|m| info.modifiers.contains(m)) {
             return Err("expected Vulkan and KMS compatible modifiers".into());
         }
-        let mut flags = BufferObjectFlags::RENDERING;
-        if !self.shared {
-            flags |= BufferObjectFlags::SCANOUT;
-        }
+        let flags = match self.path {
+            ScanoutPath::Local => BufferObjectFlags::RENDERING | BufferObjectFlags::SCANOUT,
+            ScanoutPath::Prime(_) => BufferObjectFlags::RENDERING,
+            ScanoutPath::Copy => BufferObjectFlags::SCANOUT,
+        };
         let create = |choices: &[u64]| -> Result<ScanoutTarget> {
             let bo = self
                 .gbm
@@ -256,7 +270,7 @@ impl KmsDevice {
             &self.device.card(),
             &self.configs[0],
             targets,
-            allocator.shared,
+            allocator.path,
         )?;
         Ok(KmsOutput {
             kms: self,
@@ -278,7 +292,7 @@ pub fn probe_scanout(
     let card = Card(fd.as_fd());
     let config = Config::find(&card, fd.metadata()?.rdev(), name, hz)?;
     let buffers = allocate(&config.info)?;
-    config.prepare(&card, buffers.targets, buffers.allocator.shared)?;
+    config.prepare(&card, buffers.targets, buffers.allocator.path)?;
     Ok(())
 }
 
@@ -347,7 +361,7 @@ impl BoundOutput {
             .filter(|m| config.info.modifiers.contains(m))
             .collect();
         let targets = allocator.allocate(&config.info, &supported)?;
-        let output = Self::new(card, config, targets, allocator.shared)?;
+        let output = Self::new(card, config, targets, allocator.path)?;
         let result = match import(&config.info, &output.requests.targets) {
             Ok(value) => value,
             Err(e) => {
@@ -362,9 +376,9 @@ impl BoundOutput {
         card: &Card<'_>,
         config: &Config,
         targets: [ScanoutTarget; 2],
-        shared: bool,
+        path: ScanoutPath,
     ) -> Result<Self> {
-        let requests = config.prepare(card, targets, shared)?;
+        let requests = config.prepare(card, targets, path)?;
         for fb in requests.framebuffers {
             if let Err(e) = card.atomic_commit(
                 Flags::TEST_ONLY | Flags::ALLOW_MODESET,
@@ -834,10 +848,10 @@ impl Config {
         &self,
         card: &Card<'_>,
         targets: [ScanoutTarget; 2],
-        shared: bool,
+        path: ScanoutPath,
     ) -> Result<Requests> {
         let register = |bo: &ScanoutTarget| -> Result<framebuffer::Handle> {
-            let fb = if shared {
+            let fb = if matches!(path, ScanoutPath::Prime(_)) {
                 let handle = card
                     .prime_fd_to_buffer(bo.fd()?.as_fd())
                     .map_err(|e| format!("DRM PRIME import on {} failed: {e}", self.info.name))?;

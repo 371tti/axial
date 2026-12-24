@@ -10,16 +10,32 @@ When registering a physical display, append `-Viewport` to its DRM connector nam
 
 ### Render GPU and display card
 
-1. Before opening KMS, check Vulkan 1.3, a graphics queue, dynamic rendering, synchronization2, image formats and device limits. Physical outputs also require DMA-BUF import. If the user pins a GPU in the configuration or with `--gpu`, keep only candidates matching the DRM device number.
-2. Pair candidates with the seat's DRM cards. Prefer matches for the requested connectors, then cards with connected displays, then local rendering, then more connected displays. Connector status is only a ranking hint.
-3. Query the KMS mode and plane for each pair. Create a Vulkan logical device once the extent and format/modifier requirements agree. Import both buffers into Vulkan, register them with DRM, verify the layout and run atomic `TEST_ONLY` at startup. If no pair works, report each failure.
+Before opening KMS, check Vulkan 1.3, a graphics queue, dynamic rendering, synchronization2, image formats and device limits. Physical outputs also require a DRM node and DMA-BUF import.
 
-| Path | Allocation | Framebuffer registration |
+#### Selection priority
+
+At startup, `--gpu` overrides `gpu` in the configuration file. An explicit selection limits rendering to the matching DRM device number. If it is unavailable, startup fails with a diagnostic. The display card is selected independently. `--probe` skips the configuration file and checks only the specified display card. Pass `--gpu` with `--probe` to pin the renderer.
+
+Automatic selection uses the following priorities in order. Each step breaks ties from the preceding one.
+
+1. More matching connectors from `--output` and `--secondary`. Connector status only determines the search order. KMS validates the ports and modes.
+2. A card with connected displays.
+3. The paths listed below, in order. For example, an integrated GPU driving the only display takes precedence to avoid a cross-GPU transfer.
+4. More connected displays.
+5. Vulkan device type as a rough performance indicator, in descending order of preference — discrete, integrated, virtual, other, CPU. For discrete GPUs, prefer more device-local memory. This ranking does not measure throughput.
+6. Lower DRM device number for the display card, then for the render GPU. Preserve Vulkan enumeration order for any remaining ties.
+
+Headless skips connector and path comparisons. It uses the same render GPU ranking as `--list-gpus`.
+
+| Priority | Buffer allocation | Rendering and presentation |
 |---|---|---|
-| Same GPU | GBM on the KMS card with `SCANOUT \| RENDERING` | Use the GEM handle on the same DRM file |
-| Cross-GPU (experimental) | GBM on the rendering GPU's render node with `RENDERING` and single-plane LINEAR | Import the DMA-BUF through DRM PRIME and pass the display card's GEM handle to AddFB2 |
+| 1. Local direct rendering | Display GBM, `SCANOUT \| RENDERING` | Draw into the display buffer with a shared modifier |
+| 2. Cross-GPU direct rendering | Render GBM, `RENDERING` | Render into a LINEAR buffer and import it on the display card via DRM PRIME |
+| 3. Cross-GPU copy | Display GBM, `SCANOUT` | Compose on the rendering GPU and copy into a LINEAR buffer on the display card |
 
-The display card needs atomic KMS, explicit LINEAR and PRIME import. It can operate without Vulkan or GBM. Normal presentation uses the shared buffer after GPU completion without CPU readback. Additional displays and mode changes use the same render GPU. Validate [client image imports](buffers.md#linux-dma-buf) separately.
+Both cross-GPU paths are experimental. The display card can operate without Vulkan. Direct rendering requires PRIME import. The copy path requires GBM on the display side and DMA-BUF import as a transfer destination on the rendering side. Both require explicit single-plane LINEAR support. At startup, import both buffers into Vulkan, register them with DRM, verify the layouts and run atomic `TEST_ONLY`. Report rejected candidates and try the next pair.
+
+For GPU copies, keep one private composition image per display buffer. Transfer only the physical regions redrawn in that submission. The first frame and expired damage history require a full transfer. Normal presentation skips CPU readback and submits to KMS after GPU completion. Additional displays and mode changes retain the selected GPU and path. Validate [client image imports](buffers.md#linux-dma-buf) separately.
 
 Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Framebuffers and KMS-use state. Core coordinates Target ID mappings and usage ordering.
 

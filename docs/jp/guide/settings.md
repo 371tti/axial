@@ -406,7 +406,7 @@ microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX"
 
 ## 複数の物理出力
 
-`axial --list-gpus` で描画に使える Vulkan GPU と、各 DRM カードの接続端子を確認できます。通常は画面がつながっている GPU で描画します。別の GPU で描画したい場合は `gpu` に DRM ノードの絶対パスを指定し、Axial を再起動します。端子は `--output` で独立して選べます。
+`axial --list-gpus` で描画に使える Vulkan GPU と、各 DRM カードの接続端子を確認できます。通常は画面がつながっている GPU で描画します。同じ経路・画面数なら単体 GPU、内蔵 GPU の順に優先します。[自動選択の優先順位](../outputs.md#選択の優先順位)を参照してください。別の GPU で描画したい場合は `gpu` に DRM ノードの絶対パスを指定し、Axial を再起動します。端子は `--output` で独立して選べます。
 
 ```yaml
 gpu: /dev/dri/by-path/pci-0000:00:02.0-render

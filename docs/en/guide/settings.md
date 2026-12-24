@@ -406,7 +406,7 @@ After confirming it opens correctly this way, to use your usual settings, close 
 
 ## Multiple Physical Outputs
 
-Run `axial --list-gpus` to see Vulkan render candidates and the connected ports on each DRM card. Axial normally renders on the GPU driving the displays. To choose a different renderer, set `gpu` to an absolute DRM node path and restart Axial. Select a connector independently with `--output`.
+Run `axial --list-gpus` to see Vulkan render candidates and the connected ports on each DRM card. Axial normally renders on the GPU driving the displays. With equal paths and display counts, it prefers a discrete GPU over an integrated GPU. See [selection priority](../outputs.md#selection-priority). To choose a different renderer, set `gpu` to an absolute DRM node path and restart Axial. Select a connector independently with `--output`.
 
 ```yaml
 gpu: /dev/dri/by-path/pci-0000:00:02.0-render
