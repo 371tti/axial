@@ -502,6 +502,16 @@ fn easing(draft: Draft) -> Div {
         )
 }
 
+fn settings_switch(value: Binding<bool>) -> Div {
+    use anti_webui_md3e::{Density, components::switch, density, set_density};
+    // The compact track's 1.5 px border rounds separately from the thumb inset.
+    let previous = density();
+    set_density(Density::Standard);
+    let control = switch(value);
+    set_density(previous);
+    control
+}
+
 fn toggle(
     draft: Draft,
     label: &'static str,
@@ -509,7 +519,6 @@ fn toggle(
     read: impl Fn(&Preferences) -> bool + Copy + 'static,
     write: impl Fn(&mut Preferences, bool) + Copy + 'static,
 ) -> Div {
-    use anti_webui_md3e::components::switch;
     row()
         .gap(12_f32)
         .child(description(label, hint))
@@ -518,7 +527,7 @@ fn toggle(
             move |p, d| read(p) != read(d),
             move |p, d| write(p, read(d)),
         ))
-        .child(switch(Binding::new(
+        .child(settings_switch(Binding::new(
             move || read(&draft.get()),
             move |on| draft.change(|p| write(p, on)),
         )))

@@ -1,5 +1,4 @@
 use super::*;
-use anti_webui_md3e::components::switch;
 use std::net::{IpAddr, Ipv4Addr};
 
 pub(super) fn section(draft: Draft) -> Div {
@@ -134,7 +133,7 @@ fn rd(draft: Draft) -> Div {
             address.set_if_changed(ip);
         }
     });
-    let toggle = switch(Binding::new(
+    let toggle = settings_switch(Binding::new(
         move || enabled.get(),
         move |on: bool| draft.change(|p| p.rd_server = on.then(|| address.get_untracked())),
     ));
