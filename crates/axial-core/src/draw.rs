@@ -88,7 +88,8 @@ impl CursorMotion {
         if elapsed >= DURATION || self.from == self.to {
             return self.to;
         }
-        let t = elapsed.div_duration_f64(DURATION);
+        // Frequent retargeting needs an immediate response, then a gentle stop.
+        let t = 1. - (1. - elapsed.div_duration_f64(DURATION)).powi(3);
         [0, 1].map(|i| self.from[i] + (self.to[i] - self.from[i]) * t)
     }
 }
@@ -1397,10 +1398,11 @@ mod tests {
         };
         CursorMotion::update(&mut motion, 1, [8., 16.], start);
         CursorMotion::update(&mut motion, 1, [88., 48.], start);
-        assert_eq!(project(motion, 40), ([20., 12.], true));
+        let halfway = project(motion, 40);
+        assert_eq!(halfway, ([27.5, 15.], true));
         let middle = start + Duration::from_millis(40);
         CursorMotion::update(&mut motion, 1, [56., 24.], middle);
-        assert_eq!(project(motion, 40), ([20., 12.], true));
+        assert_eq!(project(motion, 40), halfway);
         assert_eq!(project(motion, 120), ([22., 10.], false));
         CursorMotion::update(&mut motion, 2, [32., 16.], middle);
         assert_eq!(project(motion, 40), ([16., 8.], false));

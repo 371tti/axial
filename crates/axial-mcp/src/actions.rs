@@ -214,6 +214,8 @@ pub async fn send(
                     to
                 } else {
                     let t = elapsed.div_duration_f64(duration);
+                    // Smoothstep starts and ends at zero speed without overshoot.
+                    let t = t * t * (3. - 2. * t);
                     [0, 1].map(|i| (from[i] + (f64::from(to[i]) - from[i]) * t).round() as u32)
                 };
                 if previous != point.map(f64::from) {

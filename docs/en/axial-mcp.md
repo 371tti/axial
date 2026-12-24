@@ -125,7 +125,7 @@ An `act` action can specify `{"op":"text","text":"日本語 A🙂"}`. Use `key` 
 
 Use `{"op":"move","x":900,"y":400,"duration_ms":250}`. Omit the duration or set it to 0 for instant motion. Accept positive integers up to 1000 ms. Click, drag and scroll retain their existing behavior.
 
-At action start, MCP reads the current position with `Seat.info`, including any preceding movement in the same batch. Interpolate linearly using elapsed monotonic time and send existing absolute moves at about 60 Hz. Skip late samples and duplicate pixels. On normal completion, the last coordinate sent must be the destination. On cancellation or target invalidation, stop without jumping to the destination. Core needs no timer or motion state.
+At action start, MCP reads the current position with `Seat.info`, including any preceding movement in the same batch. Follow a straight path with smooth acceleration and deceleration. For elapsed time fraction `t`, use `t²(3−2t)` as the distance fraction. Send absolute moves at about 60 Hz. Skip late samples and duplicate pixels. On normal completion, the last coordinate sent must be the destination. On cancellation or target invalidation, stop without jumping to the destination. Core needs no timer or motion state.
 
 ## Observations and failure handling
 
