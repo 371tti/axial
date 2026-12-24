@@ -8,7 +8,7 @@ pub use axial_renderer::{
 };
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
-pub use output::probe;
+pub use output::{list_gpus, probe};
 pub use runtime::{Appearance, LiveSettings, Options, Reload, run};
 
 mod desktop;

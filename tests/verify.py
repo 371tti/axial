@@ -36,7 +36,7 @@ def environment(path, bench):
     spec = yaml.safe_load((path / "session.yaml").read_text())
     if not isinstance(spec, dict) or not isinstance(spec.get("headless"), str):
         raise ValueError("session.yaml requires headless: WIDTHxHEIGHT")
-    unknown = spec.keys() - {"headless", "seats", "hz", "headless-gpu", "env", "timeout"}
+    unknown = spec.keys() - {"headless", "seats", "hz", "gpu", "env", "timeout"}
     if unknown:
         raise ValueError(f"unknown session options: {unknown}")
     seats = spec.get("seats", [])

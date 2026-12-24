@@ -8,15 +8,18 @@
 
 When registering a physical display, append `-Viewport` to its DRM connector name and use that as the shared name for the Viewport and `wl_output`. For example, `DP-5-Viewport`. Do not use numbering based on detection order.
 
-Use GBM, Vulkan, and Atomic KMS on the same GPU for physical outputs. Validate Scanout formats and memory layout separately from [client image import requirements](buffers.md#linux-dma-buf).
+### Render GPU and display card
 
-```text
-GBM Scanout Buffer
-    → DMA-BUF Import into Vulkan RenderTarget
-    → DRM Framebuffer
-    → Atomic KMS
-    → Display
-```
+1. Before opening KMS, check Vulkan 1.3, a graphics queue, dynamic rendering, synchronization2, image formats and device limits. Physical outputs also require DMA-BUF import. If the user pins a GPU in the configuration or with `--gpu`, keep only candidates matching the DRM device number.
+2. Pair candidates with the seat's DRM cards. Prefer matches for the requested connectors, then cards with connected displays, then local rendering, then more connected displays. Connector status is only a ranking hint.
+3. Query the KMS mode and plane for each pair. Create a Vulkan logical device once the extent and format/modifier requirements agree. Import both buffers into Vulkan, register them with DRM, verify the layout and run atomic `TEST_ONLY` at startup. If no pair works, report each failure.
+
+| Path | Allocation | Framebuffer registration |
+|---|---|---|
+| Same GPU | GBM on the KMS card with `SCANOUT \| RENDERING` | Use the GEM handle on the same DRM file |
+| Cross-GPU (experimental) | GBM on the rendering GPU's render node with `RENDERING` and single-plane LINEAR | Import the DMA-BUF through DRM PRIME and pass the display card's GEM handle to AddFB2 |
+
+The display card needs atomic KMS, explicit LINEAR and PRIME import. It can operate without Vulkan or GBM. Normal presentation uses the shared buffer after GPU completion without CPU readback. Additional displays and mode changes use the same render GPU. Validate [client image imports](buffers.md#linux-dma-buf) separately.
 
 Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Framebuffers and KMS-use state. Core coordinates Target ID mappings and usage ordering.
 
@@ -30,6 +33,12 @@ Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Frame
 - Manage FD lifetimes and ownership transfer with RAII.
 
 Support multiple physical outputs on the same DRM card. See [multiple physical outputs](guide/settings.md#multiple-physical-outputs) for startup options.
+
+### Simultaneous output on multiple cards (proposal)
+
+- Keep one World, texture set and Vulkan logical device. Each card owns its KMS file descriptor, event handling and VT recovery. Identify an output by card and connector so identically named ports remain distinct.
+- Each output owns its render targets and presentation state. Negotiate formats and modifiers per output so a remote card's LINEAR constraint does not affect a local display. A page flip on one card must never release buffers on another.
+- For cards without a shared layout, evaluate transferring the rendered image to a CPU-writable display buffer. Accumulate damage since each buffer's last presentation and transfer the entire image if history is insufficient. Present only after the transfer completes.
 
 ## Multiple Outputs
 

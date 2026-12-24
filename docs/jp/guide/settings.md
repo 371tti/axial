@@ -406,6 +406,14 @@ microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX"
 
 ## 複数の物理出力
 
+`axial --list-gpus` で描画に使える Vulkan GPU と、各 DRM カードの接続端子を確認できます。通常は画面がつながっている GPU で描画します。別の GPU で描画したい場合は `gpu` に DRM ノードの絶対パスを指定し、Axial を再起動します。端子は `--output` で独立して選べます。
+
+```yaml
+gpu: /dev/dri/by-path/pci-0000:00:02.0-render
+```
+
+`--gpu /dev/dri/renderD128` のような起動引数は設定より優先されます。指定先が使えない場合は起動を中止します。Vulkan 非対応のカードへの出力は、[DMA-BUF を共有できる組み合わせ](../outputs.md#描画-gpu-と出力カード)で試せます。現在、同時に使える画面はすべて同じ出力カードに接続する必要があります。
+
 出力指定を省略すると自動選択します。`--output` だけなら対象の1台を最高解像度・最高 Hz で起動します。`--hz` は希望の Hz を推奨解像度で探します。主画面と追加画面を指定する例です。端子名は実機に合わせます。
 
 ```bash

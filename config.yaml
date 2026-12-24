@@ -13,6 +13,7 @@ clipboard_helpers: []   # Trusted clipboard executables, e.g. [/usr/bin/dms] for
 preallocated_seats: 1   # Spare input seats advertised at startup. Viewport count is independent.
 
 # Displays and layout
+# gpu: /dev/dri/by-path/pci-0000:00:02.0-render  # Optional rendering GPU. See axial --list-gpus.
 decorations: none       # none or client (application title bars)
 grid: [120, 135]         # Width and height in logical pixels
 # Initial clockwise rotation for connectors without a saved layout (0, 90, 180 or 270 degrees). Example {DP-2: 270}

@@ -406,6 +406,14 @@ After confirming it opens correctly this way, to use your usual settings, close 
 
 ## Multiple Physical Outputs
 
+Run `axial --list-gpus` to see Vulkan render candidates and the connected ports on each DRM card. Axial normally renders on the GPU driving the displays. To choose a different renderer, set `gpu` to an absolute DRM node path and restart Axial. Select a connector independently with `--output`.
+
+```yaml
+gpu: /dev/dri/by-path/pci-0000:00:02.0-render
+```
+
+A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). All active displays must currently connect to one display card.
+
 If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. Replace both connector names in this example with your own.
 
 ```bash

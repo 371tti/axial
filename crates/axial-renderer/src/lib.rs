@@ -9,7 +9,8 @@ pub use damage::{Composition, Frame, Occlusion, Revision};
 
 use ash::vk;
 use damage::Region;
-use device::{DrmDevice, Target, Vulkan};
+pub use device::Gpu;
+use device::Vulkan;
 use resource::{Buffer, Image};
 use smallvec::{SmallVec, smallvec};
 use std::{
@@ -524,10 +525,9 @@ pub struct DrmRenderer {
 
 impl DrmRenderer {
     pub fn new(
+        gpu: &Gpu,
         width: u32,
         height: u32,
-        drm_major: i64,
-        drm_minor: i64,
         format: u32,
         modifiers: &[u64],
         capture: bool,
@@ -537,16 +537,8 @@ impl DrmRenderer {
         }
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        let vulkan = Vulkan::new(
-            Target::Scanout(DrmDevice {
-                major: drm_major,
-                minor: drm_minor,
-                format,
-                modifiers,
-                capture,
-            }),
-            extent,
-        )?;
+        let scanout = gpu.scanout(extent, format, modifiers, capture)?;
+        let vulkan = gpu.open(Some(scanout))?;
         Ok(Self { vulkan, extent })
     }
 
@@ -568,26 +560,10 @@ impl DrmRenderer {
 }
 
 impl Renderer {
-    pub fn new(width: u32, height: u32, render_node: Option<&std::path::Path>) -> Result<Self> {
-        use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let mut requested = None;
-        if let Some(path) = render_node {
-            let info = path
-                .metadata()
-                .map_err(|err| format!("{}: {err}", path.display()))?;
-            if !info.file_type().is_char_device() {
-                return Err(format!("{} is not a DRM render node", path.display()).into());
-            }
-            let dev = info.rdev();
-            requested = Some((nix::libc::major(dev), nix::libc::minor(dev)));
-        }
+    pub fn new(width: u32, height: u32, node: Option<&std::path::Path>) -> Result<Self> {
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        Self::new_inner(
-            Vulkan::new(Target::Offscreen(requested), extent)?,
-            extent,
-            [None, None],
-        )
+        Self::new_inner(Gpu::offscreen(node, extent)?, extent, [None, None])
     }
 
     fn new_inner(

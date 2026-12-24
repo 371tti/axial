@@ -63,7 +63,7 @@ impl Allocation {
         }
         let mut import_info = vk::ImportMemoryFdInfoKHR::default();
         if let Some(fd) = &import {
-            let api = ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
+            let api = ash::khr::external_memory_fd::Device::new(&gpu.instance.raw, &gpu.device);
             let mut props = vk::MemoryFdPropertiesKHR::default();
             unsafe { api.get_memory_fd_properties(DMA_BUF, fd.as_raw_fd(), &mut props)? };
             req.memory_type_bits &= props.memory_type_bits;

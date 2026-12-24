@@ -8,15 +8,18 @@
 
 実画面の登録時に DRM コネクター名へ `-Viewport` を付け、Viewport と `wl_output` の共通名とする。例は `DP-5-Viewport`。検出順による連番は使わない。
 
-物理出力では同じ GPU の GBM、Vulkan、Atomic KMS を使う。Scanout 用の形式とメモリ配置は、[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)とは別に検証する。
+### 描画 GPU と出力カード
 
-```text
-GBM Scanout Buffer
-    → DMA-BUF Import into Vulkan RenderTarget
-    → DRM Framebuffer
-    → Atomic KMS
-    → Display
-```
+1. KMS を開く前に Vulkan 1.3、Graphics Queue、Dynamic Rendering、Synchronization2、画像形式とデバイス上限を検査する。物理出力では DMA-BUF 取り込みも必須とする。`--gpu` または設定で指定された場合は DRM のデバイス番号が一致する候補だけを残す。
+2. Seat の DRM カードを描画候補と組み合わせる。指定端子がそろうこと、接続画面があること、描画と出力が同じ GPU であること、接続数の多さを順に優先する。端子情報は優先順位付けにのみ使う。
+3. 候補ごとに KMS のモードと Plane を調べ、寸法と Format / Modifier の共通条件を満たす場合に Vulkan 論理デバイスを作る。2 枚とも Vulkan へ取り込み、DRM に登録してレイアウトを照合し、起動時の Atomic `TEST_ONLY` まで通った組を採用する。全候補が失敗した場合は組ごとに原因を報告する。
+
+| 経路 | 描画用バッファを確保する場所 | 出力カードでの登録 |
+|---|---|---|
+| 同じ GPU | KMS カードの GBM で `SCANOUT \| RENDERING` | 同じ DRM ファイルの GEM ハンドルを使用 |
+| 別 GPU（実験段階） | 描画 GPU の render node で GBM の `RENDERING`、単一プレーンの LINEAR | DMA-BUF を DRM PRIME で取り込み、出力側の GEM ハンドルで AddFB2 |
+
+別 GPU では、出力側に Vulkan や GBM を要求しない。出力側は Atomic KMS、明示的な LINEAR、PRIME 取り込みに対応する必要がある。通常描画では GPU 完了後にそのバッファを表示し、CPU への読み戻しは行わない。追加画面とモード変更にも選択済みの描画 GPU を使う。[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)は別に検証する。
 
 Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
 
@@ -30,6 +33,12 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - FD の寿命と所有権移譲を RAII で管理する。
 
 同一 DRM カード上の複数物理出力に対応する。起動時の指定方法は[複数の物理出力](guide/settings.md#複数の物理出力)を参照する。
+
+### 複数カードでの同時出力案（未実装）
+
+- World、テクスチャ、Vulkan 論理デバイスは一つのまま、カードごとに KMS の FD、イベント処理と VT 復帰を管理する。出力はカードとコネクターの組で識別し、同名端子を区別する。
+- 各出力が独立した描画先と表示状態を持つ。Format / Modifier は出力ごとに交渉し、別カードの LINEAR 制約を手元の画面に適用しない。あるカードの PageFlip で別カードのバッファを解放しない。
+- 共有できないカードでは、描画 GPU の画像から出力カードの CPU 書き込み可能なバッファへ転送する方式を別途評価する。各バッファの前回表示以降の差分を使い、履歴不足時は全面転送する。転送完了まで表示しない。
 
 ## Multiple Outputs
 

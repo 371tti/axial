@@ -903,7 +903,7 @@ impl Renderer {
             return Ok((Vec::new(), Vec::new()));
         }
         let device = &self.vulkan.device;
-        let api = ash::khr::external_semaphore_fd::Device::new(&self.vulkan.instance, device);
+        let api = ash::khr::external_semaphore_fd::Device::new(&self.vulkan.instance.raw, device);
         let mut semaphores = Vec::new();
         let mut waits = Vec::new();
         let build = (|| -> Result<()> {

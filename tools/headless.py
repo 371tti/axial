@@ -110,7 +110,7 @@ def run(binary, case, output, spec, bench):
         config.write_text("ime: inherit\n")
 
     cmd = [binary, "--headless", spec["headless"], "--config", config]
-    for key in ("hz", "headless-gpu"):
+    for key in ("hz", "gpu"):
         if key in spec:
             cmd.extend([f"--{key}", str(spec[key])])
     for seat in spec.get("seats", []):
