@@ -11,8 +11,7 @@ Axial は Linux 向けの Wayland コンポジタです。広いデスクトッ�
 Arch Linux / CachyOS（x86_64）向けです。Vulkan 1.3 対応の GPU とドライバー、Wayland セッションを選べるログイン画面を用意してください。
 
 > [!NOTE]
-> AMD GPU（Mesa）を指定して Axial が起動することを確認済みです。
-> Mesa での画面出力と、描画・出力に別々の GPU を使う構成は実機未確認です。
+> 複数の GPU を使う構成は実機未確認です。
 
 ### ビルド済みパッケージ（Arch Linux / CachyOS、x86_64）
 

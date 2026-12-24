@@ -11,8 +11,7 @@ Axial is a Wayland compositor for Linux. Arrange windows on a large desktop and 
 The installers support Arch Linux and CachyOS on x86_64. You need a GPU and driver with Vulkan 1.3 support and a login screen that lets you select a Wayland session.
 
 > [!NOTE]
-> Axial has started successfully with an explicitly selected AMD GPU running Mesa.
-> Display output with Mesa and setups that use separate GPUs for rendering and display output remain untested on hardware.
+> Multi-GPU configurations have not yet been tested on hardware.
 
 ### Prebuilt package (Arch Linux / CachyOS, x86_64)
 
