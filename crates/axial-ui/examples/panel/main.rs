@@ -57,6 +57,7 @@ fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
         let mock = signal(Preferences {
             gpu: None,
+            outputs: Vec::new(),
             capture: true,
             mcp: true,
             rd_server: None,

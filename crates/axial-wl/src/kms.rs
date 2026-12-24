@@ -237,6 +237,72 @@ pub struct Connector {
 }
 
 impl Connector {
+    fn enumerate<'a>(cards: impl Iterator<Item = (&'a str, Card<'a>)>) -> Result<Vec<Self>> {
+        let mut ports = Vec::new();
+        let mut counts = HashMap::new();
+        for (name, card) in cards {
+            let device = smithay::reexports::rustix::fs::fstat(&card)?.st_rdev;
+            for &id in card.resource_handles()?.connectors() {
+                let port = card.get_connector(id, false)?;
+                // Include unplugged namesakes so unplugging a screen never renames another.
+                *counts.entry(port.to_string()).or_insert(0) += 1;
+                if port.state() == connector::State::Connected {
+                    ports.push(Self {
+                        device,
+                        name: port.to_string(),
+                        qualified: format!("{name}-{port}"),
+                        port,
+                    });
+                }
+            }
+        }
+        for port in &mut ports {
+            if counts[&port.name] > 1 {
+                port.name.clone_from(&port.qualified);
+            }
+        }
+        Ok(ports)
+    }
+
+    /// Inspect connected ports and cached modes without claiming the display.
+    pub fn list() -> Result<Vec<Self>> {
+        let mut cards = Vec::new();
+        for entry in std::fs::read_dir("/dev/dri")? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("card") {
+                match File::open(entry.path()) {
+                    Ok(file) => cards.push((name, file)),
+                    Err(e) => eprintln!("axial: cannot inspect {name}: {e}"),
+                }
+            }
+        }
+        cards.sort_by(|a, b| a.0.cmp(&b.0));
+        Self::enumerate(
+            cards
+                .iter()
+                .map(|(name, file)| (name.as_str(), Card(file.as_fd()))),
+        )
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        self.name == name || self.qualified == name
+    }
+
+    /// Integer rates accepted by --hz at the preferred resolution.
+    pub fn refresh_rates(&self) -> Vec<u32> {
+        let mut rates = self
+            .port
+            .modes()
+            .iter()
+            .map(|mode| (refresh_mhz(mode) + 500) / 1000)
+            .collect::<Vec<_>>();
+        rates.sort_unstable();
+        rates.dedup();
+        rates.retain(|&hz| self.mode(Some(hz)).is_ok());
+        rates
+    }
+
     pub fn mode(&self, hz: Option<u32>) -> Result<OutputMode> {
         Ok(output_mode(Config::select_mode(&self.port, hz)?))
     }
@@ -338,34 +404,17 @@ impl KmsOutput {
     }
 
     pub fn connectors(&self) -> Result<Vec<Connector>> {
-        let mut ports = Vec::new();
-        let mut counts = HashMap::new();
-        for device in self.devices.iter() {
-            let card = device.device.card();
-            for &id in card.resource_handles()?.connectors() {
-                let port = card.get_connector(id, false)?;
-                // Count unplugged connectors too, so unplugging a namesake never renames a screen.
-                *counts.entry(port.to_string()).or_insert(0) += 1;
-                if port.state() == connector::State::Connected
-                    && !self
-                        .outputs
-                        .iter()
-                        .any(|o| o.config.info.device == device.id && o.config.connector == id)
-                {
-                    ports.push(Connector {
-                        device: device.id,
-                        name: port.to_string(),
-                        qualified: format!("{}-{port}", device.name),
-                        port,
-                    });
-                }
-            }
-        }
-        for port in &mut ports {
-            if counts[&port.name] > 1 {
-                port.name.clone_from(&port.qualified);
-            }
-        }
+        let mut ports = Connector::enumerate(
+            self.devices
+                .iter()
+                .map(|d| (d.name.as_str(), d.device.card())),
+        )?;
+        ports.retain(|p| {
+            !self
+                .outputs
+                .iter()
+                .any(|o| o.config.info.device == p.device && o.config.connector == p.port.handle())
+        });
         Ok(ports)
     }
 

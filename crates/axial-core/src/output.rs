@@ -20,23 +20,6 @@ use crate::{Options, Result};
 
 pub(super) const TARGETS: [RenderTargetId; 2] = [RenderTargetId::FIRST, RenderTargetId::SECOND];
 
-// Informational only. Startup discovers connectors through KMS.
-fn connected(id: dev_t) -> Vec<String> {
-    let mut ports = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(drm_sysfs(id)) {
-        for entry in entries.flatten() {
-            if let Some((_, name)) = entry.file_name().to_string_lossy().split_once('-')
-                && std::fs::read_to_string(entry.path().join("status"))
-                    .is_ok_and(|s| s.trim() == "connected")
-            {
-                ports.push(name.to_owned());
-            }
-        }
-    }
-    ports.sort();
-    ports
-}
-
 fn node_path(id: dev_t) -> Option<PathBuf> {
     let link = drm_sysfs(id).read_link().ok()?;
     Some(Path::new("/dev/dri").join(link.file_name()?))
@@ -58,7 +41,7 @@ impl GpuChoice {
     }
 }
 
-pub fn gpu_choices() -> Result<Vec<GpuChoice>> {
+pub fn gpu_choices(ports: &[Connector]) -> Result<Vec<GpuChoice>> {
     // Prefer a persistent symlink even when DRM numbering changes at boot.
     let mut links = HashMap::new();
     if let Ok(entries) = std::fs::read_dir("/dev/dri/by-path") {
@@ -80,7 +63,11 @@ pub fn gpu_choices() -> Result<Vec<GpuChoice>> {
             choices.push(GpuChoice {
                 name: gpu.name().into(),
                 description: gpu.description(),
-                ports: gpu.primary().map(connected).unwrap_or_default(),
+                ports: ports
+                    .iter()
+                    .filter(|p| Some(p.device) == gpu.primary())
+                    .map(|p| p.qualified.clone())
+                    .collect(),
                 path,
                 nodes,
             });
@@ -110,12 +97,18 @@ pub fn list_gpus() -> Result<()> {
         );
     }
     // Display-only cards need not appear in the Vulkan enumeration.
-    let mut cards = std::fs::read_dir("/dev/dri")?.collect::<std::io::Result<Vec<_>>>()?;
-    cards.sort_by_key(|e| e.file_name());
-    for card in cards {
-        if card.file_name().to_string_lossy().starts_with("card") {
-            let ports = connected(card.metadata()?.rdev());
-            println!("{}  connected={ports:?}", card.path().display());
+    for port in Connector::list()? {
+        match port.mode(None) {
+            Ok(m) => println!(
+                "{}  {}-Viewport  auto={}x{}@{:.2}  preferred-resolution Hz={:?}",
+                port.qualified,
+                port.name,
+                m.width,
+                m.height,
+                f64::from(m.refresh_millihz) / 1000.,
+                port.refresh_rates()
+            ),
+            Err(e) => eprintln!("{}: {e}", port.qualified),
         }
     }
     Ok(())
@@ -130,6 +123,15 @@ pub(super) fn display_gpus(node: Option<&Path>) -> Result<Vec<Gpu>> {
         return Err("no selected Vulkan GPU exposes a DRM node and DMA-BUF import".into());
     }
     Ok(gpus)
+}
+
+/// The first configured output is primary. Coordinates are in the shared World.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputConfig {
+    pub connector: String,
+    pub hz: Option<std::num::NonZeroU32>,
+    pub origin: Option<[i64; 2]>,
 }
 
 pub(super) struct Display {
@@ -180,32 +182,36 @@ pub(super) fn open(
         return Err("no connected monitors on usable DRM cards".into());
     }
     let find = |name: &str| {
-        ports
-            .iter()
-            .find(|p| p.name == name || p.qualified == name)
-            .ok_or_else(|| {
-                format!(
-                    "unknown or ambiguous connector {name}, available: {}",
-                    ports
-                        .iter()
-                        .map(|p| p.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })
+        ports.iter().find(|p| p.matches(name)).ok_or_else(|| {
+            format!(
+                "unknown or ambiguous connector {name}, available: {}",
+                ports
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
     };
-    let primary = options.output.as_deref().map(find).transpose()?;
+    let primary = options
+        .output
+        .as_ref()
+        .map(|o| find(&o.connector))
+        .transpose()?;
+    let primary_hz = options
+        .hz
+        .or_else(|| options.output.as_ref()?.hz.map(Into::into));
     let mut requested = Vec::new();
-    for (name, hz, origin) in &options.secondary {
-        let port = find(name)?;
+    for output in &options.secondary {
+        let port = find(&output.connector)?;
         if primary.is_some_and(|p| p.name == port.name)
             || requested
                 .iter()
                 .any(|(p, _, _): &(&Connector, _, _)| p.name == port.name)
         {
-            return Err(format!("duplicate connector {name}").into());
+            return Err(format!("duplicate connector {}", port.qualified).into());
         }
-        requested.push((port, *hz, *origin));
+        requested.push((port, output.hz.map(u32::from), output.origin));
     }
     let auto = options.auto_outputs();
     let candidates: Vec<_> = ports
@@ -220,13 +226,13 @@ pub(super) fn open(
     }
     let mut modes = Vec::new();
     for &(port, hz, _) in &requested {
-        modes.push((port.device, port.mode(Some(hz))?));
+        modes.push((port.device, port.mode(hz)?));
     }
     if auto || primary.is_some() {
         modes.extend(
             candidates
                 .iter()
-                .filter_map(|p| Some((p.device, p.mode(options.hz).ok()?))),
+                .filter_map(|p| Some((p.device, p.mode(primary_hz).ok()?))),
         );
     }
     let mut ranked: Vec<_> = gpus.iter().collect();
@@ -276,7 +282,11 @@ pub(super) fn open(
             }
         };
         for port in ordered {
-            if let Some(display) = attach(port, options.hz, None)? {
+            if let Some(display) = attach(
+                port,
+                primary_hz,
+                options.output.as_ref().and_then(|o| o.origin),
+            )? {
                 displays.push(display);
                 if !auto {
                     break;
@@ -287,7 +297,7 @@ pub(super) fn open(
             continue;
         }
         for &(port, hz, origin) in &requested {
-            if let Some(display) = attach(port, Some(hz), Some(origin))? {
+            if let Some(display) = attach(port, hz, origin)? {
                 displays.push(display);
             }
         }

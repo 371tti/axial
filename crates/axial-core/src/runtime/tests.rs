@@ -1137,7 +1137,7 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
     let mut server = Runtime::new(
         FixedLayout::default(),
         Renderer::new(size[0], size[1], None)?,
-        size,
+        axial_management::Rect::new([0; 2], size).expect("valid test viewport"),
         ViewportIcon::Physical,
         test_server("DP-5-Viewport")?,
         Input::new(600, 25),
@@ -1210,7 +1210,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let mut server = Runtime::new(
         FixedLayout::default(),
         Renderer::new(size[0], size[1], None)?,
-        size,
+        axial_management::Rect::new([0; 2], size).expect("valid test viewport"),
         ViewportIcon::Virtual,
         control,
         Input::new(600, 25),

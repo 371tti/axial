@@ -56,8 +56,8 @@ const MAX_ATTEMPTS: u8 = 3;
 #[derive(Default)]
 pub struct Options {
     pub rotations: std::collections::BTreeMap<String, OutputTransform>,
-    pub output: Option<String>,
-    pub secondary: Vec<(String, u32, [i64; 2])>,
+    pub output: Option<crate::OutputConfig>,
+    pub secondary: Vec<crate::OutputConfig>,
     pub hz: Option<u32>,
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
@@ -83,7 +83,7 @@ pub struct Options {
 }
 
 impl Options {
-    pub(super) fn auto_outputs(&self) -> bool {
+    pub fn auto_outputs(&self) -> bool {
         self.output.is_none() && self.secondary.is_empty() && self.hz.is_none()
     }
 }
@@ -205,6 +205,7 @@ pub fn run<W: WindowManager + 'static>(
     let handle = event_loop.handle();
     let mut screens = Vec::new();
     let mut additional = Vec::new();
+    let mut origin = [0; 2];
     let auto_outputs = options.auto_outputs();
     let (primary, mode, mut renderer, mut output) = if let Some([width, height]) = options.headless
     {
@@ -238,8 +239,9 @@ pub fn run<W: WindowManager + 'static>(
             name: primary,
             mode,
             targets,
-            ..
+            origin: start,
         } = displays.remove(0);
+        origin = start.unwrap_or_default();
         additional = displays;
         screens.push(Screen::new(mode, targets));
         let backend = axial_wl::input_backend(&session)?;
@@ -318,7 +320,7 @@ pub fn run<W: WindowManager + 'static>(
     let mut rt = Runtime::new(
         wm,
         renderer,
-        size,
+        axial_management::Rect::new(origin, size).ok_or("primary viewport outside World")?,
         if output.is_some() {
             ViewportIcon::Physical
         } else {
@@ -519,7 +521,7 @@ impl<W: WindowManager> Runtime<W> {
     fn new(
         mut wm: W,
         mut renderer: Renderer,
-        size: [u32; 2],
+        rect: axial_management::Rect,
         primary_icon: ViewportIcon,
         mut control: WaylandControl,
         input: Input,
@@ -529,14 +531,11 @@ impl<W: WindowManager> Runtime<W> {
         for source in wm.shaders() {
             renderer.register_shader(source)?;
         }
-        wm.set_viewport(
-            0,
-            axial_management::Rect::new([0; 2], size).ok_or("empty initial viewport")?,
-        );
+        wm.set_viewport(0, rect);
         Ok(Self {
             desktop: Desktop::new(
                 control.primary_output_name(),
-                size,
+                rect.size(),
                 primary_icon,
                 &renderer,
                 wm.label_style(),
@@ -825,9 +824,10 @@ impl<W: WindowManager> Runtime<W> {
                 .desktop
                 .outputs
                 .iter()
-                .map(|o| i64::from(self.desktop.views[&o.viewport].size[0]))
-                .sum();
-            [x, 0]
+                .map(|o| self.wm.viewport(o.viewport).end()[0])
+                .max()
+                .expect("primary viewport already exists");
+            [x, self.wm.viewport(0).origin()[1]]
         });
         let size = self.renderer.orient_scanout(targets, rotation);
         let view = self.desktop.prepare_viewport(

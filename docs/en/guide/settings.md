@@ -28,7 +28,7 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
-| [Graphics](#multiple-physical-outputs) | Choose the rendering GPU for the next session. |
+| [Graphics](#multiple-physical-outputs) | Choose the render GPU, displays, primary display, refresh rates and initial World positions for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
 Changes save automatically after a short pause. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
@@ -411,7 +411,7 @@ Open **Settings → Graphics** to select the rendering GPU. Leave **Automatic** 
 
 To pin a GPU, check its name and connected ports and select its row. Axial saves your choice automatically and applies it at the next startup. Select **Refresh** to rescan. If the selected GPU is missing, choose **Automatic** to clear the `gpu` override before restarting.
 
-Run `axial --list-gpus` to list render candidates and display cards. For manual configuration, use an absolute DRM node path. Settings prefers a stable `/dev/dri/by-path/` link when available. Select a connector independently with `--output`.
+Run `axial --list-gpus` to list render candidates, connected ports, automatic modes and refresh rates available at each preferred resolution. For manual configuration, use an absolute DRM node path. Settings prefers a stable `/dev/dri/by-path/` link when available. Select a connector independently with `--output`.
 
 ```yaml
 gpu: /dev/dri/by-path/pci-0000:00:02.0-render
@@ -419,7 +419,21 @@ gpu: /dev/dri/by-path/pci-0000:00:02.0-render
 
 A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). Simultaneous display across multiple cards is experimental and still needs hardware verification.
 
-If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. For duplicate connector names, prefix the port with the card name from `axial --list-gpus` as shown below. Unique names can use the short form, such as `DP-1`.
+**Graphics → Physical displays** defaults to **Automatic**. Keep this setting if you sometimes start Axial with an external monitor unplugged.
+
+Choose **Customize** to fix the display list. Use **Add** and **Remove** to select displays and **Make primary** to change the primary display. Choose **Auto** or a supported refresh rate at each display’s preferred resolution. **World origin** sets the lower-left corner of the region each display sees. Use DMS or another output manager for physical arrangement and rotation.
+
+Changes save automatically and take effect on restart. **Axial cannot start if a selected display is missing or its requested rate is unavailable.** To restore automatic detection, choose **Use automatic** or set `outputs: []` in `config.yaml`.
+
+```yaml
+outputs:
+  - {connector: card1-eDP-1, hz: 60}
+  - {connector: card2-DP-1, hz: 120, origin: [1920, 0]}
+```
+
+The first entry is primary. Omit `hz` for **Auto**. With no `origin`, the primary starts at `[0, 0]` and additional displays extend to the right. Negative coordinates are allowed.
+
+Specifying any of `--output`, `--secondary` or `--hz` overrides the whole `outputs` list for that session. Headless sessions also ignore the list. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. For duplicate connector names, prefix the port with the card name from `axial --list-gpus` as shown below. Unique names can use the short form, such as `DP-1`.
 
 ```bash
 axial --output card1-DP-1 --hz 60 --secondary card2-DP-1 30 3840 0 --duration 120
@@ -440,6 +454,6 @@ Axial saves positions and rotations by output name in `$XDG_STATE_HOME/axial/out
 
 All physical displays share seat0. Move the pointer across a shared edge in any direction to operate the destination camera with Mod. Do not switch during an operation or Grab. The Shell displays panels and their popups on the output it specifies. If omitted, use the primary display. Screen sharing is selected per output. When a connector is removed, unpublish its `wl_output` while retaining the Viewport, and close the panel and screen share for that output. Select the share target again after reconnecting.
 
-If `--output`, `--secondary`, and `--hz` are all omitted, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
+In automatic mode, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 
 Set the initial rotation for displays without a saved layout in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.

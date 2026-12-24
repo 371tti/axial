@@ -187,7 +187,11 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         headless: args.headless,
         gpu: args.gpu,
         hz: args.hz,
-        output: args.output,
+        output: args.output.map(|connector| axial_core::OutputConfig {
+            connector,
+            hz: None,
+            origin: None,
+        }),
         agents: args.agent,
         stats: args.stats,
         stats_csv: args.stats_csv,
@@ -204,9 +208,11 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             s.parse()
                 .map_err(|_| "--secondary expects integer World coordinates")
         };
-        options
-            .secondary
-            .push((name.clone(), hz.get(), [coordinate(x)?, coordinate(y)?]));
+        options.secondary.push(axial_core::OutputConfig {
+            connector: name.clone(),
+            hz: Some(hz),
+            origin: Some([coordinate(x)?, coordinate(y)?]),
+        });
     }
     let explicit = args.config.is_some();
     let path = args.config.or_else(config::user_path);

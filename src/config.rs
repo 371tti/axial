@@ -20,6 +20,7 @@ enum Theme {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     gpu: Option<PathBuf>,
+    outputs: Vec<axial_core::OutputConfig>,
     rotations: std::collections::BTreeMap<String, u16>,
     decorations: Decorations,
     pub keyboard: KeyboardConfig,
@@ -75,6 +76,7 @@ impl Default for Config {
             xwayland: false,
             rd_server: None,
             gpu: None,
+            outputs: Vec::new(),
             rotations: Default::default(),
             preallocated_seats: 1,
             thumbnail_fps: None,
@@ -156,6 +158,7 @@ impl Config {
             clipboard_helpers,
             rotations,
             gpu,
+            outputs,
             grid,
             preallocated_seats,
             xwayland,
@@ -261,6 +264,21 @@ impl Config {
                 return Err("gpu requires an absolute DRM node path".into());
             }
             options.gpu.get_or_insert(node);
+        }
+        let mut names = std::collections::HashSet::new();
+        for output in &self.outputs {
+            if output.connector.is_empty() || output.connector.contains(char::is_whitespace) {
+                return Err("outputs requires a connector name such as card1-DP-1".into());
+            }
+            if !names.insert(&output.connector) {
+                return Err(format!("duplicate output connector {}", output.connector).into());
+            }
+        }
+        // A CLI layout replaces the entire saved selection, including its secondary ports.
+        if options.headless.is_none() && options.auto_outputs() {
+            let mut outputs = self.outputs.into_iter();
+            options.output = outputs.next();
+            options.secondary = outputs.collect();
         }
         for (name, degrees) in self.rotations {
             use axial_core::OutputTransform;
@@ -382,12 +400,36 @@ mod tests {
     }
 
     #[test]
+    fn cli_layout_and_headless_ignore_configured_connectors() {
+        let cfg: Config =
+            serde_saphyr::from_str("outputs: [{connector: eDP-1}, {connector: DP-1, hz: 60}]")
+                .expect("valid displays");
+        for mut options in [
+            Options {
+                headless: Some([1920, 1080]),
+                ..Default::default()
+            },
+            Options {
+                hz: Some(30),
+                ..Default::default()
+            },
+        ] {
+            cfg.clone().apply(&mut options).expect("apply");
+            assert!(options.output.is_none() && options.secondary.is_empty());
+        }
+    }
+
+    #[test]
     fn invalid_settings_never_silently_revert_to_defaults() {
         for text in [
             "shortcuts: {teminal: Mod+Enter}",
             "ime: fcitx5\nime: ibus",
             "keyboard: {repeat_rate: -1}",
             "grid: [0, 32]",
+            "outputs: [{connector: ''}]",
+            "outputs: [{connector: DP-1, hz: 0}]",
+            "outputs: [{connector: DP-1}, {connector: DP-1}]",
+            "outputs: [{connector: DP-1, origin: [0]}]",
             "initial_size: [50%, 100vh]",
             "initial_size: [-1, full]",
             "initial_size: [10px]",

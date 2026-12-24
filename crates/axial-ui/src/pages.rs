@@ -30,6 +30,7 @@ pub enum Page {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
     pub gpu: Option<PathBuf>,
+    pub outputs: Vec<axial_core::OutputConfig>,
     pub capture: bool,
     pub mcp: bool,
     pub rd_server: Option<std::net::IpAddr>,
@@ -179,7 +180,12 @@ pub fn view(
             "Remote desktop and MCP",
             icons::SCREEN_SHARE,
         ),
-        (Page::Graphics, "Graphics", "Rendering GPU", icons::MEMORY),
+        (
+            Page::Graphics,
+            "Graphics",
+            "GPU and displays",
+            icons::MEMORY,
+        ),
         (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
         (Page::Info, "Info", "Version and project", icons::INFO),
     ];

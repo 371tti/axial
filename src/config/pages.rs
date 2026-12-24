@@ -39,6 +39,7 @@ fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
 fn preferences(cfg: &Config) -> Preferences {
     Preferences {
         gpu: cfg.gpu.clone(),
+        outputs: cfg.outputs.clone(),
         capture: cfg.capture,
         mcp: cfg.mcp,
         rd_server: cfg.rd_server,
@@ -114,6 +115,29 @@ fn update(
         } else {
             doc.remove("gpu");
         }
+    }
+    if current.outputs != next.outputs {
+        cfg.outputs.clone_from(&next.outputs);
+        let outputs = if next.outputs.is_empty() {
+            Sequence::new_flow()
+        } else {
+            Sequence::new()
+        };
+        for output in &next.outputs {
+            let row = Mapping::new_flow();
+            row.set("connector", output.connector.as_str());
+            if let Some(hz) = output.hz {
+                row.set("hz", hz.get());
+            }
+            if let Some([x, y]) = output.origin {
+                let xy = Sequence::new_flow();
+                xy.push(x);
+                xy.push(y);
+                row.set("origin", xy);
+            }
+            outputs.push(row);
+        }
+        doc.set("outputs", outputs);
     }
     if current.mcp != next.mcp {
         cfg.mcp = next.mcp;
@@ -268,6 +292,7 @@ mod tests {
         let old = update(&path, None).expect("read");
         let new = Preferences {
             gpu: old.gpu.clone(),
+            outputs: old.outputs.clone(),
             capture: old.capture,
             mcp: false,
             rd_server: Some("127.0.0.1".parse().expect("loopback")),
@@ -357,6 +382,39 @@ mod tests {
         let saved = read(&path).expect("saved");
         assert!(!saved.lines().any(|line| line.starts_with("gpu:")));
         assert!(saved.contains("# gpu: /dev/dri/by-path/"));
+    }
+
+    #[test]
+    fn display_selection_round_trips_and_waits_for_restart() {
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, super::super::EXAMPLE).expect("default config");
+        let auto = update(&path, None).expect("load automatic config");
+        let mut fixed = auto.clone();
+        fixed.outputs = serde_saphyr::from_str(
+            "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0] }",
+        )
+        .expect("mixed-card layout");
+        update(&path, Some((auto.clone(), fixed.clone()))).expect("save outputs");
+        let (saved, _) = Config::load(Some(&path), true).expect("saved");
+        let mut session = Options::default();
+        let wm = saved.clone().apply(&mut session).expect("startup");
+        assert_eq!(session.output.as_ref(), fixed.outputs.first());
+        assert_eq!(session.secondary, fixed.outputs[1..]);
+        let (active, _, report) = Config::default().prepare(saved, &wm).expect("reload");
+        assert!(active.outputs.is_empty());
+        assert_eq!(report.restart, ["outputs"]);
+        let mut reordered = fixed.clone();
+        reordered.outputs.reverse();
+        update(&path, Some((fixed, reordered.clone()))).expect("change primary");
+        assert_eq!(update(&path, None).expect("reread"), reordered);
+        update(&path, Some((reordered, auto.clone()))).expect("restore automatic");
+        assert_eq!(update(&path, None).expect("reread"), auto);
+        assert!(
+            read(&path)
+                .expect("config")
+                .contains("# Initial clockwise rotation")
+        );
     }
 
     #[test]

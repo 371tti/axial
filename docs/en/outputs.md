@@ -58,7 +58,9 @@ Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Frame
 
 ## Multiple Outputs
 
-If `--output`, `--secondary`, and `--hz` are all omitted, detect usable displays on all DRM cards opened at startup and arrange them to the right, starting with local displays. For each display, select a mode by highest pixel count and then highest refresh rate. Explicit connector and frequency selections take precedence.
+The first entry in [`outputs`](guide/settings.md#multiple-physical-outputs) selects the primary display. Each port accepts a refresh rate and World origin. Supplying any display selection argument replaces the entire list.
+
+If the list is empty and `--output`, `--secondary`, and `--hz` are all omitted, detect usable displays on all DRM cards opened at startup and arrange them to the right, starting with local displays. For each display, select a mode by highest pixel count and then highest refresh rate. Explicit connector and frequency selections take precedence.
 
 - Each DRM Connector has its own Output ID, Mode, physical dimensions, Transform, Refresh Rate, Scanout Buffer, and PageFlip state.
 - Each physical Output observes the same logical Window space through an independent Viewport. Different Outputs may show the same logical area. Treat overlap as mirrored display. Do not duplicate Window or Texture state.

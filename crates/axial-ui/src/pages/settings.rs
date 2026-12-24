@@ -133,12 +133,12 @@ fn card() -> Div {
 }
 
 fn group(
-    labels: &[&'static str],
+    labels: &[impl AsRef<str>],
     selected: impl Fn(usize) -> bool + Copy + 'static,
     choose: impl Fn(usize) + Copy + 'static,
 ) -> Div {
     let mut buttons = row().flex_wrap().gap(3_f32);
-    for (i, &label) in labels.iter().enumerate() {
+    for (i, label) in labels.iter().enumerate() {
         let active = memo(move || selected(i));
         let item = row()
             .flex_none()
@@ -176,7 +176,7 @@ fn group(
                     .dyn_style(move |s| s.opacity(if active.get() { 1_f32 } else { 0_f32 }))
                     .child(sized_icon(icons::CHECK, 14.)),
             )
-            .child(label)
+            .child(label.as_ref().to_owned())
             .on_click(move |_| choose(i));
         buttons = buttons.child(item);
     }

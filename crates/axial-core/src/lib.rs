@@ -1,6 +1,6 @@
 use std::{error::Error, ffi::OsString};
 
-pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest};
+pub use axial_wl::{Connector, Decorations, KeyboardConfig, ToplevelRequest};
 pub use smithay::utils::Transform as OutputTransform;
 
 pub use axial_renderer::{
@@ -8,7 +8,7 @@ pub use axial_renderer::{
 };
 pub use desktop::{DesktopView, WindowSnapshot};
 pub use input::vt_number;
-pub use output::{GpuChoice, gpu_choices, list_gpus, probe};
+pub use output::{GpuChoice, OutputConfig, gpu_choices, list_gpus, probe};
 pub use runtime::{Appearance, LiveSettings, Options, Reload, run};
 
 mod desktop;

@@ -1,28 +1,42 @@
 use super::*;
 use anti_webui_md3e::components::radio_button;
+use axial_core::{Connector, OutputConfig};
 
 pub(super) fn section(draft: Draft) -> Div {
     let refresh = signal(());
-    let header = row()
-        .flex_wrap()
-        .gap(12_f32)
-        .child(restart_badge())
-        .child(div().flex_1())
-        .child(reset(draft, |p, _| p.gpu.is_some(), |p, _| p.gpu = None))
-        .child(
-            styled_button("Refresh", ButtonStyle::text().trailing_icon(icons::REFRESH))
-                .on_click(move |_| refresh.set(())),
-        );
-
-    card().child(header).child(dyn_view(move || {
+    div().child(dyn_view(move || {
         refresh.get();
-        device_list(draft)
+        let header = row()
+            .flex_wrap()
+            .gap(12_f32)
+            .child(restart_badge())
+            .child(div().flex_1())
+            .child(reset(draft, |p, _| p.gpu.is_some(), |p, _| p.gpu = None))
+            .child(
+                styled_button("Refresh", ButtonStyle::text().trailing_icon(icons::REFRESH))
+                    .on_click(move |_| refresh.set(())),
+            );
+        let mut displays = card();
+        let ports = match Connector::list() {
+            Ok(ports) => ports,
+            Err(e) => {
+                displays = displays.child(description("Display discovery failed", e.to_string()));
+                Vec::new()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(16_f32)
+            .child(card().child(header).child(device_list(draft, &ports)))
+            .child(caption("Physical displays"))
+            .child(displays.child(display_list(draft, ports)))
     }))
 }
 
-fn device_list(draft: Draft) -> Div {
+fn device_list(draft: Draft, ports: &[Connector]) -> Div {
     let mut list = div().flex().flex_col().gap(6_f32);
-    let devices = match axial_core::gpu_choices() {
+    let devices = match axial_core::gpu_choices(ports) {
         Ok(devices) => devices,
         Err(error) => {
             list = list.child(description("GPU discovery failed", error.to_string()));
@@ -78,7 +92,7 @@ fn device_list(draft: Draft) -> Div {
         0,
         None,
         "Automatic",
-        "Prefer direct rendering on the GPU driving your displays.".into(),
+        "Prefer a GPU that supports all displays and transfers fewer pixels.".into(),
     ));
     for (i, gpu) in devices.iter().enumerate() {
         let ports = if gpu.ports.is_empty() {
@@ -107,4 +121,151 @@ fn device_list(draft: Draft) -> Div {
         }
         div().hidden()
     }))
+}
+
+fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
+    // Rebuild rows only when their order or membership changes.
+    let selected = memo(move || {
+        draft
+            .get()
+            .outputs
+            .iter()
+            .map(|o| o.connector.clone())
+            .collect::<Vec<_>>()
+    });
+    div().child(dyn_view(move || {
+        let names = selected.get();
+        let mut rows = div().flex().flex_col().gap(16_f32);
+        let mut header = row().flex_wrap().gap(12_f32);
+        if names.is_empty() {
+            header = header.child(description(
+                "Automatic", "Use all connected displays. Changes apply after restart.",
+            ));
+            if !ports.is_empty() {
+                let outputs = ports.iter().map(output).collect::<Vec<_>>();
+                header = header.child(text_button("Customize").on_click(move |_| {
+                    draft.change(|p| p.outputs.clone_from(&outputs));
+                }));
+            }
+        } else {
+            header = header
+                .child(description(
+                    "Fixed selection",
+                    "All selected displays must be connected at startup. Changes apply after restart.",
+                ))
+                .child(text_button("Use automatic").on_click(move |_| {
+                    draft.change(|p| p.outputs.clear());
+                }));
+        }
+        rows = rows.child(header);
+        for (index, name) in names.iter().enumerate() {
+            let port = ports.iter().find(|p| p.matches(name));
+            let title = port.map_or(name, |p| &p.qualified);
+            let role = if index == 0 { "Primary" } else { "Additional display" };
+            let mut line = row().flex_wrap().gap(8_f32).child(description(title, role));
+            if index != 0 {
+                line = line.child(text_button("Make primary").on_click(move |_| {
+                    draft.change(|p| p.outputs[..=index].rotate_right(1));
+                }));
+            }
+            if names.len() > 1 {
+                line = line.child(text_button("Remove").on_click(move |_| {
+                    draft.change(|p| { p.outputs.remove(index); });
+                }));
+            }
+            let choices = match port {
+                Some(port) => rates(draft, index, port),
+                None => div().dyn_style(|s| s.text_color(color_scheme().error))
+                    .child("Unavailable. Reconnect this display or change the selection before restarting."),
+            };
+            rows = rows.child(line).child(choices).child(origin(draft, index));
+        }
+        for port in ports.iter().filter(|port| !names.iter().any(|n| port.matches(n))) {
+            let mode = port.mode(None)
+                .map(|m| format!("{} × {}  ·  {:.2} Hz", m.width, m.height, f64::from(m.refresh_millihz) / 1000.))
+                .unwrap_or_else(|e| e.to_string());
+            let mut line = row().gap(8_f32).child(description(&port.qualified, mode));
+            if !names.is_empty() {
+                let add = output(port);
+                line = line.child(text_button("Add").on_click(move |_| {
+                    draft.change(|p| p.outputs.push(add.clone()));
+                }));
+            }
+            rows = rows.child(line);
+        }
+        rows
+    }))
+}
+
+fn output(port: &Connector) -> OutputConfig {
+    OutputConfig {
+        connector: port.name.clone(),
+        hz: None,
+        origin: None,
+    }
+}
+
+fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
+    let mut labels = vec!["Auto".to_string()];
+    let hz = port.refresh_rates();
+    labels.extend(hz.iter().map(|rate| format!("{rate} Hz")));
+    let rates = signal(hz);
+    let selected = memo(move || draft.get().outputs.get(index).and_then(|o| o.hz));
+    let rate = move |i: usize| {
+        i.checked_sub(1)
+            .and_then(|j| std::num::NonZeroU32::new(rates.get()[j]))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(8_f32)
+        .child(group(
+            &labels,
+            move |i| selected.get() == rate(i),
+            move |i| draft.change(|p| p.outputs[index].hz = rate(i)),
+        ))
+        .child(dyn_view(move || {
+            if let Some(hz) = selected.get()
+                && !rates.get().contains(&hz.get())
+            {
+                return div()
+                    .dyn_style(|s| s.text_color(color_scheme().error))
+                    .child(format!(
+                        "{hz} Hz is unavailable at the preferred resolution."
+                    ));
+            }
+            div().hidden()
+        }))
+}
+
+fn origin(draft: Draft, index: usize) -> Div {
+    let mut line = row().flex_wrap().gap(10_f32).child(description(
+        "World origin",
+        "Bottom-left of this Viewport in pixels.",
+    ));
+    for (axis, label) in ["X", "Y"].into_iter().enumerate() {
+        line = line.child(label).child(entry(
+            draft,
+            Some("Auto"),
+            move |p| {
+                p.outputs
+                    .get(index)
+                    .and_then(|o| o.origin)
+                    .map(|xy| xy[axis].to_string())
+                    .unwrap_or_default()
+            },
+            move |s| {
+                let n = s
+                    .parse::<i64>()
+                    .map_err(|_| "Enter a whole number of pixels")?;
+                draft.change(|p| p.outputs[index].origin.get_or_insert([0, 0])[axis] = n);
+                Ok(())
+            },
+        ));
+    }
+    line.child(reset(
+        draft,
+        move |p, _| p.outputs.get(index).is_some_and(|o| o.origin.is_some()),
+        move |p, _| p.outputs[index].origin = None,
+    ))
 }

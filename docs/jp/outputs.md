@@ -58,7 +58,9 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 ## Multiple Outputs
 
-`--output`、`--secondary`、`--hz` をすべて省略すると、起動時に開いたすべての DRM カードから利用可能な画面を検出し、直結画面から順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
+[設定の `outputs`](guide/settings.md#複数の物理出力) は先頭を主画面とし、端子ごとに Hz と World 原点を指定できる。出力の起動引数を一つでも指定した場合は一覧全体を置き換える。
+
+一覧が空で `--output`、`--secondary`、`--hz` をすべて省略すると、起動時に開いたすべての DRM カードから利用可能な画面を検出し、直結画面から順に右へ並べる。画面ごとに最大画素数、次に最大リフレッシュレートの順でモードを選択する。明示された端子と周波数を優先する。
 
 - 各 DRM Connector は固有の Output ID、Mode、物理寸法、Transform、Refresh Rate、Scanout Buffer と PageFlip 状態を持つ。
 - 各物理 Output は独立した Viewport を通して、同じ論理 Window 空間を参照する。異なる Output が同じ論理領域を表示してよい。重複は複製表示として扱い、Window と Texture の状態を複製しない。

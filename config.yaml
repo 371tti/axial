@@ -14,6 +14,12 @@ preallocated_seats: 1   # Spare input seats advertised at startup. Viewport coun
 
 # Displays and layout
 # gpu: /dev/dri/by-path/pci-0000:00:02.0-render  # Optional rendering GPU. See axial --list-gpus.
+# Replace outputs: [] with a fixed list, primary first. All listed displays must be connected at startup.
+# Each entry requires a connector. Hz and World origin [x, y] are optional.
+# outputs:
+#   - {connector: card1-eDP-1, hz: 60}
+#   - {connector: card2-DP-1, hz: 120, origin: [1920, 0]}
+outputs: []             # [] = automatically detect connected displays
 decorations: none       # none or client (application title bars)
 grid: [120, 135]         # Width and height in logical pixels
 # Initial clockwise rotation for connectors without a saved layout (0, 90, 180 or 270 degrees). Example {DP-2: 270}

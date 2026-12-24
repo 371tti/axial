@@ -521,6 +521,7 @@ dependencies = [
  "nix",
  "palette",
  "resvg",
+ "serde",
  "serde_json",
  "smithay",
  "tempfile",
