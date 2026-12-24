@@ -47,10 +47,31 @@ For manual registration, add the following configuration to an MCP host running 
 
 After registration, log in to Axial and restart the MCP server in the host. If you see `missing XDG_RUNTIME_DIR`, run `printenv XDG_RUNTIME_DIR` in an Axial terminal and set the server environment variable to that value. Rerunning the installer updates the path for unmodified installer-managed entries.
 
+### MCP server options
+
+Edit `args` in the host's registration and restart that host's `axial-mcp` process. Axial can keep running. For 200 ms pointer moves and a 10-minute idle timeout, replace the `args` array above with this one.
+
+```json
+["--create", "1280x720", "--input", "--cursor-duration", "200", "--idle-timeout", "600"]
+```
+
+| Argument | Effect | If omitted |
+|---|---|---|
+| `--create WIDTHxHEIGHT` | Set the initial work viewport size. We recommend `1280x720`. The long side can be up to 3840 px and the short side up to 2160 px. | No work viewport |
+| `--input` | Assign one spare seat to the work viewport and allow input. Requires `--create`. | Read-only |
+| `--cursor-duration MS` | Set the duration of a `move` in whole milliseconds from 0 to 1000. Requires `--input`. | 0 (instant) |
+| `--viewport NAME` | Share an existing viewport by name for viewing only. | No named share |
+| `--share-current` | Pin the primary seat's viewport on the first shared observation. | No automatic selection |
+| `--idle-timeout SECONDS` | Keep the seat and capture connections open between tool calls for this many seconds. Use a positive integer. | 300 (5 minutes) |
+
+Specify at least one work or shared viewport. Choose at most one of `--viewport` and `--share-current`. Either can accompany `--create`.
+
+Set `size` in `start` to override the initial size for one viewport. Set `duration_ms` in `move` to override the duration for one move. An explicit `"duration_ms":0` always moves instantly. Click, drag and scroll are unaffected.
+
 ### Use a work viewport
 
-- `--input` requires `--create` and uses one spare seat. Set `preallocated_seats: 2` or higher for simultaneous interactive RD and MCP connections.
-- With the example above, call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. We recommend 1280×720. To override the size at creation, add e.g. `"size":[1921,1081]`. The long side can be up to 3840 pixels and the short side up to 2160, including portrait orientation.
+- For simultaneous interactive RD and MCP connections, set `preallocated_seats: 2` or higher in Axial's `config.yaml` before starting Axial.
+- Call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. For a portrait viewport, try adding `"size":[720,1280]`.
 - With `--input`, use `viewports` to check camera names, resolutions, positions, zoom and visible areas. The `work` field identifies your camera. Listing another camera gives no permission to open it.
 - Find a window ID with `windows` and reveal it with `move #12` in `wmc`. To search visually, use `viewport` to adjust zoom based on the image resolution and the area you want to see. See the [zoom example](../axial-mcp.md#finding-a-target-with-zoom).
 - Call `observe` before acting. Use pixels from the top left of the current zoomed image for `act`. After each action use `wait` or `observe` to verify the result and get a fresh observation ID.
@@ -58,7 +79,7 @@ After registration, log in to Axial and restart the MCP server in the host. If y
 - In the `actions` list for `act`, use `{"op":"text","text":"日本語 🙂"}` to commit text to a compatible field or `{"op":"move","x":400,"y":300,"duration_ms":250}` for a timed move.
 - Confirm external transfers and deletions before execution. If a physical lock or target loss ends access, restart the server from the host once the viewport is available.
 
-Call `finish({})` when the task ends. After 5 minutes without a tool call the server also releases the seat and capture connections automatically. Use `--idle-timeout 600` for 10 minutes. Call `start` to create another work viewport. To share a display again after closing it, restart `axial-mcp` from the host.
+Call `finish({})` when the task ends to release the seat and capture connections. The server also releases them after the idle interval set by `--idle-timeout`. Call `start` to create another work viewport. To share a display again after closing it, restart `axial-mcp` from the host.
 
 ---
 

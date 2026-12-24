@@ -88,7 +88,16 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `initial_position`, `animation`, `thumbnail_fps`, `single_seat_apps`, `mcp`, `rd_server`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
+The table shows when changes to `config.yaml` take effect. Axial applies live changes once all seats release their keys and buttons.
+
+| Category | On save | After restarting Axial |
+|---|---|---|
+| [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `grid` |
+| [Applications and shell](#launching-the-shell-and-applications) | `terminal` | `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland` |
+| [Input](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime`, `preallocated_seats` |
+| [Appearance](#window-appearance) | `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shaders` | `decorations` |
+| [Animation](#animation) | `animation`, `thumbnail_fps` | — |
+| [Remote access](#remote-access) | `mcp`, `rd_server` (requires `capture: true` at startup) | `capture` |
 
 Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. Automatic reload continues if the notification service is unavailable. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
@@ -119,6 +128,8 @@ Use **Remote access** in Settings to toggle [remote desktop](remote-desktop.md) 
 
 - **Remote desktop** defaults to off (`rd_server: null`). When you first turn it on in Settings, it listens on `127.0.0.1` for connections from this PC only. To connect from another device, set the [host address](remote-desktop.md#host-setup). Turning it off (`null`) or changing the IP disconnects clients of the server started by Axial. Manually started servers are unaffected.
 - Turning off **Axial MCP** (default `mcp: true`) releases its input seats and closes active views, including read-only shares. Other applications can continue capturing.
+
+Configure the work viewport, input permission, pointer duration and idle timeout per host under [MCP server options](viewport.md#mcp-server-options).
 
 ### Initial window size
 

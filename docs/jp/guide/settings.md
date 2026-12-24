@@ -88,7 +88,16 @@ cp -n /usr/share/doc/axial/examples/config.yaml "$dir/config.yaml"
 axial --check-config
 ```
 
-**保存すると反映される項目** は `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shortcuts`、`terminal`、`initial_size`、`initial_position`、`animation`、`thumbnail_fps`、`single_seat_apps`、`mcp`、`rd_server`、`keyboard`、`shaders` です。全 Seat でキーとボタンを離すと、配列やリピート設定もまとめて切り替わります。ほかの設定は再起動時に反映されます。例えば `theme` と `grid` を一緒に保存しても、テーマはすぐ試せます。
+`config.yaml` の設定は、項目ごとに反映時期が異なります。保存した変更は全 Seat でキーとボタンを離すと反映されます。
+
+| 分類 | 保存で反映 | Axial の再起動で反映 |
+|---|---|---|
+| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`grid` |
+| [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
+| [入力](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime`、`preallocated_seats` |
+| [外観](#ウィンドウの外観) | `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shaders` | `decorations` |
+| [アニメーション](#アニメーション) | `animation`、`thumbnail_fps` | — |
+| [リモートアクセス](#リモートアクセス) | `mcp`、`rd_server`（起動時に `capture: true` が必要） | `capture` |
 
 DMS などのデスクトップ通知と標準エラー出力で、反映した項目と再起動待ちの項目を確認できます。通知サービスに接続できなくても自動リロードは続きます。設定ファイルの検証や反映の準備に失敗すると、以前の設定を維持して理由を表示します。`wmc.yaml` のラベル設定だけが不正な場合は、以前のラベルを維持し、警告を表示します。
 
@@ -119,6 +128,8 @@ single_seat_apps: [/opt/example/bin/editor]
 
 - **Remote desktop** は既定でオフ（`rd_server: null`）です。設定画面で初めてオンにすると、待受 IP は同じ PC 内からだけ接続できる `127.0.0.1` になります。別の端末から接続するには[ホストのアドレス](remote-desktop.md#ホストの設定)を指定します。オフ（`null`）にするか IP を変更すると、Axial が起動したサーバーへの接続が切れます。手動起動したサーバーには影響しません。
 - **Axial MCP**（`mcp: true` が既定）をオフにすると、操作用 Seat を返却し、閲覧中の画面も閉じます。ほかのアプリの画面取得は続きます。
+
+MCP の作業画面、入力の許可、カーソル移動時間、自動解放までの時間は、ホストごとの [MCP の起動設定](viewport.md#mcp-の起動設定)で変更します。
 
 ### ウィンドウの起動サイズ
 

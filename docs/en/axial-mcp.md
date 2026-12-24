@@ -17,7 +17,7 @@ Call `start` first only with `--create`. With `--create 1280x720 --input`, the a
 ```sh
 axial-mcp --viewport DP-5-Viewport
 axial-mcp --create 1280x720 --input --share-current
-axial-mcp --create 1280x720 --input
+axial-mcp --create 1280x720 --input --cursor-duration 200
 ```
 
 - Use `--create WIDTHxHEIGHT` for a work Viewport, `--share-current` or `--viewport NAME` for a shared Viewport, or combine creation with one sharing option. Start with `observe` for sharing alone.
@@ -81,7 +81,7 @@ Example `act` arguments for clicking a field and selecting all text.
 
 | `op` | Arguments and behavior |
 |---|---|
-| `move` | Move to `x,y` with optional `duration_ms` (0–1000, default 0) |
+| `move` | Move to `x,y` with optional `duration_ms` (0–1000). Omit it to use the host setting. |
 | `text` | Commit the string in `text` to a compatible focused field |
 | `click` | Move to `x,y` and click `button` (default left, also right or middle) `count` times (default 1, maximum 2) |
 | `drag` | Press left at the start of `path` (2–100 coordinate pairs), move in order and release at the end |
@@ -123,7 +123,7 @@ An `act` action can specify `{"op":"text","text":"日本語 A🙂"}`. Use `key` 
 
 ### Continuous pointer motion (#79)
 
-Use `{"op":"move","x":900,"y":400,"duration_ms":250}`. Omit the duration or set it to 0 for instant motion. Accept positive integers up to 1000 ms. Click, drag and scroll retain their existing behavior.
+With `--input`, [`--cursor-duration MS`](guide/viewport.md#mcp-server-options) sets the default for `move`. It defaults to 0. The `act` tool description reports the configured value. An explicit value such as `{"op":"move","x":900,"y":400,"duration_ms":250}` overrides it for that move alone. Both values accept whole milliseconds from 0 to 1000. Zero means instant motion. Click, drag and scroll retain their existing behavior.
 
 At action start, MCP reads the current position with `Seat.info`, including any preceding movement in the same batch. Follow a straight path with smooth acceleration and deceleration. For elapsed time fraction `t`, use `t²(3−2t)` as the distance fraction. Send absolute moves at about 60 Hz. Skip late samples and duplicate pixels. On normal completion, the last coordinate sent must be the destination. On cancellation or target invalidation, stop without jumping to the destination. Core needs no timer or motion state.
 

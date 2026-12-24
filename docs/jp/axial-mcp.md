@@ -17,7 +17,7 @@
 ```sh
 axial-mcp --viewport DP-5-Viewport
 axial-mcp --create 1280x720 --input --share-current
-axial-mcp --create 1280x720 --input
+axial-mcp --create 1280x720 --input --cursor-duration 200
 ```
 
 - `--create WIDTHxHEIGHT` で作業画面を作る。既存の画面は `--share-current` か `--viewport NAME` で共有する。作成と共有の少なくとも一方を指定する。共有だけの場合は `observe` から始める。
@@ -81,7 +81,7 @@ axial-mcp --create 1280x720 --input
 
 | `op` | 引数と動作 |
 |---|---|
-| `move` | `x,y` に移動。任意の `duration_ms` は 0〜1000、既定は 0 |
+| `move` | `x,y` に移動。任意の `duration_ms` は 0〜1000、未指定ならホストの設定を使う |
 | `text` | `text` の文字列をフォーカス中の対応欄に確定 |
 | `click` | `x,y` に移動し、`button`（既定 left、right、middle も可）を `count` 回（既定 1、最大 2）クリック |
 | `drag` | `path`（2〜100 個の座標対）の始点で左ボタンを押し、順に移動し終点で離す |
@@ -123,7 +123,7 @@ axial-mcp --create 1280x720 --input
 
 ### 連続移動（#79）
 
-`{"op":"move","x":900,"y":400,"duration_ms":250}` のように指定する。省略または 0 は即時移動。正の整数は 1000 ms までとし、クリック、ドラッグ、スクロールの動作は変えない。
+[`--cursor-duration MS`](guide/viewport.md#mcp-の起動設定) は `--input` 使用時の `move` の既定値で、未設定なら 0。ツール一覧の `act` の説明にも実際の既定値を表示する。`{"op":"move","x":900,"y":400,"duration_ms":250}` のように指定すると、その移動だけ指定値を使う。どちらも 0〜1000 ms の整数で、0 は即時移動。クリック、ドラッグ、スクロールの動作は変えない。
 
 MCP は操作の開始時に `Seat.info` から現在位置を取得する。同じバッチの直前の移動も反映される。移動経路は直線とし、経過時間の割合 `t` に対して `t²(3−2t)` で出発時に加速し、終点で減速する。約 60 Hz で既存の絶対移動を送る。遅れた中間点と同一ピクセルの重複は省き、正常終了時の最後の送信座標は指定点にする。キャンセルや対象失効ではその場で停止し、終点へ飛ばさない。Core にタイマーや移動状態を持たせない。
 

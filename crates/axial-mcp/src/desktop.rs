@@ -364,6 +364,7 @@ impl Desktop {
                     let act: Act = from_value(args)?;
                     let (id, plan) = act.plan(
                         self.work.as_ref().context("no work viewport")?.size,
+                        host.cursor_duration,
                         &mut failed_index,
                     )?;
                     failed_index = 0;

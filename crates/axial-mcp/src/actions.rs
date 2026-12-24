@@ -34,9 +34,9 @@ enum Action {
     Move {
         x: u32,
         y: u32,
-        #[serde(default)]
+        /// Omit to use the host's move duration. Zero always moves instantly.
         #[schemars(range(max = 1000))]
-        duration_ms: u16,
+        duration_ms: Option<u16>,
     },
     /// Commit one string to the focused text-input-v3 field. No clipboard access.
     Text { text: String },
@@ -77,7 +77,7 @@ pub enum Step {
     MoveTo([u32; 2], Duration),
 }
 
-fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
+fn compile(value: serde_json::Value, [w, h]: [u32; 2], cursor_duration: u16) -> Result<Step> {
     let position = |x, y| {
         ensure!(x < w && y < h, "point outside viewport");
         Ok::<_, anyhow::Error>(Move(x, y))
@@ -93,6 +93,7 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
         }
         Action::Move { x, y, duration_ms } => {
             let point = position(x, y)?;
+            let duration_ms = duration_ms.unwrap_or(cursor_duration);
             ensure!(duration_ms <= 1000, "duration_ms must be 0 to 1000");
             if duration_ms != 0 {
                 return Ok(Step::MoveTo(
@@ -168,7 +169,12 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
 }
 
 impl Act {
-    pub fn plan(self, size: [u32; 2], failed_index: &mut usize) -> Result<(String, Vec<Step>)> {
+    pub fn plan(
+        self,
+        size: [u32; 2],
+        cursor_duration: u16,
+        failed_index: &mut usize,
+    ) -> Result<(String, Vec<Step>)> {
         ensure!(
             (1..=16).contains(&self.actions.len()),
             "expected 1 to 16 actions"
@@ -179,7 +185,7 @@ impl Act {
             .enumerate()
             .map(|(i, action)| {
                 *failed_index = i;
-                compile(action, size)
+                compile(action, size, cursor_duration)
             })
             .collect::<Result<_>>()?;
         Ok((self.observation_id, events))
@@ -255,6 +261,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn move_duration_overrides_apply_to_one_action_only() {
+        let batch = Act {
+            observation_id: "1".into(),
+            actions: vec![
+                json!({"op":"move","x":1,"y":1,"duration_ms":0}),
+                json!({"op":"move","x":2,"y":2,"duration_ms":300}),
+                json!({"op":"move","x":3,"y":3}),
+            ],
+        };
+        let (_, steps) = batch.plan([20, 10], 200, &mut 0).expect("valid moves");
+        assert!(matches!(
+            steps.as_slice(),
+            [Step::Input(events), Step::MoveTo(_, explicit), Step::MoveTo(_, default)]
+                if matches!(events.as_slice(), [Move(1, 1)])
+                    && explicit.as_millis() == 300 && default.as_millis() == 200
+        ));
+    }
+
+    #[test]
     fn rejects_the_entire_batch_before_a_bad_drag_or_chord() {
         for bad in [
             json!({"op":"move","x":1,"y":2,"duration_ms":1001}),
@@ -272,7 +297,7 @@ mod tests {
                 actions: vec![json!({"op":"click","x":19,"y":9}), bad],
             };
             let mut at = 0;
-            assert!(batch.plan([20, 10], &mut at).is_err());
+            assert!(batch.plan([20, 10], 0, &mut at).is_err());
             assert_eq!(at, 1);
         }
     }

@@ -14,7 +14,7 @@ def test(axial):
         raise SkipTest(str(error)) from error
 
     observer = axial.seat("observer")
-    mcp = Mcp(axial, "--create", "1280x720", "--input")
+    mcp = Mcp(axial, "--create", "1280x720", "--input", "--cursor-duration", "250")
     mcp.call("start", viewport="work", seat="writer")
     axial.launch(sys.executable, Path(__file__).with_name("widgets.py"))
 
@@ -63,9 +63,9 @@ def test(axial):
     # Track actual GTK hover positions, not just the last logical pointer value.
     def hover(start, end, y):
         apply("viewport", origin=[0, 0])
-        apply("act", actions=[dict(op="move", x=start, y=y)])
+        apply("act", actions=[dict(op="move", x=start, y=y, duration_ms=0)])
         count = len(events("motion"))
-        apply("act", actions=[dict(op="move", x=end, y=y, duration_ms=250)])
+        apply("act", actions=[dict(op="move", x=end, y=y)])
         axial.wait_until(lambda: len(events("motion")) > count + 1)
         xs = [x for x, _ in events("motion")[count:]]
         assert any(120 < x < 360 for x in xs), xs
