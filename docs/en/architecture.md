@@ -90,7 +90,7 @@ Apply startup overrides and validation to the entire file and compare it with th
 
 ## Scope
 
-The compositor assumes a single GPU, a single Graphics Queue, and at most one GPU submission in flight. Multiple physical outputs are supported on the same DRM card. Support for simultaneous output across multiple GPUs is planned. Headless has one output. The number of Viewports is independent of the number of spare Seats. Client buffers support SHM, Linux DMA-BUF, and Single Pixel.
+The compositor assumes a single rendering GPU, a single Graphics Queue, and at most one GPU submission in flight. Multiple physical outputs are supported on the same DRM card. [Rendering on a separate GPU](outputs.md#render-gpu-and-display-card) is experimental. Support for simultaneous output across multiple GPUs is planned. Headless has one output. The number of Viewports is independent of the number of spare Seats. Client buffers support SHM, Linux DMA-BUF, and Single Pixel.
 
 These restrictions apply to the compositor itself. The separate-process [RD video pipeline](remote-desktop.md#rd-video-pipeline) uses its own Vulkan device and video Queue.
 

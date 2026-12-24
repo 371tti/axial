@@ -56,7 +56,7 @@
 
 `tests/cases/<名前>/` に以下の2ファイルを置きます。実際の Axial 設定を指定する場合は同じ場所に `config.yaml` も置きます。省略時は `ime: inherit` を使います。
 
-`session.yaml` には環境だけを記述します。`headless` は必須です。ほかに `hz`、`headless-gpu`、`seats`、`timeout`（秒、既定30）、`env`（文字列の組）を指定できます。
+`session.yaml` には環境だけを記述します。`headless` は必須です。ほかに `hz`、`gpu`、`seats`、`timeout`（秒、既定30）、`env`（文字列の組）を指定できます。
 
 ```yaml
 headless: 1280x720
@@ -154,7 +154,7 @@ PrintScreen（grim）は表示中の印も保存します。配信と同じ読�
 
 今のデスクトップを使ったまま試すには、リポジトリで `./run.sh --headless 1280x720 --duration 30 --agent seat0` を実行します。モニターには表示されません。30 秒間、[ソケット](viewport.md#ソケット仕様)から画面を取得し、入力できます。
 
-Headless では最初に要件を満たす Vulkan GPU を使います。複数 GPU の比較では `--headless 1280x720 --headless-gpu /dev/dri/renderD128` のように端末にある DRM レンダーノードを指定できます。該当 GPU が使えない場合は起動を中止します。物理出力の GPU は KMS カードに従います。
+Headless では最初に要件を満たす Vulkan GPU を使います。比較には `--headless 1280x720 --gpu /dev/dri/renderD128` のように指定します。物理出力では `--probe` で出力カード、`--gpu` で描画 GPU を選択します。検査時には設定ファイルを読みません。
 
 以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
@@ -166,12 +166,14 @@ export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
 cargo test --workspace --locked -- --ignored --nocapture
 grep -H '^connected$' /sys/class/drm/card*-*/status
+target/debug/axial --list-gpus
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
+target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60 --gpu /dev/dri/renderD128
 ```
 
 `offscreen` は4K画像の色・透明度・描画順に加え、補間中の矩形の四辺とグリッドの位置を照合します。また、2 枚の描画先を交互に使い、4 方向の回転で部分合成と全面合成の全画素が一致することを確認します。カーソルあり・なしの交互取得で、古いカーソルの消去と履歴切れ時の全面転送範囲も確認します。`same_size_viewports` は同じ解像度の取得元を切り替え、復帰時の再描画が 0 画素になることと、サイズ変更後の全面描画を確認します。`shm_tree` は専用ソケットで実際のクライアントを動かし、同期サブサーフェス、再アタッチ、アニメーション中の描画と入力座標、フレーム通知を検証します。ページフリップの完了だけをテスト側から通知します。`control` はヘッドレスで主画面の読み取り制限、Seat ごとの画像・操作の独立性、再接続時のキーとボタンの解放を確認します。
 
-`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は直前の `grep` で確認した名前に置き換えてください。
+`--probe` は GBM で表示用バッファを2枚確保し、DMA-BUF として Vulkan に取り込んで描画します。再取得した各バッファに色の異なる非対称な矩形を描き、読み戻して全画素を照合します。DRM にも同じ2枚を登録し、カーネルから読み戻した形式、寸法、modifier、pitch、offset を照合します。モード変更や画面への表示は行いません。`card2` と `DP-5` は `--list-gpus` で確認した名前に置き換えてください。別 GPU を試す場合は `renderD128` も変更し、ログの `DRM PRIME`（直接描画）または `GPU copy`（転送）を確認します。後者では転送先の表示バッファもマップして照合します。Atomic Commit、PageFlip と実表示は TTY で別途確認します。
 
 ## TTY での表示確認
 
@@ -226,4 +228,4 @@ Zenity を左上から中央、右端、右下へ移動し、背景に別の画�
 
 ## 4K で画面が帯状に崩れる場合
 
-RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと、GPU で全画素が一致していても実画面では左上以外が崩れる例がありました。[Gamescope の類似報告](https://github.com/ValveSoftware/gamescope/issues/2309)を参考に、GBM に `SCANOUT | RENDERING` を指定して確保したメモリに Vulkan で直接描画します。起動ログの `GBM scanout` 2行で使用した配置とバイト数を確認できます。実表示の判定には TTY での確認が必要です。
+RTX 4070 SUPER では、Vulkan が確保した画像を直接 KMS に渡すと、GPU で全画素が一致していても実画面では左上以外が崩れる例がありました。[Gamescope の類似報告](https://github.com/ValveSoftware/gamescope/issues/2309)を参考に、同じ GPU で描画・出力する場合は GBM に `SCANOUT | RENDERING` を指定して確保したメモリに Vulkan で直接描画します。起動ログの `GBM scanout` 2行で使用した配置とバイト数を確認できます。実表示の判定には TTY での確認が必要です。

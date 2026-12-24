@@ -51,15 +51,17 @@ struct Args {
     /// Run offscreen without a TTY (default 60 Hz)
     #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_size, group = "session", help_heading = "Display")]
     headless: Option<[u32; 2]>,
-    /// Require the Vulkan GPU matching this DRM render node
+    /// Require this Vulkan GPU (DRM card or render node)
     #[arg(
         long,
-        requires = "headless",
-        value_name = "RENDER_NODE",
-        group = "session",
+        value_name = "NODE",
+        conflicts_with = "check_config",
         help_heading = "Display"
     )]
-    headless_gpu: Option<PathBuf>,
+    gpu: Option<PathBuf>,
+    /// List Vulkan render candidates and connected DRM outputs without modesetting
+    #[arg(long, exclusive = true, help_heading = "Display")]
+    list_gpus: bool,
     /// Refresh rate of the primary output
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), help_heading = "Display")]
     hz: Option<u32>,
@@ -174,13 +176,16 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         print!("{}", config::EXAMPLE);
         return Ok(());
     }
+    if args.list_gpus {
+        return axial_core::list_gpus();
+    }
     if let Some(path) = args.probe {
-        return axial_core::probe(&path, args.output.as_deref(), args.hz);
+        return axial_core::probe(&path, args.gpu.as_deref(), args.output.as_deref(), args.hz);
     }
 
     let mut options = Options {
         headless: args.headless,
-        headless_gpu: args.headless_gpu,
+        gpu: args.gpu,
         hz: args.hz,
         output: args.output,
         agents: args.agent,

@@ -28,9 +28,10 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
+| [Graphics](#multiple-physical-outputs) | Choose the rendering GPU for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-Changes save automatically after a short pause. If you are editing the active session’s file, the WM applies changes once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+Changes save automatically after a short pause. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
@@ -89,9 +90,9 @@ axial --check-config
 
 **Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `initial_position`, `animation`, `thumbnail_fps`, `single_seat_apps`, `mcp`, `rd_server`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
-Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
+Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. Automatic reload continues if the notification service is unavailable. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
-Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
+Axial creates the default configuration directory at startup if needed, so the first save triggers a reload. It also watches files specified with `--config`. If the directory cannot be watched or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
 Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays.
 
@@ -405,6 +406,18 @@ microsoft-edge-dev --user-data-dir="$(mktemp -d "$XDG_RUNTIME_DIR/edge.XXXXXXXX"
 After confirming it opens correctly this way, to use your usual settings, close the same application in the other session and then launch it normally in Axial. Temporary profiles do not inherit your usual settings or sign-in state.
 
 ## Multiple Physical Outputs
+
+Open **Settings → Graphics** to select the rendering GPU. Leave **Automatic** selected to favor paths that minimize cross-GPU transfers for the requested connectors and connected displays. See [selection priority](../outputs.md#selection-priority).
+
+To pin a GPU, check its name and connected ports and select its row. Axial saves your choice automatically and applies it at the next startup. Select **Refresh** to rescan. If the selected GPU is missing, choose **Automatic** to clear the `gpu` override before restarting.
+
+Run `axial --list-gpus` to list render candidates and display cards. For manual configuration, use an absolute DRM node path. Settings prefers a stable `/dev/dri/by-path/` link when available. Select a connector independently with `--output`.
+
+```yaml
+gpu: /dev/dri/by-path/pci-0000:00:02.0-render
+```
+
+A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). All active displays must currently connect to one display card.
 
 If output options are omitted, outputs are selected automatically. With only `--output`, start the selected display at its highest resolution and refresh rate. `--hz` searches for the requested frequency at the recommended resolution. Replace both connector names in this example with your own.
 

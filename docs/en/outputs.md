@@ -8,15 +8,35 @@
 
 When registering a physical display, append `-Viewport` to its DRM connector name and use that as the shared name for the Viewport and `wl_output`. For example, `DP-5-Viewport`. Do not use numbering based on detection order.
 
-Use GBM, Vulkan, and Atomic KMS on the same GPU for physical outputs. Validate Scanout formats and memory layout separately from [client image import requirements](buffers.md#linux-dma-buf).
+### Render GPU and display card
 
-```text
-GBM Scanout Buffer
-    → DMA-BUF Import into Vulkan RenderTarget
-    → DRM Framebuffer
-    → Atomic KMS
-    → Display
-```
+Before opening KMS, check Vulkan 1.3, a graphics queue, dynamic rendering, synchronization2, image formats and device limits. Physical outputs also require a DRM node and DMA-BUF import.
+
+#### Selection priority
+
+At startup, `--gpu` overrides `gpu` in the configuration file. An explicit selection limits rendering to the matching DRM device number. If it is unavailable, startup fails with a diagnostic. The display card is selected independently. `--probe` skips the configuration file and checks only the specified display card. Pass `--gpu` with `--probe` to pin the renderer.
+
+Automatic selection uses the following priorities in order. Each step breaks ties from the preceding one.
+
+1. More matching connectors from `--output` and `--secondary`. Connector status only determines the search order. KMS validates the ports and modes.
+2. A card with connected displays.
+3. The paths listed below, in order. For example, an integrated GPU driving the only display takes precedence to avoid a cross-GPU transfer.
+4. More connected displays.
+5. The render GPU used for boot graphics (PCI `boot_vga=1`). Devices without this attribute have no preference.
+6. Vulkan device type in order of preference — discrete, integrated, virtual, other, CPU.
+7. Lower DRM device number for the render GPU, then Vulkan enumeration order for a tie. Finally, prefer the lower display card DRM device number.
+
+VRAM capacity is displayed for reference only. Headless and `--list-gpus` rank render candidates starting at step 5.
+
+| Priority | Buffer allocation | Rendering and presentation |
+|---|---|---|
+| 1. Local direct rendering | Display GBM, `SCANOUT \| RENDERING` | Draw into the display buffer with a shared modifier |
+| 2. Cross-GPU direct rendering | Render GBM, `RENDERING` | Render into a LINEAR buffer and import it on the display card via DRM PRIME |
+| 3. Cross-GPU copy | Display GBM, `SCANOUT` | Compose on the rendering GPU and copy into a LINEAR buffer on the display card |
+
+Both cross-GPU paths are experimental. The display card can operate without Vulkan. Direct rendering requires PRIME import. The copy path requires GBM on the display side and DMA-BUF import as a transfer destination on the rendering side. Both require explicit single-plane LINEAR support. At startup, import both buffers into Vulkan, register them with DRM, verify the layouts and run atomic `TEST_ONLY`. Report rejected candidates and try the next pair.
+
+For GPU copies, keep one private composition image per display buffer. Transfer only the physical regions redrawn in that submission. The first frame and expired damage history require a full transfer. Normal presentation skips CPU readback and submits to KMS after GPU completion. Additional displays and mode changes retain the selected GPU and path. Validate [client image imports](buffers.md#linux-dma-buf) separately.
 
 Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Framebuffers and KMS-use state. Core coordinates Target ID mappings and usage ordering.
 
@@ -30,6 +50,13 @@ Renderer owns the RenderTarget GPU Resource and GPU-use state. WL owns DRM Frame
 - Manage FD lifetimes and ownership transfer with RAII.
 
 Support multiple physical outputs on the same DRM card. See [multiple physical outputs](guide/settings.md#multiple-physical-outputs) for startup options.
+
+### Simultaneous output on multiple cards (proposal)
+
+- For displays spanning several cards, evaluate replacing the display count with the sum of width × height × Hz for outputs requiring a cross-GPU transfer. This estimates pixel volume for full redraws. Measure actual damage transfers separately.
+- Keep one World, texture set and Vulkan logical device. Each card owns its KMS file descriptor, event handling and VT recovery. Identify an output by card and connector so identically named ports remain distinct.
+- Each output owns its render targets and presentation state. Negotiate formats and modifiers per output so a remote card's LINEAR constraint does not affect a local display. A page flip on one card must never release buffers on another.
+- For cards without a shared layout, evaluate transferring the rendered image to a CPU-writable display buffer. Accumulate damage since each buffer's last presentation and transfer the entire image if history is insufficient. Present only after the transfer completes.
 
 ## Multiple Outputs
 

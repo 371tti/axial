@@ -9,7 +9,8 @@ pub use damage::{Composition, Frame, Occlusion, Revision};
 
 use ash::vk;
 use damage::Region;
-use device::{DrmDevice, Target, Vulkan};
+use device::Vulkan;
+pub use device::{Gpu, ScanoutUsage, drm_sysfs};
 use resource::{Buffer, Image};
 use smallvec::{SmallVec, smallvec};
 use std::{
@@ -291,6 +292,7 @@ struct Submission {
     target: RenderTargetId,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
+    _scanout_copy: Option<Rc<Image>>,
     textures: Vec<TextureRef>,
     readback: Option<Readback>,
     sync_semaphores: Vec<vk::Semaphore>,
@@ -329,8 +331,10 @@ impl Rotation {
 
 impl RenderTarget {
     fn new(gpu: &Rc<Vulkan>, extent: vk::Extent2D, buffer: Option<DmabufInfo>) -> Result<Self> {
+        let (image, scanout_copy) = Image::target(gpu, extent, buffer)?;
         Ok(Self {
-            image: Rc::new(Image::target(gpu, extent, buffer)?),
+            image: Rc::new(image),
+            scanout_copy: scanout_copy.map(Rc::new),
             rotation: Rotation::Normal,
             revision: None,
             marks: None,
@@ -370,6 +374,8 @@ struct RenderTarget {
     marks: Option<Rc<[DrawItem]>>,
     rotation: Rotation,
     image: Rc<Image>,
+    // This display buffer always has the same revision as its private attachment.
+    scanout_copy: Option<Rc<Image>>,
     layout: vk::ImageLayout,
 }
 
@@ -524,29 +530,20 @@ pub struct DrmRenderer {
 
 impl DrmRenderer {
     pub fn new(
+        gpu: &Gpu,
         width: u32,
         height: u32,
-        drm_major: i64,
-        drm_minor: i64,
         format: u32,
         modifiers: &[u64],
-        capture: bool,
+        usage: ScanoutUsage,
     ) -> Result<Self> {
         if !matches!(&format.to_le_bytes(), b"AR24" | b"XR24") || modifiers.is_empty() {
             return Err("KMS must supply AR24 or XR24 and explicit DRM modifiers".into());
         }
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        let vulkan = Vulkan::new(
-            Target::Scanout(DrmDevice {
-                major: drm_major,
-                minor: drm_minor,
-                format,
-                modifiers,
-                capture,
-            }),
-            extent,
-        )?;
+        let scanout = gpu.scanout(extent, format, modifiers, usage)?;
+        let vulkan = gpu.open(Some(scanout))?;
         Ok(Self { vulkan, extent })
     }
 
@@ -568,26 +565,10 @@ impl DrmRenderer {
 }
 
 impl Renderer {
-    pub fn new(width: u32, height: u32, render_node: Option<&std::path::Path>) -> Result<Self> {
-        use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let mut requested = None;
-        if let Some(path) = render_node {
-            let info = path
-                .metadata()
-                .map_err(|err| format!("{}: {err}", path.display()))?;
-            if !info.file_type().is_char_device() {
-                return Err(format!("{} is not a DRM render node", path.display()).into());
-            }
-            let dev = info.rdev();
-            requested = Some((nix::libc::major(dev), nix::libc::minor(dev)));
-        }
+    pub fn new(width: u32, height: u32, node: Option<&std::path::Path>) -> Result<Self> {
         byte_len(width, height)?;
         let extent = vk::Extent2D { width, height };
-        Self::new_inner(
-            Vulkan::new(Target::Offscreen(requested), extent)?,
-            extent,
-            [None, None],
-        )
+        Self::new_inner(Gpu::offscreen(node, extent)?, extent, [None, None])
     }
 
     fn new_inner(
@@ -712,7 +693,10 @@ impl Renderer {
     }
 
     pub fn supports_backdrop(&self) -> bool {
-        self.vulkan.scanout.as_ref().is_none_or(|s| s.capture)
+        self.vulkan
+            .scanout
+            .as_ref()
+            .is_none_or(|s| s.usage != ScanoutUsage::Direct)
     }
 
     /// Modifiers negotiated for physical scanout targets on this device.
@@ -991,7 +975,7 @@ impl Renderer {
         let regions =
             target.capture_regions(rects.unwrap_or(&[[0, 0, extent.width, extent.height]]))?;
         let len = regions.byte_len();
-        if !id.is_offscreen() && self.vulkan.scanout.as_ref().is_some_and(|s| !s.capture) {
+        if !id.is_offscreen() && !self.supports_backdrop() {
             return Err("scanout capture was not enabled".into());
         }
         let buffer = match self.readback_buffers.remove(&len) {

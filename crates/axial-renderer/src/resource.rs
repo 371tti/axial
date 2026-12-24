@@ -7,7 +7,7 @@ use std::{
 
 use ash::{vk, vk::Handle};
 
-use super::{COLOR_FORMAT, DMA_BUF, DmabufInfo, Result, TEXTURE_FORMAT, device::Vulkan};
+use super::{DMA_BUF, DmabufInfo, Result, ScanoutUsage, TEXTURE_FORMAT, device::Vulkan};
 
 // Imported DMA-BUFs already have backing storage. Keep staging and readback
 // available even when clients retain many large swapchain images.
@@ -63,7 +63,7 @@ impl Allocation {
         }
         let mut import_info = vk::ImportMemoryFdInfoKHR::default();
         if let Some(fd) = &import {
-            let api = ash::khr::external_memory_fd::Device::new(&gpu.instance, &gpu.device);
+            let api = ash::khr::external_memory_fd::Device::new(&gpu.instance.raw, &gpu.device);
             let mut props = vk::MemoryFdPropertiesKHR::default();
             unsafe { api.get_memory_fd_properties(DMA_BUF, fd.as_raw_fd(), &mut props)? };
             req.memory_type_bits &= props.memory_type_bits;
@@ -150,8 +150,9 @@ impl Image {
         gpu: &Rc<Vulkan>,
         extent: vk::Extent2D,
         buffer: Option<DmabufInfo>,
-    ) -> Result<Self> {
-        let capture = if let Some(target) = &buffer {
+    ) -> Result<(Self, Option<Self>)> {
+        let mut copy = None;
+        if let Some(target) = buffer {
             let scanout = gpu
                 .scanout
                 .as_ref()
@@ -163,15 +164,15 @@ impl Image {
             {
                 return Err("DMA-BUF does not match the negotiated render target".into());
             }
-            scanout.capture
-        } else {
-            true
-        };
-        let mut usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
-        if capture {
-            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+            let (format, usage, _) = scanout.usage.image();
+            let external = Self::new(gpu, extent, format, usage, Some(target))?;
+            if scanout.usage != ScanoutUsage::Copy {
+                return Ok((external, None));
+            }
+            copy = Some(external);
         }
-        Self::new(gpu, extent, COLOR_FORMAT, usage, buffer)
+        let (format, usage, _) = ScanoutUsage::Readable.image();
+        Ok((Self::new(gpu, extent, format, usage, None)?, copy))
     }
 
     pub fn texture(gpu: &Rc<Vulkan>, extent: vk::Extent2D) -> Result<Self> {
@@ -255,13 +256,22 @@ impl Image {
         } else {
             None
         };
+        // A transfer-only scanout image can reside on the display adapter.
+        let transfer_only = usage == vk::ImageUsageFlags::TRANSFER_DST;
         image.memory.allocate(
             req,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            if transfer_only {
+                vk::MemoryPropertyFlags::empty()
+            } else {
+                vk::MemoryPropertyFlags::DEVICE_LOCAL
+            },
             vk::MemoryDedicatedAllocateInfo::default().image(image.handle),
             import,
         )?;
         unsafe { device.bind_image_memory(image.handle, image.memory.handle, 0)? };
+        if transfer_only {
+            return Ok(image);
+        }
         let view_info = vk::ImageViewCreateInfo::default()
             .image(image.handle)
             .view_type(vk::ImageViewType::TYPE_2D)

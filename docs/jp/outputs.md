@@ -8,15 +8,35 @@
 
 実画面の登録時に DRM コネクター名へ `-Viewport` を付け、Viewport と `wl_output` の共通名とする。例は `DP-5-Viewport`。検出順による連番は使わない。
 
-物理出力では同じ GPU の GBM、Vulkan、Atomic KMS を使う。Scanout 用の形式とメモリ配置は、[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)とは別に検証する。
+### 描画 GPU と出力カード
 
-```text
-GBM Scanout Buffer
-    → DMA-BUF Import into Vulkan RenderTarget
-    → DRM Framebuffer
-    → Atomic KMS
-    → Display
-```
+KMS を開く前に Vulkan 1.3、Graphics Queue、Dynamic Rendering、Synchronization2、画像形式とデバイス上限を検査する。物理出力では DRM ノードと DMA-BUF 取り込みも必須とする。
+
+#### 選択の優先順位
+
+通常起動では `--gpu` が設定の `gpu` より優先される。指定時は DRM デバイス番号が一致する描画 GPU に限定し、使えなければ理由を示して終了する。出力カードは描画 GPU とは独立に選ぶ。`--probe` は設定ファイルを読まず、指定した出力カードだけを調べる。描画 GPU も固定する場合は `--gpu` を併用する。
+
+自動選択は次の順で比較する。上位の条件が同じ場合だけ次の条件を使う。
+
+1. `--output` と `--secondary` の指定端子が多くそろうカード。接続情報は探索順の目安とし、実際の端子とモードは KMS で検証する。
+2. 接続画面のあるカード。
+3. 下表の経路順。GPU 間転送を避けるため、内蔵 GPU にしか画面がない場合はその GPU を優先する。
+4. 接続画面の多いカード。
+5. ファームウェアが起動時の表示に使った描画 GPU（PCI の `boot_vga=1`）。情報がない GPU は未指定として扱う。
+6. Vulkan のデバイス種別。単体 GPU → 内蔵 GPU → 仮想 GPU → その他 → CPU の順。
+7. 描画 GPU の DRM デバイス番号の昇順。同番号なら Vulkan の列挙順。最後に出力カードの DRM デバイス番号で決める。
+
+VRAM 容量は表示用の情報に限り、順位には使わない。Headless と `--list-gpus` の描画候補は 5 以降の順で並ぶ。
+
+| 優先順 | バッファの確保 | 描画と表示 |
+|---|---|---|
+| 1. 同一 GPU・直接描画 | 出力側 GBM、`SCANOUT \| RENDERING` | 共通の Modifier で表示バッファに描画 |
+| 2. 別 GPU・直接描画 | 描画側 GBM、`RENDERING` | LINEAR に描画し、出力カードが DRM PRIME で取り込む |
+| 3. 別 GPU・GPU コピー | 出力側 GBM、`SCANOUT` | 描画 GPU 内で合成し、出力側の LINEAR バッファへコピー |
+
+別 GPU の経路は実験段階。出力側は Vulkan 不要。直接描画には PRIME 取り込み、コピーには出力側の GBM と描画側の転送先としての DMA-BUF 取り込みが必要。いずれも単一プレーンの LINEAR を明示できること。各組で 2 枚とも Vulkan への取り込み、DRM 登録とレイアウト照合、起動時の Atomic `TEST_ONLY` を確認する。失敗した候補は理由を記録し、次の候補を試す。
+
+GPU コピーでは表示バッファごとに合成画像を 1 枚保持し、その画像に今回描き直した物理領域だけを同じ GPU 提出内で転送する。初回と履歴不足時は全面転送。通常表示は CPU へ読み戻さず、GPU 完了後に KMS へ提出する。追加画面とモード変更にも選択済みの描画 GPU と経路を使う。[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)は別に検証する。
 
 Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
 
@@ -30,6 +50,13 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 - FD の寿命と所有権移譲を RAII で管理する。
 
 同一 DRM カード上の複数物理出力に対応する。起動時の指定方法は[複数の物理出力](guide/settings.md#複数の物理出力)を参照する。
+
+### 複数カードでの同時出力案（未実装）
+
+- 出力先が複数カードに分かれる場合は、画面数の代わりに GPU 間転送を要する各出力の幅 × 高さ × Hz の合計を比較する案を評価する。これは全面更新時の画素数の目安であり、実際の差分転送量とは分けて扱う。
+- World、テクスチャ、Vulkan 論理デバイスは一つのまま、カードごとに KMS の FD、イベント処理と VT 復帰を管理する。出力はカードとコネクターの組で識別し、同名端子を区別する。
+- 各出力が独立した描画先と表示状態を持つ。Format / Modifier は出力ごとに交渉し、別カードの LINEAR 制約を手元の画面に適用しない。あるカードの PageFlip で別カードのバッファを解放しない。
+- 共有できないカードでは、描画 GPU の画像から出力カードの CPU 書き込み可能なバッファへ転送する方式を別途評価する。各バッファの前回表示以降の差分を使い、履歴不足時は全面転送する。転送完了まで表示しない。
 
 ## Multiple Outputs
 

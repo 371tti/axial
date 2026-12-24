@@ -9,9 +9,7 @@ use std::{
 use axial_renderer::{
     CompletedFrame, Readback, RenderTargetId, Renderer, Rotation, SubmissionTime, is_device_lost,
 };
-use axial_wl::{
-    CaptureSource, KmsDevice, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent,
-};
+use axial_wl::{CaptureSource, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent};
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -33,7 +31,7 @@ use crate::{
     WindowManager,
     desktop::Desktop,
     input::Input,
-    output::{TARGETS, allocate},
+    output::{self, TARGETS},
 };
 
 mod appearance;
@@ -68,7 +66,7 @@ pub struct Options {
     pub clipboard_helpers: Vec<std::fs::Metadata>,
     pub single_seat_apps: Vec<std::fs::Metadata>,
     pub headless: Option<[u32; 2]>,
-    pub headless_gpu: Option<std::path::PathBuf>,
+    pub gpu: Option<std::path::PathBuf>,
     pub preallocated_seats: usize,
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
@@ -220,15 +218,14 @@ pub fn run<W: WindowManager + 'static>(
         (
             "Axial-1".to_owned(),
             mode,
-            Renderer::new(width, height, options.headless_gpu.as_deref())?,
+            Renderer::new(width, height, options.gpu.as_deref())?,
             None,
         )
     } else {
+        let gpus = output::display_gpus(options.gpu.as_deref())?;
         let (session, notifier) = LibSeatSession::new()?;
         let udev = UdevBackend::new(session.seat())?;
-        let device = KmsDevice::open(&session, &udev, options.output.as_deref(), options.hz)?;
-        let (renderer, targets) = allocate(device.info(), options.capture || options.screencopy)?;
-        let mode = device.info().mode;
+        let (primary, mode, renderer, kms) = output::open(&gpus, &session, &udev, &options)?;
         screens.push(Screen::new(mode, TARGETS));
         let backend = axial_wl::input_backend(&session)?;
         let mut input = backend.context().clone();
@@ -257,12 +254,7 @@ pub fn run<W: WindowManager + 'static>(
             rt.wake |= Wake::SYSTEM;
             rt.devices.push(event)
         })?;
-        (
-            format!("{}-Viewport", device.info().name),
-            mode,
-            renderer,
-            Some(device.bind(targets)?),
-        )
+        (primary, mode, renderer, Some(kms))
     };
     let (ping, source) = calloop::ping::make_ping()?;
     handle.insert_source(source, |(), _, rt| rt.wake |= Wake::GPU)?;
@@ -423,13 +415,18 @@ pub fn run<W: WindowManager + 'static>(
         use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
         let path = std::path::absolute(path)?;
         rt.management.config_path = Some(path.clone());
-        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-        match watch.add_watch(
-            path.parent()
-                .ok_or("configuration path has no parent directory")?,
-            Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
-        ) {
-            Ok(_) => {
+        let watch = || -> Result<Inotify> {
+            let dir = path
+                .parent()
+                .ok_or("configuration path has no parent directory")?;
+            // Start watching before Settings creates config.yaml for the first time.
+            std::fs::create_dir_all(dir)?;
+            let fd = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+            fd.add_watch(dir, Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO)?;
+            Ok(fd)
+        };
+        match watch() {
+            Ok(watch) => {
                 handle.insert_source(
                     Generic::new(watch, Interest::READ, Mode::Level),
                     move |_, fd, rt| {

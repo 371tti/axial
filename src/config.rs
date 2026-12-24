@@ -19,6 +19,7 @@ enum Theme {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    gpu: Option<PathBuf>,
     rotations: std::collections::BTreeMap<String, u16>,
     decorations: Decorations,
     pub keyboard: KeyboardConfig,
@@ -73,6 +74,7 @@ impl Default for Config {
             mcp: true,
             xwayland: false,
             rd_server: None,
+            gpu: None,
             rotations: Default::default(),
             preallocated_seats: 1,
             thumbnail_fps: None,
@@ -153,6 +155,7 @@ impl Config {
             shell_helpers,
             clipboard_helpers,
             rotations,
+            gpu,
             grid,
             preallocated_seats,
             xwayland,
@@ -252,6 +255,12 @@ impl Config {
                 }
                 files.push(file);
             }
+        }
+        if let Some(node) = self.gpu {
+            if !node.is_absolute() {
+                return Err("gpu requires an absolute DRM node path".into());
+            }
+            options.gpu.get_or_insert(node);
         }
         for (name, degrees) in self.rotations {
             use axial_core::OutputTransform;

@@ -90,7 +90,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 ## 対象範囲
 
-コンポジタ本体は単一 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。複数 GPU にまたがる同時出力は今後対応予定。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
+コンポジタ本体は単一の描画 GPU、単一 Graphics Queue、同時に一つの GPU 提出を前提とする。物理出力は同一 DRM カード上で複数扱える。[別の GPU で描画して出力カードに渡す経路](outputs.md#描画-gpu-と出力カード)は実験段階。複数 GPU にまたがる同時出力は今後対応予定。Headless は 1 出力。いずれも Viewport 数は予備 Seat 数に依存しない。クライアントのバッファは SHM、Linux DMA-BUF、Single Pixel に対応する。
 
 以下の制限はコンポジタ本体に適用する。別プロセスの [RD の映像処理](remote-desktop.md#rd-の映像経路) は独自の Vulkan デバイスと映像用 Queue を使う。
 

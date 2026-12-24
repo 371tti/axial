@@ -56,7 +56,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 
 Place the following two files in `tests/cases/<name>/`. Add an optional Axial `config.yaml` there to replace the default test configuration of `ime: inherit`.
 
-Use `session.yaml` for the environment only. It requires `headless`. Optional fields are `hz`, `headless-gpu`, `seats`, `timeout` (seconds, default 30) and `env` (string pairs).
+Use `session.yaml` for the environment only. It requires `headless`. Optional fields are `hz`, `gpu`, `seats`, `timeout` (seconds, default 30) and `env` (string pairs).
 
 ```yaml
 headless: 1280x720
@@ -154,7 +154,7 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 
 To keep using your desktop, run `./run.sh --headless 1280x720 --duration 30 --agent seat0` from the repository. Nothing appears on your monitors. You have 30 seconds to capture the viewport and send input through the [socket](viewport.md#socket-protocol).
 
-Headless uses the first compatible Vulkan GPU. On multi-GPU systems, select an existing DRM render node with e.g. `--headless 1280x720 --headless-gpu /dev/dri/renderD128`. Startup fails if the requested GPU is unavailable. Physical outputs use the GPU matching their KMS card.
+Headless uses the first compatible Vulkan GPU. To compare GPUs, specify `--headless 1280x720 --gpu /dev/dri/renderD128`. For physical output tests, select the display card with `--probe` and the rendering device with `--gpu`. The probe ignores the configuration file.
 
 The following checks use Vulkan Validation Layers and `XDG_RUNTIME_DIR`, which is set at login.
 
@@ -166,12 +166,14 @@ export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
 cargo test --workspace --locked -- --ignored --nocapture
 grep -H '^connected$' /sys/class/drm/card*-*/status
+target/debug/axial --list-gpus
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
+target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60 --gpu /dev/dri/renderD128
 ```
 
 `offscreen` compares color, transparency, and draw order in a 4K image, as well as the four edges of rectangles during interpolation and grid positions. It also alternates between two targets and compares every pixel of partial and full repaints at all four rotations. It alternates cursor modes and checks cursor erasure and full transfer bounds after history expires. `same_size_viewports` switches between sources with identical dimensions. It checks for zero repainted pixels on return and a full repaint after resizing. `shm_tree` runs a real client on a dedicated socket and verifies synchronized subsurfaces, reattachment, rendering and input coordinates during animation, and frame notifications. The test side signals only PageFlip completion. `control` uses headless mode to verify primary-screen read restrictions, independence of images and operations per Seat, and release of keys and buttons on reconnect.
 
-`--probe` allocates two display buffers with GBM, imports them into Vulkan as DMA-BUFs, and renders to them. It draws asymmetric rectangles in different colors to each reacquired buffer, reads them back, and compares every pixel. It also registers the same two buffers with DRM and checks the format, dimensions, modifier, pitch, and offset returned by the kernel. It does not change the mode or display anything on screen. Replace `card2` and `DP-5` with the names confirmed by the preceding `grep`.
+`--probe` allocates two display buffers with GBM, imports them into Vulkan as DMA-BUFs, and renders to them. It draws asymmetric rectangles in different colors to each reacquired buffer, reads them back, and compares every pixel. It also registers the same two buffers with DRM and checks the format, dimensions, modifier, pitch, and offset returned by the kernel. It does not change the mode or display anything on screen. Replace `card2` and `DP-5` with the names from `--list-gpus`. To test cross-GPU output, also substitute your render node for `renderD128` and look for `DRM PRIME` (direct rendering) or `GPU copy` in the log. The latter also maps and verifies the destination display buffers. Check atomic commits, page flips and the physical image separately from a TTY.
 
 ## Display Verification from a TTY
 
@@ -226,4 +228,4 @@ Move Zenity from the top left to the center, right edge, and bottom right. Check
 
 ## If the 4K Display Appears as Horizontal Bands
 
-On an RTX 4070 SUPER, directly passing a Vulkan-allocated image to KMS caused corruption outside the top-left region on the physical display, even though every pixel matched on the GPU. Following a [similar Gamescope report](https://github.com/ValveSoftware/gamescope/issues/2309), Vulkan renders directly into memory allocated by GBM with `SCANOUT | RENDERING`. Check the two `GBM scanout` lines in the startup log for the layout and byte count used. Verifying the physical display requires the TTY procedure above.
+On an RTX 4070 SUPER, directly passing a Vulkan-allocated image to KMS caused corruption outside the top-left region on the physical display, even though every pixel matched on the GPU. Following a [similar Gamescope report](https://github.com/ValveSoftware/gamescope/issues/2309), Axial uses GBM with `SCANOUT | RENDERING` when the same GPU renders and drives the display. Check the two `GBM scanout` lines in the startup log for the layout and byte count used. Verifying the physical display requires the TTY procedure above.

@@ -22,7 +22,7 @@ use gbm::BufferObjectFlags;
 use smithay::{
     backend::{
         session::{Session as _, libseat::LibSeatSession},
-        udev::{UdevBackend, UdevEvent},
+        udev::UdevEvent,
     },
     reexports::rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
@@ -35,31 +35,91 @@ pub type ScanoutTarget = gbm::BufferObject<()>;
 
 pub struct OutputInfo {
     pub name: String,
-    pub device: (i64, i64),
+    pub device: libc::dev_t,
     pub mode: OutputMode,
     pub format: u32,
     pub modifiers: Vec<u64>,
+    card: OwnedFd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanoutPath {
+    Local,
+    Prime(libc::dev_t),
+    Copy,
+}
+
+impl std::fmt::Display for ScanoutPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Local => "local",
+            Self::Prime(_) => "DRM PRIME",
+            Self::Copy => "GPU copy",
+        })
+    }
+}
+
+pub struct ScanoutBuffers {
+    pub targets: [ScanoutTarget; 2],
+    allocator: Allocator,
+}
+
+struct Allocator {
     gbm: gbm::Device<OwnedFd>,
+    path: ScanoutPath,
 }
 
 impl OutputInfo {
-    /// KMS needs scanout-capable backing, which a Vulkan export alone cannot request.
-    pub fn allocate(&self, modifiers: &[u64]) -> Result<[ScanoutTarget; 2]> {
-        let format = DrmFourcc::try_from(self.format)?;
-        if modifiers.is_empty() || !modifiers.iter().all(|m| self.modifiers.contains(m)) {
+    pub fn allocate(&self, modifiers: &[u64], path: ScanoutPath) -> Result<ScanoutBuffers> {
+        let fd = if let ScanoutPath::Prime(id) = path {
+            let path = drm::node::DrmNode::from_dev_id(id)?
+                .dev_path()
+                .ok_or("missing DRM render node")?;
+            let file = File::options()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .map_err(|e| format!("opening {}: {e}", path.display()))?;
+            if file.metadata()?.rdev() != id {
+                return Err("DRM render node changed during selection".into());
+            }
+            file.into()
+        } else {
+            self.card.try_clone()?
+        };
+        let allocator = Allocator {
+            gbm: gbm::Device::new(fd)?,
+            path,
+        };
+        Ok(ScanoutBuffers {
+            targets: allocator.allocate(self, modifiers)?,
+            allocator,
+        })
+    }
+}
+
+impl Allocator {
+    fn allocate(&self, info: &OutputInfo, modifiers: &[u64]) -> Result<[ScanoutTarget; 2]> {
+        let format = DrmFourcc::try_from(info.format)?;
+        if modifiers.is_empty() || !modifiers.iter().all(|m| info.modifiers.contains(m)) {
             return Err("expected Vulkan and KMS compatible modifiers".into());
         }
+        let flags = match self.path {
+            ScanoutPath::Local => BufferObjectFlags::RENDERING | BufferObjectFlags::SCANOUT,
+            ScanoutPath::Prime(_) => BufferObjectFlags::RENDERING,
+            ScanoutPath::Copy => BufferObjectFlags::SCANOUT,
+        };
         let create = |choices: &[u64]| -> Result<ScanoutTarget> {
             let bo = self
                 .gbm
                 .create_buffer_object_with_modifiers2(
-                    self.mode.width,
-                    self.mode.height,
+                    info.mode.width,
+                    info.mode.height,
                     format,
                     choices.iter().copied().map(DrmModifier::from),
-                    BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
+                    flags,
                 )
-                .map_err(|e| format!("GBM scanout allocation on {} failed: {e}", self.name))?;
+                .map_err(|e| format!("GBM scanout allocation on {} failed: {e}", info.name))?;
             if bo.plane_count() != 1 || !choices.contains(&bo.modifier().into()) {
                 return Err("GBM did not supply the negotiated single-plane layout".into());
             }
@@ -68,6 +128,30 @@ impl OutputInfo {
         let first = create(modifiers)?;
         let second = create(&[first.modifier().into()])?;
         Ok([first, second])
+    }
+}
+
+// The layout is the renderer's. Only the GEM handle belongs to the display card.
+struct Imported<'a>(&'a ScanoutTarget, drm::buffer::Handle);
+
+impl PlanarBuffer for Imported<'_> {
+    fn size(&self) -> (u32, u32) {
+        self.0.size()
+    }
+    fn format(&self) -> DrmFourcc {
+        self.0.format()
+    }
+    fn modifier(&self) -> Option<DrmModifier> {
+        Some(self.0.modifier())
+    }
+    fn pitches(&self) -> [u32; 4] {
+        self.0.pitches()
+    }
+    fn offsets(&self) -> [u32; 4] {
+        self.0.offsets()
+    }
+    fn handles(&self) -> [Option<drm::buffer::Handle>; 4] {
+        [Some(self.1), None, None, None]
     }
 }
 
@@ -120,56 +204,29 @@ pub struct KmsDevice {
 impl KmsDevice {
     pub fn open(
         session: &LibSeatSession,
-        devices: &UdevBackend,
+        path: &Path,
         name: Option<&str>,
         hz: Option<u32>,
     ) -> Result<Self> {
         if !session.is_active() {
             return Err("libseat session is inactive".into());
         }
-        let mut cards: Vec<_> = devices.device_list().collect();
-        cards.sort_by_key(|&(id, _)| id);
-        let mut errors = Vec::new();
-        for (id, path) in cards {
-            let mut session = session.clone();
-            let fd = match session.open(path, OFlags::RDWR) {
-                Ok(fd) => fd,
-                Err(error) => {
-                    errors.push(format!("{}: {error}", path.display()));
-                    continue;
-                }
-            };
-            let device = SeatDevice {
-                session,
-                fd: Some(fd),
-            };
-            let card = device.card();
-            match Config::find(&card, id, name, hz) {
-                Ok(config) => {
-                    eprintln!(
-                        "Axial KMS: {} {} ({}:{}) first matching connected output",
-                        path.display(),
-                        config.info.name,
-                        config.info.device.0,
-                        config.info.device.1
-                    );
-                    // libseat ignores OFlags. A stale readiness event must never block dispatch.
-                    fcntl_setfl(&card, fcntl_getfl(&card)? | OFlags::NONBLOCK)?;
-                    return Ok(Self {
-                        device,
-                        id,
-                        configs: vec![config],
-                    });
-                }
-                Err(error) => errors.push(format!("{}: {error}", path.display())),
-            }
-        }
-        Err(format!(
-            "no usable DRM output on {} ({})",
-            session.seat(),
-            errors.join(", ")
-        )
-        .into())
+        let mut session = session.clone();
+        let fd = session.open(path, OFlags::RDWR)?;
+        let device = SeatDevice {
+            session,
+            fd: Some(fd),
+        };
+        let card = device.card();
+        let id = smithay::reexports::rustix::fs::fstat(&card)?.st_rdev;
+        let config = Config::find(&card, id, name, hz)?;
+        // libseat ignores OFlags. A stale readiness event must never block dispatch.
+        fcntl_setfl(&card, fcntl_getfl(&card)? | OFlags::NONBLOCK)?;
+        Ok(Self {
+            device,
+            id,
+            configs: vec![config],
+        })
     }
 
     pub fn info(&self) -> &OutputInfo {
@@ -207,11 +264,18 @@ impl KmsDevice {
         )
     }
 
-    pub fn bind(self, targets: [ScanoutTarget; 2]) -> Result<KmsOutput> {
-        let primary = BoundOutput::new(&self.device.card(), &self.configs[0], targets)?;
+    pub fn bind(self, buffers: ScanoutBuffers) -> Result<KmsOutput> {
+        let ScanoutBuffers { targets, allocator } = buffers;
+        let primary = BoundOutput::new(
+            &self.device.card(),
+            &self.configs[0],
+            targets,
+            allocator.path,
+        )?;
         Ok(KmsOutput {
             kms: self,
             outputs: vec![primary],
+            allocator,
         })
     }
 }
@@ -222,13 +286,13 @@ pub fn probe_scanout(
     path: &Path,
     name: Option<&str>,
     hz: Option<u32>,
-    allocate: impl FnOnce(&OutputInfo) -> Result<[ScanoutTarget; 2]>,
+    allocate: impl FnOnce(&OutputInfo) -> Result<ScanoutBuffers>,
 ) -> Result<()> {
     let fd = File::options().read(true).write(true).open(path)?;
     let card = Card(fd.as_fd());
     let config = Config::find(&card, fd.metadata()?.rdev(), name, hz)?;
-    let targets = allocate(&config.info)?;
-    config.prepare(&card, targets)?;
+    let buffers = allocate(&config.info)?;
+    config.prepare(&card, buffers.targets, buffers.allocator.path)?;
     Ok(())
 }
 
@@ -271,6 +335,7 @@ impl Scanout {
 pub struct KmsOutput {
     // Destroy the GBM objects while the allocator's DRM file is still open.
     outputs: Vec<BoundOutput>,
+    allocator: Allocator,
     kms: KmsDevice,
 }
 
@@ -286,6 +351,7 @@ impl BoundOutput {
     fn import<T>(
         card: &Card<'_>,
         config: &Config,
+        allocator: &Allocator,
         modifiers: &[u64],
         import: impl FnOnce(&OutputInfo, &[ScanoutTarget; 2]) -> Result<T>,
     ) -> Result<(Self, T)> {
@@ -294,8 +360,8 @@ impl BoundOutput {
             .copied()
             .filter(|m| config.info.modifiers.contains(m))
             .collect();
-        let targets = config.info.allocate(&supported)?;
-        let output = Self::new(card, config, targets)?;
+        let targets = allocator.allocate(&config.info, &supported)?;
+        let output = Self::new(card, config, targets, allocator.path)?;
         let result = match import(&config.info, &output.requests.targets) {
             Ok(value) => value,
             Err(e) => {
@@ -306,8 +372,13 @@ impl BoundOutput {
         Ok((output, result))
     }
 
-    fn new(card: &Card<'_>, config: &Config, targets: [ScanoutTarget; 2]) -> Result<Self> {
-        let requests = config.prepare(card, targets)?;
+    fn new(
+        card: &Card<'_>,
+        config: &Config,
+        targets: [ScanoutTarget; 2],
+        path: ScanoutPath,
+    ) -> Result<Self> {
+        let requests = config.prepare(card, targets, path)?;
         for fb in requests.framebuffers {
             if let Err(e) = card.atomic_commit(
                 Flags::TEST_ONLY | Flags::ALLOW_MODESET,
@@ -343,7 +414,8 @@ impl KmsOutput {
     ) -> Result<T> {
         let config = self.kms.additional_config(name, hz)?;
         let card = self.kms.device.card();
-        let (output, result) = BoundOutput::import(&card, &config, modifiers, import)?;
+        let (output, result) =
+            BoundOutput::import(&card, &config, &self.allocator, modifiers, import)?;
         self.kms.configs.push(config);
         self.outputs.push(output);
         Ok(result)
@@ -431,7 +503,7 @@ impl KmsOutput {
             height: height.into(),
             refresh_millihz: refresh_mhz(&mode),
         };
-        match BoundOutput::import(&card, config, modifiers, import) {
+        match BoundOutput::import(&card, config, &self.allocator, modifiers, import) {
             Ok((next, value)) => {
                 let old = std::mem::replace(output, next);
                 if let Err(e) = old.requests.release(&card) {
@@ -752,7 +824,7 @@ impl Config {
         let (width, height) = mode.size();
         let info = OutputInfo {
             name: port.to_string(),
-            device: (libc::major(id).into(), libc::minor(id).into()),
+            device: id,
             mode: OutputMode {
                 width: width.into(),
                 height: height.into(),
@@ -760,7 +832,7 @@ impl Config {
             },
             format: format as u32,
             modifiers,
-            gbm: gbm::Device::new(card.as_fd().try_clone_to_owned()?)?,
+            card: card.as_fd().try_clone_to_owned()?,
         };
         Ok(Self {
             info,
@@ -772,9 +844,25 @@ impl Config {
         })
     }
 
-    fn prepare(&self, card: &Card<'_>, targets: [ScanoutTarget; 2]) -> Result<Requests> {
+    fn prepare(
+        &self,
+        card: &Card<'_>,
+        targets: [ScanoutTarget; 2],
+        path: ScanoutPath,
+    ) -> Result<Requests> {
         let register = |bo: &ScanoutTarget| -> Result<framebuffer::Handle> {
-            let fb = card.add_planar_framebuffer(bo, FbCmd2Flags::MODIFIERS)?;
+            let fb = if matches!(path, ScanoutPath::Prime(_)) {
+                let handle = card
+                    .prime_fd_to_buffer(bo.fd()?.as_fd())
+                    .map_err(|e| format!("DRM PRIME import on {} failed: {e}", self.info.name))?;
+                let result =
+                    card.add_planar_framebuffer(&Imported(bo, handle), FbCmd2Flags::MODIFIERS);
+                // AddFB2 retains the imported buffer on success.
+                card.close_buffer(handle)?;
+                result?
+            } else {
+                card.add_planar_framebuffer(bo, FbCmd2Flags::MODIFIERS)?
+            };
             let actual = card.get_planar_framebuffer(fb)?;
             // GETFB2 creates fresh GEM handles when the caller is DRM master.
             for handle in actual.buffers().into_iter().flatten() {
