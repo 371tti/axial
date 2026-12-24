@@ -196,6 +196,8 @@ pub struct DrawItem<T = TextureRef> {
     pub transition: Option<Transition>,
     pub uv: [[f32; 2]; 4],
     pub content: Content<T>,
+    /// Guaranteed opaque parts of an alpha texture, in normalized quad coordinates.
+    pub opaque: Option<Rc<[[f32; 4]]>>,
     pub clip: Option<RoundedClip>,
     pub shader: ShaderId,
     pub parameters: [f32; 4],
@@ -234,6 +236,7 @@ impl DrawItem {
         Self {
             rect,
             content,
+            opaque: None,
             clip: None,
             uv: FULL_UV,
             transition: None,

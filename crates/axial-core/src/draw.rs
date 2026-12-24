@@ -145,6 +145,7 @@ impl DrawList {
         self.visible.insert(surface.clone());
         self.items.push(DrawItem {
             uv: content.uv,
+            opaque: content.opaque.clone(),
             ..DrawItem::new(
                 rect,
                 Content::Texture(content.texture.clone(), content.opacity),
@@ -831,8 +832,8 @@ impl Desktop {
                 return Ok(false);
             }
             match element.source {
-                Source::Surface(_, surface, content, _, state)
-                | Source::Layer(_, surface, content, _, state) => {
+                Source::Surface(_, surface, content, _, _)
+                | Source::Layer(_, surface, content, _, _) => {
                     if content.opacity == 0. {
                         return Ok(false);
                     }
@@ -869,16 +870,8 @@ impl Desktop {
                     };
                     if content.texture.is_opaque() {
                         cover(area);
-                    } else if let Some(region) = &state
-                        .cached_state
-                        .get::<SurfaceAttributes>()
-                        .current()
-                        .opaque_region
-                    {
-                        for [l, t, r, b] in normalized_region(region, content.size)
-                            .into_iter()
-                            .filter_map(|r| element.region(r))
-                        {
+                    } else if let Some(region) = &content.opaque {
+                        for [l, t, r, b] in region.iter().filter_map(|&r| element.region(r)) {
                             let part = clip(
                                 x + w * f64::from(l),
                                 y + h * f64::from(t),
@@ -1186,6 +1179,7 @@ impl Desktop {
                 (current, None)
             };
             let mut blur = &[][..];
+            let mut opaque = None;
             let (content, uv) = match element.source {
                 Source::Blur(radius) => (Content::Blur([current].into(), radius), FULL_UV),
                 Source::Solid(color) => (Content::Solid(color), FULL_UV),
@@ -1204,6 +1198,13 @@ impl Desktop {
                     } else {
                         list.visible.insert(surface.clone());
                     }
+                    opaque = content.opaque.as_ref().map(|regions| {
+                        if element.crop.is_none() {
+                            regions.clone()
+                        } else {
+                            regions.iter().filter_map(|&r| element.region(r)).collect()
+                        }
+                    });
                     if self.blur.enabled && !content.blur.is_empty()
                         && !matches!(element.source, Source::Surface(w, ..) if self.blur.windows.contains_key(&w.window))
                     {
@@ -1220,6 +1221,7 @@ impl Desktop {
                 corners: c.corners,
             });
             let mut item = DrawItem {
+                opaque,
                 clip,
                 rect,
                 transition,
@@ -1256,40 +1258,6 @@ impl Desktop {
         }
         Ok(list)
     }
-}
-
-// Normalize once per commit. Bound the work for adversarial, highly fragmented regions.
-pub(super) fn normalized_region(
-    region: &smithay::wayland::compositor::RegionAttributes,
-    size: [u32; 2],
-) -> Vec<[f32; 4]> {
-    use smithay::{utils::Rectangle, wayland::compositor::RectangleKind};
-    let bounds = Rectangle::from_size((size[0] as i32, size[1] as i32).into());
-    let mut rects = Vec::new();
-    for &(kind, rect) in &region.rects {
-        let Some(part) = bounds.intersection(rect) else {
-            continue;
-        };
-        rects = Rectangle::subtract_rects_many_in_place(rects, [part]);
-        if matches!(kind, RectangleKind::Add) {
-            rects.push(part);
-        }
-        if rects.len() > 256 {
-            return Vec::new();
-        }
-    }
-    let [w, h] = size.map(|n| n as f32);
-    rects
-        .into_iter()
-        .map(|r| {
-            [
-                r.loc.x as f32 / w,
-                r.loc.y as f32 / h,
-                r.size.w as f32 / w,
-                r.size.h as f32 / h,
-            ]
-        })
-        .collect()
 }
 
 fn surface_origin(data: &SurfaceData, parent: [i64; 2]) -> Option<[i64; 2]> {

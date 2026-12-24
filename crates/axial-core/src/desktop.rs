@@ -269,6 +269,7 @@ pub(super) struct Surface {
     pub drawn: Cell<Option<DrawnSurface>>,
     pub texture: TextureRef,
     pub opacity: f32,
+    pub opaque: Option<Rc<[[f32; 4]]>>,
     pub blur: Vec<[f32; 4]>,
     pub size: [u32; 2],
     pub uv: [[f32; 2]; 4],
@@ -586,6 +587,7 @@ impl Desktop {
             buffer,
             damage,
             opacity,
+            opaque,
             blur,
             size,
             uv,
@@ -626,14 +628,13 @@ impl Desktop {
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };
-        let blur = blur.map_or_else(Vec::new, |region| {
-            super::draw::normalized_region(&region, size)
-        });
+        let opaque = (!texture.is_opaque() && !opaque.is_empty()).then(|| opaque.into());
         self.surfaces.insert(
             surface,
             Surface {
                 drawn: Cell::default(),
                 opacity,
+                opaque,
                 blur,
                 texture,
                 size,

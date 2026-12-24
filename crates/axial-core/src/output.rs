@@ -1,6 +1,6 @@
 use axial_renderer::{
     Content, DmabufInfo, DrawItem, Gpu, RenderTargetId, Renderer, ScanoutPair, ScanoutUsage,
-    ShaderId, drm_sysfs,
+    drm_sysfs,
 };
 use axial_wl::{
     Connector, KmsDevice, KmsOutput, OutputInfo, OutputMode, ScanoutBuffers, ScanoutPath,
@@ -468,19 +468,14 @@ fn check_scanout(
         if step < 2 {
             renderer.render(scene.prepare(renderer, id, &[], None), 0.)?;
         } else {
-            let mark = DrawItem {
-                clip: None,
-                rect: [0., 0., (w / 3) as f32, (h / 2) as f32],
-                transition: None,
-                uv: [[0.; 2]; 4],
-                shader: ShaderId::DEFAULT,
-                parameters: [0.; 4],
-                content: Content::Solid(if step == 2 {
+            let mark = DrawItem::new(
+                [0., 0., (w / 3) as f32, (h / 2) as f32],
+                Content::Solid(if step == 2 {
                     [1., 0., 0., 1.]
                 } else {
                     [0., 1., 0., 1.]
                 }),
-            };
+            );
             renderer.read_regions(scene.prepare(renderer, id, &[mark], None), 0., None)?;
         }
         let start = Instant::now();

@@ -22,16 +22,24 @@ fn outside(origin: [u32; 2], [x, y, w, h]: [f32; 4]) -> Option<Area> {
     )
 }
 
-// Only the guaranteed opaque interior may remove pixels. Keep all corner boxes.
-fn cover(item: &DrawItem, origin: [u32; 2]) -> Option<[Area; 2]> {
-    // A fragment shader may discard pixels or change alpha even on XRGB.
+// A rectangular window with rounded corners needs at most two strips.
+// Opaque regions with holes can contribute more, never merge across a hole.
+type Cover = SmallVec<[Area; 2]>;
+
+fn cover(item: &DrawItem, origin: [u32; 2]) -> Cover {
+    let mut cover = Cover::new();
     if item.shader != ShaderId::DEFAULT {
-        return None;
+        return cover;
     }
-    match &item.content {
-        Content::Solid(c) if c[3] == 1. => (),
-        Content::Texture(t, 1.) if t.is_opaque() => (),
-        _ => return None,
+    let full = [[0., 0., 1., 1.]];
+    let regions = match &item.content {
+        Content::Solid(c) if c[3] == 1. => &full[..],
+        Content::Texture(t, 1.) if t.is_opaque() => &full[..],
+        Content::Texture(_, 1.) => item.opaque.as_deref().unwrap_or_default(),
+        _ => return cover,
+    };
+    if regions.is_empty() {
+        return cover;
     }
     let inside = |[x, y, w, h]: [f32; 4]| {
         pixel_rect(
@@ -39,29 +47,58 @@ fn cover(item: &DrawItem, origin: [u32; 2]) -> Option<[Area; 2]> {
             [x.ceil(), y.ceil(), (x + w).floor(), (y + h).floor()],
         )
     };
-    // The shader interpolates the rectangle. Keep the moving edge out of the
-    // opaque interior and keep the original swept bounds for repaint.
-    let rect = inside(match item.transition {
-        None => item.rect,
-        Some(t) => {
-            let k = t.easing.value();
-            let [x, y, w, h] = std::array::from_fn(|i| t.from[i] + (item.rect[i] - t.from[i]) * k);
-            [x + 1., y + 1., w - 2., h - 2.]
+    // Keep the moving edge out of the guaranteed interior.
+    let mut rect = item.rect;
+    let mut inset = [0.; 2];
+    if let Some(t) = item.transition {
+        let k = t.easing.value();
+        rect = std::array::from_fn(|i| t.from[i] + (rect[i] - t.from[i]) * k);
+        inset = [1.; 2];
+    }
+    let [x, y, w, h] = rect;
+    if regions != full
+        && let Content::Texture(texture, _) = &item.content
+    {
+        // Minification filters across internal region edges. Leave one source
+        // texel on each side, taking the buffer transform and UV crop into account.
+        let size = texture.size();
+        let [tw, th] = [1, 3].map(|corner| {
+            (0..2)
+                .map(|i| (item.uv[corner][i] - item.uv[0][i]).abs() * size[i] as f32)
+                .sum::<f32>()
+        });
+        if tw > w || th > h {
+            inset[0] += w / tw;
+            inset[1] += h / th;
         }
-    })?;
-    let empty = Area::EMPTY;
-    let Some(c) = item.clip else {
-        return Some([rect, empty]);
-    };
-    let [x, y, w, h] = c.frame;
-    let r = c.corners.into_iter().fold(0., f32::max).ceil();
-    Some(
-        [[x + r, y, w - 2. * r, h], [x, y + r, w, h - 2. * r]].map(|strip| {
-            inside(strip)
-                .and_then(|a| a.intersection(rect))
-                .unwrap_or(empty)
-        }),
-    )
+    }
+    let strips = item.clip.map(|c| {
+        let [x, y, w, h] = c.frame;
+        let r = c.corners.into_iter().fold(0., f32::max).ceil();
+        [[x + r, y, w - 2. * r, h], [x, y + r, w, h - 2. * r]].map(inside)
+    });
+    let [dx, dy] = inset;
+    for &[l, t, rw, rh] in regions {
+        let Some(part) = inside([
+            x + l * w + dx,
+            y + t * h + dy,
+            rw * w - 2. * dx,
+            rh * h - 2. * dy,
+        ]) else {
+            continue;
+        };
+        if let Some(strips) = strips {
+            cover.extend(
+                strips
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.intersection(part)),
+            );
+        } else {
+            cover.push(part);
+        }
+    }
+    cover
 }
 
 // Cutting disjoint rectangles preserves disjointness. Keep the original
@@ -84,13 +121,10 @@ fn subtract(parts: &mut Region, cover: Area) {
     }
 }
 
-fn expose(area: Area, front: impl Iterator<Item = [Area; 2]>) -> Region {
+fn expose(area: Area, front: impl Iterator<Item = Area>) -> Region {
     let mut parts = Region(smallvec![area.0]);
-    for pair in front {
-        subtract(&mut parts, pair[0]);
-        if pair[1] != Area::EMPTY {
-            subtract(&mut parts, pair[1]);
-        }
+    for cover in front {
+        subtract(&mut parts, cover);
         if parts.0.is_empty() {
             break;
         }
@@ -101,7 +135,7 @@ fn expose(area: Area, front: impl Iterator<Item = [Area; 2]>) -> Region {
 #[derive(Default)]
 struct Element {
     rect: Option<Area>,
-    opaque: Option<[Area; 2]>,
+    opaque: Cover,
     visible: OnceCell<Region>,
 }
 
@@ -110,7 +144,7 @@ struct Element {
 #[derive(Default)]
 pub struct Occlusion {
     elements: Vec<Element>,
-    late: Option<(usize, [Area; 2])>,
+    late: Option<(usize, Cover)>,
 }
 
 impl Occlusion {
@@ -151,15 +185,18 @@ impl Occlusion {
                 );
             }
             let rect = outside(origin, item.bounds());
-            let mut opaque = cover(item, origin)
-                .filter(|_| !rect.is_some_and(|r| inputs.iter().any(|input| input.intersects(r))));
-            if let Some(pair) = opaque {
+            let mut opaque = if rect.is_some_and(|r| inputs.iter().any(|input| input.intersects(r)))
+            {
+                Cover::new()
+            } else {
+                cover(item, origin)
+            };
+            if !opaque.is_empty() {
                 top = i;
                 let moving =
                     item.transition.is_some() || entry.rect.is_some() && rect != entry.rect;
                 if moving && self.late.is_none() {
-                    self.late = Some((i, pair));
-                    opaque = None;
+                    self.late = Some((i, std::mem::take(&mut opaque)));
                 }
             }
             if entry.opaque != opaque {
@@ -192,18 +229,18 @@ impl Occlusion {
         })
     }
 
-    fn cover_above(&self, index: usize) -> Option<&[Area; 2]> {
+    fn cover_above(&self, index: usize) -> Option<&Cover> {
         self.late
             .as_ref()
             .filter(|(i, _)| index < *i)
-            .map(|(_, pair)| pair)
+            .map(|(_, cover)| cover)
     }
 
     fn clip(&self, index: usize, area: Area, mut emit: impl FnMut(Area)) {
         let parts = self.parts(index);
         for part in parts.iter().filter_map(|r| r.intersection(area)) {
-            if let Some(pair) = self.cover_above(index) {
-                for fragment in expose(part, std::iter::once(*pair)).iter() {
+            if let Some(cover) = self.cover_above(index) {
+                for fragment in expose(part, cover.iter().copied()).iter() {
                     emit(fragment);
                 }
             } else {
@@ -218,7 +255,7 @@ impl Occlusion {
             let front = self.elements[index + 1..]
                 .iter()
                 .rev()
-                .filter_map(|s| s.opaque);
+                .flat_map(|s| s.opaque.iter().copied());
             item.rect.map_or_else(Region::default, |a| expose(a, front))
         })
     }
@@ -241,7 +278,8 @@ impl<'a> Projection<'a> {
             .iter()
             .filter_map(move |part| part.intersection(self.view))
             .filter(move |part| {
-                !late.is_some_and(|pair| pair.iter().any(|r| r.intersection(*part) == Some(*part)))
+                !late
+                    .is_some_and(|cover| cover.iter().any(|r| r.intersection(*part) == Some(*part)))
             })
             .map(move |Area([l, t, r, b])| Area([l - x, t - y, r - x, b - y]))
     }
