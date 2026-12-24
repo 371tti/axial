@@ -287,6 +287,7 @@ fn candidate(
             "kill" => icons::CANCEL,
             "settings" => icons::SETTINGS,
             "info" => icons::INFO,
+            "blur" | "on" | "off" | "auto" => icons::BLUR_ON,
             "reload" => icons::REFRESH,
             "debug" | "damage" => icons::BUG_REPORT,
             _ => icons::KEYBOARD_TAB,

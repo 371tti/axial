@@ -5,6 +5,7 @@ use std::{
     rc::Rc,
 };
 
+use axial_management::BlurMode;
 use axial_renderer::{
     DmabufInfo, ImportedTexture, Renderer, TextureFormat, TextureRef, is_device_lost,
 };
@@ -312,6 +313,42 @@ pub(super) struct DisplayBinding {
     pub connected: bool,
 }
 
+/// WMC overrides never replace the regions committed by Wayland clients.
+pub(super) struct BlurSettings {
+    pub enabled: bool,
+    pub radius: u8,
+    pub windows: HashMap<WindowId, BlurMode>,
+}
+
+impl BlurSettings {
+    const DEFAULT_RADIUS: u8 = 2;
+
+    pub fn set(&mut self, window: Option<WindowId>, mode: BlurMode) {
+        if let Some(id) = window {
+            if mode == BlurMode::Auto {
+                self.windows.remove(&id);
+            } else {
+                self.windows.insert(id, mode);
+            }
+            return;
+        }
+        self.enabled = mode != BlurMode::Off;
+        match mode {
+            BlurMode::Auto => self.radius = Self::DEFAULT_RADIUS,
+            BlurMode::Radius(radius) => self.radius = radius,
+            BlurMode::On | BlurMode::Off => {}
+        }
+    }
+
+    pub fn forced_radius(&self, id: WindowId) -> Option<u8> {
+        match self.windows.get(&id)? {
+            BlurMode::On => Some(self.radius),
+            BlurMode::Radius(radius) => Some(*radius),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Desktop {
     pub views: BTreeMap<usize, Viewport>,
     next_view: usize,
@@ -319,6 +356,7 @@ pub(super) struct Desktop {
     pub thumbnail_fps: Option<u8>,
     pub active: usize,
     pub windows: HashMap<WindowId, ToplevelSurface>,
+    pub blur: BlurSettings,
     pub imports: HashMap<WeakDmabuf, ImportedTexture>,
     next_id: u64,
     pub surfaces: HashMap<WlSurface, Surface>,
@@ -350,6 +388,11 @@ impl Desktop {
             thumbnail_fps: None,
             active: 0,
             windows: HashMap::new(),
+            blur: BlurSettings {
+                enabled: true,
+                radius: BlurSettings::DEFAULT_RADIUS,
+                windows: HashMap::new(),
+            },
             imports: HashMap::new(),
             next_id: 0,
             surfaces: HashMap::new(),

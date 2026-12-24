@@ -88,8 +88,8 @@ pub enum Content<T = TextureRef> {
     Solid([f32; 4]),
     Decoration(Decoration),
     Texture(T, f32),
-    /// Disjoint rectangles in logical output pixels, sampled from one snapshot.
-    Blur(Rc<[[f32; 4]]>),
+    /// Disjoint rectangles sharing one snapshot, and the filter radius in pixels.
+    Blur(Rc<[[f32; 4]]>, u8),
 }
 
 /// A finite transition between two linear, premultiplied guide colors.

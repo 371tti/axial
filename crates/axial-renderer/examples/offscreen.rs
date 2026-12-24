@@ -91,11 +91,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..quad(white.clone(), 0.)
         },
         DrawItem {
-            content: Content::Blur([[1916., 0., 8., 8.]].into()),
+            content: Content::Blur([[1916., 0., 8., 8.]].into(), 2),
             ..quad(white.clone(), 0.)
         },
         DrawItem {
-            content: Content::Blur([[1916., 8., 8., 8.]].into()),
+            content: Content::Blur([[1916., 8., 8., 8.]].into(), 2),
             ..quad(white, 0.)
         },
     ];
@@ -260,7 +260,7 @@ fn check_occlusion(
                 items[1].rect[0] = 40.;
                 // An earlier blur still reads two pixels behind the cover.
                 let strip = [-2., 12., 42., 16.];
-                items.insert(1, DrawItem::new(strip, Content::Blur([strip].into())));
+                items.insert(1, DrawItem::new(strip, Content::Blur([strip].into(), 2)));
             }
             4 => items[0].content = Content::Solid([0., 0., 1., 1.]),
             5 => items.truncate(1),
@@ -613,11 +613,11 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
             DrawItem::new([60., 47., 5., 5.], Content::Solid([1., 0., 0., 1.])),
             DrawItem::new(
                 [21., 15., 10., 20.],
-                Content::Blur([[21., 15., 10., 20.], [90., 75., 6., 8.]].into()),
+                Content::Blur([[21., 15., 10., 20.], [90., 75., 6., 8.]].into(), 2),
             ),
             DrawItem::new(
                 [29., 15., 16., 20.],
-                Content::Blur([[29., 15., 16., 20.]].into()),
+                Content::Blur([[29., 15., 16., 20.]].into(), 2),
             ),
         ];
         // A change between two fragments of the same blur needs no backdrop.
@@ -636,6 +636,24 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.invalidate(target);
         assert!(actual == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
 
+        // Same geometry, wider kernel. A change outside the old 2 px footprint
+        // must now refresh the second fragment, including on rotated outputs.
+        let Content::Blur(_, radius) = &mut layers[1].content else {
+            unreachable!()
+        };
+        *radius = 8;
+        let wider = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        assert!(wider != actual);
+        renderer.invalidate(target);
+        assert!(wider == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+        layers[0].rect[0] = 99.;
+        renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        layers[0].content = Content::Solid([0., 1., 0., 1.]);
+        let changed = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        renderer.invalidate(target);
+        assert!(changed == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
+        layers[0].rect[0] = 92.;
+
         // Only the second blur fragment overlaps the solid quad.
         for _ in 0..2 {
             layers.swap(0, 1);
@@ -645,7 +663,7 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         }
 
         // Moving the blur itself must not multiply backdrop copies per fragment.
-        layers[1].content = Content::Blur([[22., 15., 10., 20.], [91., 75., 6., 8.]].into());
+        layers[1].content = Content::Blur([[22., 15., 10., 20.], [91., 75., 6., 8.]].into(), 2);
         let actual = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
         assert_eq!(renderer.timing().expect("timing enabled").redraw_rects, 1);
         renderer.invalidate(target);

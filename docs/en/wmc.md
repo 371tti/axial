@@ -27,6 +27,11 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 `settings` and the terminal command `axial info` share one regular window per Wayland display. `settings` restores the existing editor and keeps the current page. Close the window before switching configuration files.
 
+`blur [<target>] on|off|auto|<radius>` controls [background blur](guide/controls.md#wmc) across all Viewports for the current session. The radius is an integer from 1 to 8 output pixels.
+
+- Without a target, the radius applies to regions requested by apps and panels. `off` pauses all blur, including overrides. `on` resumes at the previous radius. A number resumes at that radius and `auto` resumes at the default of 2 px. Both preserve window overrides.
+- With a target, `on` uses the session radius and a number sets a separate radius. Axial blurs the entire backdrop once, following the rounded window frame. `off` disables blur for that window. `auto` removes the override and restores the latest region committed by the app. Closing the window clears its override.
+
 `debug damage` toggles the [damage overlay](guide/testing.md#comparing-performance) on the physical Viewport where the panel opened. It starts off and does not persist across sessions.
 
 `reload` requests a live configuration reload. Both `settings` and `reload` take no arguments. Core checks panel ownership before executing any WMC session command. The external `wmc` control interface rejects all session commands.
@@ -82,7 +87,7 @@ Repeated completion cycles through candidates for the original search string. Ea
 
 ## WMC Search and Completion
 
-Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore`, `close`, `disconnect`, `kill`, `info`, `settings` and `reload`. An empty line offers all commands. Keep the list in place while the selection is visible. Scroll just enough to reveal the selected row when it crosses either edge. For commands that take arguments, insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
+Complete the first word by prefix from `call`, `move`, `place`, `resize`, `maximize`, `fullscreen`, `minimize`, `restore`, `close`, `disconnect`, `kill`, `info`, `blur`, `debug`, `settings` and `reload`. An empty line offers all commands. Keep the list in place while the selection is visible. Scroll just enough to reveal the selected row when it crosses either edge. For commands that take arguments, insert a space after the command and preserve existing arguments. After a unique match, the next Tab completes at the new cursor position.
 
 Typing `(` or `"` inserts the matching delimiter and places the cursor inside. Wrap selected text if present. Typing the closing delimiter just before it moves past it. Backspace inside an empty pair removes both characters. Leave parentheses inside quotes and pasted text unchanged. Set `completion: false` in `wmc.yaml` to disable suggestions and automatic pairing.
 
@@ -120,6 +125,6 @@ Axial keeps session history in memory per Seat. History remains when WMC closes.
 
 The UI communicates over inherited private pipes using one JSON object per line. Core binds the session to the Seat and Viewport at launch. When placement state changes, Core advances the revision and sends the stacking order, parent relationships, Viewport and Grid. The UI previews the command and submits its text, the displayed revision and the history limit.
 
-For window commands, Core rejects a stale preview, sends the new state and reason, and waits for confirmation. The local panel commands `info`, `settings`, `reload` and `debug damage` use the latest state of the invoking Seat even if another Seat has just changed the layout. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
+For window commands, Core rejects a stale preview, sends the new state and reason, and waits for confirmation. The local panel commands `info`, `blur`, `settings`, `reload` and `debug damage` use the latest state of the invoking Seat even if another Seat has just changed the layout. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
 
 Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` is the resulting Rect with unchanged dimensions. When a modal child takes focus, `move` reveals that child. No layout tree is retained.

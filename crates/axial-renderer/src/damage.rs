@@ -114,7 +114,7 @@ impl DrawItem {
                 Content::Solid(c) => Content::Solid(*c),
                 Content::Decoration(d) => Content::Decoration(*d),
                 Content::Texture(t, a) => Content::Texture(t.history.revision, *a),
-                Content::Blur(regions) => Content::Blur(regions.clone()),
+                Content::Blur(regions, radius) => Content::Blur(regions.clone(), *radius),
             },
         }
     }
@@ -128,12 +128,12 @@ fn envelope([x, y, w, h]: [f32; 4], [a, b, c, d]: [f32; 4]) -> [f32; 4] {
 
 impl<T> DrawItem<T> {
     fn single_quad(&self) -> bool {
-        self.transition.is_none() && !matches!(self.content, Content::Blur(_))
+        self.transition.is_none() && !matches!(self.content, Content::Blur(..))
     }
 
     pub(super) fn rects(&self) -> &[[f32; 4]] {
         match &self.content {
-            Content::Blur(regions) => regions,
+            Content::Blur(regions, _) => regions,
             _ => std::slice::from_ref(&self.rect),
         }
     }
@@ -569,16 +569,22 @@ impl Composition {
     }
 }
 
-fn blur_input([x, y, w, h]: [f32; 4]) -> [f32; 4] {
-    [x - 2., y - 2., w + 4., h + 4.]
+fn blur_input([x, y, w, h]: [f32; 4], radius: u8) -> [f32; 4] {
+    let r = f32::from(radius);
+    [x - r, y - r, w + 2. * r, h + 2. * r]
 }
 
 fn blurs(items: &[DrawItem], size: vk::Extent2D) -> impl Iterator<Item = (Area, Area)> {
     items
         .iter()
-        .filter(|i| matches!(i.content, Content::Blur(_)))
-        .flat_map(DrawItem::coverage)
-        .filter_map(move |r| Some((bounds(size, blur_input(r))?, bounds(size, r)?)))
+        .filter_map(|item| match item.content {
+            Content::Blur(_, radius) => Some((item, radius)),
+            _ => None,
+        })
+        .flat_map(move |(item, radius)| {
+            item.coverage()
+                .filter_map(move |r| Some((bounds(size, blur_input(r, radius))?, bounds(size, r)?)))
+        })
 }
 
 impl Frame<'_> {
@@ -604,7 +610,7 @@ impl Frame<'_> {
         };
         if let Some(view) = self.visible
             && index < view.top
-            && !matches!(item.content, Content::Blur(_))
+            && !matches!(item.content, Content::Blur(..))
         {
             let mut parts = view.visible(index);
             if let [only] = redraw.0.as_slice() {

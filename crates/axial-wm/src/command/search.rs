@@ -42,36 +42,44 @@ pub fn complete_command(
         return Vec::new();
     }
     let cursor = cursor - offset;
-    if command == "debug" {
-        return "damage"
-            .starts_with(args[..cursor].trim_start())
-            .then(|| Candidate {
-                range: offset..input.len(),
-                label: "damage".into(),
-                reference: "damage".into(),
+    let options = |start: usize, values: &[&str]| {
+        values
+            .iter()
+            .filter(|value| value.starts_with(args[start..cursor].trim_start()))
+            .map(|&value| Candidate {
+                range: offset + start..input.len(),
+                label: value.into(),
+                reference: value.into(),
                 id: 0,
             })
-            .into_iter()
-            .collect();
+            .collect::<Vec<_>>()
+    };
+    if command == "debug" {
+        return options(0, &["damage"]);
     }
     let mut target = args;
-    if matches!(command, "resize" | "place") {
+    const BLUR_MODES: &[&str] = &["on", "off", "auto"];
+    if matches!(command, "resize" | "place" | "blur") {
         let mut parser = super::Parser::new(args);
         if parser.window().is_ok() {
             target = &args[..parser.i];
+            if command == "blur" && cursor > parser.i {
+                parser.ws();
+                return options(parser.i.min(cursor), BLUR_MODES);
+            }
         } else {
-            // A partial search may still have dimensions to its right.
+            // Keep trailing arguments when completing a partial window search.
             for _ in 0..2 {
                 let Some((prefix, suffix)) = target.trim_end().rsplit_once(char::is_whitespace)
                 else {
                     break;
                 };
-                let dimension = if command == "place" {
-                    suffix.parse::<i64>().is_ok()
-                } else {
-                    super::Length::parse(suffix).is_ok()
+                let argument = match command {
+                    "place" => suffix.parse::<i64>().is_ok(),
+                    "blur" => super::blur_mode(suffix).is_some(),
+                    _ => super::Length::parse(suffix).is_ok(),
                 };
-                if prefix.trim().is_empty() || !dimension {
+                if prefix.trim().is_empty() || !argument {
                     break;
                 }
                 target = prefix.trim_end();
@@ -82,6 +90,9 @@ pub fn complete_command(
     for candidate in &mut candidates {
         candidate.range.start += offset;
         candidate.range.end += offset;
+    }
+    if command == "blur" && target == args {
+        candidates.splice(..0, options(0, BLUR_MODES));
     }
     candidates
 }
@@ -362,6 +373,7 @@ mod tests {
                 "disconnect",
                 "kill",
                 "info",
+                "blur",
                 "debug",
                 "settings",
                 "reload",

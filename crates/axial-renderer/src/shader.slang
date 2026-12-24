@@ -123,12 +123,14 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         sourceTexture.GetDimensions(w, h);
         int2 end = int2(w, h) - 1;
         float4 sum = 0.0;
-        for (int y = -2; y <= 2; ++y)
-            for (int x = -2; x <= 2; ++x) {
+        int r = int(pushData.parameters.x);
+        for (int y = -r; y <= r; ++y)
+            for (int x = -r; x <= r; ++x) {
                 int2 p = clamp(int2(input.position.xy) + int2(x, y), int2(0), end);
-                sum += sourceTexture.Load(int3(p, 0)) * ((3 - abs(x)) * (3 - abs(y)));
+                sum += sourceTexture.Load(int3(p, 0)) * ((r + 1 - abs(x)) * (r + 1 - abs(y)));
             }
-        return sum * (coverage / 81.0);
+        float axisWeight = (r + 1) * (r + 1);
+        return sum * (coverage / (axisWeight * axisWeight));
     }
     if (kind == 4) {
         Decoration d;

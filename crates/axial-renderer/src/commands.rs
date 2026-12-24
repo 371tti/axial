@@ -96,7 +96,7 @@ impl Renderer {
             .targets
             .get(&id)
             .ok_or("render target is not enabled")?;
-        if items.iter().any(|i| matches!(i.content, Content::Blur(_))) {
+        if items.iter().any(|i| matches!(i.content, Content::Blur(..))) {
             if !id.is_offscreen() && !self.supports_backdrop() {
                 return Err("blur requires a transfer source render target".into());
             }
@@ -373,7 +373,7 @@ impl Renderer {
                 }
                 Ok(&self.white_texture)
             }
-            Content::Blur(regions) => {
+            Content::Blur(regions, _) => {
                 if regions.is_empty() || regions.iter().any(|r| !valid_rect(*r)) {
                     return Err("invalid blur region".into());
                 }
@@ -736,7 +736,7 @@ impl Renderer {
                         Content::Texture(texture, opacity) => {
                             (texture.format as u32, [*opacity; 4])
                         }
-                        Content::Blur(_) => {
+                        Content::Blur(..) => {
                             device.cmd_end_rendering(self.command_buffer);
                             self.snapshot(target, area);
                             let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
@@ -788,7 +788,9 @@ impl Renderer {
                             push.flags |= (quarters & 3) << (6 + 2 * i);
                         }
                     }
-                    if let Content::Decoration(d) = &item.content {
+                    if let Content::Blur(_, radius) = item.content {
+                        push.parameters[0] = f32::from(radius);
+                    } else if let Content::Decoration(d) = &item.content {
                         // Guides already have their sampled screen rect. Reuse the
                         // geometry transition slots to keep the 128-byte push ABI.
                         push.from_rect = d.base;

@@ -144,10 +144,10 @@ impl Occlusion {
         let mut until = 0;
         for (i, (entry, item)) in self.elements.iter_mut().zip(items).enumerate() {
             // Later covers must preserve the inputs of all earlier blurs.
-            if matches!(item.content, Content::Blur(_)) {
+            if let Content::Blur(_, radius) = item.content {
                 inputs.extend(
                     item.coverage()
-                        .filter_map(|r| outside(origin, blur_input(r))),
+                        .filter_map(|r| outside(origin, blur_input(r, radius))),
                 );
             }
             let rect = outside(origin, item.bounds());

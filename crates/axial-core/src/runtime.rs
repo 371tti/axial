@@ -1595,6 +1595,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.window_seats.remove(&window);
                     self.management.forget(window.get());
                     self.desktop.windows.remove(&window);
+                    self.desktop.blur.windows.remove(&window);
                     self.desktop.dirty |= Damage::WM;
                     Some(Event::WindowDestroyed(window))
                 }

@@ -1573,12 +1573,36 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .draw(&layout)?
             .items
             .iter()
-            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(..)))
     );
     root.commit();
     sync(&mut client, &mut server)?;
     let modified = server.desktop.draw(&layout)?;
-    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 2) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    // A forced window backdrop replaces the child's region. Pausing all blur
+    // must preserve both the override and the client's committed state.
+    use axial_management::BlurMode::*;
+    for (target, mode, expected) in [
+        (None, Radius(3), vec![3]),
+        (Some(id), Radius(6), vec![6]),
+        (None, Off, vec![]),
+        (None, On, vec![6]),
+        (Some(id), Off, vec![]),
+        (Some(id), Auto, vec![3]),
+        (None, Auto, vec![2]),
+    ] {
+        server.desktop.blur.set(target, mode);
+        let list = server.desktop.draw(&layout)?;
+        let radii: Vec<_> = list
+            .items
+            .iter()
+            .filter_map(|item| match item.content {
+                axial_renderer::Content::Blur(_, radius) => Some(radius),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(radii, expected);
+    }
     let image = server.renderer.render_offscreen(
         &mut source_state,
         RenderTargetId::SECOND,
@@ -1597,7 +1621,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .draw(&layout)?
             .items
             .iter()
-            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(..)))
     );
     // KDE snapshots the region at set_region, and release keeps the committed effect.
     let kde: OrgKdeKwinBlurManager =
@@ -1613,7 +1637,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let panel = server.desktop.draw(&layout)?;
-    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 2) if rects.as_ref() == [[11.,10.,4.,4.]])));
     kde.unset(&child);
     child.commit();
     root.commit();
@@ -1624,7 +1648,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .draw(&layout)?
             .items
             .iter()
-            .any(|item| matches!(item.content, axial_renderer::Content::Blur(_)))
+            .any(|item| matches!(item.content, axial_renderer::Content::Blur(..)))
     );
     // A viewport-only commit crops the rotated child in logical coordinates.
     // Scale the green half to cover both rows without another buffer attach.

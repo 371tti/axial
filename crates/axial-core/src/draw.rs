@@ -312,8 +312,8 @@ struct Element<'a> {
     source: Source<'a>,
 }
 
-impl Element<'_> {
-    fn guide(rect: [f64; 4], decoration: Decoration, effect: Effect) -> Self {
+impl<'a> Element<'a> {
+    fn screen(rect: [f64; 4], source: Source<'a>, effect: Effect) -> Self {
         Self {
             rect,
             transition: None,
@@ -321,7 +321,7 @@ impl Element<'_> {
             scale: 1.,
             crop: None,
             clip: None,
-            source: Source::Guide(decoration),
+            source,
         }
     }
 
@@ -405,6 +405,7 @@ impl Element<'_> {
 
 enum Source<'a> {
     Snapshot(&'a SnapshotPart),
+    Blur(u8),
     Solid([f32; 4]),
     Guide(Decoration),
     Surface(
@@ -570,7 +571,7 @@ impl Desktop {
                     decoration,
                     effect,
                 } => {
-                    if visit(Element::guide(*rect, *decoration, *effect))? {
+                    if visit(Element::screen(*rect, Source::Guide(*decoration), *effect))? {
                         return Ok(());
                     }
                 }
@@ -631,7 +632,11 @@ impl Desktop {
                                 part.clip
                                     .map_or(0., |c| c.corners.into_iter().fold(0., f32::max)),
                             ) {
-                                let mut edge = Element::guide(rect, outline.decoration, effect);
+                                let mut edge = Element::screen(
+                                    rect,
+                                    Source::Guide(outline.decoration),
+                                    effect,
+                                );
                                 edge.clip = part.clip;
                                 if visit(edge)? {
                                     return Ok(true);
@@ -715,6 +720,17 @@ impl Desktop {
                     if tree(window, [-geometry.x0, -geometry.y0])? {
                         return Ok(());
                     }
+                    // One backdrop behind the entire tree, excluding client shadows.
+                    if drawing
+                        && self.blur.enabled
+                        && let Some(radius) = self.blur.forced_radius(w.window)
+                        && visit(Element {
+                            clip: part.clip,
+                            ..Element::screen(part.frame, Source::Blur(radius), Effect::default())
+                        })?
+                    {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -722,9 +738,9 @@ impl Desktop {
             && drawing
             && let Some(color) = layout.background
         {
-            visit(Element::guide(
+            visit(Element::screen(
                 [0., 0., f64::from(extent[0]), f64::from(extent[1])],
-                Decoration::solid(color),
+                Source::Guide(Decoration::solid(color)),
                 Effect::default(),
             ))?;
         }
@@ -1171,6 +1187,7 @@ impl Desktop {
             };
             let mut blur = &[][..];
             let (content, uv) = match element.source {
+                Source::Blur(radius) => (Content::Blur([current].into(), radius), FULL_UV),
                 Source::Solid(color) => (Content::Solid(color), FULL_UV),
                 Source::Guide(d) => {
                     list.next_frame |= d.progress < 1.;
@@ -1187,7 +1204,11 @@ impl Desktop {
                     } else {
                         list.visible.insert(surface.clone());
                     }
-                    blur = &content.blur;
+                    if self.blur.enabled && !content.blur.is_empty()
+                        && !matches!(element.source, Source::Surface(w, ..) if self.blur.windows.contains_key(&w.window))
+                    {
+                        blur = &content.blur;
+                    }
                     (
                         Content::Texture(content.texture.clone(), content.opacity),
                         content.uv,
@@ -1224,7 +1245,7 @@ impl Desktop {
             if !regions.is_empty() {
                 list.items.push(DrawItem {
                     clip,
-                    ..DrawItem::new(current, Content::Blur(regions))
+                    ..DrawItem::new(current, Content::Blur(regions, self.blur.radius))
                 });
             }
             Ok(false)

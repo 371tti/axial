@@ -92,7 +92,7 @@ Clip old and new bounds to the logical output and round outwards. Retain up to 3
 
 After rotation into physical pixels, clear a single rectangle using its render area. For multiple rectangles, begin rendering once, clear the affected areas and switch scissors per rectangle. Keep paint order within each rectangle. Prepare uploads and synchronization only for sampled images. Empty damage preserves required synchronization, copies and presentation.
 
-Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Check each fragment sharing a backdrop for changes within a two-pixel margin. Rebuild the affected fragments and propagate changes through overlapping blurs. Group fragments when the blur itself moves. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
+Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Check each fragment sharing a backdrop for changes within its [blur radius](wmc.md#session-commands). Rebuild the affected fragments and propagate changes through overlapping blurs. Group fragments when the blur itself moves. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 

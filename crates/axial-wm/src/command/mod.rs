@@ -28,7 +28,7 @@ pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
         .into_iter()
         .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(["info", "debug"])
+        .chain(["info", "blur", "debug"])
         .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
 }
 
@@ -41,6 +41,19 @@ pub struct Candidate {
 }
 
 pub use axial_management::*;
+
+fn blur_mode(value: &str) -> Option<BlurMode> {
+    match value {
+        "auto" => Some(BlurMode::Auto),
+        "on" => Some(BlurMode::On),
+        "off" => Some(BlurMode::Off),
+        _ => value
+            .parse()
+            .ok()
+            .filter(|r| (1..=8).contains(r))
+            .map(BlurMode::Radius),
+    }
+}
 
 fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
     let mut args = args.split_whitespace();
@@ -93,6 +106,23 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
             return Err("Expected debug damage".into());
         }
         PlanKind::Session(SessionCommand::DebugDamage)
+    } else if verb == "blur" {
+        let usage = "Expected blur [<window>] on|off|auto|<1-8>";
+        let (target, value) = input[parser.i..]
+            .trim_end()
+            .rsplit_once(char::is_whitespace)
+            .ok_or(usage)?;
+        let mode = blur_mode(value).ok_or(usage)?;
+        let target = if target.trim().is_empty() {
+            None
+        } else {
+            let mut parser = Parser::new(target);
+            let id = parser.window()?;
+            parser.end()?;
+            window(state, id)?;
+            Some(id)
+        };
+        PlanKind::Session(SessionCommand::Blur(target, mode))
     } else if verb == "info" {
         let id = parser.window()?;
         parser.end()?;
@@ -476,6 +506,38 @@ mod tests {
         let choices = complete_command("debug d", 7, &state.windows, &[]);
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].reference, "damage");
+    }
+
+    #[test]
+    fn blur_distinguishes_a_session_radius_from_a_window_reference() {
+        let state = state();
+        for (cmd, target, mode) in [
+            ("blur 8", None, BlurMode::Radius(8)),
+            ("blur off", None, BlurMode::Off),
+            ("blur #12 1", Some(12), BlurMode::Radius(1)),
+            (r##"blur "My app"#12 auto"##, Some(12), BlurMode::Auto),
+        ] {
+            let plan = resolve_execution(cmd, &state, Some(state.revision)).expect("blur");
+            assert_eq!(
+                plan.kind,
+                PlanKind::Session(SessionCommand::Blur(target, mode))
+            );
+            assert!(plan.tiles.is_empty());
+        }
+        for cmd in [
+            "blur 0",
+            "blur #12 9",
+            "blur #999 on",
+            "blur #12off",
+            "blur #12",
+            "blur off on",
+        ] {
+            assert!(resolve(cmd, &state).is_err(), "{cmd}");
+        }
+        let input = "blur #12　a";
+        let items = complete_command(input, input.len(), &state.windows, &[]);
+        assert_eq!(items[0].reference, "auto");
+        assert_eq!(&input[items[0].range.clone()], "a");
     }
 
     #[test]

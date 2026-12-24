@@ -297,6 +297,14 @@ impl<W: WindowManager> Runtime<W> {
                 reply = Reply::Info(Box::new(self.window_info(window)?));
                 ids.push(id);
             }
+            PlanKind::Session(SessionCommand::Blur(target, mode)) => {
+                if !self.renderer.supports_backdrop() {
+                    return Err("Background blur is unavailable on this renderer".into());
+                }
+                self.desktop.blur.set(target.map(WindowId), mode);
+                self.desktop.dirty |= Damage::WM;
+                ids.extend(target);
+            }
             PlanKind::Session(SessionCommand::Settings) => self.open_settings(state)?,
             PlanKind::Session(SessionCommand::Reload) => self.reload = true,
             PlanKind::Session(SessionCommand::DebugDamage) => {

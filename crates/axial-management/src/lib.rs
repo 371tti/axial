@@ -120,9 +120,18 @@ pub enum PlanKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionCommand {
     Info(u64),
+    Blur(Option<u64>, BlurMode),
     Settings,
     Reload,
     DebugDamage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlurMode {
+    Auto,
+    Off,
+    On,
+    Radius(u8),
 }
 
 impl Plan {
