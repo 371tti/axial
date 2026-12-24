@@ -75,7 +75,7 @@ def test(axial):
     assert alice.info().pointer == (120, 100)
 ```
 
-[テスト API](../../../tools/headless.py) は [Seat の制御ソケット](viewport.md#ソケット仕様)に接続します。各テストは一時 HOME と専用の Wayland ソケットを使い、実行ユーザーの権限で動きます。信頼できるスクリプトだけを実行してください。
+[テスト API](../../../tools/headless.py) は [Seat の制御ソケット](../api/control.md)に接続します。各テストは一時 HOME と専用の Wayland ソケットを使い、実行ユーザーの権限で動きます。信頼できるスクリプトだけを実行してください。
 
 | 操作 | 戻り値・用途 |
 |---|---|
@@ -154,7 +154,7 @@ PrintScreen（grim）は表示中の印も保存します。配信と同じ読�
 
 ## 画面を切り替えない検証
 
-今のデスクトップを使ったまま試すには、リポジトリで `./run.sh --headless 1280x720 --duration 30 --agent seat0` を実行します。モニターには表示されません。30 秒間、[ソケット](viewport.md#ソケット仕様)から画面を取得し、入力できます。
+今のデスクトップを使ったまま試すには、リポジトリで `./run.sh --headless 1280x720 --duration 30 --agent seat0` を実行します。モニターには表示されません。30 秒間、[ソケット](../api/control.md)から画面を取得し、入力できます。
 
 Headless では最初に要件を満たす Vulkan GPU を使います。比較には `--headless 1280x720 --gpu /dev/dri/renderD128` のように指定します。物理出力では `--probe` で出力カード、`--gpu` で描画 GPU を選択します。検査時には設定ファイルを読みません。
 

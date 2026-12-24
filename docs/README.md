@@ -22,7 +22,13 @@
 |---|---|
 | [設計仕様の目次](jp/architecture.md) · [対応範囲](jp/architecture.md#対象範囲) · [Wayland API 対応表](jp/wayland-api.md) | [Architecture and specifications](en/architecture.md) · [Scope](en/architecture.md#scope) · [Wayland protocols](en/wayland-api.md) |
 | [ソースビルド](jp/guide.md#ソースからビルドする) · [自動検証](jp/guide/testing.md) · [実機確認](jp/guide/testing.md#tty-での表示確認) · [受け入れ条件](jp/validation.md) | [Build from source](en/guide.md#build-from-source) · [Automated tests](en/guide/testing.md) · [Display tests](en/guide/testing.md#display-verification-from-a-tty) · [Acceptance criteria](en/validation.md) |
-| [テスト API](jp/guide/testing.md#ケースを追加する) · [制御ソケット](jp/guide/viewport.md#ソケット仕様) · [MCP 仕様](jp/axial-mcp.md) | [Test API](en/guide/testing.md#adding-a-case) · [Control socket](en/guide/viewport.md#socket-protocol) · [MCP specification](en/axial-mcp.md) |
+| [テスト API](jp/guide/testing.md#ケースを追加する) | [Test API](en/guide/testing.md#adding-a-case) |
+
+## API
+
+| 日本語 | English |
+|---|---|
+| [API と安定性](jp/api.md) · [Control v1](jp/api/control.md) · [MCP 仕様](jp/axial-mcp.md) | [APIs and stability](en/api.md) · [Control v1](en/api/control.md) · [MCP specification](en/axial-mcp.md) |
 
 ## 性能と測定記録 / Performance and measurements
 
@@ -33,13 +39,13 @@
 
 ## 更新手順
 
-1. まず `docs/jp/` を更新します。利用手順は `guide.md` と `guide/`、設計上の決定は `architecture.md` と分野別仕様に記載します。
+1. まず `docs/jp/` を更新します。公開範囲と安定性は `api.md`、制御ソケットの仕様は `api/control.md` に記載します。利用手順は `guide.md` と `guide/`、設計上の決定は `architecture.md` と分野別仕様に記載します。
 2. 同じ変更で `docs/en/` の同名ファイルに反映します。ファイルを追加・移動するときは両言語でパスを揃え、ページ先頭に対訳へのリンクを置きます。
 3. 両言語でコマンド、設定値、対応状況、リンク先を確認します。設定ファイルと設定例のコメントは英語に統一します。
 4. [設定画面の Guide と Shader guide](../crates/axial-ui/src/pages.rs) は `guide/settings.md` の各節に直接リンクします。両言語でページのパスと見出し ID を維持します。見出しを変える場合は、その直前に `<a id="旧ID"></a>` を置き、リリース済みのアプリからも同じ節を開けるようにします。
 
 ## Updating the docs
 
-Edit the Japanese source in `docs/jp/` first, then update the matching path in `docs/en/` in the same change. Keep usage instructions in the guide and design decisions in the specifications. Link each page to its translation. Check commands, settings, support status and links in both languages. Write configuration comments in English.
+Edit the Japanese source in `docs/jp/` first, then update the matching path in `docs/en/` in the same change. Maintain stability in `api.md` and the socket contract in `api/control.md`. Keep usage instructions in the guide and design decisions in the specifications. Link each page to its translation. Check commands, settings, support status and links in both languages. Write configuration comments in English.
 
 [Guide and Shader guide in Axial Settings](../crates/axial-ui/src/pages.rs) link directly to sections of `guide/settings.md`. Keep the path and heading IDs stable in both languages. If you rename a heading, place `<a id="old-id"></a>` above it so released versions still open the same section.

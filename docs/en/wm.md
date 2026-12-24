@@ -121,7 +121,7 @@ enum InputDisposition {
 }
 ```
 
-These types illustrate design concepts. Exact public API signatures are determined during implementation.
+These types illustrate the [internal interface](api.md) between WM and Core.
 
 - The WM uses IDs, value types, and read-only Views.
 - Do not expose mutable references to Wayland Objects, Vulkan Handles, or Runtime internals.
@@ -130,7 +130,7 @@ These types illustrate design concepts. Exact public API signatures are determin
 - Input consumption and forwarding follow WL Grab, Serial, and Seat rules. Keep forwarded press/release events consistent.
 - Validate the target ID and state before applying Protocol requests.
 
-The WM is called directly within the same process. An external shell connects as a Wayland client. External processes control Seats through [local sockets](guide/viewport.md#socket-protocol). Both route state changes through the EventLoop.
+The WM is called directly within the same process. An external shell connects as a Wayland client. External processes control Seats through [local sockets](api/control.md). Both route state changes through the EventLoop.
 
 ## Configure
 

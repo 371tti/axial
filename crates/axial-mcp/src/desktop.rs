@@ -246,18 +246,7 @@ impl Desktop {
                     .name;
                 return Ok(json!({"work":work, "viewports":seat.viewports().await?}));
             }
-            let state = seat.windows().await?;
-            let windows: Vec<_> = state
-                .windows
-                .iter()
-                .map(|w| {
-                    json!({
-                        "id":w.id,"app":w.app,"title":w.title,"rect":w.rect,
-                        "minimized":w.minimized,"min":w.limits.min,"max":w.limits.max
-                    })
-                })
-                .collect();
-            return Ok(json!({"view":state.view,"grid":state.grid,"windows":windows}));
+            return Ok(serde_json::to_value(seat.windows().await?)?);
         }
         if tool == "viewport" {
             let v: Viewport = from_value(args)?;
@@ -274,8 +263,8 @@ impl Desktop {
             ));
         }
         let w: Wmc = from_value(args)?;
-        let plan = self.take_input(&w.observation_id)?.wmc(&w.command).await?;
-        Ok(json!({"destination":plan.destination(),"tiles":plan.tiles}))
+        let result = self.take_input(&w.observation_id)?.wmc(&w.command).await?;
+        Ok(serde_json::to_value(result)?)
     }
 
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.

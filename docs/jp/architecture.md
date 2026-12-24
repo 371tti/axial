@@ -4,7 +4,7 @@
 
 Axial は一つの World に Window を置き、各 Viewport から必要な範囲を合成する Vulkan ベースの Wayland コンポジタ。実画面と外部バッファで同じ配置・入力判定・合成処理を使う。Seat は操作先の Viewport とフォーカス先の Window を別々に持つ。
 
-ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](guide.md)、公開済みの機能は [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](../../todo.md#対応順) を参照する。
+ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](guide.md)、外部連携は [API と安定性](api.md) と [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](../../todo.md#対応順) を参照する。
 
 ## 分野別の仕様
 

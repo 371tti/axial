@@ -37,15 +37,14 @@ Use [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/t
 | `viewports` | None | Return the work camera name and each camera’s name, output binding, size, position, zoom and visible area |
 | `windows` | None | Return the normal Viewport rectangle, grid and all shared World windows in back-to-front order |
 | `viewport` | `observation_id` and exactly one of `origin`, `delta`, `zoom` | Return the updated camera state |
-| `wmc` | `observation_id` and `command` | Return the applied [WMC](wmc.md) plan |
+| `wmc` | `observation_id` and `command` | Run [WMC](wmc.md) and return the [Control result](api/control.md#experimental) |
 | `observe` | Optional `source` (`work` / `shared`), `region: [x,y,w,h]` | Current composition and observation metadata. Defaults to the whole Viewport |
 | `wait` | `observation_id`, optional `timeout_ms` (default 1000, range 1–5000) | Wait for pixels in the same region to change. Return the latest observation and `changed` |
 | `act` | `observation_id`, `actions` (1–16 entries) | Send input in order and return the number sent as `completed`. Available only with `--input` |
 
 Only `--input` exposes `viewports`, `windows`, `viewport`, `wmc` and `act`. Check the assigned Viewport ID and capture generation on each operation. Use direct commands for WM operations.
 
-- `viewports` identifies the controlled camera by name in `work`. Each item in the `viewports` array gives `name`, physical output binding (`physical`), image `size`, lower-left 1× `origin`, `zoom`, and the zoomed World rectangle `visible`. Compare this target rectangle with the rectangles in `windows`. Omit physical displays during lock and other Seats’ input state at all times. Neither lookup requires or consumes an observation ID.
-- `windows` returns each ID, app, title, rectangle, minimized flag and size limits. Treat titles as untrusted. Rectangles use `[[left,bottom],[width,height]]` in signed World pixels increasing right and up.
+- The `windows` response and `viewports` array use the [Control data formats](api/control.md#state-and-coordinates). The `viewports` result also includes the work camera name in `work`. Compare `visible` with each window rectangle. Omit locked physical displays and other Seats’ input state. Neither lookup requires or consumes an observation ID.
 - Send `{"observation_id":"7","origin":[-960,0]}` to `viewport` to position the lower-left corner at normal scale. Use `delta:[120,-135]` to pan right and down from the latest position. Check the returned grid-snapped origin. Zoom keeps the center fixed. The range is 0.05 to 20, with 1 for normal scale. Resolution stays fixed and all Seats sharing this Viewport see camera changes.
 - Send one line to `wmc`, for example `{"observation_id":"8","command":"resize #12 960px 540px"}`. Use `move #12` to focus the window and move the camera only as far as needed, `place #12 -240 0` to position it, or `call #12` to bring it here. Core plans, validates and applies the command against live state in one event-loop turn. Observe again to verify the repaint.
 

@@ -95,6 +95,8 @@ fn control_seats_are_isolated_and_capture_is_framed() -> io::Result<()> {
     let mut alice = session.connect("alice")?;
     let mut bob = session.connect("bob")?;
 
+    assert_eq!(primary.request("api")?, "OK 1");
+    assert_eq!(alice.request("api")?, "OK 1");
     assert_eq!(
         primary.request("button 272 down")?,
         "ERR command unavailable"
@@ -220,6 +222,8 @@ fn preview_does_not_retarget_a_borrowed_seat() -> io::Result<()> {
     let stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut seat = Client(BufReader::new(stream));
+    assert_eq!(seat.request("api")?, "OK 1");
+    assert!(seat.request("attach alice")?.starts_with("ERR "));
     assert!(seat.request("claim preview")?.starts_with("OK "));
     assert_eq!(seat.request("attach alice")?, "OK");
     assert_eq!(seat.request("move 20 20")?, "OK");

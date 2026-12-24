@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use axial_management::control::{self, ViewportInfo, valid_name};
 use axial_renderer::{FrameReadback, TextureRef};
 use axial_wl::{CaptureSource, RouteChange};
 use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
@@ -396,14 +397,14 @@ impl<W: WindowManager> Runtime<W> {
             .join(" ")
     }
 
-    pub(super) fn viewports(&self) -> Vec<axial_management::ViewportInfo> {
+    pub(super) fn viewports(&self) -> Vec<ViewportInfo> {
         self.visible_views()
             .map(|(id, view, physical)| {
                 let camera = self.wm.camera(id);
                 let [left, top] =
                     [0, 1].map(|i| camera.origin[i] as f64 + camera.fractional_offset[i]);
                 let size = view.size.map(|n| f64::from(n) / camera.scale);
-                axial_management::ViewportInfo {
+                ViewportInfo {
                     name: view.name.clone(),
                     physical,
                     size: view.size,
@@ -848,7 +849,7 @@ impl<W: WindowManager> Runtime<W> {
             }
             let text: String = serde_json::from_str(command[op.len()..].trim_start())
                 .map_err(|_| "invalid text payload")?;
-            if !axial_management::valid_text(&text) {
+            if !control::valid_text(&text) {
                 return Err("expected 1–4000 UTF-8 bytes without NUL".into());
             }
             self.control.commit_text(text)?;
@@ -948,16 +949,16 @@ impl<W: WindowManager> Runtime<W> {
                 let id = self.input_target().0;
                 let view = self.desktop.view_for(&self.control, id);
                 let mut state = self.wm.management_state(&view);
-                state.viewport = id;
                 if op == "windows" {
-                    return Ok(serde_json::to_string(&state)?);
+                    return Ok(serde_json::to_string(&control::Windows::from(state))?);
                 }
+                state.viewport = id;
                 let plan = self.execute_command(
                     &state,
                     command.trim_start()[op.len()..].trim_start(),
                     None,
                 )?;
-                return Ok(serde_json::to_string(&plan)?);
+                return Ok(serde_json::to_string(&control::WmcResult::from(plan))?);
             }
             ("view" | "pan", [_, _]) | ("zoom", [_]) if !primary => {
                 let viewport = seat.viewport.ok_or("seat has no viewport")?;
@@ -1066,14 +1067,6 @@ impl<W: WindowManager> Runtime<W> {
     }
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
 fn change(held: bool, state: &str) -> Result<bool> {
     match state {
         "down" if !held => Ok(true),
@@ -1094,7 +1087,7 @@ fn serve(
         let mut line = String::new();
         if stream
             .by_ref()
-            .take(axial_management::SEAT_LINE_LIMIT as u64)
+            .take(control::LINE_LIMIT as u64)
             .read_line(&mut line)?
             == 0
         {
@@ -1104,6 +1097,11 @@ fn serve(
             return Err(io::ErrorKind::InvalidData.into());
         }
         let line = line.trim();
+        // Available on every endpoint, including read-only and unclaimed seats.
+        if line == "api" {
+            writeln!(stream.get_mut(), "OK {}", control::VERSION)?;
+            continue;
+        }
         if line.is_empty() || (readonly && !matches!(line, "capture" | "info")) {
             writeln!(stream.get_mut(), "ERR command unavailable")?;
             continue;

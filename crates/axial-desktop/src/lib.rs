@@ -2,6 +2,7 @@
 pub mod capture;
 
 use anyhow::{Context, Result, bail, ensure};
+use axial_management::control;
 use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg};
 use std::{
     env,
@@ -143,10 +144,7 @@ impl View {
 
 pub fn check_name(name: &str) -> Result<()> {
     ensure!(
-        (1..=32).contains(&name.len())
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+        control::valid_name(name),
         "names must contain 1–32 ASCII letters, digits, '-' or '_'"
     );
     Ok(())
@@ -192,6 +190,15 @@ impl Seat {
             ),
             target: format!("target {} {}", view.id, view.generation),
         };
+        let version = seat
+            .command("api".into())
+            .await
+            .context("cannot identify Axial Control API")?;
+        ensure!(
+            version == control::VERSION,
+            "unsupported Axial Control API {version}, expected {}",
+            control::VERSION
+        );
         seat.command(format!("claim {owner}"))
             .await
             .context("cannot claim seat; check the name and spare seat availability")?;
@@ -202,7 +209,7 @@ impl Seat {
 
     async fn command(&mut self, mut cmd: String) -> Result<String> {
         ensure!(
-            cmd.len() < axial_management::SEAT_LINE_LIMIT && !cmd.contains(['\n', '\r']),
+            cmd.len() < control::LINE_LIMIT && !cmd.contains(['\n', '\r']),
             "expected a single short command"
         );
         cmd.push('\n');
@@ -247,17 +254,17 @@ impl Seat {
         self.info().await
     }
 
-    pub async fn viewports(&mut self) -> Result<Vec<axial_management::ViewportInfo>> {
+    pub async fn viewports(&mut self) -> Result<Vec<control::ViewportInfo>> {
         let reply = self.command(format!("{} viewports", self.target)).await?;
         Ok(serde_json::from_str(&reply)?)
     }
 
-    pub async fn windows(&mut self) -> Result<axial_management::State> {
+    pub async fn windows(&mut self) -> Result<control::Windows> {
         let reply = self.command(format!("{} windows", self.target)).await?;
         Ok(serde_json::from_str(&reply)?)
     }
 
-    pub async fn wmc(&mut self, command: &str) -> Result<axial_management::Plan> {
+    pub async fn wmc(&mut self, command: &str) -> Result<control::WmcResult> {
         let reply = self
             .command(format!("{} wmc {command}", self.target))
             .await?;

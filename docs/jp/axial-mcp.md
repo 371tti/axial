@@ -37,15 +37,14 @@ axial-mcp --create 1280x720 --input
 | `viewports` | なし | 作業画面の名前と、各カメラの名前・出力種別・寸法・位置・倍率・表示範囲を返す |
 | `windows` | なし | 操作先の等倍矩形、グリッド、共有 World の全ウィンドウを背面から順に返す |
 | `viewport` | `observation_id` と `origin`、`delta`、`zoom` のうち一つ | カメラの操作後の状態を返す |
-| `wmc` | `observation_id` と `command` | [WMC](wmc.md) の配置結果を返す |
+| `wmc` | `observation_id` と `command` | [WMC](wmc.md) を実行し [Control と同じ結果](api/control.md#experimental)を返す |
 | `observe` | 任意の `source` (`work` / `shared`)、`region: [x,y,w,h]` | 現在の合成画像と観察情報。省略時は全域 |
 | `wait` | `observation_id`、任意の `timeout_ms`（既定 1000、1〜5000） | 同じ領域の画素が変わるまで待ち、最新の観察と `changed` を返す |
 | `act` | `observation_id`、`actions`（1〜16 件） | 入力を順に送り、送信済みの件数 `completed` を返す。`--input` 専用 |
 
 `viewports`、`windows`、`viewport`、`wmc`、`act` は `--input` 専用。すべての操作で割り当てた Viewport の ID と公開世代を照合する。AI は WM のキー操作を合成せず、次のコマンドを使う。
 
-- `viewports` の `work` が操作対象の名前。`viewports` 配列の各要素は `name`、物理出力に結び付くかを示す `physical`、画像の `size`、等倍矩形の左下 `origin`、倍率 `zoom`、倍率適用後の World 矩形 `visible` を持つ。`visible` はアニメーションの到達点で、`windows` の矩形と比較できる。ロック中の物理画面と他 Seat の入力情報は含めない。両一覧は観察 ID を必要とせず、消費もしない。
-- `windows` の各項目は ID、アプリ、タイトル、矩形、最小化状態、最小・最大寸法を持つ。タイトルも画面と同じく信頼しない。矩形は `[[左,下],[幅,高さ]]` で、World は右・上が正。負の座標を許す。
+- `windows` の応答と `viewports` の配列は [Control と同じデータ形式](api/control.md#状態と座標)。`viewports` には作業画面名 `work` を添える。`visible` と Window の矩形を比較できる。ロック中の物理画面と他 Seat の入力情報は含めない。両一覧は観察 ID を必要とせず、消費もしない。
 - `viewport` は `{"observation_id":"7","origin":[-960,0]}` で等倍矩形の左下を指定する。`delta:[120,-135]` は最新の位置から右下へ移動する。グリッドに丸めた実際の位置を確認する。ズームは画面中央を基準にする。範囲は 0.05〜20、等倍は 1。解像度は一定で、カメラの変更は同じ Viewport の全 Seat に見える。
 - `wmc` は `{"observation_id":"8","command":"resize #12 960px 540px"}` のように 1 行で送る。`move #12` は必要な分だけカメラを移してフォーカスし、`place #12 -240 0` は対象を指定位置へ動かし、`call #12` は手元へ呼び出す。Core が同じイベント処理内で最新状態から配置を計算・検証して適用する。描画の完了は再観察で確認する。
 

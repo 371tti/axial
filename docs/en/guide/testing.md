@@ -75,7 +75,7 @@ def test(axial):
     assert alice.info().pointer == (120, 100)
 ```
 
-The [test API](../../../tools/headless.py) connects to the [seat control socket](viewport.md#socket-protocol). Each test has a temporary HOME and private Wayland socket. Only run trusted scripts, as they have your user privileges.
+The [test API](../../../tools/headless.py) connects to the [seat control socket](../api/control.md). Each test has a temporary HOME and private Wayland socket. Only run trusted scripts, as they have your user privileges.
 
 | Call | Result or purpose |
 |---|---|
@@ -154,7 +154,7 @@ Count rows by `event` over intervals of `at_ns` (monotonic clock). Intervals bet
 
 ## Verification Without Switching the Screen
 
-To keep using your desktop, run `./run.sh --headless 1280x720 --duration 30 --agent seat0` from the repository. Nothing appears on your monitors. You have 30 seconds to capture the viewport and send input through the [socket](viewport.md#socket-protocol).
+To keep using your desktop, run `./run.sh --headless 1280x720 --duration 30 --agent seat0` from the repository. Nothing appears on your monitors. You have 30 seconds to capture the viewport and send input through the [socket](../api/control.md).
 
 Headless uses the first compatible Vulkan GPU. To compare GPUs, specify `--headless 1280x720 --gpu /dev/dri/renderD128`. For physical output tests, select the display card with `--probe` and the rendering device with `--gpu`. The probe ignores the configuration file.
 

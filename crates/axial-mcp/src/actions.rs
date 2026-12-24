@@ -86,7 +86,7 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2]) -> Result<Step> {
     match serde_json::from_value::<Action>(value).map_err(|_| anyhow::anyhow!("invalid action"))? {
         Action::Text { text } => {
             ensure!(
-                axial_management::valid_text(&text),
+                axial_management::control::valid_text(&text),
                 "expected 1–4000 UTF-8 bytes without NUL"
             );
             return Ok(Step::Text(text));

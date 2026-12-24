@@ -1,13 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub mod control;
 #[cfg(target_os = "linux")]
 pub mod keys;
-// A byte can expand to six bytes in a JSON string. Include the target header.
-pub const SEAT_LINE_LIMIT: usize = 6 * 4000 + 128;
-
-pub fn valid_text(text: &str) -> bool {
-    (1..=4000).contains(&text.len()) && !text.contains('\0')
-}
 
 mod length;
 pub use length::Length;
@@ -72,18 +67,6 @@ impl SizeLimits {
     }
 }
 
-/// Camera metadata only. No Seat state or capture authority is included.
-#[derive(Serialize, Deserialize)]
-pub struct ViewportInfo {
-    pub name: String,
-    pub physical: bool,
-    pub size: [u32; 2],
-    pub origin: [i64; 2],
-    pub zoom: f64,
-    /// [[left, bottom], [width, height]] in World coordinates at the target zoom.
-    pub visible: [[f64; 2]; 2],
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub revision: u64,
@@ -100,7 +83,7 @@ pub struct Tile {
     pub rect: Rect,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub revision: u64,
     pub view: Rect,
@@ -108,7 +91,7 @@ pub struct Plan {
     pub tiles: Vec<Tile>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanKind {
     Layout,
     Place,
@@ -117,7 +100,7 @@ pub enum PlanKind {
     Session(SessionCommand),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionCommand {
     Info(u64),
     Blur(Option<u64>, BlurMode),
@@ -126,7 +109,7 @@ pub enum SessionCommand {
     DebugDamage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlurMode {
     Auto,
     Off,

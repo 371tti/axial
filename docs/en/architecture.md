@@ -4,7 +4,7 @@
 
 Axial is a Vulkan-based Wayland compositor that places Windows in one World and composites the necessary region for each Viewport. Physical displays and external buffers use the same placement, input hit-testing, and compositing. Each Seat tracks its target Viewport and focused Window separately.
 
-This document describes the agreed target design. See the [user guide](guide.md) for current usage, the [Wayland API support table](wayland-api.md) for implemented features, and the [task list](../../todo.md#対応順) for implementation order and unfinished work.
+This document describes the agreed target design. See the [user guide](guide.md) for current usage, [APIs and stability](api.md) and the [Wayland API support table](wayland-api.md) for integrations, and the [task list](../../todo.md#対応順) for implementation order and unfinished work.
 
 ## Specifications by Area
 

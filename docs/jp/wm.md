@@ -121,7 +121,7 @@ enum InputDisposition {
 }
 ```
 
-型は設計上の概念を示すものであり、公開 API の厳密なシグネチャは実装時に確定する。
+これらの型は WM と Core の[内部インターフェイス](api.md)を示す。
 
 - WM は ID・値型・読み取り専用 View を使用する。
 - Wayland Object・Vulkan Handle・Runtime 内部への可変参照を公開しない。
@@ -130,7 +130,7 @@ enum InputDisposition {
 - 入力の消費・転送は WL の Grab・Serial・Seat の規則に従う。転送済みの押下と解放の整合性を維持する。
 - Protocol 要求は対象 ID と状態を検証して適用する。
 
-WM は同一プロセスから直接呼び出す。外部シェルは Wayland クライアントとして接続し、外部プロセスは[ローカルソケット](guide/viewport.md#ソケット仕様)を通して Seat を操作する。どちらも状態変更を EventLoop に集約する。
+WM は同一プロセスから直接呼び出す。外部シェルは Wayland クライアントとして接続し、外部プロセスは[ローカルソケット](api/control.md)を通して Seat を操作する。どちらも状態変更を EventLoop に集約する。
 
 ## Configure
 

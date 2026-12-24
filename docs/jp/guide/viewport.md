@@ -2,7 +2,7 @@
 
 [English](../../en/guide/viewport.md) · [利用ガイド](../guide.md)
 
-[MCP の使い方](#axial-mcp) · [操作 GUI](#viewport-操作-gui) · [Seat の割り当て](#seat-の割り当て) · [画面取得](#viewport-の取得) · [制御ソケット](#ソケット仕様)
+[MCP の使い方](#axial-mcp) · [操作 GUI](#viewport-操作-gui) · [Seat の割り当て](#seat-の割り当て) · [画面取得](#viewport-の取得) · [制御ソケット](../api/control.md)
 
 **Viewport** はデスクトップのどこを見るかを決めるカメラです。**Seat** はキーボードやポインターなどの入力をまとめた単位です。同じ Viewport を複数の Seat で操作できます。入力先を決めずに Seat だけを確保することもできます。
 
@@ -79,41 +79,12 @@ python3 tools/viewport.py --claim bob
 
 ## Seat の割り当て
 
-予備 Seat を使うには `$XDG_RUNTIME_DIR/axial-pool.sock` に接続し、最初に `claim alice` を改行付きで送ります。`OK reserved-1` などの応答後、未割り当ての状態になります。例えば同じ接続で `create work`、`attach work` を順に送ります。別の Seat からも `attach work` で同じ画面を操作できます。名前は接続中のみ有効です。満席時は接続を閉じ、切断時に Seat を返却します。予約有効時は CLI の `--agent` に `pool` と `reserved-` で始まる名前を使えません。
+`axial-pool.sock` で `claim alice` を送り、同じ接続で `create work`、`attach work` と順に送ります。共有する場合は別の Seat からも `attach work` を送ります。最後に接続を閉じると Seat が返却されます。固定 Seat には `--agent NAME` を使います。プール有効時の `pool` と `reserved-` で始まる名前は予約済みです。
 
 ## Viewport の取得
 
-既定の `capture: true` では、同一ユーザーの取得用ソケット `$XDG_RUNTIME_DIR/axial-views.sock` が開きます。`capture: false` で無効化できます。`--capture` と `--no-capture` は起動時に設定を上書きします。コマンドは改行で区切ります。
-
-- `list` は `OK` に続けて Viewport 名を返します。
-- `create work 1920x1080` は一時 Viewport を作成します。末尾に `mcp` または `rd` を付けると作成元のアイコンを指定できます。入力や取得の権限には影響しません。`open work` は既存のカメラと解像度を共有します。`current` は手元の Seat で操作中の Viewport を開きます。成功時は先頭の 1 バイト `F` とともに `SCM_RIGHTS` で Wayland 接続を渡し、続けて `ID wl_output名 幅x高さ GENERATION NAME` の行を返します。失敗時は `ERR` で始まる行を返します。
-- 受け取った接続では選んだ画面だけが見えます。`ext-image-copy-capture-v1` で取得し、使い終わったら接続を閉じます。入力する場合は別途 Seat を借り、`target ID GENERATION attach work` を送ります。以降も各入力の先頭に `target ID GENERATION` を付けると、取得元が変わった時点で Core が拒否します。一時 Viewport は最後の閲覧・録画と Seat の利用が終わると消えます。Window は残ります。
+1 枚の画像には `capture`、継続的な取得には [Wayland 接続を受け取る方法](../api/control.md#experimental)を使います。`capture: true`（既定）で手元の読み取り専用ソケットと取得用ソケットが開きます。`--capture` と `--no-capture` で起動時に上書きできます。
 
 ## ソケット仕様
 
-- 予備 Seat は既定で 1 個です。`preallocated_seats: 0` で予備 Seat 用のソケットを無効にできます。既定の `seat0` ソケットは主画面の読み取り専用、`--agent NAME` は追加 Seat と同名の Viewport を作って初期割り当てします。主画面自体に入力する `--agent seat0` はヘッドレス専用で、画面取得も含みます。
-- 各 Seat はウィンドウとアプリの状態を共有します。同じユーザーのプロセスがアクセスできるため、信頼できる環境でだけ有効にしてください。[入力に一つの Seat しか使わないアプリ](workarounds.md#electron-seat)は、操作したい Seat からウィンドウをクリックして切り替えます。
-- `$XDG_RUNTIME_DIR/axial-NAME.sock` へ Unix ストリームで接続します。主画面名は `seat0`、追加名は英数字・`_`・`-` の 1〜32 文字です。1 Seat につき同時 1 接続です。切断時に押下状態を解放します。
-- 1 行 1 要求、改行込み 24128 バイト以内です。応答は `OK` に続く値または `ERR` と理由の 1 行です。`capture` の成功時だけ `BGRA8 幅 高さ フレームID` の行と、左上から順に詰めた `幅 × 高さ × 4` バイトが続きます。物理画面での表示完了を保証するものではありません。
-
-| 要求 | 内容 |
-|---|---|
-| `list` | Viewport 名を空白区切りで取得 |
-| `windows` / `viewports` | 追加 Seat から Window 一覧と配置情報、または Viewport 一覧を JSON で取得 |
-| `wmc COMMAND` | 追加 Seat で [WMC](controls.md#wmc) を実行し、結果を JSON で取得。セッション操作には手元のパネルを使う |
-| `target ID GENERATION viewports` | 操作先を照合し、ロック中の物理画面を除く Viewport の情報を JSON 配列で返す |
-| `create NAME` | 主画面と同じ寸法の外部取得用 Viewport を作成。割り当ては変更しない |
-| `destroy NAME` | 全 Seat を外した外部取得用 Viewport を削除。画面共有も停止する |
-| `attach NAME` | 追加 Seat の入力先を選択。物理画面は `DP-5-Viewport` など |
-| `detach` | 入力先を外し、Seat と Viewport は残す |
-| `info` | 幅、高さ、ポインタ X Y、Viewport 左下の World 座標 X Y、一時的な倍率、フォーカス中のウィンドウ ID（なしは 0） |
-| `capture` / `capture NAME` | カーソルを含む合成画像を取得。追加 Seat では未割り当てでも名前を指定でき、入力先は変わらない。読み取り専用ソケットは主画面のみ |
-| `view X Y` | 追加 Seat で割り当て先の Viewport 左下を整数の World 座標で指定。中央のグリッド領域を最寄りの交点に揃える |
-| `pan DX DY` | 追加 Seat のカメラを World 座標の差分だけ移動。右・上が正 |
-| `zoom SCALE` | 追加 Seat のカメラ倍率を指定。`1` で等倍に戻す |
-| `move X Y` | 画面内の絶対座標に移動 |
-| `motion DX DY` | Seat に相対移動量を送信。右・下が正で小数も指定可能 |
-| `button 272 down` / `button 272 up` | evdev マウスボタン。左は 272、右は 273 |
-| `key 30 down` / `key 30 up` | evdev キー。30 は A |
-| `scroll DX DY` | 水平・垂直のホイール刻み数。正は右・下 |
-| `target ID GENERATION text JSON_STRING` | 対象と世代を照合し、有効な text-input-v3 の入力欄に確定。NUL を含まない UTF-8 で 1〜4000 バイト |
+[Control API v1](../api/control.md) に接続例、権限、全要求とデータ形式をまとめています。[入力に一つの Seat しか使わないアプリ](workarounds.md#electron-seat)では、操作したい Seat から Window をクリックして切り替えます。
