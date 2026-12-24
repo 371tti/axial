@@ -27,8 +27,8 @@ jobs:
             source packaging/aur/axial-git/PKGBUILD
             pacman -Syu --needed --noconfirm base-devel "${depends[@]}" "${makedepends[@]}"
             export CARGO_TARGET_DIR=/tmp/target CARGO_PROFILE_DEV_DEBUG=0
-            cargo build --locked --workspace --bins
-            cargo test --locked --workspace
+            python3 packaging/cargo.py build --locked --workspace --bins
+            python3 packaging/cargo.py test --locked --workspace
             "$CARGO_TARGET_DIR/debug/axial" --check-config --config config.yaml
             "$CARGO_TARGET_DIR/debug/axial-rd-client" --help >/dev/null
           '

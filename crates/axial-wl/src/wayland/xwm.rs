@@ -88,6 +88,50 @@ pub(super) struct Server {
     stopped: bool,
 }
 
+impl Server {
+    fn popup_parent(&self, popup: &X11Surface) -> Option<(&WlSurface, &Rc<X11Surface>)> {
+        // A submenu may refer to another override-redirect window. The chain
+        // is supplied by the client and need not be acyclic.
+        let mut transient = popup.is_transient_for();
+        for _ in 0..self.windows.len() {
+            let Some(id) = transient else { break };
+            let Some(parent) = self.windows.iter().find(|(_, x)| x.window_id() == id) else {
+                // WM_TRANSIENT_FOR can refer to the root for group transients.
+                transient = None;
+                break;
+            };
+            if !parent.1.is_override_redirect() {
+                return Some(parent);
+            }
+            transient = parent.1.is_transient_for();
+        }
+        if transient.is_some() {
+            return None;
+        }
+
+        // Without WM_TRANSIENT_FOR prefer a unique owner. XIM candidates
+        // belong to a separate process and follow the active X11 window.
+        let focused = self
+            .focused
+            .as_ref()
+            .and_then(|root| self.windows.get_key_value(root));
+        if let Some(pid) = client_pid(popup) {
+            let mut owners = self
+                .windows
+                .iter()
+                .filter(|(_, x)| !x.is_override_redirect() && client_pid(x) == Some(pid));
+            if let Some(owner) = owners.next() {
+                return if owners.next().is_none() {
+                    Some(owner)
+                } else {
+                    focused.filter(|(_, x)| client_pid(x) == Some(pid))
+                };
+            }
+        }
+        focused
+    }
+}
+
 impl WaylandControl {
     pub fn map_x11(&mut self, top: &Toplevel) {
         if matches!(top, Toplevel::X11(..)) {
@@ -195,7 +239,58 @@ impl WaylandControl {
     }
 }
 
-fn geometry(screen: Size<i32, Logical>, size: Size<i32, Logical>) -> Rectangle<i32, Logical> {
+// The WM owns the grid cell. Fit the X11 content inside it without scaling
+// text or changing the pointer transform. Xwayland's private output is 1:1.
+fn fit_content(x: &X11Surface, size: Size<i32, Logical>) -> Size<i32, Logical> {
+    let Some(hints) = x.size_hints() else {
+        return size;
+    };
+    if x.is_fullscreen() || x.is_maximized() {
+        return size;
+    }
+    let (min_w, min_h) = hints.min_size.or(hints.base_size).unwrap_or_default();
+    let (bw, bh) = hints.base_size.unwrap_or((min_w, min_h));
+    let (dw, dh) = hints.size_increment.unwrap_or((1, 1));
+    let align = |value: i32, origin: i32, step: i32, min: i32| {
+        if step > 1 && (0..=value).contains(&origin) {
+            let snapped = value - (value - origin) % step;
+            if snapped >= min.max(1) {
+                return snapped;
+            }
+        }
+        value
+    };
+    let mut w = align(size.w, bw, dw, min_w);
+    let mut h = align(size.h, bh, dh, min_h);
+    // ICCCM only subtracts an explicit base for aspect ratios.
+    let (bx, by) = hints.base_size.unwrap_or_default();
+    if let Some((lo, hi)) = hints.aspect
+        && (0..w).contains(&bx)
+        && (0..h).contains(&by)
+    {
+        let limit = |base: i32, other: i32, n: i32, d: i32| {
+            (n > 0 && d > 0)
+                .then(|| i64::from(base) + i64::from(other) * i64::from(n) / i64::from(d))
+        };
+        if let Some(width) = limit(bx, h - by, hi.numerator, hi.denominator)
+            && (i64::from(min_w.max(1))..i64::from(w)).contains(&width)
+        {
+            w = align(width as i32, bw, dw, min_w);
+        } else if let Some(height) = limit(by, w - bx, lo.denominator, lo.numerator)
+            && (i64::from(min_h.max(1))..i64::from(h)).contains(&height)
+        {
+            h = align(height as i32, bh, dh, min_h);
+        }
+    }
+    (w, h).into()
+}
+
+fn geometry(
+    x: &X11Surface,
+    screen: Size<i32, Logical>,
+    allocation: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let size = fit_content(x, allocation);
     Rectangle::new(
         (
             ((screen.w - size.w) / 2).max(0),
@@ -234,7 +329,7 @@ impl ProtocolState {
             report(x.set_fullscreen(value));
         }
         if let Some(size) = size {
-            let rect = geometry(server.size, size);
+            let rect = geometry(x, server.size, size);
             report(x.configure(rect));
         }
     }
@@ -277,25 +372,21 @@ impl ProtocolState {
     fn x11_popup(&mut self, x: &X11Surface) {
         let Some(root) = x.wl_surface() else { return };
         let Some(server) = &self.x11 else { return };
-        let transient = x.is_transient_for();
-        let parent = server
-            .windows
-            .iter()
-            .find(|(_, w)| Some(w.window_id()) == transient && !w.is_override_redirect())
-            .or_else(|| server.windows.get_key_value(server.focused.as_ref()?));
-        if let Some((parent, w)) = parent {
+        let placement = server.popup_parent(x).map(|(parent, w)| {
             let offset = x.last_configure().loc - w.last_configure().loc;
-            self.events.push_back(WlEvent::X11Popup(
-                root,
-                Some((parent.clone(), [offset.x.into(), offset.y.into()])),
-            ));
-        }
+            (parent.clone(), [offset.x.into(), offset.y.into()])
+        });
+        self.events.push_back(WlEvent::X11Popup(root, placement));
+    }
+
+    fn x11_input(&self) -> smithay::input::Seat<Self> {
+        let server = self.x11.as_ref().expect("XWM running");
+        self.input_seat(self.primary_seat.clone(), &server.client.id())
     }
 
     fn drag_x11(&mut self, x: X11Surface, button: u32, edges: Option<[i8; 2]>) {
         let Some(root) = x.wl_surface() else { return };
-        let server = self.x11.as_ref().expect("XWM running");
-        let seat = self.input_seat(self.primary_seat.clone(), &server.client.id());
+        let seat = self.x11_input();
         let Some((name, pressed, point)) = self.click_grab(&root, seat, None) else {
             return;
         };
@@ -362,7 +453,7 @@ impl XwmHandler for ProtocolState {
     fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
     fn map_window_request(&mut self, _: XwmId, x: X11Surface) {
         if let Some(server) = &self.x11 {
-            report(x.configure(geometry(server.size, x.last_configure().size)));
+            report(x.configure(geometry(&x, server.size, x.last_configure().size)));
         }
         report(x.set_mapped(true));
     }
@@ -392,6 +483,7 @@ impl XwmHandler for ProtocolState {
         let requested = [w.unwrap_or(size.w as u32), h.unwrap_or(size.h as u32)];
         if x.wl_surface().is_none() {
             report(x.configure(geometry(
+                &x,
                 server.size,
                 (requested[0] as i32, requested[1] as i32).into(),
             )));
@@ -416,7 +508,9 @@ impl XwmHandler for ProtocolState {
         }
     }
     fn property_notify(&mut self, _: XwmId, x: X11Surface, property: WmWindowProperty) {
-        if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class)
+        if property == WmWindowProperty::TransientFor && x.is_override_redirect() {
+            self.x11_popup(&x);
+        } else if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class)
             && let Some(root) = x.wl_surface()
             && let Some(window) = self.xwindow(&root).cloned()
         {
@@ -440,6 +534,17 @@ impl XwmHandler for ProtocolState {
     }
     fn unminimize_request(&mut self, _: XwmId, x: X11Surface) {
         self.request_x11(&x, ToplevelRequest::Minimized(false));
+    }
+    fn active_window_request(&mut self, _: XwmId, x: X11Surface, _: u32, _: Option<X11Surface>) {
+        if !x.is_override_redirect()
+            && !x.is_activated()
+            && let Some(root) = x.wl_surface()
+        {
+            self.events.push_back(WlEvent::ActivationRequested(
+                self.x11_input().name().into(),
+                root,
+            ));
+        }
     }
     fn move_request(&mut self, _: XwmId, x: X11Surface, button: u32) {
         self.drag_x11(x, button, None);

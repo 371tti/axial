@@ -8,6 +8,7 @@ pkgbase = axial-git
 	makedepends = cargo
 	makedepends = cmake
 	makedepends = git
+	makedepends = python
 	makedepends = shader-slang
 	depends = bash
 	depends = cairo

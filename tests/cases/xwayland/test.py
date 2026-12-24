@@ -1,4 +1,4 @@
-"""Two overlapping X windows occupy distinct places in the World."""
+"""Exercise X11 geometry, input and clipboard with real GTK clients."""
 
 import os
 from pathlib import Path
@@ -9,49 +9,86 @@ import sys
 from unittest import SkipTest
 
 
+def tap(seat, code):
+    seat.command(f"key {code} down")
+    seat.command(f"key {code} up")
+
+
 def test(axial):
     if not shutil.which("Xwayland"):
         raise SkipTest("requires Xwayland")
     try:
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
     except (ImportError, ValueError) as error:
         raise SkipTest(str(error)) from error
 
-    alice, bob = axial.seat("alice"), axial.seat("bob")
+    local, bob = axial.seat("seat0"), axial.seat("bob")
     display = axial.wait_until(lambda: re.search(r"Axial X11 display (:\d+)", axial.log.read_text()))[1]
     client = Path(__file__).with_name("client.py")
 
     def windows():
-        return {w["title"]: w for w in alice.windows()["windows"]}
+        return {w["title"]: w for w in bob.windows()["windows"]}
 
-    for name, backend, x in [("left", "x11", 0), ("right", "x11", 1280), ("native", "wayland", 2560)]:
-        axial.launch(sys.executable, client, name, env=dict(os.environ, DISPLAY=display, GDK_BACKEND=backend))
+    clients = {}
+    for name, x in [("left", 0), ("right", 1280), ("native", 640), ("video", 3840)]:
+        env = dict(os.environ, DISPLAY=display, GDK_BACKEND="wayland" if name == "native" else "x11")
+        clients[name] = axial.launch(sys.executable, client, name, env=env)
         window = axial.wait_until(lambda: windows().get(name))
-        alice.wmc(f"place #{window['id']} {x} 0")
+        bob.wmc(f"place #{window['id']} {x} 0")
+
+    def click(seat, x, y):
+        seat.command(f"move {x} {y}")
+        seat.command("button 272 down")
+        seat.command("button 272 up")
 
     def click_and_type(seat, name, code, expected):
         window = windows()[name]
-        seat.command(f"view {window['rect'][0][0]} 0")
-        seat.command("move 142 250")
-        for command in ("button 272", f"key {code}"):
-            seat.command(f"{command} down")
-            seat.command(f"{command} up")
         log = axial.runtime / name
-        axial.wait_until(lambda: expected in log.read_text().splitlines())
-        assert log.read_text().splitlines() == ["click 142 250", expected], {
-            n: (axial.runtime / n).read_text() for n in windows()
-        }
+        start = len(log.read_text().splitlines())
+        click(seat, window["rect"][0][0] - seat.info().origin[0] + 142, 250)
+        tap(seat, code)
+        axial.wait_until(lambda: expected in log.read_text().splitlines()[start:])
+        assert log.read_text().splitlines()[start] == "click 142 250"
 
-    click_and_type(alice, "left", 30, "a")
+    axial.wait_until(lambda: (axial.runtime / "right.size").read_text() == "631x720")
+    axial.wait_until(lambda: (axial.runtime / "video.size").read_text() == "640x360")
+    click_and_type(local, "left", 30, "a")
 
     # Check the geometry received by the X client as well as the WM's target.
     for code, width in [(33, 1280), (19, 640)]:
-        alice.command(f"key {code} down")
-        alice.command(f"key {code} up")
+        tap(local, code)
         axial.wait_until(lambda: (axial.runtime / "left.size").read_text() == f"{width}x720")
         assert windows()["left"]["rect"][1] == [width, 720]
 
+    left = windows()["left"]["id"]
+    bob.wmc(f"minimize #{left}")
+    axial.wait_until(lambda: windows()["left"]["minimized"])
+    clients["left"].send_signal(signal.SIGUSR1)
+    axial.wait_until(lambda: local.info().focus == left and not windows()["left"]["minimized"])
+
+    # The native client owns the image, the X client owns the text.
+    click_and_type(local, "native", 23, "i")
+    click_and_type(local, "left", 23, "image OK")
+    click_and_type(local, "left", 20, "t")
+    tap(local, 25)  # PRIMARY must leave CLIPBOARD intact.
+    axial.wait_until(lambda: "p" in (axial.runtime / "left").read_text().splitlines())
+    click_and_type(local, "native", 25, "選択")
+    click_and_type(local, "native", 20, "日本語")
+    click_and_type(local, "left", 50, "m")
+
+    pixel = 4 * (92 * 1280 + 222)
+    axial.wait_until(lambda: local.capture().pixels[pixel:pixel + 4] == bytes((0, 255, 0, 255)))
+    click(local, 222, 92)
+    axial.wait_until(lambda: "menu 12 12" in (axial.runtime / "left").read_text())
+    assert local.info().focus == left
+
+    tap(local, 35)  # h
+    axial.wait_until(lambda: "left" not in windows())
+    clients["left"].send_signal(signal.SIGUSR1)
+    assert axial.wait_until(lambda: windows().get("left"))["id"] == left
+    bob.command("view 1280 0")
     click_and_type(bob, "right", 48, "b")
 
     # Only terminate the server that belongs to this disposable session.
@@ -63,4 +100,4 @@ def test(axial):
     assert len(servers) == 1, servers
     os.kill(servers[0], signal.SIGKILL)
     axial.wait_until(lambda: set(windows()) == {"native"})
-    click_and_type(alice, "native", 46, "c")
+    click_and_type(local, "native", 46, "c")

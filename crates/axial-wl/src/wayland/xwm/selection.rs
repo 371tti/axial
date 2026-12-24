@@ -140,11 +140,9 @@ impl SelectionHandler for ProtocolState {
         seat: Input,
         serial: &u64,
     ) {
-        if let Some(server) = &mut self.x11
-            && server.selections.owner.as_ref() == Some(&seat)
+        if self.selection_owner() == Some(&seat)
             && current(&seat, target) == Some(*serial)
-            && (self.lock.is_none() || self.independent_seats.contains(&seat))
-            && let Some(wm) = &mut server.wm
+            && let Some(wm) = self.x11.as_mut().and_then(|server| server.wm.as_mut())
         {
             report(wm.send_selection(target, mime, fd));
         }
@@ -152,18 +150,26 @@ impl SelectionHandler for ProtocolState {
 }
 
 impl ProtocolState {
+    fn selection_owner(&self) -> Option<&Input> {
+        let seat = self.x11.as_ref()?.selections.owner.as_ref()?;
+        (self.lock.is_none() || self.independent_seats.contains(seat)).then_some(seat)
+    }
+
     pub(super) fn x11_seat(&self) -> Option<&Input> {
-        let selections = &self.x11.as_ref()?.selections;
-        let seat = selections.owner.as_ref()?;
-        (selections.focused && (self.lock.is_none() || self.independent_seats.contains(seat)))
-            .then_some(seat)
+        let focused = self.x11.as_ref()?.selections.focused;
+        self.selection_owner().filter(|_| focused)
     }
 
     pub(super) fn receive_x11_selection(&mut self, target: SelectionTarget, types: Vec<String>) {
-        let Some(seat) = self.x11_seat().cloned() else {
+        let Some(seat) = self.selection_owner().cloned() else {
             return;
         };
         let server = self.x11.as_mut().expect("active X11 Seat");
+        // A delayed TARGETS reply can arrive after switching to Wayland.
+        // Refresh an existing X11 offer, but never replace a Wayland owner then.
+        if !server.selections.focused && current(&seat, target).is_none() {
+            return;
+        }
         server.selections.offers.entry(seat.clone()).or_default()[target as usize] = None;
         server.selections.serial += 1;
         let serial = server.selections.serial;

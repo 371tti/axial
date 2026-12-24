@@ -9,7 +9,7 @@ arch=(x86_64)
 url='https://github.com/371tti/axial'
 license=(Apache-2.0)
 depends=(bash cairo dbus fontconfig glibc libevdev libgcc libinput libxcb libxkbcommon libxkbcommon-x11 mesa seatd systemd-libs vulkan-icd-loader wayland)
-makedepends=(cargo cmake git shader-slang)
+makedepends=(cargo cmake git python shader-slang)
 optdepends=(
   'alacritty: default Super+Enter terminal'
   'dux-shell: optional desktop panel, launcher and clipboard history'
@@ -46,7 +46,7 @@ prepare() {
 
 build() {
   cd axial
-  cargo build --release --frozen --target-dir target -p axial -p axial-rd-server -p axial-rd-client -p axial-mcp
+  python3 packaging/cargo.py build --release --frozen --target-dir target -p axial -p axial-rd-server -p axial-rd-client -p axial-mcp
 }
 
 check() {

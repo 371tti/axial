@@ -181,7 +181,7 @@ xwayland: true
 
 Axial starts Xwayland at login and passes `DISPLAY` to applications. No separate service is needed. Run `echo "$DISPLAY"` in an Axial terminal to see the assigned display. If installed, `xdpyinfo` can test the connection. Set `xwayland` to `false` or omit the key to disable X11 support.
 
-In this prototype X11 apps share one fixed display and a single controlling Seat. See [limitations on pasting large images](../xwayland.md#clipboard-and-primary-selection).
+In this prototype X11 apps share one fixed display and one controlling Seat. For direct source builds, follow the [build instructions for image pasting](../xwayland.md#clipboard-and-primary-selection).
 
 ## Shortcuts
 

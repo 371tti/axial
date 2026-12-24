@@ -1705,9 +1705,16 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::X11Popup(root, placement) => {
-                    self.desktop.x11_popups.retain(|(_, p, _)| *p != root);
+                    let popups = &mut self.desktop.x11_popups;
                     if let Some((parent, offset)) = placement {
-                        self.desktop.x11_popups.push((parent, root, offset));
+                        // Repositioning a menu must not lift it above its submenu.
+                        if let Some(entry) = popups.iter_mut().find(|(_, p, _)| *p == root) {
+                            *entry = (parent, root, offset);
+                        } else {
+                            popups.push((parent, root, offset));
+                        }
+                    } else {
+                        popups.retain(|(_, p, _)| *p != root);
                     }
                     self.desktop.dirty |= Damage::SURFACE;
                     None

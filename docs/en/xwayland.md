@@ -57,6 +57,8 @@ The X11 root is finite with a top-left origin. The World uses [upward-positive R
 | Client ConfigureRequest | Apply shared size constraints. The WM controls managed positions. Report the resulting X11 geometry even when declining a request |
 | ConfigureNotify or delayed buffer commit | Update actual X11 dimensions and content. Preserve the WM target and avoid repeating the request |
 
+In normal mode, fit the content inside the grid allocation using the base size, resize increments and aspect ratio in [WM_NORMAL_HINTS](https://xorg.freedesktop.org/archive/current/doc/xorg-docs/icccm/icccm.html#WM_NORMAL_HINTS_Property). Preserve the actual size for drawing and input. Increments take priority if they conflict with the ratio. Maximized and fullscreen windows fill their allocations.
+
 Use [normal hit-testing](wayland.md#input-hit-testing). Given the content’s top-left World edge `(L,T)` at its target placement, local coordinates at normal zoom are `(x−L,T−y)`. Send Surface-local pointer coordinates to Xwayland. Add the X11 top-left offset only when root coordinates are needed. Do not reapply animation offsets or rotation.
 
 For example, a parent at (960,540) in X11 and a menu at (1040,570) differ by (80,30). If the parent content begins at World (−400,900), the menu begins at (−320,870). Preserve the difference as the parent moves. Each camera draws and hit-tests that same placement.
@@ -66,7 +68,8 @@ For example, a parent at (960,540) in X11 and a menu at (1040,570) differ by (80
 1. On MapRequest, set the initial position and call `set_mapped(true)` without waiting for a buffer.
 2. Assign a WindowId on the first [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) serial association between a managed X11Surface and a wl_surface. The initial Wayland commit may arrive first. Require drawable content before rendering, accepting input or listing the Window in the Shell.
 3. On unmap, remove the presentation, focus, grabs and Surface association. Keep the ID on remap of the same X Window and associate the new Surface. Retire the ID on destroy or server disconnect. Reused XIDs must never revive stale operations.
-4. Manage transient dialogs. Exclude `override_redirect` menus and candidate windows from the grid and focus traversal. Draw and hit-test relative to the transient parent or the focused X11 window. Standalone popups without either anchor are not supported yet.
+4. Manage transient dialogs. Keep `override_redirect` menus and candidates out of the grid and focus traversal. Follow `WM_TRANSIENT_FOR` to a managed ancestor and use the same offset for rendering and input. Without a parent, prefer a window belonging to the same process as verified by XRes. If several match, use the focused one among them. Candidates from a separate IME process follow the focused X11 window. Omit popups without a known anchor.
+5. Route `_NET_ACTIVE_WINDOW` through the controlling X11 Seat. The WM's usual rules for restoring minimized windows, session locks and grabs apply.
 
 ## Input
 
@@ -85,14 +88,14 @@ Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to
 - After the same Seat switches focus from X11 to Wayland, pasting still works while the X11 source is valid. An X11 request to read a Wayland selection requires X11 focus and read access on the controlling Seat.
 - On handoff, lock or disconnection of the controlling Seat, or Xwayland exit, withdraw the offers published by the XWM. Never redirect old requests to a new Seat. Preserve selections owned by Wayland apps. Applications on a shared X server are not isolated from each other.
 
-**Prototype limitation**. Pasting a PNG of 64 KiB or more from Wayland into a GTK 3 X11 application can stall during incremental transfer (INCR). Smithay does not monitor property deletion on the InputOnly window used by GTK. The default build has this limitation. To compare with the [experimental Smithay fix](../../packaging/patches/smithay-xwm-incr.patch), run these commands at the repository root.
+**Secondary Seat limitation**. A Wayland GTK 3 client can send its copy request to a different Seat, leaving no image to paste into either X11 or Wayland apps ([#137](../../todo.md#調査と修正)).
+
+Incremental transfers (INCR) monitor property deletion on the InputOnly window that GTK 3 uses to receive large images. `run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply a [fix](../../packaging/patches/smithay-xwm-incr.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+
+Use the same script for direct builds. Plain `cargo build` omits the fix and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 
 ```sh
-smithay=$(mktemp -d)
-git clone https://github.com/Smithay/smithay "$smithay"
-git -C "$smithay" checkout --detach d54371145b17a8408d28ba9948af90f2887a9e36
-git -C "$smithay" apply "$PWD/packaging/patches/smithay-xwm-incr.patch"
-cargo build --locked -p axial --config "paths=[\"$smithay\"]"
+python3 packaging/cargo.py build --locked -p axial
 ```
 
 ### Japanese input

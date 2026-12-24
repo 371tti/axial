@@ -211,7 +211,7 @@ impl DesktopView<'_> {
     pub fn size_limits(&self, id: WindowId) -> Option<axial_management::SizeLimits> {
         let top = self.desktop.windows.get(&id)?;
         if let Toplevel::X11(_, x) = top {
-            let min = x.min_size().unwrap_or_default();
+            let min = x.min_size().or_else(|| x.base_size()).unwrap_or_default();
             let max = x.max_size().unwrap_or_default();
             let min = [min.w, min.h].map(|v| v.clamp(1, u16::MAX as i32) as u32);
             let max = [max.w, max.h].map(|v| {

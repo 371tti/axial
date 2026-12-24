@@ -57,6 +57,8 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 | クライアントからの ConfigureRequest | 寸法は共通の制約に通す。管理対象の絶対位置は WM が決める。受理しない場合も確定した X11 geometry を返す |
 | ConfigureNotify・遅い Buffer commit | X11 の実寸と描画内容を更新する。WM の目標を上書きしたり、同じ要求を送り直したりしない |
 
+通常サイズでは、グリッドで決めた枠の内側で [WM_NORMAL_HINTS](https://xorg.freedesktop.org/archive/current/doc/xorg-docs/icccm/icccm.html#WM_NORMAL_HINTS_Property) の基準寸法、リサイズの刻み、縦横比を考慮する。端末の文字や映像を引き伸ばさず、入力も実寸に合わせる。刻みと比率が両立しない場合は刻みを優先する。最大化・全画面では枠を埋める。
+
 入力は [通常のヒットテスト](wayland.md#入力位置の判定)を使う。目標配置でのコンテンツ左上を World の辺座標 `(L,T)` とすると、等倍時のローカル座標は `(x−L,T−y)`。Xwayland に渡すポインターは Surface ローカルのまま。X11 root 座標が必要なときだけ X11 側の左上を足す。補間中の表示位置や回転を重ねて適用しない。
 
 例として、親の X11 左上が (960,540)、メニューが (1040,570) なら差は (80,30)。親のコンテンツ左上が World の (−400,900) のとき、メニューの左上は (−320,870)。親が移動してもこの差を保ち、各カメラで同じ場所を描画・判定する。
@@ -66,7 +68,8 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 1. MapRequest で初期配置と `set_mapped(true)` を進める。ここで Buffer 到着を待つとマップできない。
 2. [xwayland-shell-v1](https://wayland.app/protocols/xwayland-shell-v1) の serial で X11Surface と wl_surface が関連付いた時点で、管理対象に WindowId を発行する。Wayland の初回 commit が先に届いていても同じように扱う。表示可能な内容が揃ってから描画・入力・Shell 一覧の対象にする。
 3. Unmap で表示、フォーカス、Grab、Surface の対応を外す。同じ X Window の再マップでは ID を維持し、新しい Surface に関連付ける。Destroy またはサーバー切断で ID を廃止する。XID の再利用で古い操作を復活させない。
-4. 一時ダイアログは管理対象とする。`override_redirect` のメニューや候補窓はグリッド配置やフォーカス巡回から外す。試作では transient の親を優先し、指定がなければフォーカス中の X11 Window からの相対位置で描画・入力判定する。親を特定できない独立したポップアップは未対応。
+4. 一時ダイアログは管理対象とする。メニューや候補窓などの `override_redirect` はグリッド配置やフォーカス巡回から外す。`WM_TRANSIENT_FOR` をたどって親の管理対象 Window を求め、描画と入力に同じ相対座標を使う。親の指定がなければ XRes で確認できた同一プロセスの Window を優先する。候補が複数ならその中のフォーカス先を使う。別プロセスの IME 候補窓などはフォーカス中の X11 Window を基準とする。基準を決められない場合は表示しない。
+5. アプリからの `_NET_ACTIVE_WINDOW` は X11 を操作する Seat からのアクティブ化要求として扱う。最小化からの復元、ロック中や Grab 中の制限は通常の WM の規則に従う。
 
 ## 入力
 
@@ -85,14 +88,14 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 - 同じ Seat で X11 から Wayland にフォーカスを移しても、X11 のコピー元が有効なら貼り付けられる。X11 から Wayland の選択を読むには、操作元 Seat に X11 フォーカスと読み取り権限が必要。
 - 別 Seat への引き継ぎ、操作元のロック・切断、Xwayland 終了時は、XWM が提示した選択を取り下げる。古い要求を新しい Seat に転送しない。Wayland アプリが所有する選択は消さない。同じ X サーバー内のアプリ同士は隔離されない。
 
-**試作時の制限**　Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の PNG を貼ると、分割転送（INCR）が止まる場合がある。GTK が受信に使う InputOnly Window で Smithay がプロパティ削除を監視していないため。通常のビルドはこの制限を含む。比較用の [Smithay 修正](../../packaging/patches/smithay-xwm-incr.patch) を試す場合はリポジトリ直下で次を実行する。
+**別 Seat での制限**　Wayland 版 GTK 3 で操作元と異なる Seat にコピーを要求し、画像を貼れない場合がある。受け手が Wayland アプリの場合も再現する（[#137](../../todo.md#調査と修正)）。
+
+GTK 3 が大きな画像の分割転送（INCR）に使う InputOnly Window のプロパティ削除を監視する。`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[修正](../../packaging/patches/smithay-xwm-incr.patch)を適用する。Cargo の共有キャッシュは変更しない。
+
+直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 
 ```sh
-smithay=$(mktemp -d)
-git clone https://github.com/Smithay/smithay "$smithay"
-git -C "$smithay" checkout --detach d54371145b17a8408d28ba9948af90f2887a9e36
-git -C "$smithay" apply "$PWD/packaging/patches/smithay-xwm-incr.patch"
-cargo build --locked -p axial --config "paths=[\"$smithay\"]"
+python3 packaging/cargo.py build --locked -p axial
 ```
 
 ### 日本語入力

@@ -89,7 +89,13 @@ impl ProtocolState {
 impl Toplevel {
     pub fn metadata(&self) -> (String, String) {
         if let Toplevel::X11(_, x) = self {
-            return (x.title(), x.class());
+            let class = x.class();
+            let app_id = if class.is_empty() {
+                x.instance()
+            } else {
+                class
+            };
+            return (x.title(), app_id);
         }
         with_states(self.wl_surface(), |states| {
             let attributes = states

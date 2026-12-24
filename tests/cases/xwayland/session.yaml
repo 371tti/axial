@@ -1,4 +1,4 @@
 headless: 1280x720
-seats: [alice, bob]
+seats: [seat0, bob]
 env:
   NO_AT_BRIDGE: "1"

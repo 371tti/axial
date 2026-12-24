@@ -49,7 +49,7 @@
 | `mcp-gtk` | GTK 4 での縮小時の初回クリックとドラッグ、等倍での連続移動、解放後のカメラ移動 |
 | `live-config` | Mod 押下中の反映保留、再起動が必要な項目の区別、シェーダーのコンパイル失敗後の表示維持 |
 | `seat-isolation` | 共有画面での独立したポインターとフォーカスの復帰、物理 Seat の追加・削除、予備枠が使用中のときの接続維持 |
-| `xwayland` | 2 Seat から異なる X11 Window へのクリック位置とキー、Xwayland 終了後の Wayland 入力。Xwayland、GTK 3、PyGObject が必要 |
+| `xwayland` | 2 Seat のクリックとキー、サイズ制約、全画面、最小化と再表示、サブメニュー、Wayland との大きな PNG・日本語・PRIMARY の転送、Xwayland 終了後の Wayland 入力。Xwayland、GTK 3、PyGObject が必要 |
 | `owned-layer` | 同じ Viewport の別 Seat が WMC を閉じられず、起動元からは入力・終了できること |
 | `wmc` | 独立した Seat で文字入力・コマンド名と PID の補完・プレビュー・確定・履歴の再編集ができること |
 
