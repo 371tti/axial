@@ -58,14 +58,23 @@ pub fn complete_command(
         return options(0, &["damage"]);
     }
     let mut target = args;
-    const BLUR_MODES: &[&str] = &["on", "off", "auto"];
+    let blur_options = |start: usize| {
+        let prefix = args[start..cursor].trim_start();
+        if let Some(super::BlurMode::Radius(px)) =
+            super::blur_mode(prefix.strip_suffix('p').unwrap_or(prefix))
+        {
+            options(start, &[&format!("{px}px")])
+        } else {
+            options(start, &["on", "off", "auto"])
+        }
+    };
     if matches!(command, "resize" | "place" | "blur") {
         let mut parser = super::Parser::new(args);
         if parser.window().is_ok() {
             target = &args[..parser.i];
             if command == "blur" && cursor > parser.i {
                 parser.ws();
-                return options(parser.i.min(cursor), BLUR_MODES);
+                return blur_options(parser.i.min(cursor));
             }
         } else {
             // Keep trailing arguments when completing a partial window search.
@@ -92,7 +101,7 @@ pub fn complete_command(
         candidate.range.end += offset;
     }
     if command == "blur" && target == args {
-        candidates.splice(..0, options(0, BLUR_MODES));
+        candidates.splice(..0, blur_options(0));
     }
     candidates
 }

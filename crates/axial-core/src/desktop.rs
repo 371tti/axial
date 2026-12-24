@@ -321,7 +321,7 @@ pub(super) struct BlurSettings {
 }
 
 impl BlurSettings {
-    const DEFAULT_RADIUS: u8 = 2;
+    const DEFAULT_RADIUS: u8 = 4;
 
     pub fn set(&mut self, window: Option<WindowId>, mode: BlurMode) {
         if let Some(id) = window {

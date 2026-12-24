@@ -1578,7 +1578,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let modified = server.desktop.draw(&layout)?;
-    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 2) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 4) if rects.as_ref() == [[11.,10.,4.,4.]])));
     // A forced window backdrop replaces the child's region. Pausing all blur
     // must preserve both the override and the client's committed state.
     use axial_management::BlurMode::*;
@@ -1589,7 +1589,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         (None, On, vec![6]),
         (Some(id), Off, vec![]),
         (Some(id), Auto, vec![3]),
-        (None, Auto, vec![2]),
+        (None, Auto, vec![4]),
     ] {
         server.desktop.blur.set(target, mode);
         let list = server.desktop.draw(&layout)?;
@@ -1637,7 +1637,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let panel = server.desktop.draw(&layout)?;
-    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 2) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 4) if rects.as_ref() == [[11.,10.,4.,4.]])));
     kde.unset(&child);
     child.commit();
     root.commit();

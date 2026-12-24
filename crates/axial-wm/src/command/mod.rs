@@ -48,6 +48,8 @@ fn blur_mode(value: &str) -> Option<BlurMode> {
         "on" => Some(BlurMode::On),
         "off" => Some(BlurMode::Off),
         _ => value
+            .strip_suffix("px")
+            .unwrap_or(value)
             .parse()
             .ok()
             .filter(|r| (1..=8).contains(r))
@@ -107,7 +109,7 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
         }
         PlanKind::Session(SessionCommand::DebugDamage)
     } else if verb == "blur" {
-        let usage = "Expected blur [<window>] on|off|auto|<1-8>";
+        let usage = "Expected blur [<window>] on|off|auto|1px–8px";
         let (target, value) = input[parser.i..]
             .trim_end()
             .rsplit_once(char::is_whitespace)
@@ -513,8 +515,9 @@ mod tests {
         let state = state();
         for (cmd, target, mode) in [
             ("blur 8", None, BlurMode::Radius(8)),
+            ("blur 6px", None, BlurMode::Radius(6)),
             ("blur off", None, BlurMode::Off),
-            ("blur #12 1", Some(12), BlurMode::Radius(1)),
+            ("blur #12 1px", Some(12), BlurMode::Radius(1)),
             (r##"blur "My app"#12 auto"##, Some(12), BlurMode::Auto),
         ] {
             let plan = resolve_execution(cmd, &state, Some(state.revision)).expect("blur");
@@ -526,6 +529,8 @@ mod tests {
         }
         for cmd in [
             "blur 0",
+            "blur 4vw",
+            "blur 9px",
             "blur #12 9",
             "blur #999 on",
             "blur #12off",
@@ -538,6 +543,9 @@ mod tests {
         let items = complete_command(input, input.len(), &state.windows, &[]);
         assert_eq!(items[0].reference, "auto");
         assert_eq!(&input[items[0].range.clone()], "a");
+        let input = "blur 6p";
+        let items = complete_command(input, input.len(), &state.windows, &[]);
+        assert_eq!(items[0].reference, "6px");
     }
 
     #[test]

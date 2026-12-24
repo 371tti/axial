@@ -27,9 +27,9 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 `settings` and the terminal command `axial info` share one regular window per Wayland display. `settings` restores the existing editor and keeps the current page. Close the window before switching configuration files.
 
-`blur [<target>] on|off|auto|<radius>` controls [background blur](guide/controls.md#wmc) across all Viewports for the current session. The radius is an integer from 1 to 8 output pixels.
+`blur [<target>] on|off|auto|<radius>` controls [background blur](guide/controls.md#wmc) across all Viewports for the current session. The radius is an integer from 1 to 8 output pixels. Both `6px` and `6` set the same radius.
 
-- Without a target, the radius applies to regions requested by apps and panels. `off` pauses all blur, including overrides. `on` resumes at the previous radius. A number resumes at that radius and `auto` resumes at the default of 2 px. Both preserve window overrides.
+- Without a target, the radius applies to regions requested by apps and panels. `off` pauses all blur, including overrides. `on` resumes at the previous radius. A number resumes at that radius and `auto` resumes at the default of 4 px. Both preserve window overrides.
 - With a target, `on` uses the session radius and a number sets a separate radius. Axial blurs the entire backdrop once, following the rounded window frame. `off` disables blur for that window. `auto` removes the override and restores the latest region committed by the app. Closing the window clears its override.
 
 `debug damage` toggles the [damage overlay](guide/testing.md#comparing-performance) on the physical Viewport where the panel opened. It starts off and does not persist across sessions.
