@@ -53,6 +53,11 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(16);
 const MAX_ATTEMPTS: u8 = 3;
 
+enum Front {
+    Debug(RenderTargetId),
+    Reuse(RenderTargetId),
+}
+
 #[derive(Default)]
 pub struct Options {
     pub rotations: std::collections::BTreeMap<String, OutputTransform>,
@@ -666,8 +671,8 @@ impl<W: WindowManager> Runtime<W> {
         list: &crate::draw::DrawList,
         time: f32,
         local: bool,
-        debug_front: Option<RenderTargetId>,
-    ) -> Result<()> {
+        front: Option<Front>,
+    ) -> Result<bool> {
         let destination = self
             .control
             .gpu_destination()
@@ -695,7 +700,18 @@ impl<W: WindowManager> Runtime<W> {
             list.cursor_start,
             world,
         );
-        frame.debug_front = debug_front;
+        match front {
+            Some(Front::Debug(id)) => frame.debug_front = Some(id),
+            Some(Front::Reuse(id))
+                if self.renderer.displays(id, frame.revision)
+                    && !WaylandControl::presentation_requested(
+                        list.visible.iter().chain(&list.previews),
+                    ) =>
+            {
+                return Ok(false);
+            }
+            _ => {}
+        }
         let regions = self
             .control
             .copy_regions(source, frame.revision, |old| frame.capture_damage(old));
@@ -707,7 +723,8 @@ impl<W: WindowManager> Runtime<W> {
             self.renderer
                 .read_regions(frame, time, (!local).then_some(regions.as_slice()))
                 .map(|_| ())
-        }
+        }?;
+        Ok(true)
     }
 
     fn capture_window(
@@ -1378,28 +1395,55 @@ impl<W: WindowManager> Runtime<W> {
                 let capture = local || copy.is_some();
                 let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {
-                    let scene = &mut self.desktop.viewport_mut(viewport).scene;
+                    let view = self.desktop.viewport_mut(viewport);
+                    let scene = &mut view.scene;
                     if locked || scene.camera != camera {
                         scene.composition = Default::default();
                         scene.camera = camera;
                     }
+                    // The available back buffer can lag behind the image on screen.
+                    let displayed = output
+                        .as_deref()
+                        .and_then(|kms| kms.front_target(output_id))
+                        .map(|slot| screens[output_id].targets[slot]);
                     let front = if scene.debug_damage
                         && !locked
                         && !local
                         && !gpu_copy
                         && (copy.is_none() || self.control.screenshot_only(source))
                     {
-                        output
-                            .as_deref()
-                            .and_then(|kms| kms.front_target(output_id))
-                            .map(|slot| screens[output_id].targets[slot])
+                        displayed.map(Front::Debug)
+                    } else if !capture
+                        && !offscreen_due
+                        && !locked
+                        && !animate
+                        && view.reasons == Damage::SURFACE
+                        && scene.same_surfaces(&list)
+                    {
+                        // Headless output draws into a single image.
+                        displayed
+                            .or_else(|| output.is_none().then_some(target))
+                            .map(Front::Reuse)
                     } else {
                         None
                     };
                     self.submit_image(source, target, &list, time, local, front)
                 });
+                // An unchanged output also yields its turn to other screens and captures.
+                last_offscreen = offscreen_due;
+                if !offscreen_due {
+                    next_screen = (screen_id + 1) % screens.len();
+                }
                 match submission {
-                    Ok(()) => {
+                    Ok(false) => {
+                        // Leaving callbacks on the surfaces lets the idle scheduler pace them.
+                        self.desktop.viewport_mut(viewport).reasons = Damage::empty();
+                        screens[screen_id].dirty = false;
+                        if let Some(csv) = &mut self.stats_csv {
+                            csv.inspect(viewport, layout_time, draw_time)?;
+                        }
+                    }
+                    Ok(true) => {
                         let view = self.desktop.viewport_mut(viewport);
                         let mut reasons = view.reasons;
                         if capture {
@@ -1434,7 +1478,6 @@ impl<W: WindowManager> Runtime<W> {
                         } else {
                             None
                         };
-                        last_offscreen = offscreen_due;
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
                         }
@@ -1455,7 +1498,6 @@ impl<W: WindowManager> Runtime<W> {
                             self.control
                                 .begin_previews(screen_id, &list.previews, &callbacks.due);
                             screens[screen_id].dirty = animate;
-                            next_screen = (screen_id + 1) % screens.len();
                             next_frame = now + interval;
                         }
                         gpu = Some(Submission {

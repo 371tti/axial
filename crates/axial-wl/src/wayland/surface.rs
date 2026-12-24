@@ -706,6 +706,20 @@ impl WaylandControl {
         })
     }
 
+    pub fn presentation_requested<'a>(mut surfaces: impl Iterator<Item = &'a WlSurface>) -> bool {
+        surfaces.any(|s| {
+            with_states(s, |states| {
+                !states
+                    .cached_state
+                    .get::<Changes>()
+                    .current()
+                    .feedback
+                    .callbacks
+                    .is_empty()
+            })
+        })
+    }
+
     pub fn begin_frame(&mut self, output: usize, visible: HashSet<WlSurface>) {
         let frames = &mut self.frames[output];
         assert!(

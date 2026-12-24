@@ -902,6 +902,11 @@ impl Renderer {
             .revision = None;
     }
 
+    pub fn displays(&self, target: RenderTargetId, revision: Revision) -> bool {
+        let image = &self.targets[&target];
+        image.revision == Some(revision) && image.marks.is_none()
+    }
+
     pub fn render(&mut self, frame: Frame<'_>, time: f32) -> Result<()> {
         self.submit(frame, time, None).map(|_| ())
     }

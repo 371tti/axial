@@ -15,6 +15,8 @@ To draw another Viewport’s outline and name while Mod is held, sample both cam
 - A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true or while another Viewport’s moving outline or cursor can affect the display.
 - State changes after Submit set Dirty again.
 - A failed Submit or KMS Commit must not lose redraw demand. Bound retry intervals and attempts.
+- For surface-only updates with unchanged normal and thumbnail membership, compare the composition revision after occlusion culling with the image currently on display. If they match, skip GPU submission and PageFlip and pace Frame Callbacks using the idle rules. Check the active scanout buffer on physical outputs and the output’s render target in headless mode.
+- Keep the regular submission path for capture, pending Presentation Feedback, lock screens, animations, and drawing or clearing `debug damage` marks.
 - When only Frame Callbacks remain on unchanged content, use the output refresh interval since the last notification, subject to thumbnail throttling. Use the shortest interval across physical outputs displaying the Surface. Skip GPU submission and PageFlip. Pending redraw or presentation takes precedence. An idle callback never signals successful Presentation Feedback or Buffer Release.
 - Do not keep rendering for callbacks belonging only to hidden Surfaces.
 

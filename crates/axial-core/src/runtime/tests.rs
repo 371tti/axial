@@ -2283,6 +2283,26 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123), (2, 125)]);
 
+    // An unchanged front can stay on screen even if the back image is stale.
+    // Requesting presentation for the same pixels must still reach a real flip.
+    let wait_gpu = |renderer: &mut Renderer| -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(3);
+        while renderer.poll_completion()?.is_none() {
+            if Instant::now() > until {
+                return Err("GPU timeout".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    };
+    let submit = |rt: &mut Runtime<FixedLayout>, target, front| {
+        rt.submit_image(CaptureSource::Physical(0), target, &list, 0., false, front)
+    };
+    let [front, back] = TARGETS;
+    assert!(submit(&mut server, front, None)?);
+    wait_gpu(&mut server.renderer)?;
+    assert!(!submit(&mut server, back, Some(Front::Reuse(front)))?);
+
     // A superseded commit is discarded even if its replacement has no feedback.
     let clock: WpPresentation = registry.bind(client.globals["wp_presentation"], 2, &qh, ());
     clock.feedback(&root, &qh, 1);
@@ -2291,6 +2311,8 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     clock.feedback(&root, &qh, 2);
     root.commit();
     sync(&mut client, &mut server)?;
+    assert!(submit(&mut server, back, Some(Front::Reuse(front)))?);
+    wait_gpu(&mut server.renderer)?;
     server.control.begin_frame(0, list.visible.clone());
     server.control.queue_flip(0);
     server
@@ -2383,13 +2405,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     assert_eq!(client.releases, released + 1);
-    let until = Instant::now() + Duration::from_secs(3);
-    while server.renderer.poll_completion()?.is_none() {
-        if Instant::now() > until {
-            return Err("GPU timeout".into());
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_gpu(&mut server.renderer)?;
     let list = server.desktop.draw(&layout)?;
     let pixels = server.renderer.render_offscreen(
         &mut source_state,

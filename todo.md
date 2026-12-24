@@ -64,7 +64,8 @@
 
 - [ ] **#117 P1 アイドル時の消費電力**
   - [x] [静止と通知のみを比較](docs/jp/damage-benchmarks.md#occlusion-shm)。ヘッドレスでどちらも GPU 提出なし。静止は起床なし、通知のみは Wayland と期限で起床。
-  - [ ] `damage-occluded` で描画 0 件でも残る GPU 提出を調べる。Frame Callback・表示完了・取得・同期を維持して省略できる範囲と効果を確認する。
+  - [x] **空の提出を省略**　通常の Surface 更新で表示中の画像と合成結果が同じ世代なら、既存のアイドル通知を使う。[完全遮蔽・部分遮蔽の比較](docs/jp/damage-benchmarks.md#skip-empty-submit)
+  - [ ] **実機**　Edge を Axial Settings で覆い、Presentation Feedback の有無、GPU 提出と PageFlip、再露出、複数画面、Explicit Sync を確認する。提出数の計測中は `debug damage` をオフにする。
   - [ ] 実機で #84・#94 と同じ条件で静止時の平均 W と操作再開時の初回表示遅延を比較する。入力・取得・アニメーションの再開を落とさない。
 
 - [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](crates/axial-core/src/runtime.rs)・[同期条件](docs/jp/buffers.md)
