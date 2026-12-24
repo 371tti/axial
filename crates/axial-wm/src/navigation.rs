@@ -84,30 +84,43 @@ fn boundary_carry(
     let near = |r| (edge(r, axis, -dir) - start) * sign;
     let far = |r| (edge(r, axis, dir) - start) * sign;
     let width = source.size()[axis];
+    let span = i128::from(width);
     let mut strip = Vec::new();
     let mut corner = None;
     for (i, r) in windows {
+        let ahead = far(r);
+        if ahead <= -span {
+            continue;
+        }
         if overlaps(source, r, cross) {
-            if far(r) > -i128::from(width) {
-                strip.push((i, r));
-            }
-        } else if (r.end()[cross] == lo || r.origin()[cross] == hi) && overlaps(source, r, axis) {
-            // First line up the leading edges, then bring the trailing edge
-            // to the same corner. Keep the seams between adjacent windows.
-            let ahead = far(r);
-            let distance = if ahead > 0 {
+            strip.push((i, r));
+        } else if (r.end()[cross] == lo || r.origin()[cross] == hi) && near(r) <= 0 {
+            // From a single shared corner, slide back to the first aligned edge.
+            let distance = if near(r) == 0 {
+                span.min(ahead)
+            } else if ahead > 0 {
                 ahead
             } else {
-                ahead + i128::from(width)
+                ahead + span
             };
             corner = Some(corner.map_or(distance, |d: i128| d.min(distance)));
         }
     }
     strip.sort_unstable_by_key(|&(_, r)| near(r));
-    let distance = strip.first().map(|&(_, r)| near(r)).or(corner)?;
+    let mut distance = strip.first().map(|&(_, r)| near(r)).or(corner)?;
+    if distance < 0 {
+        // Clear overlapping windows until the whole source fits at a grid stop.
+        distance = 0;
+        for &(_, r) in &strip {
+            if near(r) >= distance {
+                break;
+            }
+            distance = distance.max(geometry::grid_line(far(r) + span, 1, grid));
+        }
+    }
     if distance != 0 {
         let cells = distance / i128::from(grid);
-        if cells <= 0 {
+        if cells == 0 {
             return None;
         }
         let mut delta = [0; 2];
@@ -465,7 +478,20 @@ mod tests {
         assert_eq!(swap.target, rect(20, 0, 20, 20));
         assert_eq!(swap.group, [(1, rect(-20, 0, 40, 20))]);
         assert!(step(plan.target, rect(0, 0, 20, 10)).is_none());
-        assert!(step(plan.target, rect(-10, 0, 20, 20)).is_none());
+    }
+
+    #[test]
+    fn swap_leaves_an_overlap_at_the_first_gap_that_fits_on_the_grid() {
+        let source = rect(0, 0, 20, 20);
+        let row = [
+            rect(90, 0, 20, 20),
+            rect(0, 0, 23, 20),
+            rect(45, 10, 18, 20),
+        ];
+        let plan = boundary_carry(source, row.into_iter().enumerate(), 0, 1, 10)
+            .expect("the first gap is too small after snapping, the next fits exactly");
+        assert_eq!(plan.target, rect(70, 0, 20, 20));
+        assert!(plan.group.is_empty());
     }
 
     #[test]
@@ -486,8 +512,8 @@ mod tests {
             let b = tile(0, 40, 0);
             let a = tile(40, 20, 0);
             let step = |r, i, d| boundary_carry(r, [b, a].into_iter().enumerate(), i, d, 10);
-            let mut c = tile(0, 20, 20);
-            for x in [20, 40, 60] {
+            let mut c = tile(-20, 20, 20);
+            for x in [0, 20, 40, 60] {
                 let plan = step(c, axis, dir).expect("next side corner");
                 assert!(plan.group.is_empty());
                 c = plan.target;
@@ -499,6 +525,17 @@ mod tests {
                 }
             }
             assert!(step(c, axis, dir).is_none());
+            assert_eq!(
+                step(c, axis, -dir).expect("return along A").target,
+                tile(40, 20, 20)
+            );
+            assert_eq!(
+                step(c, 1 - axis, -1).expect("turn around A").target,
+                tile(60, 20, 0)
+            );
+            let plan = step(tile(10, 20, 0), axis, dir).expect("clear B and A");
+            assert_eq!(plan.target, tile(60, 20, 0));
+            assert!(plan.group.is_empty());
         }
     }
 

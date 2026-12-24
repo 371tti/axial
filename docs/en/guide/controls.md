@@ -87,9 +87,10 @@ In the last two rows, C completely covers B. Add **Shift** to skip B and select 
 
 Use **Mod + Ctrl + Shift + arrow** to approach a neighbor or trade places with it. With A focused, press Right to do the following.
 
-1. **Gap ahead** — A stops just before the nearest window B. Press again to try a swap.
-2. **Shared edge** — A swaps with a neighboring region of matching height. B and C can form that region together. If the edges do not line up, A stays put.
-3. **Nothing ahead** — A aligns its right edge with that of a window touching it above or below. Press again to bring A’s left edge to that point so only the corners touch.
+1. **Overlap** — Only A moves. It stops at the first free space to the right that fits the entire window.
+2. **Gap ahead** — A stops just before the nearest window B. Press again to try a swap.
+3. **Shared edge** — A swaps with a neighboring region of matching height. B and C can form that region together. If the edges do not line up, A stays put.
+4. **Nothing ahead** — A aligns its right edge with that of a window touching it above or below. Press again so only the corners touch. From the last position in the diagram, press Left to return above B or Down to move alongside B on the right.
 
 The same rules apply in every direction. Focus stays on A. The camera stays put if A still fits on screen. Minimized, maximized and fullscreen windows do not participate.
 

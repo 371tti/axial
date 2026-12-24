@@ -72,7 +72,7 @@ Choose [automated checks](guide/testing.md#automated-verification) and [display 
 - Alpha 0, translucent compositing, draw order, and sRGB output match reference values.
 - Do not continue unnecessary GPU Submissions on a static screen.
 - View the same Window from two Viewports: Window movement affects both, while Camera movement affects only its target. Preserve this rule after maximizing or entering fullscreen.
-- In the [Swap example](guide/controls.md#swap), swapping right then left restores every Window to its original position. With A overlapping B, moving right places only A beyond D. The Camera stays still whenever A fits inside the current Viewport at normal zoom.
+- In the [Swap example](guide/controls.md#swap), swapping right then left restores every Window to its original position. With A overlapping B, moving right places only A beyond D. If a gap between B and D can fit A, it stops there. From the corner in the last diagram, Left moves A above B and Down moves A to the right of B. The Camera stays still whenever A fits inside the current Viewport at normal zoom.
 - Continuous operations during interpolation do not cause visual jumps. The final Rect and input hit-testing match with or without animation. The final state is displayed.
 - Resource use remains bounded under excessive Client submissions and allocation failures.
 - Do not reuse a ScanningOut / Queued Target after a failed KMS Commit.

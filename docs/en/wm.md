@@ -191,11 +191,12 @@ Keyboard resize treats horizontal and vertical axes independently and fixes the 
 
 A Window ahead must overlap the focused Window’s vertical span for a horizontal move, or its horizontal span for a vertical move, by a positive length. A single shared corner does not count as a shared edge. Apply only the first matching rule.
 
-1. **The leading edge touches a neighbor.** Try to swap with the adjacent region. If the swap fails, stay in place.
-2. **There is a gap ahead.** Move until the leading edge touches the first Window ahead. Check for a swap on the next input.
-3. **There is no Window ahead.** Each Window touching a side parallel to the movement contributes its own stopping point. Align the two leading edges. From that position, another step in the same direction aligns the moving Window’s trailing edge with the neighbor’s leading edge so only their corners touch. Keep the boundaries between neighboring Windows in the same row or column. Stay in place if there is no candidate.
+1. **The focused Window overlaps another Window.** Move only the focused Window in the requested direction. Skip narrow gaps and stop at the first grid position where the whole Window fits without overlapping another normal Window.
+2. **The leading edge touches a neighbor.** Try to swap with the adjacent region. If the swap fails, stay in place.
+3. **There is a gap ahead.** Move until the leading edge touches the first Window ahead. Check for a swap on the next input.
+4. **There is no Window ahead.** Align the leading edge, then the trailing edge, with the leading edge of a Window touching the moving Window’s side. From a single shared corner, sliding along either adjoining side stops at the first alignment of the near or far edges. Keep the boundaries between neighboring Windows in the same row or column. Stay in place if there is no candidate.
 
-If another normal Window already overlaps the target, stay in place. For an off-grid edge or corner, stop at the last grid line before crossing it.
+When closing a gap or aligning corners, stop at the last grid line before crossing an off-grid edge.
 
 **Swap region.** Extend a rectangle from the leading edge of the focused Window, keeping the length of that edge fixed. Choose the first rectangle whose four sides are fully covered by edges of Windows inside it and whose perimeter cuts through no Window. Several Windows may form one side. Interior gaps are allowed. Advance the focused Window by the depth of the region. Move all Windows inside back by the width of the focused Window (height for vertical moves). Both distances must be whole grid steps. Preserve sizes, relative positions within the group, stacking order and focus.
 
