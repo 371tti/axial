@@ -38,7 +38,8 @@ def test(axial):
 
     mcp.call("wmc", observation_id=observe()["observation_id"], command=f"move {target}")
     open_panel()
-    act(text("resi"), key("Tab"), text(f"pid:{app.pid}"), key("Tab"), text(" 50vw 100vh"))
+    act(text("resi"), key("Down"), key("Escape"), key("Down"), key("Enter"),
+        text(f"pid:{app.pid}"), key("Up"), key("Tab"), text("50vw 100vh"))
     assert size() == [400, 320], size()
     act(key("Enter"))
     axial.wait_until(lambda: size() == [600, 800])
@@ -50,6 +51,6 @@ def test(axial):
     open_panel()
     observer.wmc(f"minimize {target}")
     axial.wait_until(lambda: observer.windows()["windows"][0]["minimized"])
-    act(text("settings"), key("Enter"))
+    act(text("sett"), key("Ctrl", "P"), key("Ctrl", "N"), text("ings"), key("Enter"))
     axial.wait_until(lambda: observe()["camera"]["focused_window"] == win["id"])
     mcp.close()

@@ -21,8 +21,9 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 `info <target>` displays a snapshot in the palette without moving, restoring or focusing the window. Apply refreshes the details and Cancel returns to the prompt. Closing the target dismisses its details.
 
+- **Protocol** identifies Wayland or Xwayland. For Xwayland, window and surface totals cover the same Xwayland server.
 - **Viewports** lists the cameras whose bounds at the target zoom overlap the window, regardless of occlusion. Minimized windows and locked physical outputs are excluded.
-- **Focused by** lists the Seats that retain this window as their focus behind the panel. **Input owner** identifies the Seat handling shared input for this Wayland connection. If only one device is shared, the label specifies keyboard or pointer. **Seat policy** shows whether automatic detection or a [per-app override](guide/settings.md#single-seat-apps) applied when the client connected.
+- **Focused by** lists the Seats that retain this window as their focus behind the panel. **Input owner** identifies the Seat handling shared input for this Wayland connection. If only one input type is shared, the label specifies keyboard, pointer or text input. **Seat policy** shows whether automatic detection or a [per-app override](guide/settings.md#single-seat-apps) applied when the client connected.
 - The connecting process supplies the PID and executable identity. Window and Surface counts cover the Wayland connection. Buffer size refers to the target's root Surface. Core returns these details only on request over the private pipe.
 
 `settings` and the terminal command `axial info` share one regular window per Wayland display. `settings` restores the existing editor and keeps the current page. Close the window before switching configuration files.
@@ -68,14 +69,15 @@ Axial uses the same precedence in the default `wmc.yaml` for the font for name t
 
 ## WMC Input
 
-All bindings below can be changed in `wmc.yaml`. Key behavior remains the same while completion candidates are displayed.
+All bindings below can be changed in `wmc.yaml`. Highlighting a suggestion with the arrow keys preserves the draft.
 
 | Default key | Action |
 |---|---|
-| ↑ / ↓ | Load older / newer history into the input field |
+| ↑ / ↓ | Highlight a suggestion. Browse history when pressing ↑ on an empty prompt, browsing history already or seeing no suggestions |
+| Ctrl + P / Ctrl + N | Always recall older / newer commands. Moving past the newest restores the draft |
 | Tab / Shift + Tab | Apply next / previous completion candidate |
-| Enter | Apply the preview or refresh the displayed window details |
-| Esc | Return from details to the prompt or close the prompt without applying |
+| Enter | Insert the highlighted suggestion like Tab. Otherwise apply the preview or refresh the displayed window details |
+| Esc | Clear the highlight, return from details to the prompt or close the prompt without applying |
 | Ctrl + A | Select all |
 | Ctrl + C / X / V | Copy / cut / paste |
 | Ctrl + Z / Y | Undo / redo input editing |

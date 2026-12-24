@@ -113,9 +113,7 @@ impl WaylandControl {
     /// Only the peer of this socket may intercept physical input or send virtual keys.
     /// Applications on the listening socket only see text-input-v3.
     pub fn input_method_socket(&mut self, index: usize) -> io::Result<OwnedFd> {
-        let socket = self.owned_socket(index, SeatRole::InputMethod)?;
-        self.state.text.with_ime = true;
-        Ok(socket)
+        self.owned_socket(index, SeatRole::InputMethod)
     }
 
     // The input method follows the application focus. It must not trap the
@@ -135,7 +133,8 @@ pub(super) fn blocks_focus(keyboard: &super::KeyboardHandle<ProtocolState>) -> b
 }
 
 impl InputMethodHandler for ProtocolState {
-    fn new_popup(&mut self, popup: PopupSurface) {
+    fn new_popup(&mut self, mut popup: PopupSurface) {
+        self.text.popup_created(&mut popup);
         self.popup_repositioned(popup.clone());
         if self.popups.track_popup(popup.into()).is_err() {
             eprintln!("axial: input method popup has no live parent");

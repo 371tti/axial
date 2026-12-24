@@ -3249,11 +3249,12 @@ mod text_input {
 
     #[test]
     fn commit_targets_only_the_enabled_field_on_the_selected_seat() -> Result<()> {
-        check_field(false)?;
-        check_field(true)
+        check_field(false, false)?;
+        check_field(true, false)?;
+        check_field(true, true)
     }
 
-    fn check_field(with_ime: bool) -> Result<()> {
+    fn check_field(with_ime: bool, projected: bool) -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wayland");
         let socket = ListeningSocket::bind_absolute(path.clone())?;
@@ -3278,7 +3279,9 @@ mod text_input {
         };
         let manager: TextManager =
             registry.bind(client.globals["zwp_text_input_manager_v3"], 1, &qh, ());
-        let seat: wl_seat::WlSeat = registry.bind(client.seats[1], 5, &qh, ());
+        let wire = if projected { 0 } else { 1 };
+        let seat: wl_seat::WlSeat = registry.bind(client.seats[wire], 5, &qh, ());
+        let _keyboard = seat.get_keyboard(&qh, ());
         let field = manager.get_text_input(&seat, &qh, ());
         let comp: wl_compositor::WlCompositor =
             registry.bind(client.globals["wl_compositor"], 5, &qh, ());
@@ -3293,6 +3296,7 @@ mod text_input {
             })
             .expect("test commits the focused surface");
         server.select_seat(1);
+        assert_eq!(server.claim_input(&surface, 0), Ok(projected.then_some(0)));
         server.focus(Some(surface.clone()));
         field.enable();
         sync(&mut server, &mut client)?;
@@ -3300,12 +3304,14 @@ mod text_input {
         field.commit();
         sync(&mut server, &mut client)?;
         server.select_seat(0);
-        server.focus(Some(surface));
+        if !projected {
+            server.focus(Some(surface.clone()));
+        }
         assert!(server.commit_text("wrong seat".into()).is_err());
         server.select_seat(1);
         if let Some((peer, method)) = &ime {
             method.set_preedit_string("あ".into(), 3, 3);
-            method.commit(1);
+            method.commit(2);
             peer.flush()?;
             server.dispatch();
             assert!(server.commit_text("preedit".into()).is_err());
@@ -3313,7 +3319,7 @@ mod text_input {
             peer.flush()?;
             server.dispatch();
             assert!(server.commit_text("pending".into()).is_err());
-            method.commit(1);
+            method.commit(2);
             peer.flush()?;
             sync(&mut server, &mut client)?;
             assert_eq!(client.text.remove(0).0.as_deref(), Some("亜"));
@@ -3325,6 +3331,30 @@ mod text_input {
         sync(&mut server, &mut client)?;
         assert_eq!(client.text, [(Some(message.into()), 1)]);
         assert!(server.commit_text("disabled".into()).is_err());
+        if let Some((peer, method)) = ime.filter(|_| projected) {
+            // A single keyboard can change owners. Its previous IME must not
+            // block or write to the new owner's field, even with edits in flight.
+            field.enable();
+            field.commit();
+            sync(&mut server, &mut client)?;
+            method.commit_string("previous field".into());
+            method.commit(2);
+            method.commit_string("stale".into());
+            peer.flush()?;
+            server.dispatch();
+            server.select_seat(0);
+            assert_eq!(server.claim_input(&surface, 1), Ok(Some(1)));
+            server.focus(Some(surface));
+            field.enable();
+            field.commit();
+            sync(&mut server, &mut client)?;
+            method.commit(4);
+            peer.flush()?;
+            server.dispatch();
+            server.commit_text("new owner".into())?;
+            sync(&mut server, &mut client)?;
+            assert_eq!(client.text[1..], [(Some("new owner".into()), 4)]);
+        }
         Ok(())
     }
 }

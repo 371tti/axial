@@ -219,7 +219,15 @@ impl Clients {
             }
         }
         if let Some(module) = &self.im_module {
-            cmd.env("GTK_IM_MODULE", module).env("QT_IM_MODULE", module);
+            cmd.env("QT_IM_MODULE", module);
+            if module == "fcitx" {
+                // Prefer seat-aware text-input-v3 on Wayland. Keep the Fcitx
+                // module for Qt on X11 and XIM for other X11 applications.
+                cmd.env("GTK_IM_MODULE", "")
+                    .env("QT_IM_MODULES", "wayland;fcitx");
+            } else {
+                cmd.env("GTK_IM_MODULE", module);
+            }
         }
     }
 
@@ -440,7 +448,7 @@ mod tests {
                test -z "${DISPLAY+x}${WAYLAND_SOCKET+x}" &&
                test "$XDG_CURRENT_DESKTOP" = Axial &&
                test -z "${VSCODE_IPC_HOOK_CLI+x}${XDG_ACTIVATION_TOKEN+x}" &&
-               test "$GTK_IM_MODULE:$QT_IM_MODULE" = fcitx:fcitx &&
+               test "$GTK_IM_MODULE:$QT_IM_MODULE:$QT_IM_MODULES" = ":fcitx:wayland;fcitx" &&
                test "$1" = 'one argument'"#
                 .into(),
             "client".into(),

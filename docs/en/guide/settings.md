@@ -408,8 +408,8 @@ On **Keyboard**, select **Choose** to browse the system XKB registry. Search by 
 
 - For a Japanese keyboard, use `keyboard.layout: jp` and `model: jp106`. An English layout example is `us` and `pc105`. The default repeat starts after a 600 ms hold and repeats 25 times per second. Set `repeat_rate: 0` to disable it.
 - With the default `ime: fcitx5`, `gdbus` passes a separate Wayland connection for each seat to Fcitx5 on the session bus. D-Bus starts Fcitx5 if needed. If the TTY has no session bus, prefix the launch command with `dbus-run-session --`.
-- GTK and Qt applications launched by Axial receive `GTK_IM_MODULE=fcitx` and `QT_IM_MODULE=fcitx`. Install Fcitx5, Mozc, and the input modules for each application, then add Mozc as an Fcitx5 input method. `ime: ibus` sets `ibus` for both. `ime: inherit` inherits the launcher's environment.
-- To keep local and RD input modes separate, set **Share Input State** to **No** (`ShareInputState=No`) in Fcitx5. [Per-seat composition](../wayland.md#ime-seat) requires the application to enable `text-input-v3` on the seat in use. With the GTK or Qt `fcitx` module, the application and Fcitx5 manage the input state directly.
+- Add Mozc to Fcitx5. To prefer Wayland text input, Axial sets `GTK_IM_MODULE` to an empty value and sets `QT_IM_MODULES=wayland;fcitx`. It retains `QT_IM_MODULE=fcitx` for older Qt versions. `ime: ibus` sets `ibus` for both. `ime: inherit` inherits the launcher's environment.
+- To keep local and RD input modes separate, set **Share Input State** to **No** (`ShareInputState=No`) in Fcitx5. [Per-seat composition](../wayland.md#ime-seat) requires the application to enable `text-input-v3` on the seat in use. If a Qt app accepts Japanese input only on the primary seat, add it to [Single-seat applications](#single-seat-apps) and restart it. For XIM or direct `fcitx` modules, the app and Fcitx5 manage input state.
 - In a terminal, briefly press `a` and verify that one character is entered. Then press the Fcitx5 toggle key (for example, Halfwidth/Fullwidth or Ctrl + Space), type `nihon`, press Space, then Enter to commit “日本”.
 
 ## Launching the Shell and Applications

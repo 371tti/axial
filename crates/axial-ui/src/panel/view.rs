@@ -40,7 +40,9 @@ impl Panel {
                 .text_size(13_f32)
                 .text_color(c.on_surface_variant);
             if width > 520. {
-                if self.live && self.plan.with(Result::is_ok) {
+                if self.highlight().is_some() {
+                    hints = hints.child(key(Action::Apply)).child("Complete");
+                } else if self.live && self.plan.with(Result::is_ok) {
                     hints = hints
                         .child(key(Action::Apply))
                         .child(if self.info.get().is_some() {
@@ -155,7 +157,7 @@ impl Panel {
         }
         let state = self.state.get();
         let items = self.candidates.get();
-        let selected = memo(move || self.cycle.with(|c| c.as_ref().map(|(_, i)| *i)));
+        let selected = memo(move || self.cycle.with(|c| c.as_ref().map(|choice| choice.index)));
         let c = color_scheme();
         let preview = self.config.with(|cfg| cfg.preview);
         let empty = items.is_empty();
@@ -196,7 +198,7 @@ impl Panel {
                 list = list.child(
                     candidate(&state, item, move || selected.get() == Some(i), c)
                         .node_ref(rows[i])
-                        .on_click(move |_| self.pick(Some(i), false)),
+                        .on_click(move |_| self.pick(Some(i), false, false)),
                 );
             }
             effect(move || {

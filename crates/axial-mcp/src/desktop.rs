@@ -279,6 +279,7 @@ impl Desktop {
         first: Call,
     ) -> Result<()> {
         let mut first = Some(first);
+        let mut held = Vec::new();
         'calls: loop {
             let (request, mut reply) = if let Some(call) = first.take() {
                 call
@@ -366,6 +367,7 @@ impl Desktop {
                     let (id, plan) = act.plan(
                         self.work.as_ref().context("no work viewport")?.size,
                         host.timing.cursor_duration_ms,
+                        &held,
                         &mut failed_index,
                     )?;
                     failed_index = 0;
@@ -384,14 +386,21 @@ impl Desktop {
                         break;
                     }
                     let text = matches!(events, actions::Step::Text(_));
-                    let outcome =
-                        timeout(Duration::from_secs(3), actions::send(seat, events, &reply)).await;
+                    let hold = match &events {
+                        actions::Step::Input(_, hold) => *hold,
+                        _ => Duration::ZERO,
+                    };
+                    let outcome = timeout(
+                        Duration::from_secs(3) + hold,
+                        actions::send(seat, events, &mut held, &mut reply),
+                    )
+                    .await;
                     match outcome {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
                             let rejected = text && !e.is::<std::io::Error>();
                             let _ = reply.send(action_error(i, i, e));
-                            if rejected {
+                            if rejected && held.is_empty() {
                                 continue 'calls;
                             }
                             return Ok(());
@@ -402,7 +411,14 @@ impl Desktop {
                         }
                     }
                 }
-                let _ = reply.send(Reply::structured(json!({"completed":count})));
+                if reply
+                    .send(Reply::structured(json!({"completed":count})))
+                    .is_err()
+                    && !held.is_empty()
+                {
+                    // A cancelled caller may never send the matching key-up.
+                    return Ok(());
+                }
                 continue;
             }
             let (source, region, deadline) = match self.region(host, &request.name, args) {

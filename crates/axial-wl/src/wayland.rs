@@ -398,8 +398,6 @@ impl SeatHandler for ProtocolState {
         let client = focused
             .filter(|t| self.destination(&t.0, seat).is_some())
             .and_then(|t| t.0.client());
-        self.text
-            .focus(seat, focused.filter(|_| client.is_some()).map(|t| &t.0));
         if let Some(server) = &mut self.x11 {
             server.focus_selection(seat, client.as_ref() == Some(&server.client), &self.display);
         }
@@ -578,7 +576,7 @@ impl WaylandControl {
         workspace::register(&handle);
         foreign::register(&handle);
         idle::register(&handle);
-        smithay::wayland::text_input::TextInputManagerState::new::<ProtocolState>(&handle);
+        text::register(&handle);
         keystate::register(&handle);
         warp::register(&handle);
         smithay::wayland::pointer_gestures::PointerGesturesState::new::<ProtocolState>(&handle);

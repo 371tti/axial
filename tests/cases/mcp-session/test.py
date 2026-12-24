@@ -14,6 +14,8 @@ def test(axial):
         return mcp.call("observe")["observation_id"]
 
     first = begin()
+    down = dict(op="key", keys=["Shift"], state="down")
+    mcp.call("act", observation_id=first, actions=[down])
     mcp.call("finish", unexpected=True, reject=True)
     assert not released()
     mcp.call("finish")
@@ -27,6 +29,8 @@ def test(axial):
     assert not last["changed"]
     axial.wait_until(released)
     mcp.call("observe", reject=True)
-    assert begin() != last["observation_id"]
+    third = begin()
+    assert third != last["observation_id"]
+    mcp.call("act", observation_id=third, actions=[down, dict(down, state="up")])
     mcp.close()
     axial.wait_until(released)

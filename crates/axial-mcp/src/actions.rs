@@ -28,6 +28,15 @@ enum Mouse {
     Middle,
 }
 
+#[derive(Default, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum KeyState {
+    #[default]
+    Tap,
+    Down,
+    Up,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
@@ -48,6 +57,10 @@ enum Action {
         #[serde(default = "one")]
         #[schemars(range(min = 1, max = 2))]
         count: u8,
+        /// Hold a single button press for this many milliseconds.
+        #[serde(default)]
+        #[schemars(range(max = 10000))]
+        duration_ms: u16,
     },
     Drag {
         #[schemars(length(min = 2, max = 100))]
@@ -61,10 +74,16 @@ enum Action {
         #[schemars(range(min=-1000,max=1000))]
         dy: i16,
     },
-    /// One ordinary key (A, Enter, Left, F1, etc.) plus optional Ctrl, Alt, Shift or Super.
+    /// Press in order, release in reverse. Down persists until up.
     Key {
         #[schemars(length(min = 1, max = 5))]
         keys: Vec<String>,
+        #[serde(default)]
+        state: KeyState,
+        /// Tap only. Zero releases immediately.
+        #[serde(default)]
+        #[schemars(range(max = 10000))]
+        duration_ms: u16,
     },
 }
 fn one() -> u8 {
@@ -72,17 +91,24 @@ fn one() -> u8 {
 }
 
 pub enum Step {
-    Input(Vec<Input>),
+    Input(Vec<Input>, Duration),
+    SetKeys(Vec<u32>, bool),
     Text(String),
     MoveTo([u32; 2], Duration),
 }
 
-fn compile(value: serde_json::Value, [w, h]: [u32; 2], cursor_duration: u16) -> Result<Step> {
+fn compile(
+    value: serde_json::Value,
+    [w, h]: [u32; 2],
+    cursor_duration: u16,
+    held: &mut Vec<u32>,
+) -> Result<Step> {
     let position = |x, y| {
         ensure!(x < w && y < h, "point outside viewport");
         Ok::<_, anyhow::Error>(Move(x, y))
     };
     let mut events = Vec::new();
+    let mut hold = 0;
     match serde_json::from_value::<Action>(value).map_err(|_| anyhow::anyhow!("invalid action"))? {
         Action::Text { text } => {
             ensure!(
@@ -108,7 +134,13 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2], cursor_duration: u16) -> 
             y,
             button,
             count,
+            duration_ms,
         } => {
+            ensure!(
+                count == 1 || duration_ms == 0,
+                "only single clicks can be held"
+            );
+            hold = duration_ms;
             ensure!((1..=2).contains(&count), "count must be 1 or 2");
             let code = button as u16;
             events.push(position(x, y)?);
@@ -135,7 +167,12 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2], cursor_duration: u16) -> 
             );
             events.extend([position(x, y)?, Scroll(dx, dy)]);
         }
-        Action::Key { keys } => {
+        Action::Key {
+            keys,
+            state,
+            duration_ms,
+        } => {
+            hold = duration_ms;
             ensure!((1..=5).contains(&keys.len()), "expected a key chord");
             let mut codes = Vec::new();
             let mut ordinary = false;
@@ -161,11 +198,26 @@ fn compile(value: serde_json::Value, [w, h]: [u32; 2], cursor_duration: u16) -> 
                 ensure!(!codes.contains(&code), "duplicate key");
                 codes.push(code);
             }
-            ensure!(ordinary, "missing ordinary key");
-            events.extend(codes.iter().map(|&k| Key(k, true)));
+            ensure!(
+                state == KeyState::Tap || hold == 0,
+                "duration_ms is for taps only"
+            );
+            if state == KeyState::Up {
+                ensure!(codes.iter().all(|k| held.contains(k)), "key is not held");
+                held.retain(|k| !codes.contains(k));
+                codes.reverse();
+                return Ok(Step::SetKeys(codes, false));
+            }
+            ensure!(codes.iter().all(|k| !held.contains(k)), "key already held");
+            if state == KeyState::Down {
+                held.extend(&codes);
+                return Ok(Step::SetKeys(codes, true));
+            }
+            events.extend(codes.into_iter().map(|k| Key(k, true)));
         }
     }
-    Ok(Step::Input(events))
+    ensure!(hold <= 10_000, "hold duration_ms must be 0 to 10000");
+    Ok(Step::Input(events, Duration::from_millis(hold.into())))
 }
 
 impl Act {
@@ -173,19 +225,21 @@ impl Act {
         self,
         size: [u32; 2],
         cursor_duration: u16,
+        held: &[u32],
         failed_index: &mut usize,
     ) -> Result<(String, Vec<Step>)> {
         ensure!(
             (1..=16).contains(&self.actions.len()),
             "expected 1 to 16 actions"
         );
+        let mut held = held.to_vec();
         let events = self
             .actions
             .into_iter()
             .enumerate()
             .map(|(i, action)| {
                 *failed_index = i;
-                compile(action, size, cursor_duration)
+                compile(action, size, cursor_duration, &mut held)
             })
             .collect::<Result<_>>()?;
         Ok((self.observation_id, events))
@@ -197,10 +251,22 @@ impl Act {
 pub async fn send(
     seat: &mut Seat,
     step: Step,
-    reply: &oneshot::Sender<CallToolResult>,
+    held: &mut Vec<u32>,
+    reply: &mut oneshot::Sender<CallToolResult>,
 ) -> Result<()> {
-    let events = match step {
-        Step::Input(events) => events,
+    let (events, hold) = match step {
+        Step::Input(events, hold) => (events, hold),
+        Step::SetKeys(codes, down) => {
+            for code in codes {
+                seat.input(Key(code, down)).await?;
+                if down {
+                    held.push(code);
+                } else {
+                    held.retain(|&k| k != code);
+                }
+            }
+            return Ok(());
+        }
         Step::Text(text) => return seat.text(&text).await,
         Step::MoveTo(to, duration) => {
             let from = seat.info().await?.pointer;
@@ -249,6 +315,12 @@ pub async fn send(
             _ => {}
         }
     }
+    if !hold.is_zero() {
+        tokio::select! {
+            _ = tokio::time::sleep(hold) => {},
+            _ = reply.closed() => {},
+        }
+    }
     for release in releases.into_iter().rev() {
         seat.input(release).await?;
     }
@@ -270,10 +342,10 @@ mod tests {
                 json!({"op":"move","x":3,"y":3}),
             ],
         };
-        let (_, steps) = batch.plan([20, 10], 200, &mut 0).expect("valid moves");
+        let (_, steps) = batch.plan([20, 10], 200, &[], &mut 0).expect("valid moves");
         assert!(matches!(
             steps.as_slice(),
-            [Step::Input(events), Step::MoveTo(_, explicit), Step::MoveTo(_, default)]
+            [Step::Input(events, _), Step::MoveTo(_, explicit), Step::MoveTo(_, default)]
                 if matches!(events.as_slice(), [Move(1, 1)])
                     && explicit.as_millis() == 300 && default.as_millis() == 200
         ));
@@ -289,6 +361,10 @@ mod tests {
             json!({"op":"key","keys":["Ctrl","LeftCtrl","A"]}),
             json!({"op":"key","keys":["Shift","Shift","A"]}),
             json!({"op":"key","keys":["A","B"]}),
+            json!({"op":"key","keys":["A"],"state":"up"}),
+            json!({"op":"key","keys":["A"],"state":"down","duration_ms":1}),
+            json!({"op":"key","keys":["A"],"duration_ms":10001}),
+            json!({"op":"click","x":1,"y":2,"count":2,"duration_ms":100}),
             json!({"op":"move","x":0,"y":0,"command":"detach"}),
             json!({"op":"scroll","x":0,"y":0,"dx":-32768,"dy":0}),
         ] {
@@ -297,7 +373,7 @@ mod tests {
                 actions: vec![json!({"op":"click","x":19,"y":9}), bad],
             };
             let mut at = 0;
-            assert!(batch.plan([20, 10], 0, &mut at).is_err());
+            assert!(batch.plan([20, 10], 0, &[], &mut at).is_err());
             assert_eq!(at, 1);
         }
     }

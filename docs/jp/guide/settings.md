@@ -408,8 +408,8 @@ shortcuts:
 
 - 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
 - 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に Seat ごとの Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
-- Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
-- 手元と RD で入力モードを分けるには、Fcitx5 の「入力状態を共有」を「いいえ」（`ShareInputState=No`）にします。[Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。GTK・Qt の `fcitx` モジュール経由では、入力状態の管理はアプリと Fcitx5 に依存します。
+- Fcitx5 に Mozc を追加します。Wayland の文字入力を優先するため、Axial は `GTK_IM_MODULE` を空にし、`QT_IM_MODULES=wayland;fcitx` を設定します。従来の Qt 向けには `QT_IM_MODULE=fcitx` を残します。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
+- 手元と RD で入力モードを分けるには、Fcitx5 の「入力状態を共有」を「いいえ」（`ShareInputState=No`）にします。[Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。主 Seat でしか日本語を入力できない Qt アプリは [Single-seat applications](#single-seat-apps) に追加して再起動してください。XIM や `fcitx` モジュールで直接入力する場合、入力状態の管理はアプリと Fcitx5 に依存します。
 - 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
 
 ## シェルとアプリの起動

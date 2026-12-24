@@ -220,7 +220,8 @@ impl<W: WindowManager> Runtime<W> {
 
     fn window_info(&self, window: &axial_management::Window) -> Result<WindowInfo> {
         let id = WindowId(window.id);
-        let root = self.desktop.windows[&id].wl_surface();
+        let top = &self.desktop.windows[&id];
+        let root = top.wl_surface();
         let client = self
             .control
             .client_info(root)
@@ -251,10 +252,12 @@ impl<W: WindowManager> Runtime<W> {
             executable: crate::desktop::executable(root),
             viewports,
             focused_by,
+            xwayland: matches!(top, axial_wl::Toplevel::X11(..)),
             single_seat: client.single_seat,
             input_owner: client.input_owner.map(|(i, devices)| {
                 let seat = self.seat_label(i);
                 match devices {
+                    axial_wl::SharedDevices::Text => InputOwner::Text(seat),
                     axial_wl::SharedDevices::Both => InputOwner::Both(seat),
                     axial_wl::SharedDevices::Keyboard => InputOwner::Keyboard(seat),
                     axial_wl::SharedDevices::Pointer => InputOwner::Pointer(seat),

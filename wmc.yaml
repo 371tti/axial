@@ -20,6 +20,8 @@ completion: true
 keys:
   older: Up
   newer: Down
+  history_older: Ctrl+P
+  history_newer: Ctrl+N
   next: Tab
   previous: Shift+Tab
   apply: Return

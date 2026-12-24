@@ -86,6 +86,10 @@ impl Editor {
         self.replace(range, text);
     }
 
+    pub fn use_history(&self, older: bool) -> bool {
+        self.browsing.is_some() || (older && self.line.text.is_empty() && !self.history.is_empty())
+    }
+
     fn recall(&mut self, older: bool) {
         if self.history.is_empty() {
             return;
@@ -129,7 +133,9 @@ impl Editor {
             line.cursor + right.chars().next().map_or(0, char::len_utf8)
         };
         match action {
-            Some(Older | Newer) => self.recall(action == Some(Older)),
+            Some(Older | Newer | HistoryOlder | HistoryNewer) => {
+                self.recall(matches!(action, Some(Older | HistoryOlder)))
+            }
             Some(Undo | Redo) => {
                 let (from, to) = if action == Some(Undo) {
                     (&mut self.undo, &mut self.redo)

@@ -219,6 +219,7 @@ impl UiStyle {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum InputOwner {
+    Text(String),
     Keyboard(String),
     Pointer(String),
     Both(String),
@@ -232,6 +233,7 @@ pub struct WindowInfo {
     pub executable: Option<String>,
     pub viewports: Vec<String>,
     pub focused_by: Vec<String>,
+    pub xwayland: bool,
     pub single_seat: bool,
     pub input_owner: Option<InputOwner>,
     pub client_windows: usize,

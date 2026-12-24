@@ -151,7 +151,9 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
                 Some(Project::Keyboard) if route.projects(Project::Keyboard) => {
                     route.keyboard_enter()
                 }
-                Some(Project::Pointer) if route.project != Project::Keyboard => {
+                Some(Project::Pointer)
+                    if matches!(route.project, Project::Pointer | Project::Both) =>
+                {
                     route.pointer_enter(state)
                 }
                 _ => {}
@@ -176,6 +178,7 @@ pub(super) struct Route {
 pub enum Project {
     Both,
     Keyboard,
+    Text,
     Pointer,
 }
 
@@ -195,6 +198,9 @@ pub struct ClientInfo {
 impl ProtocolState {
     pub(super) fn destination(&self, surface: &WlSurface, source: &Input) -> Option<Input> {
         self.resolve(surface, source, Project::Keyboard)
+    }
+    pub(super) fn text_destination(&self, surface: &WlSurface, source: &Input) -> Option<Input> {
+        self.resolve(surface, source, Project::Text)
     }
     fn resolve(&self, surface: &WlSurface, source: &Input, device: Project) -> Option<Input> {
         if self.routes.is_empty() {
@@ -281,13 +287,14 @@ impl WaylandControl {
                 _ => Multiple,
             }
         };
-        let keyboard = devices(|seat, client| {
+        let has_keyboard = |seat: &Input, client: &Client| {
             seat.get_keyboard()
                 .expect("seat provides a keyboard")
                 .client_keyboards(client)
                 .next()
                 .is_some()
-        });
+        };
+        let keyboard = devices(has_keyboard);
         let pointer = devices(|seat, client| {
             seat.get_pointer()
                 .expect("seat provides a pointer")
@@ -301,6 +308,13 @@ impl WaylandControl {
             (Single(i), Absent) | (Absent, Single(i)) => Some((i, Project::Both)),
             (Single(k), Multiple) => Some((k, Project::Keyboard)),
             (Multiple, Single(p)) => Some((p, Project::Pointer)),
+            // Clients can bind every keyboard but create a text input on only
+            // one Seat. Move that field alone, leaving native keys alone.
+            (Multiple, _) => {
+                let wire = self.state.text.single_wire(client)?;
+                let index = self.inputs.iter().position(|s| s == wire)?;
+                has_keyboard(wire, client).then_some((index, Project::Text))
+            }
             _ => None,
         }
     }
@@ -512,7 +526,11 @@ impl ProtocolState {
                 .current_focus()
                 .filter(belongs)
         {
-            target.keyboard_leave(&route.wire, &route.client, SERIAL_COUNTER.next_serial());
+            if route.projects(Project::Keyboard) {
+                target.keyboard_leave(&route.wire, &route.client, SERIAL_COUNTER.next_serial());
+            }
+            // Preserve the logical keyboard focus for a late native binding.
+            self.switch_text_input(&route.source, &target.0);
         }
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
@@ -530,7 +548,10 @@ impl ProtocolState {
 
 impl Route {
     fn projects(&self, device: Project) -> bool {
-        self.source != self.wire && (self.project == Project::Both || self.project == device)
+        self.source != self.wire
+            && (self.project == Project::Both
+                || self.project == device
+                || (self.project == Project::Keyboard && device == Project::Text))
     }
 
     fn role(&self) -> Option<&SeatRole> {
@@ -646,6 +667,11 @@ impl KeyboardTarget<ProtocolState> for Target {
         let Some(wire) = state.destination(&self.0, seat) else {
             return;
         };
+        state.text.keyboard_change(seat);
+        let text = state
+            .text_destination(&self.0, seat)
+            .expect("keyboard owner");
+        state.text.enter(seat, &text, &self.0);
         // Keep text-input focus on the source. Entering the wire Seat's
         // keyboard here would deactivate an unrelated IME (possibly the lock screen).
         if wire != *seat
@@ -678,9 +704,11 @@ impl KeyboardTarget<ProtocolState> for Target {
     }
 
     fn leave(&self, seat: &Input, state: &mut ProtocolState, serial: Serial) {
+        state.leave_text(seat);
         let Some(wire) = state.destination(&self.0, seat) else {
             return;
         };
+        state.text.keyboard_change(seat);
         if wire != *seat
             && let Some(client) = self.0.client()
         {
