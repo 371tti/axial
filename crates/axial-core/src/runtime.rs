@@ -415,13 +415,18 @@ pub fn run<W: WindowManager + 'static>(
         use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
         let path = std::path::absolute(path)?;
         rt.management.config_path = Some(path.clone());
-        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-        match watch.add_watch(
-            path.parent()
-                .ok_or("configuration path has no parent directory")?,
-            Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO,
-        ) {
-            Ok(_) => {
+        let watch = || -> Result<Inotify> {
+            let dir = path
+                .parent()
+                .ok_or("configuration path has no parent directory")?;
+            // Start watching before Settings creates config.yaml for the first time.
+            std::fs::create_dir_all(dir)?;
+            let fd = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+            fd.add_watch(dir, Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO)?;
+            Ok(fd)
+        };
+        match watch() {
+            Ok(watch) => {
                 handle.insert_source(
                     Generic::new(watch, Interest::READ, Mode::Level),
                     move |_, fd, rt| {

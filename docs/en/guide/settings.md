@@ -89,9 +89,9 @@ axial --check-config
 
 **Saving applies** `theme`, `accent`, `unfocused_border_color`, `window_corner_radius`, `shortcuts`, `terminal`, `initial_size`, `initial_position`, `animation`, `thumbnail_fps`, `single_seat_apps`, `mcp`, `rd_server`, `keyboard`, and `shaders` once all Seats release their keys and buttons. This includes keymaps and repeat settings. Other changes take effect at restart. For example, save `theme` and `grid` together to try the theme immediately.
 
-Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
+Desktop notifications (for example, in DMS) and standard error list applied and pending changes separately. Automatic reload continues if the notification service is unavailable. If validation or preparation fails, Axial keeps the running configuration and reports the reason. If only the label style in `wmc.yaml` fails, Axial keeps the previous labels and shows a warning.
 
-Files specified with `--config` are also watched. If the configuration directory is created after startup, or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
+Axial creates the default configuration directory at startup if needed, so the first save triggers a reload. It also watches files specified with `--config`. If the directory cannot be watched or only a symlink target is updated, send `kill -HUP <PID>` to the Axial process to reload.
 
 Axial uses defaults even when no file exists. Use `--print-config` to display a sample with default settings, and `--check-config --config ./config.yaml` to validate any file without switching displays.
 
