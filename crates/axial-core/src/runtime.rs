@@ -53,6 +53,11 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(16);
 const MAX_ATTEMPTS: u8 = 3;
 
+enum Front {
+    Debug(RenderTargetId),
+    Reuse(RenderTargetId),
+}
+
 #[derive(Default)]
 pub struct Options {
     pub rotations: std::collections::BTreeMap<String, OutputTransform>,
@@ -666,8 +671,8 @@ impl<W: WindowManager> Runtime<W> {
         list: &crate::draw::DrawList,
         time: f32,
         local: bool,
-        debug_front: Option<RenderTargetId>,
-    ) -> Result<()> {
+        front: Option<Front>,
+    ) -> Result<bool> {
         let destination = self
             .control
             .gpu_destination()
@@ -695,7 +700,18 @@ impl<W: WindowManager> Runtime<W> {
             list.cursor_start,
             world,
         );
-        frame.debug_front = debug_front;
+        match front {
+            Some(Front::Debug(id)) => frame.debug_front = Some(id),
+            Some(Front::Reuse(id))
+                if self.renderer.displays(id, frame.revision)
+                    && !WaylandControl::presentation_requested(
+                        list.visible.iter().chain(&list.previews),
+                    ) =>
+            {
+                return Ok(false);
+            }
+            _ => {}
+        }
         let regions = self
             .control
             .copy_regions(source, frame.revision, |old| frame.capture_damage(old));
@@ -707,7 +723,8 @@ impl<W: WindowManager> Runtime<W> {
             self.renderer
                 .read_regions(frame, time, (!local).then_some(regions.as_slice()))
                 .map(|_| ())
-        }
+        }?;
+        Ok(true)
     }
 
     fn capture_window(
@@ -1383,23 +1400,39 @@ impl<W: WindowManager> Runtime<W> {
                         scene.composition = Default::default();
                         scene.camera = camera;
                     }
+                    // The available back buffer can lag behind the image on screen.
+                    let displayed = output.as_deref().map_or(Some(target), |kms| {
+                        kms.front_target(output_id)
+                            .map(|slot| screens[output_id].targets[slot])
+                    });
                     let front = if scene.debug_damage
                         && !locked
                         && !local
                         && !gpu_copy
                         && (copy.is_none() || self.control.screenshot_only(source))
                     {
-                        output
-                            .as_deref()
-                            .and_then(|kms| kms.front_target(output_id))
-                            .map(|slot| screens[output_id].targets[slot])
+                        output.as_deref().and(displayed).map(Front::Debug)
+                    } else if !capture
+                        && !offscreen_due
+                        && !locked
+                        && !animate
+                        && scene.normal == list.visible
+                        && scene.previews == list.previews
+                        && self.desktop.views[&viewport].reasons == Damage::SURFACE
+                    {
+                        displayed.map(Front::Reuse)
                     } else {
                         None
                     };
                     self.submit_image(source, target, &list, time, local, front)
                 });
                 match submission {
-                    Ok(()) => {
+                    Ok(false) => {
+                        // Leaving callbacks on the surfaces lets the idle scheduler pace them.
+                        self.desktop.viewport_mut(viewport).reasons = Damage::empty();
+                        screens[screen_id].dirty = false;
+                    }
+                    Ok(true) => {
                         let view = self.desktop.viewport_mut(viewport);
                         let mut reasons = view.reasons;
                         if capture {
