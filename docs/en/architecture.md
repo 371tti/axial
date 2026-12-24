@@ -100,7 +100,8 @@ These restrictions apply to the compositor itself. The separate-process [RD vide
 
 - Legacy synchronization protocol `linux-explicit-synchronization-unstable-v1`
 - Fractional Scaling Protocol
-- FIFO / Commit Timing Protocol / built-in X11 window management ([handled by Satellite](wayland.md#session-and-shell))
+- FIFO / Commit Timing Protocol
+- Built-in X11 window management (currently [handled by Satellite](wayland.md#session-and-shell), with [direct XWM integration](xwayland.md) under review)
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - Compute compositing / HDR / ICC Profile / wide gamut
 - Bindless / large-scale Instancing / Texture Atlas

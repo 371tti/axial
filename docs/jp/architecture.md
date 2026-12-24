@@ -100,7 +100,8 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 - 旧同期プロトコル `linux-explicit-synchronization-unstable-v1`
 - Fractional Scaling Protocol
-- FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）
+- FIFO / Commit Timing Protocol
+- 組み込みの X11 ウィンドウ管理（現在は [Satellite に委譲](wayland.md#セッションとシェル)。[XWM の直接統合案](xwayland.md)は検討中）
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas
