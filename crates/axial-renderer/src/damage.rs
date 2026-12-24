@@ -334,6 +334,19 @@ impl RenderTarget {
         bounds(self.logical_extent(), rect).map(|area| self.rotate(area))
     }
 
+    pub(super) fn backdrop_area(&self, item: &DrawItem, radius: u16, redraw: Area) -> Option<Area> {
+        // An overshooting transition can leave the endpoint envelope.
+        if item
+            .transition
+            .is_some_and(|t| !(0.0..=1.0).contains(&t.easing.value()))
+        {
+            return Some(redraw);
+        }
+        item.coverage()
+            .filter_map(|r| self.bounds(blur_input(r, radius))?.intersection(redraw))
+            .reduce(Area::union)
+    }
+
     pub(super) fn rotate(&self, Area([x0, y0, x1, y1]): Area) -> Area {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         Area(match self.rotation {
@@ -569,8 +582,15 @@ impl Composition {
     }
 }
 
-fn blur_input([x, y, w, h]: [f32; 4], radius: u8) -> [f32; 4] {
-    let r = f32::from(radius);
+pub(super) fn blur_scale(radius: u16) -> u32 {
+    u32::from(radius).div_ceil(4).next_power_of_two()
+}
+
+fn blur_input([x, y, w, h]: [f32; 4], radius: u16) -> [f32; 4] {
+    // The last nonzero tap is floor(radius / scale) cells away.
+    // Upsampling reaches another half cell, then include the entire box.
+    let scale = blur_scale(radius);
+    let r = (u32::from(radius) / scale * scale + scale / 2 + scale - 1) as f32;
     [x - r, y - r, w + 2. * r, h + 2. * r]
 }
 

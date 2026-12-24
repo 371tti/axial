@@ -82,9 +82,9 @@
 
 負荷が大きい場面と適用頻度を先に測る。採用するまで専用設定や共通の抽象層を追加しない。
 
-- [ ] **#132 P2 背景 Blur の低解像度化**　[参考にした ShojiWM の方式](https://bea4dev.github.io/ShojiWM/docs/configuration/effects/)を `opt/blur-resolution` で比較する。
-  - [ ] [既定の半径 4 px・9×9](crates/axial-renderer/src/shader.slang) を基準に、等倍の線形補間 25 点（各軸 0、±10/7、±10/3 px、重みは中心から 5、7、3）と、背景だけ縦横 1/2 でぼかす案を比較。文字・角丸・最終出力は等倍に保ち、見かけのぼかし幅を揃える。
-  - [ ] [差分更新](crates/axial-renderer/src/damage.rs)と遮蔽判定で同じ参照範囲を使う。各方式で部分更新と全面合成を照合し、端・奇数座標・重なる Blur・回転で欠けや残像が出ないことを確認する。
+- [ ] **#132 P2 背景 Blur の低解像度化**　[参考にした ShojiWM の方式](https://bea4dev.github.io/ShojiWM/docs/configuration/effects/)をもとに `opt/blur-resolution` で比較。
+  - [x] WMC の半径は 1〜512 px、既定は 32 px。等倍の線形補間と背景だけの段階的な縮小を実装し、[4K の GPU 時間](docs/jp/damage-benchmarks.md#blur-resolution)を比較。文字・角丸・最終出力は等倍に保つ。
+  - [x] [差分更新](crates/axial-renderer/src/damage.rs)・遮蔽判定・背景コピーの参照範囲を統一。端・奇数座標・重なる Blur・回転で部分更新と全面合成を照合。
   - [ ] **実機**　#84・#93 と合わせ、DMS の小さなパネルと大きな半透明 Window の移動を比較。iGPU の 4K/120 Hz を含め、背景コピー・縮小・再合成込みの GPU 時間 p95、期限超過率、電力量と細線のちらつきで採否を決める。
 
 - [ ] **#118 P2 不透明な Window に隠れた描画を省く（Occlusion Culling）**

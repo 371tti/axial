@@ -410,7 +410,7 @@ impl<'a> Element<'a> {
 
 enum Source<'a> {
     Snapshot(&'a SnapshotPart),
-    Blur(u8),
+    Blur(u16),
     Solid([f32; 4]),
     Guide(Decoration),
     Surface(

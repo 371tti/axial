@@ -103,6 +103,61 @@ float3 decodeSrgb(float3 encoded) {
     );
 }
 
+#if defined(AXIAL_BLUR)
+// Pair adjacent tent weights into a single bilinear fetch per axis.
+float2 tentPair(float offset, float width) {
+    float a = max(0.0, width - offset);
+    float b = max(0.0, a - 1.0);
+    return float2(offset + b / max(a + b, 1.0), a + b);
+}
+
+float4 backdrop(float2 p, float2 invSize) {
+    float4 bounds = pushData.uv01;
+    float2 uv = clamp(p, bounds.xy + 0.5, bounds.zw - 0.5) * invSize;
+    // Positive LOD selects our linear min filter while staying on mip zero.
+    return sourceTexture.SampleLevel(sourceSampler, uv, 0.25);
+}
+
+float4 blur(float2 pixel) {
+    uint w, h;
+    sourceTexture.GetDimensions(w, h);
+    float2 invSize = 1.0 / float2(w, h);
+    float step = pushData.parameters.x;
+    float width = pushData.parameters.y;
+    float2 p = pixel * step;
+    // Exact 4x4 and 2x2 box prefilters, then one bilinear lookup on enlargement.
+    if (step == 4.0 || (step == 1.0 && width == 2.0)) {
+        // Four half-texel offsets also give the exact 1:2:1 tent at radius one.
+        float d = step == 4.0 ? 1.0 : 0.5;
+        return 0.25 * (backdrop(p + float2(-d,-d), invSize) + backdrop(p + float2(d,-d), invSize)
+                     + backdrop(p + float2(-d, d), invSize) + backdrop(p + float2(d, d), invSize));
+    }
+    if (step != 1.0) return backdrop(p, invSize);
+
+    float2 a = tentPair(1.0, width);
+    if (width == 3.0) {
+        // All three taps along each axis have identical weight at radius two.
+        float4 tent = 0.0;
+        [unroll] for (int y = -1; y <= 1; ++y)
+            [unroll] for (int x = -1; x <= 1; ++x)
+                tent += backdrop(p + float2(x, y) * a.x, invSize);
+        return tent / 9.0;
+    }
+    float2 b = tentPair(3.0, width);
+    float offsets[5] = {-b.x, -a.x, 0.0, a.x, b.x};
+    float weights[5] = {b.y, a.y, width, a.y, b.y};
+    float total = width + 2.0 * (a.y + b.y);
+    float4 sum = 0.0;
+    [unroll] for (int y = 0; y < 5; ++y) {
+        [unroll] for (int x = 0; x < 5; ++x) {
+            sum += backdrop(p + float2(offsets[x], offsets[y]), invSize) * (weights[x] * weights[y]);
+        }
+    }
+    return sum / (total * total);
+}
+
+#endif
+
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target0 {
     uint kind = pushData.flags & 7u;
@@ -116,22 +171,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
         coverage = saturate(insideEdge(pixel, frame.zw, radius) + 0.5);
     }
 
+#if defined(AXIAL_BLUR)
+    return blur(input.position.xy) * coverage;
+#else
     float4 result;
-    if (kind == 3) {
-        // Sample the already composited backdrop in physical pixels, including on rotated outputs.
-        uint w, h;
-        sourceTexture.GetDimensions(w, h);
-        int2 end = int2(w, h) - 1;
-        float4 sum = 0.0;
-        int r = int(pushData.parameters.x);
-        for (int y = -r; y <= r; ++y)
-            for (int x = -r; x <= r; ++x) {
-                int2 p = clamp(int2(input.position.xy) + int2(x, y), int2(0), end);
-                sum += sourceTexture.Load(int3(p, 0)) * ((r + 1 - abs(x)) * (r + 1 - abs(y)));
-            }
-        float axisWeight = (r + 1) * (r + 1);
-        return sum * (coverage / (axisWeight * axisWeight));
-    }
     if (kind == 4) {
         Decoration d;
         d.size = pushData.rect.zw;
@@ -187,4 +230,5 @@ float4 fragmentMain(VertexOutput input) : SV_Target0 {
     result *= saturate(lerp(pushData.parameters.x, pushData.parameters.y, easing()));
 #endif
     return result;
+#endif
 }

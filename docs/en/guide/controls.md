@@ -130,14 +130,14 @@ Run `settings` to open [Settings](settings.md#settings-window) or `reload` to re
 
 **Blur the background**
 
-Press **Mod + /**, enter a command and press **Enter**. The radius ranges from 1 to 8 screen pixels and defaults to 4 px. You can omit the `px` suffix. A larger radius produces stronger blur and costs more GPU time.
+Press **Mod + /**, enter a command and press **Enter**. The radius ranges from 1 to 512 screen pixels and defaults to 32 px. You can omit the `px` suffix. A larger radius obscures more background detail. Text and borders in the foreground stay sharp.
 
 | Command | Effect |
 |---|---|
-| `blur 6px` | Use a 6 px radius for regions requested by apps and panels |
+| `blur 64px` | Use a 64 px radius for regions requested by apps and panels |
 | `blur off` / `blur on` | Pause or resume all blur, including window overrides |
-| `blur auto` | Resume at the default session radius of 4 px |
-| `blur #12 on` / `blur #12 8px` | Blur the entire backdrop of window #12 at the session radius or at 8 px |
+| `blur auto` | Resume at the default session radius of 32 px |
+| `blur #12 on` / `blur #12 128px` | Blur the entire backdrop of window #12 at the session radius or at 128 px |
 | `blur #12 off` / `blur #12 auto` | Disable blur for #12 or restore the app’s request |
 
 Blur shows through translucent areas. Window opacity stays the same. These settings last for the current session.

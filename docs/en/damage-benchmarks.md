@@ -347,3 +347,25 @@ At `1c3b758`, each update redrew 442,764 px, uploaded 1,760,000 B and issued 6 d
 Under the same conditions, we compared `fb7a051` with the [displayed revision check](frames.md#rendering-demand-and-event-loop). With full coverage, GPU submissions fell from 30 to 0 and all 30 frame callbacks arrived. Both runs recorded 90 event loop wakeups. Moving Settings 640 px to the right restored 30 submissions with 221,382 pixels redrawn per update in both builds. Readback after uncovering the client showed the latest color committed while hidden.
 
 The [standard release benchmarks](guide/testing.md#comparing-performance) ran 120 updates each. Full coverage (`damage-occluded`) and callbacks alone (`damage-callbacks`) produced zero GPU submissions. Partial coverage (`damage-overlap`) and an uncovered window (`damage-single`) produced 120 each. Under full coverage, the CPU still copied 11,980,800 B from SHM.
+
+<a id="blur-resolution"></a>
+## Background blur resolution and GPU time
+
+The [benchmark](../../crates/axial-renderer/examples/blur.rs) redraws a 3840×2160 background every frame and blurs either a 3040×64 panel near the top or the entire output. The baseline uses the renderer at `4641cec`. The `opt/blur-resolution` branch isolates blur in its own pipeline and copies only the required backdrop. It uses 25 taps at full resolution for 4 px. The per-axis resolutions for 8, 32 and 512 px are 1/2, 1/8 and 1/128.
+
+GPU time in ms for a release build. Each run discards 20 warm-up frames and takes the p95 of 100 frames. The table shows the median of three runs, including background rendering, copies, downsampling, filtering and recomposition. The test excludes display presentation, readback and power measurements.
+
+| Radius | RTX 4070 SUPER full | Intel Graphics (ARL) full | RTX panel | Intel panel |
+|---|---:|---:|---:|---:|
+| 1 px | 0.502 → 0.453 | 4.209 → 3.573 | 0.306 → 0.165 | 2.153 → 1.016 |
+| 2 px | 0.660 → 0.467 | 6.498 → 4.265 | 0.315 → 0.165 | 2.193 → 1.030 |
+| 4 px | 1.437 → 0.663 | 14.641 → 6.575 | 0.333 → 0.169 | 2.401 → 1.088 |
+| 8 px | 4.373 → 0.454 | 42.913 → 4.570 | 0.406 → 0.170 | 3.105 → 1.059 |
+| 32 px | 0.372 | 3.193 | 0.171 | 1.048 |
+| 512 px | 0.372 | 3.119 | 0.213 | 1.602 |
+
+Arrows show baseline → new. The baseline stopped at 8 px. At 512 px even a narrow panel requires a larger backdrop copy and more downsampling work. Specify the render node for the GPU you want to test.
+
+```sh
+cargo run --release --locked -p axial-renderer --example blur -- /dev/dri/renderD128 1 2 4 8 32 512
+```

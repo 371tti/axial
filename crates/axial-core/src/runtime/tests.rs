@@ -1623,18 +1623,18 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let modified = server.desktop.draw(&layout)?;
-    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 4) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(modified.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 32) if rects.as_ref() == [[11.,10.,4.,4.]])));
     // A forced window backdrop replaces the child's region. Pausing all blur
     // must preserve both the override and the client's committed state.
     use axial_management::BlurMode::*;
     for (target, mode, expected) in [
         (None, Radius(3), vec![3]),
-        (Some(id), Radius(6), vec![6]),
+        (Some(id), Radius(512), vec![512]),
         (None, Off, vec![]),
-        (None, On, vec![6]),
+        (None, On, vec![512]),
         (Some(id), Off, vec![]),
         (Some(id), Auto, vec![3]),
-        (None, Auto, vec![4]),
+        (None, Auto, vec![32]),
     ] {
         server.desktop.blur.set(target, mode);
         let list = server.desktop.draw(&layout)?;
@@ -1654,7 +1654,13 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         &modified.items,
         0.,
     )?;
-    assert_eq!(image.as_chunks::<4>().0[11 * 96 + 12], [0, 0, 255, 255]);
+    // With the child transparent, the default 32 px kernel reaches beyond
+    // the small red parent. Only the requested 4x4 region is blurred.
+    let pixels = image.as_chunks::<4>().0;
+    let [b, g, r, a] = pixels[11 * 96 + 12];
+    assert_eq!([b, g, a], [0, 0, 255]);
+    assert!((1..255).contains(&r));
+    assert_eq!(pixels[11 * 96 + 10], [0, 0, 255, 255]);
     effect.destroy();
     opacity.destroy();
     child.commit();
@@ -1682,7 +1688,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let panel = server.desktop.draw(&layout)?;
-    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 4) if rects.as_ref() == [[11.,10.,4.,4.]])));
+    assert!(panel.items.iter().any(|item| matches!(&item.content,axial_renderer::Content::Blur(rects, 32) if rects.as_ref() == [[11.,10.,4.,4.]])));
     kde.unset(&child);
     child.commit();
     root.commit();

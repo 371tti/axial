@@ -52,7 +52,7 @@ fn blur_mode(value: &str) -> Option<BlurMode> {
             .unwrap_or(value)
             .parse()
             .ok()
-            .filter(|r| (1..=8).contains(r))
+            .filter(|r| (1..=512).contains(r))
             .map(BlurMode::Radius),
     }
 }
@@ -109,7 +109,7 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
         }
         PlanKind::Session(SessionCommand::DebugDamage)
     } else if verb == "blur" {
-        let usage = "Expected blur [<window>] on|off|auto|1px–8px";
+        let usage = "Expected blur [<window>] on|off|auto|1px–512px";
         let (target, value) = input[parser.i..]
             .trim_end()
             .rsplit_once(char::is_whitespace)
@@ -514,7 +514,8 @@ mod tests {
     fn blur_distinguishes_a_session_radius_from_a_window_reference() {
         let state = state();
         for (cmd, target, mode) in [
-            ("blur 8", None, BlurMode::Radius(8)),
+            ("blur 512px", None, BlurMode::Radius(512)),
+            ("blur 32", None, BlurMode::Radius(32)),
             ("blur 6px", None, BlurMode::Radius(6)),
             ("blur off", None, BlurMode::Off),
             ("blur #12 1px", Some(12), BlurMode::Radius(1)),
@@ -530,8 +531,8 @@ mod tests {
         for cmd in [
             "blur 0",
             "blur 4vw",
-            "blur 9px",
-            "blur #12 9",
+            "blur 513px",
+            "blur #12 513",
             "blur #999 on",
             "blur #12off",
             "blur #12",

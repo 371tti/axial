@@ -143,7 +143,7 @@ pub enum BlurMode {
     Auto,
     Off,
     On,
-    Radius(u8),
+    Radius(u16),
 }
 
 impl Plan {

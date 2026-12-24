@@ -105,6 +105,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert!(red(1920, y).abs_diff(113) <= 1);
     }
 
+    // A sharp step must spread in both directions without changing the
+    // uniform areas, including at maximum radius and on odd crop boundaries.
+    for radius in [4, 5, 32, 129, 512] {
+        let rect = [799., 401., 2241., 1111.];
+        let layers = [
+            DrawItem::new([0., 0., 1920., 2160.], Content::Solid([1.; 4])),
+            DrawItem::new(rect, Content::Blur([rect].into(), radius)),
+        ];
+        let pixels = renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
+        let row = &pixels.as_chunks::<4>().0[1080 * 3840..1081 * 3840];
+        assert!(row.windows(2).all(|p| p[0][0] >= p[1][0]));
+        let d = usize::from(radius / 2);
+        assert_eq!(row[800], [255; 4]);
+        assert!(row[1919 - d][0] < 255 && row[1920 + d][0] > 0);
+        assert_eq!(row[3039], [0, 0, 0, 255]);
+        assert_eq!(pixels.as_chunks::<4>().0[400 * 3840 + 1920], [0, 0, 0, 255]);
+    }
+
     // A transition interpolates the source rectangle to rect using eased progress.
     for (progress, control_y, [x, y, w, h]) in [
         (0., [1., 1.], [400usize, 200, 1000, 200]),
@@ -650,6 +668,28 @@ fn check_damage() -> Result<(), Box<dyn Error>> {
         renderer.invalidate(target);
         assert!(changed == renderer.render_offscreen(&mut source_state, target, &layers, 0.)?);
         layers[0].rect[0] = 92.;
+
+        // The coarse sampling grid stays fixed when odd scissor edges change.
+        // A change outside the blur itself must also reach overlapping layers.
+        for radius in [5, 17, 32, 512] {
+            let mut scene = [
+                DrawItem::new([10., 16., 13., 15.], Content::Solid([1.; 4])),
+                DrawItem::new(
+                    [23., 19., 11., 9.],
+                    Content::Blur([[23., 19., 11., 9.]].into(), radius),
+                ),
+                DrawItem::new(
+                    [31., 22., 17., 9.],
+                    Content::Blur([[31., 22., 17., 9.]].into(), 8),
+                ),
+            ];
+            renderer.render_offscreen(&mut source_state, target, &scene, 0.)?;
+            scene[0].rect[0] -= 1.;
+            let partial = renderer.render_offscreen(&mut source_state, target, &scene, 0.)?;
+            renderer.invalidate(target);
+            assert!(partial == renderer.render_offscreen(&mut source_state, target, &scene, 0.)?);
+        }
+        renderer.render_offscreen(&mut source_state, target, &layers, 0.)?;
 
         // Only the second blur fragment overlaps the solid quad.
         for _ in 0..2 {

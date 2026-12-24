@@ -1,3 +1,5 @@
+mod blur;
+
 use std::{
     collections::HashMap,
     mem::size_of,
@@ -96,36 +98,6 @@ impl Renderer {
             .targets
             .get(&id)
             .ok_or("render target is not enabled")?;
-        if items.iter().any(|i| matches!(i.content, Content::Blur(..))) {
-            if !target.readable {
-                return Err("blur requires a transfer source render target".into());
-            }
-            let extent = target.image.extent;
-            if self
-                .backdrop
-                .as_ref()
-                .is_none_or(|b| b.image.extent != extent)
-            {
-                let image = super::resource::Image::new(
-                    &self.vulkan,
-                    vk::Extent2D {
-                        width: extent.width,
-                        height: extent.height,
-                    },
-                    super::COLOR_FORMAT,
-                    vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
-                    None,
-                )?;
-                self.backdrop = Some(Rc::new(Texture {
-                    image: Rc::new(image),
-                    format: super::TextureFormat::Xrgb8888,
-                    staging: Default::default(),
-                    history: Default::default(),
-                    dmabuf: None,
-                    explicit_sync: false,
-                }));
-            }
-        }
         let foreign =
             self.vulkan.display.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
         let target_image = Rc::clone(&target.image);
@@ -147,15 +119,29 @@ impl Renderer {
         let mut textures = Vec::new();
         let mut draws = Vec::with_capacity(items.len() + overlay.len());
         let mut slots = HashMap::new();
+        let mut max_radius = 0;
         let mut aliases = Vec::new();
         for (item_index, item) in items.iter().chain(overlay).enumerate() {
-            let texture = self.validate_item(item)?;
+            self.validate_item(item)?;
+            let texture = match &item.content {
+                Content::Texture(t, _) => t,
+                _ => &self.white_texture,
+            };
             if matches!(&copy, Some(CopyTo::Dmabuf(dst, _)) if dst.image.view == texture.image.view)
             {
                 return Err("aliased DMA-BUF capture destination".into());
             }
             let mask = frame.draw_mask(item_index, item, target, &redraw);
             if mask == 0 {
+                continue;
+            }
+            if let Content::Blur(_, radius) = item.content {
+                max_radius = max_radius.max(radius);
+                draws.push(Draw {
+                    item,
+                    slot: 0,
+                    mask,
+                });
                 continue;
             }
             let index = slots.entry(texture.image.view).or_insert_with(|| {
@@ -178,6 +164,7 @@ impl Renderer {
             });
         }
 
+        let scratch = blur::prepare(&mut self.backdrop, &self.vulkan, target, max_radius)?;
         let destination = match &copy {
             Some(CopyTo::Dmabuf(dst, _)) => {
                 if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
@@ -193,7 +180,7 @@ impl Renderer {
         };
         unsafe {
             device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
-            let sets = self.descriptors(&textures)?;
+            let sets = self.descriptors(&textures, &self.backdrop[..scratch])?;
             device.begin_command_buffer(
                 cmd,
                 &vk::CommandBufferBeginInfo::default()
@@ -211,7 +198,7 @@ impl Renderer {
                 }
             }
             self.acquire(target, foreign);
-            draw_calls = self.draw(target, &draws, &sets, time, &redraw);
+            draw_calls = self.draw(target, &draws, sets.split_at(scratch), time, &redraw);
             if copying {
                 self.prepare_copy(target);
             }
@@ -332,7 +319,7 @@ impl Renderer {
         Ok(frame_id)
     }
 
-    fn validate_item<'a>(&'a self, item: &'a DrawItem) -> Result<&'a TextureRef> {
+    fn validate_item(&self, item: &DrawItem) -> Result<()> {
         let valid_rect = |r: [f32; 4]| r[2] > 0. && r[3] > 0. && r.into_iter().all(f32::is_finite);
         if item.shader.0 >= self.pipelines.len()
             || !valid_rect(item.rect)
@@ -359,7 +346,7 @@ impl Renderer {
                 if !valid_color(*color) {
                     return Err("solid colors must be linear premultiplied RGBA".into());
                 }
-                Ok(&self.white_texture)
+                Ok(())
             }
             Content::Decoration(d) => {
                 if item.transition.is_some()
@@ -371,33 +358,37 @@ impl Renderer {
                 {
                     return Err("invalid screen-space decoration".into());
                 }
-                Ok(&self.white_texture)
+                Ok(())
             }
-            Content::Blur(regions, _) => {
-                if regions.is_empty() || regions.iter().any(|r| !valid_rect(*r)) {
+            Content::Blur(regions, radius) => {
+                if !(1..=512).contains(radius)
+                    || regions.is_empty()
+                    || regions.iter().any(|r| !valid_rect(*r))
+                {
                     return Err("invalid blur region".into());
                 }
-                Ok(self
-                    .backdrop
-                    .as_ref()
-                    .expect("blur submission allocates a backdrop"))
+                Ok(())
             }
             Content::Texture(texture, opacity) if texture.image.belongs_to(&self.vulkan) => {
                 if !(0.0..=1.0).contains(opacity) {
                     return Err("invalid surface opacity".into());
                 }
-                Ok(texture)
+                Ok(())
             }
             Content::Texture(..) => Err("texture belongs to another Vulkan device".into()),
         }
     }
 
-    fn descriptors(&self, textures: &[TextureRef]) -> Result<Vec<vk::DescriptorSet>> {
-        if textures.is_empty() {
+    fn descriptors(
+        &self,
+        textures: &[TextureRef],
+        scratch: &[super::Image],
+    ) -> Result<Vec<vk::DescriptorSet>> {
+        if textures.is_empty() && scratch.is_empty() {
             return Ok(Vec::new());
         }
         let device = &self.vulkan.device;
-        let layouts = vec![self.descriptor_set_layout; textures.len()];
+        let layouts = vec![self.descriptor_set_layout; textures.len() + scratch.len()];
         let sets = unsafe {
             device.reset_descriptor_pool(
                 self.descriptor_pool,
@@ -409,11 +400,12 @@ impl Renderer {
                     .set_layouts(&layouts),
             )?
         };
-        let views: Vec<_> = textures
+        let views: Vec<_> = scratch
             .iter()
-            .map(|texture| {
+            .chain(textures.iter().map(|t| t.image.as_ref()))
+            .map(|image| {
                 vk::DescriptorImageInfo::default()
-                    .image_view(texture.image.view)
+                    .image_view(image.view)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
             })
             .collect();
@@ -552,12 +544,7 @@ impl Renderer {
     }
 
     fn snapshot(&self, target: &RenderTarget, area: vk::Rect2D) {
-        let image = self
-            .backdrop
-            .as_ref()
-            .expect("blur snapshot requires a backdrop")
-            .image
-            .handle;
+        let image = self.backdrop[0].handle;
         self.prepare_copy(target);
         let copy = vk::PipelineStageFlags2::COPY;
         let shader = vk::PipelineStageFlags2::FRAGMENT_SHADER;
@@ -658,7 +645,7 @@ impl Renderer {
         &self,
         target: &RenderTarget,
         draws: &[Draw<'_>],
-        sets: &[vk::DescriptorSet],
+        (scratch, sets): (&[vk::DescriptorSet], &[vk::DescriptorSet]),
         time: f32,
         regions: &Region,
     ) -> usize {
@@ -729,28 +716,15 @@ impl Renderer {
                 device.cmd_set_scissor(self.command_buffer, 0, &[area]);
                 for draw in draws.iter().filter(|draw| draw.mask & bit != 0) {
                     let item = draw.item;
-                    let set = &sets[draw.slot];
                     let (kind, color) = match &item.content {
                         Content::Solid(color) => (2, *color),
                         Content::Decoration(d) => (4, d.accent),
                         Content::Texture(texture, opacity) => {
                             (texture.format as u32, [*opacity; 4])
                         }
-                        Content::Blur(..) => {
-                            device.cmd_end_rendering(self.command_buffer);
-                            self.snapshot(target, area);
-                            let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
-                            let resume = rendering.color_attachments(slice::from_ref(&load));
-                            device.cmd_begin_rendering(self.command_buffer, &resume);
-                            (3, [1.; 4])
-                        }
+                        Content::Blur(..) => (3, [1.; 4]),
                     };
                     let pipeline = &self.pipelines[item.shader.0];
-                    device.cmd_bind_pipeline(
-                        self.command_buffer,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        pipeline.handle,
-                    );
                     let logical = target.logical_extent();
                     let mut push = PushConstants {
                         flags: kind
@@ -788,9 +762,33 @@ impl Renderer {
                             push.flags |= (quarters & 3) << (6 + 2 * i);
                         }
                     }
-                    if let Content::Blur(_, radius) = item.content {
-                        push.parameters[0] = f32::from(radius);
-                    } else if let Content::Decoration(d) = &item.content {
+                    let (handle, set) = if let Content::Blur(_, radius) = item.content {
+                        let input = if pipeline.bounded {
+                            let Some(input) = target.backdrop_area(item, radius, redraw) else {
+                                continue;
+                            };
+                            input
+                        } else {
+                            redraw
+                        };
+                        device.cmd_end_rendering(self.command_buffer);
+                        self.snapshot(target, input.rect());
+                        let set = self.filter_backdrop(
+                            input,
+                            radius,
+                            scratch,
+                            &mut push,
+                            &mut draw_calls,
+                        );
+                        device.cmd_set_scissor(self.command_buffer, 0, &[area]);
+                        let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
+                        let resume = rendering.color_attachments(slice::from_ref(&load));
+                        device.cmd_begin_rendering(self.command_buffer, &resume);
+                        (self.blur_pipeline, set)
+                    } else {
+                        (pipeline.handle, sets[draw.slot])
+                    };
+                    if let Content::Decoration(d) = &item.content {
                         // Guides already have their sampled screen rect. Reuse the
                         // geometry transition slots to keep the 128-byte push ABI.
                         push.from_rect = d.base;
@@ -798,14 +796,7 @@ impl Renderer {
                         push.viewport_time[2] = d.progress;
                         push.viewport_time[3] = d.motion_progress;
                     }
-                    device.cmd_bind_descriptor_sets(
-                        self.command_buffer,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        self.pipeline_layout,
-                        0,
-                        std::slice::from_ref(set),
-                        &[],
-                    );
+                    self.bind_draw(handle, set);
                     let rects = item.rects();
                     for &rect in rects {
                         if rects.len() > 1
@@ -817,24 +808,41 @@ impl Renderer {
                         }
                         draw_calls += 1;
                         let push = PushConstants { rect, ..push };
-                        let bytes = slice::from_raw_parts(
-                            (&push as *const PushConstants).cast::<u8>(),
-                            size_of::<PushConstants>(),
-                        );
-                        device.cmd_push_constants(
-                            self.command_buffer,
-                            self.pipeline_layout,
-                            vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                            0,
-                            bytes,
-                        );
-                        device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+                        self.draw_quad(&push);
                     }
                 }
             }
             device.cmd_end_rendering(self.command_buffer);
         }
         draw_calls
+    }
+
+    fn bind_draw(&self, pipeline: vk::Pipeline, set: vk::DescriptorSet) {
+        let device = &self.vulkan.device;
+        let cmd = self.command_buffer;
+        let graphics = vk::PipelineBindPoint::GRAPHICS;
+        unsafe {
+            device.cmd_bind_pipeline(cmd, graphics, pipeline);
+            device.cmd_bind_descriptor_sets(cmd, graphics, self.pipeline_layout, 0, &[set], &[]);
+        }
+    }
+
+    fn draw_quad(&self, push: &PushConstants) {
+        unsafe {
+            let bytes = slice::from_raw_parts(
+                (push as *const PushConstants).cast::<u8>(),
+                size_of::<PushConstants>(),
+            );
+            let device = &self.vulkan.device;
+            device.cmd_push_constants(
+                self.command_buffer,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytes,
+            );
+            device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+        }
     }
 
     fn record_upload(&self, texture: &Texture) {
