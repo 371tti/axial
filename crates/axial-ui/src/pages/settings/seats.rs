@@ -150,7 +150,7 @@ pub(super) fn section(draft: Draft) -> Div {
 }
 
 fn spares(draft: Draft) -> Div {
-    let seats = [0, 1, 2, 4, 8];
+    let seats = [0, 1, 2, 4, 8, 16];
     row()
         .gap(12_f32)
         .flex_wrap()

@@ -78,7 +78,7 @@ fn preview(initial: &str) -> Div {
             shell_helpers: Vec::new(),
             clipboard_helpers: Vec::new(),
             xwayland: false,
-            preallocated_seats: 1,
+            preallocated_seats: 16,
             mcp_defaults: Default::default(),
             capture: true,
             mcp: true,

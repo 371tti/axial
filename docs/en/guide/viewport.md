@@ -14,7 +14,7 @@ The robot marks a viewport created by MCP. A monitor marks a physical display, a
 
 [Assign physical keyboards and pointers](settings.md#physical-input-seats) to use independent pointers on the same display. Physical seats configured at startup are separate from the reserve. Seats added later share the reserve with RD and MCP.
 
-For GUI applications that discover seats only at startup, `preallocated_seats: 2` advertises two spare seats. The default is one. Reserving seats neither creates more shared screens nor limits the number of viewports.
+Axial advertises 16 spare seats by default for applications that discover seats only at startup. Change `preallocated_seats` and restart Axial to adjust the count. Reserving seats neither creates viewports nor limits their number.
 
 ## axial-mcp
 
@@ -73,7 +73,7 @@ Set `size` in `start` to override the initial size for one viewport. Set `durati
 
 ### Use a work viewport
 
-- For simultaneous interactive RD and MCP connections, set `preallocated_seats: 2` or higher in Axial's `config.yaml` before starting Axial.
+- Simultaneous interactive RD and MCP connections need two free spare seats.
 - Call `start` with `{"viewport":"docs-review","seat":"Editor"}`. Omit `seat` for read-only work. For a portrait viewport, try adding `"size":[720,1280]`.
 - With `--input`, use `viewports` to check camera names, resolutions, positions, zoom and visible areas. The `work` field identifies your camera. Listing another camera gives no permission to open it.
 - Find a window ID with `windows` and reveal it with `move #12` in `wmc`. To search visually, use `viewport` to adjust zoom based on the image resolution and the area you want to see. See the [zoom example](../axial-mcp.md#finding-a-target-with-zoom).
@@ -90,7 +90,7 @@ The following sections cover developer tools. Run the Python tools from the repo
 
 ## Viewport control GUI
 
-Install GTK 4.8 or later and PyGObject. Start Axial with `preallocated_seats: 2`. Run these in separate terminals inside Axial.
+Install GTK 4.8 or later and PyGObject. With at least two spare seats available, run these in separate terminals inside Axial.
 
 ```bash
 python3 tools/viewport.py --claim alice

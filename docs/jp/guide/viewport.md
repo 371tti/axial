@@ -14,7 +14,7 @@
 
 [物理キーボードやマウスを分ける](settings.md#物理入力の-seat)と、同じ画面で別々のカーソルを使えます。起動時に設定済みの物理 Seat は予備数に含みません。起動後に増やした分は RD・MCP と同じ予備枠を使います。
 
-起動時だけ Seat を検出する GUI 向けに、`preallocated_seats: 2` で予備の入力 Seat を 2 個公開できます。既定は 1 個です。Viewport の数は制限しません。予約だけでは共有画面は増えません。
+起動時にしか Seat を検出しないアプリのため、既定で 16 枠の予備 Seat を公開します。`preallocated_seats` で枠数を変更し、Axial を再起動すると反映されます。予備枠は Viewport を作成せず、その数も制限しません。
 
 ## axial-mcp
 
@@ -73,7 +73,7 @@
 
 ### 操作用の画面を使う
 
-- RD と MCP から同時に操作するなら、Axial の `config.yaml` で `preallocated_seats: 2` 以上に設定して起動します。
+- RD と MCP から同時に操作するには、空きの予備 Seat が 2 枠必要です。
 - `start` に `{"viewport":"docs-review","seat":"Editor"}` を渡して作業画面を作ります。入力を許可しない場合は `seat` を省きます。縦画面にする場合は、例えば `"size":[720,1280]` を追加します。
 - `--input` では `viewports` で各画面の名前、解像度、位置、倍率、表示範囲が分かります。`work` が操作中の画面です。一覧の名前から他の画面を開くことはできません。
 - `windows` で ID を調べ、`wmc` の `move #12` で対象を表示します。目で探すなら画面の解像度と見たい範囲に合わせて `viewport` で倍率を調整します。[ズームの操作例](../axial-mcp.md#ズームで目的の場所を探す)も参照してください。
@@ -90,7 +90,7 @@
 
 ## Viewport 操作 GUI
 
-GTK 4.8 以降と Python の PyGObject が必要です。`preallocated_seats: 2` で Axial を起動し、Axial 内の端末から実行します。
+GTK 4.8 以降と Python の PyGObject が必要です。予備 Seat が 2 枠以上空いている状態で、Axial 内の端末から実行します。
 
 ```bash
 python3 tools/viewport.py --claim alice

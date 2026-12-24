@@ -26,7 +26,7 @@ decorations: none       # none or client (application title bars)
 
 # Input and capture (restart)
 ime: fcitx5             # fcitx5, ibus or inherit. Configure Mozc and switching keys in Fcitx5.
-preallocated_seats: 1   # Spare seats for live device assignments, MCP and RD. Does not limit viewport count.
+preallocated_seats: 16  # Spare seats for live device assignments, MCP and RD. Does not limit viewport count.
 capture: true           # Expose capture sockets to the current user
 
 # Remote access — requires capture at startup

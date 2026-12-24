@@ -75,7 +75,7 @@ impl Default for Config {
             gpu: None,
             outputs: Vec::new(),
             rotations: Default::default(),
-            preallocated_seats: 1,
+            preallocated_seats: 16,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
             initial_size: [Length::Vw(50), Length::Vh(100)],

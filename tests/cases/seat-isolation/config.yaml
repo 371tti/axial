@@ -1,4 +1,5 @@
 ime: inherit
+preallocated_seats: 1
 physical_seats:
   - name: Desk
   - name: Guest

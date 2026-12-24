@@ -174,7 +174,7 @@ Shell の自動ロックや消灯には [ext-idle-notify-v1](https://wayland.app
 ## ローカルの Seat と画面取得
 
 - 起動時にしか Seat を検出しない GUI のため、Shell 起動前に `preallocated_seats` 個の予備 wl_seat を公開する。Wayland 上の ID は固定し、利用名と入力先は実行時に割り当てる。切断で返却する。予約数は同時に貸し出せる入力 Seat 数だけを決める。
-- 予備 Seat が 1 個以上（既定 1）のとき `$XDG_RUNTIME_DIR/axial-pool.sock` を開く。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
+- 予備 Seat が 1 個以上（既定 16）のとき `$XDG_RUNTIME_DIR/axial-pool.sock` を開く。本人所有で非公開の XDG_RUNTIME_DIR を使い、同一ユーザー内で共有する。
 - Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
 - 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
 - [Control API](api/control.md) に操作とデータ形式を定める。[安定性](api.md)は機能ごとに区別する。

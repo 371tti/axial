@@ -174,7 +174,7 @@ Use [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) for S
 ## Local Seats and capture
 
 - Because some GUIs detect Seats only at startup, expose `preallocated_seats` reserve wl_seats before launching the Shell. Keep their Wayland IDs fixed. Assign user names and input destinations at runtime. Return them on disconnect. The reserved count controls only the number of input Seats that can be lent concurrently.
-- When at least one reserve Seat exists (default 1), open `$XDG_RUNTIME_DIR/axial-pool.sock`. Use a private, user-owned XDG_RUNTIME_DIR shared only within the same user.
+- When at least one reserve Seat exists (default 16), open `$XDG_RUNTIME_DIR/axial-pool.sock`. Use a private, user-owned XDG_RUNTIME_DIR shared only within the same user.
 - Separate Wayland Keyboard, Pointer, Focus, Grab, Serial, pressed keys/buttons, and cursor for each Seat. Release pressed inputs on disconnect. Do not accept input from the physical Seat's capture connection.
 - Allow one connection and one outstanding request per Seat. Wait for I/O on the connection side and pass only commands and response destinations to the EventLoop. Give both continuous capture requests and normal rendering an opportunity to run.
 - [Control](api/control.md) defines operations and data formats. [Stability](api.md) is specified per interface.
