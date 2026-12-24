@@ -13,6 +13,35 @@ pub use position::InitialPosition;
 mod rect;
 pub use rect::Rect;
 
+/// Host defaults only. Input and display permissions are always explicit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpDefaults {
+    pub cursor_duration_ms: u16,
+    pub idle_timeout_secs: u32,
+}
+
+impl Default for McpDefaults {
+    fn default() -> Self {
+        Self {
+            cursor_duration_ms: 0,
+            idle_timeout_secs: 300,
+        }
+    }
+}
+
+impl McpDefaults {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if self.cursor_duration_ms > 1000 {
+            return Err("mcp_defaults.cursor_duration_ms must be 0 to 1000");
+        }
+        if self.idle_timeout_secs == 0 {
+            return Err("mcp_defaults.idle_timeout_secs must be at least 1");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
     pub id: u64,

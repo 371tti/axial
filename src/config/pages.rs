@@ -26,20 +26,20 @@ fn read(path: &Path) -> io::Result<String> {
     }
 }
 
-fn section(doc: &Document, name: &str, edit: impl FnOnce(&Mapping)) {
-    if let Some(mapping) = doc.get_mapping(name) {
-        edit(&mapping);
-    } else {
-        let mapping = Mapping::new();
-        edit(&mapping);
-        doc.set(name, mapping);
-    }
-}
-
 fn preferences(cfg: &Config) -> Preferences {
     Preferences {
         gpu: cfg.gpu.clone(),
         outputs: cfg.outputs.clone(),
+        rotations: cfg.rotations.clone(),
+        decorations: cfg.decorations,
+        grid: cfg.grid,
+        ime: cfg.ime,
+        shell: cfg.shell.clone(),
+        shell_helpers: cfg.shell_helpers.clone(),
+        clipboard_helpers: cfg.clipboard_helpers.clone(),
+        xwayland: cfg.xwayland,
+        preallocated_seats: cfg.preallocated_seats,
+        mcp_defaults: cfg.mcp_defaults,
         capture: cfg.capture,
         mcp: cfg.mcp,
         rd_server: cfg.rd_server,
@@ -59,65 +59,47 @@ fn preferences(cfg: &Config) -> Preferences {
     }
 }
 
-// Use the config types' own field names. Only replace changed leaves, keeping
-// comments and the original style of untouched sections and command maps.
-fn write_section<T: serde::Serialize>(
+// Update only changed leaves. A complete read-back below verifies that the
+// lossless YAML edit preserved every other setting, including hand-written ones.
+fn write_changes(
     doc: &Document,
-    name: &str,
-    old: &T,
-    new: &T,
+    current: &Preferences,
+    next: &Preferences,
 ) -> Result<(), Box<dyn Error>> {
-    let old = serde_json::to_value(old)?;
-    let new = serde_json::to_value(new)?;
-    for (key, value) in new.as_object().expect("named configuration fields") {
-        if old[key] != *value {
-            let item: Document = format!("value: {value}\n").parse()?;
-            doc.try_set_path(
-                &format!("{name}.{key}"),
-                item.get("value").ok_or("Invalid YAML value")?,
-            )?;
+    let old = serde_json::to_value(current)?;
+    let new = serde_json::to_value(next)?;
+    let write = |key: &str, value: &serde_json::Value| -> Result<(), Box<dyn Error>> {
+        let item: Document = format!("value: {value}\n").parse()?;
+        doc.try_set_path(key, item.get("value").ok_or("Invalid YAML value")?)?;
+        Ok(())
+    };
+    for (key, value) in new.as_object().expect("named preferences") {
+        if old[key] == *value {
+            continue;
         }
-    }
-    Ok(())
-}
-
-fn update(
-    path: &Path,
-    change: Option<(Preferences, Preferences)>,
-) -> Result<Preferences, Box<dyn Error>> {
-    let source = read(path)?;
-    let mut cfg: Config = if source.is_empty() {
-        Config::default()
-    } else {
-        serde_saphyr::from_str(&source)?
-    };
-    cfg.validate_colors()?;
-    cfg.animation.validate()?;
-    let current = preferences(&cfg);
-    let Some((original, next)) = change else {
-        return Ok(current);
-    };
-    if original != current {
-        return Err("Settings changed on disk. Reload before saving.".into());
-    }
-    if current == next {
-        return Ok(current);
-    }
-    let doc = if source.is_empty() {
-        Document::new_mapping()
-    } else {
-        source.parse()?
-    };
-    if current.gpu != next.gpu {
-        cfg.gpu.clone_from(&next.gpu);
-        if let Some(path) = &next.gpu {
-            doc.set("gpu", path.to_str().ok_or("GPU path must be UTF-8")?);
+        if value.is_null() && matches!(key.as_str(), "gpu" | "accent") {
+            doc.remove(key);
+        } else if let Some(section) = value.as_object().filter(|_| key != "rotations") {
+            for (field, leaf) in section {
+                if old[key][field] != *leaf {
+                    write(&format!("{key}.{field}"), leaf)?;
+                }
+            }
         } else {
-            doc.remove("gpu");
+            write(key, value)?;
         }
+    }
+    if current.relative != next.relative {
+        doc.set("theme", if next.relative { "relative" } else { "fixed" });
+    }
+    if current.initial_size != next.initial_size {
+        let size = Sequence::new_flow();
+        for length in next.initial_size {
+            size.push(length.to_string());
+        }
+        doc.set("initial_size", size);
     }
     if current.outputs != next.outputs {
-        cfg.outputs.clone_from(&next.outputs);
         let outputs = if next.outputs.is_empty() {
             Sequence::new_flow()
         } else {
@@ -139,126 +121,41 @@ fn update(
         }
         doc.set("outputs", outputs);
     }
-    if current.mcp != next.mcp {
-        cfg.mcp = next.mcp;
-        doc.set("mcp", next.mcp);
-    }
-    if current.rd_server != next.rd_server {
-        cfg.rd_server = next.rd_server;
-        doc.set("rd_server", next.rd_server.map(|addr| addr.to_string()));
-    }
-    if current.relative != next.relative {
-        cfg.theme = if next.relative {
-            Theme::Relative
-        } else {
-            Theme::Fixed
-        };
-        doc.set("theme", if next.relative { "relative" } else { "fixed" });
-    }
-    let color = |rgb: [f64; 3]| {
-        let values = Sequence::new_flow();
-        for channel in rgb {
-            values.push(channel);
-        }
-        values
+    Ok(())
+}
+
+fn update(
+    path: &Path,
+    change: Option<(Preferences, Preferences)>,
+) -> Result<Preferences, Box<dyn Error>> {
+    let source = read(path)?;
+    let cfg: Config = if source.is_empty() {
+        Config::default()
+    } else {
+        serde_saphyr::from_str(&source)?
     };
-    if current.accent != next.accent {
-        cfg.accent = next.accent;
-        if let Some(rgb) = next.accent {
-            doc.set("accent", color(rgb));
-        } else {
-            doc.remove("accent");
-        }
-    }
-    if current.unfocused_border_color != next.unfocused_border_color {
-        cfg.unfocused_border_color = next.unfocused_border_color;
-        doc.set(
-            "unfocused_border_color",
-            next.unfocused_border_color.map(color),
-        );
-    }
-    if current.window_corner_radius != next.window_corner_radius {
-        cfg.window_corner_radius = next.window_corner_radius;
-        doc.set("window_corner_radius", next.window_corner_radius);
-    }
-    if current.animation != next.animation {
-        let old = current.animation;
-        let new = next.animation;
-        cfg.animation = new;
-        section(&doc, "animation", |map| {
-            if old.easing != new.easing {
-                let easing = Sequence::new_flow();
-                for value in new.easing {
-                    easing.push(value);
-                }
-                map.set("easing", easing);
-            }
-            if old.duration_ms != new.duration_ms {
-                map.set("duration_ms", new.duration_ms);
-            }
-            if old.mod_zoom != new.mod_zoom {
-                map.set("mod_zoom", new.mod_zoom);
-            }
-            if old.grid_opacity != new.grid_opacity {
-                map.set("grid_opacity", new.grid_opacity);
-            }
-        });
-    }
-    if current.initial_size != next.initial_size {
-        cfg.initial_size = next.initial_size;
-        let size = Sequence::new_flow();
-        for length in next.initial_size {
-            size.push(length.to_string());
-        }
-        doc.set("initial_size", size);
-    }
-    if current.initial_position != next.initial_position {
-        cfg.initial_position = next.initial_position;
-        doc.set(
-            "initial_position",
-            serde_json::to_value(next.initial_position)?
-                .as_str()
-                .expect("position is a named option"),
-        );
-    }
-    if current.thumbnail_fps != next.thumbnail_fps {
-        cfg.thumbnail_fps = next.thumbnail_fps;
-        doc.set("thumbnail_fps", next.thumbnail_fps);
-    }
-    let strings = |name: &str, items: &[String]| {
-        let values = Sequence::new_flow();
-        for item in items {
-            values.push(item.as_str());
-        }
-        doc.set(name, values);
+    cfg.validate_colors()?;
+    cfg.animation.validate()?;
+    cfg.mcp_defaults.validate()?;
+    let current = preferences(&cfg);
+    let Some((original, next)) = change else {
+        return Ok(current);
     };
-    if current.terminal != next.terminal {
-        strings("terminal", &next.terminal);
-        cfg.terminal.clone_from(&next.terminal);
+    if original != current {
+        return Err("Settings changed on disk. Reload before saving.".into());
     }
-    if current.single_seat_apps != next.single_seat_apps {
-        let paths = next
-            .single_seat_apps
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect::<Vec<_>>();
-        strings("single_seat_apps", &paths);
-        cfg.single_seat_apps.clone_from(&next.single_seat_apps);
+    if current == next {
+        return Ok(current);
     }
-    macro_rules! section {
-        ($field:ident) => {
-            if current.$field != next.$field {
-                write_section(&doc, stringify!($field), &current.$field, &next.$field)?;
-                cfg.$field = next.$field.clone();
-            }
-        };
-    }
-    section!(keyboard);
-    section!(shortcuts);
-    section!(shaders);
+    let doc = if source.is_empty() {
+        Document::new_mapping()
+    } else {
+        source.parse()?
+    };
+    write_changes(&doc, &current, &next)?;
     let output = doc.to_string();
     // Never replace a hand-written file if the lossless edit changed other settings.
-    if serde_saphyr::from_str::<Config>(&output)? != cfg {
+    if preferences(&serde_saphyr::from_str::<Config>(&output)?) != next {
         return Err("Cannot safely update this YAML layout. Edit config.yaml directly.".into());
     }
     let path = if path.is_symlink() {
@@ -324,6 +221,7 @@ mod tests {
             single_seat_apps: vec![std::env::current_exe().expect("test executable")],
             shaders: old.shaders.clone(),
             thumbnail_fps: Some(10),
+            ..old.clone()
         };
         update(&path, Some((old.clone(), new.clone()))).expect("edit");
         let saved = read(&path).expect("saved config");
@@ -357,6 +255,37 @@ mod tests {
         assert_eq!(update(&path, None).expect("reread"), new);
         update(&path, Some((new, old.clone()))).expect("reset");
         assert_eq!(update(&path, None).expect("reset config"), old);
+    }
+
+    #[test]
+    fn session_and_mcp_edits_preserve_the_example_and_reset_cleanly() {
+        let dir = tempfile::tempdir().expect("config directory");
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, super::super::EXAMPLE).expect("example");
+        let old = update(&path, None).expect("read");
+        let new = Preferences {
+            rotations: std::collections::BTreeMap::from([("DP-2".into(), 270)]),
+            grid: [64, 72],
+            ime: pages::Ime::Ibus,
+            shell: vec!["dms".into(), "run".into()],
+            shell_helpers: vec![std::env::current_exe().expect("test executable")],
+            clipboard_helpers: vec![std::env::current_exe().expect("test executable")],
+            xwayland: true,
+            decorations: axial_core::Decorations::Client,
+            preallocated_seats: 2,
+            capture: false,
+            mcp_defaults: pages::McpDefaults {
+                cursor_duration_ms: 200,
+                idle_timeout_secs: 600,
+            },
+            ..old.clone()
+        };
+        update(&path, Some((old.clone(), new.clone()))).expect("edit");
+        assert_eq!(update(&path, None).expect("reread"), new);
+        let saved = read(&path).expect("saved config");
+        assert!(saved.contains("# Pointer moves only"));
+        update(&path, Some((new, old.clone()))).expect("restore");
+        assert_eq!(update(&path, None).expect("restored"), old);
     }
 
     #[test]

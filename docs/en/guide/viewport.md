@@ -49,7 +49,7 @@ After registration, log in to Axial and restart the MCP server in the host. If y
 
 ### MCP server options
 
-Edit `args` in the host's registration and restart that host's `axial-mcp` process. Axial can keep running. For 200 ms pointer moves and a 10-minute idle timeout, replace the `args` array above with this one.
+Set the default pointer duration and idle timeout in [Remote access](settings.md#remote-access). To override them for one host, edit `args` in its registration and restart that host's `axial-mcp` process. Axial can keep running. For 200 ms pointer moves and a 10-minute idle timeout, replace the `args` array above with this one.
 
 ```json
 ["--create", "1280x720", "--input", "--cursor-duration", "200", "--idle-timeout", "600"]
@@ -59,10 +59,11 @@ Edit `args` in the host's registration and restart that host's `axial-mcp` proce
 |---|---|---|
 | `--create WIDTHxHEIGHT` | Set the initial work viewport size. We recommend `1280x720`. The long side can be up to 3840 px and the short side up to 2160 px. | No work viewport |
 | `--input` | Assign one spare seat to the work viewport and allow input. Requires `--create`. | Read-only |
-| `--cursor-duration MS` | Set the duration of a `move` in whole milliseconds from 0 to 1000. Requires `--input`. | 0 (instant) |
+| `--cursor-duration MS` | Set the duration of a `move` in whole milliseconds from 0 to 1000. Requires `--input`. | `mcp_defaults.cursor_duration_ms` (default 0) |
 | `--viewport NAME` | Share an existing viewport by name for viewing only. | No named share |
 | `--share-current` | Pin the primary seat's viewport on the first shared observation. | No automatic selection |
-| `--idle-timeout SECONDS` | Keep the seat and capture connections open between tool calls for this many seconds. Use a positive integer. | 300 (5 minutes) |
+| `--idle-timeout SECONDS` | Keep the seat and capture connections open between tool calls for this many seconds. Use a positive integer. | `mcp_defaults.idle_timeout_secs` (default 300) |
+| `--config PATH` | Read `mcp_defaults` from this Axial settings file. | `$XDG_CONFIG_HOME/axial/config.yaml` (usually `~/.config/axial/config.yaml`) |
 
 Specify at least one work or shared viewport. Choose at most one of `--viewport` and `--share-current`. Either can accompany `--create`.
 

@@ -30,7 +30,8 @@ axial-mcp --create 1280x720 --input --cursor-duration 200
 ### Ending a task
 
 - Call `finish({})` on completion or interruption to release the work Seat, both capture connections, retained image and observation ID together. Windows stay open.
-- `--idle-timeout SECONDS` accepts positive integers and defaults to 300. The interval runs between the end of a tool call and the next call. It never interrupts an active `wait` or input operation. Display events, host pings and `tools/list` do not extend it.
+- On startup, read `mcp_defaults` from [Settings](guide/settings.md#remote-access). Use `--config PATH` to select a different file. Explicit arguments override these values. Only the host arguments can grant input and viewing permissions.
+- `--idle-timeout SECONDS` accepts positive integers. Omitting it uses `idle_timeout_secs` (default 300). The interval runs between the end of a tool call and the next call. It never interrupts an active `wait` or input operation. Display events, host pings and `tools/list` do not extend it.
 - Stdio stays connected after completion or timeout. With `--create`, call `start` to begin a new session. Old observation IDs are invalid. Consumed sharing permissions are single-use. Restart the server from the host to share again.
 
 ## MCP and tools
@@ -123,7 +124,7 @@ An `act` action can specify `{"op":"text","text":"日本語 A🙂"}`. Use `key` 
 
 ### Continuous pointer motion (#79)
 
-With `--input`, [`--cursor-duration MS`](guide/viewport.md#mcp-server-options) sets the default for `move`. It defaults to 0. The `act` tool description reports the configured value. An explicit value such as `{"op":"move","x":900,"y":400,"duration_ms":250}` overrides it for that move alone. Both values accept whole milliseconds from 0 to 1000. Zero means instant motion. Click, drag and scroll retain their existing behavior.
+With `--input`, [`--cursor-duration MS`](guide/viewport.md#mcp-server-options) sets the default for `move`. Omitting it uses `cursor_duration_ms` (default 0). The `act` tool description reports the configured value. An explicit value such as `{"op":"move","x":900,"y":400,"duration_ms":250}` overrides it for that move alone. Both values accept whole milliseconds from 0 to 1000. Zero means instant motion. Click, drag and scroll retain their existing behavior.
 
 At action start, MCP reads the current position with `Seat.info`, including any preceding movement in the same batch. Follow a straight path with smooth acceleration and deceleration. For elapsed time fraction `t`, use `t²(3−2t)` as the distance fraction. Send absolute moves at about 60 Hz. Skip late samples and duplicate pixels. On normal completion, the last coordinate sent must be the destination. On cancellation or target invalidation, stop without jumping to the destination. Core needs no timer or motion state.
 

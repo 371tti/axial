@@ -1,5 +1,5 @@
 use crate::{
-    Args, Call,
+    Call, Host,
     actions::{self, Act},
 };
 use anyhow::{Context, Result, ensure};
@@ -134,7 +134,7 @@ pub fn action_error(completed: usize, failed_index: usize, reason: impl ToString
 
 impl Desktop {
     // Tool discovery must not create outputs or reserve input devices.
-    pub async fn serve(mut host: Args, mut calls: mpsc::Receiver<Call>) -> Result<()> {
+    pub async fn serve(mut host: Host, mut calls: mpsc::Receiver<Call>) -> Result<()> {
         let mut serial = 0;
         while let Some((request, reply)) = calls.recv().await {
             let mut permit = match axial_desktop::mcp_session() {
@@ -274,7 +274,7 @@ impl Desktop {
     // Only this loop owns the Wayland queue, the Seat and the latest pixels.
     async fn run(
         &mut self,
-        host: &mut Args,
+        host: &mut Host,
         calls: &mut mpsc::Receiver<Call>,
         first: Call,
     ) -> Result<()> {
@@ -284,7 +284,8 @@ impl Desktop {
                 call
             } else {
                 // Only tool calls count as activity. Wayland events can arrive continuously.
-                let idle = tokio::time::sleep(Duration::from_secs(host.idle_timeout.into()));
+                let idle =
+                    tokio::time::sleep(Duration::from_secs(host.timing.idle_timeout_secs.into()));
                 tokio::pin!(idle);
                 loop {
                     tokio::select! {
@@ -364,7 +365,7 @@ impl Desktop {
                     let act: Act = from_value(args)?;
                     let (id, plan) = act.plan(
                         self.work.as_ref().context("no work viewport")?.size,
-                        host.cursor_duration,
+                        host.timing.cursor_duration_ms,
                         &mut failed_index,
                     )?;
                     failed_index = 0;
@@ -429,7 +430,7 @@ impl Desktop {
 
     fn region(
         &mut self,
-        host: &mut Args,
+        host: &mut Host,
         tool: &str,
         args: Value,
     ) -> Result<(Source, [u32; 4], Option<Instant>)> {

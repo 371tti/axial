@@ -71,7 +71,7 @@ If the list is empty and `--output`, `--secondary`, and `--hz` are all omitted, 
 
 ## Physical Display Arrangement
 
-Use [wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) to read and change the arrangement of physical displays managed by Axial. Do not include RD-only virtual displays or Headless. Sharing an existing physical display through RD does not change its treatment.
+Use [wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) to read and change the arrangement of physical displays managed by Axial. [Settings](guide/settings.md#multiple-physical-outputs) uses this protocol and checks the serial and display list again before applying edits. Do not include RD-only virtual displays or Headless. Sharing an existing physical display through RD does not change its treatment.
 
 Advertise output management up to v3 and create heads and modes at the version negotiated by each client. On unplug, send `finished` for the mode and then the head. Accept both `release` requests at v3.
 

@@ -30,8 +30,11 @@ preallocated_seats: 1   # Spare input seats for MCP and RD. Does not limit viewp
 capture: true           # Expose capture sockets to the current user
 
 # Remote access — requires capture at startup
-# Set --cursor-duration and --idle-timeout in the MCP host's axial-mcp arguments.
 mcp: true               # Turning this off disconnects MCP sessions.
+# Read when axial-mcp starts. Explicit host arguments override these defaults.
+mcp_defaults:
+  cursor_duration_ms: 0  # Pointer moves only, 0–1000 ms. 0 moves instantly.
+  idle_timeout_secs: 300 # Release idle sessions after this many seconds (minimum 1).
 # Register a password first with axial-rd-server passwd USER.
 # rd_server: 127.0.0.1  # Set a listen IP to start the server. 0.0.0.0 listens on all IPv4 interfaces.
 

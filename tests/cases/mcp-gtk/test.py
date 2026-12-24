@@ -14,7 +14,7 @@ def test(axial):
         raise SkipTest(str(error)) from error
 
     observer = axial.seat("observer")
-    mcp = Mcp(axial, "--create", "1280x720", "--input", "--cursor-duration", "250")
+    mcp = Mcp(axial, "--create", "1280x720", "--input", "--config", Path(__file__).with_name("config.yaml"))
     mcp.call("start", viewport="work", seat="writer")
     axial.launch(sys.executable, Path(__file__).with_name("widgets.py"))
 

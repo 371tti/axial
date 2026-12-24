@@ -3,6 +3,7 @@ pub mod pages;
 use std::{error::Error, fs, io, path::PathBuf};
 
 use axial_core::{Decorations, KeyboardConfig, Options, Reload, WindowManager};
+use axial_ui::pages::{Ime, McpDefaults};
 use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Length, ShaderConfig, Shortcuts};
 use serde::Deserialize;
 
@@ -36,6 +37,7 @@ pub struct Config {
     window_corner_radius: u8,
     pub capture: bool,
     mcp: bool,
+    mcp_defaults: McpDefaults,
     xwayland: bool,
     rd_server: Option<std::net::IpAddr>,
     preallocated_seats: usize,
@@ -46,14 +48,6 @@ pub struct Config {
     pub shortcuts: Shortcuts,
     animation: AnimationConfig,
     shaders: ShaderConfig,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Ime {
-    Fcitx5,
-    Ibus,
-    Inherit,
 }
 
 impl Default for Config {
@@ -73,6 +67,7 @@ impl Default for Config {
             window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
             capture: true,
             mcp: true,
+            mcp_defaults: McpDefaults::default(),
             xwayland: false,
             rd_server: None,
             gpu: None,
@@ -220,6 +215,7 @@ impl Config {
 
     pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
         self.validate_colors()?;
+        self.mcp_defaults.validate()?;
         if self.shell.first().is_some_and(|s| s.trim().is_empty())
             || self.shell.iter().any(|s| s.contains('\0'))
         {

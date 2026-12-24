@@ -9,6 +9,8 @@ axial-desktop = { path = "../axial-desktop" }
 axial-management = { path = "../axial-management" }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 png = "0.18"
 rmcp = { version = "3.15", default-features = false, features = ["server","transport-io"] }
 schemars = "1"

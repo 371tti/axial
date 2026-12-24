@@ -23,15 +23,16 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 |---|---|
 | [Appearance](#follow-the-shell-colors) | **Fixed** lets you choose the accent and [unfocused border color](#unfocused-border) separately. **Desktop** follows the shell accent. You can also adjust [corner rounding](#window-corners). Use swatches or RGB, HEX, HSV, HSL and OKLCH values. **Copy HEX** copies the color code. |
 | [Motion](#animation) | Adjust duration and four curve coordinates. Presets include Default, Linear, Ease in, Ease out, Ease in-out and Overshoot. Click the arrow to play in alternating directions. |
-| [Viewport](#initial-window-size) | Set zoom and grid opacity while holding Mod, new window width and height, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
-| [Keyboard](#keyboard-and-japanese-input) | Set the layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
+| [Viewport](#initial-window-size) | Set grid cell dimensions, zoom and grid opacity while holding Mod, initial window size and placement, and thumbnail FPS. Sizes use the same units as WMC `resize`. |
+| [Keyboard](#keyboard-and-japanese-input) | Choose the IME, layout, model, variant, options, repeat delay and repeats per second. A rate of 0 turns off repeat. |
 | [Shortcuts](#shortcuts) | Change Mod and the keys for each action. Enter modifiers for movement and focus, and key names for directions. |
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
-| [Remote access](#remote-access) | Set the RD listen address and switch RD and MCP on or off independently. |
-| [Graphics](#multiple-physical-outputs) | Choose the render GPU, displays, primary display, refresh rates and initial World positions for the next session. |
+| [Session](#session-and-shell) | Choose a desktop shell, manage helper permissions and configure X11 and application title bars. |
+| [Remote access](#remote-access) | Manage capture, spare seats, the RD listen address, MCP pointer timing and idle timeout. |
+| [Graphics](#multiple-physical-outputs) | Arrange and rotate displays. Choose the rendering GPU, displays, primary display, refresh rates and initial World positions for the next session. |
 | [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-Changes save automatically after a short pause. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+File changes save automatically after a short pause. Select **Apply** to save the physical display layout. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
@@ -65,7 +66,7 @@ Use `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable is unset or
 |---|---|
 | `axial [OPTIONS] [-- APP ARGS...]` | Start a session and pass everything after `--` to the application |
 | `axial info` | Show the version, license and GitHub link |
-| `axial settings` | Edit settings that apply without a restart |
+| `axial settings` | Edit settings and arrange connected displays |
 | `axial wmc` | Inspect the panel configuration. Use a session shortcut to open the panel |
 | `axial-rd-server [IP]` | Start the server manually. Defaults to loopback only |
 | `axial-rd-server passwd USER` | Register an RD account or change its password |
@@ -122,6 +123,13 @@ single_seat_apps: [/opt/example/bin/editor]
 
 New connections from listed apps see only `seat0`. Clicking or using WMC can switch which Seat controls the app. This setting grants no access to another Seat's IME text field or clipboard.
 
+### Session and shell
+
+Set the [shell launch command](#launching-the-shell-and-applications) in **Session → Desktop shell**. DMS appears as a preset when installed. Selecting a shell grants no additional permissions to helpers.
+
+- Add only trusted executables to **Trusted shell helpers** and **Clipboard access** using absolute paths. Remove shell helpers before clearing the shell command.
+- **X11 applications** allows [XWayland on demand](#run-x11-applications). **Application title bars** controls [client decorations](#title-bars). Both changes take effect next session.
+
 ### Remote access
 
 Use **Remote access** in Settings to toggle [remote desktop](remote-desktop.md) and [Axial MCP](viewport.md#axial-mcp) independently. Both require `capture: true` at startup (the default).
@@ -129,7 +137,9 @@ Use **Remote access** in Settings to toggle [remote desktop](remote-desktop.md) 
 - **Remote desktop** defaults to off (`rd_server: null`). When you first turn it on in Settings, it listens on `127.0.0.1` for connections from this PC only. To connect from another device, set the [host address](remote-desktop.md#host-setup). Turning it off (`null`) or changing the IP disconnects clients of the server started by Axial. Manually started servers are unaffected.
 - Turning off **Axial MCP** (default `mcp: true`) releases its input seats and closes active views, including read-only shares. Other applications can continue capturing.
 
-Configure the work viewport, input permission, pointer duration and idle timeout per host under [MCP server options](viewport.md#mcp-server-options).
+**Screen capture** and **Spare seats** take effect when Axial restarts. Turn off remote desktop before disabling capture. Each interactive RD or MCP session uses one spare seat. Read-only sharing works with zero.
+
+Under **Axial MCP**, **Pointer move** sets the duration in milliseconds (0–1000, default 0 for instant motion). **Idle timeout** sets how long to wait before releasing idle connections in seconds (minimum 1, default 300). The settings are saved as `mcp_defaults.cursor_duration_ms` and `mcp_defaults.idle_timeout_secs` in `config.yaml`. Restart `axial-mcp` to load them. [Host arguments](viewport.md#mcp-server-options) take precedence and control all input and viewing permissions.
 
 ### Initial window size
 
@@ -418,7 +428,13 @@ After confirming it opens correctly this way, to use your usual settings, close 
 
 ## Multiple Physical Outputs
 
-Open **Settings → Graphics** to select the rendering GPU. Leave **Automatic** selected to favor paths that minimize cross-GPU transfers for the requested connectors and connected displays. See [selection priority](../outputs.md#selection-priority).
+Open **Settings → Graphics → Arrange displays** to position connected physical displays.
+
+1. Select a display and choose its clockwise rotation. Drag it to snap to a neighboring edge. **Row** and **Column** arrange all displays horizontally or vertically.
+2. For precise positioning, enter the top-left **X** and **Y** in pixels. Values increase to the right and down. Each display must be reachable across shared edges. Overlapping displays prevent applying the layout.
+3. **Apply** saves the layout and rotation immediately. **Reset** discards pending edits. Use **Refresh** after connecting or disconnecting a display or changing the layout with another tool.
+
+Open **Graphics → GPU and startup** to select the rendering GPU. Leave **Automatic** selected to favor paths that minimize cross-GPU transfers for the requested connectors and connected displays. See [selection priority](../outputs.md#selection-priority).
 
 To pin a GPU, check its name and connected ports and select its row. Axial saves your choice automatically and applies it at the next startup. Select **Refresh** to rescan. If the selected GPU is missing, choose **Automatic** to clear the `gpu` override before restarting.
 
@@ -430,7 +446,7 @@ gpu: /dev/dri/by-path/pci-0000:00:02.0-render
 
 A command-line option such as `--gpu /dev/dri/renderD128` overrides the configuration. Startup fails if the selected GPU is unavailable. You can try a display card without Vulkan when [both GPUs can share DMA-BUFs](../outputs.md#render-gpu-and-display-card). Simultaneous display across multiple cards is experimental and still needs hardware verification.
 
-**Graphics → Physical displays** defaults to **Automatic**. Keep this setting if you sometimes start Axial with an external monitor unplugged.
+**GPU and startup → Physical displays** defaults to **Automatic**. Keep this setting if you sometimes start Axial with an external monitor unplugged.
 
 Choose **Customize** to fix the display list. Use **Add** and **Remove** to select displays and **Make primary** to change the primary display. Choose **Auto** or a supported refresh rate at each display’s preferred resolution. **World origin** sets the lower-left corner of the region each display sees. Use DMS or another output manager for physical arrangement and rotation.
 
@@ -467,4 +483,4 @@ All physical displays share seat0. Move the pointer across a shared edge in any 
 
 In automatic mode, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 
-Set the initial rotation for displays without a saved layout in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.
+For displays without a saved layout, set the initial rotation under **GPU and startup → Initial rotation** or in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.

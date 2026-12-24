@@ -71,7 +71,7 @@ Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する�
 
 ## 実画面の配置
 
-[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更する。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
+[wlr-output-management-unstable-v1](https://wayland.app/protocols/wlr-output-management-unstable-v1) で Axial が管理する実画面の配置を取得・変更する。[設定画面](guide/settings.md#複数の物理出力)も同じプロトコルを使い、適用時は取得時のシリアルと画面構成を照合する。RD 専用の仮想画面や Headless は配置対象に含めない。RD から既存の実画面を共有しても、その画面の扱いは変わらない。
 
 出力管理は v3 まで公開し、Head と Mode はクライアントが交渉したバージョンで作る。取り外し時は Mode、Head の順に `finished` を送り、v3 では各 `release` を受け付ける。
 

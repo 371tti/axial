@@ -11,7 +11,7 @@ use crate::{
     geometry::{pan, translate},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnimationConfig {
     pub duration_ms: u16,

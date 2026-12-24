@@ -1,4 +1,5 @@
 ime: inherit
 grid: [16, 16]
 animation: {duration_ms: 0}
+mcp_defaults: {cursor_duration_ms: 250}
 initial_size: [480px, 320px]

@@ -3,6 +3,26 @@ use anti_webui_md3e::components::radio_button;
 use axial_core::{Connector, OutputConfig};
 
 pub(super) fn section(draft: Draft) -> Div {
+    let selected = signal(0);
+    div()
+        .flex()
+        .flex_col()
+        .gap(16_f32)
+        .child(group(
+            &["Arrange displays", "GPU and startup"],
+            move |i| selected.get() == i,
+            move |i| selected.set(i),
+        ))
+        .child(dyn_view(move || {
+            if selected.get() == 0 {
+                layout::section()
+            } else {
+                startup(draft)
+            }
+        }))
+}
+
+fn startup(draft: Draft) -> Div {
     let refresh = signal(());
     div().child(dyn_view(move || {
         refresh.get();
@@ -24,13 +44,16 @@ pub(super) fn section(draft: Draft) -> Div {
                 Vec::new()
             }
         };
+        let rotations = rotations(draft, &ports);
         div()
             .flex()
             .flex_col()
             .gap(16_f32)
+            .child(caption("Rendering GPU"))
             .child(card().child(header).child(device_list(draft, &ports)))
             .child(caption("Physical displays"))
             .child(displays.child(display_list(draft, ports)))
+            .child(rotations)
     }))
 }
 
@@ -268,4 +291,53 @@ fn origin(draft: Draft, index: usize) -> Div {
         move |p, _| p.outputs.get(index).is_some_and(|o| o.origin.is_some()),
         move |p, _| p.outputs[index].origin = None,
     ))
+}
+
+fn rotations(draft: Draft, ports: &[Connector]) -> Div {
+    let connected: Vec<_> = ports.iter().map(|port| port.name.clone()).collect();
+    let names = memo(move || {
+        connected
+            .iter()
+            .chain(draft.get().rotations.keys())
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    div().child(dyn_view(move || {
+        let ports = names.get();
+        if ports.is_empty() {
+            return div().hidden();
+        }
+        let mut list = card().child(description(
+            "Initial rotation",
+            "Clockwise at startup. A saved display layout takes precedence.",
+        ));
+        let degrees = [0, 90, 180, 270];
+        for port in ports {
+            let name = signal(port.clone());
+            let current = memo(move || draft.get().rotations.get(&name.get()).copied());
+            list = list.child(
+                row()
+                    .gap(10_f32)
+                    .flex_wrap()
+                    .child(div().flex_1().child(port))
+                    .child(reset(
+                        draft,
+                        move |_, _| current.get().is_some(),
+                        move |p, _| {
+                            p.rotations.remove(&name.get());
+                        },
+                    ))
+                    .child(group(
+                        &["0°", "90°", "180°", "270°"],
+                        move |i| current.get().unwrap_or_default() == degrees[i],
+                        move |i| {
+                            draft.change(|p| {
+                                p.rotations.insert(name.get(), degrees[i]);
+                            })
+                        },
+                    )),
+            );
+        }
+        list
+    }))
 }

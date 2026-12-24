@@ -6,7 +6,9 @@ use super::live::Draft;
 mod colors;
 mod fields;
 mod graphics;
+mod layout;
 mod programs;
+mod remote;
 mod xkb;
 use colors::colors;
 
@@ -18,8 +20,9 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Keyboard => "Key repeat",
         Page::Shortcuts => "General",
         Page::Programs => "Default applications",
-        Page::Remote => "Session services",
-        Page::Graphics => "Rendering GPU",
+        Page::Session => "Desktop integration",
+        Page::Remote => "Capture and input",
+        Page::Graphics => "Physical displays",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -37,8 +40,8 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Motion => easing(prefs),
         Page::Viewport => viewport(prefs),
         Page::Keyboard => keyboard(prefs),
-        Page::Programs => programs::section(prefs),
-        Page::Remote => remote(prefs),
+        Page::Programs | Page::Session => programs::section(prefs, section),
+        Page::Remote => remote::section(prefs),
         Page::Graphics => graphics::section(prefs),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
@@ -59,6 +62,10 @@ fn caption(label: &'static str) -> Div {
 }
 
 fn restart_badge() -> Div {
+    badge("Applies when Axial restarts")
+}
+
+fn badge(label: &'static str) -> Div {
     row()
         .flex_none()
         .gap(6_f32)
@@ -71,7 +78,7 @@ fn restart_badge() -> Div {
             s.bg(c.secondary_container).text_color(c.on_surface)
         })
         .child(sized_icon(icons::UPDATE, 16.))
-        .child("Applies when Axial restarts")
+        .child(label)
 }
 
 fn description(label: impl Into<String>, hint: impl Into<String>) -> Div {
@@ -218,9 +225,23 @@ fn entry(
     read: impl Fn(&Preferences) -> String + 'static,
     commit: impl Fn(&str) -> Result<(), String> + 'static,
 ) -> Div {
+    bound_entry(
+        draft.message,
+        placeholder,
+        move || read(&draft.get()),
+        commit,
+    )
+}
+
+fn bound_entry(
+    message: Signal<String>,
+    placeholder: Option<&'static str>,
+    read: impl Fn() -> String + 'static,
+    commit: impl Fn(&str) -> Result<(), String> + 'static,
+) -> Div {
     use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
     let input = node_ref();
-    let current = memo(move || read(&draft.get()));
+    let current = memo(read);
     let value = signal(String::new());
     effect(move || value.set_if_changed(current.get()));
     let mut style = TextFieldStyle::new().on_submit(move |_| input.blur());
@@ -242,7 +263,7 @@ fn entry(
         let text = value.get_untracked();
         if !focused && text != current.get() {
             if let Err(error) = commit(text.trim()) {
-                draft.message.set(error);
+                message.set(error);
             }
             value.set(current.get());
         }
@@ -256,6 +277,7 @@ enum Scale {
     CurveY,
     Percent(f32),
     Duration,
+    Cursor,
     Radius,
     Delay,
     Rate,
@@ -274,6 +296,7 @@ fn slider(
         Scale::CurveY => (-1.0..=2.0, ""),
         Scale::Percent(min) => (min..=100., "%"),
         Scale::Duration => (0.0..=2000., "ms"),
+        Scale::Cursor => (0.0..=1000., "ms"),
         Scale::Radius => (0.0..=48., "px"),
         Scale::Delay => (0.0..=1500., "ms"),
         Scale::Rate => (0.0..=100., "keys/s"),
@@ -451,58 +474,26 @@ fn easing(draft: Draft) -> Div {
         )
 }
 
-fn remote(draft: Draft) -> Div {
+fn toggle(
+    draft: Draft,
+    label: &'static str,
+    hint: &'static str,
+    read: impl Fn(&Preferences) -> bool + Copy + 'static,
+    write: impl Fn(&mut Preferences, bool) + Copy + 'static,
+) -> Div {
     use anti_webui_md3e::components::switch;
-    use std::net::{IpAddr, Ipv4Addr};
-
-    let enabled = memo(move || draft.get().rd_server.is_some());
-    let capture = memo(move || draft.get().capture);
-    let address = signal(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    effect(move || {
-        if let Some(ip) = draft.get().rd_server {
-            address.set_if_changed(ip);
-        }
-    });
-    div().child(dyn_view(move || {
-        if !capture.get() {
-            return card().child(row().flex_wrap().gap(12_f32)
-                .child(description("Capture is disabled", "Set capture: true in config.yaml, then restart Axial to enable these services."))
-                .child(restart_badge()));
-        }
-        let rd = switch(Binding::new(
-            move || enabled.get(),
-            move |on: bool| draft.change(|p| p.rd_server = on.then(|| address.get_untracked())),
-        ));
-        let mcp = switch(Binding::new(
-            move || draft.get().mcp,
-            move |on| draft.change(|p| p.mcp = on),
-        ));
-        div().flex().flex_col().gap(18_f32)
-            .child(card()
-                .child(row().gap(16_f32)
-                    .child(description("Remote desktop", "Manage Axial’s RD server. Turning it off or changing the address disconnects its clients."))
-                    .child(reset(draft, |p,d| p.rd_server != d.rd_server, |p,d| p.rd_server = d.rd_server))
-                    .child(rd))
-                .child(dyn_view(move || {
-                    if !enabled.get() {
-                        return div().text_size(13_f32).child(text(move || format!("Starts on {}. Set a password first with axial-rd-server passwd USER.", address.get())));
-                    }
-                    let input = entry(draft, Some("127.0.0.1"),
-                        |p| p.rd_server.map(|ip| ip.to_string()).unwrap_or_default(),
-                        move |value| {
-                            let ip = value.parse().map_err(|_| "Enter a valid IPv4 or IPv6 address.".to_string())?;
-                            draft.change(|p| p.rd_server = Some(ip));
-                            Ok(())
-                        });
-                    row().flex_wrap().gap(14_f32)
-                        .child(description("Listen address", "127.0.0.1 is local only. 0.0.0.0 listens on all IPv4 interfaces."))
-                        .child(input.w(240.))
-                })))
-            .child(card().child(row().gap(16_f32)
-                .child(description("Axial MCP", "Allow MCP hosts to use Axial. Turning this off closes active MCP views and releases their input seats."))
-                .child(reset(draft, |p,d| p.mcp != d.mcp, |p,d| p.mcp = d.mcp))
-                .child(mcp)))
-    }))
+    row()
+        .gap(12_f32)
+        .child(description(label, hint))
+        .child(reset(
+            draft,
+            move |p, d| read(p) != read(d),
+            move |p, d| write(p, read(d)),
+        ))
+        .child(switch(Binding::new(
+            move || read(&draft.get()),
+            move |on| draft.change(|p| write(p, on)),
+        )))
 }
 
 fn viewport(draft: Draft) -> Div {
@@ -561,78 +552,111 @@ fn viewport(draft: Draft) -> Div {
             Ok(())
         },
     );
-    card()
-        .child(slider(
+    let cell = move |axis: usize| {
+        entry(
             draft,
-            "Mod zoom",
-            Scale::Percent(5.),
-            |p| p.animation.mod_zoom * 100.,
-            |p, v| p.animation.mod_zoom = v / 100.,
-        ))
-        .child(slider(
-            draft,
-            "Grid opacity",
-            Scale::Percent(0.),
-            |p| f64::from(p.animation.grid_opacity) * 100.,
-            |p, v| p.animation.grid_opacity = (v / 100.) as f32,
-        ))
-        .child(
-            row()
-                .gap(12_f32)
-                .flex_wrap()
-                .child(row().w(148.).child("New window").child(reset(
-                    draft,
-                    |p, d| p.initial_size != d.initial_size,
-                    |p, d| p.initial_size = d.initial_size,
-                )))
-                .child(size(0))
-                .child("×")
-                .child(size(1))
-                .child(div().flex_1())
-                .child(sizes),
+            None,
+            move |p| p.grid[axis].to_string(),
+            move |text| {
+                let size = text
+                    .parse::<i32>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("Enter a positive grid size in pixels.")?;
+                draft.change(|p| p.grid[axis] = size as u32);
+                Ok(())
+            },
         )
-        .child(
-            div()
-                .text_size(13_f32)
-                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .child("Width × height in grid cells, px, vw, vh or full."),
-        )
-        .child(
-            row()
-                .gap(12_f32)
-                .flex_wrap()
-                .mt(10_f32)
-                .child(description(
-                    "Placement",
-                    "Where new and restored windows appear",
-                ))
-                .child(reset(
-                    draft,
-                    |p, d| p.initial_position != d.initial_position,
-                    |p, d| p.initial_position = d.initial_position,
-                ))
-                .child(position),
-        )
-        .child(
-            row()
-                .gap(12_f32)
-                .flex_wrap()
-                .mt(10_f32)
-                .child(row().w(148.).child("Thumbnail FPS").child(reset(
-                    draft,
-                    |p, d| p.thumbnail_fps != d.thumbnail_fps,
-                    |p, d| p.thumbnail_fps = d.thumbnail_fps,
-                )))
-                .child(rate)
-                .child(div().flex_1())
-                .child(fps),
-        )
-        .child(
-            div()
-                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .text_size(13_f32)
-                .child("Only windows outside the normal viewport are throttled."),
-        )
+    };
+    let grid = card().child(
+        row()
+            .flex_wrap()
+            .gap(12_f32)
+            .child(description("Grid cell", "Width × height in logical pixels"))
+            .child(reset(
+                draft,
+                |p, d| p.grid != d.grid,
+                |p, d| p.grid = d.grid,
+            ))
+            .child(cell(0))
+            .child("×")
+            .child(cell(1))
+            .child(restart_badge()),
+    );
+    div().flex().flex_col().gap(14_f32).child(grid).child(
+        card()
+            .child(slider(
+                draft,
+                "Mod zoom",
+                Scale::Percent(5.),
+                |p| p.animation.mod_zoom * 100.,
+                |p, v| p.animation.mod_zoom = v / 100.,
+            ))
+            .child(slider(
+                draft,
+                "Grid opacity",
+                Scale::Percent(0.),
+                |p| f64::from(p.animation.grid_opacity) * 100.,
+                |p, v| p.animation.grid_opacity = (v / 100.) as f32,
+            ))
+            .child(
+                row()
+                    .gap(12_f32)
+                    .flex_wrap()
+                    .child(row().w(148.).child("New window").child(reset(
+                        draft,
+                        |p, d| p.initial_size != d.initial_size,
+                        |p, d| p.initial_size = d.initial_size,
+                    )))
+                    .child(size(0))
+                    .child("×")
+                    .child(size(1))
+                    .child(div().flex_1())
+                    .child(sizes),
+            )
+            .child(
+                div()
+                    .text_size(13_f32)
+                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+                    .child("Width × height in grid cells, px, vw, vh or full."),
+            )
+            .child(
+                row()
+                    .gap(12_f32)
+                    .flex_wrap()
+                    .mt(10_f32)
+                    .child(description(
+                        "Placement",
+                        "Where new and restored windows appear",
+                    ))
+                    .child(reset(
+                        draft,
+                        |p, d| p.initial_position != d.initial_position,
+                        |p, d| p.initial_position = d.initial_position,
+                    ))
+                    .child(position),
+            )
+            .child(
+                row()
+                    .gap(12_f32)
+                    .flex_wrap()
+                    .mt(10_f32)
+                    .child(row().w(148.).child("Thumbnail FPS").child(reset(
+                        draft,
+                        |p, d| p.thumbnail_fps != d.thumbnail_fps,
+                        |p, d| p.thumbnail_fps = d.thumbnail_fps,
+                    )))
+                    .child(rate)
+                    .child(div().flex_1())
+                    .child(fps),
+            )
+            .child(
+                div()
+                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+                    .text_size(13_f32)
+                    .child("Only windows outside the normal viewport are throttled."),
+            ),
+    )
 }
 
 fn keyboard(draft: Draft) -> Div {
@@ -656,11 +680,30 @@ fn keyboard(draft: Draft) -> Div {
                 .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("A rate of 0 turns off key repeat."),
         );
+    let methods = [Ime::Fcitx5, Ime::Ibus, Ime::Inherit];
+    let input = card()
+        .child(
+            row()
+                .gap(12_f32)
+                .flex_wrap()
+                .child(description(
+                    "Input method",
+                    "Input environment for applications launched by Axial",
+                ))
+                .child(reset(draft, |p, d| p.ime != d.ime, |p, d| p.ime = d.ime))
+                .child(restart_badge()),
+        )
+        .child(group(
+            &["Fcitx5", "IBus", "Inherit"],
+            move |i| draft.get().ime == methods[i],
+            move |i| draft.change(|p| p.ime = methods[i]),
+        ));
     div()
         .flex()
         .flex_col()
         .gap(14_f32)
         .child(repeat)
+        .child(input)
         .child(caption("Keyboard layout"))
         .child(xkb::section(draft))
 }
@@ -768,16 +811,17 @@ fn preview(draft: Draft, section: Page) -> Div {
             p.window_corner_radius,
             p.animation.mod_zoom,
             p.animation.grid_opacity,
+            p.grid,
         )
     });
     let sample = div().w_full().child(dyn_view(move || {
-        let (unfocused, radius, zoom, opacity) = scene.get();
+        let (unfocused, radius, zoom, opacity, cell) = scene.get();
         // Preview the actual border color, including colors too faint for UI controls.
         let c = ColorScheme {
             primary: paint(draft.palette.get().unwrap_or_default().accent),
             ..color_scheme()
         };
-        scene_view(c, unfocused, radius, zoom, opacity, position)
+        scene_view(c, unfocused, radius, zoom, opacity, cell, position)
     }));
     card()
         .p(14_f32)
@@ -791,17 +835,20 @@ fn scene_view(
     radius: u8,
     zoom: f64,
     opacity: f32,
+    cell: [u32; 2],
     position: Signal<f32>,
 ) -> Div {
     use std::fmt::Write;
     let mut grid = String::new();
-    let step = (22. * zoom).max(5.);
-    for i in -((300. / step) as i32)..=((300. / step) as i32) {
-        let d = f64::from(i) * step;
-        write!(grid, "M{} 0v208", 300. + d).expect("grid path");
-        if d.abs() < 104. {
-            write!(grid, "M0 {}h600", 104. + d).expect("grid path");
-        }
+    // Bound line density at small zoom levels in the preview.
+    let [dx, dy] = cell.map(|n| (f64::from(n) * zoom / 5.).max(4.));
+    let nx = (300. / dx) as i32;
+    let ny = (104. / dy) as i32;
+    for i in -nx..=nx {
+        write!(grid, "M{} 0v208", 300. + f64::from(i) * dx).expect("grid path");
+    }
+    for i in -ny..=ny {
+        write!(grid, "M0 {}h600", 104. + f64::from(i) * dy).expect("grid path");
     }
     let frame = svg::rect(
         300. * (1. - zoom),

@@ -6,6 +6,7 @@ use anti_webui_md3e::{
     components::{ButtonStyle, SliderStyle, sized_icon, styled_button, styled_slider, text_button},
     icons,
 };
+pub use axial_management::McpDefaults;
 use axial_management::{Length, Palette};
 use axial_wm::AnimationConfig;
 mod instance;
@@ -21,24 +22,46 @@ pub enum Page {
     Keyboard,
     Shortcuts,
     Programs,
+    Session,
     Remote,
     Graphics,
     Shaders,
     Info,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ime {
+    Fcitx5,
+    Ibus,
+    Inherit,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Preferences {
     pub gpu: Option<PathBuf>,
+    #[serde(skip)] // Preserve block lists for physical outputs.
     pub outputs: Vec<axial_core::OutputConfig>,
+    pub rotations: std::collections::BTreeMap<String, u16>,
+    pub decorations: axial_core::Decorations,
+    pub grid: [u32; 2],
+    pub ime: Ime,
+    pub shell: Vec<String>,
+    pub shell_helpers: Vec<PathBuf>,
+    pub clipboard_helpers: Vec<PathBuf>,
+    pub xwayland: bool,
+    pub preallocated_seats: usize,
     pub capture: bool,
     pub mcp: bool,
+    pub mcp_defaults: McpDefaults,
     pub rd_server: Option<std::net::IpAddr>,
+    #[serde(skip)] // The YAML key is theme, with named choices.
     pub relative: bool,
     pub accent: Option<[f64; 3]>,
     pub unfocused_border_color: Option<[f64; 3]>,
     pub window_corner_radius: u8,
     pub animation: AnimationConfig,
+    #[serde(skip)] // Lengths use their display units.
     pub initial_size: [Length; 2],
     pub initial_position: axial_wm::InitialPosition,
     pub thumbnail_fps: Option<u8>,
@@ -63,6 +86,7 @@ fn guide(section: Page) -> String {
         Page::Keyboard => ("キーボードと日本語入力", "keyboard-and-japanese-input"),
         Page::Shortcuts => ("ショートカット", "shortcuts"),
         Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
+        Page::Session => ("セッションとシェル", "session-and-shell"),
         Page::Remote => ("リモートアクセス", "remote-access"),
         Page::Graphics => ("複数の物理出力", "multiple-physical-outputs"),
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
@@ -159,7 +183,7 @@ pub fn view(
         (
             Page::Keyboard,
             "Keyboard",
-            "Layout and key repeat",
+            "Layout, repeat and IME",
             icons::KEYBOARD,
         ),
         (
@@ -175,6 +199,12 @@ pub fn view(
             icons::APPS,
         ),
         (
+            Page::Session,
+            "Session",
+            "Shell, helpers and X11",
+            icons::SETTINGS,
+        ),
+        (
             Page::Remote,
             "Remote access",
             "Remote desktop and MCP",
@@ -183,7 +213,7 @@ pub fn view(
         (
             Page::Graphics,
             "Graphics",
-            "GPU and displays",
+            "Display layout and GPU",
             icons::MEMORY,
         ),
         (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
@@ -202,7 +232,7 @@ pub fn view(
     for (id, label, hint, icon) in sections {
         let item = row()
             .flex_none()
-            .h(59.)
+            .h(55.)
             .px(14_f32)
             .gap(12_f32)
             .focusable()
@@ -253,7 +283,7 @@ pub fn view(
                 ),
             )
             .on_click(move |_| page.set(id));
-        if matches!(id, Page::Keyboard | Page::Graphics) {
+        if matches!(id, Page::Keyboard | Page::Session) {
             menu = menu.child(div().flex_none().h(10.));
         }
         menu = menu.child(item);

@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 axial-core = { path = "../axial-core" }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 nix = { version = "0.31", default-features = false, features = ["inotify", "socket", "user"] }
 dirs = "6"
 palette = { version = "0.7", default-features = false, features = ["std"] }
@@ -25,3 +27,8 @@ anti-webui-wayland = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e5
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+axial-wl = { path = "../axial-wl" }
+tempfile = "3"
+wayland-server = "0.31"

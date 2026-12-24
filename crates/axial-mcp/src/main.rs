@@ -1,7 +1,8 @@
 mod actions;
 mod desktop;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use axial_management::McpDefaults;
 use clap::{ArgGroup, Parser};
 use desktop::{Desktop, Observe, Start, Viewport, Wait, Wmc};
 use rmcp::{
@@ -12,9 +13,10 @@ use rmcp::{
     },
     service::RequestContext,
 };
+use std::{fs, io, path::PathBuf};
 use tokio::sync::{mpsc, oneshot};
 
-#[derive(Clone, Parser)]
+#[derive(Parser)]
 #[command(
     about = "Serve Axial work and shared viewports over MCP stdio",
     group = ArgGroup::new("target").required(true).multiple(true).args(["create","viewport","share_current"])
@@ -26,22 +28,72 @@ struct Args {
     /// Allow input on the work viewport using one spare Seat (requires --create).
     #[arg(long, help_heading = "Work viewport", requires = "create")]
     input: bool,
-    /// Default move duration in ms (0–1000, 0 is instant, requires --input).
+    /// Override move duration (0–1000 ms, default 0, requires --input).
     #[arg(long, help_heading = "Work viewport", requires = "input", value_name = "MS",
-          default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=1000))]
-    cursor_duration: u16,
+          value_parser = clap::value_parser!(u16).range(0..=1000))]
+    cursor_duration: Option<u16>,
     /// Share an existing viewport by name.
     #[arg(long, help_heading = "Read-only sharing", value_name = "NAME")]
     viewport: Option<String>,
     /// Pin the primary Seat's viewport on first shared observation.
     #[arg(long, help_heading = "Read-only sharing", conflicts_with = "viewport")]
     share_current: bool,
-    /// Release the Seat and captures after this many idle seconds (minimum 1).
-    #[arg(long, help_heading = "Session", value_name = "SECONDS", default_value_t = 300, value_parser = clap::value_parser!(u32).range(1..))]
-    idle_timeout: u32,
+    /// Override the idle timeout in seconds (minimum 1, default 300).
+    #[arg(long, help_heading = "Session", value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..))]
+    idle_timeout: Option<u32>,
+    /// Read mcp_defaults from this file instead of the user’s Axial config.yaml.
+    #[arg(long, help_heading = "Session", value_name = "PATH")]
+    config: Option<PathBuf>,
 }
 
-impl Args {
+#[derive(Clone)]
+struct Host {
+    create: Option<[u32; 2]>,
+    input: bool,
+    viewport: Option<String>,
+    share_current: bool,
+    timing: McpDefaults,
+}
+
+impl Host {
+    fn load(args: Args) -> Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            mcp_defaults: McpDefaults,
+        }
+        let path = args
+            .config
+            .clone()
+            .or_else(|| dirs::config_dir().map(|dir| dir.join("axial/config.yaml")));
+        let mut timing = McpDefaults::default();
+        if let Some(path) = path {
+            match fs::read_to_string(&path) {
+                Ok(text) => {
+                    timing = serde_saphyr::from_str::<Settings>(&text)
+                        .with_context(|| path.display().to_string())?
+                        .mcp_defaults;
+                    timing.validate().map_err(anyhow::Error::msg)?;
+                }
+                Err(e) if args.config.is_none() && e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| path.display().to_string()),
+            }
+        }
+        if let Some(ms) = args.cursor_duration {
+            timing.cursor_duration_ms = ms;
+        }
+        if let Some(secs) = args.idle_timeout {
+            timing.idle_timeout_secs = secs;
+        }
+        Ok(Self {
+            create: args.create,
+            input: args.input,
+            viewport: args.viewport,
+            share_current: args.share_current,
+            timing,
+        })
+    }
+
     fn start_description(&self) -> Option<String> {
         let [w, h] = self.create?;
         let input = if self.input {
@@ -75,7 +127,7 @@ fn valid_size(size: [u32; 2]) -> Result<[u32; 2], String> {
 type Call = (CallToolRequestParams, oneshot::Sender<CallToolResult>);
 struct Server {
     calls: mpsc::Sender<Call>,
-    args: Args,
+    host: Host,
 }
 
 impl ServerHandler for Server {
@@ -83,10 +135,10 @@ impl ServerHandler for Server {
         let mut instructions = String::from(
             "Axial is a Wayland window manager. Windows live in one shared World. A Viewport is a camera. Each Seat has its own pointer and keyboard focus.\n",
         );
-        let sharing = self.args.viewport.is_some() || self.args.share_current;
-        let start = self.args.start_description();
+        let sharing = self.host.viewport.is_some() || self.host.share_current;
+        let start = self.host.start_description();
         instructions.push_str(start.as_deref().unwrap_or("Start with observe({})."));
-        if self.args.input {
+        if self.host.input {
             instructions.push_str(
                 r#"
 Orient yourself with viewports({}) for camera names and visible World areas and windows({}) for window IDs. These lookups leave the observation ID valid. Only your work camera accepts input. Windows are shared, so moving or resizing a window affects others.
@@ -105,7 +157,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
         }
         instructions.push_str(&format!(
             "\nCall finish({{}}) as soon as your task ends, including on failure. Resources also expire after {} idle seconds.",
-            self.args.idle_timeout
+            self.host.timing.idle_timeout_secs
         ));
         if start.is_some() {
             instructions.push_str(" Call start again for a new work viewport.");
@@ -140,10 +192,10 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
                 "Wait for pixel changes in the latest observation's region. Returns a new observation even on timeout.",
             ),
         ];
-        if let Some(start) = self.args.start_description() {
+        if let Some(start) = self.host.start_description() {
             tools.insert(0, tool::<Start>("start", start));
         }
-        if self.args.input {
+        if self.host.input {
             tools.push(tool::<desktop::NoArgs>(
                 "viewports",
                 "List viewport names and camera targets. The work field identifies your camera. Each entry gives physical output binding, size in image pixels, 1× World origin, zoom and visible [[left,bottom],[width,height]] in World pixels (+Y up). Compare visible with the rectangles from windows. Names grant no capture or control. No observation ID needed or consumed.",
@@ -162,7 +214,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
             ));
             tools.push(tool::<actions::Act>(
                 "act",
-                format!("Send 1–16 actions using the latest observation once. For move, click, drag and scroll use absolute viewport pixels from the top left, at the current zoom. Add the crop origin to crop-local positions. For move only, duration_ms defaults to {} ms. Set 0 for instant motion or 1–1000 for smooth acceleration and deceleration. Use key for shortcuts and text for UTF-8 (1–4000 bytes) in a focused text-input-v3 field. Observe after focusing before sending text. Scroll right/down is positive. Then wait or observe.", self.args.cursor_duration),
+                format!("Send 1–16 actions using the latest observation once. For move, click, drag and scroll use absolute viewport pixels from the top left, at the current zoom. Add the crop origin to crop-local positions. For move only, duration_ms defaults to {} ms. Set 0 for instant motion or 1–1000 for smooth acceleration and deceleration. Use key for shortcuts and text for UTF-8 (1–4000 bytes) in a focused text-input-v3 field. Observe after focusing before sending text. Scroll right/down is positive. Then wait or observe.", self.host.timing.cursor_duration_ms),
             ));
         }
         tools.push(tool::<desktop::NoArgs>(
@@ -196,18 +248,18 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let host = Host::load(Args::parse())?;
     let (calls, rx) = mpsc::channel(1);
     let server = Server {
         calls,
-        args: args.clone(),
+        host: host.clone(),
     };
     // rmcp drains pending calls on EOF. Close the Seat immediately, even when
     // the last call is still waiting for pixels or sending a drag.
     let (mut stdin, stdout) = rmcp::transport::stdio_pipes();
     let (reader, mut writer) = tokio::io::simplex(8192);
     tokio::spawn(async move {
-        if let Err(e) = Desktop::serve(args, rx).await {
+        if let Err(e) = Desktop::serve(host, rx).await {
             eprintln!("axial-mcp: {e}");
         }
     });

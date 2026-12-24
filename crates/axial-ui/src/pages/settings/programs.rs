@@ -16,11 +16,45 @@ const MEDIA: [(Media, &str); 10] = [
     (Media::Stop, "Stop"),
 ];
 
+#[derive(Clone, Copy)]
+enum Apps {
+    SingleSeat,
+    Shell,
+    Clipboard,
+}
+
+impl Apps {
+    fn title(self) -> &'static str {
+        match self {
+            Self::SingleSeat => "Single-seat compatibility",
+            Self::Shell => "Trusted shell helpers",
+            Self::Clipboard => "Clipboard access",
+        }
+    }
+
+    fn paths(self, p: &Preferences) -> &[PathBuf] {
+        match self {
+            Self::SingleSeat => &p.single_seat_apps,
+            Self::Shell => &p.shell_helpers,
+            Self::Clipboard => &p.clipboard_helpers,
+        }
+    }
+
+    fn paths_mut(self, p: &mut Preferences) -> &mut Vec<PathBuf> {
+        match self {
+            Self::SingleSeat => &mut p.single_seat_apps,
+            Self::Shell => &mut p.shell_helpers,
+            Self::Clipboard => &mut p.clipboard_helpers,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Item {
+    Shell,
     Terminal,
     Screenshot,
-    SingleSeat(Option<usize>),
+    App(Apps, Option<usize>),
     Command(Option<String>),
     Palette(Option<String>),
 }
@@ -48,7 +82,7 @@ fn parse_command(line: &str) -> Result<Vec<String>, String> {
 
 impl Item {
     fn has_shortcut(&self) -> bool {
-        !matches!(self, Self::Screenshot | Self::SingleSeat(_))
+        matches!(self, Self::Terminal | Self::Command(_) | Self::Palette(_))
     }
 
     fn key(&self) -> Option<&str> {
@@ -60,8 +94,8 @@ impl Item {
 
     fn remove(&self, p: &mut Preferences) {
         match self {
-            Self::SingleSeat(Some(index)) => {
-                p.single_seat_apps.remove(*index);
+            Self::App(kind, Some(index)) => {
+                kind.paths_mut(p).remove(*index);
             }
             Self::Command(Some(key)) => {
                 p.shortcuts.commands.remove(key);
@@ -99,12 +133,24 @@ impl Item {
             return Err(format!("{key} is already assigned. Edit its row instead."));
         }
         match self {
-            Self::SingleSeat(index) => {
+            Self::Shell => {
+                p.shell = if value.trim().is_empty() {
+                    if !p.shell_helpers.is_empty() {
+                        return Err(
+                            "Remove trusted shell helpers before clearing the shell.".into()
+                        );
+                    }
+                    Vec::new()
+                } else {
+                    parse_command(value)?
+                }
+            }
+            Self::App(kind, index) => {
                 let path = PathBuf::from(value);
                 if !path.is_absolute() {
                     return Err("Enter the full path to the executable.".into());
                 }
-                let apps = &mut p.single_seat_apps;
+                let apps = kind.paths_mut(p);
                 if apps
                     .iter()
                     .position(|app| app == &path)
@@ -159,12 +205,12 @@ fn media_label(value: Media) -> &'static str {
         .1
 }
 
-pub(super) fn section(draft: Draft) -> Div {
+pub(super) fn section(draft: Draft, page: Page) -> Div {
     let selected = signal(None);
     div()
         .flex()
         .flex_col()
-        .child(dyn_view(move || list(draft, selected)))
+        .child(dyn_view(move || list(draft, selected, page)))
         .child(dialog(
             move || selected.get().is_some(),
             move || selected.set(None),
@@ -172,7 +218,7 @@ pub(super) fn section(draft: Draft) -> Div {
         ))
 }
 
-fn list(draft: Draft, selected: Selection) -> Div {
+fn list(draft: Draft, selected: Selection, page: Page) -> Div {
     let p = draft.get();
     let s = &p.shortcuts;
     let mut list = div().flex().flex_col().gap(4_f32);
@@ -216,6 +262,100 @@ fn list(draft: Draft, selected: Selection) -> Div {
             .child(sized_icon(icons::EDIT, 18.))
             .on_click(move |_| selected.set(Some(item.clone())))
     };
+    let heading = |title, item: Item, restore| {
+        row()
+            .mt(16_f32)
+            .mb(4_f32)
+            .child(caption(title))
+            .child(restore)
+            .child(div().flex_1())
+            .child(
+                styled_button("Add", ButtonStyle::tonal().icon(icons::ADD))
+                    .on_click(move |_| selected.set(Some(item.clone()))),
+            )
+    };
+    let apps = |kind: Apps, icon, hint| {
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(4_f32)
+            .child(heading(
+                kind.title(),
+                Item::App(kind, None),
+                reset(
+                    draft,
+                    move |p, d| kind.paths(p) != kind.paths(d),
+                    move |p, d| *kind.paths_mut(p) = kind.paths(d).to_vec(),
+                ),
+            ))
+            .child(caption(hint).mb(6_f32));
+        for (i, path) in kind.paths(&p).iter().enumerate() {
+            rows = rows.child(add(
+                Item::App(kind, Some(i)),
+                icon,
+                &path.file_name().unwrap_or_default().to_string_lossy(),
+                path.display().to_string(),
+                "",
+                None,
+            ));
+        }
+        rows
+    };
+    if page == Page::Session {
+        list = list
+            .child(row().mb(12_f32).child(restart_badge()))
+            .child(add(
+                Item::Shell,
+                icons::TERMINAL,
+                "Desktop shell",
+                if p.shell.is_empty() {
+                    "None · Start without a shell".into()
+                } else {
+                    format_command(&p.shell)
+                },
+                "",
+                Some(reset(
+                    draft,
+                    |p, _| !p.shell.is_empty() && p.shell_helpers.is_empty(),
+                    |p, _| p.shell.clear(),
+                )),
+            ))
+            .child(card().rounded(12_f32).child(toggle(
+                draft,
+                "X11 applications",
+                "Start xwayland-satellite on demand. Requires Xwayland and xwayland-satellite.",
+                |p| p.xwayland,
+                |p, v| p.xwayland = v,
+            )))
+            .child(card().rounded(12_f32).child(toggle(
+                draft,
+                "Application title bars",
+                "Ask applications to draw their own window decorations.",
+                |p| p.decorations == axial_core::Decorations::Client,
+                |p, on| {
+                    p.decorations = if on {
+                        axial_core::Decorations::Client
+                    } else {
+                        axial_core::Decorations::None
+                    }
+                },
+            )));
+        if !p.shell.is_empty() || !p.shell_helpers.is_empty() {
+            list = list.child(apps(
+                Apps::Shell,
+                icons::APPS,
+                "Only direct children of your shell can receive shell privileges.",
+            ));
+        } else {
+            list = list
+                .child(caption("Set a desktop shell to manage trusted shell helpers.").mt(12_f32));
+        }
+        return list.child(apps(
+            Apps::Clipboard,
+            icons::CONTENT_PASTE,
+            "Only add programs you trust to read the clipboard, such as a history manager.",
+        ));
+    }
     list = list.child(add(
         Item::Terminal,
         icons::TERMINAL,
@@ -263,37 +403,11 @@ fn list(draft: Draft, selected: Selection) -> Div {
                 .mt(6_f32),
         );
     }
-    let heading = |title, item: Item, restore| {
-        row()
-            .mt(16_f32)
-            .mb(4_f32)
-            .child(caption(title))
-            .child(restore)
-            .child(div().flex_1())
-            .child(
-                styled_button("Add", ButtonStyle::tonal().icon(icons::ADD))
-                    .on_click(move |_| selected.set(Some(item.clone()))),
-            )
-    };
-    list = list.child(heading(
-        "Single-seat compatibility",
-        Item::SingleSeat(None),
-        reset(
-            draft,
-            |p, d| p.single_seat_apps != d.single_seat_apps,
-            |p, d| p.single_seat_apps.clone_from(&d.single_seat_apps),
-        ),
-    )).child(caption("Axial detects input devices automatically. List an app here if only local input works. Restart the app after changes."));
-    for (i, path) in p.single_seat_apps.iter().enumerate() {
-        list = list.child(add(
-            Item::SingleSeat(Some(i)),
-            icons::KEYBOARD,
-            &path.file_name().unwrap_or_default().to_string_lossy(),
-            path.display().to_string(),
-            "",
-            None,
-        ));
-    }
+    list = list.child(apps(
+        Apps::SingleSeat,
+        icons::KEYBOARD,
+        "Use when only local input works in an app. Restart the app after changes.",
+    ));
     list = list.child(heading(
         "Launch and media keys",
         Item::Command(None),
@@ -370,10 +484,11 @@ fn editor(draft: Draft, selected: Selection) -> Div {
     let mut initial = Action::Launch;
     let mut media = Media::VolumeUp;
     let (title, value) = match &item {
-        Item::SingleSeat(index) => (
-            "Single-seat compatibility",
+        Item::Shell => ("Desktop shell", format_command(&original.shell)),
+        Item::App(kind, index) => (
+            kind.title(),
             index
-                .map(|i| original.single_seat_apps[i].display().to_string())
+                .map(|i| kind.paths(&original)[i].display().to_string())
                 .unwrap_or_default(),
         ),
         Item::Terminal => ("Terminal", format_command(&original.terminal)),
@@ -434,7 +549,11 @@ fn editor(draft: Draft, selected: Selection) -> Div {
         ));
     }
     let (label, hint) = match item {
-        Item::SingleSeat(_) => (
+        Item::Shell => (
+            "Startup command",
+            "Leave blank for no shell. Restart Axial to apply.",
+        ),
+        Item::App(..) => (
             "Executable path",
             "Paste the path from WMC info or search by name. Use the app itself, without quotes or arguments.",
         ),
@@ -451,8 +570,8 @@ fn editor(draft: Draft, selected: Selection) -> Div {
             "Quote spaces and leading # signs. Commands run without a shell.",
         ),
     };
-    let suggest = matches!(item, Item::Command(_) | Item::SingleSeat(_));
-    let absolute = matches!(item, Item::SingleSeat(_));
+    let suggest = matches!(item, Item::Shell | Item::Command(_) | Item::App(..));
+    let absolute = matches!(item, Item::App(..));
     let choices = presets(&item);
     body = body.child(dyn_view(move || match action.get() {
         Action::Media => group(
@@ -483,7 +602,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
             fields
         }
     }));
-    let can_remove = item.key().is_some() || matches!(item, Item::SingleSeat(Some(_)));
+    let can_remove = item.key().is_some() || matches!(item, Item::App(_, Some(_)));
     let finish = Rc::new(move |remove: bool| {
         if draft.get() != original {
             error.set("Settings changed. Cancel and reopen this entry.".into());
@@ -530,6 +649,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
 
 fn presets(item: &Item) -> Vec<(&'static str, &'static str)> {
     let apps: &[_] = match item {
+        Item::Shell => &[("None", "", ""), ("DMS", "dms", "dms run")],
         Item::Terminal => &[
             ("Konsole", "konsole", "konsole --separate"),
             ("Alacritty", "alacritty", "alacritty"),
@@ -559,7 +679,7 @@ fn presets(item: &Item) -> Vec<(&'static str, &'static str)> {
                 ("Info", "info "),
             ];
         }
-        Item::Command(_) | Item::SingleSeat(_) => return Vec::new(),
+        Item::Command(_) | Item::App(..) => return Vec::new(),
     };
     let path = std::env::var_os("PATH").unwrap_or_default();
     apps.iter()

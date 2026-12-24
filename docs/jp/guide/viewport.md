@@ -49,7 +49,7 @@
 
 ### MCP の起動設定
 
-ホストの登録設定で `args` を変更し、そのホストの `axial-mcp` を再起動します。Axial 本体の再起動は不要です。例えば移動を 200 ms、接続の自動解放を 10 分にする場合は、上の `args` を次の配列に置き換えます。
+移動時間とタイムアウトの既定値は [Remote access](settings.md#リモートアクセス) で変更できます。ホストごとに上書きするには登録設定で `args` を変更し、そのホストの `axial-mcp` を再起動します。Axial 本体の再起動は不要です。例えば移動を 200 ms、接続の自動解放を 10 分にする場合は、上の `args` を次の配列に置き換えます。
 
 ```json
 ["--create", "1280x720", "--input", "--cursor-duration", "200", "--idle-timeout", "600"]
@@ -59,10 +59,11 @@
 |---|---|---|
 | `--create 幅x高さ` | 作業画面の初期サイズ。推奨は `1280x720`。長辺 3840、短辺 2160 px まで | 作業画面なし |
 | `--input` | 作業画面に予備 Seat を 1 個割り当てて操作を許可。`--create` が必要 | 閲覧のみ |
-| `--cursor-duration ミリ秒` | `move` の所要時間。0〜1000 の整数。`--input` が必要 | 0（即時移動） |
+| `--cursor-duration ミリ秒` | `move` の所要時間。0〜1000 の整数。`--input` が必要 | `mcp_defaults.cursor_duration_ms`（既定 0） |
 | `--viewport 名前` | 指定した既存画面を閲覧専用で共有 | 名前指定なし |
 | `--share-current` | 初回の共有時に手元の主 Seat が見ている画面を固定 | 自動選択なし |
-| `--idle-timeout 秒` | ツール呼び出しの間に Seat と画面取得の接続を保持する時間。1 以上の整数 | 300（5 分） |
+| `--idle-timeout 秒` | ツール呼び出しの間に Seat と画面取得の接続を保持する時間。1 以上の整数 | `mcp_defaults.idle_timeout_secs`（既定 300） |
+| `--config パス` | `mcp_defaults` を読み込む Axial 設定ファイル | `$XDG_CONFIG_HOME/axial/config.yaml`（通常は `~/.config/axial/config.yaml`） |
 
 作業画面か共有画面を少なくとも一つ指定します。`--viewport` と `--share-current` はどちらか一方だけ使えます。どちらも `--create` と併用できます。
 
