@@ -16,7 +16,7 @@ def git(*args):
 
 
 def package_version():
-    return tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+    return tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 
 
 def number(version):
@@ -46,7 +46,7 @@ def release_version():
 def stage(version, out, *, local=False):
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f"axial-{version}.tar.gz"
-    inputs = [".cargo/config.toml", "Cargo.toml", "Cargo.lock", "LICENSE", "src",
+    inputs = ["Cargo.toml", "Cargo.lock", "LICENSE", "src",
               "packaging/cargo.py", "packaging/patches",
               "crates", "session", "images", "third_party", "THIRD_PARTY.md", "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
     if local:

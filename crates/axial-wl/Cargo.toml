@@ -1,27 +1,27 @@
 [package]
 name = "axial-wl"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-bitflags = "2"
-smallvec = "1"
-getrandom = "0.3"
-serde_json = "1"
-tempfile = "3"
+bitflags.workspace = true
 drm = "0.14.1"
-gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+gbm = { workspace = true, features = ["drm-support"] }
+getrandom = "0.4"
 libc = "0.2"
-nix = { version = "0.31", features = ["socket"] }
+nix = { workspace = true, features = ["socket"] }
 rustix = { version = "1", features = ["process", "event"] }
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
 smithay = { workspace = true, features = ["backend_libinput", "backend_session_libseat", "backend_udev", "xwayland"] }
-serde = { version = "1", features = ["derive"] }
-wayland-protocols-plasma = { version = "0.3", features = ["server"] }
+tempfile.workspace = true
+wayland-protocols-plasma = { workspace = true, features = ["server"] }
 
 [dev-dependencies]
-axial-renderer = { path = "../axial-renderer" }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+axial-renderer.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["staging", "unstable"] }
 
 [lints]
 workspace = true

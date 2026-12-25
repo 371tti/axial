@@ -1,22 +1,22 @@
 [package]
 name = "axial-mcp"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-anyhow = "1"
-axial-desktop = { path = "../axial-desktop" }
-axial-management = { path = "../axial-management" }
-base64 = "0.22"
-clap = { version = "4", features = ["derive"] }
-dirs = "6"
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+anyhow.workspace = true
+axial-desktop.workspace = true
+axial-management.workspace = true
+base64 = "0.23"
+clap.workspace = true
+dirs.workspace = true
 png = "0.18"
-rmcp = { version = "3.15", default-features = false, features = ["server","transport-io"] }
+rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
 schemars = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros","rt","sync","time","io-util","net"] }
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

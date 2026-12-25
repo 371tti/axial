@@ -42,11 +42,6 @@ pub fn list() -> Result<Vec<String>> {
         .collect())
 }
 
-pub fn owner(prefix: &str) -> String {
-    use rand_core::RngCore;
-    format!("{prefix}-{:016x}", rand_core::OsRng.next_u64())
-}
-
 fn request_fd(command: &str) -> Result<(OwnedFd, String)> {
     let mut socket = views()?;
     writeln!(socket, "{command}")?;

@@ -1,10 +1,11 @@
 use anyhow::{Result, bail, ensure};
-use axial_desktop::{Input, Seat, owner};
+use axial_desktop::{Input, Seat};
 pub use axial_desktop::{View, list};
 use axial_rd_protocol::{Control, Open, Selection};
+use rand_core::{OsRng, RngCore};
 
 pub async fn open(request: Open) -> Result<(View, Option<Seat>)> {
-    let owner = owner("remote");
+    let owner = format!("remote-{:016x}", OsRng.next_u64());
     let name = owner.clone();
     let view = tokio::task::spawn_blocking(move || match request.target {
         Selection::Create { width, height } => {

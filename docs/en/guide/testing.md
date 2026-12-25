@@ -12,7 +12,7 @@ Develop on `dev` and push to `dev`. Branch from `dev` and target it in pull requ
 
 1. [Build verification](../../../.github/workflows/dev.yml) builds and tests the workspace on Arch Linux and builds the Windows RD client. Pull requests stop here.
 2. After a push to `dev`, if both checks pass and the tested commit is still the tip of `dev`, CI fast-forwards `master` to that exact commit. If the branches have diverged, integrate the changes from `master` into `dev` and run the checks again.
-3. [Release Axial](../../../.github/workflows/release.yml) checks the version in the root `Cargo.toml` on `master`. An existing GitHub Release for that version keeps its original assets. To publish new binaries, update the version and `Cargo.lock` on `dev`.
+3. [Release Axial](../../../.github/workflows/release.yml) checks `version` under `[workspace.package]` in the root `Cargo.toml` on `master`. An existing GitHub Release for that version keeps its original assets. To publish new binaries, update this value and `Cargo.lock` on `dev`. All crates inherit this version.
 
 ## Automated verification
 

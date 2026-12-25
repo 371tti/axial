@@ -1,43 +1,78 @@
 [package]
 name = "axial"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [workspace]
 members = [
-    "crates/axial-desktop",
-    "crates/axial-mcp",
-    "crates/axial-management",
-    "crates/axial-ui",
     "crates/axial-core",
-    "crates/axial-renderer",
-    "crates/axial-rd-server",
-    "crates/axial-rd-protocol",
-    "crates/axial-rd-video",
+    "crates/axial-desktop",
+    "crates/axial-management",
+    "crates/axial-mcp",
     "crates/axial-rd-client",
+    "crates/axial-rd-protocol",
+    "crates/axial-rd-server",
+    "crates/axial-rd-video",
+    "crates/axial-renderer",
+    "crates/axial-ui",
     "crates/axial-wl",
     "crates/axial-wm",
 ]
 resolver = "3"
 
+[workspace.package]
+version = "0.2.3"
+edition = "2024"
+
 [workspace.dependencies]
+axial-core = { path = "crates/axial-core" }
+axial-desktop = { path = "crates/axial-desktop" }
+axial-management = { path = "crates/axial-management" }
+axial-rd-protocol = { path = "crates/axial-rd-protocol" }
+axial-rd-video = { path = "crates/axial-rd-video" }
+axial-renderer = { path = "crates/axial-renderer" }
+axial-ui = { path = "crates/axial-ui" }
+axial-wl = { path = "crates/axial-wl" }
+axial-wm = { path = "crates/axial-wm" }
+
+anyhow = "1"
+bitflags = "2"
+clap = { version = "4", features = ["derive"] }
+dbus = "0.9"
+dirs = "6"
+gbm = { version = "0.18", default-features = false }
+nix = { version = "0.31", default-features = false }
+palette = { version = "0.7", default-features = false, features = ["std"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rpassword = "7"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+serde_json = "1"
+smallvec = "1"
 smithay = { git = "https://github.com/Smithay/smithay", rev = "d54371145b17a8408d28ba9948af90f2887a9e36", default-features = false, features = ["desktop", "wayland_frontend"] }
+tempfile = "3"
+tokio = "1"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-plasma = "0.3"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+windows = "0.62"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
-dirs = "6"
-axial-ui = { path = "crates/axial-ui" }
-axial-core = { path = "crates/axial-core" }
-axial-wm = { path = "crates/axial-wm" }
-serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
-
-tempfile = "3"
+axial-core.workspace = true
+axial-ui.workspace = true
+axial-wm.workspace = true
+clap.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 yaml-edit = { version = "0.3.6", default-features = false }
-serde_json = "1"
 
 [lints]
 workspace = true

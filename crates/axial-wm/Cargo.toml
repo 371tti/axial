@@ -1,13 +1,13 @@
 [package]
 name = "axial-wm"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-axial-management = { path = "../axial-management" }
-dbus = "0.9"
-axial-core = { path = "../axial-core" }
-serde = { version = "1", features = ["derive"] }
+axial-core.workspace = true
+axial-management.workspace = true
+dbus.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

@@ -1,34 +1,32 @@
 [package]
 name = "axial-ui"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-axial-core = { path = "../axial-core" }
-wayland-client = "0.31"
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-nix = { version = "0.31", default-features = false, features = ["inotify", "socket", "user"] }
-dirs = "6"
-palette = { version = "0.7", default-features = false, features = ["std"] }
-axial-wm = { path = "../axial-wm" }
-axial-management = { path = "../axial-management" }
-xkeysym = "0.2"
-xkbcommon = "0.9"
-roxmltree = "0.21"
-serde_json = "1"
-shlex = "2"
-serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
-
 anti-webui = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false, features = ["wayland", "svg"] }
 anti-webui-md3e = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }
-
 anti-webui-wayland = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }
+axial-core.workspace = true
+axial-management.workspace = true
+axial-wm.workspace = true
+dirs.workspace = true
+nix = { workspace = true, features = ["inotify", "socket", "user"] }
+palette.workspace = true
+roxmltree = "0.21"
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+shlex = "2"
+wayland-client.workspace = true
+wayland-protocols-wlr.workspace = true
+xkbcommon = "0.9"
+xkeysym = "0.2"
+
+[dev-dependencies]
+axial-wl.workspace = true
+tempfile.workspace = true
+wayland-server = "0.31"
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-axial-wl = { path = "../axial-wl" }
-tempfile = "3"
-wayland-server = "0.31"

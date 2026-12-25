@@ -12,7 +12,7 @@
 
 1. [ビルド検証](../../../.github/workflows/dev.yml)は Arch Linux のビルド・テストと Windows 版 RD クライアントのビルドを行います。プルリクエストでは検証までです。
 2. `dev` への push で両方が通り、検証したコミットがまだ `dev` の先頭なら、CI が `master` を同じコミットまで早送りします。分岐していたら更新を止めます。`master` の変更を `dev` に統合して再検証してください。
-3. [リリース](../../../.github/workflows/release.yml)は `master` 上のルート `Cargo.toml` のバージョンを確認します。同じバージョンの GitHub Release があれば既存の配布物を維持します。新しいバイナリを配布するときは `dev` でバージョンと `Cargo.lock` を更新します。
+3. [リリース](../../../.github/workflows/release.yml)は `master` 上のルート `Cargo.toml` の `[workspace.package]` にある `version` を確認します。同じバージョンの GitHub Release があれば既存の配布物を維持します。新しいバイナリを配布するときは `dev` でこの値と `Cargo.lock` を更新します。全クレートがこのバージョンを継承します。
 
 ## 自動検証
 

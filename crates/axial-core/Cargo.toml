@@ -1,31 +1,31 @@
 [package]
 name = "axial-core"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-bitflags = "2"
-dbus = "0.9"
-dirs = "6"
-axial-management = { path = "../axial-management" }
-palette = { version = "0.7", default-features = false, features = ["std"] }
-resvg = { version = "0.49", default-features = false }
-axial-renderer = { path = "../axial-renderer" }
-axial-wl = { path = "../axial-wl" }
-calloop = { version = "0.14.5", features = ["signals"] }
+axial-management.workspace = true
+axial-renderer.workspace = true
+axial-wl.workspace = true
+bitflags.workspace = true
 cairo-rs = { version = "0.20", default-features = false }
-nix = { version = "0.31", default-features = false, features = ["fs", "signal", "user", "socket", "uio", "inotify"] }
+calloop = { version = "0.14.5", features = ["signals"] }
+dbus.workspace = true
+dirs.workspace = true
+nix = { workspace = true, features = ["fs", "inotify", "signal", "socket", "uio", "user"] }
+palette.workspace = true
+resvg = { version = "0.49", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
 smithay.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+tempfile.workspace = true
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["staging", "unstable"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
-wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-plasma = { workspace = true, features = ["client"] }
+wayland-protocols-wlr.workspace = true
 
 [lints]
 workspace = true

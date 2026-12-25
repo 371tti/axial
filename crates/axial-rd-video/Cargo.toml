@@ -1,20 +1,20 @@
 [package]
 name = "axial-rd-video"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 raw-window-handle = { version = "0.6", features = ["std"] }
 
 [target.'cfg(not(windows))'.dependencies]
-# AV1 encode and decode bindings from the same Vulkan header revision.
+# AV1 encode and decode require newer Vulkan headers than the renderer uses.
 ash = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 ash-window = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 
 [target.'cfg(windows)'.dependencies]
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
-windows = { version = "0.62", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

@@ -1,27 +1,27 @@
 [package]
 name = "axial-rd-server"
-version = "0.2.3"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-axial-desktop = { path = "../axial-desktop" }
-clap = { version = "4", features = ["derive"] }
-axial-rd-protocol = { path = "../axial-rd-protocol" }
-anyhow = "1"
+anyhow.workspace = true
 argon2 = "0.5"
-dirs = "6"
-nix = { version = "0.31", features = ["user","fs","resource"] }
-quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+axial-desktop.workspace = true
+axial-rd-protocol.workspace = true
+axial-rd-video.workspace = true
+clap.workspace = true
+dirs.workspace = true
+gbm.workspace = true
+nix = { workspace = true, features = ["fs", "resource", "user"] }
+quinn.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-rpassword = "7"
-rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
-serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
-tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread","macros","sync","net","io-util","time","signal"] }
-axial-rd-video = { path = "../axial-rd-video" }
-gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+rpassword.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true
