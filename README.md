@@ -13,7 +13,7 @@ remote desktop、headless, computer use MCP, vulkan renderer, custom shader を�
 
 Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインストールできます。
 
-**[AUR](https://aur.archlinux.org/packages/axial-git)**（@akku1139 さんが登録してくれました！）
+**[AUR](https://aur.archlinux.org/packages/axial-git)**（@akku1139 さんが登録してくれました！PKGBUILDの更新がされていない場合はreleaseのスクリプトを利用してください。）
 
 ```sh
 paru -S axial-git
