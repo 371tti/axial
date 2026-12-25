@@ -278,6 +278,28 @@ impl Region {
         region
     }
 
+    // Preserve the packed offsets of unsubmitted pixels. A partial overlap
+    // or a full list requires packing the merged region again.
+    pub fn patch_offset(&self, damage: &Self, capacity: usize) -> Option<usize> {
+        let [rect] = damage.0.as_slice() else {
+            return None;
+        };
+        let mut offset = 0;
+        for area in self.iter() {
+            if area.0 == *rect {
+                return Some(offset);
+            }
+            if area.intersects(Area(*rect)) {
+                return None;
+            }
+            offset += area.pixels() as usize * 4;
+        }
+        if self.0.len() == COPY_RECTS || offset + damage.byte_len() > capacity {
+            return None;
+        }
+        Some(offset)
+    }
+
     pub fn extend_copy(&mut self, rects: &[[u32; 4]]) {
         for &rect in rects {
             self.include_up_to(Area(rect), COPY_RECTS);

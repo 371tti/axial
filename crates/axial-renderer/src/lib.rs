@@ -41,7 +41,11 @@ pub enum TextureFormat {
     Xrgb8888 = 1,
 }
 
-type Upload = (Buffer, Region);
+struct Upload {
+    buffer: Buffer,
+    areas: Region,
+    written: usize,
+}
 
 pub struct Texture {
     image: Rc<Image>,
@@ -497,11 +501,19 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 }
 
 impl Texture {
-    pub fn staged_bytes(&self) -> u64 {
+    /// Bytes read from the client on the last commit, not the accumulated GPU transfer.
+    pub fn copied_bytes(&self) -> u64 {
         self.staging
             .borrow()
             .as_ref()
-            .map_or(0, |(b, _)| b.len as u64)
+            .map_or(0, |u| u.written as u64)
+    }
+
+    fn staged_bytes(&self) -> u64 {
+        self.staging
+            .borrow()
+            .as_ref()
+            .map_or(0, |u| u.buffer.len as u64)
     }
 
     pub fn size(&self) -> [u32; 2] {
@@ -529,7 +541,11 @@ impl Texture {
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
-            staging: RefCell::new(Some((staging, Region(smallvec![[0, 0, width, height]])))),
+            staging: RefCell::new(Some(Upload {
+                buffer: staging,
+                areas: Region(smallvec![[0, 0, width, height]]),
+                written: len,
+            })),
             history: Default::default(),
             dmabuf: None,
             explicit_sync: false,
@@ -599,7 +615,6 @@ impl Renderer {
         previous: Option<(&mut TextureRef, &[[u32; 4]])>,
         fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
-        let spare = self.spare_staging.take();
         let full = [0, 0, width, height];
         let Some((old, rects)) = previous.filter(|(t, rects)| {
             t.size() == [width, height]
@@ -607,9 +622,14 @@ impl Renderer {
                 && *rects != [full]
                 && t.image.belongs_to(&self.vulkan)
         }) else {
-            return Texture::new(&self.vulkan, spare, width, height, format, |dst| {
-                fill(&[full], dst)
-            });
+            return Texture::new(
+                &self.vulkan,
+                self.spare_staging.take(),
+                width,
+                height,
+                format,
+                |dst| fill(&[full], dst),
+            );
         };
         if rects.is_empty()
             || rects
@@ -622,23 +642,46 @@ impl Renderer {
         if let Some(texture) = Rc::get_mut(old)
             && texture.dmabuf.is_none()
         {
-            // Occluded commits may never reach the GPU. Repack all pending pixels
-            // from the latest SHM buffer, but advance history by this commit only.
             let pending = texture.staging.get_mut();
-            let mut upload = damage.clone();
-            if let Some((_, areas)) = pending {
-                upload.extend_copy(&areas.0);
+            if let Some(upload) = pending
+                && let Some(offset) = upload.areas.patch_offset(&damage, upload.buffer.capacity)
+            {
+                let len = damage.byte_len();
+                upload
+                    .buffer
+                    .write(offset, len, |dst| fill(&damage.0, dst))?;
+                if offset == upload.buffer.len {
+                    upload.areas.0.extend_from_slice(&damage.0);
+                    upload.buffer.len += len;
+                }
+                upload.written = len;
+            } else {
+                let mut areas = damage.clone();
+                if let Some(old) = pending {
+                    areas.extend_copy(&old.areas.0);
+                }
+                let written = areas.byte_len();
+                let buffer =
+                    Buffer::stage(&self.vulkan, self.spare_staging.take(), written, |dst| {
+                        fill(&areas.0, dst)
+                    })?;
+                self.recycle_upload(pending.replace(Upload {
+                    buffer,
+                    areas,
+                    written,
+                }));
             }
-            let staging = Buffer::stage(&self.vulkan, spare, upload.byte_len(), |dst| {
-                fill(&upload.0, dst)
-            })?;
-            self.recycle_upload(pending.replace((staging, upload)));
             texture.history.advance(damage);
             Ok(old.clone())
         } else {
-            let mut next = Texture::new(&self.vulkan, spare, width, height, format, |dst| {
-                fill(&[full], dst)
-            })?;
+            let mut next = Texture::new(
+                &self.vulkan,
+                self.spare_staging.take(),
+                width,
+                height,
+                format,
+                |dst| fill(&[full], dst),
+            )?;
             Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(damage);
             Ok(next)
         }
@@ -1037,7 +1080,7 @@ impl Renderer {
 
     // Keep one unsubmitted or retired buffer within the renderer's spare budget.
     fn recycle_upload(&self, upload: Option<Upload>) {
-        if let Some((buffer, _)) = upload
+        if let Some(Upload { buffer, .. }) = upload
             && buffer.allocation_size() <= 4 * 1024 * 1024
         {
             self.spare_staging.set(Some(buffer));

@@ -612,7 +612,7 @@ impl Desktop {
             return Ok(None);
         }
         if copied && let Some(csv) = trace {
-            csv.shm(self.surfaces[&surface].texture.staged_bytes())?;
+            csv.shm(self.surfaces[&surface].texture.copied_bytes())?;
         }
         let event = if was_mapped == mapped {
             None
