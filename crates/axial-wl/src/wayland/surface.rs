@@ -18,7 +18,6 @@ use smithay::{
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum,
         backend::ClientId,
-        delegate_dispatch, delegate_global_dispatch,
         protocol::{
             wl_callback::WlCallback,
             wl_compositor::WlCompositor,
@@ -33,8 +32,8 @@ use smithay::{
     wayland::{
         alpha_modifier::AlphaModifierSurfaceCachedState,
         compositor::{
-            Cacheable, CompositorClientState, CompositorHandler, CompositorState, RegionAttributes,
-            RegionUserData, SUBSURFACE_ROLE, SurfaceAttributes, SurfaceUserData,
+            BufferAssignment, Cacheable, CompositorClientState, CompositorHandler, CompositorState,
+            RegionAttributes, RegionUserData, SUBSURFACE_ROLE, SurfaceAttributes, SurfaceUserData,
             get_region_attributes, with_states,
         },
         shell::{
@@ -66,8 +65,7 @@ const MAX_REGION_RECTS: usize = 65536;
 // returns its slot even if the parent or the client has already disappeared.
 fn pending_slot(surface: &WlSurface) -> Option<Arc<()>> {
     let client = surface.client()?;
-    let slots = &client
-        .get_data::<ClientState>()
+    let slots = &ClientState::get(&client)
         .expect("client has initialized protocol state")
         .pending_changes;
     if Arc::strong_count(slots) > MAX_PENDING_CHANGES_PER_CLIENT {
@@ -129,6 +127,30 @@ fn normalized_region(region: &RegionAttributes, size: [u32; 2]) -> Vec<[f32; 4]>
             ]
         })
         .collect()
+}
+
+// Smithay's shell hooks validate map/ACK and reset the role on unmap. Let
+// them see the attachment, then remove it before Smithay can cache/release it.
+// Only Axial's shared SHM and DMA-BUF leases own wl_buffer.release.
+struct ShellBufferCheck;
+
+pub(super) fn track_shell_buffer(surface: &WlSurface) {
+    if with_states(surface, |s| {
+        s.data_map.insert_if_missing(|| ShellBufferCheck)
+    }) {
+        smithay::wayland::compositor::add_pre_commit_hook::<ProtocolState, _>(
+            surface,
+            |_, _, root| {
+                with_states(root, |states| {
+                    states
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .pending()
+                        .buffer = None
+                });
+            },
+        );
+    }
 }
 
 struct FrameCallback(WlCallback);
@@ -233,16 +255,12 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client
-            .get_data::<ClientState>()
-            .expect("client has initialized protocol state")
-            .compositor
+        ClientState::compositor(client)
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
         let client = surface.client().expect("new surface has a client");
-        let count = &client
-            .get_data::<ClientState>()
+        let count = &ClientState::get(&client)
             .expect("client has initialized protocol state")
             .surfaces;
         if self.surface_count >= MAX_SURFACES
@@ -396,6 +414,7 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.forget_x11(surface);
         if let Some(sync) = &mut self.sync {
             sync.destroyed(surface);
         }
@@ -417,11 +436,9 @@ impl CompositorHandler for ProtocolState {
     }
 }
 
-delegate_global_dispatch!(ProtocolState: [WlCompositor: ()] => CompositorState);
-delegate_global_dispatch!(ProtocolState: [WlSubcompositor: ()] => CompositorState);
-delegate_dispatch!(ProtocolState: [WlCompositor: ()] => CompositorState);
-delegate_dispatch!(ProtocolState: [WlSubcompositor: ()] => CompositorState);
-delegate_dispatch!(ProtocolState: [WlCallback: ()] => CompositorState);
+impl<U> super::forward::Forward<U> for WlCompositor {}
+impl<U> super::forward::Forward<U> for WlSubcompositor {}
+impl<U> super::forward::Forward<U> for WlCallback {}
 
 impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
     fn request(
@@ -450,9 +467,7 @@ impl Dispatch<WlRegion, RegionUserData> for ProtocolState {
             *len += 1;
             state.region_rects += 1;
         }
-        <CompositorState as Dispatch<_, RegionUserData, Self>>::request(
-            state, client, region, request, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, region, request, display, init);
     }
 
     fn destroyed(state: &mut Self, _: ClientId, region: &WlRegion, _: &RegionUserData) {
@@ -537,7 +552,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 return;
             }
             Request::Frame { callback } => {
-                let callback = init.init(callback, ());
+                let callback = init.init(callback, smithay::wayland::GlobalData);
                 with_states(surface, |states| {
                     states
                         .cached_state
@@ -636,6 +651,18 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     pending.changed |= !pending.feedback.callbacks.is_empty();
                     let mut attrs = states.cached_state.get::<SurfaceAttributes>();
                     let attrs = attrs.pending();
+                    if states.data_map.get::<ShellBufferCheck>().is_some() {
+                        attrs.buffer = match &pending.buffer {
+                            BufferUpdate::Content(b) => {
+                                Some(BufferAssignment::NewBuffer(b.buffer().clone()))
+                            }
+                            BufferUpdate::Dmabuf(b) => {
+                                Some(BufferAssignment::NewBuffer(b.buffer.clone()))
+                            }
+                            BufferUpdate::Detached => Some(BufferAssignment::Removed),
+                            BufferUpdate::Unchanged => None,
+                        };
+                    }
                     if let Some(scale) = pending.scale.take() {
                         pending.changed |= attrs.buffer_scale != scale;
                         attrs.buffer_scale = scale;
@@ -663,16 +690,12 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             }
             _ => {}
         }
-        <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::request(
-            state, client, surface, request, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, surface, request, display, init);
         state.apply_children(client, display, init);
     }
 
     fn destroyed(state: &mut Self, client: ClientId, surface: &WlSurface, data: &SurfaceUserData) {
-        <CompositorState as Dispatch<WlSurface, SurfaceUserData, Self>>::destroyed(
-            state, client, surface, data,
-        );
+        smithay::wayland::Dispatch2::destroyed(data, state, client, surface);
     }
 }
 

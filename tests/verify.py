@@ -23,11 +23,11 @@ def basic(gpu):
     yield "benchmark", "python3 -EB -m unittest discover -s tests"
     yield "fmt", "cargo fmt --all -- --check"
     yield "clippy", "cargo clippy --locked --workspace --all-targets -- -D warnings"
-    yield "unit", "cargo test --workspace --locked"
+    yield "unit", "python3 packaging/cargo.py test --workspace --locked"
     if gpu:
         yield "offscreen", "cargo run --locked -p axial-renderer --example offscreen"
-        yield "runtime", "cargo test --locked -p axial-core --lib -- --ignored --nocapture"
-        yield "control", "cargo test --locked -p axial --test control -- --ignored --nocapture"
+        yield "runtime", "python3 packaging/cargo.py test --locked -p axial-core --lib -- --ignored --nocapture"
+        yield "control", "python3 packaging/cargo.py test --locked -p axial --test control -- --ignored --nocapture"
 
 
 def environment(path, bench):
@@ -138,7 +138,7 @@ def suite(kind, args):
         if missing:
             raise SystemExit(f"Missing from baseline: {', '.join(sorted(missing))}")
     if kind != "basic":
-        cmd = ["cargo", "build", "--locked", "-p", "axial", "-p", "axial-wl",
+        cmd = [sys.executable, "packaging/cargo.py", "build", "--locked", "-p", "axial", "-p", "axial-wl",
                "--bins", "--example", "wayland_check"]
         if kind == "bench":
             cmd.append("--release")

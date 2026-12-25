@@ -1,0 +1,12 @@
+--- a/src/xwayland/xwm/mod.rs
++++ b/src/xwayland/xwm/mod.rs
+@@ -1575,2 +1575,9 @@
+             if attrs.class != WindowClass::INPUT_OUTPUT {
++                // GTK uses InputOnly requestors. INCR advances when the recipient
++                // deletes the selection property after reading each chunk.
++                conn.change_window_attributes(
++                    n.window,
++                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
++                )?;
++                conn.flush()?;
+                 return Ok(());

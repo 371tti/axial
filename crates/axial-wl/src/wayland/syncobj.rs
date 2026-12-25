@@ -241,11 +241,7 @@ impl WaylandControl {
                 .remove(&data.u64())
                 .expect("live acquire notification");
             wait.barrier.signal();
-            wait.client
-                .get_data::<ClientState>()
-                .expect("Axial client")
-                .compositor
-                .blocker_cleared(&mut self.state, &display);
+            ClientState::compositor(&wait.client).blocker_cleared(&mut self.state, &display);
         }
         Ok(())
     }

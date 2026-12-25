@@ -96,11 +96,13 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 クライアントの DMA-BUF には [Explicit Sync](buffers.md#explicit-sync) をサポートする。未使用時は暗黙同期を維持する。
 
+X11 アプリは [内蔵 XWM](xwayland.md) とシステムの Xwayland で扱う。直接統合は試験段階。
+
 ### 非対応・非導入事項
 
 - 旧同期プロトコル `linux-explicit-synchronization-unstable-v1`
 - Fractional Scaling Protocol
-- FIFO / Commit Timing Protocol / 組み込みの X11 ウィンドウ管理（[外部 Satellite に委譲](wayland.md#セッションとシェル)）
+- FIFO / Commit Timing Protocol
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - Compute 合成 / HDR / ICC Profile / 広色域
 - Bindless / 大規模 Instancing / Texture Atlas

@@ -173,13 +173,15 @@ initial_size: [50vw, 100vh]
 
 ### X11 アプリを使う
 
-標準インストールでは `xwayland-satellite` と `Xwayland` が入り、新規の `config.yaml` で次の設定が有効になります。後から追加する場合は `sudo pacman -S --needed xwayland-satellite` を実行し、既存の `config.yaml` の最上位で有効にしてから Axial に再ログインします。
+標準インストールでは `xorg-xwayland` が入り、新規の `config.yaml` で次の設定が有効になります。後から追加する場合は `sudo pacman -S --needed xorg-xwayland` を実行し、既存の `config.yaml` の最上位で有効にしてから Axial に再ログインします。
 
 ```yaml
 xwayland: true
 ```
 
-有効にすると Axial が空いている `DISPLAY` を確保し、最初の X11 接続で Satellite を起動します。サービスを別途起動する必要はありません。Axial 内の端末で `echo "$DISPLAY"` を実行すると接続先を確認できます。`xdpyinfo` があれば接続も試せます。`false` または設定の省略で無効になります。
+有効にするとセッション開始時に Axial が Xwayland を起動し、アプリに `DISPLAY` を渡します。サービスを別途起動する必要はありません。Axial 内の端末で `echo "$DISPLAY"` を実行すると接続先を確認できます。`xdpyinfo` があれば接続も試せます。`false` または設定の省略で無効になります。
+
+この試作版では X11 アプリが固定画面一枚と一つの操作用 Seat を共有します。ソースから直接ビルドするときは[画像の貼り付けに対応したビルド手順](../xwayland.md#クリップボードと主選択)を使ってください。
 
 ## ショートカット
 
@@ -406,8 +408,8 @@ shortcuts:
 
 - 日本語配列は `keyboard.layout: jp` と `model: jp106`、英語配列の例は `us` と `pc105` です。既定のリピートは長押し600ミリ秒後から毎秒25回です。`repeat_rate: 0` で無効にできます。
 - 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に Seat ごとの Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
-- Axial から起動した GTK と Qt のアプリには `GTK_IM_MODULE=fcitx` と `QT_IM_MODULE=fcitx` を渡します。Fcitx5、Mozc および各アプリ用の入力モジュールを用意し、Fcitx5 の入力メソッドに Mozc を追加してください。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
-- 手元と RD で入力モードを分けるには、Fcitx5 の「入力状態を共有」を「いいえ」（`ShareInputState=No`）にします。[Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。GTK・Qt の `fcitx` モジュール経由では、入力状態の管理はアプリと Fcitx5 に依存します。
+- Fcitx5 に Mozc を追加します。Wayland の文字入力を優先するため、Axial は `GTK_IM_MODULE` を空にし、`QT_IM_MODULES=wayland;fcitx` を設定します。従来の Qt 向けには `QT_IM_MODULE=fcitx` を残します。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
+- 手元と RD で入力モードを分けるには、Fcitx5 の「入力状態を共有」を「いいえ」（`ShareInputState=No`）にします。[Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。主 Seat でしか日本語を入力できない Qt アプリは [Single-seat applications](#single-seat-apps) に追加して再起動してください。XIM や `fcitx` モジュールで直接入力する場合、入力状態の管理はアプリと Fcitx5 に依存します。
 - 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。
 
 ## シェルとアプリの起動

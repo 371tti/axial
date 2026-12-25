@@ -1,15 +1,8 @@
 use super::{Logical, Point, PointerHandle, ProtocolState, WaylandControl, WlSurface};
-use smithay::{
-    delegate_pointer_constraints,
-    wayland::{
-        compositor::{RectangleKind, RegionAttributes, SurfaceAttributes, with_states},
-        pointer_constraints::{
-            PointerConstraint, PointerConstraintsHandler, with_pointer_constraint,
-        },
-    },
+use smithay::wayland::{
+    compositor::{RectangleKind, RegionAttributes, SurfaceAttributes, with_states},
+    pointer_constraints::{PointerConstraint, PointerConstraintsHandler, with_pointer_constraint},
 };
-
-delegate_pointer_constraints!(ProtocolState);
 
 impl PointerConstraintsHandler for ProtocolState {
     // Evaluate requests at the next motion using the Seat's current hit geometry.
@@ -52,12 +45,12 @@ impl super::warp::Enter {
         })
     }
 
-    pub(super) fn release_constraint(&self) {
+    pub(super) fn release_constraint(&self, state: &mut ProtocolState) {
         with_pointer_constraint(&self.surface, &self.wire, |constraint| {
             if let Some(c) = constraint
                 && c.is_active()
             {
-                c.deactivate();
+                c.deactivate(state, &self.surface, &self.wire);
             }
         });
     }
@@ -79,7 +72,7 @@ impl WaylandControl {
     }
 
     pub fn constrain_pointer(
-        &self,
+        &mut self,
         surface: &WlSurface,
         rect: [f64; 4],
         scale: [f64; 2],
@@ -90,6 +83,7 @@ impl WaylandControl {
         if enter.surface != *surface {
             return None;
         }
+        let wire = enter.wire.clone();
         let [x, y, w, h] = rect;
         let mut bounds = [x, y, x + w, y + h];
         let rectangular = self.keyboard_focus() == Some(super::xdg::root_surface(surface.clone()))
@@ -106,14 +100,14 @@ impl WaylandControl {
                     scale,
                 )
             });
-        with_pointer_constraint(surface, &enter.wire, |constraint| {
+        with_pointer_constraint(surface, &wire, |constraint| {
             let c = constraint?;
             if !rectangular
                 || !intersect(&mut bounds, c.region(), rect, scale)
                 || (0..2).any(|i| previous[i] < bounds[i] || previous[i] >= bounds[i + 2])
             {
                 if c.is_active() {
-                    c.deactivate();
+                    c.deactivate(&mut self.state, surface, &wire);
                 }
                 return None;
             }

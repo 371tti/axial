@@ -84,12 +84,16 @@ Example `act` arguments for clicking a field and selecting all text.
 |---|---|
 | `move` | Move to `x,y` with optional `duration_ms` (0–1000). Omit it to use the host setting. |
 | `text` | Commit the string in `text` to a compatible focused field |
-| `click` | Move to `x,y` and click `button` (default left, also right or middle) `count` times (default 1, maximum 2) |
+| `click` | Move to `x,y` and click `button` (default left, also right or middle) `count` times (default 1, maximum 2). Add `duration_ms` to hold a single click |
 | `drag` | Press left at the start of `path` (2–100 coordinate pairs), move in order and release at the end |
 | `scroll` | Scroll by integer `dx,dy` steps at `x,y`. Right and down are positive. Limit each axis to ±1000 |
-| `key` | `keys` contains any distinct modifiers from Ctrl, Alt, Shift and Super followed by one ordinary key. Use Axial key names. Press in order and release in reverse |
+| `key` | `keys` contains any distinct modifiers from Ctrl, Alt, Shift and Super and at most one ordinary key. Modifiers alone are valid. The default `tap` presses in order and releases in reverse |
 
-Validate the syntax and bounds of the entire batch before dispatch. Reject out-of-bounds coordinates, unknown keys and arbitrary socket commands. Release inputs within each action. AT-SPI remains a future extension. Do not overwrite the shared clipboard to simulate text input.
+Send a timed hold in one action, e.g. `{"op":"key","keys":["A"],"duration_ms":800}`. A hold lasts 0–10000 ms. The application handles key repeat.
+
+For intervening actions or observations, send `{"op":"key","keys":["Shift"],"state":"down"}` and release the same key with `"state":"up"`. Each new `act` still requires a fresh observation ID. Session end, disconnect and idle timeout release held keys.
+
+Validate syntax, bounds and key transitions across the entire batch before dispatch. Reject pressing a held key, releasing an unheld key or combining a timed hold with `down` or `up`. Never overwrite the shared clipboard to simulate text input.
 
 <a id="work"></a>
 ## Using work and shared Viewports

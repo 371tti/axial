@@ -87,13 +87,20 @@ pub fn preview(initial: &str, state: State) -> Div {
     Panel::new(config, initial.into(), state, vec![], vec![], false).view(760., 420.)
 }
 
+#[derive(Clone, PartialEq)]
+struct Choice {
+    base: Line,
+    index: usize,
+    highlight: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Panel {
     input: NodeRef,
     config: Signal<Config>,
     state: Signal<Rc<State>>,
     editor: Signal<Editor>,
-    cycle: Signal<Option<(Line, usize)>>,
+    cycle: Signal<Option<Choice>>,
     candidates: Memo<Vec<Candidate>>,
     plan: Memo<Result<axial_management::Plan, String>>,
     pending: Signal<bool>,
@@ -121,11 +128,11 @@ impl Panel {
         editor.history = history;
         let editor = signal(editor);
         let state = signal(Rc::new(state));
-        let cycle = signal(None::<(Line, usize)>);
+        let cycle = signal(None::<Choice>);
         let base = memo(move || {
             cycle
                 .get()
-                .map_or_else(|| editor.with(|e| e.line.clone()), |(base, _)| base)
+                .map_or_else(|| editor.with(|e| e.line.clone()), |choice| choice.base)
         });
         let completion = config.completion;
         let candidates = memo(move || {
@@ -193,27 +200,41 @@ impl Panel {
         true
     }
 
-    fn pick(self, click: Option<usize>, backwards: bool) {
+    fn pick(self, click: Option<usize>, backwards: bool, highlight: bool) {
         let items = self.candidates.get();
         let n = items.len();
         if n == 0 || self.pending.get() {
             return;
         }
         let (base, index) = match self.cycle.get() {
-            Some((base, i)) => (base, (i + if backwards { n - 1 } else { 1 }) % n),
+            Some(choice) => (
+                choice.base,
+                (choice.index + if backwards { n - 1 } else { 1 }) % n,
+            ),
             None => (
                 self.editor.with(|e| e.line.clone()),
                 if backwards { n - 1 } else { 0 },
             ),
         };
         let i = click.unwrap_or(index);
+        if highlight {
+            self.cycle.set(Some(Choice {
+                base,
+                index: i,
+                highlight,
+            }));
+            return;
+        }
         let item = &items[i];
         let mut reference = item.reference.clone();
         if click.is_some() && item.id != 0 && item.range.end == base.text.len() {
             reference.push(' ')
         }
-        self.cycle
-            .set((click.is_none() && n > 1).then(|| (base.clone(), i)));
+        self.cycle.set((click.is_none() && n > 1).then(|| Choice {
+            base: base.clone(),
+            index: i,
+            highlight,
+        }));
         self.editor.update(|e| {
             e.line = base;
             e.replace(item.range.clone(), &reference);
@@ -242,12 +263,19 @@ impl Panel {
     }
 
     fn cancel(self) {
-        if self.info.get_untracked().is_some() {
+        if self.highlight().is_some() {
+            self.cycle.set(None);
+        } else if self.info.get_untracked().is_some() {
             self.info.set(None);
             self.input.focus();
         } else {
             quit()
         }
+    }
+
+    fn highlight(self) -> Option<usize> {
+        self.cycle
+            .with(|choice| choice.as_ref().filter(|c| c.highlight).map(|c| c.index))
     }
 
     fn key(self, event: &KeyboardEvent) {
@@ -260,11 +288,26 @@ impl Panel {
         if self.pending.get() {
             return;
         }
+        if matches!(action, Some(Action::Apply | Action::Next))
+            && let Some(index) = self.highlight()
+        {
+            return self.pick(Some(index), false, false);
+        }
         match action {
             Some(Action::Cancel) => return self.cancel(),
             Some(Action::Apply) => return self.apply(),
+            Some(Action::Older | Action::Newer)
+                if self.info.get().is_none()
+                    && !self.candidates.with(Vec::is_empty)
+                    && (self.cycle.with(Option::is_some)
+                        || !self
+                            .editor
+                            .with(|e| e.use_history(action == Some(Action::Older)))) =>
+            {
+                return self.pick(None, action == Some(Action::Older), true);
+            }
             Some(Action::Next | Action::Previous) => {
-                return self.pick(None, action == Some(Action::Previous));
+                return self.pick(None, action == Some(Action::Previous), false);
             }
             Some(Action::Copy | Action::Cut) => {
                 let line = self.editor.with(|e| e.line.clone());

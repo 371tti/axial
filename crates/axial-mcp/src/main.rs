@@ -141,10 +141,10 @@ impl ServerHandler for Server {
         if self.host.input {
             instructions.push_str(
                 r#"
-Orient yourself with viewports({}) for camera names and visible World areas and windows({}) for window IDs. These lookups leave the observation ID valid. Only your work camera accepts input. Windows are shared, so moving or resizing a window affects others.
-Use observe({}) before acting. Pass its latest observation_id once to act, viewport or wmc, then observe again to verify. Use wait for a delayed repaint. Use viewport and wmc directly for WM operations.
-For a known window, use wmc with "move #7" to focus and reveal it. To explore, compare your camera's size and visible area in viewports with the target in windows. Zoom out only if you need more context. Pan to center the target before zooming in for detail. To fit a centered World area of width w and height h in a W×H image, use zoom = min(W/w, H/h) within the supported range. Observe after each change. Zoom persists across pans and observations. Restore the original zoom when done.
-World coordinates increase right/up. Pointer actions use full-image pixels right/down from the top left at the current zoom. Click where you see the target without scaling the coordinates. For a crop add the crop origin first."#,
+Only your work camera accepts input. Window changes affect everyone. List cameras with viewports({}) and window IDs with windows({}). Neither consumes an observation.
+Use observe({}), pass its observation_id once to act, viewport or wmc, then observe again or wait for a repaint. Prefer wmc and viewport to WM shortcuts.
+World +Y is up. Pointer coordinates are full-image pixels from top left, +Y down. Add crop origin, never scale for zoom.
+Use wmc "move #7" to reveal a window. Zoom out for context, center the target, zoom in for detail. Fit a centered w×h World area in a W×H image with min(W/w,H/h). Zoom persists across pans and observations. Restore it when done."#,
             );
         } else {
             instructions.push_str("\nRead only. Use observe for a PNG and wait for changes.");
@@ -198,7 +198,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
         if self.host.input {
             tools.push(tool::<desktop::NoArgs>(
                 "viewports",
-                "List viewport names and camera targets. The work field identifies your camera. Each entry gives physical output binding, size in image pixels, 1× World origin, zoom and visible [[left,bottom],[width,height]] in World pixels (+Y up). Compare visible with the rectangles from windows. Names grant no capture or control. No observation ID needed or consumed.",
+                "List names, physical outputs, sizes, origins, zoom and visible World rectangles. Work identifies your camera. Names grant no control or capture.",
             ));
             tools.push(tool::<desktop::NoArgs>(
                 "windows",
@@ -206,15 +206,15 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
             ));
             tools.push(tool::<Viewport>(
                 "viewport",
-                "Change the work camera using the latest work observation_id. Set exactly one of origin [left,bottom] at 1×, delta [dx,dy] in World pixels (+Y up, grid snapped), or absolute zoom (0.05–20). Zoom keeps the center and image dimensions fixed. Choose zoom for the area you need to see. Pan preserves zoom. Set zoom to 1 to reset. To center pixel (x,y) on a W×H image, pan by delta [(x-W/2)/zoom,(H/2-y)/zoom] rounded to integers. Check the snapped result with observe before clicking.",
+                "Set one of origin [left,bottom] at 1×, grid-snapped World delta [dx,dy], or center-preserving zoom (0.05–20, reset 1). Center pixel (x,y) with rounded delta [(x-W/2)/zoom,(H/2-y)/zoom]. Observe before clicking.",
             ));
             tools.push(tool::<Wmc>(
                 "wmc",
-                "Run one Axial window command using IDs from windows. 'move #7' focuses the window and moves the camera only as far as needed to show it. 'place #7 -120 0' moves the window to a World bottom-left. 'resize #7 960px 540px' keeps top left. 'resize #7 full' fills the grid. 'call #7 | #8' brings both here side by side. Use maximize or fullscreen to toggle, minimize to hide, restore to show or reset size, and close to request closure (each followed by #id). Changes affect other users. Observe again.",
+                "One command. 'move #7' focuses with minimal pan, 'place #7 -120 0' sets World bottom-left, 'resize #7 960px 540px' keeps top left, 'resize #7 full' fills the grid, 'call #7 | #8' brings both here side by side. Also maximize, fullscreen, minimize, restore or close followed by #id.",
             ));
             tools.push(tool::<actions::Act>(
                 "act",
-                format!("Send 1–16 actions using the latest observation once. For move, click, drag and scroll use absolute viewport pixels from the top left, at the current zoom. Add the crop origin to crop-local positions. For move only, duration_ms defaults to {} ms. Set 0 for instant motion or 1–1000 for smooth acceleration and deceleration. Use key for shortcuts and text for UTF-8 (1–4000 bytes) in a focused text-input-v3 field. Observe after focusing before sending text. Scroll right/down is positive. Then wait or observe.", self.host.timing.cursor_duration_ms),
+                format!("Batch 1–16 actions per work observation. Absolute image pixels, scroll +right/down. Move defaults to {} ms. Set duration_ms to hold a key or single click. Use down/up across calls.", self.host.timing.cursor_duration_ms),
             ));
         }
         tools.push(tool::<desktop::NoArgs>(

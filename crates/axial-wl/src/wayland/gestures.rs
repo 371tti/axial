@@ -1,8 +1,6 @@
 use super::{ProtocolState, SERIAL_COUNTER, Seat, Serial, WaylandControl};
 use smithay::input::pointer::*;
 
-smithay::delegate_pointer_gestures!(ProtocolState);
-
 macro_rules! gesture_events {
     ($($method:ident($event:ident, $field:ident: $ty:ty);)*) => {$(
         pub fn $method(&mut self, time: u32, $field: $ty) {

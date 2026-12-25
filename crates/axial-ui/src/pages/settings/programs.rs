@@ -323,7 +323,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             .child(card().rounded(12_f32).child(toggle(
                 draft,
                 "X11 applications",
-                "Start xwayland-satellite on demand. Requires Xwayland and xwayland-satellite.",
+                "Start Xwayland at login. Requires the Xwayland package.",
                 |p| p.xwayland,
                 |p, v| p.xwayland = v,
             )))

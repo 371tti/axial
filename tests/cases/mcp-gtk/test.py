@@ -44,6 +44,20 @@ def test(axial):
         assert state["camera"]["zoom"] == 0.25, state["camera"]
         mcp.call("act", observation_id=state["observation_id"], actions=[action])
 
+    # A held modifier must survive an observation. GTK, not MCP, repeats B.
+    apply("wmc", command=f"move #{editor}")
+    apply("act", actions=[dict(op="text", text="日本語🙂")])
+    axial.wait_until(lambda: ["日本語🙂"] in events("text"))
+
+    def key(name, **options):
+        return dict(op="key", keys=[name], **options)
+    apply("act", actions=[key("Shift", state="down")])
+    apply("act", actions=[key("A"), key("Shift", state="up"), key("B", duration_ms=850)])
+    axial.wait_until(lambda: len(events("up")) >= 3)
+    assert [k for k, _ in events("down")].count(ord("A")) == 1, events("down")
+    assert [k for k, _ in events("down")].count(ord("b")) > 1, events("down")
+    assert [code for _, code in events("up")] == [38, 50, 56], events("up")
+
     before = observer.info()
     # Button center in World (1840, 352) projects to (940, 362).
     gesture(op="click", x=940, y=362)

@@ -14,7 +14,7 @@ use smithay::{
 
 pub struct DmabufContent {
     pub dmabuf: Dmabuf,
-    buffer: WlBuffer,
+    pub(super) buffer: WlBuffer,
     committed: AtomicBool,
     release: Option<super::syncobj::Point>,
 }

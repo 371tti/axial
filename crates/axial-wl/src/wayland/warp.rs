@@ -13,6 +13,7 @@ pub(super) fn register(display: &DisplayHandle) {
 
 // A forwarded pointer's enter serial belongs to the source Seat, while its
 // wl_pointer belongs to the wire Seat. A leave invalidates pending warps too.
+#[derive(Clone)]
 pub(super) struct Enter {
     pub wire: PointerHandle<ProtocolState>,
     pub surface: WlSurface,
@@ -27,11 +28,7 @@ impl Enter {
         client: &Client,
         pointer: &smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer,
     ) {
-        let scale = client
-            .get_data::<ClientState>()
-            .expect("registered client")
-            .compositor
-            .client_scale();
+        let scale = ClientState::compositor(client).client_scale();
         pointer.enter(
             self.serial.into(),
             &self.surface,
@@ -71,11 +68,7 @@ impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
         }) else {
             return;
         };
-        let scale = client
-            .get_data::<ClientState>()
-            .expect("client has initialized protocol state")
-            .compositor
-            .client_scale();
+        let scale = ClientState::compositor(client).client_scale();
         enter.pending = Some([x / scale, y / scale]);
     }
 }

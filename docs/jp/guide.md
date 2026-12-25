@@ -39,7 +39,7 @@ ChatGPT / Codex への登録は **Enter** で見送れます。許可すると [
 <summary>インストールオプションと保存先</summary>
 
 - `bash ./install.sh --dry-run` で変更内容を確認できます。`--dms` を付けると最初から DMS を選択します。
-- 標準で `xwayland-satellite` を導入し、新規設定で X11 アプリを有効にします。Wayland だけで使う場合は `--no-xwayland` で省けます。[既存の X11 設定](guide/settings.md#x11-アプリを使う)は自動で書き換えません。
+- 標準で `xorg-xwayland` を導入し、新規設定で X11 アプリを有効にします。Wayland だけで使う場合は `--no-xwayland` で省けます。[既存の X11 設定](guide/settings.md#x11-アプリを使う)は自動で書き換えません。
 - 両インストーラーとも `axial`、`axial-session`、`axial-rd-server`、`axial-rd-client`、`axial-mcp` を `/usr/bin/` に配置します。インストール後はダウンロードしたファイルやソースを移動・削除できます。
 - 旧ログイン項目 `/usr/local/bin/axial-session` の検出時は、先に `bash ./install.sh uninstall` を実行してください。
 

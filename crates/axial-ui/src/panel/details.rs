@@ -83,6 +83,10 @@ impl Panel {
         let placement = card()
             .child(header)
             .child(div().h(1.).my(2_f32).bg(c.outline_variant))
+            .child(field(
+                "Protocol",
+                if info.xwayland { "Xwayland" } else { "Wayland" }.into(),
+            ))
             .child(field("Viewports", info.viewports.join(", ")))
             .child(field(
                 "World position",
@@ -90,6 +94,7 @@ impl Panel {
             ));
         let owner = match &info.input_owner {
             None => field("Input owner", "No exclusive seat".into()),
+            Some(InputOwner::Text(seat)) => field("Text input owner", seat.clone()),
             Some(InputOwner::Keyboard(seat)) => field("Keyboard owner", seat.clone()),
             Some(InputOwner::Pointer(seat)) => field("Pointer owner", seat.clone()),
             Some(InputOwner::Both(seat)) => field("Input owner", seat.clone()),
@@ -99,7 +104,9 @@ impl Panel {
             .child(owner)
             .child(field(
                 "Seat policy",
-                if info.single_seat {
+                if info.xwayland {
+                    "Shared X11 seat"
+                } else if info.single_seat {
                     "Single-seat override"
                 } else {
                     "Automatic"
@@ -125,7 +132,11 @@ impl Panel {
             client = client.child(field("Executable", w.process.clone()));
         }
         client = client.child(field(
-            "Wayland client",
+            if info.xwayland {
+                "Xwayland server"
+            } else {
+                "Wayland client"
+            },
             format!(
                 "Windows {}    ·    Surfaces {}",
                 info.client_windows, info.client_surfaces

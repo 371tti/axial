@@ -27,7 +27,7 @@ installer() {
             --dry-run) preview=true ;;
             --help|-h)
                 echo "Usage: bash $0 [install [--dms] [--no-xwayland] | uninstall] [--dry-run]"
-                echo 'X11 support via xwayland-satellite is included by default. Use --no-xwayland to skip it.'
+                echo 'X11 support via Xwayland is included by default. Use --no-xwayland to skip it.'
                 echo 'Choose a desktop during setup or pass --dms to include Dux Modular Shell.'
                 echo 'DMS adds a panel, launcher, clipboard history and grim screenshots. Existing settings are kept unless you choose to replace them.'
                 echo 'Run install again to update. Use --dry-run to preview changes without downloading or writing files.'
@@ -52,9 +52,9 @@ installer() {
     echo 'Install      axial package via pacman (Axial, session, RD server and client, MCP server)'
     echo 'Commands     /usr/bin/'
     if $xwayland; then
-        echo 'X11          xwayland-satellite (on demand, skip with --no-xwayland)'
+        echo 'X11          Xwayland (skip with --no-xwayland)'
     else
-        echo 'X11          Skip xwayland-satellite'
+        echo 'X11          Skip Xwayland'
     fi
     if legacy_session; then
         echo 'Detected an old checkout-based login session. Run this installer with uninstall first.'
@@ -186,8 +186,8 @@ configure_mcp() {
 configure_desktop() (
     local config=$config_dir/config.yaml answer='' staged preset=''
     local -a packages=()
-    if $xwayland && [[ ! -x /usr/bin/xwayland-satellite || ! -x /usr/bin/Xwayland ]]; then
-        packages+=(xwayland-satellite)
+    if $xwayland && [[ ! -x /usr/bin/Xwayland ]]; then
+        packages+=(xorg-xwayland)
     fi
     if $dms && [[ ! -x /usr/bin/dms || ! -x /usr/bin/grim ]]; then
         packages+=(dux-shell grim)

@@ -11,6 +11,8 @@ use std::{
 pub enum Action {
     Older,
     Newer,
+    HistoryOlder,
+    HistoryNewer,
     Next,
     Previous,
     Apply,

@@ -14,7 +14,8 @@ pub use kms::{
 pub use wayland::{
     BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent,
     KeyboardConfig, OutputMode, RouteChange, SharedDevices, ShmContent, ShmFormat, SurfaceCommit,
-    ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input, surface_position,
+    Toplevel, ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input,
+    surface_position,
 };
 
 pub fn input_backend(session: &LibSeatSession) -> Result<LibinputInputBackend, &'static str> {

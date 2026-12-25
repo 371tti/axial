@@ -42,6 +42,7 @@ pub use decoration::Decorations;
 mod damage;
 mod dmabuf;
 mod foreign;
+mod forward;
 mod gestures;
 mod idle;
 mod ime;
@@ -55,10 +56,14 @@ mod shm;
 mod surface;
 mod syncobj;
 mod text;
+mod toplevel;
 mod toplevel_list;
 mod warp;
 mod workspace;
 mod xdg;
+mod xwm;
+use smithay::xwayland::XWaylandClientData;
+pub use toplevel::Toplevel;
 pub use xdg::icon::ToplevelIcon;
 
 pub use dmabuf::DmabufContent;
@@ -78,7 +83,6 @@ use std::{
 
 use smithay::{
     backend::input::{ButtonState, KeyState, Keycode},
-    delegate_data_device, delegate_keyboard_shortcuts_inhibit,
     desktop::{PopupGrab, PopupManager},
     input::{
         Seat, SeatHandler, SeatState,
@@ -113,10 +117,8 @@ use smithay::{
         },
         output::OutputHandler,
         selection::{
-            SelectionHandler,
             data_device::{
-                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-                set_data_device_focus,
+                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
             },
             ext_data_control,
             primary_selection::{
@@ -217,21 +219,25 @@ pub enum WlEvent {
     SurfaceCommitted(SurfaceCommit),
     SurfaceDestroyed(WlSurface),
     TreeChanged,
-    ToplevelCreated(ToplevelSurface),
+    ToplevelCreated(Toplevel),
+    X11Ready,
+    X11Stopped,
+    X11Popup(WlSurface, Option<(WlSurface, [i64; 2])>),
     InitialConfigure(ToplevelSurface),
-    ToplevelDestroyed(ToplevelSurface),
+    ToplevelDestroyed(WlSurface),
     LayersChanged,
     Popup(xdg::Popup),
     ConfigureAck(WlSurface),
     ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
-    DragRequest(String, ToplevelSurface, u32, [f64; 2], Option<[i8; 2]>),
-    ToplevelRequest(ToplevelSurface, ToplevelRequest),
+    DragRequest(String, WlSurface, u32, [f64; 2], Option<[i8; 2]>),
+    ToplevelRequest(WlSurface, ToplevelRequest),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum ToplevelRequest {
     Close,
+    Resize([u32; 2]),
     Minimized(bool),
     Maximized(bool),
     Fullscreen(bool),
@@ -265,7 +271,27 @@ impl ClientData for ClientState {
     }
 }
 
+impl ClientState {
+    fn get(client: &Client) -> Option<&Self> {
+        client
+            .get_data::<Self>()
+            .or_else(|| client.get_data::<XWaylandClientData>()?.user_data().get())
+    }
+
+    fn compositor(client: &Client) -> &CompositorClientState {
+        if let Some(x) = client.get_data::<XWaylandClientData>() {
+            &x.compositor_state
+        } else {
+            &client
+                .get_data::<Self>()
+                .expect("registered client")
+                .compositor
+        }
+    }
+}
+
 struct ProtocolState {
+    x11: Option<xwm::Server>,
     lock: Option<surface::lock::Session>,
     idle: idle::Idle,
     keys: keystate::Keys,
@@ -336,28 +362,19 @@ fn can_control_clipboard(client: &smithay::reexports::wayland_server::Client) ->
 }
 
 impl ext_data_control::DataControlHandler for ProtocolState {
-    fn data_control_state(&self) -> &ext_data_control::DataControlState {
-        &self.ext_control
+    fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
+        &mut self.ext_control
     }
 }
 impl wlr_data_control::DataControlHandler for ProtocolState {
-    fn data_control_state(&self) -> &wlr_data_control::DataControlState {
-        &self.wlr_control
+    fn data_control_state(&mut self) -> &mut wlr_data_control::DataControlState {
+        &mut self.wlr_control
     }
 }
-smithay::delegate_ext_data_control!(ProtocolState);
-smithay::delegate_data_control!(ProtocolState);
 
-impl smithay::wayland::tablet_manager::TabletSeatHandler for ProtocolState {}
-smithay::delegate_cursor_shape!(ProtocolState);
-smithay::delegate_relative_pointer!(ProtocolState);
-
-smithay::delegate_presentation!(ProtocolState);
-smithay::delegate_viewporter!(ProtocolState);
-smithay::delegate_alpha_modifier!(ProtocolState);
-smithay::delegate_content_type!(ProtocolState);
-
-delegate_keyboard_shortcuts_inhibit!(ProtocolState);
+impl smithay::input::tablet::TabletSeatHandler for ProtocolState {
+    type ToolFocus = WlSurface;
+}
 
 impl KeyboardShortcutsInhibitHandler for ProtocolState {
     fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
@@ -382,8 +399,9 @@ impl SeatHandler for ProtocolState {
         let client = focused
             .filter(|t| self.destination(&t.0, seat).is_some())
             .and_then(|t| t.0.client());
-        self.text
-            .focus(seat, focused.filter(|_| client.is_some()).map(|t| &t.0));
+        if let Some(server) = &mut self.x11 {
+            server.focus_selection(seat, client.as_ref() == Some(&server.client), &self.display);
+        }
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
     }
@@ -400,29 +418,55 @@ impl SeatHandler for ProtocolState {
     }
 }
 
-impl SelectionHandler for ProtocolState {
-    type SelectionUserData = ();
-}
-
 impl PrimarySelectionHandler for ProtocolState {
-    fn primary_selection_state(&self) -> &PrimarySelectionState {
-        &self.primary_selection
+    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
+        &mut self.primary_selection
     }
 }
-smithay::delegate_primary_selection!(ProtocolState);
 
 impl DataDeviceHandler for ProtocolState {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.data_device
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.data_device
     }
 }
 
-impl ClientDndGrabHandler for ProtocolState {}
-impl ServerDndGrabHandler for ProtocolState {}
-
-delegate_data_device!(ProtocolState);
-smithay::delegate_dmabuf!(ProtocolState);
-smithay::delegate_single_pixel_buffer!(ProtocolState);
+impl smithay::input::dnd::DndGrabHandler for ProtocolState {}
+impl WaylandDndGrabHandler for ProtocolState {
+    fn dnd_requested<S: smithay::input::dnd::Source>(
+        &mut self,
+        source: S,
+        _: Option<WlSurface>,
+        seat: Seat<Self>,
+        serial: Serial,
+        kind: smithay::input::dnd::GrabType,
+    ) {
+        use smithay::input::{
+            dnd::{DnDGrab, GrabType},
+            pointer::Focus,
+        };
+        match kind {
+            GrabType::Pointer => {
+                let pointer = seat.get_pointer().expect("validated pointer grab");
+                let start = pointer.grab_start_data().expect("validated pointer press");
+                pointer.set_grab(
+                    self,
+                    DnDGrab::new_pointer(&self.display, start, source, seat),
+                    serial,
+                    Focus::Clear,
+                );
+            }
+            GrabType::Touch => {
+                let touch = seat.get_touch().expect("validated touch grab");
+                let start = touch.grab_start_data().expect("validated touch press");
+                touch.set_grab(
+                    self,
+                    DnDGrab::new_touch(&self.display, start, source, seat),
+                    serial,
+                );
+            }
+        }
+    }
+}
 
 impl DmabufHandler for ProtocolState {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
@@ -451,6 +495,7 @@ impl DmabufHandler for ProtocolState {
 }
 
 pub struct WaylandControl {
+    x11_loop: Option<smithay::reexports::calloop::EventLoop<'static, ProtocolState>>,
     display: Display<ProtocolState>,
     state: ProtocolState,
     clients: VecDeque<ClientId>,
@@ -532,7 +577,7 @@ impl WaylandControl {
         workspace::register(&handle);
         foreign::register(&handle);
         idle::register(&handle);
-        smithay::wayland::text_input::TextInputManagerState::new::<ProtocolState>(&handle);
+        text::register(&handle);
         keystate::register(&handle);
         warp::register(&handle);
         smithay::wayland::pointer_gestures::PointerGesturesState::new::<ProtocolState>(&handle);
@@ -598,6 +643,7 @@ impl WaylandControl {
         smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<ProtocolState>(&handle);
         surface::lock::register(&handle);
         let state = ProtocolState {
+            x11: None,
             lock: None,
             idle: Default::default(),
             keys: Default::default(),
@@ -654,6 +700,7 @@ impl WaylandControl {
             surface_count: 0,
         };
         Ok(Self {
+            x11_loop: None,
             display,
             state,
             clients: VecDeque::new(),
@@ -680,6 +727,7 @@ impl WaylandControl {
         let output = Output::new(
             name.to_owned(),
             PhysicalProperties {
+                serial_number: String::new(),
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
                 make: "Axial".into(),
@@ -801,6 +849,7 @@ impl WaylandControl {
         let output = Output::new(
             format!("Axial-view-{name}"),
             PhysicalProperties {
+                serial_number: String::new(),
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
                 make: "Axial".into(),
@@ -1023,7 +1072,7 @@ impl WaylandControl {
         kill: bool,
     ) -> Result<(), Box<dyn Error>> {
         let client = surface.client().ok_or("Window closed")?;
-        let state = client.get_data::<ClientState>().ok_or("Unknown client")?;
+        let state = ClientState::get(&client).ok_or("Unknown client")?;
         if state.role.get() == Some(&ClientRole::Xwayland) {
             return Err("Cannot disconnect the shared Xwayland server".into());
         }

@@ -10,20 +10,15 @@ use smithay::{
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum, backend::ClientId,
-            delegate_dispatch, delegate_global_dispatch,
         },
     },
-    wayland::shell::xdg::{
-        XdgPositionerUserData, XdgShellState, XdgShellSurfaceUserData, XdgSurfaceUserData,
-        XdgWmBaseUserData,
-    },
+    wayland::shell::xdg::{XdgPositionerUserData, XdgShellSurfaceUserData, XdgSurfaceUserData},
 };
 
 use super::ProtocolState;
 
-delegate_global_dispatch!(ProtocolState: [XdgWmBase: ()] => XdgShellState);
-delegate_dispatch!(ProtocolState: [XdgWmBase: XdgWmBaseUserData] => XdgShellState);
-delegate_dispatch!(ProtocolState: [XdgPopup: XdgShellSurfaceUserData] => XdgShellState);
+impl<U> super::super::forward::Forward<U> for XdgWmBase {}
+impl<U> super::super::forward::Forward<U> for XdgPopup {}
 
 impl Dispatch<XdgPositioner, XdgPositionerUserData> for ProtocolState {
     fn request(
@@ -68,8 +63,8 @@ impl Dispatch<XdgPositioner, XdgPositionerUserData> for ProtocolState {
             );
             return;
         }
-        <XdgShellState as Dispatch<_, _, Self>>::request(
-            state, client, positioner, request, data, display, init,
+        smithay::wayland::Dispatch2::request(
+            data, state, client, positioner, request, display, init,
         );
     }
 }
@@ -93,9 +88,7 @@ impl Dispatch<XdgSurface, XdgSurfaceUserData> for ProtocolState {
             );
             return;
         }
-        <XdgShellState as Dispatch<_, _, Self>>::request(
-            state, client, surface, request, data, display, init,
-        );
+        smithay::wayland::Dispatch2::request(data, state, client, surface, request, display, init);
     }
 }
 
@@ -122,8 +115,8 @@ impl Dispatch<XdgToplevel, XdgShellSurfaceUserData> for ProtocolState {
             } => {
                 top.post_error(Error::InvalidResizeEdge, "invalid resize edge");
             }
-            _ => <XdgShellState as Dispatch<_, _, Self>>::request(
-                state, client, top, request, data, display, init,
+            _ => smithay::wayland::Dispatch2::request(
+                data, state, client, top, request, display, init,
             ),
         }
     }
@@ -134,6 +127,6 @@ impl Dispatch<XdgToplevel, XdgShellSurfaceUserData> for ProtocolState {
         top: &XdgToplevel,
         data: &XdgShellSurfaceUserData,
     ) {
-        <XdgShellState as Dispatch<_, _, Self>>::destroyed(state, client, top, data);
+        smithay::wayland::Dispatch2::destroyed(data, state, client, top);
     }
 }

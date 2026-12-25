@@ -107,7 +107,8 @@ Press **Mod + /** to open the command palette. Commands and descriptions appear 
 | **Mod + M** (`move`) | Move the camera just enough to show the whole window |
 | **Mod + C** (`call`) | Bring windows to the current viewport. One window fills the grid |
 | **Tab** / **Shift + Tab** | Select the next or previous match. You can also click a suggestion |
-| **↑** / **↓** | Browse command history |
+| **↑** / **↓** | Highlight a suggestion. **Enter** or **Tab** inserts it. **Esc** clears the highlight. **↑** on an empty prompt opens history |
+| **Ctrl + P** / **Ctrl + N** | Browse older or newer commands even while typing. Advance past the latest entry to restore your draft |
 | **Enter** / **Esc** | Apply the preview or cancel |
 
 **Place Settings and a terminal side by side**
@@ -124,7 +125,7 @@ Replace `|` with `/` to place the first window below the second. Each window in 
 
 **Inspect a window**
 
-Press **Mod + /**, choose `info`, select a window and press **Enter**. If you know its ID, enter `info #1` directly. The palette shows its position, size, overlapping Viewports, focused Seats, input owner, PID and executable. **Enter** refreshes the details. **Esc** returns to the prompt.
+Press **Mod + /**, choose `info`, select a window and press **Enter**. If you know its ID, enter `info #1` directly. The palette shows the protocol (Wayland or Xwayland), position, size, overlapping Viewports, focused Seats, input owner, PID and executable. **Enter** refreshes the details. **Esc** returns to the prompt.
 
 Run `settings` to open [Settings](settings.md#settings-window) or `reload` to reload the session configuration.
 

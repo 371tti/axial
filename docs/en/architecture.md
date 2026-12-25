@@ -96,11 +96,13 @@ These restrictions apply to the compositor itself. The separate-process [RD vide
 
 [Explicit Sync](buffers.md#explicit-sync) is available for client DMA-BUFs on supported devices. Other surfaces retain implicit synchronization.
 
+The experimental [built-in XWM](xwayland.md) manages X11 applications on the system Xwayland server.
+
 ### Unsupported and Excluded Features
 
 - Legacy synchronization protocol `linux-explicit-synchronization-unstable-v1`
 - Fractional Scaling Protocol
-- FIFO / Commit Timing Protocol / built-in X11 window management ([handled by Satellite](wayland.md#session-and-shell))
+- FIFO / Commit Timing Protocol
 - Direct Scanout / Hardware Overlay / Hardware Cursor
 - Compute compositing / HDR / ICC Profile / wide gamut
 - Bindless / large-scale Instancing / Texture Atlas

@@ -25,9 +25,6 @@ pub enum Decorations {
     Client,
 }
 
-smithay::delegate_xdg_decoration!(ProtocolState);
-smithay::delegate_kde_decoration!(ProtocolState);
-
 impl XdgDecorationHandler for ProtocolState {
     fn new_decoration(&mut self, top: ToplevelSurface) {
         if self

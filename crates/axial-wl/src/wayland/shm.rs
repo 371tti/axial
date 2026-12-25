@@ -16,7 +16,7 @@ use smithay::{
     },
     wayland::{
         buffer::BufferHandler,
-        shm::{ShmBufferUserData, ShmHandler, ShmPoolUserData, ShmState, with_buffer_contents},
+        shm::{ShmHandler, ShmPoolUserData, ShmState, with_buffer_contents},
     },
 };
 
@@ -128,6 +128,10 @@ impl ShmLeases {
 }
 
 impl ShmContent {
+    pub(super) fn buffer(&self) -> &WlBuffer {
+        &self.lease.buffer
+    }
+
     pub(super) fn committed(&self) {
         self.lease.committed.store(true, Ordering::Relaxed);
     }
@@ -196,17 +200,8 @@ impl ShmHandler for ProtocolState {
     }
 }
 
-smithay::reexports::wayland_server::delegate_global_dispatch!(
-    ProtocolState: [wl_shm::WlShm: ()] => ShmState
-);
-smithay::reexports::wayland_server::delegate_dispatch!(
-    ProtocolState: [WlBuffer: ShmBufferUserData] => ShmState
-);
-
 // A client pool can hold many buffers. Bound the bytes we copy at attach.
-smithay::reexports::wayland_server::delegate_dispatch!(
-    ProtocolState: [wl_shm::WlShm: ()] => ShmState
-);
+impl<U> super::forward::Forward<U> for wl_shm::WlShm {}
 
 impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for ProtocolState {
     fn request(
@@ -229,8 +224,8 @@ impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for Protoc
             return;
         }
 
-        <ShmState as Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, Self>>::request(
-            state, client, pool, request, data, display, data_init,
+        smithay::wayland::Dispatch2::request(
+            data, state, client, pool, request, display, data_init,
         );
     }
 }

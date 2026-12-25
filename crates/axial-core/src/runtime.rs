@@ -9,7 +9,9 @@ use std::{
 use axial_renderer::{
     CompletedFrame, Readback, RenderTargetId, Renderer, Rotation, SubmissionTime, is_device_lost,
 };
-use axial_wl::{CaptureSource, KmsOutput, OutputMode, ToplevelRequest, WaylandControl, WlEvent};
+use axial_wl::{
+    CaptureSource, KmsOutput, OutputMode, Toplevel, ToplevelRequest, WaylandControl, WlEvent,
+};
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -45,7 +47,6 @@ mod management;
 mod notifications;
 #[cfg(test)]
 mod tests;
-mod xwayland;
 
 use clients::Clients;
 
@@ -376,23 +377,26 @@ pub fn run<W: WindowManager + 'static>(
         output.is_none(),
     )?;
     if options.xwayland {
-        match xwayland::Satellite::bind() {
-            Ok(x11) => {
-                for socket in &x11.sockets {
-                    handle.insert_source(
-                        Generic::new(socket.clone(), Interest::READ, Mode::Edge),
-                        |_, _, rt| {
-                            if let Err(e) = rt.clients.activate_x11() {
-                                eprintln!("axial: starting xwayland-satellite: {e}");
-                            }
-                            Ok(PostAction::Continue)
-                        },
-                    )?;
-                }
-                eprintln!("Axial X11 display {} (on demand)", x11.display);
-                rt.clients.x11 = Some(x11);
+        match rt.control.start_xwayland() {
+            Ok((display, fd)) => {
+                eprintln!("Axial X11 display {display}");
+                rt.clients.x11 = Some(display);
+                handle.insert_source(
+                    Generic::new(fd, Interest::READ, Mode::Level),
+                    |_, _, rt| {
+                        rt.wake |= Wake::WAYLAND;
+                        let running = rt.control.dispatch_x11();
+                        rt.management.changed = true;
+                        rt.process(|rt| rt.drain_wayland());
+                        Ok(if running {
+                            PostAction::Continue
+                        } else {
+                            PostAction::Remove
+                        })
+                    },
+                )?;
             }
-            Err(e) => eprintln!("axial: X11 disabled: {e}"),
+            Err(e) => rt.notifications.show("X11 disabled", e.to_string()),
         }
     }
     let mut drm_tokens = Vec::new();
@@ -417,12 +421,10 @@ pub fn run<W: WindowManager + 'static>(
     // Publish it before the shell or IME can activate the portal backend.
     if std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
         let mut update = std::process::Command::new("dbus-update-activation-environment");
-        update
-            .env("WAYLAND_DISPLAY", &rt.clients.display)
-            .arg("WAYLAND_DISPLAY");
-        if let Some(x11) = &rt.clients.x11 {
-            update.env("DISPLAY", &x11.display).arg("DISPLAY");
-        }
+        update.env("WAYLAND_DISPLAY", &rt.clients.display);
+        rt.clients.input_environment(&mut update);
+        let names: Vec<_> = update.get_envs().map(|(key, _)| key.to_owned()).collect();
+        update.args(names);
         let status = update.status()?;
         if !status.success() {
             return Err(
@@ -1634,9 +1636,9 @@ impl<W: WindowManager> Runtime<W> {
         };
         focused(top.wl_surface())
             .or_else(|| {
-                let parent = top.parent()?;
-                focused(&parent)
-                    .or_else(|| self.window_seats.get(&self.desktop.id(&parent)?).copied())
+                let (parent, _) = self.desktop.view(&self.control).parent(id)?;
+                focused(self.desktop.windows[&parent].wl_surface())
+                    .or_else(|| self.window_seats.get(&parent).copied())
             })
             .or_else(|| self.window_seats.get(&id).copied())
             .unwrap_or(0)
@@ -1672,14 +1674,50 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
                     let seat = top
-                        .wl_surface()
-                        .client()
-                        .and_then(|c| c.get_credentials(&self.control.display_handle()).ok())
-                        .and_then(|c| self.clients.process_seat(c.pid as u32, &self.control));
+                        .pid(&self.control.display_handle())
+                        .and_then(|pid| self.clients.process_seat(pid, &self.control));
                     let seat = self.control.launch_seat(seat).unwrap_or(0);
+                    // X11 association may arrive after the first Wayland commit.
+                    let mapped = matches!(&top, Toplevel::X11(..))
+                        && self.desktop.surfaces.contains_key(top.wl_surface());
                     let window = self.desktop.create(top)?;
                     self.window_seats.insert(window, seat);
-                    Some(Event::WindowCreated(window))
+                    if mapped {
+                        updates.push((seat, Event::WindowCreated(window)));
+                        Some(Event::WindowMapped(window))
+                    } else {
+                        Some(Event::WindowCreated(window))
+                    }
+                }
+                WlEvent::X11Ready => {
+                    if let Err(e) = self.clients.connect_xim() {
+                        eprintln!("axial: connecting XIM: {e}");
+                    }
+                    None
+                }
+                WlEvent::X11Stopped => {
+                    self.clients.x11 = None;
+                    self.notifications.show(
+                        "Xwayland stopped",
+                        "Wayland applications remain available. Log in again to restart Xwayland."
+                            .into(),
+                    );
+                    None
+                }
+                WlEvent::X11Popup(root, placement) => {
+                    let popups = &mut self.desktop.x11_popups;
+                    if let Some((parent, offset)) = placement {
+                        // Repositioning a menu must not lift it above its submenu.
+                        if let Some(entry) = popups.iter_mut().find(|(_, p, _)| *p == root) {
+                            *entry = (parent, root, offset);
+                        } else {
+                            popups.push((parent, root, offset));
+                        }
+                    } else {
+                        popups.retain(|(_, p, _)| *p != root);
+                    }
+                    self.desktop.dirty |= Damage::SURFACE;
+                    None
                 }
                 WlEvent::ToplevelCreated(_) => None,
                 WlEvent::InitialConfigure(top) => {
@@ -1687,11 +1725,14 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::ToplevelDestroyed(top) => {
-                    let Some(window) = id(top.wl_surface()) else {
+                    let Some(window) = id(&top) else {
                         continue;
                     };
                     self.window_seats.remove(&window);
                     self.management.forget(window.get());
+                    self.desktop
+                        .x11_popups
+                        .retain(|(parent, _, _)| *parent != top);
                     self.desktop.windows.remove(&window);
                     self.desktop.blur.windows.remove(&window);
                     self.desktop.dirty |= Damage::WM;
@@ -1761,7 +1802,7 @@ impl<W: WindowManager> Runtime<W> {
                     None
                 }
                 WlEvent::DragRequest(_, top, button, pointer, edges) => {
-                    id(top.wl_surface()).map(|window| Event::WindowDragRequest {
+                    id(&top).map(|window| Event::WindowDragRequest {
                         window,
                         button,
                         pointer,
@@ -1769,7 +1810,7 @@ impl<W: WindowManager> Runtime<W> {
                     })
                 }
                 WlEvent::ToplevelRequest(top, request) => {
-                    id(top.wl_surface()).map(|window| Event::WindowRequest(window, request))
+                    id(&top).map(|window| Event::WindowRequest(window, request))
                 }
             };
             if let Some(update) = update {
@@ -1792,7 +1833,9 @@ impl<W: WindowManager> Runtime<W> {
             | Event::WindowMapped(id)
             | Event::WindowRequest(
                 id,
-                ToplevelRequest::Maximized(_) | ToplevelRequest::Fullscreen(_),
+                ToplevelRequest::Maximized(_)
+                | ToplevelRequest::Fullscreen(_)
+                | ToplevelRequest::Resize(_),
             ) = event
             {
                 if !self.desktop.windows.contains_key(&id) {
@@ -1800,6 +1843,7 @@ impl<W: WindowManager> Runtime<W> {
                 }
                 seat = self.window_seat(id);
                 if matches!(event, Event::WindowMapped(_)) {
+                    self.control.map_x11(&self.desktop.windows[&id]);
                     self.window_seats.insert(id, seat);
                 }
             }

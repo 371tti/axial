@@ -1,8 +1,6 @@
 mod dispatch;
 pub(super) mod icon;
 
-use std::error::Error;
-
 use smithay::{
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, find_popup_root_surface,
@@ -25,7 +23,6 @@ use smithay::{
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE, XdgShellHandler, XdgShellState,
-            XdgToplevelSurfaceData,
         },
     },
 };
@@ -53,12 +50,9 @@ impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for ProtocolState {
         self.events.push_back(WlEvent::SystemBell);
     }
 }
-smithay::delegate_xdg_system_bell!(ProtocolState);
 
 impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {}
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}
-smithay::delegate_xdg_toplevel_tag!(ProtocolState);
-smithay::delegate_xdg_dialog!(ProtocolState);
 
 pub(super) fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
@@ -246,30 +240,11 @@ impl ProtocolState {
                     return false;
                 }
                 if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
-                    let accepted = toplevel.ensure_configured();
-                    if accepted && !was_mapped {
-                        self.map_toplevel(&toplevel);
+                    if !was_mapped {
+                        self.map_toplevel(&toplevel.into());
                     }
-                    return accepted;
-                }
-                if was_mapped && matches!(buffer, BufferUpdate::Detached) {
-                    self.unmap_toplevel(&toplevel);
-                    // Smithay's automatic unmap handling depends on its renderer.
-                    // On remap the client must perform a new empty commit and ACK.
-                    with_states(surface, |states| {
-                        let mut xdg = states
-                            .data_map
-                            .get::<XdgToplevelSurfaceData>()
-                            .expect("toplevel has compositor state")
-                            .lock()
-                            .expect("XDG toplevel state lock is not poisoned");
-                        let capabilities = xdg.current.capabilities.clone();
-                        *xdg = Default::default();
-                        xdg.current.capabilities = capabilities;
-                        let mut cached = states.cached_state.get::<SurfaceCachedState>();
-                        *cached.pending() = Default::default();
-                        *cached.current() = Default::default();
-                    });
+                } else if was_mapped && matches!(buffer, BufferUpdate::Detached) {
+                    self.unmap_toplevel(toplevel.wl_surface());
                 } else if !toplevel.is_initial_configure_sent() {
                     self.events.push_back(WlEvent::InitialConfigure(toplevel));
                 }
@@ -281,9 +256,6 @@ impl ProtocolState {
                     // A dismissed popup can still have commits queued after popup_done.
                     return false;
                 };
-                if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
-                    return popup.ensure_configured();
-                }
                 if !popup.is_initial_configure_sent() {
                     let positioner = popup.with_pending_state(|state| state.positioner);
                     self.position_popup(popup, positioner, None);
@@ -301,12 +273,22 @@ impl ProtocolState {
         serial: Serial,
     ) -> Option<(String, u32, [f64; 2])> {
         let seat = self.input_seat(Seat::<Self>::from_resource(seat)?, &seat.client()?.id());
+        self.click_grab(surface.wl_surface(), seat, Some(serial))
+    }
+
+    pub(super) fn click_grab(
+        &self,
+        surface: &WlSurface,
+        seat: Seat<Self>,
+        serial: Option<Serial>,
+    ) -> Option<(String, u32, [f64; 2])> {
         let pointer = seat.get_pointer()?;
         let start = pointer.with_grab(|active, grab| {
-            (active == serial && grab.is::<ClickGrab<Self>>()).then(|| grab.start_data().clone())
+            (serial.is_none_or(|s| s == active) && grab.is::<ClickGrab<Self>>())
+                .then(|| grab.start_data().clone())
         })??;
         let (target, _) = start.focus?;
-        (root_surface(target.0) == *surface.wl_surface()).then(|| {
+        (root_surface(target.0) == *surface).then(|| {
             (
                 seat.name().into(),
                 start.button,
@@ -322,10 +304,13 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.events.push_back(WlEvent::ToplevelCreated(surface));
+        super::surface::track_shell_buffer(surface.wl_surface());
+        self.events
+            .push_back(WlEvent::ToplevelCreated(surface.into()));
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
+        super::surface::track_shell_buffer(surface.wl_surface());
         let Some(parent_surface) = surface.get_parent_surface() else {
             // A layer-shell popup receives its parent through
             // zwlr_layer_surface_v1.get_popup immediately after this callback.
@@ -409,8 +394,13 @@ impl XdgShellHandler for ProtocolState {
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
         if let Some((name, button, pointer)) = self.interactive_grab(&surface, &seat, serial) {
-            self.events
-                .push_back(WlEvent::DragRequest(name, surface, button, pointer, None));
+            self.events.push_back(WlEvent::DragRequest(
+                name,
+                surface.wl_surface().clone(),
+                button,
+                pointer,
+                None,
+            ));
         }
     }
 
@@ -436,7 +426,7 @@ impl XdgShellHandler for ProtocolState {
             };
             self.events.push_back(WlEvent::DragRequest(
                 name,
-                surface,
+                surface.wl_surface().clone(),
                 button,
                 pointer,
                 Some([x, y]),
@@ -446,35 +436,35 @@ impl XdgShellHandler for ProtocolState {
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<wl_output::WlOutput>) {
         self.events.push_back(WlEvent::ToplevelRequest(
-            surface,
+            surface.wl_surface().clone(),
             ToplevelRequest::Fullscreen(true),
         ));
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
-            surface,
+            surface.wl_surface().clone(),
             ToplevelRequest::Maximized(true),
         ));
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
-            surface,
+            surface.wl_surface().clone(),
             ToplevelRequest::Maximized(false),
         ));
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
-            surface,
+            surface.wl_surface().clone(),
             ToplevelRequest::Fullscreen(false),
         ));
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         self.events.push_back(WlEvent::ToplevelRequest(
-            surface,
+            surface.wl_surface().clone(),
             ToplevelRequest::Minimized(true),
         ));
     }
@@ -489,85 +479,21 @@ impl XdgShellHandler for ProtocolState {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.foreign.remove_surface(surface.wl_surface());
-        self.unmap_toplevel(&surface);
-        self.events.push_back(WlEvent::ToplevelDestroyed(surface));
+        self.unmap_toplevel(surface.wl_surface());
+        self.events
+            .push_back(WlEvent::ToplevelDestroyed(surface.wl_surface().clone()));
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {
-        self.update_toplevel(&surface);
+        self.update_toplevel(&surface.into());
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
-        self.update_toplevel(&surface);
+        self.update_toplevel(&surface.into());
     }
 
     fn popup_destroyed(&mut self, _: PopupSurface) {
         self.cleanup_popups();
         self.events.push_back(WlEvent::TreeChanged);
-    }
-}
-
-impl WaylandControl {
-    pub fn configure(
-        &mut self,
-        surface: &ToplevelSurface,
-        size: Option<[u32; 2]>,
-        maximized: Option<bool>,
-        fullscreen: Option<bool>,
-        resizing: Option<bool>,
-    ) -> Result<(), Box<dyn Error>> {
-        let size = size
-            .map(|[width, height]| {
-                if width == 0 || height == 0 {
-                    return Err(Box::<dyn Error>::from(
-                        "configured window extent must be nonzero",
-                    ));
-                }
-                Ok((i32::try_from(width)?, i32::try_from(height)?).into())
-            })
-            .transpose()?;
-        surface.with_pending_state(|state| {
-            state.size = size;
-            for (flag, enabled) in [
-                (xdg_toplevel::State::Maximized, maximized),
-                (xdg_toplevel::State::Fullscreen, fullscreen),
-                (xdg_toplevel::State::Resizing, resizing),
-            ] {
-                match enabled {
-                    Some(true) => {
-                        state.states.set(flag);
-                    }
-                    Some(false) => {
-                        state.states.unset(flag);
-                    }
-                    None => {}
-                }
-            }
-        });
-        if let Some(value) = maximized {
-            self.set_maximized(surface, value);
-        }
-        if surface.is_initial_configure_sent() {
-            surface.send_configure();
-        }
-        Ok(())
-    }
-
-    pub fn activate(&mut self, surface: &ToplevelSurface, active: bool) {
-        self.set_activated(surface, active);
-        surface.with_pending_state(|state| {
-            if active {
-                state.states.set(xdg_toplevel::State::Activated);
-            } else {
-                state.states.unset(xdg_toplevel::State::Activated);
-            }
-        });
-        if surface.is_initial_configure_sent() {
-            surface.send_pending_configure();
-        }
-    }
-
-    pub fn close(&mut self, surface: &ToplevelSurface) {
-        surface.send_close();
     }
 }
