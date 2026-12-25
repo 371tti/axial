@@ -211,11 +211,6 @@ impl Layer {
                 .zip(items)
                 .all(|(a, b)| *a == b.placement())
     }
-
-    fn remember(&mut self, items: &[DrawItem]) {
-        self.snapshot.clear();
-        self.snapshot.extend(items.iter().map(DrawItem::placement));
-    }
 }
 
 // Half-open pixel bounds, logical until the final rotation. Each bit of a draw mask names one
@@ -382,10 +377,7 @@ impl RenderTarget {
 
 // Try one split X Y -> Y X. Repeated rectangles can hide a swap, but
 // accepting one requires the entire geometry sequence to match.
-fn swapped_blocks<'a>(
-    old: &'a [Placement],
-    new: &[DrawItem],
-) -> Option<(&'a [Placement], &'a [Placement])> {
+fn swapped_split(old: &[Placement], new: &[DrawItem]) -> Option<usize> {
     if old.len() != new.len() {
         return None;
     }
@@ -395,7 +387,7 @@ fn swapped_blocks<'a>(
         .chain(x)
         .zip(new)
         .all(|(a, b)| a.rect == b.rect && a.single_quad() && b.single_quad())
-        .then_some((x, y))
+        .then_some(x.len())
 }
 
 impl Layer {
@@ -406,25 +398,8 @@ impl Layer {
         pipelines: &[super::Pipeline],
         visible: Option<Projection<'_>>,
     ) -> usize {
-        let old = &self.snapshot;
         let mut areas = Region::default();
         let mut count = 0;
-        // Retain a common suffix across insertions and removals.
-        let unchanged = |a: &Placement, b: &DrawItem| {
-            pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) && *a == b.placement()
-        };
-        let suffix = old
-            .iter()
-            .rev()
-            .zip(items.iter().rev())
-            .take_while(|(a, b)| unchanged(a, b))
-            .count();
-        if old.len() == suffix && items.len() == suffix {
-            return 0;
-        }
-        let mut old = &old[..old.len() - suffix];
-        let mut new = &items[..items.len() - suffix];
-
         let mut changed = |rect, slot| {
             if let Some(area) = bounds(size, rect) {
                 count += 1;
@@ -439,8 +414,9 @@ impl Layer {
         };
         // A stationary quad can restrict both texel patches and full content
         // changes to its visible pixels. Motion still repaints both footprints.
-        let mut compare = |index, a: &Placement, b: &DrawItem| {
-            if unchanged(a, b) {
+        let mut compare = |index, a: &mut Placement, b: &DrawItem| {
+            let next = b.placement();
+            if *a == next && pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) {
                 return;
             }
             if a.rect == b.rect && a.single_quad() && b.single_quad() {
@@ -451,25 +427,33 @@ impl Layer {
                 changed(a.bounds(), None);
                 changed(b.bounds(), None);
             }
+            *a = next;
         };
+        // Consume the matching ends in place. Only an insertion or removal
+        // shifts saved placements, including the suffix already compared.
+        let old = &mut self.snapshot;
         let mut start = 0;
-        while let ([a, xs @ ..], [b, ys @ ..]) = (old, new)
-            && a.rect == b.rect
-        {
-            compare(start, a, b);
+        while start < old.len().min(items.len()) && old[start].rect == items[start].rect {
+            compare(start, &mut old[start], &items[start]);
             start += 1;
-            (old, new) = (xs, ys);
         }
-        while let ([xs @ .., a], [ys @ .., b]) = (old, new)
-            && a.rect == b.rect
-        {
-            compare(start + ys.len(), a, b);
-            (old, new) = (xs, ys);
+        let (mut end, mut next_end) = (old.len(), items.len());
+        while start < end.min(next_end) && old[end - 1].rect == items[next_end - 1].rect {
+            end -= 1;
+            next_end -= 1;
+            compare(next_end, &mut old[end], &items[next_end]);
         }
-        if let Some((x, y)) = swapped_blocks(old, new) {
-            for (index, (a, b)) in y.iter().chain(x).zip(new).enumerate() {
-                compare(start + index, a, b);
-            }
+        let old = &mut old[start..end];
+        let new = &items[start..next_end];
+        let split = swapped_split(old, new);
+        if let Some(n) = split {
+            old.rotate_left(n);
+        }
+        for (index, (a, b)) in old.iter_mut().zip(new).enumerate() {
+            compare(start + index, a, b);
+        }
+        if let Some(n) = split {
+            let (y, x) = old.split_at(old.len() - n);
             // Only cross-block overlaps change order. Bound the smaller
             // block once instead of checking every pair of quads.
             let (small, large) = if x.len() <= y.len() { (x, y) } else { (y, x) };
@@ -484,16 +468,18 @@ impl Layer {
                     count += 1;
                 }
             }
-        } else {
-            for (index, (a, b)) in old.iter().zip(new).enumerate() {
-                compare(start + index, a, b);
-            }
-            for a in old.iter().skip(new.len()) {
+        } else if old.len() > new.len() {
+            for a in &old[new.len()..] {
                 changed(a.bounds(), None);
             }
-            for b in new.iter().skip(old.len()) {
+            self.snapshot.drain(next_end..end);
+        } else if new.len() > old.len() {
+            let extra = &new[old.len()..];
+            for b in extra {
                 changed(b.bounds(), None);
             }
+            self.snapshot
+                .splice(end..end, extra.iter().map(DrawItem::placement));
         }
 
         if !areas.0.is_empty() {
@@ -506,7 +492,6 @@ impl Layer {
             }
             self.history.advance(areas);
         }
-        self.remember(items);
         count
     }
 
