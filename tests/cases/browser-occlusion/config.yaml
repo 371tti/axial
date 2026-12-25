@@ -1,0 +1,7 @@
+ime: inherit
+grid: [16, 16]
+initial_size: [1088px, 736px]
+shortcuts:
+  wmc:
+    Mod+D: debug damage
+    Mod+B: "blur #1 on"

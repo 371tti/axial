@@ -111,6 +111,7 @@
   - [x] **World 共有の範囲**　等倍の Viewport は投影した形状を照合。異倍率と単独 Window 取得は個別計算。画像と履歴は独立させる。
   - [x] **採否**　[遮蔽時の SHM 再転送を修正して比較](docs/jp/damage-benchmarks.md#occlusion-shm)。転送量・描画命令数の削減を理由に残す。GPU ボードの省電力効果は未確認。
   - [x] **ARGB の遮蔽**　Wayland の `opaque_region` の指定・変更・解除を描画時の遮蔽判定に反映。指定のない透過部分・角丸・Blur の入力は残す。[Axial Settings での比較](docs/jp/damage-benchmarks.md#occlusion-argb)
+  - [x] **実アプリの自動検証**　[Edge・Chromium と Axial Settings](docs/jp/damage-benchmarks.md#browser-occlusion) で表示通知による空の提出と、背後のぼかしによる遮蔽漏れを修正。`./test.sh case browser-occlusion` で通常・デバッグ・ぼかし有効時を検査。
   - [ ] **実機**　Edge の再生動画を同じ位置・サイズの Axial Settings で覆っても、動画部分が `debug damage` で青く更新され続ける。覆った部分の更新が止まり、再露出時に最新の映像が出ることを確認する。
   - [ ] **実機確認**　#84 で物理画面の角丸・散在更新・Window 移動と再露出を確認。CPU 記録時間・電力量・入力から表示までの遅延を比較する。
   - [ ] **正しさ**　実アプリのスクロール・動画・移動・再露出で全面合成と照合し、透過・角丸・Blur・独自 Shader・単独 Window 取得を含める。Frame Callback と消灯抑止の判定は変えない。

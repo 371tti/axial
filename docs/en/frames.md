@@ -20,7 +20,8 @@ To draw another Viewport’s outline and name while Mod is held, sample both cam
 - State changes after Submit set Dirty again.
 - A failed Submit or KMS Commit must not lose redraw demand. Bound retry intervals and attempts.
 - For surface-only updates with unchanged normal and thumbnail membership, compare the composition revision after occlusion culling with the image currently on display. If they match, skip GPU submission and PageFlip and pace Frame Callbacks using the idle rules. Check the active scanout buffer on physical outputs and the output’s render target in headless mode.
-- Keep the regular submission path for capture, pending Presentation Feedback, lock screens, animations, and drawing or clearing `debug damage` marks.
+- When a client submits a new buffer and a Frame Callback together, idle notifications can pace it even under full occlusion. Retain Presentation Feedback for that commit until presentation or discard it if a newer commit supersedes it. Keep the normal submission path for clients waiting on feedback alone.
+- Use the regular submission path for capture, lock screens, animations, and drawing or clearing `debug damage` marks. Once marks are gone, debug mode can reuse the same revision too.
 - When only Frame Callbacks remain on unchanged content, use the output refresh interval since the last notification, subject to thumbnail throttling. Use the shortest interval across physical outputs displaying the Surface. Skip GPU submission and PageFlip. Pending redraw or presentation takes precedence. An idle callback never signals successful Presentation Feedback or Buffer Release.
 - Do not keep rendering for callbacks belonging only to hidden Surfaces.
 

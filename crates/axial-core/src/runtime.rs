@@ -54,9 +54,10 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(16);
 const MAX_ATTEMPTS: u8 = 3;
 
-enum Front {
-    Debug(RenderTargetId),
-    Reuse(RenderTargetId),
+#[derive(Default)]
+struct Front {
+    debug: Option<RenderTargetId>,
+    reuse: Option<RenderTargetId>,
 }
 
 #[derive(Default)]
@@ -694,7 +695,7 @@ impl<W: WindowManager> Runtime<W> {
         list: &crate::draw::DrawList,
         time: f32,
         local: bool,
-        front: Option<Front>,
+        front: Front,
     ) -> Result<bool> {
         let destination = self
             .control
@@ -723,16 +724,14 @@ impl<W: WindowManager> Runtime<W> {
             list.cursor_start,
             world,
         );
-        match front {
-            Some(Front::Debug(id)) => frame.debug_front = Some(id),
-            Some(Front::Reuse(id))
-                if self.renderer.displays(id, frame.revision)
-                    && !list.surfaces.presentation_requested() =>
-            {
-                return Ok(false);
-            }
-            _ => {}
+        if front
+            .reuse
+            .is_some_and(|id| self.renderer.displays(id, frame.revision))
+            && !list.surfaces.needs_unchanged_flip()
+        {
+            return Ok(false);
         }
+        frame.debug_front = front.debug;
         let regions = self
             .control
             .copy_regions(source, frame.revision, |old| frame.capture_damage(old));
@@ -770,7 +769,7 @@ impl<W: WindowManager> Runtime<W> {
             let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
-            self.submit_image(source, target, &list, time, false, None)?;
+            self.submit_image(source, target, &list, time, false, Front::default())?;
             self.control
                 .begin_frame(source, list.surfaces, &callbacks.physical, &callbacks.due);
             Ok(())
@@ -1453,30 +1452,28 @@ impl<W: WindowManager> Runtime<W> {
                         scene.camera = camera;
                     }
                     // The available back buffer can lag behind the image on screen.
-                    let displayed = output
-                        .as_deref()
-                        .and_then(|kms| kms.front_target(output_id))
-                        .map(|slot| screens[output_id].targets[slot]);
-                    let front = if scene.debug_damage
-                        && !locked
-                        && !local
-                        && !gpu_copy
-                        && (copy.is_none() || self.control.screenshot_only(source))
-                    {
-                        displayed.map(Front::Debug)
-                    } else if !capture
-                        && !offscreen_due
-                        && !locked
-                        && !animate
-                        && view.reasons - Damage::INPUT == Damage::SURFACE
-                        && self.control.visible(source) == Some(&list.surfaces)
-                    {
-                        // Headless output draws into a single image.
-                        displayed
-                            .or_else(|| output.is_none().then_some(target))
-                            .map(Front::Reuse)
-                    } else {
-                        None
+                    let displayed = match output.as_deref() {
+                        Some(kms) => kms
+                            .front_target(output_id)
+                            .map(|slot| screens[output_id].targets[slot]),
+                        None => (!offscreen_due).then_some(target),
+                    };
+                    let front = Front {
+                        debug: displayed.filter(|_| {
+                            scene.debug_damage
+                                && !locked
+                                && !local
+                                && !gpu_copy
+                                && (copy.is_none() || self.control.screenshot_only(source))
+                        }),
+                        reuse: displayed.filter(|_| {
+                            !capture
+                                && !offscreen_due
+                                && !locked
+                                && !animate
+                                && view.reasons - Damage::INPUT == Damage::SURFACE
+                                && self.control.visible(source) == Some(&list.surfaces)
+                        }),
                     };
                     self.submit_image(source, target, &list, time, local, front)
                 });

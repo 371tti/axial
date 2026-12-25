@@ -2338,12 +2338,22 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Ok(())
     };
     let submit = |rt: &mut Runtime<FixedLayout>, target, front| {
-        rt.submit_image(CaptureSource::Physical(0), target, &list, 0., false, front)
+        rt.submit_image(
+            CaptureSource::Physical(0),
+            target,
+            &list,
+            0.,
+            false,
+            Front {
+                reuse: front,
+                debug: None,
+            },
+        )
     };
     let [front, back] = TARGETS;
     assert!(submit(&mut server, front, None)?);
     wait_gpu(&mut server.renderer)?;
-    assert!(!submit(&mut server, back, Some(Front::Reuse(front)))?);
+    assert!(!submit(&mut server, back, Some(front))?);
 
     // A superseded commit is discarded even if its replacement has no feedback.
     let clock: WpPresentation = registry.bind(client.globals["wp_presentation"], 2, &qh, ());
@@ -2353,7 +2363,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     clock.feedback(&root, &qh, 2);
     root.commit();
     sync(&mut client, &mut server)?;
-    assert!(submit(&mut server, back, Some(Front::Reuse(front)))?);
+    assert!(submit(&mut server, back, Some(front))?);
     wait_gpu(&mut server.renderer)?;
     begin(&mut server, list.surfaces.clone());
     server.control.queue_flip(0);

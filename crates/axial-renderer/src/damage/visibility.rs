@@ -136,6 +136,8 @@ fn expose(area: Area, front: impl Iterator<Item = Area>) -> Region {
 struct Element {
     rect: Option<Area>,
     opaque: Cover,
+    // Only hide layers painted after the last blur reading under this cover.
+    covers_from: usize,
     visible: OnceCell<Region>,
 }
 
@@ -168,7 +170,7 @@ impl Occlusion {
         // paint order determines which elements it may hide on this frame.
         self.late = None;
         let mut top = 0;
-        let mut inputs = SmallVec::<[Area; 4]>::new();
+        let mut inputs = SmallVec::<[(usize, Area); 4]>::new();
         // A removed foreground element may expose any earlier slot.
         if items.len() < self.elements.len() {
             self.elements.clear();
@@ -177,21 +179,24 @@ impl Occlusion {
         let mut affected: Option<Area> = None;
         let mut until = 0;
         for (i, (entry, item)) in self.elements.iter_mut().zip(items).enumerate() {
-            // Later covers must preserve the inputs of all earlier blurs.
             if let Content::Blur(_, radius) = item.content {
                 inputs.extend(
                     item.coverage()
-                        .filter_map(|r| outside(origin, blur_input(r, radius))),
+                        .filter_map(|r| outside(origin, blur_input(r, radius)))
+                        .map(|area| (i, area)),
                 );
             }
             let rect = outside(origin, item.bounds());
-            let mut opaque = if rect.is_some_and(|r| inputs.iter().any(|input| input.intersects(r)))
-            {
-                Cover::new()
-            } else {
-                cover(item, origin)
-            };
+            let mut opaque = cover(item, origin);
+            let mut covers_from = 0;
             if !opaque.is_empty() {
+                if let Some((blur, _)) = inputs
+                    .iter()
+                    .rev()
+                    .find(|(_, input)| opaque.iter().any(|area| input.intersects(*area)))
+                {
+                    covers_from = blur + 1;
+                }
                 top = i;
                 let moving =
                     item.transition.is_some() || entry.rect.is_some() && rect != entry.rect;
@@ -199,7 +204,7 @@ impl Occlusion {
                     self.late = Some((i, std::mem::take(&mut opaque)));
                 }
             }
-            if entry.opaque != opaque {
+            if entry.opaque != opaque || entry.covers_from != covers_from {
                 // One conservative envelope also bounds invalidation on bulk
                 // rearrangements. The visible pixels themselves stay precise.
                 for area in [entry.rect, rect].into_iter().flatten() {
@@ -207,6 +212,7 @@ impl Occlusion {
                 }
                 until = i;
                 entry.opaque = opaque;
+                entry.covers_from = covers_from;
             }
             if entry.rect != rect {
                 entry.visible.take();
@@ -232,7 +238,7 @@ impl Occlusion {
     fn cover_above(&self, index: usize) -> Option<&Cover> {
         self.late
             .as_ref()
-            .filter(|(i, _)| index < *i)
+            .filter(|(i, _)| index < *i && self.elements[*i].covers_from <= index)
             .map(|(_, cover)| cover)
     }
 
@@ -255,6 +261,7 @@ impl Occlusion {
             let front = self.elements[index + 1..]
                 .iter()
                 .rev()
+                .filter(|s| s.covers_from <= index)
                 .flat_map(|s| s.opaque.iter().copied());
             item.rect.map_or_else(Region::default, |a| expose(a, front))
         })

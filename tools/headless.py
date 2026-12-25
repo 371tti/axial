@@ -1,6 +1,7 @@
 """Run a single trusted test script inside a disposable Axial session."""
 
 from contextlib import ExitStack, nullcontext
+import csv
 import json
 import os
 from pathlib import Path
@@ -109,13 +110,15 @@ def run(binary, case, output, spec, bench):
     else:
         config.write_text("ime: inherit\n")
 
+    sys.path[:0] = [str(case.resolve()), str(case.resolve().parent)]
+    script = runpy.run_path(str(case / "test.py"))
     cmd = [binary, "--headless", spec["headless"], "--config", config]
     for key in ("hz", "gpu"):
         if key in spec:
             cmd.extend([f"--{key}", str(spec[key])])
     for seat in spec.get("seats", []):
         cmd.extend(["--agent", seat])
-    if bench:
+    if bench or "check_trace" in script:
         cmd.extend(["--stats-csv", output / "trace.csv"])
 
     process = subprocess.Popen(cmd)
@@ -128,8 +131,6 @@ def run(binary, case, output, spec, bench):
                 lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),
                 timeout=10,
             )
-            sys.path[:0] = [str(case.resolve()), str(case.resolve().parent)]
-            script = runpy.run_path(str(case / "test.py"))
             if bench and "warmup" in script:
                 script["warmup"](axial)
             timing = measurement.interval(process.pid, spec["energy"]) if bench else nullcontext()
@@ -144,6 +145,9 @@ def run(binary, case, output, spec, bench):
         status = process.wait(timeout=5)
     if status:
         raise RuntimeError(f"Axial exited with {status}")
+    if "check_trace" in script:
+        with (output / "trace.csv").open() as trace:
+            script["check_trace"](csv.DictReader(trace))
     if bench:
         (output / "interval.json").write_text(json.dumps(interval))
 

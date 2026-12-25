@@ -50,6 +50,7 @@ UI だけを変更した場合は `cargo build --locked -p axial-ui` で更新�
 
 | ケース | 確認する内容 |
 | --- | --- |
+| [`browser-occlusion`](../../../tests/cases/browser-occlusion/test.py) | Edge・Chromium・Chrome のいずれかで同梱の MP4 を再生し、Axial Settings による完全遮蔽・部分遮蔽・再露出、`debug damage`、ブラウザ背後のぼかしを確認。対応ブラウザがない場合はスキップ |
 | `explicit-sync` | Acquire の遅延、2 画面からの取得、同じ DMA-BUF の再 Attach、Surface 破棄・切断時の各 Release 点 |
 | `shm-damage` | Viewport ごとの枠色、角丸とカスタム枠の再読み込み、Frame Callback の進行、負座標での 1 px 更新、同一 Commit で両座標系から対角を更新、余白付き SHM 2 枚の交互利用と Release |
 | `mcp-session` | 作業終了・無操作時の解放、同じプロセスでの Seat 再利用、古い観察 ID の拒否 |
@@ -87,6 +88,8 @@ def test(axial):
     alice.command("move 120 100")
     assert alice.info().pointer == (120, 100)
 ```
+
+`test.py` に `check_trace(rows)` を定義すると、Axial の終了後に `trace.csv` の各行を辞書として順に読めます。`./test.sh case browser-occlusion` では、動画の更新判定（`inspect`）が続いても完全遮蔽中の GPU 提出（`submit`）が止まることを確認します。画面取得は提出を発生させるため、計測区間では行いません。
 
 [テスト API](../../../tools/headless.py) は [Seat の制御ソケット](../api/control.md)に接続します。各テストは一時 HOME と専用の Wayland ソケットを使い、実行ユーザーの権限で動きます。信頼できるスクリプトだけを実行してください。
 

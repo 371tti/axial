@@ -189,6 +189,7 @@ impl Drop for FrameCallback {
 struct Changes {
     explicit: Option<Arc<()>>,
     feedback: Feedback,
+    paced_attachment: bool,
     last_done: Option<Instant>,
     revision: u64,
     changed: Change,
@@ -305,6 +306,8 @@ impl Cacheable for Changes {
             // Replacement also discards older feedback when this commit has none.
             current.revision += 1;
             current.feedback = self.feedback;
+            current.paced_attachment =
+                self.changed.contains(Change::PIXELS) && !self.callbacks.is_empty();
         }
         current.changed |= self.changed;
         current.callbacks.append(&mut self.callbacks);
@@ -770,8 +773,10 @@ impl FrameSurfaces {
         self.any_pending(|c| !c.callbacks.is_empty())
     }
 
-    pub fn presentation_requested(&self) -> bool {
-        self.any_pending(|c| !c.feedback.callbacks.is_empty())
+    /// Only defer feedback on a hidden buffer if the idle frame callback
+    /// can pace the client. Feedback alone still requires a real flip.
+    pub fn needs_unchanged_flip(&self) -> bool {
+        self.any_pending(|c| !c.paced_attachment && !c.feedback.callbacks.is_empty())
     }
 
     fn any_pending(&self, pending: impl Fn(&Changes) -> bool) -> bool {

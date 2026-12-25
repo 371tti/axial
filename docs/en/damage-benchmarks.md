@@ -348,6 +348,17 @@ Under the same conditions, we compared `fb7a051` with the [displayed revision ch
 
 The [standard release benchmarks](guide/testing.md#comparing-performance) ran 120 updates each. Full coverage (`damage-occluded`) and callbacks alone (`damage-callbacks`) produced zero GPU submissions. Partial coverage (`damage-overlap`) and an uncovered window (`damage-single`) produced 120 each. Under full coverage, the CPU still copied 11,980,800 B from SHM.
 
+<a id="browser-occlusion"></a>
+
+### Edge video behind Axial Settings
+
+RTX 4070 SUPER, headless at 60 Hz. A regular Edge Dev tab looped the bundled video. Axial Settings covered the browser at the same position and size. These checks counted updates. They did not measure execution time or energy.
+
+- **Presentation feedback.** At 3840×2160 over 1.5 s per phase, the installed v0.2.3 submitted 90 frames with zero redrawn pixels under full coverage. The fix produced 89 inspections and zero submissions. Moving Settings 960 px to the right redrew 796,427 px per submission. Removing the cover redrew 1,592,854 px.
+- **Blur order.** At 1600×960 over 1.2 s per phase, enabling blur behind the browser and `debug damage` produced 72 submissions of 965,028 px each under full coverage with only the feedback fix. Allowing the cover to hide video drawn after the blur reduced submissions to zero.
+
+The [regression test](../../tests/cases/browser-occlusion/test.py) checks both paths at the smaller resolution. Physical output needs a separate check.
+
 <a id="blur-resolution"></a>
 ## Background blur resolution and GPU time
 

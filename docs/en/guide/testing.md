@@ -50,6 +50,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 
 | Case | What it checks |
 | --- | --- |
+| [`browser-occlusion`](../../../tests/cases/browser-occlusion/test.py) | Play the bundled MP4 in Edge, Chromium or Chrome. Check full and partial coverage by Axial Settings, exposure, `debug damage`, and blur behind the browser. Skip if no matching browser is installed. |
 | `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
 | `shm-damage` | Per-Viewport border colors, live changes to corner radius and custom borders, frame callback progress, single-pixel updates at negative World coordinates, opposite corners updated in both coordinate spaces in one commit, alternating two padded SHM buffers and waiting for release |
 | `mcp-session` | Cleanup on finish and idle expiry, seat reuse in the same process and rejection of stale observation IDs |
@@ -87,6 +88,8 @@ def test(axial):
     alice.command("move 120 100")
     assert alice.info().pointer == (120, 100)
 ```
+
+Define `check_trace(rows)` in `test.py` to iterate over the rows of `trace.csv` as dictionaries after Axial exits. For example, `./test.sh case browser-occlusion` checks that update inspections (`inspect`) continue while GPU submissions (`submit`) stop under full occlusion. Avoid screenshots during measurement because they force a submission.
 
 The [test API](../../../tools/headless.py) connects to the [seat control socket](../api/control.md). Each test has a temporary HOME and private Wayland socket. Only run trusted scripts, as they have your user privileges.
 

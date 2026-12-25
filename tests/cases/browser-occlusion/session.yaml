@@ -1,0 +1,4 @@
+headless: 1600x960
+hz: 60
+seats: [mover]
+timeout: 45
