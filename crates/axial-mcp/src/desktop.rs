@@ -82,6 +82,7 @@ struct Observation {
     id: String,
     region: [u32; 4],
     pixels: Vec<u8>,
+    png: String,
     used: bool,
 }
 
@@ -89,6 +90,8 @@ struct Screen {
     name: String,
     size: [u32; 2],
     capture: Capture,
+    // A cancelled encoder may have consumed a change without publishing it.
+    unread: bool,
     file: File,
 }
 
@@ -101,6 +104,7 @@ impl Screen {
             name,
             size,
             capture,
+            unread: false,
             file,
         })
     }
@@ -510,47 +514,48 @@ impl Desktop {
     ) -> Result<Option<Reply>> {
         let width = self.screen(source).size[0];
         let [_, _, w, h] = region;
-        let mut pixels = vec![0; (w * h * 3) as usize];
-        let mut changed = false;
-        loop {
+        let mut pixels = Vec::new();
+        let image = loop {
+            let screen = self.screen(source);
             if let Some(end) = deadline {
-                tokio::select! {
-                    biased;
-                    _ = reply.closed() => return Ok(None),
-                    _ = sleep_until(end) => {
-                        pixels.copy_from_slice(&self.last.as_ref().expect("validated observation").pixels);
-                        break;
+                if !screen.unread {
+                    tokio::select! {
+                        biased;
+                        _ = reply.closed() => return Ok(None),
+                        _ = sleep_until(end) => break None,
+                        result = screen.capture.next() => result?,
                     }
-                    result = self.screen(source).capture.next() => result?,
+                    if !screen.capture.damaged(region) {
+                        continue;
+                    }
                 }
             } else {
-                timeout(
-                    Duration::from_secs(3),
-                    self.screen(source).capture.snapshot(),
-                )
-                .await
-                .context("capture timed out")??;
+                timeout(Duration::from_secs(3), screen.capture.snapshot())
+                    .await
+                    .context("capture timed out")??;
             }
+            screen.unread = true;
             if reply.is_closed() {
                 return Ok(None);
             }
-            read_rgb(&self.screen(source).file, width, region, &mut pixels)?;
-            if deadline.is_none() {
-                break;
+            pixels.resize((w * h * 3) as usize, 0);
+            read_rgb(&screen.file, width, region, &mut pixels)?;
+            if deadline.is_some()
+                && self.last.as_ref().expect("validated observation").pixels == pixels
+            {
+                self.screen(source).unread = false;
+                continue;
             }
-            changed = self.last.as_ref().expect("validated observation").pixels != pixels;
-            if changed {
-                break;
-            }
-        }
-        let mut encoding = tokio::task::spawn_blocking(move || encode(pixels, w, h));
-        let (pixels, png) = loop {
-            tokio::select! {
-                biased;
-                _ = reply.closed() => return Ok(None),
-                status = self.screen(source).capture.dispatch() => status?,
-                result = &mut encoding => break result??,
-            }
+            let mut encoding = tokio::task::spawn_blocking(move || encode(pixels, w, h));
+            let image = loop {
+                tokio::select! {
+                    biased;
+                    _ = reply.closed() => return Ok(None),
+                    status = self.screen(source).capture.dispatch() => status?,
+                    result = &mut encoding => break result??,
+                }
+            };
+            break Some(image);
         };
         self.serial += 1;
         let id = self.serial.to_string();
@@ -563,17 +568,28 @@ impl Desktop {
             metadata["camera"] = camera_info(timeout(Duration::from_secs(3), seat.info()).await??);
         }
         if deadline.is_some() {
-            metadata["changed"] = changed.into();
+            metadata["changed"] = image.is_some().into();
         }
+        let observation = if let Some((pixels, png)) = image {
+            self.screen(source).unread = false;
+            self.last.insert(Observation {
+                source,
+                id,
+                region,
+                pixels,
+                png,
+                used: false,
+            })
+        } else {
+            let previous = self.last.as_mut().expect("wait requires an observation");
+            previous.id = id;
+            previous.used = false;
+            previous
+        };
         let mut result = Reply::structured(metadata);
-        result.content.push(ContentBlock::image(png, "image/png"));
-        self.last = Some(Observation {
-            source,
-            id,
-            region,
-            pixels,
-            used: false,
-        });
+        result
+            .content
+            .push(ContentBlock::image(&observation.png, "image/png"));
         Ok(Some(result))
     }
 }
