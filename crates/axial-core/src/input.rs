@@ -613,12 +613,11 @@ impl<W: WindowManager> Runtime<W> {
             }
             return Ok(());
         }
-        let target = self.hit()?;
         if !pressed {
             // The original press decides delivery. Finish the client grab before
             // the WM can move the camera, then hit-test the new scene.
             if forward(&mut self.inputs[index].buttons, button, false, false) {
-                self.point(target, time);
+                self.point(self.hit()?, time);
                 self.control.pointer_button(button, false, time);
             }
             self.update(Event::PointerButtonRelease {
@@ -628,6 +627,7 @@ impl<W: WindowManager> Runtime<W> {
             self.point(self.hit()?, time);
             return Ok(());
         }
+        let target = self.hit()?;
         let grabbed = self.control.pointer_is_grabbed();
         let disposition = self.update(Event::PointerButtonPress {
             button,

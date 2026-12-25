@@ -23,11 +23,11 @@ use smithay::{
     },
 };
 
-use crate::{Event, Result, WindowId};
+use crate::{Event, Result, SurfaceBounds, WindowId};
 
 bitflags::bitflags! {
     #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) struct Damage: u8 {
+    pub(crate) struct Damage: u16 {
         const SURFACE = 1;
         const WM = 2;
         const CURSOR = 4;
@@ -37,6 +37,7 @@ bitflags::bitflags! {
         const OUTPUT = 64;
         // Topology changes may have no surviving surface to identify the root.
         const TREE = 128;
+        const INPUT = 256;
     }
 }
 
@@ -102,9 +103,9 @@ impl DesktopView<'_> {
             });
         }
         parts.sort_unstable_by_key(|p| p.placement.order);
-        let size = parts.first()?.placement.geometry;
+        let geometry = parts.first()?.placement.geometry;
         Some(WindowSnapshot {
-            size,
+            geometry,
             parts: parts.into(),
         })
     }
@@ -184,17 +185,21 @@ impl DesktopView<'_> {
         })
     }
 
-    pub fn mapped_windows(&self) -> impl Iterator<Item = (WindowId, [u32; 2])> {
+    #[cfg(test)]
+    pub fn mapped_windows(&self) -> impl Iterator<Item = (WindowId, SurfaceBounds)> {
         self.desktop
             .windows
             .keys()
-            .filter_map(|&id| Some((id, self.window_size(id)?)))
+            .filter_map(|&id| Some((id, self.window_geometry(id)?)))
     }
 
     pub fn window_size(&self, id: WindowId) -> Option<[u32; 2]> {
+        self.window_geometry(id).map(SurfaceBounds::size)
+    }
+
+    pub fn window_geometry(&self, id: WindowId) -> Option<SurfaceBounds> {
         self.desktop
             .geometry(self.desktop.windows.get(&id)?.wl_surface())
-            .map(|g| g.size())
     }
 
     pub fn is_mapped(&self, id: WindowId) -> bool {
@@ -251,14 +256,13 @@ impl DesktopView<'_> {
 
     /// A size change is pending through ACK until commit. A focus-only
     /// configure must not stretch a client that chose a smaller geometry.
-    pub fn pending_size(&self, id: WindowId) -> Option<[u32; 2]> {
+    pub fn configured_size(&self, id: WindowId) -> Option<[u32; 2]> {
         let top = self.desktop.windows.get(&id)?;
         let toplevel = match top {
             Toplevel::Wayland(t) => t,
-            Toplevel::X11(root, x) => {
+            Toplevel::X11(_, x) => {
                 let size = x.last_configure().size;
-                let requested = [size.w as u32, size.h as u32];
-                return (self.desktop.geometry(root)?.size() != requested).then_some(requested);
+                return Some([size.w as u32, size.h as u32]);
             }
         };
         let committed = toplevel.with_committed_state(|state| state.and_then(|s| s.size));
@@ -278,14 +282,14 @@ impl DesktopView<'_> {
 #[derive(Clone, Copy)]
 pub(super) struct DrawnSurface {
     pub window: WindowId,
-    pub geometry: [u32; 2],
+    pub geometry: SurfaceBounds,
     pub offset: [i64; 2],
     pub order: usize,
 }
 
 #[derive(Clone)]
 pub struct WindowSnapshot {
-    pub size: [u32; 2],
+    pub geometry: SurfaceBounds,
     pub(super) parts: Rc<[SnapshotPart]>,
 }
 
@@ -602,6 +606,7 @@ impl Desktop {
         let surface = commit.surface.clone();
         let was_mapped = self.surfaces.contains_key(&surface);
         let mapped = commit.size.is_some();
+        let input_changed = commit.input_changed;
         let copied = matches!(commit.buffer, BufferUpdate::Content(_));
         if let Err(error) = self.apply(renderer, commit) {
             if is_device_lost(error.as_ref()) {
@@ -625,6 +630,9 @@ impl Desktop {
         };
         self.changed.insert(surface);
         self.dirty |= Damage::SURFACE;
+        if input_changed {
+            self.dirty |= Damage::INPUT;
+        }
         Ok(event)
     }
 

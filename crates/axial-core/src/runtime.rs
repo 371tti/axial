@@ -1392,7 +1392,12 @@ impl<W: WindowManager> Runtime<W> {
                 let layout = &plan.layout;
                 let layout_time = plan.layout_time.take();
                 let locked = self.control.locked() && matches!(source, CaptureSource::Physical(_));
-                if !locked && !offscreen_due {
+                // Surface pixels alone cannot change the hit under a stationary pointer.
+                if !locked
+                    && !offscreen_due
+                    && (layout.next_frame
+                        || self.desktop.views[&viewport].reasons != Damage::SURFACE)
+                {
                     for &index in self.physical_seats.clone().iter() {
                         if self.seat_viewport(index) == viewport {
                             self.on_physical_seat(index, |rt| rt.refresh_pointer(layout))?;
@@ -1466,7 +1471,7 @@ impl<W: WindowManager> Runtime<W> {
                         && !offscreen_due
                         && !locked
                         && !animate
-                        && view.reasons == Damage::SURFACE
+                        && view.reasons - Damage::INPUT == Damage::SURFACE
                         && self.control.visible(source) == Some(&list.surfaces)
                     {
                         // Headless output draws into a single image.
