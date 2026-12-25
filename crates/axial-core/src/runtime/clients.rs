@@ -6,7 +6,7 @@ use std::{
 };
 
 use axial_wl::{CaptureSource, ClientRole, WaylandControl};
-use nix::sys::signal::SigSet;
+use nix::{libc, sys::signal::SigSet};
 
 use super::notifications::Notifications;
 use crate::Result;
@@ -353,9 +353,17 @@ impl Clients {
 
     fn spawn(&mut self, mut cmd: Command) -> Result<u32> {
         let mask = self.mask;
-        // SAFETY: the only operation after fork is restoring the POSIX signal mask.
+        // SAFETY: only Linux priority syscalls and signal mask restoration after fork.
         unsafe {
-            cmd.pre_exec(move || mask.thread_set_mask().map_err(io::Error::from));
+            cmd.pre_exec(move || {
+                // Keep the compositor's CPU boost out of terminals and their jobs.
+                if libc::getpriority(libc::PRIO_PROCESS, 0) < 0
+                    && libc::setpriority(libc::PRIO_PROCESS, 0, 0) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                mask.thread_set_mask().map_err(io::Error::from)
+            });
         }
         let child = cmd
             .spawn()

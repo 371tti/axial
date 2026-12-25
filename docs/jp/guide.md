@@ -13,6 +13,8 @@ Arch Linux / CachyOS（x86_64）向けです。Vulkan 1.3 対応の GPU とド�
 > [!NOTE]
 > 複数の GPU を使う構成は実機未確認です。
 
+Ananicy-CPP が稼働中の環境では、パッケージのインストール時に優先度ルールを再読み込みします。CachyOS では `axial` と `axial-session` に niri と同じ `LowLatency_RT` が適用されます。Ananicy-CPP は任意で、自動的に有効化されません。
+
 ### ビルド済みパッケージ（Arch Linux / CachyOS、x86_64）
 
 [最新リリース](https://github.com/371tti/axial/releases/latest) の **Assets** から **`install.sh`** をダウンロードし、保存したディレクトリで一般ユーザーとして実行します。ここでは **Super + Enter** で開く Alacritty もインストールします。

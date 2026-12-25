@@ -12,6 +12,7 @@ depends=(bash cairo dbus fontconfig glibc libevdev libgcc libinput libxcb libxkb
 makedepends=(cargo cmake git python shader-slang)
 optdepends=(
   'alacritty: default Super+Enter terminal'
+  'ananicy-cpp: apply the system LowLatency_RT profile to Axial'
   'dux-shell: optional desktop panel, launcher and clipboard history'
   'konsole: default Home+Enter terminal'
   'fcitx5: default input method'
@@ -24,6 +25,8 @@ optdepends=(
   'xdg-utils: open the project link from Axial Info'
   'zenity: screen sharing picker'
 )
+install=axial.install
+backup=('etc/ananicy.d/50-axial.rules')
 # GCC LTO objects from aws-lc-sys cannot be linked by rust-lld.
 options=(!lto)
 
@@ -67,6 +70,7 @@ package() {
   ln -s axial.svg "$icons/axial-settings.svg"
   ln -s axial.svg "$icons/axial-wmc.svg"
   install -Dm644 session/*.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 session/axial.rules "$pkgdir/etc/ananicy.d/50-axial.rules"
   install -Dm644 session/xdg-desktop-portal-wlr.ini -t "$pkgdir/usr/share/axial"
   install -Dm644 session/xdg-desktop-portal/axial-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
   install -Dm644 session/dbus-1/services/*.service -t "$pkgdir/usr/share/axial/dbus-1/services"

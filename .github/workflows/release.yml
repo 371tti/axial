@@ -76,6 +76,7 @@ jobs:
             target/release-dist/LICENSE
             target/release-dist/axial-session
             target/release-dist/axial.desktop
+            target/release-dist/axial.install
 
   windows:
     needs: version
@@ -143,8 +144,8 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $auth/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$auth/hosts -o BatchMode=yes"
           git clone ssh://aur@aur.archlinux.org/axial.git "$auth/aur"
           cd "$auth/aur"
-          cp "$RELEASE_DIR"/{PKGBUILD,.SRCINFO,LICENSE,axial-session,axial.desktop} .
-          git add PKGBUILD .SRCINFO LICENSE axial-session axial.desktop
+          cp "$RELEASE_DIR"/{PKGBUILD,.SRCINFO,LICENSE,axial-session,axial.desktop,axial.install} .
+          git add PKGBUILD .SRCINFO LICENSE axial-session axial.desktop axial.install
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "Release axial $VERSION"

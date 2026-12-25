@@ -13,6 +13,8 @@ The installers support Arch Linux and CachyOS on x86_64. You need a GPU and driv
 > [!NOTE]
 > Multi-GPU configurations have not yet been tested on hardware.
 
+If Ananicy-CPP is running, installing the package reloads its priority rules. On CachyOS, `axial` and `axial-session` use the same `LowLatency_RT` profile as niri. Ananicy-CPP is optional. The installer does not enable the service.
+
 ### Prebuilt package (Arch Linux / CachyOS, x86_64)
 
 Download **`install.sh`** from **Assets** on the [latest release](https://github.com/371tti/axial/releases/latest). Run these commands as a regular user in the download directory. These commands also install Alacritty for the default **Super + Enter** shortcut.

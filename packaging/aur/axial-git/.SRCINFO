@@ -3,6 +3,7 @@ pkgbase = axial-git
 	pkgver = r277.g13e807f74e
 	pkgrel = 1
 	url = https://github.com/371tti/axial
+	install = axial.install
 	arch = x86_64
 	license = Apache-2.0
 	makedepends = cargo
@@ -27,6 +28,7 @@ pkgbase = axial-git
 	depends = vulkan-icd-loader
 	depends = wayland
 	optdepends = alacritty: default Super+Enter terminal
+	optdepends = ananicy-cpp: apply the system LowLatency_RT profile to Axial
 	optdepends = dux-shell: optional desktop panel, launcher and clipboard history
 	optdepends = konsole: default Home+Enter terminal
 	optdepends = fcitx5: default input method
@@ -41,6 +43,7 @@ pkgbase = axial-git
 	provides = axial=r277.g13e807f74e
 	conflicts = axial
 	options = !lto
+	backup = etc/ananicy.d/50-axial.rules
 	source = axial::git+https://github.com/371tti/axial.git#branch=master
 	source = axial-session
 	source = axial.desktop

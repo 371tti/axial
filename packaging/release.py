@@ -60,7 +60,7 @@ def stage(version, out, *, local=False):
         source = "$url/releases/download/v$pkgver/axial-$pkgver.tar.gz"
 
     vcs = Path("packaging/aur/axial-git")
-    for filename in ("LICENSE", "axial-session", "axial.desktop"):
+    for filename in ("LICENSE", "axial-session", "axial.desktop", "axial.install"):
         shutil.copy(vcs / filename, out)
 
     # Keep the dependency list and build functions identical across both packages.
