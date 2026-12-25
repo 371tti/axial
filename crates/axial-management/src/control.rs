@@ -1,5 +1,5 @@
 //! Local Control API. Only the fields selected here cross the socket to scripts and MCP.
-use super::{Plan, Rect, State, Tile};
+use super::{Plan, Rect, SizeLimits, Tile};
 use serde::{Deserialize, Serialize};
 
 /// Major version of the stable wire contract, independent of the package version.
@@ -33,42 +33,20 @@ pub struct ViewportInfo {
 
 #[derive(Serialize, Deserialize)]
 pub struct Windows {
-    view: Rect,
-    grid: [u32; 2],
-    windows: Vec<Window>,
+    pub view: Rect,
+    pub grid: [u32; 2],
+    pub windows: Vec<Window>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Window {
-    id: u64,
-    app: String,
-    title: String,
-    rect: Rect,
-    minimized: bool,
-    min: [u32; 2],
-    max: [u32; 2],
-}
-
-impl From<State> for Windows {
-    fn from(state: State) -> Self {
-        Self {
-            view: state.view,
-            grid: state.grid,
-            windows: state
-                .windows
-                .into_iter()
-                .map(|w| Window {
-                    id: w.id,
-                    app: w.app,
-                    title: w.title,
-                    rect: w.rect,
-                    minimized: w.minimized,
-                    min: w.limits.min,
-                    max: w.limits.max,
-                })
-                .collect(),
-        }
-    }
+pub struct Window {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+    pub rect: Rect,
+    pub minimized: bool,
+    #[serde(flatten)]
+    pub limits: SizeLimits,
 }
 
 #[derive(Serialize, Deserialize)]

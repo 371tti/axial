@@ -94,6 +94,7 @@ bitflags::bitflags! {
         const GEOMETRY = 4;
         const INPUT = 8;
         const FEEDBACK = 16;
+        const LIMITS = 32;
     }
 }
 
@@ -363,6 +364,8 @@ impl CompositorHandler for ProtocolState {
             }
             info.buffer.set(buffer);
             let mut changed = mem::take(&mut changes.changed);
+            self.metadata_changed |= changed.contains(Change::LIMITS);
+            changed.remove(Change::LIMITS);
             if previous.map(|b| b.size) != buffer.map(|b| b.size) || changes.delta.is_some() {
                 changed.insert(Change::GEOMETRY);
             }
@@ -705,8 +708,12 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         pending.changed.insert(Change::INPUT);
                     }
                     let mut xdg = states.cached_state.get::<SurfaceCachedState>();
-                    let geometry = xdg.current().geometry;
-                    if xdg.pending().geometry != geometry {
+                    let current = *xdg.current();
+                    let next = xdg.pending();
+                    if next.min_size != current.min_size || next.max_size != current.max_size {
+                        pending.changed.insert(Change::LIMITS);
+                    }
+                    if next.geometry != current.geometry {
                         pending.changed.insert(Change::GEOMETRY);
                     }
                     let mut viewport = states.cached_state.get::<ViewportCachedState>();

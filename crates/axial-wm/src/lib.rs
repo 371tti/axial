@@ -393,6 +393,18 @@ impl WindowManager for AxialWm {
         self.theme().map(|theme| theme.palette)
     }
 
+    fn window_list(&self, desktop: &DesktopView) -> axial_management::control::Windows {
+        axial_management::control::Windows {
+            view: self.viewport(desktop.viewport),
+            grid: self.grid,
+            windows: self
+                .windows
+                .iter()
+                .filter_map(|w| desktop.window_summary(w.id, w.rect, w.minimized))
+                .collect(),
+        }
+    }
+
     fn management_state(&self, desktop: &DesktopView) -> axial_management::State {
         self.snapshot(desktop)
     }

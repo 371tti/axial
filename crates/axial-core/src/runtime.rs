@@ -386,7 +386,6 @@ pub fn run<W: WindowManager + 'static>(
                     |_, _, rt| {
                         rt.wake |= Wake::WAYLAND;
                         let running = rt.control.dispatch_x11();
-                        rt.management.changed = true;
                         rt.process(|rt| rt.drain_wayland());
                         Ok(if running {
                             PostAction::Continue
@@ -609,7 +608,6 @@ impl<W: WindowManager> Runtime<W> {
                     rt.wake |= Wake::WAYLAND;
                     rt.process(|rt| {
                         rt.control.dispatch_sync()?;
-                        rt.management.changed = true;
                         rt.drain_wayland()
                     });
                     Ok(PostAction::Continue)
@@ -621,7 +619,6 @@ impl<W: WindowManager> Runtime<W> {
             rt.wake |= Wake::WAYLAND;
             rt.process(|rt| {
                 rt.control.dispatch();
-                rt.management.changed = true;
                 rt.desktop.imports.retain(|buffer, _| !buffer.is_gone());
                 rt.drain_wayland()
             });

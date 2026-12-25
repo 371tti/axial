@@ -1,6 +1,6 @@
 use super::Candidate;
 use axial_management::Window;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
 
@@ -130,9 +130,10 @@ pub fn complete_ranked(
         .map(|i| tokens[i].clone())
         .unwrap_or((cursor..cursor, ""));
     let mut candidates = vec![];
+    let prefix = raw.to_ascii_lowercase();
     for field in FIELDS
         .into_iter()
-        .filter(|f| !raw.is_empty() && f.starts_with(&raw.to_ascii_lowercase()))
+        .filter(|f| !raw.is_empty() && f.starts_with(&prefix))
     {
         let label = format!("{field}:");
         candidates.push((
@@ -212,14 +213,19 @@ impl<'a> Term<'a> {
         Self { field, value }
     }
 
-    fn find(&self, w: &Window) -> Option<(u8, String)> {
+    fn find<'w>(&self, w: &'w Window) -> Option<(u8, Cow<'w, str>)> {
         let text = match self.field {
             "" => {
-                return [&w.name, &w.title, &w.process, &w.app]
-                    .into_iter()
-                    .filter_map(|v| rank(v, &self.value))
-                    .min()
-                    .map(|r| (r, String::new()));
+                let mut best = None;
+                for text in [&w.name, &w.title, &w.process, &w.app] {
+                    if let Some(r) = rank(text, &self.value) {
+                        best = Some(best.map_or(r, |old: u8| old.min(r)));
+                        if r == 0 {
+                            break;
+                        }
+                    }
+                }
+                return best.map(|r| (r, Cow::Borrowed("")));
             }
             "name" => &w.name,
             "app" => &w.app,
@@ -235,20 +241,23 @@ impl<'a> Term<'a> {
                 };
                 return digits
                     .starts_with(&self.value)
-                    .then(|| (u8::from(digits != self.value), digits));
+                    .then(|| (u8::from(digits != self.value), Cow::Owned(digits)));
             }
             _ => return None,
         };
         if text.is_empty() {
             return None;
         }
-        rank(text, &self.value).map(|r| (r, text.clone()))
+        rank(text, &self.value).map(|r| (r, Cow::Borrowed(text.as_str())))
     }
 }
 
 fn rank(text: &str, query: &str) -> Option<u8> {
+    if query.is_empty() {
+        return Some(0);
+    }
     let text = text.to_lowercase();
-    if query.is_empty() || text == query {
+    if text == query {
         Some(0)
     } else if text.starts_with(query) {
         Some(1)

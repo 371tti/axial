@@ -161,6 +161,7 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn publish_management(&mut self) {
+        self.management.changed |= self.control.take_metadata_change();
         if !std::mem::take(&mut self.management.changed) {
             return;
         }

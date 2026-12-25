@@ -110,13 +110,33 @@ impl DesktopView<'_> {
         })
     }
 
-    /// Metadata exposed to window management clients.
-    pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
+    pub fn window_summary(
+        &self,
+        id: WindowId,
+        rect: axial_management::Rect,
+        minimized: bool,
+    ) -> Option<axial_management::control::Window> {
         let top = self.desktop.windows.get(&id)?;
         if !self.desktop.mapped(top.wl_surface()) {
             return None;
         }
         let (title, app) = top.metadata();
+        Some(axial_management::control::Window {
+            id: id.get(),
+            app,
+            title,
+            rect,
+            minimized,
+            limits: self.size_limits(id)?,
+        })
+    }
+
+    /// Resolve process and parent details only for WMC.
+    pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
+        let axial_management::control::Window {
+            title, app, limits, ..
+        } = self.window_summary(id, Default::default(), false)?;
+        let top = &self.desktop.windows[&id];
         let tag = with_states(top.wl_surface(), |states| {
             states
                 .data_map
@@ -141,7 +161,6 @@ impl DesktopView<'_> {
                 .unwrap_or_default();
             (meta.0, name)
         });
-        let limits = self.size_limits(id)?;
         let app_name = app.rsplit('/').next().filter(|part| !part.is_empty());
         let name = if let Some(app_name) = app_name {
             app_name.to_owned()

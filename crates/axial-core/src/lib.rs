@@ -297,6 +297,9 @@ pub struct RectanglePlacement {
 }
 
 pub trait WindowManager {
+    fn window_list(&self, _desktop: &DesktopView) -> axial_management::control::Windows {
+        unreachable!("only managers supporting control provide window lists")
+    }
     fn management_state(&self, _desktop: &DesktopView) -> axial_management::State {
         unreachable!("only managers issuing Action::Management provide snapshots")
     }
