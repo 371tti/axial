@@ -51,7 +51,7 @@ fn queue(parent: &WlSurface, op: ChildUpdate) {
         let mut changes = data.cached_state.get::<Changes>();
         let pending = changes.pending();
         pending.children.push((op, slot));
-        pending.changed = true;
+        pending.changed.insert(super::Change::GEOMETRY);
     });
 }
 

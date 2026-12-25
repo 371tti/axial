@@ -12,6 +12,7 @@ use std::{
 };
 
 use smithay::{
+    backend::allocator::{Buffer as _, Fourcc},
     input::pointer::CursorImageSurfaceData,
     output::Output,
     reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
@@ -85,7 +86,19 @@ pub enum BufferUpdate {
     Dmabuf(Arc<DmabufContent>),
 }
 
+bitflags::bitflags! {
+    #[derive(Default)]
+    struct Change: u8 {
+        const PIXELS = 1;
+        const APPEARANCE = 2;
+        const GEOMETRY = 4;
+        const INPUT = 8;
+        const FEEDBACK = 16;
+    }
+}
+
 pub struct SurfaceCommit {
+    pub input_changed: bool,
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
     /// Half-open texel bounds. An empty list requires a full update on attach.
@@ -177,7 +190,7 @@ struct Changes {
     feedback: Feedback,
     last_done: Option<Instant>,
     revision: u64,
-    changed: bool,
+    changed: Change,
     blur: Option<Arc<RegionAttributes>>,
     buffer: BufferUpdate,
     damage: damage::Damage,
@@ -246,10 +259,17 @@ impl Cacheable for Changes {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BufferInfo {
+    size: [u32; 2],
+    inverted: bool,
+    opaque: bool,
+}
+
 struct SurfaceInfo {
     client_surfaces: Arc<AtomicUsize>,
     // Retained across viewport-only commits, after the attachment is consumed.
-    buffer: Cell<Option<([u32; 2], bool)>>,
+    buffer: Cell<Option<BufferInfo>>,
     position: Cell<Option<[i32; 2]>>,
     alpha_multiplier: Cell<f32>,
     has_effect: Cell<bool>,
@@ -303,16 +323,22 @@ impl CompositorHandler for ProtocolState {
                 .extend(changes.children.drain(..).map(|(op, _)| op));
             let previous = info.buffer.get();
             let buffer = match &changes.buffer {
-                BufferUpdate::Content(content) => Some(([content.width, content.height], false)),
-                BufferUpdate::Dmabuf(content) => {
-                    Some((content.size(), content.dmabuf.y_inverted()))
-                }
+                BufferUpdate::Content(content) => Some(BufferInfo {
+                    size: [content.width, content.height],
+                    inverted: false,
+                    opaque: matches!(content.format, super::ShmFormat::Xrgb8888),
+                }),
+                BufferUpdate::Dmabuf(content) => Some(BufferInfo {
+                    size: content.size(),
+                    inverted: content.dmabuf.y_inverted(),
+                    opaque: content.dmabuf.format().code == Fourcc::Xrgb8888,
+                }),
                 BufferUpdate::Detached => None,
                 BufferUpdate::Unchanged => previous,
             };
             // Non-positive scales were rejected at the wl_surface request boundary.
             let scale = attrs.buffer_scale as u32;
-            if buffer.is_some_and(|(size, _)| size.iter().any(|n| !n.is_multiple_of(scale))) {
+            if buffer.is_some_and(|info| info.size.iter().any(|n| !n.is_multiple_of(scale))) {
                 surface.post_error(
                     wl_surface::Error::InvalidSize,
                     "buffer size is not a multiple of its scale",
@@ -336,9 +362,27 @@ impl CompositorHandler for ProtocolState {
                 changes.delta = None;
             }
             info.buffer.set(buffer);
+            let mut changed = mem::take(&mut changes.changed);
+            if previous.map(|b| b.size) != buffer.map(|b| b.size) || changes.delta.is_some() {
+                changed.insert(Change::GEOMETRY);
+            }
+            let alpha = states
+                .cached_state
+                .get::<AlphaModifierSurfaceCachedState>()
+                .current()
+                .multiplier_f32()
+                .unwrap_or(1.0);
+            if info.alpha_multiplier.replace(alpha) != alpha {
+                changed.insert(Change::APPEARANCE);
+            }
             let transform = Transform::from(attrs.buffer_transform);
             let mut uv = [[0.; 2]; 4];
-            let size = if let Some(([w, h], inverted)) = buffer {
+            let size = if let Some(BufferInfo {
+                size: [w, h],
+                inverted,
+                ..
+            }) = buffer
+            {
                 let logical = Size::<i32, Buffer>::from((w as i32, h as i32))
                     .to_logical(scale as i32, transform);
                 if !ensure_viewport_valid(states, logical) {
@@ -346,72 +390,73 @@ impl CompositorHandler for ProtocolState {
                 }
                 let viewport = *states.cached_state.get::<ViewportCachedState>().current();
                 let size = viewport.size().unwrap_or(logical);
-                // wp_viewport crops in surface coordinates, after buffer scale and rotation.
-                let src = viewport
-                    .src
-                    .unwrap_or_else(|| smithay::utils::Rectangle::from_size(logical.to_f64()));
-                uv = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| {
-                    let point =
-                        Point::from((src.loc.x + x * src.size.w, src.loc.y + y * src.size.h));
-                    let p = point.to_buffer(scale as f64, transform, &logical.to_f64());
-                    let v = (p.y / f64::from(h)) as f32;
-                    [
-                        (p.x / f64::from(w)) as f32,
-                        if inverted { 1. - v } else { v },
-                    ]
-                });
+                if !changed.is_empty() {
+                    // wp_viewport crops in surface coordinates, after buffer scale and rotation.
+                    let src = viewport
+                        .src
+                        .unwrap_or_else(|| smithay::utils::Rectangle::from_size(logical.to_f64()));
+                    uv = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| {
+                        let point =
+                            Point::from((src.loc.x + x * src.size.w, src.loc.y + y * src.size.h));
+                        let p = point.to_buffer(scale as f64, transform, &logical.to_f64());
+                        let v = (p.y / f64::from(h)) as f32;
+                        [
+                            (p.x / f64::from(w)) as f32,
+                            if inverted { 1. - v } else { v },
+                        ]
+                    });
+                }
                 Some([size.w as u32, size.h as u32])
             } else {
                 None
             };
-            let changed = mem::take(&mut changes.changed);
-            let alpha = states
-                .cached_state
-                .get::<AlphaModifierSurfaceCachedState>()
-                .current()
-                .multiplier_f32()
-                .unwrap_or(1.0);
-            let changed = info.alpha_multiplier.replace(alpha) != alpha || changed;
+            let damage = mem::take(&mut changes.damage);
+            if changed.is_empty() {
+                return Some((size, previous.is_some(), None));
+            }
             let regions = |region: Option<&RegionAttributes>| {
                 region
                     .zip(size)
-                    .filter(|_| changed)
                     .map_or_else(Vec::new, |(r, size)| normalized_region(r, size))
             };
-            Some((
-                SurfaceCommit {
-                    surface: surface.clone(),
-                    opacity: alpha,
-                    opaque: regions(attrs.opaque_region.as_ref()),
-                    blur: regions(changes.blur.as_deref()),
-                    damage: size
-                        .zip(buffer)
-                        .map(|(size, buffer)| {
-                            mem::take(&mut changes.damage).resolve(size, buffer, uv)
-                        })
-                        .unwrap_or_default(),
-                    buffer: mem::take(&mut changes.buffer),
-                    size,
-                    uv,
-                    delta: changes.delta.take(),
-                },
-                changed,
-                previous.is_some(),
-            ))
+            let opaque = if buffer.is_some_and(|b| b.opaque) {
+                Vec::new()
+            } else {
+                regions(attrs.opaque_region.as_ref())
+            };
+            let commit = SurfaceCommit {
+                input_changed: changed.intersects(Change::GEOMETRY | Change::INPUT),
+                surface: surface.clone(),
+                opacity: alpha,
+                opaque,
+                blur: regions(changes.blur.as_deref()),
+                damage: size
+                    .zip(buffer)
+                    .map(|(size, b)| damage.resolve(size, (b.size, b.inverted), uv))
+                    .unwrap_or_default(),
+                buffer: mem::take(&mut changes.buffer),
+                size,
+                uv,
+                delta: changes.delta.take(),
+            };
+            Some((size, previous.is_some(), Some(commit)))
         });
-        let Some((commit, changed, was_mapped)) = result else {
+        let Some((size, was_mapped, commit)) = result else {
             return;
         };
+        let buffer = commit
+            .as_ref()
+            .map_or(&BufferUpdate::Unchanged, |c| &c.buffer);
         if self
             .lock
             .as_ref()
-            .is_some_and(|l| !l.validate(surface, commit.size))
+            .is_some_and(|l| !l.validate(surface, size))
         {
             return;
         }
-        if self.xdg_commit(surface, &commit.buffer, was_mapped)
-            && self.layer_commit(surface, commit.size.is_some(), was_mapped)
-            && changed
+        if self.xdg_commit(surface, buffer, was_mapped)
+            && self.layer_commit(surface, size.is_some(), was_mapped)
+            && let Some(commit) = commit
         {
             self.events.push_back(WlEvent::SurfaceCommitted(commit));
         }
@@ -541,7 +586,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     let mut changes = states.cached_state.get::<Changes>();
                     let pending = changes.pending();
                     pending.buffer = buffer;
-                    pending.changed = true;
+                    pending.changed.insert(Change::PIXELS);
                     if surface.version() < 5 && states.role != Some(SUBSURFACE_ROLE) {
                         pending.delta = (x != 0 || y != 0).then(|| (x, y).into());
                     }
@@ -559,7 +604,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     }
                     let mut changes = states.cached_state.get::<Changes>();
                     changes.pending().delta = Some((x, y).into());
-                    changes.pending().changed = true;
+                    changes.pending().changed.insert(Change::GEOMETRY);
                 });
                 return;
             }
@@ -622,7 +667,9 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     let pending = changes.pending();
                     pending.explicit = Some(slot);
                     pending.feedback = mem::take(states.cached_state.get::<Feedback>().pending());
-                    pending.changed |= !pending.feedback.callbacks.is_empty();
+                    if !pending.feedback.callbacks.is_empty() {
+                        pending.changed.insert(Change::FEEDBACK);
+                    }
                     let mut attrs = states.cached_state.get::<SurfaceAttributes>();
                     let attrs = attrs.pending();
                     if states.data_map.get::<ShellBufferCheck>().is_some() {
@@ -638,28 +685,37 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         };
                     }
                     if let Some(scale) = pending.scale.take() {
-                        pending.changed |= attrs.buffer_scale != scale;
+                        if attrs.buffer_scale != scale {
+                            pending.changed.insert(Change::GEOMETRY);
+                        }
                         attrs.buffer_scale = scale;
                     }
                     if let Some(transform) = pending.transform.take() {
-                        pending.changed |= attrs.buffer_transform != transform;
+                        if attrs.buffer_transform != transform {
+                            pending.changed.insert(Change::GEOMETRY);
+                        }
                         attrs.buffer_transform = transform;
                     }
                     if let Some(opaque) = pending.opaque.take() {
                         attrs.opaque_region = opaque;
-                        pending.changed = true;
+                        pending.changed.insert(Change::APPEARANCE);
                     }
                     if let Some(input) = pending.input.take() {
                         attrs.input_region = input;
-                        pending.changed = true;
+                        pending.changed.insert(Change::INPUT);
                     }
                     let mut xdg = states.cached_state.get::<SurfaceCachedState>();
                     let geometry = xdg.current().geometry;
-                    pending.changed |= xdg.pending().geometry != geometry;
+                    if xdg.pending().geometry != geometry {
+                        pending.changed.insert(Change::GEOMETRY);
+                    }
                     let mut viewport = states.cached_state.get::<ViewportCachedState>();
                     let current = *viewport.current();
-                    pending.changed |= viewport.pending().dst != current.dst
-                        || viewport.pending().src != current.src;
+                    if viewport.pending().dst != current.dst
+                        || viewport.pending().src != current.src
+                    {
+                        pending.changed.insert(Change::GEOMETRY);
+                    }
                 });
             }
             _ => {}

@@ -115,7 +115,7 @@ fn set_blur(data: &SurfaceData, region: Arc<RegionAttributes>) {
     let mut changes = data.cached_state.get::<Changes>();
     let pending = changes.pending();
     pending.blur = Some(region);
-    pending.changed = true;
+    pending.changed.insert(super::Change::APPEARANCE);
 }
 
 struct KdeBlur {
