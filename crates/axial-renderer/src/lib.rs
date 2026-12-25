@@ -89,7 +89,7 @@ pub enum Content<T = TextureRef> {
     Decoration(Decoration),
     Texture(T, f32),
     /// Disjoint rectangles sharing one snapshot, and the filter radius in pixels.
-    Blur(Rc<[[f32; 4]]>, u8),
+    Blur(Rc<[[f32; 4]]>, u16),
 }
 
 /// A finite transition between two linear, premultiplied guide colors.
@@ -271,6 +271,7 @@ pub struct DmabufInfo {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct PushConstants {
     rect: [f32; 4],
     uv01: [f32; 4],
@@ -428,11 +429,12 @@ pub struct Renderer {
     next_target: u64,
     pipeline_layout: vk::PipelineLayout,
     pipelines: Vec<Pipeline>,
+    blur_pipeline: vk::Pipeline,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
     sampler: vk::Sampler,
     white_texture: TextureRef,
-    backdrop: Option<TextureRef>,
+    backdrop: Vec<Image>,
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
     fence: vk::Fence,
@@ -563,10 +565,11 @@ impl Renderer {
             next_target: 0,
             pipeline_layout: vk::PipelineLayout::null(),
             pipelines: Vec::new(),
+            blur_pipeline: vk::Pipeline::null(),
             descriptor_set_layout: vk::DescriptorSetLayout::null(),
             descriptor_pool: vk::DescriptorPool::null(),
             sampler: vk::Sampler::null(),
-            backdrop: None,
+            backdrop: Vec::new(),
             white_texture: Texture::new(&vulkan, None, 1, 1, TextureFormat::Xrgb8888, |dest| {
                 Ok(dest.write_copy_of_slice(&[255; 4]))
             })?,
@@ -862,9 +865,8 @@ impl Renderer {
                 None,
             )?
         };
-        // The built-in overlay shares a single white texture, even if every
-        // scene item already uses a distinct image.
-        let sets = MAX_DRAW_ITEMS as u32 + 1;
+        // Debug overlays can add white, and one blur item can use two images.
+        let sets = MAX_DRAW_ITEMS as u32 + 2;
         let pool_sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLED_IMAGE)
@@ -888,6 +890,14 @@ impl Renderer {
             false,
         )?;
         self.pipelines.push(standard);
+        self.blur_pipeline = self
+            .create_pipeline(
+                include_bytes!(concat!(env!("OUT_DIR"), "/vertex.spv")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/blur.spv")),
+                true,
+                false,
+            )?
+            .handle;
         Ok(())
     }
 
@@ -1114,6 +1124,7 @@ impl Drop for Renderer {
             device.destroy_command_pool(self.command_pool, None);
             device.destroy_fence(self.fence, None);
             device.destroy_descriptor_pool(self.descriptor_pool, None);
+            device.destroy_pipeline(self.blur_pipeline, None);
             for pipeline in self.pipelines.drain(..) {
                 device.destroy_pipeline(pipeline.handle, None);
             }

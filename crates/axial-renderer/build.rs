@@ -9,6 +9,7 @@ fn main() {
     for (entry, stage, file, define) in [
         ("vertexMain", "vertex", "vertex.spv", None),
         ("fragmentMain", "fragment", "fragment.spv", None),
+        ("fragmentMain", "fragment", "blur.spv", Some("-DAXIAL_BLUR")),
         ("fragmentMain", "fragment", "fade.spv", Some("-DAXIAL_FADE")),
         ("fragmentMain", "fragment", "grid.spv", Some("-DAXIAL_GRID")),
     ] {

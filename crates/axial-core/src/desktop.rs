@@ -329,12 +329,12 @@ pub(super) struct DisplayBinding {
 /// WMC overrides never replace the regions committed by Wayland clients.
 pub(super) struct BlurSettings {
     pub enabled: bool,
-    pub radius: u8,
+    pub radius: u16,
     pub windows: HashMap<WindowId, BlurMode>,
 }
 
 impl BlurSettings {
-    const DEFAULT_RADIUS: u8 = 4;
+    const DEFAULT_RADIUS: u16 = 32;
 
     pub fn set(&mut self, window: Option<WindowId>, mode: BlurMode) {
         if let Some(id) = window {
@@ -353,7 +353,7 @@ impl BlurSettings {
         }
     }
 
-    pub fn forced_radius(&self, id: WindowId) -> Option<u8> {
+    pub fn forced_radius(&self, id: WindowId) -> Option<u16> {
         match self.windows.get(&id)? {
             BlurMode::On => Some(self.radius),
             BlurMode::Radius(radius) => Some(*radius),

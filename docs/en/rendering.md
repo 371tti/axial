@@ -93,7 +93,11 @@ Clip old and new bounds to the logical output and round outwards. Retain up to 3
 
 After rotation into physical pixels, clear a single rectangle using its render area. For multiple rectangles, begin rendering once, clear the affected areas and switch scissors per rectangle. Keep paint order within each rectangle. Prepare uploads and synchronization only for sampled images. Empty damage preserves required synchronization, copies and presentation.
 
-Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Check each fragment sharing a backdrop for changes within its [blur radius](wmc.md#session-commands). Rebuild the affected fragments and propagate changes through overlapping blurs. Group fragments when the blur itself moves. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
+Bound standard vertex transitions by both endpoints and repaint time-dependent fragment shaders within their items on each submission. Check for changes in the backdrop sampled by each fragment. Rebuild the affected fragments and propagate changes through overlapping blurs. Group fragments when the blur itself moves. Use full composition on first use, rotation changes, VT resume, physical lock, camera motion or zoom, custom vertex shaders and curves with out-of-range controls.
+
+[Background blur](wmc.md#session-commands) uses a radius in output pixels. Up to 4 px, it pairs adjacent texels with bilinear filtering to apply a tent filter at full resolution. For larger radii, it averages only the composited backdrop in 4×4 or 2×2 blocks until the radius fits within four texels, then takes at most 25 samples. A 32 px radius uses 1/8 resolution per axis and 512 px uses 1/128. The passes share at most two scratch images. The final pass upsamples bilinearly and clips rounded corners at output resolution.
+
+The sampling grid starts at the physical output origin. Damage tracking, occlusion and backdrop copies use the same footprint, including the source blocks and neighbours needed for interpolation. [4K GPU measurements](damage-benchmarks.md#blur-resolution)
 
 Record the commands and Barriers required for Upload, Draw, and external output directly. Do not introduce a generic RenderGraph, Operation Graph, or automatic Hazard Analysis.
 
