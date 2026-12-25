@@ -664,8 +664,7 @@ impl Desktop {
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };
-        let opaque =
-            (!texture.is_opaque() && !commit.opaque.is_empty()).then(|| commit.opaque.into());
+        let opaque = (!commit.opaque.is_empty()).then(|| commit.opaque.into());
         self.surfaces.insert(
             commit.surface,
             Surface {
