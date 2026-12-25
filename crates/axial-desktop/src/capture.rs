@@ -44,6 +44,7 @@ struct State {
     stopped: bool,
     frame: Option<frame::ExtImageCopyCaptureFrameV1>,
     valid: bool,
+    damage: Option<[u32; 4]>,
     result: Option<Result<()>>,
 }
 impl Dispatch<WlRegistry, GlobalListContents> for State {
@@ -102,6 +103,33 @@ impl Dispatch<frame::ExtImageCopyCaptureFrameV1, ()> for State {
             return;
         }
         match e {
+            frame::Event::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                // Keep a conservative box. Missing or invalid damage requires a read.
+                let rect = if x >= 0 && y >= 0 && width > 0 && height > 0 {
+                    [
+                        x as u32,
+                        y as u32,
+                        x as u32 + width as u32,
+                        y as u32 + height as u32,
+                    ]
+                } else {
+                    [0, 0, u32::MAX, u32::MAX]
+                };
+                s.damage = Some(match s.damage {
+                    Some([l, t, r, b]) => [
+                        l.min(rect[0]),
+                        t.min(rect[1]),
+                        r.max(rect[2]),
+                        b.max(rect[3]),
+                    ],
+                    None => rect,
+                });
+            }
             frame::Event::Ready => s.result = Some(Ok(())),
             frame::Event::Failed { reason } => {
                 s.result = Some(Err(anyhow::anyhow!("capture failed: {reason:?}")))
@@ -242,10 +270,18 @@ impl Capture {
         self.next().await
     }
 
+    /// Coordinates are in buffer pixels, relative to the previous ready frame.
+    pub fn damaged(&self, [x, y, w, h]: [u32; 4]) -> bool {
+        self.state
+            .damage
+            .is_none_or(|[l, t, r, b]| x < r && y < b && l < x + w && t < y + h)
+    }
+
     /// A single destination persists across frames. Cancellation keeps the
     /// request alive so the next wait can consume it without losing a change.
     pub async fn next(&mut self) -> Result<()> {
         if self.state.frame.is_none() {
+            self.state.damage = None;
             let frame = self.session.create_frame(&self.queue.handle(), ());
             frame.attach_buffer(&self.buffer);
             if !self.state.valid {
