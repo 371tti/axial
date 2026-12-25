@@ -10,10 +10,16 @@ use ash::{
 };
 
 pub struct Decoder {
+    api: khr::video_decode_queue::Device,
     pub(crate) gpu: Gpu,
     pub(crate) video: Codec,
 }
 impl Decoder {
+    pub(crate) fn new(gpu: Gpu, video: Codec) -> Self {
+        let api = khr::video_decode_queue::Device::load(&gpu.instance.api, &gpu);
+        Self { api, gpu, video }
+    }
+
     pub fn check() -> Result<()> {
         let mut g = Gpu::new(false, None, None)?;
         Codec::new(&mut g, Mode::Decode, [640, 480])?;
@@ -111,7 +117,6 @@ impl Decoder {
             .setup_reference_slot(&setup)
             .reference_slots(&resources[1..=target])
             .push(&mut av1);
-        let api = khr::video_decode_queue::Device::load(&g.instance.api, g);
         let query = g.query != vk::QueryPool::null();
         unsafe {
             if query {
@@ -134,7 +139,7 @@ impl Decoder {
             if query {
                 g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
             }
-            api.cmd_decode_video(cmd, &info);
+            self.api.cmd_decode_video(cmd, &info);
             if query {
                 g.cmd_end_query(cmd, g.query, 0);
             }
@@ -188,7 +193,7 @@ impl Decoder {
                 .usage(vk::BufferUsageFlags::TRANSFER_DST),
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
-        let mut d = Self { gpu, video };
+        let mut d = Self::new(gpu, video);
         let (cmd, _) = d.decode(data)?;
         let g = &d.gpu;
 

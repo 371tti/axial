@@ -76,7 +76,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
         let api = khr::swapchain::Device::load(&g.instance.api, &g);
         let acquire = unsafe { g.create_semaphore(&Default::default(), None)? };
         Ok(Self {
-            decoder: Decoder { gpu: g, video },
+            decoder: Decoder::new(g, video),
             api,
             chain: Default::default(),
             images: vec![],

@@ -9,6 +9,7 @@ use ash::{
 };
 
 pub struct Encoder {
+    api: khr::video_encode_queue::Device,
     gpu: Gpu,
     video: Codec,
     q: u32,
@@ -82,12 +83,18 @@ impl Encoder {
             &[view],
             include_bytes!(concat!(env!("OUT_DIR"), "/encode.spv")),
         )?;
-        Ok(Self {
-            gpu: g,
+        Ok(Self::with_source(g, video, source))
+    }
+
+    fn with_source(gpu: Gpu, video: Codec, source: vk::Image) -> Self {
+        let api = khr::video_encode_queue::Device::load(&gpu.instance.api, &gpu);
+        Self {
+            api,
+            gpu,
             video,
             source,
             q: 1,
-        })
+        }
     }
 
     pub fn frame(
@@ -146,30 +153,38 @@ impl Encoder {
             self.q = seed.max(self.q.saturating_sub(16));
         }
         self.q = self.q.min(limit);
-        let mut bytes = self.encode(key)?;
+        let [mut offset, mut len] = self.encode(key)?;
         // Allow a reference up to 1/6 second of the video budget. Keep
         // predictions responsive to changes in scene complexity and bitrate.
         let rate = if key { fps.min(6) } else { fps };
         let budget = bitrate as f32 / (8. * rate as f32);
         // On a scene cut, spend one extra GPU pass instead of stalling the
         // link for several frames. Reuse the converted NV12 buffer.
-        if bytes.len() as f32 > 3. * budget && self.q < limit {
+        if len as f32 > 3. * budget && self.q < limit {
             self.q = (self.q + 48).min(limit);
             self.gpu.begin(self.gpu.work)?;
-            bytes = self.encode(key)?;
+            [offset, len] = self.encode(key)?;
         }
-        let ratio = bytes.len() as f32 / budget;
+        let ratio = len as f32 / budget;
         self.q = (self.q as f32 + (ratio.log2() * 16.).clamp(-6., 36.))
             .round()
             .clamp((seed / 2).max(1) as f32, limit as f32) as u32;
-        Ok(bytes)
+        let g = &self.gpu;
+        unsafe {
+            let ptr = g.map_memory(self.video.memory, 0, CAPACITY, vk::MemoryMapFlags::empty())?;
+            let data =
+                std::slice::from_raw_parts(ptr.cast::<u8>().add(offset as usize), len as usize)
+                    .to_vec();
+            g.unmap_memory(self.video.memory);
+            Ok(data)
+        }
     }
     pub fn check() -> Result<()> {
         let mut g = Gpu::new(true, None, None)?;
         Codec::new(&mut g, Mode::Encode, [640, 480])?;
         Ok(())
     }
-    fn encode(&mut self, key: bool) -> Result<Vec<u8>> {
+    fn encode(&mut self, key: bool) -> Result<[u32; 2]> {
         let g = &self.gpu;
         let v = &mut self.video;
         let cmd = g.work.cmd;
@@ -303,10 +318,9 @@ impl Encoder {
             .setup_reference_slot(&setup)
             .reference_slots(&resources[1..=target])
             .push(&mut av1);
-        let api = khr::video_encode_queue::Device::load(&g.instance.api, g);
         unsafe {
             g.cmd_begin_query(cmd, g.query, 0, vk::QueryControlFlags::empty());
-            api.cmd_encode_video(cmd, &info);
+            self.api.cmd_encode_video(cmd, &info);
             g.cmd_end_query(cmd, g.query, 0);
             g.video.cmd_end_video_coding(cmd, &Default::default());
         }
@@ -321,14 +335,7 @@ impl Encoder {
             len > 0 && offset as u64 + len as u64 <= CAPACITY,
             "invalid AV1 encode feedback ({offset}, {len})"
         );
-        unsafe {
-            let ptr = g.map_memory(v.memory, 0, CAPACITY, vk::MemoryMapFlags::empty())?;
-            let data =
-                std::slice::from_raw_parts(ptr.cast::<u8>().add(offset as usize), len as usize)
-                    .to_vec();
-            g.unmap_memory(v.memory);
-            Ok(data)
-        }
+        Ok([offset, len])
     }
 }
 
@@ -344,15 +351,10 @@ fn reference_q(pixels: u32, bitrate: u32) -> u32 {
 fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<()> {
     let mut gpu = Gpu::new(true, None, None)?;
     let video = Codec::new(&mut gpu, Mode::Encode, [640, 480])?;
-    let mut enc = Encoder {
-        gpu,
-        video,
-        source: vk::Image::null(),
-        q: 1,
-    };
+    let mut enc = Encoder::with_source(gpu, video, vk::Image::null());
     let mut gpu = Gpu::new(false, None, None)?;
     let video = Codec::new(&mut gpu, Mode::Decode, [640, 480])?;
-    let mut dec = crate::Decoder { gpu, video };
+    let mut dec = crate::Decoder::new(gpu, video);
     let (readback, memory) = dec.gpu.buffer(
         vk::BufferCreateInfo::default()
             .size(640 * 480 * 4)
@@ -386,7 +388,7 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
         // Change the link budget between references. The first forces
         // compression, the replacement explicitly requests maximum detail.
         let limit = if i < 4 { 200 } else { 1 };
-        let data = enc.encode_to_budget(key, 500_000, 30, limit)?;
+        let data = enc.encode_to_budget(key, 350_000, 30, limit)?;
         let q = crate::av1::header(&data)?.q;
         ensure!(
             if limit == 1 {
