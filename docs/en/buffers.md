@@ -41,7 +41,7 @@ When a new SHM Buffer is committed, copy client memory into Renderer-owned Stagi
 - Initially support ARGB8888 / XRGB8888 formats.
 - An SHM pool may store multiple images. Limit the valid pixels copied to 64 MiB per image and total queued copies to 128 MiB. These limits are distinct from the total pool size.
 - Reuse an exclusively owned SHM image of the same size and format when partial damage is known. If a GPU submission or another consumer such as a closing animation still holds the image, initialize a new image in full.
-- When earlier uploads are still pending, for example because of occlusion, combine their regions with the current damage and repack them from the latest SHM buffer. A pending initial upload still covers the whole image. Record only the current damage in composition history and replace pending staging only after the copy succeeds.
+- For a single changed rectangle and an exclusively owned pending upload, overwrite an exact match in staging. Append a disjoint rectangle if both the byte and rectangle limits permit it. Otherwise repack the combined regions from the latest SHM buffer. Keep a pending initial upload complete and record only the current change in composition history. [Copy measurements](damage-benchmarks.md#avoided-work)
 - Pack all disjoint rectangles into a single staging buffer in one protected SHM access. Pass the corresponding offsets and extents in the same order in one GPU copy command. Even when a new image needs full initialization, keep known damage for composition.
 - Re-attaching the same `wl_buffer` is also new Content. Do not skip copying based on matching IDs alone.
 - A Commit without a new Buffer Attach preserves existing copied Content and applies the committed Surface State.

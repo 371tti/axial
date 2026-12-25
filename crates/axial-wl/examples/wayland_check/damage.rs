@@ -57,7 +57,10 @@ pub fn bench(
         for &[x, y, width, height] in groups[step % groups.len()] {
             for row in y..y + height {
                 let offset = ((row * w + x) * 4) as usize;
-                for px in pixels[offset..offset + width as usize * 4].chunks_exact_mut(4) {
+                for px in pixels[offset..offset + width as usize * 4]
+                    .as_chunks_mut::<4>()
+                    .0
+                {
                     px[1] ^= 255;
                     px[0] ^= 255;
                 }

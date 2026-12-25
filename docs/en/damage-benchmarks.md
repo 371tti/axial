@@ -369,3 +369,24 @@ Arrows show baseline → new. The baseline stopped at 8 px. At 512 px even a nar
 ```sh
 cargo run --release --locked -p axial-renderer --example blur -- /dev/dri/renderD128 1 2 4 8 32 512
 ```
+
+<a id="avoided-work"></a>
+
+## Work avoided per update (#140–#146)
+
+RTX 4070 SUPER, release build, headless 1280×720 at 60 Hz. Each comparison uses the preceding version as its baseline. CPU times are median totals for the Axial process pinned to logical CPU 19. Operation counts came from separate runs. Energy and physical presentation latency were not measured.
+
+| 120 updates of 1248×20 px | SHM bytes copied | CPU time (ms) | GPU submissions |
+|---|---:|---:|---:|
+| Visible, fixed band `damage-single` | 11,980,800 → 11,980,800 | 57.9 → 59.7 | 120 → 120 |
+| Hidden, fixed band `damage-occluded` | 11,980,800 → 11,980,800 | 31.6 → 34.8 | 0 → 0 |
+| Hidden, alternating `damage-cycle-2` | 23,961,600 → 11,980,800 | 36.6 → 32.9 | 0 → 0 |
+| Hidden, cycling `damage-cycle-16` | 191,093,760 → 17,372,160 | 77.4 → 41.7 | 0 → 0 |
+
+Four runs for fixed bands and three for cycling bands. The clear improvement was in repeated updates to different bands pending upload. Peak renderer buffer allocation stayed at 225,024 B in the visible case and changed from 3,265,440 to 3,165,600 B with 16 bands. The [reveal test](../../tests/cases/shm-reveal/test.py) compared all pixels, including partially overlapping bands.
+
+- 120 callback-only requests required zero UV calculations and zero GPU submissions. For 60 pointer moves, surface tree traversals fell from 480 to 300 with one window and from 4,829 to 2,471 with one visible window out of ten. Median CPU times across three runs were 27.7 → 24.7 ms and 32.5 → 31.6 ms respectively.
+- With WMC open, 120 pixel updates caused zero list rebuilds. A title change alone triggered one.
+- The 4K [offscreen comparison](../../crates/axial-renderer/examples/offscreen.rs) generated 12,157 → 8,034 placements and matched full rendering. Median CPU times over three runs were 87.5 → 80.6 ms for `damage-overlap` and 28.1 → 31.7 ms for full occlusion. Run-to-run variation prevents a general CPU performance conclusion.
+- Two comparisons of eight 20 ms MCP waits on a static 4K image used 70 → 0–10 ms of MCP process CPU time at 10 ms resolution. RSS after the waits fell from about 82 to 32 MB. The retained Base64 PNG size depends on image content. The PNG was 125,937 B in this case.
+- Six Vulkan Video frames at 640×480 and 350 kbit/s triggered one retry. CPU readback fell from 142,313 to 114,957 B. At 500 kbit/s there were no retries and byte counts were identical. Both runs decoded successfully after a dropped frame. End-to-end RD measurements remain separate.

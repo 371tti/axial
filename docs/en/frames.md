@@ -12,6 +12,8 @@ Only redraw Viewports affected by a change. Once rendering is possible, build La
 
 The WM combines changes to placement and stacking order into one redraw request per operation. Wayland tracks the normal and thumbnail surfaces in the last frame submitted for each output. Damage checks, frame callback scheduling and output membership notifications share this record. Capturing an individual window leaves output membership unchanged.
 
+Wayland applies synchronized child changes with the parent and distinguishes pixel, appearance, geometry and input region changes. A callback-only commit still validates the role and skips draw data construction. Input and drawing share the window bounds resolved for each layout. When only pixels change and both the layout and pointer are stationary, keep the existing input target.
+
 To draw another Viewport’s outline and name while Mod is held, sample both cameras at the same frame timestamp. Use those same projections for the other Viewport’s Seat cursors and name tags. Use an 80 ms cubic ease-out in the source Viewport’s screen coordinates before projection. The cursor responds immediately and slows near the target. A new update starts from the current interpolated position. Cursors in the same Viewport and input hit testing use actual coordinates. Interpolation generates no input events.
 
 - A successful Submit consumes the current demand. Preserve demand for another frame when `layout.next_frame` is true or while another Viewport’s moving outline or cursor can affect the display.
