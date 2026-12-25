@@ -32,7 +32,7 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
     }
 }
 
-// Alternate two immutable frames. Only the declared rectangles differ, so
+// Precompute immutable frames. Only the declared rectangles differ, so
 // client-side painting and file writes stay out of the measurement interval.
 pub fn bench(
     client: &mut Client,
@@ -46,22 +46,34 @@ pub fn bench(
     let len = w * h * 4;
     let mut file = tempfile::tempfile()?;
     let mut pixels = [0, 0, 255, 255].repeat((w * h) as usize);
-    file.write_all(&pixels)?;
-    for &[x, y, width, height] in &regions {
-        for row in y..y + height {
-            let offset = ((row * w + x) * 4) as usize;
-            pixels[offset..offset + width as usize * 4].fill(255);
+    let groups: Vec<_> = if std::env::args().nth(3).as_deref() == Some("cycle") {
+        regions.chunks(1).collect()
+    } else {
+        vec![regions.as_slice()]
+    };
+    let frames = 2 * groups.len();
+    for step in 0..frames {
+        file.write_all(&pixels)?;
+        for &[x, y, width, height] in groups[step % groups.len()] {
+            for row in y..y + height {
+                let offset = ((row * w + x) * 4) as usize;
+                for px in pixels[offset..offset + width as usize * 4].chunks_exact_mut(4) {
+                    px[1] ^= 255;
+                    px[0] ^= 255;
+                }
+            }
         }
     }
-    file.write_all(&pixels)?;
-    let pool = shm.create_pool(file.as_fd(), 2 * len, &qh, ());
-    let buffers = [0usize, 1]
-        .map(|i| pool.create_buffer(i as i32 * len, w, h, 4 * w, Format::Xrgb8888, &qh, i));
+    let pool = shm.create_pool(file.as_fd(), frames as i32 * len, &qh, ());
+    let buffers: Vec<_> = (0..frames)
+        .map(|i| pool.create_buffer(i as i32 * len, w, h, 4 * w, Format::Xrgb8888, &qh, i))
+        .collect();
+    client.busy.resize(frames, false);
     for line in io::stdin().lines() {
         for _ in 0..line?.parse::<usize>()? {
             let n = client.callbacks;
             if n == 0 || !regions.is_empty() {
-                let i = n % 2;
+                let i = n % frames;
                 while client.busy[i] {
                     queue.blocking_dispatch(client)?;
                 }
@@ -70,7 +82,7 @@ pub fn bench(
                 if n == 0 {
                     surface.damage_buffer(0, 0, w, h);
                 } else {
-                    for &[x, y, width, height] in &regions {
+                    for &[x, y, width, height] in groups[(n - 1) % groups.len()] {
                         surface.damage_buffer(x, y, width, height);
                     }
                 }
@@ -110,6 +122,7 @@ pub fn exercise(
     let buffers = [0usize, 1]
         .map(|i| pool.create_buffer(i as i32 * SLOT + 16, W, H, STRIDE, Format::Xrgb8888, &qh, i));
     let mut image = [0, 0, 255, 255].repeat((STRIDE * H / 4) as usize);
+    client.busy.resize(2, false);
     checkpoint("mapped")?;
     for step in 0..6 {
         let i = step % 2;

@@ -1,0 +1,5 @@
+ime: inherit
+grid: [16, 16]
+initial_size: [full, full]
+animation: {duration_ms: 0}
+window_corner_radius: 0

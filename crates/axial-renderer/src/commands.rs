@@ -847,7 +847,12 @@ impl Renderer {
 
     fn record_upload(&self, texture: &Texture) {
         let staging = texture.staging.borrow();
-        let Some((staging, areas)) = staging.as_ref() else {
+        let Some(super::Upload {
+            buffer: staging,
+            areas,
+            ..
+        }) = staging.as_ref()
+        else {
             return;
         };
         let regions = packed_copies(areas.iter());

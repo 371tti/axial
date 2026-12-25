@@ -33,7 +33,7 @@ const H: i32 = 128;
 #[derive(Default)]
 struct Client {
     configured: bool,
-    busy: [bool; 2],
+    busy: Vec<bool>,
     callbacks: usize,
     node: Option<u64>,
     seats: HashMap<u32, String>,

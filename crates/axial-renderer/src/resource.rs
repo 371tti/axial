@@ -320,7 +320,7 @@ pub(super) struct Buffer {
     pub handle: vk::Buffer,
     memory: Allocation,
     // Vulkan buffer size. Only the first len bytes belong to the current transfer.
-    capacity: usize,
+    pub(super) capacity: usize,
     pub(super) len: usize,
 }
 
@@ -388,25 +388,41 @@ impl Buffer {
             None => Self::new(gpu, len, vk::BufferUsageFlags::TRANSFER_SRC)?,
         };
         buffer.len = len;
-        let data = buffer.map()?;
+        buffer.write(0, len, fill)?;
+        Ok(buffer)
+    }
+
+    pub fn write(
+        &mut self,
+        offset: usize,
+        len: usize,
+        fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
+    ) -> Result<()> {
+        let data = self.map()?;
+        let gpu = &self.memory.gpu;
         let device = &gpu.device;
-        // The returned initialized slice must cover the requested prefix of the buffer.
         let result: Result<()> = (|| {
-            let dest = unsafe { slice::from_raw_parts_mut(data.cast(), len) };
+            let mapped: &mut [MaybeUninit<u8>] =
+                unsafe { slice::from_raw_parts_mut(data.cast(), self.capacity) };
+            let dest = &mut mapped[offset..offset + len];
+            let start = dest.as_ptr().cast::<u8>();
             let written = fill(dest)?;
-            if written.as_ptr() != data || written.len() != len {
+            if written.as_ptr() != start || written.len() != len {
                 return Err("incomplete texture staging write".into());
             }
-            if !buffer.memory.coherent {
+            if !self.memory.coherent {
                 let atom = gpu.limits.non_coherent_atom_size;
-                let size = (len as u64).next_multiple_of(atom).min(buffer.memory.bytes);
-                unsafe { device.flush_mapped_memory_ranges(&[buffer.range().size(size)])? };
+                let start = offset as u64 / atom * atom;
+                let end = ((offset + len) as u64)
+                    .next_multiple_of(atom)
+                    .min(self.memory.bytes);
+                let range = self.range().offset(start).size(end - start);
+                unsafe { device.flush_mapped_memory_ranges(&[range])? };
             }
             Ok(())
         })();
-        unsafe { device.unmap_memory(buffer.memory.handle) };
-        result?;
-        Ok(buffer)
+        unsafe { device.unmap_memory(self.memory.handle) };
+        result
     }
 
     pub fn read<T>(&self, consume: impl FnOnce(&[u8]) -> T) -> Result<T> {
