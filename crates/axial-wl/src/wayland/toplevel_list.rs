@@ -55,6 +55,7 @@ impl ProtocolState {
     }
 
     pub(super) fn update_toplevel(&mut self, surface: &Toplevel) {
+        self.metadata_changed = true;
         let Some(handle) = self
             .foreign_toplevel_handles
             .get(&surface.wl_surface().id())

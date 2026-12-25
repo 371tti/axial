@@ -1084,10 +1084,10 @@ impl<W: WindowManager> Runtime<W> {
             ("windows", []) | ("wmc", _) if !primary => {
                 let id = self.input_target().0;
                 let view = self.desktop.view_for(&self.control, id);
-                let mut state = self.wm.management_state(&view);
                 if op == "windows" {
-                    return Ok(serde_json::to_string(&control::Windows::from(state))?);
+                    return Ok(serde_json::to_string(&self.wm.window_list(&view))?);
                 }
+                let mut state = self.wm.management_state(&view);
                 state.viewport = id;
                 let plan = self.execute_command(
                     &state,

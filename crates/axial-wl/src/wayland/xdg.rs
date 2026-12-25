@@ -51,8 +51,20 @@ impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for ProtocolState {
     }
 }
 
-impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {}
-impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}
+impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {
+    fn set_tag(&mut self, _: xdg_toplevel::XdgToplevel, _: String) {
+        self.metadata_changed = true;
+    }
+}
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {
+    fn dialog_hint_changed(
+        &mut self,
+        _: ToplevelSurface,
+        _: smithay::wayland::shell::xdg::dialog::ToplevelDialogHint,
+    ) {
+        self.metadata_changed = true;
+    }
+}
 
 pub fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
@@ -471,6 +483,7 @@ impl XdgShellHandler for ProtocolState {
 
     fn parent_changed(&mut self, surface: ToplevelSurface) {
         self.foreign.children.remove(surface.wl_surface());
+        self.metadata_changed = true;
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {

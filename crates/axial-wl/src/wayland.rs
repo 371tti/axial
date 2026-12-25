@@ -337,6 +337,7 @@ struct ProtocolState {
     region_rects: usize,
     surface_count: usize,
     surface_requests: usize,
+    metadata_changed: bool,
     last_press: HashMap<Seat<Self>, activation::Press>,
     last_input: HashMap<Seat<Self>, (WlSurface, std::time::Instant)>,
     launch_hints: HashMap<Seat<Self>, std::time::Instant>,
@@ -687,6 +688,7 @@ impl WaylandControl {
             events: VecDeque::new(),
             shm_leases: Default::default(),
             surface_requests: 0,
+            metadata_changed: false,
             last_press: HashMap::new(),
             last_input: HashMap::new(),
             launch_hints: HashMap::new(),
@@ -1120,6 +1122,10 @@ impl WaylandControl {
             .backend()
             .dispatch_single_client(&mut self.state, client.clone());
         self.state.routes.remove(&client);
+    }
+
+    pub fn take_metadata_change(&mut self) -> bool {
+        std::mem::take(&mut self.state.metadata_changed)
     }
 
     pub fn next_event(&mut self) -> Option<WlEvent> {

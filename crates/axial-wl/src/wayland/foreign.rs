@@ -133,6 +133,7 @@ impl Dispatch<Exported, String> for ProtocolState {
     }
     fn destroyed(state: &mut Self, _: ClientId, _: &Exported, key: &String) {
         state.foreign.revoke(key);
+        state.metadata_changed = true;
     }
 }
 impl Dispatch<Importer, ()> for ProtocolState {
@@ -179,11 +180,13 @@ impl Dispatch<Imported, ()> for ProtocolState {
             }
             set_parent(&surface, Some(parent.clone()));
             state.foreign.children.insert(surface, import.clone());
+            state.metadata_changed = true;
         }
     }
     fn destroyed(state: &mut Self, _: ClientId, import: &Imported, _: &()) {
         if state.foreign.imports.remove(import).is_some() {
             state.foreign.clear_orphans();
+            state.metadata_changed = true;
         }
     }
 }

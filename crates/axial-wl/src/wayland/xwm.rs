@@ -465,6 +465,7 @@ impl XwmHandler for ProtocolState {
         }
     }
     fn property_notify(&mut self, _: XwmId, x: X11Surface, property: WmWindowProperty) {
+        self.metadata_changed = true;
         if property == WmWindowProperty::TransientFor && x.is_override_redirect() {
             self.x11_popup(&x);
         } else if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class)
