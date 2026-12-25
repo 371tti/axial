@@ -7,15 +7,13 @@ edition.workspace = true
 anti-webui = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false, features = ["wayland", "svg"] }
 anti-webui-md3e = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }
 anti-webui-wayland = { git = "https://github.com/bea4dev/AntiWebUI", rev = "a0e50136dec9e6f6e1df815f85583f2fe0e87bcc", default-features = false }
-axial-core.workspace = true
+axial-config = { workspace = true, features = ["edit"] }
 axial-management.workspace = true
-axial-wm.workspace = true
+clap.workspace = true
 dirs.workspace = true
 nix = { workspace = true, features = ["inotify", "socket", "user"] }
 palette.workspace = true
 roxmltree = "0.21"
-serde.workspace = true
-serde-saphyr.workspace = true
 serde_json.workspace = true
 shlex = "2"
 wayland-client.workspace = true

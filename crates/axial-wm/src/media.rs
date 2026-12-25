@@ -3,23 +3,8 @@ use std::{
     time::Duration,
 };
 
+use axial_config::Media;
 use dbus::blocking::{Connection, stdintf::org_freedesktop_dbus::Properties};
-use serde::Deserialize;
-
-#[derive(serde::Serialize, Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Media {
-    VolumeUp,
-    VolumeDown,
-    Mute,
-    MicMute,
-    PlayPause,
-    Play,
-    Pause,
-    Next,
-    Previous,
-    Stop,
-}
 
 #[derive(Default)]
 pub(super) struct MediaControls(Option<SyncSender<Media>>);
@@ -44,7 +29,7 @@ impl MediaControls {
                             }
                         }
                     }
-                    if let Err(error) = key.run(steps) {
+                    if let Err(error) = run(key, steps) {
                         eprintln!("axial: {key:?}: {error}");
                     }
                 }
@@ -57,29 +42,27 @@ impl MediaControls {
     }
 }
 
-impl Media {
-    fn run(self, steps: u32) -> Result<(), Box<dyn std::error::Error>> {
-        use Media::*;
-        let mut cmd = std::process::Command::new("wpctl");
-        let sink = "@DEFAULT_AUDIO_SINK@";
-        match self {
-            VolumeUp => cmd.args(["set-volume", "-l", "1.0", sink, &format!("{}%+", steps * 5)]),
-            VolumeDown => cmd.args(["set-volume", sink, &format!("{}%-", steps * 5)]),
-            Mute => cmd.args(["set-mute", sink, "toggle"]),
-            MicMute => cmd.args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
-            PlayPause => return playback("PlayPause"),
-            Play => return playback("Play"),
-            Pause => return playback("Pause"),
-            Next => return playback("Next"),
-            Previous => return playback("Previous"),
-            Stop => return playback("Stop"),
-        };
-        let status = cmd.status()?;
-        if !status.success() {
-            return Err(format!("wpctl exited with {status}").into());
-        }
-        Ok(())
+fn run(key: Media, steps: u32) -> Result<(), Box<dyn std::error::Error>> {
+    use Media::*;
+    let mut cmd = std::process::Command::new("wpctl");
+    let sink = "@DEFAULT_AUDIO_SINK@";
+    match key {
+        VolumeUp => cmd.args(["set-volume", "-l", "1.0", sink, &format!("{}%+", steps * 5)]),
+        VolumeDown => cmd.args(["set-volume", sink, &format!("{}%-", steps * 5)]),
+        Mute => cmd.args(["set-mute", sink, "toggle"]),
+        MicMute => cmd.args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+        PlayPause => return playback("PlayPause"),
+        Play => return playback("Play"),
+        Pause => return playback("Pause"),
+        Next => return playback("Next"),
+        Previous => return playback("Previous"),
+        Stop => return playback("Stop"),
+    };
+    let status = cmd.status()?;
+    if !status.success() {
+        return Err(format!("wpctl exited with {status}").into());
     }
+    Ok(())
 }
 
 fn playback(method: &str) -> Result<(), Box<dyn std::error::Error>> {

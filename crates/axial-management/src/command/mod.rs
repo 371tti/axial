@@ -1,3 +1,4 @@
+use crate::*;
 use std::ops::Range;
 
 mod search;
@@ -40,8 +41,6 @@ pub struct Candidate {
     pub id: u64,
 }
 
-pub use axial_management::*;
-
 fn blur_mode(value: &str) -> Option<BlurMode> {
     match value {
         "auto" => Some(BlurMode::Auto),
@@ -72,11 +71,7 @@ fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
 }
 
 /// Only the local panel submits a preview. Session commands never change placement.
-pub(super) fn resolve_execution(
-    input: &str,
-    state: &State,
-    preview: Option<u64>,
-) -> Result<Plan, String> {
+pub fn resolve_execution(input: &str, state: &State, preview: Option<u64>) -> Result<Plan, String> {
     let plan = resolve(input, state)?;
     match (plan.kind, preview) {
         (PlanKind::Session(_), None) => {
@@ -478,7 +473,7 @@ fn distribute(children: &[Measured], axis: usize, mut remaining: u32) -> Vec<u32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axial_management::{Rect, State, Window};
+    use crate::{Rect, State, Window};
 
     fn rect(origin: [i64; 2], size: [u32; 2]) -> Rect {
         Rect::new(origin, size).expect("valid test rectangle")

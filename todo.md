@@ -60,7 +60,7 @@
 
 - [ ] **#115 P1 重複した処理と維持費に見合わない機能を整理**
   - [ ] キー・WMC・Shell・MCP の Window 操作と、物理画面・RD・MCP の画面取得で、同じ判断を一か所に集める。代替手段で失う操作と維持に必要な状態・依存・検証を比較する。
-  - [x] 局所的な無駄はその場で削る。[ボタン解放](crates/axial-core/src/input.rs)で転送しないときの操作前の hit 判定、[WMC 補完](crates/axial-wm/src/command/search.rs)で空検索時の小文字化・絞り込みだけに使う文字列の複製・完全一致後の探索を省く。
+  - [x] 局所的な無駄はその場で削る。[ボタン解放](crates/axial-core/src/input.rs)で転送しないときの操作前の hit 判定、[WMC 補完](crates/axial-management/src/command/search.rs)で空検索時の小文字化・絞り込みだけに使う文字列の複製・完全一致後の探索を省く。
   - [ ] 性能専用の分岐は外した版と #84 で比較する。廃止する機能は本体・設定例・UI・文書からまとめて除き、残す操作を共通経路で確認する。
 
 - [ ] **#133 P2 [GitHub Pages のドキュメント](plans/documentation.md)**

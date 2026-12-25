@@ -1,36 +1,34 @@
 mod animation;
 mod appearance;
 mod bindings;
-pub mod command;
 mod geometry;
-mod keys;
-mod placement;
-use placement::{Activation, Window};
 mod media;
 mod navigation;
+mod placement;
 
-pub use axial_management::{InitialPosition, Length};
-use axial_management::{PlanKind, Rect, WindowAction, WindowChange};
-use bindings::{Bindings, Command, Mode};
-use geometry::{GridMotion, Resize, Viewport};
-use std::collections::{BTreeMap, HashMap};
-use std::{ffi::OsString, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    time::Instant,
+};
 
+use axial_config::{
+    AnimationConfig, DEFAULT_CORNER_RADIUS, DEFAULT_UNFOCUSED_BORDER_COLOR, KeyAction,
+    ShaderConfig, Shortcuts,
+};
 use axial_core::{
     Action, Camera, ConfigureRequest, DesktopView, Event, FADE_SHADER, GRID_SHADER,
     InputDisposition, Layout, LayoutItem, ShaderId, ShaderSource, ToplevelRequest, WindowId,
     WindowManager, WmResponse,
 };
+use axial_management::{
+    InitialPosition, Length, Palette, PlanKind, Rect, WindowAction, WindowChange, command,
+};
+use bindings::{Bindings, Command, Mode};
+use geometry::{GridMotion, Resize, Viewport};
+use placement::{Activation, Window};
 
-pub const DEFAULT_CORNER_RADIUS: u8 = 10;
-pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 const LEFT: u32 = 0x110;
-
-pub use animation::AnimationConfig;
-pub use appearance::{DEFAULT_UNFOCUSED_BORDER_COLOR, desktop_palette, fixed_palette};
-use axial_management::Palette;
-pub use bindings::{KeyAction, Shortcuts};
-pub use media::Media;
 
 /// Only client-initiated XDG moves/resizes depend on a button grab.
 #[derive(Clone, Copy)]
@@ -52,14 +50,6 @@ impl Gesture {
         let resize = self.resize.as_ref()?;
         (self.drag.is_some() || resize.active).then_some(self.target?)
     }
-}
-
-#[derive(serde::Serialize, Clone, Debug, Default, PartialEq, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ShaderConfig {
-    pub window_border: Option<std::path::PathBuf>,
-    pub viewport_border: Option<std::path::PathBuf>,
-    pub grid: Option<std::path::PathBuf>,
 }
 
 pub struct AxialWm {
@@ -543,7 +533,7 @@ impl WindowManager for AxialWm {
                 let before = seat.bindings.mode();
                 let mod_before = seat.bindings.mod_held();
                 let (input, command) = seat.bindings.key(key, pressed, grabbed);
-                let repeat_action = command.as_ref().and_then(Command::repeat);
+                let repeat_action = command.as_ref().and_then(bindings::repeat);
                 if repeat && repeat_action.is_none() {
                     return response;
                 }

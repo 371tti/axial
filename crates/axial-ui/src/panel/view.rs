@@ -1,7 +1,7 @@
 use super::{Action, Panel, row};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
-use axial_wm::command::{Candidate, Plan, Rect, State};
+use axial_management::{Plan, Rect, State, command::Candidate};
 
 const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
 

@@ -5,10 +5,7 @@ pub mod pages;
 mod panel;
 mod theme;
 
-use config::Config;
 pub use panel::{preview, run};
-
-pub use config::EXAMPLE;
 
 pub fn command_help(verb: &str) -> Option<&'static str> {
     Some(match verb {
@@ -35,10 +32,24 @@ pub fn command_help(verb: &str) -> Option<&'static str> {
     })
 }
 
-pub fn ui_style() -> Result<axial_management::UiStyle, Box<dyn std::error::Error>> {
-    Ok(Config::load(None)?.style)
-}
-
-pub fn check_config(file: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::Error>> {
-    Config::load(file).map(drop)
+/// Run the matching compositor without opening a session, even outside Axial.
+pub fn query_axial(
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> std::io::Result<Vec<u8>> {
+    let exe = std::env::current_exe()?.with_file_name("axial");
+    let output = std::process::Command::new(&exe)
+        .args(args)
+        .env_remove("AXIAL_MOD")
+        .env_remove("AXIAL_GRID")
+        .output()
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", exe.display())))?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "{} ({}): {}",
+            exe.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(output.stdout)
 }

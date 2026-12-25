@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
 
-use smithay::reexports::udev;
-
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhysicalSeat {
@@ -120,7 +118,7 @@ pub fn input_devices(seats: &[PhysicalSeat]) -> std::io::Result<Vec<InputDevice>
     Ok(devices)
 }
 
-pub(super) fn input_paths(sysname: &str) -> std::io::Result<Vec<String>> {
+pub fn input_paths(sysname: &str) -> std::io::Result<Vec<String>> {
     let device = udev::Device::from_subsystem_sysname("input".into(), sysname.into())?;
     Ok(device_paths(&device))
 }

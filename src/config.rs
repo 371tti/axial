@@ -1,336 +1,202 @@
-pub mod pages;
+use axial_config::{Config, Ime, Theme};
+use axial_core::{Options, Reload, WindowManager};
+use axial_wm::AxialWm;
+use std::{error::Error, fs};
 
-use std::{error::Error, fs, io, path::PathBuf};
+#[cfg(test)]
+mod edit_tests;
 
-use axial_core::{Decorations, KeyboardConfig, Options, Reload, WindowManager};
-use axial_ui::pages::{Ime, McpDefaults};
-use axial_wm::{AnimationConfig, AxialWm, DEFAULT_GRID, Length, ShaderConfig, Shortcuts};
-use serde::Deserialize;
-
-pub const EXAMPLE: &str = include_str!("../config.yaml");
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Theme {
-    #[default]
-    Fixed,
-    Relative,
+pub fn prepare(
+    current: &Config,
+    mut next: Config,
+    wm: &AxialWm,
+) -> Result<(Config, AxialWm, Reload), Box<dyn Error>> {
+    // Validate the complete candidate before keeping the live subset.
+    let mut options = Options::default();
+    let candidate = apply(next.clone(), &mut options)?;
+    axial_core::check_keymap(&next.keyboard)?;
+    let mut restart = Vec::new();
+    let mut changed = Vec::new();
+    macro_rules! startup {
+        ($($key:ident),+) => {$(
+            if current.$key != next.$key {
+                restart.push(stringify!($key));
+                next.$key = current.$key.clone();
+            }
+        )+};
+    }
+    startup!(
+        decorations,
+        ime,
+        shell,
+        shell_helpers,
+        clipboard_helpers,
+        rotations,
+        gpu,
+        outputs,
+        grid,
+        preallocated_seats,
+        xwayland,
+        capture
+    );
+    if !current.capture {
+        // The shared capture sockets are created at session startup.
+        startup!(mcp, rd_server);
+    }
+    macro_rules! live {
+        ($($key:ident),+) => {$(
+            if current.$key != next.$key {
+                changed.push(stringify!($key));
+            }
+        )+};
+    }
+    live!(
+        physical_seats,
+        single_seat_apps,
+        theme,
+        accent,
+        unfocused_border_color,
+        window_corner_radius,
+        shortcuts,
+        terminal,
+        initial_size,
+        initial_position,
+        animation,
+        thumbnail_fps,
+        mcp,
+        rd_server,
+        keyboard
+    );
+    if next.shaders != current.shaders || candidate.shaders() != wm.shaders() {
+        changed.push("shaders");
+    }
+    let report = Reload {
+        single_seat_apps: options.single_seat_apps,
+        changed,
+        restart,
+        warning: None,
+        thumbnail_fps: next.thumbnail_fps,
+        mcp: next.capture && next.mcp,
+        rd_server: next.rd_server,
+    };
+    Ok((next, candidate, report))
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Config {
-    gpu: Option<PathBuf>,
-    outputs: Vec<axial_core::OutputConfig>,
-    rotations: std::collections::BTreeMap<String, u16>,
-    decorations: Decorations,
-    pub physical_seats: Vec<axial_core::PhysicalSeat>,
-    pub keyboard: KeyboardConfig,
-    ime: Ime,
-    terminal: Vec<String>,
-    shell: Vec<String>,
-    shell_helpers: Vec<PathBuf>,
-    clipboard_helpers: Vec<PathBuf>,
-    single_seat_apps: Vec<PathBuf>,
-    theme: Theme,
-    accent: Option<[f64; 3]>,
-    unfocused_border_color: Option<[f64; 3]>,
-    window_corner_radius: u8,
-    pub capture: bool,
-    mcp: bool,
-    mcp_defaults: McpDefaults,
-    xwayland: bool,
-    rd_server: Option<std::net::IpAddr>,
-    preallocated_seats: usize,
-    pub thumbnail_fps: Option<u8>,
-    pub grid: [u32; 2],
-    initial_size: [Length; 2],
-    initial_position: axial_wm::InitialPosition,
-    pub shortcuts: Shortcuts,
-    animation: AnimationConfig,
-    shaders: ShaderConfig,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            decorations: Decorations::default(),
-            physical_seats: vec![Default::default()],
-            keyboard: KeyboardConfig::default(),
-            ime: Ime::Fcitx5,
-            terminal: vec!["konsole".into(), "--separate".into()],
-            shell: Vec::new(),
-            shell_helpers: Vec::new(),
-            clipboard_helpers: Vec::new(),
-            single_seat_apps: Vec::new(),
-            theme: Theme::Fixed,
-            accent: None,
-            unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
-            window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
-            capture: true,
-            mcp: true,
-            mcp_defaults: McpDefaults::default(),
-            xwayland: false,
-            rd_server: None,
-            gpu: None,
-            outputs: Vec::new(),
-            rotations: Default::default(),
-            preallocated_seats: 16,
-            thumbnail_fps: None,
-            grid: DEFAULT_GRID,
-            initial_size: [Length::Vw(50), Length::Vh(100)],
-            initial_position: Default::default(),
-            shortcuts: Shortcuts::default(),
-            animation: AnimationConfig::default(),
-            shaders: ShaderConfig::default(),
+pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
+    config.validate_colors()?;
+    config.mcp_defaults.validate()?;
+    axial_config::validate_physical_seats(&config.physical_seats)?;
+    options.physical_seats = config.physical_seats;
+    if config.shell.first().is_some_and(|s| s.trim().is_empty())
+        || config.shell.iter().any(|s| s.contains('\0'))
+    {
+        return Err("shell needs an executable followed by optional arguments".into());
+    }
+    if config.shell.is_empty() && !config.shell_helpers.is_empty() {
+        return Err("shell_helpers requires a shell command".into());
+    }
+    for (name, paths, files) in [
+        (
+            "shell_helpers",
+            config.shell_helpers,
+            &mut options.shell_helpers,
+        ),
+        (
+            "clipboard_helpers",
+            config.clipboard_helpers,
+            &mut options.clipboard_helpers,
+        ),
+        (
+            "single_seat_apps",
+            config.single_seat_apps,
+            &mut options.single_seat_apps,
+        ),
+    ] {
+        for path in paths {
+            use std::os::unix::fs::MetadataExt;
+            let file =
+                fs::metadata(&path).map_err(|e| format!("{name}: {}: {e}", path.display()))?;
+            if !path.is_absolute() || !file.is_file() || file.mode() & 0o111 == 0 {
+                return Err(format!(
+                    "{name} requires absolute executable paths: {}",
+                    path.display()
+                )
+                .into());
+            }
+            files.push(file);
         }
     }
-}
-
-pub fn user_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("axial/config.yaml"))
-}
-
-impl Config {
-    pub fn load(
-        path: Option<&std::path::Path>,
-        required: bool,
-    ) -> Result<(Self, String), Box<dyn Error>> {
-        let Some(path) = path else {
-            return Ok((Self::default(), "built-in defaults".into()));
+    if let Some(node) = config.gpu {
+        if !node.is_absolute() {
+            return Err("gpu requires an absolute DRM node path".into());
+        }
+        options.gpu.get_or_insert(node);
+    }
+    let mut names = std::collections::HashSet::new();
+    for output in &config.outputs {
+        if output.connector.is_empty() || output.connector.contains(char::is_whitespace) {
+            return Err("outputs requires a connector name such as card1-DP-1".into());
+        }
+        if !names.insert(&output.connector) {
+            return Err(format!("duplicate output connector {}", output.connector).into());
+        }
+    }
+    // A CLI layout replaces the entire saved selection, including its secondary ports.
+    if options.headless.is_none() && options.auto_outputs() {
+        let mut outputs = config.outputs.into_iter();
+        options.output = outputs.next();
+        options.secondary = outputs.collect();
+    }
+    for (name, degrees) in config.rotations {
+        use axial_core::OutputTransform;
+        let rotation = match degrees {
+            0 => OutputTransform::Normal,
+            90 => OutputTransform::_90,
+            180 => OutputTransform::_180,
+            270 => OutputTransform::_270,
+            _ => return Err(format!("rotations.{name} must be 0, 90, 180 or 270").into()),
         };
-        let label = path.display().to_string();
-        match fs::read_to_string(path) {
-            Ok(text) => {
-                let mut config: Self =
-                    serde_saphyr::from_str(&text).map_err(|e| format!("{label}: {e}"))?;
-                let shaders = &mut config.shaders;
-                for file in [
-                    &mut shaders.window_border,
-                    &mut shaders.viewport_border,
-                    &mut shaders.grid,
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    *file = path
-                        .parent()
-                        .expect("a readable configuration file has a parent directory")
-                        .join(&*file);
-                }
-                Ok((config, label))
-            }
-            Err(e) if !required && e.kind() == io::ErrorKind::NotFound => Ok((
-                Self::default(),
-                format!("built-in defaults, {label} not found"),
-            )),
-            Err(e) => Err(format!("{label}: {e}").into()),
-        }
+        options.rotations.insert(name, rotation);
     }
-
-    pub fn prepare(
-        &self,
-        mut next: Self,
-        wm: &AxialWm,
-    ) -> Result<(Self, AxialWm, Reload), Box<dyn Error>> {
-        // Validate the complete candidate before keeping the live subset.
-        let mut options = Options::default();
-        let candidate = next.clone().apply(&mut options)?;
-        next.keyboard.check_keymap()?;
-        let mut restart = Vec::new();
-        let mut changed = Vec::new();
-        macro_rules! startup {
-            ($($key:ident),+) => {$(
-                if self.$key != next.$key {
-                    restart.push(stringify!($key));
-                    next.$key = self.$key.clone();
-                }
-            )+};
-        }
-        startup!(
-            decorations,
-            ime,
-            shell,
-            shell_helpers,
-            clipboard_helpers,
-            rotations,
-            gpu,
-            outputs,
-            grid,
-            preallocated_seats,
-            xwayland,
-            capture
-        );
-        if !self.capture {
-            // The shared capture sockets are created at session startup.
-            startup!(mcp, rd_server);
-        }
-        macro_rules! live {
-            ($($key:ident),+) => {$(
-                if self.$key != next.$key {
-                    changed.push(stringify!($key));
-                }
-            )+};
-        }
-        live!(
-            physical_seats,
-            single_seat_apps,
-            theme,
-            accent,
-            unfocused_border_color,
-            window_corner_radius,
-            shortcuts,
-            terminal,
-            initial_size,
-            initial_position,
-            animation,
-            thumbnail_fps,
-            mcp,
-            rd_server,
-            keyboard
-        );
-        if next.shaders != self.shaders || candidate.shaders() != wm.shaders() {
-            changed.push("shaders");
-        }
-        let report = Reload {
-            single_seat_apps: options.single_seat_apps,
-            changed,
-            restart,
-            warning: None,
-            thumbnail_fps: next.thumbnail_fps,
-            mcp: next.capture && next.mcp,
-            rd_server: next.rd_server,
-        };
-        Ok((next, candidate, report))
+    if config.rd_server.is_some() && !config.capture {
+        return Err("rd_server requires capture: true".into());
     }
-
-    fn validate_colors(&self) -> Result<(), Box<dyn Error>> {
-        for (name, color) in [
-            ("accent", self.accent),
-            ("unfocused_border_color", self.unfocused_border_color),
-        ] {
-            if color.is_some_and(|rgb| rgb.into_iter().any(|v| !(0.0..=1.0).contains(&v))) {
-                return Err(format!("{name} must contain three RGB values in 0..=1").into());
-            }
-        }
-        Ok(())
-    }
-
-    pub fn apply(self, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
-        self.validate_colors()?;
-        self.mcp_defaults.validate()?;
-        axial_core::validate_physical_seats(&self.physical_seats)?;
-        options.physical_seats = self.physical_seats;
-        if self.shell.first().is_some_and(|s| s.trim().is_empty())
-            || self.shell.iter().any(|s| s.contains('\0'))
-        {
-            return Err("shell needs an executable followed by optional arguments".into());
-        }
-        if self.shell.is_empty() && !self.shell_helpers.is_empty() {
-            return Err("shell_helpers requires a shell command".into());
-        }
-        for (name, paths, files) in [
-            (
-                "shell_helpers",
-                self.shell_helpers,
-                &mut options.shell_helpers,
-            ),
-            (
-                "clipboard_helpers",
-                self.clipboard_helpers,
-                &mut options.clipboard_helpers,
-            ),
-            (
-                "single_seat_apps",
-                self.single_seat_apps,
-                &mut options.single_seat_apps,
-            ),
-        ] {
-            for path in paths {
-                use std::os::unix::fs::MetadataExt;
-                let file =
-                    fs::metadata(&path).map_err(|e| format!("{name}: {}: {e}", path.display()))?;
-                if !path.is_absolute() || !file.is_file() || file.mode() & 0o111 == 0 {
-                    return Err(format!(
-                        "{name} requires absolute executable paths: {}",
-                        path.display()
-                    )
-                    .into());
-                }
-                files.push(file);
-            }
-        }
-        if let Some(node) = self.gpu {
-            if !node.is_absolute() {
-                return Err("gpu requires an absolute DRM node path".into());
-            }
-            options.gpu.get_or_insert(node);
-        }
-        let mut names = std::collections::HashSet::new();
-        for output in &self.outputs {
-            if output.connector.is_empty() || output.connector.contains(char::is_whitespace) {
-                return Err("outputs requires a connector name such as card1-DP-1".into());
-            }
-            if !names.insert(&output.connector) {
-                return Err(format!("duplicate output connector {}", output.connector).into());
-            }
-        }
-        // A CLI layout replaces the entire saved selection, including its secondary ports.
-        if options.headless.is_none() && options.auto_outputs() {
-            let mut outputs = self.outputs.into_iter();
-            options.output = outputs.next();
-            options.secondary = outputs.collect();
-        }
-        for (name, degrees) in self.rotations {
-            use axial_core::OutputTransform;
-            let rotation = match degrees {
-                0 => OutputTransform::Normal,
-                90 => OutputTransform::_90,
-                180 => OutputTransform::_180,
-                270 => OutputTransform::_270,
-                _ => return Err(format!("rotations.{name} must be 0, 90, 180 or 270").into()),
-            };
-            options.rotations.insert(name, rotation);
-        }
-        if self.rd_server.is_some() && !self.capture {
-            return Err("rd_server requires capture: true".into());
-        }
-        options.capture = self.capture;
-        options.mcp = self.capture && self.mcp;
-        options.xwayland = self.xwayland;
-        options.rd_server = self.rd_server;
-        options.thumbnail_fps = self.thumbnail_fps;
-        options.preallocated_seats = self.preallocated_seats;
-        options.shell = self.shell.into_iter().map(Into::into).collect();
-        options.decorations = self.decorations;
-        options.keyboard = self.keyboard;
-        options.im_module = match self.ime {
-            Ime::Fcitx5 => Some("fcitx".into()),
-            Ime::Ibus => Some("ibus".into()),
-            Ime::Inherit => None,
-        };
-        let mut wm = AxialWm::new(
-            self.shortcuts,
-            self.grid,
-            self.initial_size,
-            self.initial_position,
-            self.terminal,
-            self.animation,
-            self.shaders,
-        )?;
-        wm.set_theme(
-            self.theme == Theme::Relative,
-            self.accent,
-            self.unfocused_border_color,
-            self.window_corner_radius,
-        );
-        Ok(wm)
-    }
+    options.capture = config.capture;
+    options.mcp = config.capture && config.mcp;
+    options.xwayland = config.xwayland;
+    options.rd_server = config.rd_server;
+    options.thumbnail_fps = config.thumbnail_fps;
+    options.preallocated_seats = config.preallocated_seats;
+    options.shell = config.shell.into_iter().map(Into::into).collect();
+    options.decorations = config.decorations;
+    options.keyboard = config.keyboard;
+    options.im_module = match config.ime {
+        Ime::Fcitx5 => Some("fcitx".into()),
+        Ime::Ibus => Some("ibus".into()),
+        Ime::Inherit => None,
+    };
+    let mut wm = AxialWm::new(
+        config.shortcuts,
+        config.grid,
+        config.initial_size,
+        config.initial_position,
+        config.terminal,
+        config.animation,
+        config.shaders,
+    )?;
+    wm.set_theme(
+        config.theme == Theme::Relative,
+        config.accent,
+        config.unfocused_border_color,
+        config.window_corner_radius,
+    );
+    Ok(wm)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axial_config::{EXAMPLE, Length};
 
     #[test]
     fn printed_configuration_matches_the_built_in_defaults() {
@@ -338,14 +204,9 @@ mod tests {
             serde_saphyr::from_str(EXAMPLE).expect("bundled configuration must parse");
         assert_eq!(example, Config::default());
         let mut options = Options::default();
-        example
-            .apply(&mut options)
-            .expect("default configuration must apply");
+        apply(example, &mut options).expect("default configuration must apply");
         assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
-        options
-            .keyboard
-            .check_keymap()
-            .expect("valid default keymap");
+        axial_core::check_keymap(&options.keyboard).expect("valid default keymap");
     }
 
     #[test]
@@ -357,9 +218,7 @@ mod tests {
         assert_eq!(config.shortcuts.terminal, "Ctrl+Alt+T");
         assert_eq!(config.shortcuts.pan, "Mod");
         let mut options = Options::default();
-        config
-            .apply(&mut options)
-            .expect("partial configuration must apply");
+        apply(config, &mut options).expect("partial configuration must apply");
         assert_eq!(options.keyboard.repeat_rate, 0);
         assert_eq!(options.keyboard.repeat_delay_ms, 600);
         assert!(options.im_module.is_none());
@@ -378,26 +237,23 @@ mod tests {
     #[test]
     fn reload_preserves_pending_changes_until_reverted() {
         let initial = Config::default();
-        let wm = initial
-            .clone()
-            .apply(&mut Options::default())
-            .expect("valid defaults");
+        let wm = apply(initial.clone(), &mut Options::default()).expect("valid defaults");
         let mut next = initial.clone();
         next.grid = [24, 24];
         next.physical_seats[0].name = "Local".into();
         next.terminal = vec!["foot".into()];
-        let (active, wm, report) = initial.prepare(next.clone(), &wm).expect("partial update");
+        let (active, wm, report) = prepare(&initial, next.clone(), &wm).expect("partial update");
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
         assert_eq!(report.restart, ["grid"]);
         assert_eq!(active.grid, initial.grid);
         assert_eq!(active.physical_seats, next.physical_seats);
-        let (_, _, report) = active.prepare(next.clone(), &wm).expect("resave");
+        let (_, _, report) = prepare(&active, next.clone(), &wm).expect("resave");
         assert_eq!(report.restart, ["grid"]);
         assert!(report.changed.is_empty());
         next.grid = [0, 24];
         next.terminal = vec!["other".into()];
-        assert!(active.prepare(next, &wm).is_err());
-        let (_, _, report) = active.prepare(initial, &wm).expect("revert");
+        assert!(prepare(&active, next, &wm).is_err());
+        let (_, _, report) = prepare(&active, initial, &wm).expect("revert");
         assert!(report.restart.is_empty());
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
     }
@@ -417,7 +273,7 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            cfg.clone().apply(&mut options).expect("apply");
+            apply(cfg.clone(), &mut options).expect("apply");
             assert!(options.output.is_none() && options.secondary.is_empty());
         }
     }
@@ -459,7 +315,8 @@ mod tests {
             if let Ok(config) = serde_saphyr::from_str::<Config>(text) {
                 let mut options = Options::default();
                 assert!(
-                    config.apply(&mut options).is_err() || options.keyboard.check_keymap().is_err(),
+                    apply(config, &mut options).is_err()
+                        || axial_core::check_keymap(&options.keyboard).is_err(),
                     "accepted {text}",
                 );
             }

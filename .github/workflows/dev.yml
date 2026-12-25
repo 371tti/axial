@@ -30,6 +30,7 @@ jobs:
             python3 packaging/cargo.py build --locked --workspace --bins
             python3 packaging/cargo.py test --locked --workspace
             "$CARGO_TARGET_DIR/debug/axial" --check-config --config config.yaml
+            "$CARGO_TARGET_DIR/debug/axial-ui" --help >/dev/null
             "$CARGO_TARGET_DIR/debug/axial-rd-client" --help >/dev/null
           '
 

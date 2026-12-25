@@ -150,7 +150,7 @@ impl<W: WindowManager> Runtime<W> {
         let (device, change) = match &input {
             InputEvent::DeviceAdded { device } => {
                 let name = device.sysname();
-                let paths = match crate::physical::input_paths(name) {
+                let paths = match axial_config::input_paths(name) {
                     Ok(path) => path,
                     Err(e) => {
                         eprintln!("axial: cannot identify {name}: {e}");

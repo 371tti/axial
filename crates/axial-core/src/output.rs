@@ -1,3 +1,4 @@
+use axial_config::display::{DisplayChoice, DisplayChoices, GpuChoice};
 use axial_renderer::{
     Content, DmabufInfo, DrawItem, Gpu, RenderTargetId, Renderer, ScanoutPair, ScanoutUsage,
     drm_sysfs,
@@ -25,23 +26,27 @@ fn node_path(id: dev_t) -> Option<PathBuf> {
     Some(Path::new("/dev/dri").join(link.file_name()?))
 }
 
-/// An editable render adapter, independent of the Vulkan instance used for discovery.
-pub struct GpuChoice {
-    pub name: String,
-    pub description: String,
-    pub ports: Vec<String>,
-    pub path: PathBuf,
-    nodes: [Option<dev_t>; 2],
+pub fn display_choices() -> DisplayChoices {
+    let ports = Connector::list().map_err(|e| e.to_string());
+    let gpus = gpu_choices(ports.as_deref().unwrap_or_default()).map_err(|e| e.to_string());
+    let ports = ports.map(|ports| {
+        ports
+            .into_iter()
+            .map(|port| DisplayChoice {
+                mode: port
+                    .mode(None)
+                    .map(|m| [m.width, m.height, m.refresh_millihz])
+                    .map_err(|e| e.to_string()),
+                refresh_rates: port.refresh_rates(),
+                name: port.name,
+                qualified: port.qualified,
+            })
+            .collect()
+    });
+    DisplayChoices { ports, gpus }
 }
 
-impl GpuChoice {
-    pub fn matches(&self, path: &Path) -> bool {
-        path.metadata()
-            .is_ok_and(|m| self.nodes.contains(&Some(m.rdev())))
-    }
-}
-
-pub fn gpu_choices(ports: &[Connector]) -> Result<Vec<GpuChoice>> {
+fn gpu_choices(ports: &[Connector]) -> Result<Vec<GpuChoice>> {
     // Prefer a persistent symlink even when DRM numbering changes at boot.
     let mut links = HashMap::new();
     if let Ok(entries) = std::fs::read_dir("/dev/dri/by-path") {
@@ -125,14 +130,7 @@ pub(super) fn display_gpus(node: Option<&Path>) -> Result<Vec<Gpu>> {
     Ok(gpus)
 }
 
-/// The first configured output is primary. Coordinates are in the shared World.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OutputConfig {
-    pub connector: String,
-    pub hz: Option<std::num::NonZeroU32>,
-    pub origin: Option<[i64; 2]>,
-}
+pub use axial_config::OutputConfig;
 
 pub(super) struct Display {
     pub name: String,

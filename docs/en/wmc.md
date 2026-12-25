@@ -6,7 +6,7 @@
 
 ## Startup and Configuration
 
-Fix the Seat that launched WMC and the Viewport assigned to it at that time as the operation target. Apply the same rules to physical displays and remote virtual displays. In the standard setup, Axial launches itself as a separate process and runs the `axial-ui` entry point. Display the UI in the target output's Overlay Layer with `KeyboardInteractivity::Exclusive`. Do not register the preview in World. On exit, remove the layer by disconnecting the Wayland connection.
+Fix the Seat that launched WMC and the Viewport assigned to it at that time as the operation target. Apply the same rules to physical displays and remote virtual displays. Axial launches the adjacent `axial-ui` executable as a separate process and passes it a dedicated Wayland connection. Display the UI in the target output's Overlay Layer with `KeyboardInteractivity::Exclusive`. Do not register the preview in World. On exit, remove the layer by disconnecting the Wayland connection.
 
 By default, configuration files are in `~/.config/axial/`.
 
@@ -42,7 +42,7 @@ The entire command, including its name, can be edited. Completion, preview, and 
 
 Click a command to start filling in its arguments. For example, selecting `move` opens the window list. A click only completes the input. Beside the field, show the current completion or execution key and the cancel key from `wmc.yaml`.
 
-`axial-ui` uses [AntiWebUI](https://github.com/bea4dev/AntiWebUI)’s Wayland backend and Material 3 Expressive. It reads DMA-BUF feedback on the dedicated connection to render on the compositor’s GPU. Search, completion and layout planning live in `axial-wm::command`. Core handles execution and per-Seat history.
+`axial-ui` uses [AntiWebUI](https://github.com/bea4dev/AntiWebUI)’s Wayland backend and Material 3 Expressive. It reads DMA-BUF feedback on the dedicated connection to render on the compositor’s GPU. Search, completion and layout planning live in `axial-management::command`. Core handles execution and per-Seat history.
 
 Run `cargo run -p axial-ui --example panel` to try the same panel in a sample World. The buttons below it switch between the command list, search, split and nested examples. Enter does not run commands in this standalone preview.
 

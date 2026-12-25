@@ -28,3 +28,12 @@ pub fn event_code(value: &str) -> Result<u32, String> {
     }
     Ok(code as u32)
 }
+
+// XKB uses evdev + 8. F11 and F12 follow the numeric keypad.
+pub fn vt_number(code: u32) -> Option<i32> {
+    match code {
+        67..=76 => Some(code as i32 - 66),
+        95..=96 => Some(code as i32 - 84),
+        _ => None,
+    }
+}

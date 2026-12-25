@@ -1,5 +1,5 @@
 use super::Candidate;
-use axial_management::Window;
+use crate::Window;
 use std::{borrow::Cow, ops::Range};
 
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
@@ -535,7 +535,7 @@ mod tests {
         let mut input = "pid:18".to_string();
         let c = &complete(&input, input.len(), &ws)[0];
         input.replace_range(c.range.clone(), &c.reference);
-        let state = axial_management::State {
+        let state = crate::State {
             grid: [1; 2],
             windows: ws.clone(),
             ..Default::default()

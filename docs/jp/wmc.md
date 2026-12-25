@@ -6,7 +6,7 @@
 
 ## 起動と設定
 
-起動した Seat と、その時点で割り当てられた Viewport を操作対象に固定する。実画面とリモートの仮想画面で同じ規則を使う。標準構成では Axial が自身を別プロセスとして起動し、`axial-ui` のエントリポイントを実行する。UI は対象出力の Overlay Layer に KeyboardInteractivity::Exclusive で表示する。プレビューを World に登録しない。終了時は Wayland 接続の切断でレイヤーを取り除く。
+起動した Seat と、その時点で割り当てられた Viewport を操作対象に固定する。実画面とリモートの仮想画面で同じ規則を使う。Axial は本体と同じディレクトリの `axial-ui` を別プロセスとして起動し、専用の Wayland 接続を渡す。UI は対象出力の Overlay Layer に KeyboardInteractivity::Exclusive で表示する。プレビューを World に登録しない。終了時は Wayland 接続の切断でレイヤーを取り除く。
 
 設定は既定で `~/.config/axial/` に置く。
 
@@ -42,7 +42,7 @@
 
 コマンド名をクリックすると、後続の引数を入力できる。例えば `move` を選ぶと Window 一覧が開く。候補のクリックだけでは実行しない。入力欄の横に、今使える補完または確定のキーと取消キーを表示する。キー名は `wmc.yaml` に従う。
 
-`axial-ui` は [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland バックエンドと Material 3 Expressive を使う。専用接続から DMA-BUF フィードバックを取得し、コンポジターと同じ GPU で描画する。検索・補完・配置計算は `axial-wm::command`、確定と Seat ごとの履歴は Core が担当する。
+`axial-ui` は [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland バックエンドと Material 3 Expressive を使う。専用接続から DMA-BUF フィードバックを取得し、コンポジターと同じ GPU で描画する。検索・補完・配置計算は `axial-management::command`、確定と Seat ごとの履歴は Core が担当する。
 
 `cargo run -p axial-ui --example panel` で同じパネルをサンプルの World で試せる。下のボタンでコマンド一覧・検索・左右分割・入れ子を切り替える。単体プレビューでは Enter による実行を無効にする。
 

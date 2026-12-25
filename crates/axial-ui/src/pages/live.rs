@@ -1,4 +1,5 @@
 use super::*;
+use axial_config::appearance::Appearance;
 use std::{path::Path, sync::Arc, time::Duration};
 
 type Update = Rc<dyn Fn(Edit) -> Result<Preferences, String>>;
@@ -59,8 +60,8 @@ impl Draft {
             let colors = shared_signal(None);
             let output = colors.clone();
             std::thread::spawn(move || {
-                if let Err(e) = axial_core::Appearance::watch(|appearance| {
-                    output.set(Some(axial_wm::desktop_palette(appearance)));
+                if let Err(e) = Appearance::watch(|appearance| {
+                    output.set(Some(appearance.palette().unwrap_or_default()));
                     true
                 }) {
                     eprintln!("axial-ui: desktop colors unavailable: {e}");
@@ -70,10 +71,10 @@ impl Draft {
         });
         memo(move || {
             let p = values.get()?;
-            if p.relative {
+            if p.theme == Theme::Relative {
                 desktop.get()
             } else {
-                Some(axial_wm::fixed_palette(p.accent))
+                Some(Appearance::fixed(p.accent).palette().unwrap_or_default())
             }
         })
     }

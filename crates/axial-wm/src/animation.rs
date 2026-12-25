@@ -1,95 +1,22 @@
 use std::time::{Duration, Instant};
 
+use axial_config::AnimationConfig;
 use axial_core::{
     BezierSample, Camera, DesktopView, Effect, LayoutItem, Outline, ShaderId, WindowPlacement,
     WindowSnapshot, WindowTransition, WmResponse,
 };
-use serde::Deserialize;
 
 use crate::{
     AxialWm, Viewport, Window,
     geometry::{pan, translate},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AnimationConfig {
-    pub duration_ms: u16,
-    pub easing: [f32; 4],
-    pub mod_zoom: f64,
-    pub grid_opacity: f32,
-}
-
-impl Default for AnimationConfig {
-    fn default() -> Self {
-        Self {
-            duration_ms: 150,
-            easing: [0.25, 1., 0.5, 1.],
-            mod_zoom: 0.90,
-            grid_opacity: 0.06,
-        }
-    }
-}
-
-impl AnimationConfig {
-    pub fn validate(self) -> Result<(), String> {
-        if self.duration_ms > 2000 {
-            return Err("animation.duration_ms must be between 0 and 2000".into());
-        }
-        let [x1, y1, x2, y2] = self.easing;
-        if ![x1, x2].iter().all(|x| (0.0..=1.).contains(x)) || !y1.is_finite() || !y2.is_finite() {
-            return Err(
-                "animation.easing must be [x1, y1, x2, y2] with x in 0..=1 and finite y".into(),
-            );
-        }
-        if !(0.05..=1.).contains(&self.mod_zoom) {
-            return Err("animation.mod_zoom must be between 0.05 and 1".into());
-        }
-        if !(0.0..=1.).contains(&self.grid_opacity) {
-            return Err("animation.grid_opacity must be between 0 and 1".into());
-        }
-        Ok(())
-    }
-
-    fn progress(self, start: Instant, now: Instant) -> f64 {
-        let elapsed = now.saturating_duration_since(start);
-        let duration = Duration::from_millis(self.duration_ms.into());
-        if elapsed >= duration {
-            return 1.;
-        }
-        elapsed.as_secs_f64() / duration.as_secs_f64()
-    }
-
-    pub fn sample(self, start: Instant, now: Instant) -> Option<BezierSample> {
-        self.curve(self.progress(start, now))
-    }
-
-    fn curve(self, time: f64) -> Option<BezierSample> {
-        if time == 1. {
-            return None;
-        }
-        let [x1, y1, x2, y2] = self.easing;
-        // Solve x(t) once per active transition. Bisection also handles zero
-        // derivatives at the endpoints and at t=0.5 for x1=1, x2=0.
-        let (mut lo, mut hi) = (0., 1.);
-        for _ in 0..24 {
-            let t = (lo + hi) * 0.5;
-            let s = 1. - t;
-            let x = 3. * s * t * (s * f64::from(x1) + t * f64::from(x2)) + t * t * t;
-            if x == time {
-                lo = t;
-                break;
-            } else if x < time {
-                lo = t;
-            } else {
-                hi = t;
-            }
-        }
-        Some(BezierSample {
-            t: lo as f32,
-            y: [y1, y2],
-        })
-    }
+fn curve(config: AnimationConfig, time: f64) -> Option<BezierSample> {
+    let [_, y1, _, y2] = config.easing;
+    Some(BezierSample {
+        t: config.parameter(time)?,
+        y: [y1, y2],
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +68,7 @@ impl Focus {
         } else {
             config.progress(self.start, now)
         };
-        let amount = config.curve(progress).map_or(to, |curve| {
+        let amount = curve(config, progress).map_or(to, |curve| {
             (self.from + (to - self.from) * curve.value()).clamp(0., 1.)
         });
         Blend {
@@ -242,7 +169,7 @@ impl Viewport {
             amount: m.grid_to,
             active: m.grid_to == 1.,
         };
-        let Some(mut curve) = config.curve(progress) else {
+        let Some(mut curve) = curve(config, progress) else {
             return (self.camera(), guides, None);
         };
         constrain_scale(&mut curve, m.from.scale, self.scale);
@@ -436,7 +363,7 @@ impl CornerMotion {
         if self.from == target {
             return None;
         }
-        let amount = config.sample(self.start, now)?.value().clamp(0., 1.);
+        let amount = config.sample(self.start, now)?.clamp(0., 1.);
         Some(std::array::from_fn(|i| {
             self.from[i] + (target[i] - self.from[i]) * amount
         }))
@@ -517,7 +444,7 @@ impl Window {
     ) -> Option<(Sample, BezierSample, f32)> {
         let motion = self.motion.as_ref()?;
         let progress = config.progress(motion.start, now);
-        let mut easing = config.curve(progress)?;
+        let mut easing = curve(config, progress)?;
         for i in 0..2 {
             constrain_scale(&mut easing, motion.from.size[i], target.size[i]);
         }
@@ -715,8 +642,7 @@ mod tests {
         assert_eq!(
             config
                 .sample(start, now)
-                .expect("curve is active at 125 ms")
-                .value(),
+                .expect("curve is active at 125 ms"),
             0.875
         );
         config.easing = [0., 0., 1., 1.];
@@ -724,7 +650,6 @@ mod tests {
             (config
                 .sample(start, now)
                 .expect("linear animation is active at 125 ms")
-                .value()
                 - 0.125)
                 .abs()
                 < 1e-6
@@ -734,8 +659,7 @@ mod tests {
         assert_eq!(
             config
                 .sample(start, mid)
-                .expect("animation is active at its midpoint")
-                .value(),
+                .expect("animation is active at its midpoint"),
             0.5
         );
         assert!(

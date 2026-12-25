@@ -1,5 +1,5 @@
 pub(super) use axial_management::keys::event_code;
-pub(super) const MOD: u8 = 1;
+pub const MOD: u8 = 1;
 pub(super) const CTRL: u8 = 2;
 pub(super) const ALT: u8 = 4;
 pub(super) const SHIFT: u8 = 8;
@@ -10,7 +10,7 @@ const XKB_OFFSET: u32 = 8;
 /// None selects both Super keys. When a single modifier key is remapped,
 /// its counterpart remains available for the original modifier.
 #[derive(Clone, Copy)]
-pub(super) struct ModKey(Option<u32>);
+pub struct ModKey(Option<u32>);
 
 impl ModKey {
     pub fn parse(name: &str) -> Result<Self, String> {

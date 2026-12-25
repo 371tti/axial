@@ -463,15 +463,27 @@ dependencies = [
 name = "axial"
 version = "0.2.3"
 dependencies = [
+ "axial-config",
  "axial-core",
- "axial-ui",
  "axial-wm",
  "clap",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "axial-config"
+version = "0.2.3"
+dependencies = [
+ "axial-management",
+ "dbus",
  "dirs",
  "serde",
  "serde-saphyr",
  "serde_json",
  "tempfile",
+ "udev",
  "yaml-edit",
 ]
 
@@ -479,6 +491,7 @@ dependencies = [
 name = "axial-core"
 version = "0.2.3"
 dependencies = [
+ "axial-config",
  "axial-management",
  "axial-renderer",
  "axial-wl",
@@ -629,16 +642,14 @@ dependencies = [
  "anti-webui",
  "anti-webui-md3e",
  "anti-webui-wayland",
- "axial-core",
+ "axial-config",
  "axial-management",
  "axial-wl",
- "axial-wm",
+ "clap",
  "dirs",
  "nix",
  "palette",
  "roxmltree",
- "serde",
- "serde-saphyr",
  "serde_json",
  "shlex",
  "tempfile",
@@ -653,6 +664,7 @@ dependencies = [
 name = "axial-wl"
 version = "0.2.3"
 dependencies = [
+ "axial-management",
  "axial-renderer",
  "bitflags 2.13.2",
  "drm",
@@ -675,10 +687,10 @@ dependencies = [
 name = "axial-wm"
 version = "0.2.3"
 dependencies = [
+ "axial-config",
  "axial-core",
  "axial-management",
  "dbus",
- "serde",
 ]
 
 [[package]]

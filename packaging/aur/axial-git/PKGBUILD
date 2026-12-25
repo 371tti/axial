@@ -49,12 +49,13 @@ prepare() {
 
 build() {
   cd axial
-  python3 packaging/cargo.py build --release --frozen --target-dir target -p axial -p axial-rd-server -p axial-rd-client -p axial-mcp
+  python3 packaging/cargo.py build --release --frozen --target-dir target -p axial -p axial-ui -p axial-rd-server -p axial-rd-client -p axial-mcp
 }
 
 check() {
   cd axial
   target/release/axial --check-config --config config.yaml
+  target/release/axial-ui --help >/dev/null
   target/release/axial-rd-client --help >/dev/null
 }
 
@@ -62,7 +63,7 @@ package() {
   install -Dm755 axial-session -t "$pkgdir/usr/bin"
   install -Dm644 axial.desktop -t "$pkgdir/usr/share/wayland-sessions"
   cd axial
-  install -Dm755 target/release/{axial,axial-rd-server,axial-rd-client,axial-mcp} -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/{axial,axial-ui,axial-rd-server,axial-rd-client,axial-mcp} -t "$pkgdir/usr/bin"
   install -Dm644 third_party/udev-gothic/LICENSE third_party/udev-gothic/source/LICENSE_* -t "$pkgdir/usr/share/licenses/axial/udev-gothic"
   install -Dm644 third_party/aosp-cursors/{LICENSE,NOTICE} -t "$pkgdir/usr/share/licenses/axial/aosp-cursors"
   local icons="$pkgdir/usr/share/icons/hicolor/scalable/apps"

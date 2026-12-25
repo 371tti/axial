@@ -14,6 +14,16 @@ Develop on `dev` and push to `dev`. Branch from `dev` and target it in pull requ
 2. After a push to `dev`, if both checks pass and the tested commit is still the tip of `dev`, CI fast-forwards `master` to that exact commit. If the branches have diverged, integrate the changes from `master` into `dev` and run the checks again.
 3. [Release Axial](../../../.github/workflows/release.yml) checks `version` under `[workspace.package]` in the root `Cargo.toml` on `master`. An existing GitHub Release for that version keeps its original assets. To publish new binaries, update this value and `Cargo.lock` on `dev`. All crates inherit this version.
 
+## Building the compositor and UI
+
+From the repository root, build `axial` and `axial-ui` into the same directory. WMC, Settings and Info require both binaries.
+
+```bash
+python3 packaging/cargo.py build --locked
+```
+
+Run `cargo build --locked -p axial-ui` for UI-only changes. Rebuild both binaries after changing shared settings types or command parsing.
+
 ## Automated verification
 
 Run from the repository root with the usual build dependencies and Python 3. Cases and benchmarks also need PyYAML (`python-yaml` on Arch Linux) and a Vulkan GPU. The window resize case and zoom benchmark skip when Zenity is unavailable.

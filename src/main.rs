@@ -2,9 +2,9 @@ mod config;
 
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
+use axial_config::{Config, wmc};
 use axial_core::{Options, WindowManager};
 use clap::{Parser, Subcommand};
-use config::Config;
 
 #[derive(Parser)]
 #[command(group = clap::ArgGroup::new("session").multiple(true), version, about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
@@ -62,6 +62,8 @@ struct Args {
     /// List Vulkan render candidates and connected DRM outputs without modesetting
     #[arg(long, exclusive = true, help_heading = "Display")]
     list_gpus: bool,
+    #[arg(long, hide = true, exclusive = true)]
+    display_choices: bool,
     /// Refresh rate of the primary output
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), help_heading = "Display")]
     hz: Option<u32>,
@@ -128,14 +130,6 @@ enum Operation {
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
     },
-    // Only the compositor owns the stdin/stdout protocol for this panel.
-    #[command(hide = true)]
-    Panel {
-        #[arg(long, allow_hyphen_values = true)]
-        initial: String,
-        #[arg(long)]
-        output: String,
-    },
 }
 
 fn main() -> ExitCode {
@@ -150,22 +144,24 @@ fn main() -> ExitCode {
 
 fn start() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    use axial_ui::pages::Page;
     match args.operation {
-        Some(Operation::Info { config }) => return config::pages::open(Page::Info, config),
-        Some(Operation::Settings { config }) => {
-            return config::pages::open(Page::Appearance, config);
+        Some(Operation::Info { .. } | Operation::Settings { .. }) => {
+            use std::os::unix::process::CommandExt;
+            let ui = env::current_exe()?.with_file_name("axial-ui");
+            let error = std::process::Command::new(&ui)
+                .args(env::args_os().skip(1))
+                .exec();
+            return Err(format!("{}: {error}", ui.display()).into());
         }
-        Some(Operation::Panel { initial, output }) => return axial_ui::run(initial, output),
         Some(Operation::Wmc {
             print_config,
             config,
             ..
         }) => {
             if print_config {
-                print!("{}", axial_ui::EXAMPLE);
+                print!("{}", wmc::EXAMPLE);
             } else {
-                axial_ui::check_config(config.as_deref())?;
+                wmc::Config::load(config.as_deref())?;
                 println!("WMC configuration OK");
             }
             return Ok(());
@@ -173,7 +169,11 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         None => {}
     }
     if args.print_config {
-        print!("{}", config::EXAMPLE);
+        print!("{}", axial_config::EXAMPLE);
+        return Ok(());
+    }
+    if args.display_choices {
+        serde_json::to_writer(std::io::stdout().lock(), &axial_core::display_choices())?;
         return Ok(());
     }
     if args.list_gpus {
@@ -215,7 +215,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let explicit = args.config.is_some();
-    let path = args.config.or_else(config::user_path);
+    let path = args.config.or_else(axial_config::user_path);
     let grid = match args.grid {
         Some(size) => Some(size),
         None => environment("AXIAL_GRID")?
@@ -241,25 +241,20 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Ok((config, label))
     };
     let (mut config, label) = load(explicit)?;
-    let mut wm = config
-        .clone()
-        .apply(&mut options)
-        .map_err(|e| format!("{label}: {e}"))?;
+    let mut wm =
+        config::apply(config.clone(), &mut options).map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
-        options
-            .keyboard
-            .check_keymap()
-            .map_err(|e| format!("{label}: {e}"))?;
+        axial_core::check_keymap(&options.keyboard).map_err(|e| format!("{label}: {e}"))?;
         println!("Configuration OK ({label})");
         return Ok(());
     }
-    match axial_ui::ui_style() {
+    match wmc::Config::load(None).map(|c| c.style) {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
     axial_core::run(wm, options, path.as_deref(), |wm, live| {
         let (next, _) = load(explicit)?;
-        let (mut effective, candidate, mut report) = config.prepare(next, wm)?;
+        let (mut effective, candidate, mut report) = config::prepare(&config, next, wm)?;
         if effective.physical_seats != config.physical_seats
             && !live.plan_physical_seats(&effective.physical_seats)?
         {
@@ -276,7 +271,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             wm.reconfigure(candidate);
             config = effective;
         }
-        report.warning = match axial_ui::ui_style() {
+        report.warning = match wmc::Config::load(None).map(|c| c.style) {
             Ok(style) => {
                 if style != wm.ui_style {
                     report.changed.push("wmc.yaml (labels)");

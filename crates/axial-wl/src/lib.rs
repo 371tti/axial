@@ -15,7 +15,7 @@ pub use wayland::{
     BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent, FrameSurfaces,
     KeyboardConfig, OutputMode, RouteChange, SharedDevices, ShmContent, ShmFormat, SurfaceCommit,
     Toplevel, ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input,
-    root_surface, surface_position,
+    check_keymap, root_surface, surface_position,
 };
 
 pub fn input_backend(session: &LibSeatSession) -> Result<LibinputInputBackend, &'static str> {

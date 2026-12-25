@@ -270,9 +270,8 @@ impl Clients {
         output: &str,
         socket: std::os::fd::OwnedFd,
     ) -> Result<(u32, std::process::ChildStdin, std::process::ChildStdout)> {
-        // Exec the running build even if Cargo replaced its path during the session.
         let mut cmd = self.command(&[
-            "/proc/self/exe".into(),
+            std::env::current_exe()?.with_file_name("axial-ui").into(),
             "panel".into(),
             "--initial".into(),
             initial.into(),

@@ -1,6 +1,9 @@
 use super::*;
 use anti_webui_md3e::components::radio_button;
-use axial_core::{Connector, OutputConfig};
+use axial_config::{
+    OutputConfig,
+    display::{DisplayChoice as Connector, DisplayChoices, GpuChoice},
+};
 
 pub(super) fn section(draft: Draft) -> Div {
     let selected = signal(0);
@@ -37,7 +40,15 @@ fn startup(draft: Draft) -> Div {
                     .on_click(move |_| refresh.set(())),
             );
         let mut displays = card();
-        let ports = match Connector::list() {
+        let DisplayChoices { ports, gpus } = match discover() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                return displays
+                    .child(header)
+                    .child(description("Display discovery failed", error.to_string()));
+            }
+        };
+        let ports = match ports {
             Ok(ports) => ports,
             Err(e) => {
                 displays = displays.child(description("Display discovery failed", e.to_string()));
@@ -50,16 +61,21 @@ fn startup(draft: Draft) -> Div {
             .flex_col()
             .gap(16_f32)
             .child(caption("Rendering GPU"))
-            .child(card().child(header).child(device_list(draft, &ports)))
+            .child(card().child(header).child(device_list(draft, gpus)))
             .child(caption("Physical displays"))
             .child(displays.child(display_list(draft, ports)))
             .child(rotations)
     }))
 }
 
-fn device_list(draft: Draft, ports: &[Connector]) -> Div {
+fn discover() -> Result<DisplayChoices, Box<dyn std::error::Error>> {
+    let data = crate::query_axial(["--display-choices"])?;
+    Ok(serde_json::from_slice(&data)?)
+}
+
+fn device_list(draft: Draft, devices: Result<Vec<GpuChoice>, String>) -> Div {
     let mut list = div().flex().flex_col().gap(6_f32);
-    let devices = match axial_core::gpu_choices(ports) {
+    let devices = match devices {
         Ok(devices) => devices,
         Err(error) => {
             list = list.child(description("GPU discovery failed", error.to_string()));
@@ -204,8 +220,8 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             rows = rows.child(line).child(choices).child(origin(draft, index));
         }
         for port in ports.iter().filter(|port| !names.iter().any(|n| port.matches(n))) {
-            let mode = port.mode(None)
-                .map(|m| format!("{} × {}  ·  {:.2} Hz", m.width, m.height, f64::from(m.refresh_millihz) / 1000.))
+            let mode = port.mode.as_ref()
+                .map(|&[w, h, mhz]| format!("{w} × {h}  ·  {:.2} Hz", f64::from(mhz) / 1000.))
                 .unwrap_or_else(|e| e.to_string());
             let mut line = row().gap(8_f32).child(description(&port.qualified, mode));
             if !names.is_empty() {
@@ -230,7 +246,7 @@ fn output(port: &Connector) -> OutputConfig {
 
 fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
     let mut labels = vec!["Auto".to_string()];
-    let hz = port.refresh_rates();
+    let hz = port.refresh_rates.clone();
     labels.extend(hz.iter().map(|rate| format!("{rate} Hz")));
     let rates = signal(hz);
     let selected = memo(move || draft.get().outputs.get(index).and_then(|o| o.hz));

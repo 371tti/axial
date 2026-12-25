@@ -95,7 +95,7 @@ GTK 3 が大きな画像の分割転送（INCR）に使う InputOnly Window の�
 直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 
 ```sh
-python3 packaging/cargo.py build --locked -p axial
+python3 packaging/cargo.py build --locked -p axial -p axial-ui
 ```
 
 ### 日本語入力

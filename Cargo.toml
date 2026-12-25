@@ -1,10 +1,13 @@
 [package]
 name = "axial"
+default-run = "axial"
 version.workspace = true
 edition.workspace = true
 
 [workspace]
+default-members = [".", "crates/axial-ui"]
 members = [
+    "crates/axial-config",
     "crates/axial-core",
     "crates/axial-desktop",
     "crates/axial-management",
@@ -25,13 +28,13 @@ version = "0.2.3"
 edition = "2024"
 
 [workspace.dependencies]
+axial-config = { path = "crates/axial-config" }
 axial-core = { path = "crates/axial-core" }
 axial-desktop = { path = "crates/axial-desktop" }
 axial-management = { path = "crates/axial-management" }
 axial-rd-protocol = { path = "crates/axial-rd-protocol" }
 axial-rd-video = { path = "crates/axial-rd-video" }
 axial-renderer = { path = "crates/axial-renderer" }
-axial-ui = { path = "crates/axial-ui" }
 axial-wl = { path = "crates/axial-wl" }
 axial-wm = { path = "crates/axial-wm" }
 
@@ -63,16 +66,16 @@ windows = "0.62"
 unwrap_used = "deny"
 
 [dependencies]
+axial-config = { workspace = true, features = ["yaml"] }
 axial-core.workspace = true
-axial-ui.workspace = true
 axial-wm.workspace = true
 clap.workspace = true
-dirs.workspace = true
-serde.workspace = true
-serde-saphyr.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+axial-config = { workspace = true, features = ["edit"] }
+serde-saphyr.workspace = true
 tempfile.workspace = true
-yaml-edit = { version = "0.3.6", default-features = false }
 
 [lints]
 workspace = true

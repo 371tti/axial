@@ -1,7 +1,7 @@
 //! XKB names are the stored values. The system registry only supplies suggestions.
 use super::*;
 use anti_webui_md3e::components::{TextFieldStyle, dialog, outlined_text_field};
-use axial_core::KeyboardConfig;
+use axial_config::KeyboardConfig;
 use roxmltree::{Document, Node, ParsingOptions};
 use xkbcommon::xkb;
 

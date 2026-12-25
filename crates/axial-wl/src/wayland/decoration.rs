@@ -17,13 +17,7 @@ use smithay::{
     wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Decorations {
-    #[default]
-    None,
-    Client,
-}
+use super::Decorations;
 
 impl XdgDecorationHandler for ProtocolState {
     fn new_decoration(&mut self, top: ToplevelSurface) {
@@ -71,12 +65,10 @@ fn configure(top: &ToplevelSurface) {
     }
 }
 
-impl Decorations {
-    fn kde(self) -> KdeMode {
-        match self {
-            Self::None => KdeMode::None,
-            Self::Client => KdeMode::Client,
-        }
+pub(super) fn kde(mode: Decorations) -> KdeMode {
+    match mode {
+        Decorations::None => KdeMode::None,
+        Decorations::Client => KdeMode::Client,
     }
 }
 
@@ -86,7 +78,7 @@ impl KdeDecorationHandler for ProtocolState {
     }
 
     fn new_decoration(&mut self, _: &WlSurface, decoration: &OrgKdeKwinServerDecoration) {
-        decoration.mode(self.decorations.kde());
+        decoration.mode(kde(self.decorations));
     }
 
     fn request_mode(
@@ -97,12 +89,12 @@ impl KdeDecorationHandler for ProtocolState {
     ) {
         // Do not echo an acknowledgement of the mode we already sent.
         if let WEnum::Value(requested) = mode
-            && requested != self.decorations.kde()
+            && requested != kde(self.decorations)
         {
             decoration.mode(if requested == KdeMode::None {
                 requested
             } else {
-                self.decorations.kde()
+                kde(self.decorations)
             });
         }
     }

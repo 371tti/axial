@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+pub mod command;
 pub mod control;
 #[cfg(target_os = "linux")]
 pub mod keys;
 
+mod input;
+pub use input::{Decorations, KeyboardConfig};
 mod length;
 pub use length::Length;
 mod window;

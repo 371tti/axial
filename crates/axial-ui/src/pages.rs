@@ -6,9 +6,9 @@ use anti_webui_md3e::{
     components::{ButtonStyle, SliderStyle, sized_icon, styled_button, styled_slider, text_button},
     icons,
 };
-pub use axial_management::McpDefaults;
+use axial_config::{Config as Preferences, Ime, Theme};
 use axial_management::{Length, Palette};
-use axial_wm::AnimationConfig;
+
 mod instance;
 mod live;
 mod settings;
@@ -28,50 +28,6 @@ pub enum Page {
     Graphics,
     Shaders,
     Info,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Ime {
-    Fcitx5,
-    Ibus,
-    Inherit,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub struct Preferences {
-    pub gpu: Option<PathBuf>,
-    #[serde(skip)] // Preserve block lists for physical outputs.
-    pub outputs: Vec<axial_core::OutputConfig>,
-    pub rotations: std::collections::BTreeMap<String, u16>,
-    pub decorations: axial_core::Decorations,
-    pub grid: [u32; 2],
-    pub ime: Ime,
-    pub shell: Vec<String>,
-    pub shell_helpers: Vec<PathBuf>,
-    pub clipboard_helpers: Vec<PathBuf>,
-    pub xwayland: bool,
-    pub preallocated_seats: usize,
-    pub capture: bool,
-    pub mcp: bool,
-    pub mcp_defaults: McpDefaults,
-    pub rd_server: Option<std::net::IpAddr>,
-    #[serde(skip)] // The YAML key is theme, with named choices.
-    pub relative: bool,
-    pub accent: Option<[f64; 3]>,
-    pub unfocused_border_color: Option<[f64; 3]>,
-    pub window_corner_radius: u8,
-    pub animation: AnimationConfig,
-    #[serde(skip)] // Lengths use their display units.
-    pub initial_size: [Length; 2],
-    pub initial_position: axial_wm::InitialPosition,
-    pub thumbnail_fps: Option<u8>,
-    pub physical_seats: Vec<axial_core::PhysicalSeat>,
-    pub keyboard: axial_core::KeyboardConfig,
-    pub shortcuts: axial_wm::Shortcuts,
-    pub terminal: Vec<String>,
-    pub single_seat_apps: Vec<PathBuf>,
-    pub shaders: axial_wm::ShaderConfig,
 }
 
 type Edit = Option<(Preferences, Preferences)>;

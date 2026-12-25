@@ -33,13 +33,16 @@ Axis-aligned rectangles are the basic unit, composited with the GPU Graphics Pip
 | `axial-core` | EventLoop, WM API, render input generation, coordination of rendering and presentation |
 | `axial-wm` | Layout, Interaction, Camera, Animation, Policy |
 | `axial-management` | World snapshots, placement requests, IPC format and validation |
-| `axial-wm::command` | UI-independent search and completion, parsing, placement calculation, execution requests |
+| `axial-config` | Shared settings types, shortcut parsing and loading `config.yaml` and `wmc.yaml` |
+| `axial-management::command` | UI-independent search and completion, parsing, placement calculation, execution requests |
 | `axial-ui` | Separate-process Wayland command panel, placement preview, Info and Settings pages |
 | `axial-desktop` | Local Viewport access, Wayland transfer and Seat input shared by RD and MCP |
 | `axial-mcp` | Separate stdio server launched by an MCP host for screen observation, input, camera control and window management |
 | `axial-rd-server` / `axial-rd-client` | Remote connections, input transport, video encoding and decoding |
 | `axial-rd-protocol` | Communication format shared by RD server and client |
 | `axial-rd-video` | AV1 encoding and decoding, color conversion and presentation. Vulkan Video on Linux. D3D11 Video and DXGI on the Windows client |
+
+`axial settings` and `axial info` launch `axial-ui` from the same directory. Settings invokes the compositor executable only to enumerate GPUs and outputs or validate a pending edit. Before replacing the configuration file, it runs `--check-config` on the temporary file.
 
 Renderer and WL do not depend on one another. Renderer is independently usable. Core integrates both and serves as the runtime library for WM development.
 

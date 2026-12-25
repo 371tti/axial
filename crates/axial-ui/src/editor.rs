@@ -1,4 +1,4 @@
-use crate::config::Action;
+use axial_config::wmc::Action;
 use std::ops::Range;
 
 #[derive(Clone, Default, Debug, PartialEq)]

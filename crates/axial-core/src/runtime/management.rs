@@ -276,7 +276,10 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     fn open_settings(&mut self, state: &State) -> Result<()> {
-        let mut argv = vec!["/proc/self/exe".into(), "settings".into()];
+        let mut argv = vec![
+            std::env::current_exe()?.with_file_name("axial-ui").into(),
+            "settings".into(),
+        ];
         if let Some(path) = &self.management.config_path {
             argv.extend(["--config".into(), path.into()]);
         }
@@ -284,7 +287,8 @@ impl<W: WindowManager> Runtime<W> {
         // The UI handles page selection. Reveal its existing window on the
         // invoking Seat just as a taskbar activation would.
         if let Some(window) = state.windows.iter().find(|window| {
-            window.process == "axial" && matches!(window.app.as_str(), "axial" | "axial-settings")
+            window.process == "axial-ui"
+                && matches!(window.app.as_str(), "axial" | "axial-settings")
         }) {
             self.update(Event::WindowActivateRequested(WindowId(window.id)))?;
         }

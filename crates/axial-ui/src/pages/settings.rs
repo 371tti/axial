@@ -1,5 +1,6 @@
 use super::*;
 use anti_webui::core::tree::{NodeId, with_doc};
+use axial_config::AnimationConfig;
 use std::time::{Duration, Instant};
 
 use super::live::Draft;
@@ -539,7 +540,7 @@ fn viewport(draft: Draft) -> Div {
         [Length::Vw(75), Length::Vh(100)],
         [Length::Full; 2],
     ];
-    use axial_wm::InitialPosition::{Avoid, Cascade, Center};
+    use axial_config::InitialPosition::{Avoid, Cascade, Center};
     let positions = [Center, Cascade, Avoid];
     let position = group(
         &["Center", "Cascade", "Avoid overlap"],
@@ -763,7 +764,7 @@ impl Preview {
             let right = self.right.get_untracked();
             let target = if right { 1. } else { 0. };
             if let Some(sample) = animation.sample(start, now) {
-                self.position.set(from + (target - from) * sample.value());
+                self.position.set(from + (target - from) * sample);
                 self.tick(start, from, animation);
             } else {
                 self.position.set(target);

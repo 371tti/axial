@@ -95,7 +95,7 @@ Incremental transfers (INCR) monitor property deletion on the InputOnly window t
 Use the same script for direct builds. Plain `cargo build` omits the fix and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 
 ```sh
-python3 packaging/cargo.py build --locked -p axial
+python3 packaging/cargo.py build --locked -p axial -p axial-ui
 ```
 
 ### Japanese input

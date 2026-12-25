@@ -1,5 +1,5 @@
 use super::*;
-use axial_core::{InputDevice, PhysicalSeat, input_devices, validate_physical_seats};
+use axial_config::{InputDevice, PhysicalSeat, input_devices, validate_physical_seats};
 
 pub(super) fn section(draft: Draft) -> Div {
     let seats = memo(move || draft.get().physical_seats.clone());

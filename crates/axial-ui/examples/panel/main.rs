@@ -2,8 +2,9 @@
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
-use axial_ui::pages::{self, Page, Preferences};
-use axial_wm::command::{Rect, State, Window};
+use axial_config::Config as Preferences;
+use axial_management::{Rect, State, Window};
+use axial_ui::pages::{self, Page};
 
 const EXAMPLES: [&str; 4] = [
     "",
@@ -61,42 +62,19 @@ fn settings_page(name: &str) -> Option<Page> {
 
 fn preview(initial: &str) -> Div {
     if let Some(page) = settings_page(initial) {
-        let devices = axial_core::input_devices(&[]).expect("input inventory");
+        let devices = axial_config::input_devices(&[]).expect("input inventory");
         let shared = devices
             .iter()
             .find(|d| d.keyboard && !d.pointer)
             .map(|d| d.paths.clone())
             .unwrap_or_default();
         let mock = signal(Preferences {
-            gpu: None,
-            outputs: Vec::new(),
-            rotations: Default::default(),
-            decorations: Default::default(),
-            grid: axial_wm::DEFAULT_GRID,
-            ime: pages::Ime::Fcitx5,
-            shell: Vec::new(),
-            shell_helpers: Vec::new(),
-            clipboard_helpers: Vec::new(),
-            xwayland: false,
-            preallocated_seats: 16,
-            mcp_defaults: Default::default(),
-            capture: true,
-            mcp: true,
-            rd_server: None,
-            accent: None,
-            unfocused_border_color: Some(axial_wm::DEFAULT_UNFOCUSED_BORDER_COLOR),
-            window_corner_radius: axial_wm::DEFAULT_CORNER_RADIUS,
-            relative: false,
-            animation: axial_wm::AnimationConfig::default(),
-            initial_size: [axial_wm::Length::Vw(50), axial_wm::Length::Vh(100)],
-            initial_position: Default::default(),
-            thumbnail_fps: None,
             physical_seats: vec![
-                axial_core::PhysicalSeat {
+                axial_config::PhysicalSeat {
                     devices: shared.clone(),
                     ..Default::default()
                 },
-                axial_core::PhysicalSeat {
+                axial_config::PhysicalSeat {
                     name: "Guest".into(),
                     devices: shared
                         .into_iter()
@@ -110,11 +88,7 @@ fn preview(initial: &str) -> Div {
                         .collect(),
                 },
             ],
-            keyboard: Default::default(),
-            terminal: vec!["konsole".into(), "--separate".into()],
-            single_seat_apps: vec![],
-            shortcuts: Default::default(),
-            shaders: Default::default(),
+            ..Default::default()
         });
         return pages::view(signal(page), None, mock.get(), move |change| {
             if let Some((_, new)) = change {

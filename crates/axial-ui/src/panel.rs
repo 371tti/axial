@@ -2,7 +2,7 @@ mod details;
 mod view;
 
 use crate::{
-    config::{Action, Config},
+    config::action,
     editor::{Editor, Line},
     pages,
 };
@@ -10,8 +10,9 @@ use anti_webui::{
     core::{platform::PlatformRequest, tree::with_doc},
     prelude::*,
 };
+use axial_config::wmc::{Action, Config};
+use axial_management::command::{Candidate, complete_command, resolve};
 use axial_management::{Execution, Reply, State, WindowInfo};
-use axial_wm::command::{Candidate, complete_command, resolve};
 use std::{io, rc::Rc, thread};
 
 type Error = Box<dyn std::error::Error>;
@@ -283,7 +284,7 @@ impl Panel {
             return;
         }
         let mods = event.modifiers;
-        let action = self.config.with(|c| c.action(&event.key, mods));
+        let action = self.config.with(|c| action(c, &event.key, mods));
         event.prevent_default();
         if self.pending.get() {
             return;

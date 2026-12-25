@@ -38,7 +38,7 @@ impl<I: Resource, D> Dispatch<I, D, ProtocolState> for Ignore {
 mod activation;
 mod constraints;
 mod decoration;
-pub use decoration::Decorations;
+pub use axial_management::{Decorations, KeyboardConfig};
 mod damage;
 mod dmabuf;
 mod foreign;
@@ -142,68 +142,47 @@ pub struct OutputMode {
     pub refresh_millihz: u32,
 }
 
-#[derive(serde::Serialize, Clone, Debug, PartialEq, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct KeyboardConfig {
-    pub layout: String,
-    pub variant: String,
-    pub model: String,
-    pub options: String,
-    pub repeat_delay_ms: i32,
-    pub repeat_rate: i32,
+fn xkb(config: &KeyboardConfig) -> Result<XkbConfig<'_>, Box<dyn Error>> {
+    if config.repeat_rate < 0 || config.repeat_delay_ms < 0 {
+        return Err("keyboard.repeat_rate and repeat_delay_ms must be nonnegative".into());
+    }
+    if [
+        &config.layout,
+        &config.variant,
+        &config.model,
+        &config.options,
+    ]
+    .into_iter()
+    .any(|s| s.contains('\0'))
+    {
+        return Err("keyboard XKB fields cannot contain NUL".into());
+    }
+    Ok(XkbConfig {
+        layout: &config.layout,
+        variant: &config.variant,
+        model: &config.model,
+        options: Some(config.options.clone()),
+        ..Default::default()
+    })
 }
 
-impl Default for KeyboardConfig {
-    fn default() -> Self {
-        Self {
-            layout: "jp".into(),
-            variant: String::new(),
-            model: "jp106".into(),
-            options: String::new(),
-            repeat_delay_ms: 600,
-            repeat_rate: 25,
-        }
-    }
+pub fn check_keymap(config: &KeyboardConfig) -> Result<(), Box<dyn Error>> {
+    keymap(config).map(drop)
 }
 
-impl KeyboardConfig {
-    fn xkb(&self) -> Result<XkbConfig<'_>, Box<dyn Error>> {
-        if self.repeat_rate < 0 || self.repeat_delay_ms < 0 {
-            return Err("keyboard.repeat_rate and repeat_delay_ms must be nonnegative".into());
-        }
-        if [&self.layout, &self.variant, &self.model, &self.options]
-            .into_iter()
-            .any(|s| s.contains('\0'))
-        {
-            return Err("keyboard XKB fields cannot contain NUL".into());
-        }
-        Ok(XkbConfig {
-            layout: &self.layout,
-            variant: &self.variant,
-            model: &self.model,
-            options: Some(self.options.clone()),
-            ..Default::default()
-        })
-    }
-
-    pub fn check_keymap(&self) -> Result<(), Box<dyn Error>> {
-        self.keymap().map(drop)
-    }
-
-    fn keymap(&self) -> Result<xkb::Keymap, Box<dyn Error>> {
-        let cfg = self.xkb()?;
-        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-        xkb::Keymap::new_from_names(
-            &context,
-            cfg.rules,
-            cfg.model,
-            cfg.layout,
-            cfg.variant,
-            cfg.options,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )
-        .ok_or_else(|| "failed to compile the configured XKB keymap".into())
-    }
+fn keymap(config: &KeyboardConfig) -> Result<xkb::Keymap, Box<dyn Error>> {
+    let cfg = xkb(config)?;
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    xkb::Keymap::new_from_names(
+        &context,
+        cfg.rules,
+        cfg.model,
+        cfg.layout,
+        cfg.variant,
+        cfg.options,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )
+    .ok_or_else(|| "failed to compile the configured XKB keymap".into())
 }
 
 const MAX_CLIENTS: usize = 256;
@@ -625,7 +604,7 @@ impl WaylandControl {
         routing::register_single_seat(&handle, seat.global().expect("published seat"));
         ime::register(&handle);
         let keyboard =
-            seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
+            seat.add_keyboard(xkb(config)?, config.repeat_delay_ms, config.repeat_rate)?;
         let pointer = seat.add_pointer();
         let primary_selection = PrimarySelectionState::new::<ProtocolState>(&handle);
         let ext_control = ext_data_control::DataControlState::new::<ProtocolState, _>(
@@ -835,7 +814,7 @@ impl WaylandControl {
         config: &KeyboardConfig,
     ) -> Result<usize, Box<dyn Error>> {
         let mut seat = self.state.seats.new_wl_seat(&self.state.display, name);
-        seat.add_keyboard(config.xkb()?, config.repeat_delay_ms, config.repeat_rate)?;
+        seat.add_keyboard(xkb(config)?, config.repeat_delay_ms, config.repeat_rate)?;
         seat.add_pointer();
         self.inputs.push(seat);
         Ok(self.inputs.len() - 1)
@@ -905,11 +884,11 @@ impl WaylandControl {
         map.repeat_delay_ms = next.repeat_delay_ms;
         if map != *next {
             // Freeze the compiled keymap before updating any Seat.
-            let text = next.keymap()?.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+            let text = keymap(next)?.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
             for (i, keyboard) in keyboards().enumerate() {
                 if let Err(error) = keyboard.set_keymap_from_string(&mut self.state, text.clone()) {
                     for previous in keyboards().take(i) {
-                        previous.set_xkb_config(&mut self.state, old.xkb()?)?;
+                        previous.set_xkb_config(&mut self.state, xkb(old)?)?;
                     }
                     return Err(error.into());
                 }

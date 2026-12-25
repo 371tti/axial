@@ -14,6 +14,16 @@
 2. `dev` への push で両方が通り、検証したコミットがまだ `dev` の先頭なら、CI が `master` を同じコミットまで早送りします。分岐していたら更新を止めます。`master` の変更を `dev` に統合して再検証してください。
 3. [リリース](../../../.github/workflows/release.yml)は `master` 上のルート `Cargo.toml` の `[workspace.package]` にある `version` を確認します。同じバージョンの GitHub Release があれば既存の配布物を維持します。新しいバイナリを配布するときは `dev` でこの値と `Cargo.lock` を更新します。全クレートがこのバージョンを継承します。
 
+## 本体と UI のビルド
+
+リポジトリのルートで次を実行すると、`axial` と `axial-ui` が同じディレクトリに生成されます。WMC、設定画面、情報画面を使うには両方が必要です。
+
+```bash
+python3 packaging/cargo.py build --locked
+```
+
+UI だけを変更した場合は `cargo build --locked -p axial-ui` で更新できます。設定型やコマンド解析を変更した場合は両方をビルドしてください。
+
 ## 自動検証
 
 リポジトリのルートで実行します。通常のビルド環境と Python 3 が必要です。ケースと性能計測には PyYAML（Arch Linux では `python-yaml`）と Vulkan GPU を使います。Zenity がない環境ではウィンドウのリサイズ例とズーム計測をスキップします。

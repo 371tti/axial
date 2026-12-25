@@ -1,23 +1,21 @@
 use std::{error::Error, ffi::OsString};
 
-pub use axial_wl::{Connector, Decorations, KeyboardConfig, ToplevelRequest};
+pub use axial_config::PhysicalSeat;
+pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest, check_keymap};
 pub use smithay::utils::Transform as OutputTransform;
 
 pub use axial_renderer::{
     BezierSample, Decoration, FADE_SHADER, GRID_SHADER, ShaderId, ShaderSource,
 };
 pub use desktop::{DesktopView, WindowSnapshot};
-pub use input::vt_number;
-pub use output::{GpuChoice, OutputConfig, gpu_choices, list_gpus, probe};
+pub use draw::SurfaceBounds;
+pub use output::{OutputConfig, display_choices, list_gpus, probe};
 pub use runtime::{Appearance, LiveSettings, Options, Reload, run};
 
 mod desktop;
 mod draw;
-pub use draw::SurfaceBounds;
 mod input;
 mod output;
-mod physical;
-pub use physical::{InputDevice, PhysicalSeat, input_devices, validate_physical_seats};
 mod runtime;
 mod stats;
 

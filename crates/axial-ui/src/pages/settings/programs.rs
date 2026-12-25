@@ -1,7 +1,7 @@
 //! Keep partial commands and key changes in the dialog until they form one valid edit.
 use super::*;
 use anti_webui_md3e::components::{TextFieldStyle, dialog, outlined_text_field};
-use axial_wm::{KeyAction, Media};
+use axial_config::{KeyAction, Media};
 
 const MEDIA: [(Media, &str); 10] = [
     (Media::VolumeUp, "Volume up"),
@@ -331,12 +331,12 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                 draft,
                 "Application title bars",
                 "Ask applications to draw their own window decorations.",
-                |p| p.decorations == axial_core::Decorations::Client,
+                |p| p.decorations == axial_config::Decorations::Client,
                 |p, on| {
                     p.decorations = if on {
-                        axial_core::Decorations::Client
+                        axial_config::Decorations::Client
                     } else {
-                        axial_core::Decorations::None
+                        axial_config::Decorations::None
                     }
                 },
             )));

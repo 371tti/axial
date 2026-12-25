@@ -1,0 +1,22 @@
+[package]
+name = "axial-config"
+version.workspace = true
+edition.workspace = true
+
+[features]
+yaml = ["dep:dirs", "dep:serde-saphyr"]
+edit = ["yaml", "dep:serde_json", "dep:tempfile", "dep:yaml-edit"]
+
+[dependencies]
+axial-management.workspace = true
+dbus.workspace = true
+dirs = { workspace = true, optional = true }
+serde.workspace = true
+serde-saphyr = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+udev = "0.9"
+yaml-edit = { version = "0.3.6", default-features = false, optional = true }
+
+[lints]
+workspace = true

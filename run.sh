@@ -4,7 +4,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 # ./run.sh [OUTPUT [HZ [SECONDS]]]  または  ./run.sh --headless 1280x720 --agent alice ...
 # 先頭がオプションなら、検証や任意のクライアント起動用にそのまま Axial へ渡す。
-if [[ ${1:-} != -* && ${1:-} != wmc ]]; then
+if [[ ! ${1:-} =~ ^(-|wmc$|settings$|info$) ]]; then
     args=()
     if (( $# )); then args+=(--output "$1"); shift; fi
     if [[ $# -gt 0 && $1 != -* ]]; then
@@ -23,13 +23,13 @@ if [[ ${AXIAL_VALIDATION:-0} == 1 ]]; then
     export VK_LAYER_VALIDATE_SYNC=1
 fi
 
-python3 packaging/cargo.py build --locked -p axial -p axial-rd-server -p axial-mcp
+python3 packaging/cargo.py build --locked -p axial -p axial-ui -p axial-rd-server -p axial-mcp
 launch=("${CARGO_TARGET_DIR:-target}/debug/axial")
 # Keep D-Bus activation local to Axial even if another desktop owns the user bus.
 for arg in "$@"; do
     case $arg in
         --) break ;;
-        wmc|--list-gpus|--probe|--probe=*|--check-config|--print-config|--help|-h|--version|-V) exec "${launch[@]}" "$@" ;;
+        wmc|settings|info|--list-gpus|--probe|--probe=*|--check-config|--print-config|--help|-h|--version|-V) exec "${launch[@]}" "$@" ;;
     esac
 done
 if [[ -x /usr/bin/grim || -x /usr/lib/xdg-desktop-portal-wlr ]]; then set -- --screencopy "$@"; fi

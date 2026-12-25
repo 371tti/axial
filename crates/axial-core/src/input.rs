@@ -1,3 +1,5 @@
+use axial_management::keys::vt_number;
+
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -47,15 +49,6 @@ pub(super) struct Input {
 struct KeyRepeat {
     key: Keycode,
     next: Instant,
-}
-
-// XKB uses evdev + 8. F11 and F12 follow the numeric keypad.
-pub fn vt_number(code: u32) -> Option<i32> {
-    match code {
-        67..=76 => Some(code as i32 - 66),
-        95..=96 => Some(code as i32 - 84),
-        _ => None,
-    }
 }
 
 impl Input {

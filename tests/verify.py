@@ -138,7 +138,7 @@ def suite(kind, args):
         if missing:
             raise SystemExit(f"Missing from baseline: {', '.join(sorted(missing))}")
     if kind != "basic":
-        cmd = [sys.executable, "packaging/cargo.py", "build", "--locked", "-p", "axial", "-p", "axial-wl",
+        cmd = [sys.executable, "packaging/cargo.py", "build", "--locked", "-p", "axial", "-p", "axial-ui", "-p", "axial-wl",
                "--bins", "--example", "wayland_check"]
         if kind == "bench":
             cmd.append("--release")
