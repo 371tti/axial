@@ -21,8 +21,8 @@ use smithay::{
     wayland::{
         compositor::{get_parent, get_role, with_states},
         shell::xdg::{
-            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
-            XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE, XdgShellHandler, XdgShellState,
+            PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XDG_POPUP_ROLE,
+            XDG_TOPLEVEL_ROLE, XdgShellHandler, XdgShellState,
         },
     },
 };
@@ -54,7 +54,7 @@ impl smithay::wayland::xdg_system_bell::XdgSystemBellHandler for ProtocolState {
 impl smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler for ProtocolState {}
 impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for ProtocolState {}
 
-pub(super) fn root_surface(mut surface: WlSurface) -> WlSurface {
+pub fn root_surface(mut surface: WlSurface) -> WlSurface {
     while let Some(parent) = get_parent(&surface) {
         surface = parent;
     }
@@ -467,10 +467,6 @@ impl XdgShellHandler for ProtocolState {
             surface.wl_surface().clone(),
             ToplevelRequest::Minimized(true),
         ));
-    }
-
-    fn ack_configure(&mut self, surface: WlSurface, _: Configure) {
-        self.events.push_back(WlEvent::ConfigureAck(surface));
     }
 
     fn parent_changed(&mut self, surface: ToplevelSurface) {

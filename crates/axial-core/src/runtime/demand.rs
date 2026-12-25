@@ -54,7 +54,7 @@ impl<W: WindowManager> Runtime<W> {
         now: Instant,
         plans: &mut Plans,
     ) -> Result<()> {
-        let damage = std::mem::take(&mut self.desktop.dirty);
+        let mut damage = std::mem::take(&mut self.desktop.dirty);
         if damage.is_empty() {
             return Ok(());
         }
@@ -64,25 +64,22 @@ impl<W: WindowManager> Runtime<W> {
         if damage.intersects(Damage::CURSOR | Damage::OUTPUT) {
             self.update_cursor_motions(now);
         }
+        let all_windows = damage.intersects(Damage::OUTPUT | Damage::TREE);
+        if damage.contains(Damage::TREE) {
+            damage = (damage - Damage::TREE) | Damage::SURFACE;
+        }
         if self.control.window_capture_enabled() {
             let changed: HashSet<_> = self
                 .desktop
                 .changed
                 .iter()
                 .filter(|s| s.is_alive())
-                .map(|s| {
-                    let mut node = s.clone();
-                    while let Some(parent) = smithay::wayland::compositor::get_parent(&node) {
-                        node = parent;
-                    }
-                    node
-                })
+                .cloned()
+                .map(axial_wl::root_surface)
                 .collect();
             for (&id, top) in &self.desktop.windows {
                 let root = top.wl_surface();
-                let update = damage.contains(Damage::OUTPUT)
-                    || changed.contains(root)
-                    || (damage.contains(Damage::SURFACE) && changed.is_empty());
+                let update = all_windows || changed.contains(root);
                 if update && let Some(g) = self.desktop.geometry(root) {
                     self.control.update_window_source(root, id.get(), g.size());
                 }
@@ -96,30 +93,31 @@ impl<W: WindowManager> Runtime<W> {
         }
         let mut affected = Vec::new();
         for (&id, view) in &self.desktop.views {
-            let output = self.desktop.output_for(id);
-            let source = output.map_or(CaptureSource::Virtual(id), CaptureSource::Physical);
+            let source = self.desktop.capture_source(id);
+            let output = source.physical();
             if output.is_none()
                 && !self.control.capture_in_use(source)
                 && !self.controls.pending(id)
             {
                 continue;
             }
+            let previous = self.control.visible(source);
+            let changed = damage.contains(Damage::OUTPUT)
+                || previous.is_none_or(|s| s.affected(&self.desktop.changed));
+            let matches = |list: &DrawList, overlay| {
+                previous == Some(&list.surfaces)
+                    && view
+                        .scene
+                        .composition
+                        .matches(&list.items, list.cursor_start, overlay)
+            };
             if self.control.locked()
                 && let Some(i) = output
             {
-                let list = self.draw_lock(i);
-                if damage.contains(Damage::OUTPUT)
-                    || view.scene.affected(&self.desktop.changed)
-                    || !view.scene.matches(&list, false)
-                {
-                    screens[i].dirty = true;
-                }
+                screens[i].dirty |= changed || !matches(&self.draw_lock(i), false);
                 continue;
             }
-            if !damage.contains(Damage::OUTPUT)
-                && !view.scene.affected(&self.desktop.changed)
-                && !output.is_some_and(|i| screens[i].dirty)
-            {
+            if !changed && !output.is_some_and(|i| screens[i].dirty) {
                 let plan = plans.entry(id).or_insert_with(|| self.prepare(id, now));
                 if !plan.layout.next_frame {
                     let start = self.renderer.timing().map(|_| Instant::now());
@@ -128,9 +126,8 @@ impl<W: WindowManager> Runtime<W> {
                         || self.control.captures_cursors(source);
                     let list = self.draw_viewport(&plan.layout, id, cursor, now)?;
                     let overlay = view.stats.is_some() && self.stats_csv.is_none();
-                    let unchanged = !list.next_frame
-                        && !list.cursor_animation
-                        && view.scene.matches(&list, overlay);
+                    let unchanged =
+                        !list.next_frame && !list.cursor_animation && matches(&list, overlay);
                     plan.draw = Some((list, start.map(|s| s.elapsed())));
                     if unchanged {
                         continue;
@@ -197,8 +194,12 @@ impl<W: WindowManager> Runtime<W> {
         }
         let refresh = |hz: u32| Duration::from_nanos(1_000_000_000_000 / u64::from(hz));
         let mut clocks = HashMap::new();
-        for (&id, view) in &self.desktop.views {
-            let output = self.desktop.output_for(id);
+        for &id in self.desktop.views.keys() {
+            let source = self.desktop.capture_source(id);
+            let Some(visible) = self.control.visible(source) else {
+                continue;
+            };
+            let output = source.physical();
             let (hz, busy) = if let Some(i) = output {
                 if !active_outputs || !self.desktop.outputs[i].connected {
                     continue;
@@ -213,7 +214,6 @@ impl<W: WindowManager> Runtime<W> {
                     screen.dirty || rendering || screen.flip.is_some(),
                 )
             } else {
-                let source = CaptureSource::Virtual(id);
                 let pending = self.controls.pending(id);
                 if !pending && !self.control.waiting_for_copy(source) {
                     continue;
@@ -230,21 +230,19 @@ impl<W: WindowManager> Runtime<W> {
                 )
             };
             let period = refresh(hz);
-            for (set, normal) in [(&view.scene.normal, true), (&view.scene.previews, false)] {
-                for surface in set {
-                    let clock = clocks.entry(surface).or_insert(Clock {
-                        period,
-                        normal,
-                        busy,
-                    });
-                    clock.normal |= normal;
-                    if output.is_some() && schedule.physical.insert(surface.clone()) {
-                        clock.period = period;
-                        clock.busy = busy;
-                    } else if output.is_some() || !schedule.physical.contains(surface) {
-                        clock.period = clock.period.min(period);
-                        clock.busy |= busy;
-                    }
+            for (surface, normal) in visible.with_visibility() {
+                let clock = clocks.entry(surface).or_insert(Clock {
+                    period,
+                    normal,
+                    busy,
+                });
+                clock.normal |= normal;
+                if output.is_some() && schedule.physical.insert(surface.clone()) {
+                    clock.period = period;
+                    clock.busy = busy;
+                } else if output.is_some() || !schedule.physical.contains(surface) {
+                    clock.period = clock.period.min(period);
+                    clock.busy |= busy;
                 }
             }
         }
@@ -257,11 +255,15 @@ impl<W: WindowManager> Runtime<W> {
             if clocks.contains_key(&surface) {
                 continue;
             }
-            let Some(view) = self.desktop.views.get(&id) else {
+            if !self.desktop.views.contains_key(&id) {
                 continue;
-            };
+            }
             let mut period = refresh(screens[0].mode.refresh_millihz);
-            if view.scene.previews.contains(&surface) {
+            if self
+                .control
+                .visible(self.desktop.capture_source(id))
+                .is_some_and(|v| v.previews.contains(&surface))
+            {
                 let Some(limit) = interval else { continue };
                 period = period.max(limit);
             }

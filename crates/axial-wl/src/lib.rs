@@ -12,10 +12,10 @@ pub use kms::{
     probe_scanout,
 };
 pub use wayland::{
-    BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent,
+    BufferUpdate, CaptureSource, ClientInfo, ClientRole, Decorations, DmabufContent, FrameSurfaces,
     KeyboardConfig, OutputMode, RouteChange, SharedDevices, ShmContent, ShmFormat, SurfaceCommit,
     Toplevel, ToplevelIcon, ToplevelRequest, WaylandControl, WlEvent, accepts_layer_input,
-    surface_position,
+    root_surface, surface_position,
 };
 
 pub fn input_backend(session: &LibSeatSession) -> Result<LibinputInputBackend, &'static str> {

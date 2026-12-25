@@ -143,21 +143,17 @@ impl WindowManager for FixedLayout {
             camera,
             render_camera: camera,
             items: desktop
-                .windows()
-                .filter(|w| w.mapped)
-                .map(|w| {
+                .mapped_windows()
+                .map(|(window, size)| {
                     LayoutItem::Window(WindowPlacement {
-                        window: w.id,
+                        window,
                         accepts_input: true,
                         scale_to_fit: true,
                         outline: None,
                         corners: Default::default(),
                         origin: [X + 4, -X - 3],
                         fractional_offset: [0., 0.75],
-                        size: w
-                            .size
-                            .expect("mapped test window has a layout size")
-                            .map(|n| f64::from(n) * 2.),
+                        size: size.map(|n| f64::from(n) * 2.),
                         transition: None,
                         effect: Default::default(),
                     })
@@ -1348,7 +1344,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .wm
         .layout(&server.desktop.view(&server.control), Instant::now());
     let list = server.desktop.draw(&layout)?;
-    assert_eq!(list.visible.len(), 2);
+    assert_eq!(list.surfaces.normal.len(), 2);
     file.write_all_at(&[0; 240], 0)?;
     let pixels = server.renderer.render_offscreen(
         &mut source_state,
@@ -2097,7 +2093,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     cursor.attach(None, 0, 0);
     cursor.commit();
     sync(&mut client, &mut server)?;
-    assert_eq!(server.desktop.draw(&layout)?.visible.len(), 2);
+    assert_eq!(server.desktop.draw(&layout)?.surfaces.normal.len(), 2);
     cursor.attach(Some(&pair), 0, 0);
     cursor.commit();
     sync(&mut client, &mut server)?;
@@ -2257,7 +2253,15 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .pending_size(hit_window),
         Some([6, 3])
     );
-    server.control.begin_frame(0, list.visible.clone());
+    let begin = |server: &mut Runtime<FixedLayout>, surfaces| {
+        server.control.begin_frame(
+            CaptureSource::Physical(0),
+            surfaces,
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+    };
+    begin(&mut server, list.surfaces.clone());
     server.desktop.dirty = Damage::empty();
     root.frame(&qh, 2);
     root.commit();
@@ -2279,16 +2283,23 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(std::time::Duration::from_millis(123)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [(1, 123)]);
-    assert!(server.control.callbacks_requested(&list.visible));
-    server.control.begin_frame(0, list.visible.clone());
+    // A window copy cannot consume the callbacks reserved by the physical output.
+    server.control.begin_frame(
+        CaptureSource::Window(id.get()),
+        list.surfaces.clone(),
+        &list.surfaces.normal,
+        &HashSet::new(),
+    );
+    assert!(list.surfaces.callbacks_requested());
+    begin(&mut server, list.surfaces.clone());
     server.control.finish_frame(0, None);
-    assert!(server.control.callbacks_requested(&list.visible));
-    server.control.begin_frame(0, HashSet::new());
+    assert!(list.surfaces.callbacks_requested());
+    begin(&mut server, Default::default());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(124)));
-    assert!(server.control.callbacks_requested(&list.visible));
-    server.control.begin_frame(0, list.visible.clone());
+    assert!(list.surfaces.callbacks_requested());
+    begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(125)));
@@ -2325,7 +2336,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     sync(&mut client, &mut server)?;
     assert!(submit(&mut server, back, Some(Front::Reuse(front)))?);
     wait_gpu(&mut server.renderer)?;
-    server.control.begin_frame(0, list.visible.clone());
+    begin(&mut server, list.surfaces.clone());
     server.control.queue_flip(0);
     server
         .control
@@ -2344,20 +2355,32 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.commit();
     sync(&mut client, &mut server)?;
     let preview = HashSet::from([list
-        .visible
+        .surfaces
+        .normal
         .iter()
         .find(|s| server.desktop.id(s) == hit.window)
         .expect("hit window is visible in the preview")
         .clone()]);
-    server.control.begin_frame(0, HashSet::new());
-    server.control.begin_previews(0, &preview, &HashSet::new());
+    begin(
+        &mut server,
+        axial_wl::FrameSurfaces {
+            previews: preview.clone(),
+            ..Default::default()
+        },
+    );
     server
         .control
         .finish_frame(0, Some(Duration::from_millis(3001)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.feedback.last(), Some(&(3, Some((1_000_000, 0)))));
-    assert!(server.control.callbacks_requested(&preview));
-    server.control.begin_frame(0, list.visible.clone());
+    assert!(
+        server
+            .control
+            .visible(CaptureSource::Physical(0))
+            .expect("submitted preview")
+            .callbacks_requested()
+    );
+    begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(Duration::from_millis(3002)));
@@ -2368,13 +2391,6 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     // presentation. Advance the scheduler's clock, not the test's wall clock.
     let mut screens = [Screen::new(MODE, TARGETS)];
     screens[0].dirty = false;
-    server
-        .desktop
-        .views
-        .get_mut(&0)
-        .expect("primary")
-        .scene
-        .remember(&list);
     let start = Instant::now();
     root.frame(&qh, 4);
     root.commit();
@@ -2396,11 +2412,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         readback: None,
     });
     server.callbacks(&screens, deadline, None, true);
-    assert!(server.control.callbacks_requested(&preview));
+    assert!(list.surfaces.callbacks_requested());
     screens[0].flip = None;
     let idle = server.callbacks(&screens, deadline, None, true);
     assert!(idle.wake.is_none() && idle.due.is_empty());
-    assert!(!screens[0].dirty && !server.control.callbacks_requested(&preview));
+    assert!(!screens[0].dirty && !list.surfaces.callbacks_requested());
     server.callbacks(&screens, deadline + period, None, true);
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames.iter().filter(|(id, _)| *id == 4).count(), 1);
@@ -2453,7 +2469,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     root.attach(None, 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;
-    assert!(server.desktop.draw(&layout)?.visible.is_empty());
+    assert!(server.desktop.draw(&layout)?.surfaces.normal.is_empty());
 
     // The detached tree still renders the same pixels but cannot receive
     // input, frame callbacks or presentation feedback.
@@ -2469,7 +2485,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .expect("closed window snapshot is available to the layout test"),
     ));
     let after = server.desktop.draw(&layout)?;
-    assert!(after.visible.is_empty() && after.previews.is_empty());
+    assert!(after.surfaces == Default::default());
     assert!(server.desktop.hit(&layout, None)?.is_none());
     assert_eq!(
         pixels,

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use axial_core::{
     BezierSample, Camera, DesktopView, Effect, LayoutItem, Outline, ShaderId, WindowPlacement,
-    WindowSnapshot, WindowTransition,
+    WindowSnapshot, WindowTransition, WmResponse,
 };
 use serde::Deserialize;
 
@@ -257,7 +257,12 @@ impl Viewport {
 }
 
 impl AxialWm {
-    pub(super) fn start_view(&mut self, desktop: &DesktopView<'_>) -> &mut Viewport {
+    pub(super) fn start_view(
+        &mut self,
+        desktop: &DesktopView<'_>,
+        out: &mut WmResponse,
+    ) -> &mut Viewport {
+        out.redraw = true;
         let now = Instant::now();
         let view = self
             .views
@@ -548,7 +553,7 @@ impl Window {
         let content = if let Some(snapshot) = snapshot {
             snapshot.size
         } else {
-            let committed = desktop.window(self.id)?.size?;
+            let committed = desktop.window_size(self.id)?;
             desktop.pending_size(self.id).unwrap_or(committed)
         };
         let corners = axial_core::Corners {

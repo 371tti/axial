@@ -45,7 +45,8 @@ use smithay::{
 };
 
 use super::{
-    ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent, reject,
+    CaptureSource, ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent,
+    reject,
 };
 mod children;
 use super::damage;
@@ -189,6 +190,12 @@ struct Changes {
     transform: Option<wl_output::Transform>,
 }
 
+fn with_pending<T>(surface: &WlSurface, f: impl FnOnce(&mut Changes) -> T) -> T {
+    with_states(surface, |states| {
+        f(states.cached_state.get::<Changes>().pending())
+    })
+}
+
 impl Changes {
     fn notify(&mut self, callbacks: Vec<FrameCallback>, now: Instant, time: Duration) {
         self.last_done = Some(now);
@@ -203,11 +210,10 @@ impl Cacheable for Changes {
         if self.explicit.is_none() {
             return Self::default();
         }
-        if let BufferUpdate::Content(content) = &self.buffer {
-            content.committed();
-        }
-        if let BufferUpdate::Dmabuf(content) = &self.buffer {
-            content.committed();
+        match &self.buffer {
+            BufferUpdate::Content(shm) => shm.committed(),
+            BufferUpdate::Dmabuf(dmabuf) => dmabuf.committed(),
+            BufferUpdate::Unchanged | BufferUpdate::Detached => {}
         }
         mem::take(self)
     }
@@ -358,16 +364,14 @@ impl CompositorHandler for ProtocolState {
             } else {
                 None
             };
-            let mut changed = mem::take(&mut changes.changed);
+            let changed = mem::take(&mut changes.changed);
             let alpha = states
                 .cached_state
                 .get::<AlphaModifierSurfaceCachedState>()
                 .current()
                 .multiplier_f32()
                 .unwrap_or(1.0);
-            if info.alpha_multiplier.replace(alpha) != alpha {
-                changed = true;
-            }
+            let changed = info.alpha_multiplier.replace(alpha) != alpha || changed;
             let regions = |region: Option<&RegionAttributes>| {
                 region
                     .zip(size)
@@ -499,23 +503,16 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 y,
                 width,
                 height,
+            } => {
+                return with_pending(surface, |c| c.damage.surface.add(x, y, width, height));
             }
-            | Request::DamageBuffer {
+            Request::DamageBuffer {
                 x,
                 y,
                 width,
                 height,
             } => {
-                let buffer = matches!(request, Request::DamageBuffer { .. });
-                with_states(surface, |states| {
-                    states
-                        .cached_state
-                        .get::<Changes>()
-                        .pending()
-                        .damage
-                        .add(buffer, x, y, width, height);
-                });
-                return;
+                return with_pending(surface, |c| c.damage.buffer.add(x, y, width, height));
             }
             Request::Attach { buffer, x, y } => {
                 if surface.version() >= 5 && (x != 0 || y != 0) {
@@ -553,15 +550,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             }
             Request::Frame { callback } => {
                 let callback = init.init(callback, smithay::wayland::GlobalData);
-                with_states(surface, |states| {
-                    states
-                        .cached_state
-                        .get::<Changes>()
-                        .pending()
-                        .callbacks
-                        .push(FrameCallback(callback));
-                });
-                return;
+                return with_pending(surface, |c| c.callbacks.push(FrameCallback(callback)));
             }
             Request::Offset { x, y } => {
                 with_states(surface, |states| {
@@ -578,17 +567,11 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             // commit. Publish client attributes only on the child's own commit.
             Request::SetInputRegion { region } => {
                 let input = region.as_ref().map(get_region_attributes);
-                with_states(surface, |states| {
-                    states.cached_state.get::<Changes>().pending().input = Some(input);
-                });
-                return;
+                return with_pending(surface, |c| c.input = Some(input));
             }
             Request::SetOpaqueRegion { region } => {
                 let opaque = region.as_ref().map(get_region_attributes);
-                with_states(surface, |states| {
-                    states.cached_state.get::<Changes>().pending().opaque = Some(opaque);
-                });
-                return;
+                return with_pending(surface, |c| c.opaque = Some(opaque));
             }
             Request::SetBufferScale { scale } => {
                 if scale <= 0 {
@@ -596,10 +579,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         .post_error(wl_surface::Error::InvalidScale, "non-positive buffer scale");
                     return;
                 }
-                with_states(surface, |states| {
-                    states.cached_state.get::<Changes>().pending().scale = Some(scale);
-                });
-                return;
+                return with_pending(surface, |c| c.scale = Some(scale));
             }
             Request::SetBufferTransform { transform } => {
                 let WEnum::Value(transform) = transform else {
@@ -609,22 +589,16 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                     );
                     return;
                 };
-                with_states(surface, |states| {
-                    states.cached_state.get::<Changes>().pending().transform = Some(transform);
-                });
-                return;
+                return with_pending(surface, |c| c.transform = Some(transform));
             }
             Request::Commit => {
                 let Some(slot) = pending_slot(surface) else {
                     return;
                 };
                 if let Some(sync) = &mut state.sync {
-                    let Ok(barrier) = with_states(surface, |states| {
-                        sync.commit(
-                            surface,
-                            &mut states.cached_state.get::<Changes>().pending().buffer,
-                        )
-                    }) else {
+                    let Ok(barrier) =
+                        with_pending(surface, |c| sync.commit(surface, &mut c.buffer))
+                    else {
                         return;
                     };
                     if let Some(barrier) = barrier {
@@ -714,65 +688,132 @@ pub(super) struct Frames {
     virtual_output: Option<Output>,
 }
 
-impl WaylandControl {
-    pub fn callbacks_requested(&self, surfaces: &HashSet<WlSurface>) -> bool {
-        surfaces.iter().any(|surface| {
-            surface.is_alive()
-                && with_states(surface, |states| {
-                    !states
-                        .cached_state
-                        .get::<Changes>()
-                        .current()
-                        .callbacks
-                        .is_empty()
+/// Membership of the last submitted frame. Only normal surfaces enter wl_output.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FrameSurfaces {
+    pub normal: HashSet<WlSurface>,
+    pub previews: HashSet<WlSurface>,
+}
+
+impl FrameSurfaces {
+    /// Visit normal surfaces first so a preview cannot throttle the same content.
+    pub fn with_visibility(&self) -> impl Iterator<Item = (&WlSurface, bool)> {
+        self.normal
+            .iter()
+            .map(|s| (s, true))
+            .chain(self.previews.iter().map(|s| (s, false)))
+    }
+
+    pub fn affected(&self, changed: &HashSet<WlSurface>) -> bool {
+        !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
+    }
+
+    pub fn callbacks_requested(&self) -> bool {
+        self.any_pending(|c| !c.callbacks.is_empty())
+    }
+
+    pub fn presentation_requested(&self) -> bool {
+        self.any_pending(|c| !c.feedback.callbacks.is_empty())
+    }
+
+    fn any_pending(&self, pending: impl Fn(&Changes) -> bool) -> bool {
+        self.normal.iter().chain(&self.previews).any(|s| {
+            s.is_alive()
+                && with_states(s, |states| {
+                    pending(states.cached_state.get::<Changes>().current())
                 })
         })
     }
+}
 
-    pub fn presentation_requested<'a>(mut surfaces: impl Iterator<Item = &'a WlSurface>) -> bool {
-        surfaces.any(|s| {
-            with_states(s, |states| {
-                !states
-                    .cached_state
-                    .get::<Changes>()
-                    .current()
-                    .feedback
-                    .callbacks
-                    .is_empty()
-            })
-        })
+impl ProtocolState {
+    fn output_membership(&mut self, output: &Output, surface: &WlSurface, entered: bool) {
+        if entered {
+            output.enter(surface);
+        } else {
+            output.leave(surface);
+        }
+        if let Some(top) = self.foreign_toplevel_handles.get_mut(&surface.id()) {
+            top.output_changed(output, entered);
+        }
+    }
+}
+
+impl WaylandControl {
+    pub fn visible(&self, source: CaptureSource) -> Option<&FrameSurfaces> {
+        self.visible.get(&source)
     }
 
-    pub fn begin_frame(&mut self, output: usize, visible: HashSet<WlSurface>) {
-        let frames = &mut self.frames[output];
+    pub fn begin_frame(
+        &mut self,
+        source: CaptureSource,
+        surfaces: FrameSurfaces,
+        physical: &HashSet<WlSurface>,
+        due: &HashSet<WlSurface>,
+    ) {
+        let frames = &mut self.frames[source.output()];
         assert!(
             frames.submitted.is_empty(),
             "only one submission is supported"
         );
-        Self::collect_callbacks(&mut frames.submitted, visible.iter(), true, |_| true);
-        if self.state.output_globals[output].is_some() {
-            self.update_membership(self.state.outputs[output].clone(), visible);
+        let present = !matches!(source, CaptureSource::Window(_));
+        for (surface, normal) in surfaces.with_visibility() {
+            // Copies leave callbacks awaiting a physical page flip alone.
+            if source.physical().is_none() && physical.contains(surface) {
+                continue;
+            }
+            with_states(surface, |states| {
+                let mut changes = states.cached_state.get::<Changes>();
+                let current = changes.current();
+                // Only frame callbacks are throttled. Feedback follows the exact commit.
+                let take = !current.callbacks.is_empty() && (normal || due.contains(surface));
+                if take || (present && !current.feedback.callbacks.is_empty()) {
+                    frames.submitted.push(Submitted {
+                        surface: surface.clone(),
+                        revision: current.revision,
+                        callbacks: if take {
+                            mem::take(&mut current.callbacks)
+                        } else {
+                            Vec::new()
+                        },
+                        feedback: if present {
+                            mem::take(&mut current.feedback)
+                        } else {
+                            Feedback::default()
+                        },
+                    });
+                }
+            });
+        }
+
+        let monitor = match source {
+            CaptureSource::Window(_) => return,
+            CaptureSource::Physical(i) => self.state.output_globals[i]
+                .as_ref()
+                .map(|_| self.state.outputs[i].clone()),
+            CaptureSource::Virtual(id) => {
+                frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
+                frames.virtual_output.clone()
+            }
+        };
+        let frame = self.visible.entry(source).or_default();
+        let previous = mem::replace(frame, surfaces);
+        if let Some(monitor) = monitor {
+            let current = &frame.normal;
+            for surface in previous.normal.difference(current) {
+                self.state.output_membership(&monitor, surface, false);
+            }
+            for surface in current.difference(&previous.normal) {
+                self.state.output_membership(&monitor, surface, true);
+            }
         }
     }
 
-    pub(super) fn update_membership(&mut self, monitor: Output, visible: HashSet<WlSurface>) {
-        let previous = self.visible.remove(&monitor).unwrap_or_default();
-        for (surface, entered) in previous
-            .difference(&visible)
-            .map(|s| (s, false))
-            .chain(visible.difference(&previous).map(|s| (s, true)))
-        {
-            if entered {
-                monitor.enter(surface);
-            } else {
-                monitor.leave(surface);
+    pub(super) fn leave_output(&mut self, source: CaptureSource, monitor: &Output) {
+        if let Some(previous) = self.visible.remove(&source) {
+            for surface in previous.normal {
+                self.state.output_membership(monitor, &surface, false);
             }
-            if let Some(top) = self.state.foreign_toplevel_handles.get_mut(&surface.id()) {
-                top.output_changed(&monitor, entered);
-            }
-        }
-        if !visible.is_empty() {
-            self.visible.insert(monitor, visible);
         }
     }
 
@@ -806,94 +847,6 @@ impl WaylandControl {
             let callbacks = mem::take(&mut current.callbacks);
             current.notify(callbacks, now, at);
         });
-    }
-
-    pub fn begin_previews(
-        &mut self,
-        output: usize,
-        previews: &HashSet<WlSurface>,
-        due: &HashSet<WlSurface>,
-    ) {
-        Self::collect_callbacks(
-            &mut self.frames[output].submitted,
-            previews.iter(),
-            true,
-            |s| due.contains(s),
-        );
-    }
-
-    pub fn begin_virtual_frame(
-        &mut self,
-        id: usize,
-        visible: HashSet<WlSurface>,
-        previews: &HashSet<WlSurface>,
-        physical: &HashSet<WlSurface>,
-        due: &HashSet<WlSurface>,
-    ) {
-        let frames = &mut self.frames[0];
-        let monitor = self.state.viewport_outputs[&id].0.clone();
-        frames.virtual_output = Some(monitor.clone());
-        // A capture must not consume an update awaiting a physical page flip.
-        Self::collect_callbacks(
-            &mut frames.submitted,
-            visible.difference(physical),
-            true,
-            |_| true,
-        );
-        Self::collect_callbacks(
-            &mut frames.submitted,
-            previews.difference(physical),
-            true,
-            |s| due.contains(s),
-        );
-        self.update_membership(monitor, visible);
-    }
-
-    pub fn begin_window_frame(
-        &mut self,
-        visible: &HashSet<WlSurface>,
-        physical: &HashSet<WlSurface>,
-    ) {
-        // A window copy has no wl_output to report as presentation feedback.
-        Self::collect_callbacks(
-            &mut self.frames[0].submitted,
-            visible.difference(physical),
-            false,
-            |_| true,
-        );
-    }
-
-    fn collect_callbacks<'a>(
-        submitted: &mut FrameBatch,
-        visible: impl Iterator<Item = &'a WlSurface>,
-        present: bool,
-        notify: impl Fn(&WlSurface) -> bool,
-    ) {
-        for surface in visible {
-            with_states(surface, |states| {
-                let mut changes = states.cached_state.get::<Changes>();
-                let current = changes.current();
-                // Throttling affects wl_surface.frame only. Presentation feedback
-                // still belongs to the exact commit included in this submission.
-                let take = !current.callbacks.is_empty() && notify(surface);
-                if take || (present && !current.feedback.callbacks.is_empty()) {
-                    submitted.push(Submitted {
-                        surface: surface.clone(),
-                        revision: current.revision,
-                        callbacks: if take {
-                            mem::take(&mut current.callbacks)
-                        } else {
-                            Vec::new()
-                        },
-                        feedback: if present {
-                            mem::take(&mut current.feedback)
-                        } else {
-                            Feedback::default()
-                        },
-                    });
-                }
-            });
-        }
     }
 
     pub fn queue_flip(&mut self, output: usize) {

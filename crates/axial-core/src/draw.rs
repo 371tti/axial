@@ -1,6 +1,5 @@
 use std::{
     cell::Cell,
-    collections::HashSet,
     time::{Duration, Instant},
 };
 
@@ -8,7 +7,7 @@ use axial_renderer::{Content, Decoration, DrawItem, FULL_UV, RoundedClip, Transi
 use smithay::{
     desktop::{PopupKind, PopupManager},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
     wayland::{
         compositor::{
@@ -108,29 +107,6 @@ pub(super) struct Scene {
     pub composition: axial_renderer::Composition,
     pub debug_damage: bool,
     pub camera: Option<crate::Camera>,
-    pub normal: HashSet<WlSurface>,
-    pub previews: HashSet<WlSurface>,
-}
-
-impl Scene {
-    pub fn affected(&self, changed: &HashSet<WlSurface>) -> bool {
-        !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
-    }
-
-    pub fn matches(&self, list: &DrawList, overlay: bool) -> bool {
-        self.composition
-            .matches(&list.items, list.cursor_start, overlay)
-            && self.same_surfaces(list)
-    }
-
-    pub fn same_surfaces(&self, list: &DrawList) -> bool {
-        self.normal == list.visible && self.previews == list.previews
-    }
-
-    pub fn remember(&mut self, list: &DrawList) {
-        self.normal.clone_from(&list.visible);
-        self.previews.clone_from(&list.previews);
-    }
 }
 
 #[derive(Default)]
@@ -140,13 +116,12 @@ pub(super) struct DrawList {
     pub items: Vec<DrawItem>,
     // A suffix of the same allocation. None means cursors were not requested.
     pub cursor_start: Option<usize>,
-    pub visible: HashSet<WlSurface>,
-    pub previews: HashSet<WlSurface>,
+    pub surfaces: axial_wl::FrameSurfaces,
 }
 
 impl DrawList {
     fn surface(&mut self, surface: &WlSurface, content: &Surface, rect: [f32; 4]) {
-        self.visible.insert(surface.clone());
+        self.surfaces.normal.insert(surface.clone());
         self.items.push(DrawItem {
             uv: content.uv,
             opaque: content.opaque.clone(),
@@ -465,7 +440,7 @@ impl Desktop {
     }
 
     pub(super) fn geometry(&self, root: &WlSurface) -> Option<SurfaceBounds> {
-        if !root.is_alive() || !self.surfaces.contains_key(root) {
+        if !self.mapped(root) {
             return None;
         }
         let mut bounds: Option<SurfaceBounds> = None;
@@ -1017,7 +992,7 @@ impl Desktop {
             return list;
         };
         let [w, h] = content.size;
-        list.visible.insert(root);
+        list.surfaces.normal.insert(root);
         list.items.push(DrawItem {
             uv: content.uv,
             ..DrawItem::new(
@@ -1207,9 +1182,9 @@ impl Desktop {
                 Source::Surface(_, surface, content, _, _)
                 | Source::Layer(_, surface, content, _, _) => {
                     if preview {
-                        list.previews.insert(surface.clone());
+                        list.surfaces.previews.insert(surface.clone());
                     } else {
-                        list.visible.insert(surface.clone());
+                        list.surfaces.normal.insert(surface.clone());
                     }
                     opaque = content.opaque.as_ref().map(|regions| {
                         if element.crop.is_none() {

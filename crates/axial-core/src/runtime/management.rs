@@ -213,8 +213,8 @@ impl<W: WindowManager> Runtime<W> {
         preview: Option<u64>,
     ) -> Result<Plan> {
         let view = self.desktop.view_for(&self.control, state.viewport);
-        let (plan, actions) = self.wm.execute_command(&view, state, command, preview)?;
-        self.actions(actions)?;
+        let (plan, response) = self.wm.execute_command(&view, state, command, preview)?;
+        self.apply_response(response)?;
         Ok(plan)
     }
 

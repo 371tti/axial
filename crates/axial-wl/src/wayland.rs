@@ -64,14 +64,14 @@ mod xdg;
 mod xwm;
 use smithay::xwayland::XWaylandClientData;
 pub use toplevel::Toplevel;
-pub use xdg::icon::ToplevelIcon;
+pub use xdg::{icon::ToplevelIcon, root_surface};
 
 pub use dmabuf::DmabufContent;
 pub use layer::accepts_layer_input;
 use routing::Target;
 pub use screencopy::CaptureSource;
 pub use shm::{ShmContent, ShmFormat};
-pub use surface::{BufferUpdate, SurfaceCommit, surface_position};
+pub use surface::{BufferUpdate, FrameSurfaces, SurfaceCommit, surface_position};
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -227,7 +227,6 @@ pub enum WlEvent {
     ToplevelDestroyed(WlSurface),
     LayersChanged,
     Popup(xdg::Popup),
-    ConfigureAck(WlSurface),
     ActivationRequested(String, WlSurface),
     CursorImageChanged(String, CursorImageStatus),
     DragRequest(String, WlSurface, u32, [f64; 2], Option<[i8; 2]>),
@@ -504,7 +503,7 @@ pub struct WaylandControl {
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
     frames: Vec<surface::Frames>,
-    visible: HashMap<Output, HashSet<WlSurface>>,
+    visible: HashMap<CaptureSource, FrameSurfaces>,
 }
 
 impl ProtocolState {
@@ -787,7 +786,10 @@ impl WaylandControl {
         if let Some(lock) = &mut self.state.lock {
             lock.disconnect(index);
         }
-        self.update_membership(self.state.outputs[index].clone(), Default::default());
+        self.leave_output(
+            CaptureSource::Physical(index),
+            &self.state.outputs[index].clone(),
+        );
         let state = &mut self.state;
         state.stop_source(CaptureSource::Physical(index));
         state.workspace_leave_output(&state.outputs[index]);
@@ -877,7 +879,7 @@ impl WaylandControl {
 
     pub fn unpublish_viewport(&mut self, index: usize) {
         if let Some((output, global)) = self.state.viewport_outputs.remove(&index) {
-            self.update_membership(output.clone(), Default::default());
+            self.leave_output(CaptureSource::Virtual(index), &output);
             self.state.workspace_leave_output(&output);
             self.state.close_layers(&output);
             self.state.retire_output(global);

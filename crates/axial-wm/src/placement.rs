@@ -30,7 +30,14 @@ impl Window {
         }
     }
 
-    fn set_rect(&mut self, rect: Rect, animation: AnimationConfig, now: Instant) {
+    fn set_rect(
+        &mut self,
+        rect: Rect,
+        animation: AnimationConfig,
+        now: Instant,
+        out: &mut WmResponse,
+    ) {
+        out.redraw = true;
         self.retarget(animation, now);
         self.rect = rect;
     }
@@ -53,6 +60,7 @@ impl Window {
         rect: Rect,
         animation: AnimationConfig,
         now: Instant,
+        out: &mut WmResponse,
     ) -> bool {
         if let Some(fill) = self.fill {
             let Some(moved) = fill.moved(self.rect, rect) else {
@@ -60,13 +68,14 @@ impl Window {
             };
             self.fill = Some(moved);
         }
-        self.set_rect(rect, animation, now);
+        self.set_rect(rect, animation, now, out);
         true
     }
 
-    fn set_minimized(&mut self, minimized: bool, actions: &mut Vec<Action>) {
+    fn set_minimized(&mut self, minimized: bool, out: &mut WmResponse) {
         self.minimized = minimized;
-        actions.push(Action::Minimized(self.id, minimized));
+        out.redraw = true;
+        out.actions.push(Action::Minimized(self.id, minimized));
     }
 }
 
@@ -89,18 +98,11 @@ impl AxialWm {
         )
     }
 
-    pub(super) fn map_window(
-        &mut self,
-        id: WindowId,
-        desktop: &DesktopView,
-        actions: &mut Vec<Action>,
-    ) {
+    pub(super) fn map_window(&mut self, id: WindowId, desktop: &DesktopView, out: &mut WmResponse) {
         let view = self.viewport(desktop.viewport);
         self.closing.retain(|c| c.window.id != id);
         let size = desktop
-            .window(id)
-            .expect("mapped window belongs to the desktop")
-            .size
+            .window_size(id)
             .expect("mapped window has committed geometry");
         let grid = self.grid;
         let limits = desktop
@@ -120,11 +122,12 @@ impl AxialWm {
         window.rect = target.unwrap_or(normal);
         if target.is_none() {
             window.fill = None;
-            actions.push(window.configure(normal_state()));
+            out.actions.push(window.configure(normal_state()));
         } else if size != window.rect.size() {
-            actions.push(window.configure(ConfigureRequest::default()));
+            out.actions
+                .push(window.configure(ConfigureRequest::default()));
         }
-        self.show(id, desktop, actions);
+        self.show(id, desktop, out);
     }
 
     pub(super) fn remove_window(&mut self, id: WindowId, destroyed: bool, desktop: &DesktopView) {
@@ -158,12 +161,11 @@ impl AxialWm {
             .expect("live WM window")
     }
 
-    fn start_window(&mut self, id: WindowId, actions: &mut Vec<Action>) -> &mut Window {
+    fn minimize(&mut self, id: WindowId, minimized: bool, out: &mut WmResponse) {
         let config = self.animation;
         let window = self.window(id);
         window.retarget(config, Instant::now());
-        actions.push(Action::Redraw);
-        window
+        window.set_minimized(minimized, out);
     }
 
     pub(super) fn focus(
@@ -171,13 +173,13 @@ impl AxialWm {
         id: Option<WindowId>,
         desktop: &DesktopView,
         direction: Option<(usize, i8)>,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         if let Some(id) = id {
             let rect = self.window(id).rect;
-            self.reveal_window(desktop, rect, direction, actions);
+            self.reveal_window(desktop, rect, direction, out);
         }
-        actions.push(Action::Focus(id));
+        out.actions.push(Action::Focus(id));
     }
 
     pub(super) fn activate(
@@ -185,33 +187,31 @@ impl AxialWm {
         id: WindowId,
         desktop: &DesktopView,
         how: Activation,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let (group, focus) = axial_management::activation_group(
             id,
             self.windows.iter().filter_map(|w| {
                 let (parent, modal) = desktop.parent(w.id)?;
-                (!w.minimized && desktop.window(w.id)?.mapped).then_some((parent, w.id, modal))
+                (!w.minimized && desktop.is_mapped(w.id)).then_some((parent, w.id, modal))
             }),
         );
         if !desktop.can_focus(focus) {
             return;
         }
-        if self.raise_group(group) {
-            actions.push(Action::Redraw);
-        }
+        out.redraw |= self.raise_group(group);
         if desktop.focused_window == Some(focus) && !matches!(how, Activation::Show) {
             return;
         }
         match how {
             Activation::Pointer => {
-                actions.push(Action::Focus(Some(focus)));
+                out.actions.push(Action::Focus(Some(focus)));
                 self.seats[desktop.seat].pending_reveal = Some(focus);
             }
             Activation::Direction(axis, dir) => {
-                self.focus(Some(focus), desktop, Some((axis, dir)), actions)
+                self.focus(Some(focus), desktop, Some((axis, dir)), out)
             }
-            Activation::Show => self.focus(Some(focus), desktop, None, actions),
+            Activation::Show => self.focus(Some(focus), desktop, None, out),
         }
     }
 
@@ -248,13 +248,13 @@ impl AxialWm {
             .rev()
             .find(|w| {
                 w.minimized == minimized
-                    && desktop.window(w.id).is_some_and(|v| v.mapped)
+                    && desktop.is_mapped(w.id)
                     && (minimized || desktop.can_restore_focus(w.id))
             })
             .map(|w| w.id)
     }
 
-    fn hide(&mut self, id: WindowId, actions: &mut Vec<Action>) {
+    fn hide(&mut self, id: WindowId, out: &mut WmResponse) {
         let mut was_resizing = false;
         for seat in &mut self.seats {
             if seat.gesture.target == Some(id) {
@@ -263,24 +263,19 @@ impl AxialWm {
             }
         }
         if was_resizing {
-            actions.push(self.window(id).configure(resizing(false)));
+            out.actions.push(self.window(id).configure(resizing(false)));
         }
         // top(desktop, true) now restores in reverse hide order, across all seats.
         self.raise_one(id);
-        self.start_window(id, actions).set_minimized(true, actions);
+        self.minimize(id, true, out);
     }
 
-    pub(super) fn show(
-        &mut self,
-        id: WindowId,
-        desktop: &DesktopView<'_>,
-        actions: &mut Vec<Action>,
-    ) {
+    pub(super) fn show(&mut self, id: WindowId, desktop: &DesktopView<'_>, out: &mut WmResponse) {
         if self.window(id).minimized && !desktop.can_focus(id) {
             return;
         }
-        self.start_window(id, actions).set_minimized(false, actions);
-        self.activate(id, desktop, Activation::Show, actions);
+        self.minimize(id, false, out);
+        self.activate(id, desktop, Activation::Show, out);
     }
 
     pub(super) fn focused_normal_index(&self, desktop: &DesktopView<'_>) -> Option<usize> {
@@ -293,7 +288,7 @@ impl AxialWm {
         id: WindowId,
         request: ToplevelRequest,
         desktop: &DesktopView,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let change = match request {
             ToplevelRequest::Resize(size) => {
@@ -308,9 +303,11 @@ impl AxialWm {
                     && let Ok(rect) = limits.resize(window.rect, view, grid, lengths)
                     && rect != window.rect
                 {
-                    return self.place(id, rect, ConfigureRequest::default(), actions);
+                    return self.place(id, rect, ConfigureRequest::default(), out);
                 }
-                return actions.push(window.configure(ConfigureRequest::default()));
+                return out
+                    .actions
+                    .push(window.configure(ConfigureRequest::default()));
             }
             ToplevelRequest::Close => WindowChange::Close(axial_management::CloseMode::Request),
             ToplevelRequest::Minimized(v) => WindowChange::Minimized(v),
@@ -323,7 +320,7 @@ impl AxialWm {
                 fullscreen: Some(v),
             },
         };
-        self.change_window(id, change, desktop, actions);
+        self.change_window(id, change, desktop, out);
     }
 
     pub(super) fn window_action(
@@ -331,7 +328,7 @@ impl AxialWm {
         id: WindowId,
         action: WindowAction,
         desktop: &DesktopView,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let w = self.window(id);
         let change = action.change(w.fill, w.minimized);
@@ -339,12 +336,12 @@ impl AxialWm {
         if matches!(change, WindowChange::Minimized(false)) {
             let size = w.rect.size();
             let target = self.initial_rect(id, desktop, size);
-            return self.restore_at(id, target, desktop, actions);
+            return self.restore_at(id, target, desktop, out);
         }
         let reveal = w.minimized && matches!(change, WindowChange::Fill { .. });
-        self.change_window(id, change, desktop, actions);
+        self.change_window(id, change, desktop, out);
         if reveal {
-            self.show(id, desktop, actions);
+            self.show(id, desktop, out);
         }
     }
 
@@ -353,19 +350,19 @@ impl AxialWm {
         id: WindowId,
         target: Rect,
         desktop: &DesktopView,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         if !desktop.can_focus(id) {
             return;
         }
         let animation = self.animation;
         let w = self.window(id);
-        if !w.reposition(target, animation, Instant::now()) {
+        if !w.reposition(target, animation, Instant::now(), out) {
             return;
         }
         // Fade in at the destination, without crossing the World from the old camera.
         w.motion = None;
-        self.show(id, desktop, actions);
+        self.show(id, desktop, out);
     }
 
     fn change_window(
@@ -373,14 +370,14 @@ impl AxialWm {
         id: WindowId,
         change: WindowChange,
         desktop: &DesktopView,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let request = match change {
-            WindowChange::Close(mode) => return actions.push(Action::Close(id, mode)),
+            WindowChange::Close(mode) => return out.actions.push(Action::Close(id, mode)),
             WindowChange::Minimized(value) if self.window(id).minimized == value => return,
-            WindowChange::Minimized(true) => return self.hide(id, actions),
+            WindowChange::Minimized(true) => return self.hide(id, out),
             WindowChange::Minimized(false) => {
-                return self.start_window(id, actions).set_minimized(false, actions);
+                return self.minimize(id, false, out);
             }
             WindowChange::Fill {
                 maximized,
@@ -392,7 +389,7 @@ impl AxialWm {
             },
         };
         if self.seats[desktop.seat].gesture.target == Some(id) {
-            self.finish(desktop, actions);
+            self.finish(desktop, out);
         }
         let view = self.viewport(desktop.viewport);
         let grid = self.grid;
@@ -403,10 +400,12 @@ impl AxialWm {
                 .expect("configured window belongs to the desktop")
                 .full(view, grid)
         }) else {
-            return actions.push(window.configure(ConfigureRequest::default()));
+            return out
+                .actions
+                .push(window.configure(ConfigureRequest::default()));
         };
         window.fill = fill;
-        self.place(id, target, request, actions);
+        self.place(id, target, request, out);
     }
 
     pub(super) fn place(
@@ -414,30 +413,25 @@ impl AxialWm {
         id: WindowId,
         rect: Rect,
         request: ConfigureRequest,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let animation = self.animation;
         let window = self.window(id);
-        window.set_rect(rect, animation, Instant::now());
-        actions.push(Action::Redraw);
-        actions.push(window.configure(request));
+        window.set_rect(rect, animation, Instant::now(), out);
+        out.actions.push(window.configure(request));
     }
 
     pub(super) fn move_window(
         &mut self,
         id: WindowId,
         delta: [i64; 2],
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) -> bool {
         let animation = self.animation;
         let w = self.window(id);
-        if let Some(rect) = w.rect.translated(delta)
-            && w.reposition(rect, animation, Instant::now())
-        {
-            actions.push(Action::Redraw);
-            return true;
-        }
-        false
+        w.rect
+            .translated(delta)
+            .is_some_and(|rect| w.reposition(rect, animation, Instant::now(), out))
     }
 
     pub(super) fn move_view(
@@ -445,7 +439,7 @@ impl AxialWm {
         desktop: &DesktopView<'_>,
         delta: [i64; 2],
         carry: Option<WindowId>,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         if delta == [0; 2] {
             return;
@@ -454,12 +448,11 @@ impl AxialWm {
             return;
         };
         if let Some(id) = carry
-            && !self.move_window(id, delta, actions)
+            && !self.move_window(id, delta, out)
         {
             return;
         }
-        self.start_view(desktop).rect = rect;
-        actions.push(Action::Redraw);
+        self.start_view(desktop, out).rect = rect;
     }
 
     pub(super) fn snapshot(&self, desktop: &DesktopView) -> State {
@@ -467,7 +460,6 @@ impl AxialWm {
             .windows
             .iter()
             .filter_map(|w| {
-                desktop.window(w.id)?.size?;
                 let mut info = desktop.management_window(w.id)?;
                 info.rect = w.rect;
                 info.minimized = w.minimized;
@@ -490,7 +482,7 @@ impl AxialWm {
         desktop: &DesktopView,
         kind: PlanKind,
         tiles: impl IntoIterator<Item = (u64, Rect)>,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         if matches!(kind, PlanKind::Session(_)) {
             return;
@@ -505,31 +497,30 @@ impl AxialWm {
                 .expect("live placement target");
             let id = w.id;
             if w.minimized && kind == PlanKind::Window(WindowAction::Restore) {
-                return self.restore_at(id, rect, desktop, actions);
+                return self.restore_at(id, rect, desktop, out);
             }
             if let PlanKind::Window(action) = kind {
-                return self.window_action(id, action, desktop, actions);
+                return self.window_action(id, action, desktop, out);
             }
             if matches!(kind, PlanKind::Move(_)) {
-                return self.show(id, desktop, actions);
+                return self.show(id, desktop, out);
             }
             let restore = kind == PlanKind::Layout && w.fill.take().is_some();
             let resize = w.rect.size() != rect.size();
             assert!(
-                w.reposition(rect, self.animation, now),
+                w.reposition(rect, self.animation, now, out),
                 "validated restore rectangle"
             );
             if restore || resize {
-                actions.push(w.configure(normal_state()));
+                out.actions.push(w.configure(normal_state()));
             }
             if w.minimized {
-                w.set_minimized(false, actions);
+                w.set_minimized(false, out);
             }
             group.push(w.id);
         }
         let focus = *group.last().expect("validated layout includes a window");
         self.raise_group(group);
-        actions.push(Action::Redraw);
-        actions.push(Action::Focus(Some(focus)));
+        out.actions.push(Action::Focus(Some(focus)));
     }
 }

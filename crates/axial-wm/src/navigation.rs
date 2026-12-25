@@ -238,13 +238,12 @@ impl AxialWm {
         desktop: &DesktopView,
         target: Rect,
         direction: Option<(usize, i8)>,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let view = self.viewport(desktop.viewport);
         let next = view.revealing(target, self.grid, direction);
         if view != next {
-            self.start_view(desktop).rect = next;
-            actions.push(Action::Redraw);
+            self.start_view(desktop, out).rect = next;
         }
     }
 
@@ -282,7 +281,7 @@ impl AxialWm {
         desktop: &DesktopView,
         axis: usize,
         dir: i8,
-        actions: &mut Vec<Action>,
+        out: &mut WmResponse,
     ) {
         let grid = self.grid[axis];
         let unit = i64::from(dir) * i64::from(grid);
@@ -313,7 +312,7 @@ impl AxialWm {
                         self.windows[i].id,
                         desktop,
                         Activation::Direction(axis, dir),
-                        actions,
+                        out,
                     );
                 }
             }
@@ -328,7 +327,7 @@ impl AxialWm {
                     unit
                 };
                 let carry = desktop.focused_window.filter(|_| step == Step::Carry);
-                self.move_view(desktop, delta, carry, actions);
+                self.move_view(desktop, delta, carry, out);
             }
             Step::Swap => {
                 let Some(i) = self.focused_normal_index(desktop) else {
@@ -347,12 +346,11 @@ impl AxialWm {
                 for (index, next) in std::iter::once((i, plan.target)).chain(plan.group) {
                     let window = &mut self.windows[index];
                     assert!(
-                        window.reposition(next, self.animation, now),
+                        window.reposition(next, self.animation, now, out),
                         "swap only moves normal windows"
                     );
                 }
-                actions.push(Action::Redraw);
-                self.reveal_window(desktop, plan.target, Some((axis, dir)), actions);
+                self.reveal_window(desktop, plan.target, Some((axis, dir)), out);
             }
             Step::Resize | Step::ResizeBoundary => {
                 let Some(i) = self.focused_normal_index(desktop) else {
@@ -377,7 +375,7 @@ impl AxialWm {
                     .expect("resize target belongs to the desktop");
                 let next = geometry::resized(rect, axis, edge, delta, grid, limits.axis(axis));
                 if next != rect {
-                    self.place(id, next, resizing(false), actions);
+                    self.place(id, next, resizing(false), out);
                     self.seats[desktop.seat].key_edges.entry(id).or_default()[axis] = edge;
                 }
             }

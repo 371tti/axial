@@ -7,20 +7,10 @@ use std::{
 
 use axial_renderer::{Content, DrawItem, Renderer, SubmissionTime};
 
-use crate::{Result, desktop::label};
-
-bitflags::bitflags! {
-    #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) struct Damage: u8 {
-        const SURFACE = 1;
-        const WM = 2;
-        const CURSOR = 4;
-        const ANIMATION = 8;
-        const CALLBACK = 16;
-        const CAPTURE = 32;
-        const OUTPUT = 64;
-    }
-}
+use crate::{
+    Result,
+    desktop::{Damage, label},
+};
 
 #[derive(Default)]
 pub(crate) struct Stats {

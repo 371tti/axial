@@ -1,4 +1,3 @@
-use crate::stats::Damage;
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashMap},
@@ -24,7 +23,22 @@ use smithay::{
     },
 };
 
-use crate::{Event, Result, WindowId, WindowView};
+use crate::{Event, Result, WindowId};
+
+bitflags::bitflags! {
+    #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct Damage: u8 {
+        const SURFACE = 1;
+        const WM = 2;
+        const CURSOR = 4;
+        const ANIMATION = 8;
+        const CALLBACK = 16;
+        const CAPTURE = 32;
+        const OUTPUT = 64;
+        // Topology changes may have no surviving surface to identify the root.
+        const TREE = 128;
+    }
+}
 
 mod cursor;
 mod style;
@@ -98,6 +112,9 @@ impl DesktopView<'_> {
     /// Metadata exposed to window management clients.
     pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
         let top = self.desktop.windows.get(&id)?;
+        if !self.desktop.mapped(top.wl_surface()) {
+            return None;
+        }
         let (title, app) = top.metadata();
         let tag = with_states(top.wl_surface(), |states| {
             states
@@ -167,21 +184,24 @@ impl DesktopView<'_> {
         })
     }
 
-    pub fn windows(&self) -> impl Iterator<Item = WindowView> {
+    pub fn mapped_windows(&self) -> impl Iterator<Item = (WindowId, [u32; 2])> {
         self.desktop
             .windows
             .keys()
-            .filter_map(|&id| self.window(id))
+            .filter_map(|&id| Some((id, self.window_size(id)?)))
     }
 
-    pub fn window(&self, id: WindowId) -> Option<WindowView> {
-        let root = self.desktop.windows.get(&id)?.wl_surface();
-        let geometry = self.desktop.geometry(root);
-        Some(WindowView {
-            id,
-            mapped: geometry.is_some(),
-            size: geometry.map(|g| g.size()),
-        })
+    pub fn window_size(&self, id: WindowId) -> Option<[u32; 2]> {
+        self.desktop
+            .geometry(self.desktop.windows.get(&id)?.wl_surface())
+            .map(|g| g.size())
+    }
+
+    pub fn is_mapped(&self, id: WindowId) -> bool {
+        self.desktop
+            .windows
+            .get(&id)
+            .is_some_and(|w| self.desktop.mapped(w.wl_surface()))
     }
 
     /// XDG parent relationships can span clients through xdg-foreign.
@@ -508,6 +528,10 @@ impl Desktop {
         Ok(id)
     }
 
+    pub fn mapped(&self, root: &WlSurface) -> bool {
+        root.is_alive() && self.surfaces.contains_key(root)
+    }
+
     pub fn id(&self, root: &WlSurface) -> Option<WindowId> {
         self.windows
             .iter()
@@ -525,16 +549,19 @@ impl Desktop {
             self.cursor = CursorImageStatus::default_named();
             self.dirty |= Damage::CURSOR;
         }
-        self.detach(surface);
+        if self.detach(surface) {
+            self.dirty |= Damage::TREE;
+        }
     }
 
-    fn detach(&mut self, surface: &WlSurface) {
-        if let Some(content) = self.surfaces.remove(surface) {
-            self.dirty |= Damage::SURFACE;
-            if content.drawn.get().is_some() {
-                self.detached.push(content);
-            }
+    fn detach(&mut self, surface: &WlSurface) -> bool {
+        let Some(content) = self.surfaces.remove(surface) else {
+            return false;
+        };
+        if content.drawn.get().is_some() {
+            self.detached.push(content);
         }
+        true
     }
 
     pub fn import(&mut self, renderer: &Renderer, buffer: Dmabuf) -> Result<()> {
@@ -573,61 +600,51 @@ impl Desktop {
             return Ok(None);
         }
         let surface = commit.surface.clone();
-        let copied = matches!(commit.buffer, BufferUpdate::Content(_));
         let was_mapped = self.surfaces.contains_key(&surface);
-        self.changed.insert(surface.clone());
-        self.dirty |= Damage::SURFACE;
+        let mapped = commit.size.is_some();
+        let copied = matches!(commit.buffer, BufferUpdate::Content(_));
         if let Err(error) = self.apply(renderer, commit) {
             if is_device_lost(error.as_ref()) {
                 return Err(error);
             }
-            // Rendering a partly applied synchronized subtree would expose an invalid state.
+            // A partially applied synchronized subtree must never be drawn.
             control.reject(&surface, &error.to_string());
             return Ok(None);
         }
-        let current = self.surfaces.get(&surface);
-        if copied && let (Some(csv), Some(content)) = (trace, current) {
-            csv.shm(content.texture.staged_bytes())?;
+        if copied && let Some(csv) = trace {
+            csv.shm(self.surfaces[&surface].texture.staged_bytes())?;
         }
-        let mapped = current.is_some();
-        if was_mapped == mapped {
-            return Ok(None);
-        }
-        Ok(self.id(&surface).map(if mapped {
-            Event::WindowMapped
+        let event = if was_mapped == mapped {
+            None
         } else {
-            Event::WindowUnmapped
-        }))
+            self.id(&surface).map(if mapped {
+                Event::WindowMapped
+            } else {
+                Event::WindowUnmapped
+            })
+        };
+        self.changed.insert(surface);
+        self.dirty |= Damage::SURFACE;
+        Ok(event)
     }
 
     fn apply(&mut self, renderer: &Renderer, commit: SurfaceCommit) -> Result<()> {
-        let SurfaceCommit {
-            surface,
-            buffer,
-            damage,
-            opacity,
-            opaque,
-            blur,
-            size,
-            uv,
-            delta,
-        } = commit;
-        let Some(size) = size else {
-            self.detach(&surface);
+        let Some(size) = commit.size else {
+            self.detach(&commit.surface);
             return Ok(());
         };
-        let mut current = self.surfaces.get_mut(&surface);
+        let mut current = self.surfaces.get_mut(&commit.surface);
         let mut origin = current.as_deref().map_or([0; 2], |s| s.origin);
-        if let Some(offset) = delta {
+        if let Some(offset) = commit.delta {
             for (dst, add) in origin.iter_mut().zip([offset.x, offset.y]) {
                 *dst = dst.checked_add(add).ok_or("surface offset overflow")?;
             }
         }
         let previous = current
             .as_deref_mut()
-            .filter(|old| !damage.is_empty() && old.size == size && old.uv == uv)
-            .map(|old| (&mut old.texture, damage.as_slice()));
-        let texture = match buffer {
+            .filter(|old| !commit.damage.is_empty() && old.size == size && old.uv == commit.uv)
+            .map(|old| (&mut old.texture, commit.damage.as_slice()));
+        let texture = match commit.buffer {
             BufferUpdate::Content(shm) => {
                 let format = match shm.format {
                     ShmFormat::Argb8888 => TextureFormat::Argb8888Premultiplied,
@@ -647,17 +664,18 @@ impl Desktop {
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),
         };
-        let opaque = (!texture.is_opaque() && !opaque.is_empty()).then(|| opaque.into());
+        let opaque =
+            (!texture.is_opaque() && !commit.opaque.is_empty()).then(|| commit.opaque.into());
         self.surfaces.insert(
-            surface,
+            commit.surface,
             Surface {
                 drawn: Cell::default(),
-                opacity,
+                opacity: commit.opacity,
                 opaque,
-                blur,
+                blur: commit.blur,
                 texture,
                 size,
-                uv,
+                uv: commit.uv,
                 origin,
             },
         );

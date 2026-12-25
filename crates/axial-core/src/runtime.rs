@@ -1,5 +1,5 @@
-use crate::desktop::ViewportIcon;
-use crate::stats::{Damage, Trace, Wake};
+use crate::desktop::{Damage, ViewportIcon};
+use crate::stats::{Trace, Wake};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     Action, Event, InputDisposition, KeyboardConfig, OutputTransform, Result, WindowId,
-    WindowManager,
+    WindowManager, WmResponse,
     desktop::Desktop,
     input::Input,
     output::{self, TARGETS},
@@ -730,9 +730,7 @@ impl<W: WindowManager> Runtime<W> {
             Some(Front::Debug(id)) => frame.debug_front = Some(id),
             Some(Front::Reuse(id))
                 if self.renderer.displays(id, frame.revision)
-                    && !WaylandControl::presentation_requested(
-                        list.visible.iter().chain(&list.previews),
-                    ) =>
+                    && !list.surfaces.presentation_requested() =>
             {
                 return Ok(false);
             }
@@ -777,7 +775,7 @@ impl<W: WindowManager> Runtime<W> {
             let target = self.offscreen_target(source, size)?;
             self.submit_image(source, target, &list, time, false, None)?;
             self.control
-                .begin_window_frame(&list.visible, &callbacks.physical);
+                .begin_frame(source, list.surfaces, &callbacks.physical, &callbacks.due);
             Ok(())
         })();
         match submit {
@@ -1469,7 +1467,7 @@ impl<W: WindowManager> Runtime<W> {
                         && !locked
                         && !animate
                         && view.reasons == Damage::SURFACE
-                        && scene.same_surfaces(&list)
+                        && self.control.visible(source) == Some(&list.surfaces)
                     {
                         // Headless output draws into a single image.
                         displayed
@@ -1501,7 +1499,6 @@ impl<W: WindowManager> Runtime<W> {
                             reasons |= Damage::CAPTURE;
                         }
                         if physical_copy.is_none() {
-                            view.scene.remember(&list);
                             view.reasons = if animate {
                                 Damage::ANIMATION
                             } else {
@@ -1509,9 +1506,7 @@ impl<W: WindowManager> Runtime<W> {
                             };
                         }
                         let measure = if let Some(stats) = &mut view.stats {
-                            if self.control.callbacks_requested(&list.visible)
-                                || self.control.callbacks_requested(&list.previews)
-                            {
+                            if list.surfaces.callbacks_requested() {
                                 reasons |= Damage::CALLBACK;
                             }
                             if let Some(csv) = &mut self.stats_csv {
@@ -1532,22 +1527,18 @@ impl<W: WindowManager> Runtime<W> {
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
                         }
+                        if physical_copy.is_none() {
+                            self.control.begin_frame(
+                                source,
+                                list.surfaces,
+                                &callbacks.physical,
+                                &callbacks.due,
+                            );
+                        }
                         if offscreen_due {
                             last_window = false;
                             last_view = viewport;
-                            if let CaptureSource::Virtual(id) = source {
-                                self.control.begin_virtual_frame(
-                                    id,
-                                    list.visible,
-                                    &list.previews,
-                                    &callbacks.physical,
-                                    &callbacks.due,
-                                );
-                            }
                         } else {
-                            self.control.begin_frame(screen_id, list.visible);
-                            self.control
-                                .begin_previews(screen_id, &list.previews, &callbacks.due);
                             screens[screen_id].dirty = animate;
                             next_frame = now + interval;
                         }
@@ -1653,24 +1644,11 @@ impl<W: WindowManager> Runtime<W> {
         // Apply those before passing any of this batch to the WM.
         while let Some(event) = self.control.next_event() {
             let id = |surface: &_| self.desktop.id(surface);
-            let source = match &event {
-                WlEvent::ActivationRequested(name, _) | WlEvent::DragRequest(name, ..) => {
-                    Some(name.as_str())
-                }
-                _ => None,
-            };
-            let Some(seat) = self.assigned_seat(source.unwrap_or("seat0")) else {
-                continue;
-            };
-            let update = match event {
-                WlEvent::SystemBell => {
-                    self.clients.ring();
-                    None
-                }
+            match event {
+                WlEvent::SystemBell => self.clients.ring(),
                 WlEvent::LockChanged => {
                     self.lock_changed()?;
                     layers_changed = true;
-                    None
                 }
                 WlEvent::ToplevelCreated(top) if top.wl_surface().is_alive() => {
                     let seat = top
@@ -1678,22 +1656,19 @@ impl<W: WindowManager> Runtime<W> {
                         .and_then(|pid| self.clients.process_seat(pid, &self.control));
                     let seat = self.control.launch_seat(seat).unwrap_or(0);
                     // X11 association may arrive after the first Wayland commit.
-                    let mapped = matches!(&top, Toplevel::X11(..))
-                        && self.desktop.surfaces.contains_key(top.wl_surface());
+                    let mapped =
+                        matches!(&top, Toplevel::X11(..)) && self.desktop.mapped(top.wl_surface());
                     let window = self.desktop.create(top)?;
                     self.window_seats.insert(window, seat);
+                    updates.push((seat, Event::WindowCreated(window)));
                     if mapped {
-                        updates.push((seat, Event::WindowCreated(window)));
-                        Some(Event::WindowMapped(window))
-                    } else {
-                        Some(Event::WindowCreated(window))
+                        updates.push((seat, Event::WindowMapped(window)));
                     }
                 }
                 WlEvent::X11Ready => {
                     if let Err(e) = self.clients.connect_xim() {
                         eprintln!("axial: connecting XIM: {e}");
                     }
-                    None
                 }
                 WlEvent::X11Stopped => {
                     self.clients.x11 = None;
@@ -1702,7 +1677,6 @@ impl<W: WindowManager> Runtime<W> {
                         "Wayland applications remain available. Log in again to restart Xwayland."
                             .into(),
                     );
-                    None
                 }
                 WlEvent::X11Popup(root, placement) => {
                     let popups = &mut self.desktop.x11_popups;
@@ -1716,14 +1690,10 @@ impl<W: WindowManager> Runtime<W> {
                     } else {
                         popups.retain(|(_, p, _)| *p != root);
                     }
-                    self.desktop.dirty |= Damage::SURFACE;
-                    None
+                    self.desktop.dirty |= Damage::TREE;
                 }
-                WlEvent::ToplevelCreated(_) => None,
-                WlEvent::InitialConfigure(top) => {
-                    initial.push(top);
-                    None
-                }
+                WlEvent::ToplevelCreated(_) => {}
+                WlEvent::InitialConfigure(top) => initial.push(top),
                 WlEvent::ToplevelDestroyed(top) => {
                     let Some(window) = id(&top) else {
                         continue;
@@ -1736,7 +1706,7 @@ impl<W: WindowManager> Runtime<W> {
                     self.desktop.windows.remove(&window);
                     self.desktop.blur.windows.remove(&window);
                     self.desktop.dirty |= Damage::WM;
-                    Some(Event::WindowDestroyed(window))
+                    updates.push((0, Event::WindowDestroyed(window)));
                 }
                 WlEvent::ImportDmabuf(buffer, notifier) => {
                     match self.desktop.import(&self.renderer, buffer) {
@@ -1749,72 +1719,70 @@ impl<W: WindowManager> Runtime<W> {
                             eprintln!("axial: cannot import DMA-BUF: {error}");
                         }
                     }
-                    None
                 }
-                WlEvent::Popup(request) => {
-                    popups.push(request);
-                    None
-                }
+                WlEvent::Popup(request) => popups.push(request),
                 WlEvent::LayersChanged => {
                     layers_changed = true;
-                    self.desktop.dirty |= Damage::SURFACE;
-                    None
+                    self.desktop.dirty |= Damage::TREE;
                 }
-                WlEvent::SurfaceCommitted(commit) => self.desktop.commit(
-                    &self.renderer,
-                    &mut self.control,
-                    commit,
-                    self.stats_csv.as_mut(),
-                )?,
+                WlEvent::SurfaceCommitted(commit) => {
+                    if let Some(event) = self.desktop.commit(
+                        &self.renderer,
+                        &mut self.control,
+                        commit,
+                        self.stats_csv.as_mut(),
+                    )? {
+                        updates.push((0, event));
+                    }
+                }
                 WlEvent::SurfaceDestroyed(surface) => {
                     self.desktop.destroy_surface(&surface);
                     self.controls.surface_destroyed(&surface);
-                    None
                 }
-                WlEvent::ConfigureAck(surface) => id(&surface).map(Event::ConfigureAck),
-                WlEvent::ActivationRequested(_, surface) => {
-                    let Some(window) = id(&surface) else { continue };
+                WlEvent::ActivationRequested(name, surface) => {
+                    let (Some(seat), Some(window)) = (self.assigned_seat(&name), id(&surface))
+                    else {
+                        continue;
+                    };
                     // Before first map, an activation identifies the launch seat.
                     // Do not move that seat's camera to an unplaced window.
-                    if !self.desktop.surfaces.contains_key(&surface)
+                    if !self.desktop.mapped(&surface)
                         || updates
                             .iter()
                             .any(|(_, e)| matches!(e, Event::WindowMapped(id) if *id == window))
                     {
                         self.window_seats.insert(window, seat);
-                        None
                     } else {
-                        Some(Event::WindowActivateRequested(window))
+                        updates.push((seat, Event::WindowActivateRequested(window)));
                     }
                 }
                 WlEvent::CursorImageChanged(seat, image) => {
-                    if self.assigned_seat(&seat) != Some(0) {
+                    if self.assigned_seat(&seat) == Some(0) {
+                        self.desktop.cursor = image;
+                    } else {
                         self.controls.cursor(&seat, image);
-                        self.desktop.dirty |= Damage::CURSOR;
-                        continue;
                     }
-                    self.desktop.cursor = image;
                     self.desktop.dirty |= Damage::CURSOR;
-                    None
                 }
-                WlEvent::TreeChanged => {
-                    self.desktop.dirty |= Damage::SURFACE;
-                    None
-                }
-                WlEvent::DragRequest(_, top, button, pointer, edges) => {
-                    id(&top).map(|window| Event::WindowDragRequest {
-                        window,
-                        button,
-                        pointer,
-                        edges,
-                    })
+                WlEvent::TreeChanged => self.desktop.dirty |= Damage::TREE,
+                WlEvent::DragRequest(name, top, button, pointer, edges) => {
+                    if let (Some(seat), Some(window)) = (self.assigned_seat(&name), id(&top)) {
+                        updates.push((
+                            seat,
+                            Event::WindowDragRequest {
+                                window,
+                                button,
+                                pointer,
+                                edges,
+                            },
+                        ));
+                    }
                 }
                 WlEvent::ToplevelRequest(top, request) => {
-                    id(&top).map(|window| Event::WindowRequest(window, request))
+                    if let Some(window) = id(&top) {
+                        updates.push((0, Event::WindowRequest(window, request)));
+                    }
                 }
-            };
-            if let Some(update) = update {
-                updates.push((seat, update));
             }
         }
         if layers_changed {
@@ -1916,7 +1884,6 @@ impl<W: WindowManager> Runtime<W> {
     fn current(&self, event: Event) -> bool {
         match event {
             Event::WindowCreated(w)
-            | Event::ConfigureAck(w)
             | Event::WindowRequest(
                 w,
                 ToplevelRequest::Maximized(_) | ToplevelRequest::Fullscreen(_),
@@ -1936,14 +1903,14 @@ impl<W: WindowManager> Runtime<W> {
             | Event::WindowRequest(w, _)
             | Event::WindowMapped(w) => self
                 .desktop
-                .view(&self.control)
-                .window(w)
-                .is_some_and(|v| v.mapped),
+                .windows
+                .get(&w)
+                .is_some_and(|top| self.desktop.mapped(top.wl_surface())),
             Event::WindowUnmapped(w) => self
                 .desktop
-                .view(&self.control)
-                .window(w)
-                .is_some_and(|v| !v.mapped),
+                .windows
+                .get(&w)
+                .is_some_and(|top| !self.desktop.mapped(top.wl_surface())),
             _ => true,
         }
     }
@@ -1951,16 +1918,19 @@ impl<W: WindowManager> Runtime<W> {
     pub fn update(&mut self, event: Event) -> Result<InputDisposition> {
         let desktop = self.desktop.view_for(&self.control, self.input_target().0);
         let response = self.wm.update(&desktop, event);
-        self.actions(response.actions)?;
+        let input = self.apply_response(response)?;
         if let Event::WindowDestroyed(id) | Event::WindowUnmapped(id) = event {
             self.clear_window_focus(id)?;
         }
-        Ok(response.input)
+        Ok(input)
     }
 
-    fn actions(&mut self, actions: Vec<Action>) -> Result<()> {
-        self.management.changed |= !actions.is_empty();
-        for action in actions {
+    fn apply_response(&mut self, response: WmResponse) -> Result<InputDisposition> {
+        self.management.changed |= response.redraw || !response.actions.is_empty();
+        if response.redraw {
+            self.desktop.dirty |= Damage::WM;
+        }
+        for action in response.actions {
             match action {
                 Action::Management(mode) => {
                     if let Err(e) = self.open_management(&mode) {
@@ -2005,10 +1975,9 @@ impl<W: WindowManager> Runtime<W> {
                     let seat = self.control.selected_seat();
                     self.inputs[seat].arm_close(id);
                 }
-                Action::Redraw => self.desktop.dirty |= Damage::WM,
             }
         }
-        Ok(())
+        Ok(response.input)
     }
 
     pub(super) fn switch_output(&mut self, viewport: usize) -> Result<()> {

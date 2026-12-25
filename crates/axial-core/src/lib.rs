@@ -32,20 +32,12 @@ impl WindowId {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct WindowView {
-    pub id: WindowId,
-    pub mapped: bool,
-    pub size: Option<[u32; 2]>,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub enum Event {
     WindowCreated(WindowId),
     WindowMapped(WindowId),
     WindowUnmapped(WindowId),
     WindowDestroyed(WindowId),
     FocusLost,
-    ConfigureAck(WindowId),
     WindowActivateRequested(WindowId),
     WindowRequest(WindowId, ToplevelRequest),
     WindowDragRequest {
@@ -88,6 +80,8 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct WmResponse {
+    /// Placement changes coalesce, while protocol requests retain their order.
+    pub redraw: bool,
     pub actions: Vec<Action>,
     pub input: InputDisposition,
 }
@@ -103,7 +97,6 @@ pub enum Action {
     Configure(WindowId, ConfigureRequest),
     Close(WindowId, axial_management::CloseMode),
     HoldClose(WindowId),
-    Redraw,
 }
 
 #[derive(Default)]
@@ -310,7 +303,7 @@ pub trait WindowManager {
         _state: &axial_management::State,
         _command: &str,
         _preview: Option<u64>,
-    ) -> std::result::Result<(axial_management::Plan, Vec<Action>), String> {
+    ) -> std::result::Result<(axial_management::Plan, WmResponse), String> {
         unreachable!("only managers issuing Action::Management execute commands")
     }
 

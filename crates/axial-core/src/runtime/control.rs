@@ -1,6 +1,6 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
-use crate::stats::Damage;
+use crate::desktop::Damage;
 use crate::{
     desktop::{ViewStyle, ViewportIcon},
     draw::{Cursor, CursorMotion, DrawList},

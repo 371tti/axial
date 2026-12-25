@@ -39,20 +39,11 @@ fn clip([x, y, r, b]: [i32; 4], [width, height]: [u32; 2]) -> Option<[u32; 4]> {
 
 #[derive(Default)]
 pub(super) struct Damage {
-    surface: Pending,
-    buffer: Pending,
+    pub surface: Pending,
+    pub buffer: Pending,
 }
 
 impl Damage {
-    pub fn add(&mut self, buffer: bool, x: i32, y: i32, w: i32, h: i32) {
-        let pending = if buffer {
-            &mut self.buffer
-        } else {
-            &mut self.surface
-        };
-        pending.add(x, y, w, h);
-    }
-
     pub fn resolve(
         self,
         size: [u32; 2],
@@ -98,8 +89,8 @@ mod tests {
     #[test]
     fn rotated_crop_and_inverted_buffer_damage_share_storage_coordinates() {
         let mut d = Damage::default();
-        d.add(false, -1, 1, 3, 2);
-        d.add(true, 14, 7, i32::MAX, 1);
+        d.surface.add(-1, 1, 3, 2);
+        d.buffer.add(14, 7, i32::MAX, 1);
         let uv = [[0.75, 0.25], [0.75, 0.75], [0.25, 0.75], [0.25, 0.25]];
         assert_eq!(
             d.resolve([4, 4], ([16, 8], true), uv).as_slice(),
@@ -110,8 +101,9 @@ mod tests {
     #[test]
     fn overflow_includes_late_requests_in_both_spaces() {
         let mut d = Damage::default();
-        for i in 0..1000 {
-            d.add(i % 2 == 0, i, i, 1, 1);
+        for i in (0..1000).step_by(2) {
+            d.buffer.add(i, i, 1, 1);
+            d.surface.add(i + 1, i + 1, 1, 1);
         }
         let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
         let boxes = d.resolve([1024; 2], ([1024; 2], false), uv);
