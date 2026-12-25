@@ -116,10 +116,7 @@ impl DesktopView<'_> {
         rect: axial_management::Rect,
         minimized: bool,
     ) -> Option<axial_management::control::Window> {
-        let top = self.desktop.windows.get(&id)?;
-        if !self.desktop.mapped(top.wl_surface()) {
-            return None;
-        }
+        let top = self.mapped_toplevel(id)?;
         let (title, app) = top.metadata();
         Some(axial_management::control::Window {
             id: id.get(),
@@ -127,25 +124,21 @@ impl DesktopView<'_> {
             title,
             rect,
             minimized,
-            limits: self.size_limits(id)?,
+            limits: Self::limits(top),
         })
     }
 
     /// Resolve process and parent details only for WMC.
     pub fn management_window(&self, id: WindowId) -> Option<axial_management::Window> {
-        let axial_management::control::Window {
-            title, app, limits, ..
-        } = self.window_summary(id, Default::default(), false)?;
-        let top = &self.desktop.windows[&id];
-        let tag = with_states(top.wl_surface(), |states| {
-            states
+        let top = self.mapped_toplevel(id)?;
+        let (title, app) = top.metadata();
+        let (tag, pid, process) = with_states(top.wl_surface(), |states| {
+            let tag = states
                 .data_map
                 .get::<smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData>()
                 .and_then(|data| data.tag())
-                .map_or_else(String::new, |tag| tag.to_string())
-        });
-        // Credentials belong to the connection. Resolve its executable once per surface.
-        let (pid, process) = with_states(top.wl_surface(), |states| {
+                .map_or_else(String::new, |tag| tag.to_string());
+            // Credentials belong to the connection. Resolve its executable once per surface.
             let meta = states.data_map.get_or_insert(|| {
                 let pid = top.pid(&self.control.display_handle());
                 Process(
@@ -159,19 +152,14 @@ impl DesktopView<'_> {
                 .and_then(|p| p.file_name())
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            (meta.0, name)
+            (tag, meta.0, name)
         });
-        let app_name = app.rsplit('/').next().filter(|part| !part.is_empty());
-        let name = if let Some(app_name) = app_name {
-            app_name.to_owned()
-        } else if !title.is_empty() {
-            title.clone()
-        } else if !process.is_empty() {
-            process.clone()
-        } else {
-            "Window".into()
-        };
-        let parent = self.parent(id).map(|(id, modal)| (id.get(), modal));
+        let name = [app.rsplit('/').next().unwrap_or_default(), &title, &process]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("Window")
+            .to_owned();
+        let parent = self.parent_of(top).map(|(id, modal)| (id.get(), modal));
         Some(axial_management::Window {
             id: id.get(),
             name,
@@ -187,10 +175,8 @@ impl DesktopView<'_> {
             }
             .into(),
             tag,
-            rect: Default::default(),
-            limits,
-            minimized: false,
-            fill: None,
+            limits: Self::limits(top),
+            ..Default::default()
         })
     }
 
@@ -221,16 +207,23 @@ impl DesktopView<'_> {
             .geometry(self.desktop.windows.get(&id)?.wl_surface())
     }
 
-    pub fn is_mapped(&self, id: WindowId) -> bool {
+    fn mapped_toplevel(&self, id: WindowId) -> Option<&Toplevel> {
         self.desktop
             .windows
             .get(&id)
-            .is_some_and(|w| self.desktop.mapped(w.wl_surface()))
+            .filter(|top| self.desktop.mapped(top.wl_surface()))
+    }
+
+    pub fn is_mapped(&self, id: WindowId) -> bool {
+        self.mapped_toplevel(id).is_some()
     }
 
     /// XDG parent relationships can span clients through xdg-foreign.
     pub fn parent(&self, id: WindowId) -> Option<(WindowId, bool)> {
-        let top = self.desktop.windows.get(&id)?;
+        self.parent_of(self.desktop.windows.get(&id)?)
+    }
+
+    fn parent_of(&self, top: &Toplevel) -> Option<(WindowId, bool)> {
         if let Toplevel::X11(_, x) = top {
             let parent = x.is_transient_for()?;
             return self.desktop.windows.iter().find_map(|(&id, t)| {
@@ -253,7 +246,11 @@ impl DesktopView<'_> {
 
     /// X11 dimensions are 16-bit. Both protocols use zero for an unset maximum.
     pub fn size_limits(&self, id: WindowId) -> Option<axial_management::SizeLimits> {
-        let (min, max, limit) = match self.desktop.windows.get(&id)? {
+        self.desktop.windows.get(&id).map(Self::limits)
+    }
+
+    fn limits(top: &Toplevel) -> axial_management::SizeLimits {
+        let (min, max, limit) = match top {
             Toplevel::X11(_, x) => (
                 x.min_size().or_else(|| x.base_size()).unwrap_or_default(),
                 x.max_size().unwrap_or_default(),
@@ -267,10 +264,10 @@ impl DesktopView<'_> {
         };
         let min = [min.w, min.h].map(|n| n.clamp(1, limit) as u32);
         let max = [max.w, max.h].map(|n| if n <= 0 { limit } else { n.min(limit) } as u32);
-        Some(axial_management::SizeLimits {
+        axial_management::SizeLimits {
             min,
             max: [max[0].max(min[0]), max[1].max(min[1])],
-        })
+        }
     }
 
     /// A size change is pending through ACK until commit. A focus-only

@@ -1087,10 +1087,8 @@ impl<W: WindowManager> Runtime<W> {
                 if op == "windows" {
                     return Ok(serde_json::to_string(&self.wm.window_list(&view))?);
                 }
-                let mut state = self.wm.management_state(&view);
-                state.viewport = id;
                 let plan = self.execute_command(
-                    &state,
+                    &self.wm.management_state(&view),
                     command.trim_start()[op.len()..].trim_start(),
                     None,
                 )?;

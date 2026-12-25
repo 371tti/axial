@@ -1,6 +1,6 @@
 //! Window placement, stacking and restore state shared by client requests and WMC.
 use super::*;
-use axial_management::{Fill, PlanKind, State};
+use axial_management::{Fill, PlanKind};
 
 pub(super) enum Activation {
     Show,
@@ -28,6 +28,18 @@ impl Window {
             motion: None,
             corners: BTreeMap::new(),
         }
+    }
+
+    pub(super) fn management_window(
+        &self,
+        desktop: &DesktopView,
+    ) -> Option<axial_management::Window> {
+        Some(axial_management::Window {
+            rect: self.rect,
+            minimized: self.minimized,
+            fill: self.fill,
+            ..desktop.management_window(self.id)?
+        })
     }
 
     fn set_rect(
@@ -453,27 +465,6 @@ impl AxialWm {
             return;
         }
         self.start_view(desktop, out).rect = rect;
-    }
-
-    pub(super) fn snapshot(&self, desktop: &DesktopView) -> State {
-        let windows = self
-            .windows
-            .iter()
-            .filter_map(|w| {
-                let mut info = desktop.management_window(w.id)?;
-                info.rect = w.rect;
-                info.minimized = w.minimized;
-                info.fill = w.fill;
-                Some(info)
-            })
-            .collect();
-        State {
-            view: self.viewport(desktop.viewport),
-            grid: self.grid,
-            initial_position: self.initial_position,
-            windows,
-            ..State::default()
-        }
     }
 
     // All targets and size constraints were resolved before any window changes.

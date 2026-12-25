@@ -11,8 +11,8 @@ use ash::vk;
 use damage::Region;
 use device::Vulkan;
 pub use device::{Gpu, ScanoutUsage, drm_sysfs};
-use resource::{Buffer, Image};
-use smallvec::{SmallVec, smallvec};
+use resource::{Buffer, Image, Upload};
+use smallvec::SmallVec;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -39,12 +39,6 @@ pub const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 pub enum TextureFormat {
     Argb8888Premultiplied = 0,
     Xrgb8888 = 1,
-}
-
-struct Upload {
-    buffer: Buffer,
-    areas: Region,
-    written: usize,
 }
 
 pub struct Texture {
@@ -358,20 +352,6 @@ impl RenderTarget {
         })
     }
 
-    // Session damage, destination damage and requests sharing a readback
-    // can overlap. Normalize them once before issuing either kind of copy.
-    fn capture_regions(&self, rects: &[[u32; 4]]) -> Result<Region> {
-        let size = self.logical_extent();
-        if rects.is_empty()
-            || rects
-                .iter()
-                .any(|&[x, y, r, b]| x >= r || y >= b || r > size.width || b > size.height)
-        {
-            return Err("invalid capture region".into());
-        }
-        Ok(Region::new(rects))
-    }
-
     fn logical_extent(&self) -> vk::Extent2D {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         match self.rotation {
@@ -527,26 +507,22 @@ impl Texture {
     fn new(
         vulkan: &Rc<Vulkan>,
         spare: Option<Buffer>,
-        width: u32,
-        height: u32,
+        extent: vk::Extent2D,
         format: TextureFormat,
-        fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
+        history: damage::History,
+        fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
-        let len = byte_len(width, height)?;
-        if width.max(height) > vulkan.limits.max_image_dimension2_d {
+        byte_len(extent.width, extent.height)?;
+        if extent.width.max(extent.height) > vulkan.limits.max_image_dimension2_d {
             return Err("texture exceeds Vulkan image dimension limit".into());
         }
-        let image = Image::texture(vulkan, vk::Extent2D { width, height })?;
-        let staging = Buffer::stage(vulkan, spare, len, fill)?;
+        let image = Image::texture(vulkan, extent)?;
+        let upload = Upload::stage(vulkan, spare, Region::full(extent), fill)?;
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
-            staging: RefCell::new(Some(Upload {
-                buffer: staging,
-                areas: Region(smallvec![[0, 0, width, height]]),
-                written: len,
-            })),
-            history: Default::default(),
+            staging: RefCell::new(Some(upload)),
+            history,
             dmabuf: None,
             explicit_sync: false,
         }))
@@ -586,9 +562,17 @@ impl Renderer {
             descriptor_pool: vk::DescriptorPool::null(),
             sampler: vk::Sampler::null(),
             backdrop: Vec::new(),
-            white_texture: Texture::new(&vulkan, None, 1, 1, TextureFormat::Xrgb8888, |dest| {
-                Ok(dest.write_copy_of_slice(&[255; 4]))
-            })?,
+            white_texture: Texture::new(
+                &vulkan,
+                None,
+                vk::Extent2D {
+                    width: 1,
+                    height: 1,
+                },
+                TextureFormat::Xrgb8888,
+                Default::default(),
+                |_, dest| Ok(dest.write_copy_of_slice(&[255; 4])),
+            )?,
             command_pool: vk::CommandPool::null(),
             command_buffer: vk::CommandBuffer::null(),
             fence: vk::Fence::null(),
@@ -615,76 +599,34 @@ impl Renderer {
         previous: Option<(&mut TextureRef, &[[u32; 4]])>,
         fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
-        let full = [0, 0, width, height];
-        let Some((old, rects)) = previous.filter(|(t, rects)| {
+        let extent = vk::Extent2D { width, height };
+        let history = if let Some((old, rects)) = previous.filter(|(t, rects)| {
             t.size() == [width, height]
                 && t.format == format
-                && *rects != [full]
+                && *rects != [[0, 0, width, height]]
                 && t.image.belongs_to(&self.vulkan)
-        }) else {
-            return Texture::new(
-                &self.vulkan,
-                self.spare_staging.take(),
-                width,
-                height,
-                format,
-                |dst| fill(&[full], dst),
-            );
-        };
-        if rects.is_empty()
-            || rects
-                .iter()
-                .any(|&[x, y, r, b]| x >= r || y >= b || r > width || b > height)
-        {
-            return Err("invalid SHM damage".into());
-        }
-        let damage = damage::Region::new(rects);
-        if let Some(texture) = Rc::get_mut(old)
-            && texture.dmabuf.is_none()
-        {
-            let pending = texture.staging.get_mut();
-            if let Some(upload) = pending
-                && let Some(offset) = upload.areas.patch_offset(&damage, upload.buffer.capacity)
+        }) {
+            let damage = Region::checked(rects, extent)?;
+            if let Some(texture) = Rc::get_mut(old)
+                && texture.dmabuf.is_none()
             {
-                let len = damage.byte_len();
-                upload
-                    .buffer
-                    .write(offset, len, |dst| fill(&damage.0, dst))?;
-                if offset == upload.buffer.len {
-                    upload.areas.0.extend_from_slice(&damage.0);
-                    upload.buffer.len += len;
-                }
-                upload.written = len;
-            } else {
-                let mut areas = damage.clone();
-                if let Some(old) = pending {
-                    areas.extend_copy(&old.areas.0);
-                }
-                let written = areas.byte_len();
-                let buffer =
-                    Buffer::stage(&self.vulkan, self.spare_staging.take(), written, |dst| {
-                        fill(&areas.0, dst)
-                    })?;
-                self.recycle_upload(pending.replace(Upload {
-                    buffer,
-                    areas,
-                    written,
-                }));
+                self.stage_damage(texture.staging.get_mut(), &damage, fill)?;
+                texture.history.advance(damage);
+                return Ok(old.clone());
             }
-            texture.history.advance(damage);
-            Ok(old.clone())
+            // The replacement needs every pixel, but the scene only changed here.
+            old.history.next(damage)
         } else {
-            let mut next = Texture::new(
-                &self.vulkan,
-                self.spare_staging.take(),
-                width,
-                height,
-                format,
-                |dst| fill(&[full], dst),
-            )?;
-            Rc::get_mut(&mut next).expect("fresh texture").history = old.history.next(damage);
-            Ok(next)
-        }
+            Default::default()
+        };
+        Texture::new(
+            &self.vulkan,
+            self.spare_staging.take(),
+            extent,
+            format,
+            history,
+            fill,
+        )
     }
 
     pub fn upload_texture(
@@ -974,7 +916,7 @@ impl Renderer {
     ) -> Result<()> {
         let id = frame.id;
         assert!(id.is_offscreen());
-        let regions = self.targets[&id].capture_regions(rects)?;
+        let regions = Region::checked(rects, self.targets[&id].logical_extent())?;
         self.submit(frame, time, Some(CopyTo::Dmabuf(destination, regions)))
             .map(|_| ())
     }
@@ -992,8 +934,10 @@ impl Renderer {
             .get(&id)
             .ok_or("render target is not enabled")?;
         let extent = target.logical_extent();
-        let regions =
-            target.capture_regions(rects.unwrap_or(&[[0, 0, extent.width, extent.height]]))?;
+        let regions = match rects {
+            Some(rects) => Region::checked(rects, extent)?,
+            None => Region::full(extent),
+        };
         let len = regions.byte_len();
         if !target.readable {
             return Err("scanout capture was not enabled".into());

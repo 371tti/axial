@@ -27,7 +27,7 @@ use smithay::{
     },
 };
 
-use super::{BufferUpdate, ProtocolState, ToplevelRequest, WaylandControl, WlEvent};
+use super::{ProtocolState, ToplevelRequest, WaylandControl, WlEvent};
 
 impl WaylandControl {
     pub fn enable_system_bell(&self) {
@@ -222,7 +222,7 @@ impl ProtocolState {
     pub(super) fn xdg_commit(
         &mut self,
         surface: &WlSurface,
-        buffer: &BufferUpdate,
+        mapped: bool,
         was_mapped: bool,
     ) -> bool {
         match get_role(surface) {
@@ -251,14 +251,13 @@ impl ProtocolState {
                     );
                     return false;
                 }
-                if matches!(buffer, BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)) {
-                    if !was_mapped {
-                        self.map_toplevel(&toplevel.into());
+                match (was_mapped, mapped) {
+                    (false, true) => self.map_toplevel(&toplevel.into()),
+                    (true, false) => self.unmap_toplevel(surface),
+                    (false, false) if !toplevel.is_initial_configure_sent() => {
+                        self.events.push_back(WlEvent::InitialConfigure(toplevel));
                     }
-                } else if was_mapped && matches!(buffer, BufferUpdate::Detached) {
-                    self.unmap_toplevel(toplevel.wl_surface());
-                } else if !toplevel.is_initial_configure_sent() {
-                    self.events.push_back(WlEvent::InitialConfigure(toplevel));
+                    _ => {}
                 }
             }
             Some(XDG_POPUP_ROLE) => {
@@ -487,7 +486,7 @@ impl XdgShellHandler for ProtocolState {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.foreign.remove_surface(surface.wl_surface());
+        self.remove_foreign_surface(surface.wl_surface());
         self.unmap_toplevel(surface.wl_surface());
         self.events
             .push_back(WlEvent::ToplevelDestroyed(surface.wl_surface().clone()));

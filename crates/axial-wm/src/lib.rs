@@ -406,7 +406,18 @@ impl WindowManager for AxialWm {
     }
 
     fn management_state(&self, desktop: &DesktopView) -> axial_management::State {
-        self.snapshot(desktop)
+        axial_management::State {
+            viewport: desktop.viewport,
+            view: self.viewport(desktop.viewport),
+            grid: self.grid,
+            initial_position: self.initial_position,
+            windows: self
+                .windows
+                .iter()
+                .filter_map(|w| w.management_window(desktop))
+                .collect(),
+            ..Default::default()
+        }
     }
 
     fn execute_command(
