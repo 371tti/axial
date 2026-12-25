@@ -7,7 +7,11 @@ use std::{
 
 use ash::{vk, vk::Handle};
 
-use super::{DMA_BUF, DmabufInfo, Result, ScanoutUsage, TEXTURE_FORMAT, device::Vulkan};
+use super::{
+    DMA_BUF, DmabufInfo, Region, Renderer, Result, ScanoutUsage, TEXTURE_FORMAT,
+    damage::{Area, COPY_RECTS},
+    device::Vulkan,
+};
 
 // Imported DMA-BUFs already have backing storage. Keep staging and readback
 // available even when clients retain many large swapchain images.
@@ -316,11 +320,92 @@ impl Drop for Image {
     }
 }
 
+pub(super) struct Upload {
+    pub buffer: Buffer,
+    pub areas: Region,
+    pub written: usize,
+}
+
+impl Upload {
+    pub(super) fn stage(
+        gpu: &Rc<Vulkan>,
+        spare: Option<Buffer>,
+        areas: Region,
+        fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
+    ) -> Result<Self> {
+        let written = areas.byte_len();
+        let mut buffer = match spare.filter(|b| b.capacity >= written) {
+            Some(buffer) => buffer,
+            None => Buffer::new(gpu, written, vk::BufferUsageFlags::TRANSFER_SRC)?,
+        };
+        buffer.len = written;
+        buffer.write(0, written, |dst| fill(&areas.0, dst))?;
+        Ok(Self {
+            buffer,
+            areas,
+            written,
+        })
+    }
+
+    // Preserve the packed offsets of unsubmitted pixels. A partial overlap
+    // or a full list requires packing the merged region again.
+    fn patch(&self, damage: &Region) -> Option<(usize, usize)> {
+        let [rect] = damage.0.as_slice() else {
+            return None;
+        };
+        let len = Area(*rect).pixels() as usize * 4;
+        let mut offset = 0;
+        for area in self.areas.iter() {
+            if area.0 == *rect {
+                return Some((offset, len));
+            }
+            if area.intersects(Area(*rect)) {
+                return None;
+            }
+            offset += area.pixels() as usize * 4;
+        }
+        if self.areas.0.len() == COPY_RECTS || offset + len > self.buffer.capacity {
+            return None;
+        }
+        Some((offset, len))
+    }
+}
+
+impl Renderer {
+    pub(super) fn stage_damage(
+        &self,
+        pending: &mut Option<Upload>,
+        damage: &Region,
+        fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
+    ) -> Result<()> {
+        if let Some(upload) = pending
+            && let Some((offset, len)) = upload.patch(damage)
+        {
+            upload
+                .buffer
+                .write(offset, len, |dst| fill(&damage.0, dst))?;
+            if offset == upload.buffer.len {
+                upload.areas.0.extend_from_slice(&damage.0);
+                upload.buffer.len += len;
+            }
+            upload.written = len;
+        } else {
+            let mut areas = damage.clone();
+            if let Some(old) = pending {
+                areas.extend_copy(&old.areas.0);
+            }
+            let upload = Upload::stage(&self.vulkan, self.spare_staging.take(), areas, fill)?;
+            self.recycle_upload(pending.replace(upload));
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Buffer {
     pub handle: vk::Buffer,
     memory: Allocation,
     // Vulkan buffer size. Only the first len bytes belong to the current transfer.
-    pub(super) capacity: usize,
+    capacity: usize,
     pub(super) len: usize,
 }
 
@@ -377,22 +462,7 @@ impl Buffer {
         self.memory.bytes
     }
 
-    pub fn stage(
-        gpu: &Rc<Vulkan>,
-        spare: Option<Self>,
-        len: usize,
-        fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
-    ) -> Result<Self> {
-        let mut buffer = match spare.filter(|b| b.capacity >= len) {
-            Some(buffer) => buffer,
-            None => Self::new(gpu, len, vk::BufferUsageFlags::TRANSFER_SRC)?,
-        };
-        buffer.len = len;
-        buffer.write(0, len, fill)?;
-        Ok(buffer)
-    }
-
-    pub fn write(
+    fn write(
         &mut self,
         offset: usize,
         len: usize,

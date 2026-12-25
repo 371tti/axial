@@ -36,25 +36,23 @@ fn set_parent(child: &WlSurface, parent: Option<WlSurface>) {
     });
 }
 
-impl Foreign {
+impl ProtocolState {
     fn clear_orphans(&mut self) {
-        self.children.retain(|child, owner| {
-            if self.imports.contains_key(owner) {
+        self.foreign.children.retain(|child, owner| {
+            if self.foreign.imports.contains_key(owner) {
                 return true;
             }
             if child.is_alive() {
                 set_parent(child, None);
+                self.metadata_changed = true;
             }
             false
         });
     }
 
-    fn revoke(&mut self, key: &str) {
-        if self.exports.remove(key).is_none() {
-            return;
-        }
-        self.imports.retain(|import, k| {
-            if k != key {
+    fn revoke_imports(&mut self) {
+        self.foreign.imports.retain(|import, k| {
+            if self.foreign.exports.contains_key(k) {
                 return true;
             }
             if import.is_alive() {
@@ -65,16 +63,13 @@ impl Foreign {
         self.clear_orphans();
     }
 
-    pub fn remove_surface(&mut self, surface: &WlSurface) {
-        self.children.remove(surface);
-        let keys: Vec<_> = self
-            .exports
-            .iter()
-            .filter(|(_, v)| *v == surface)
-            .map(|(k, _)| k.clone())
-            .collect();
-        for k in keys {
-            self.revoke(&k);
+    pub(super) fn remove_foreign_surface(&mut self, surface: &WlSurface) {
+        self.foreign.children.remove(surface);
+        let exports = &mut self.foreign.exports;
+        let count = exports.len();
+        exports.retain(|_, v| v != surface);
+        if exports.len() != count {
+            self.revoke_imports();
         }
     }
 }
@@ -132,8 +127,9 @@ impl Dispatch<Exported, String> for ProtocolState {
     ) {
     }
     fn destroyed(state: &mut Self, _: ClientId, _: &Exported, key: &String) {
-        state.foreign.revoke(key);
-        state.metadata_changed = true;
+        if state.foreign.exports.remove(key).is_some() {
+            state.revoke_imports();
+        }
     }
 }
 impl Dispatch<Importer, ()> for ProtocolState {
@@ -185,8 +181,7 @@ impl Dispatch<Imported, ()> for ProtocolState {
     }
     fn destroyed(state: &mut Self, _: ClientId, import: &Imported, _: &()) {
         if state.foreign.imports.remove(import).is_some() {
-            state.foreign.clear_orphans();
-            state.metadata_changed = true;
+            state.clear_orphans();
         }
     }
 }

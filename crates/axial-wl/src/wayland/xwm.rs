@@ -465,14 +465,18 @@ impl XwmHandler for ProtocolState {
         }
     }
     fn property_notify(&mut self, _: XwmId, x: X11Surface, property: WmWindowProperty) {
-        self.metadata_changed = true;
-        if property == WmWindowProperty::TransientFor && x.is_override_redirect() {
-            self.x11_popup(&x);
-        } else if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class)
-            && let Some(root) = x.wl_surface()
-            && let Some(window) = self.xwindow(&root).cloned()
-        {
-            self.update_toplevel(&Toplevel::X11(root, window));
+        use WmWindowProperty::*;
+        match property {
+            TransientFor if x.is_override_redirect() => self.x11_popup(&x),
+            Title | Class => {
+                if let Some(root) = x.wl_surface()
+                    && let Some(window) = self.xwindow(&root).cloned()
+                {
+                    self.update_toplevel(&Toplevel::X11(root, window));
+                }
+            }
+            NormalHints | TransientFor | WindowType | Pid => self.metadata_changed = true,
+            Protocols | Hints | MotifHints | StartupId | Opacity | FrameExtents => {}
         }
     }
     fn maximize_request(&mut self, _: XwmId, x: X11Surface) {

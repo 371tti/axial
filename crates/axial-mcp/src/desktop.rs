@@ -109,6 +109,44 @@ impl Screen {
         })
     }
 
+    fn identity(&self, source: Source, seat: Option<&Seat>) -> Value {
+        json!({"viewport": self.name, "seat": seat.map(|s| &s.name), "source": source, "size": self.size})
+    }
+
+    async fn image(
+        &mut self,
+        region: [u32; 4],
+        wait: Option<(Instant, &[u8])>,
+    ) -> Result<Option<(Vec<u8>, String)>> {
+        let [_, _, w, h] = region;
+        let mut pixels = Vec::new();
+        loop {
+            if let Some((end, _)) = wait
+                && !self.unread
+            {
+                tokio::select! {
+                    biased;
+                    _ = sleep_until(end) => return Ok(None),
+                    ready = self.capture.next_in(region) => ready?,
+                }
+            }
+            pixels.resize((w * h * 3) as usize, 0);
+            read_rgb(&self.file, self.size[0], region, &mut pixels)?;
+            self.unread = wait.is_none_or(|(_, previous)| pixels != previous);
+            if self.unread {
+                break;
+            }
+        }
+        let mut task = tokio::task::spawn_blocking(move || encode(pixels, w, h));
+        loop {
+            tokio::select! {
+                biased;
+                status = self.capture.dispatch() => status?,
+                result = &mut task => return result?.map(Some),
+            }
+        }
+    }
+
     async fn dispatch(screen: &mut Option<Self>) -> Result<()> {
         match screen {
             Some(s) => s.capture.dispatch().await,
@@ -169,7 +207,7 @@ impl Desktop {
         Ok(())
     }
 
-    async fn open(&mut self, default_size: [u32; 2], input: bool, params: Value) -> Result<()> {
+    async fn open(&mut self, default_size: [u32; 2], input: bool, params: Value) -> Result<Value> {
         let Start {
             viewport,
             size,
@@ -191,28 +229,9 @@ impl Desktop {
             Some(name) => Some(timeout(Duration::from_secs(3), Seat::claim(name, &view)).await??),
             None => None,
         };
-        self.work = Some(Screen::new(view)?);
+        let work = self.work.insert(Screen::new(view)?);
         self.seat = seat;
-        Ok(())
-    }
-
-    fn screen(&mut self, source: Source) -> &mut Screen {
-        match source {
-            Source::Work => &mut self.work,
-            Source::Shared => &mut self.shared,
-        }
-        .as_mut()
-        .expect("validated capture source")
-    }
-
-    fn identity(&mut self, source: Source) -> Value {
-        let seat = self
-            .seat
-            .as_ref()
-            .filter(|_| source == Source::Work)
-            .map(|s| s.name.clone());
-        let screen = self.screen(source);
-        json!({"viewport":screen.name,"seat":seat,"source":source,"size":screen.size})
+        Ok(work.identity(Source::Work, self.seat.as_ref()))
     }
 
     fn stop_sharing(&mut self) {
@@ -328,7 +347,7 @@ impl Desktop {
                     result = self.open(size,host.input,args) => result,
                 };
                 let response = match result {
-                    Ok(()) => Reply::structured(self.identity(Source::Work)),
+                    Ok(identity) => Reply::structured(identity),
                     Err(e) => error(format!("{e:#}")),
                 };
                 if reply.send(response).is_err() {
@@ -433,8 +452,8 @@ impl Desktop {
                 }
             };
             match self.observe(source, region, deadline, &mut reply).await {
-                Ok(Some(image)) => {
-                    let _ = reply.send(image);
+                Ok(Some(result)) => {
+                    let _ = reply.send(result);
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -479,23 +498,26 @@ impl Desktop {
         } else {
             Source::Shared
         });
-        match source {
-            Source::Work => ensure!(self.work.is_some(), "no work viewport"),
-            Source::Shared if self.shared.is_none() => {
-                // Consume the host authorization once. Never reopen a revoked
-                // source by name or follow the pointer to a different display.
-                let view = if std::mem::take(&mut host.share_current) {
-                    View::current()?
+        let screen = match source {
+            Source::Work => self.work.as_ref().context("no work viewport")?,
+            Source::Shared => {
+                if let Some(screen) = &self.shared {
+                    screen
                 } else {
-                    View::open(&host.viewport.take().context(
-                        "sharing disabled or stopped; restart axial-mcp to share again",
-                    )?)?
-                };
-                self.shared = Some(Screen::new(view)?);
+                    // Consume the host authorization once. Never reopen a revoked
+                    // source by name or follow the pointer to a different display.
+                    let view = if std::mem::take(&mut host.share_current) {
+                        View::current()?
+                    } else {
+                        View::open(&host.viewport.take().context(
+                            "sharing disabled or stopped; restart axial-mcp to share again",
+                        )?)?
+                    };
+                    self.shared.insert(Screen::new(view)?)
+                }
             }
-            _ => {}
-        }
-        let [width, height] = self.screen(source).size;
+        };
+        let [width, height] = screen.size;
         let rect = region.unwrap_or([0, 0, width, height]);
         let [x, y, w, h] = rect;
         ensure!(
@@ -512,84 +534,56 @@ impl Desktop {
         deadline: Option<Instant>,
         reply: &mut oneshot::Sender<Reply>,
     ) -> Result<Option<Reply>> {
-        let width = self.screen(source).size[0];
-        let [_, _, w, h] = region;
-        let mut pixels = Vec::new();
-        let image = loop {
-            let screen = self.screen(source);
-            if let Some(end) = deadline {
-                if !screen.unread {
-                    tokio::select! {
-                        biased;
-                        _ = reply.closed() => return Ok(None),
-                        _ = sleep_until(end) => break None,
-                        result = screen.capture.next() => result?,
-                    }
-                    if !screen.capture.damaged(region) {
-                        continue;
-                    }
-                }
-            } else {
-                timeout(Duration::from_secs(3), screen.capture.snapshot())
-                    .await
-                    .context("capture timed out")??;
-            }
+        let (screen, seat) = match source {
+            Source::Work => (&mut self.work, self.seat.as_mut()),
+            Source::Shared => (&mut self.shared, None),
+        };
+        let screen = screen.as_mut().expect("validated capture source");
+        let wait = if let Some(end) = deadline {
+            let last = self.last.as_ref().expect("validated observation");
+            Some((end, last.pixels.as_slice()))
+        } else {
+            // Finish replacing any outstanding frame even if the caller cancels.
+            timeout(Duration::from_secs(3), screen.capture.snapshot())
+                .await
+                .context("capture timed out")??;
             screen.unread = true;
+            None
+        };
+        let image = tokio::select! {
+            biased;
+            _ = reply.closed() => return Ok(None),
+            result = screen.image(region, wait) => result?,
+        };
+        let mut metadata = screen.identity(source, seat.as_deref());
+        if let Some(seat) = seat {
+            metadata["camera"] = camera_info(timeout(Duration::from_secs(3), seat.info()).await??);
             if reply.is_closed() {
                 return Ok(None);
             }
-            pixels.resize((w * h * 3) as usize, 0);
-            read_rgb(&screen.file, width, region, &mut pixels)?;
-            if deadline.is_some()
-                && self.last.as_ref().expect("validated observation").pixels == pixels
-            {
-                self.screen(source).unread = false;
-                continue;
-            }
-            let mut encoding = tokio::task::spawn_blocking(move || encode(pixels, w, h));
-            let image = loop {
-                tokio::select! {
-                    biased;
-                    _ = reply.closed() => return Ok(None),
-                    status = self.screen(source).capture.dispatch() => status?,
-                    result = &mut encoding => break result??,
-                }
-            };
-            break Some(image);
-        };
+        }
         self.serial += 1;
         let id = self.serial.to_string();
-        let mut metadata = self.identity(source);
         metadata["observation_id"] = json!(id);
         metadata["region"] = json!(region);
-        if source == Source::Work
-            && let Some(seat) = &mut self.seat
-        {
-            metadata["camera"] = camera_info(timeout(Duration::from_secs(3), seat.info()).await??);
-        }
         if deadline.is_some() {
             metadata["changed"] = image.is_some().into();
         }
-        let observation = if let Some((pixels, png)) = image {
-            self.screen(source).unread = false;
-            self.last.insert(Observation {
-                source,
-                id,
-                region,
-                pixels,
-                png,
-                used: false,
-            })
-        } else {
-            let previous = self.last.as_mut().expect("wait requires an observation");
-            previous.id = id;
-            previous.used = false;
-            previous
-        };
+        let (pixels, png) = image.unwrap_or_else(|| {
+            let last = self.last.take().expect("wait requires an observation");
+            (last.pixels, last.png)
+        });
+        screen.unread = false;
         let mut result = Reply::structured(metadata);
-        result
-            .content
-            .push(ContentBlock::image(&observation.png, "image/png"));
+        result.content.push(ContentBlock::image(&png, "image/png"));
+        self.last = Some(Observation {
+            source,
+            id,
+            region,
+            pixels,
+            png,
+            used: false,
+        });
         Ok(Some(result))
     }
 }

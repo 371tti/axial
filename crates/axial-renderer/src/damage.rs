@@ -14,7 +14,7 @@ use visibility::Projection;
 
 pub(super) type DrawMask = u32;
 // Surface uploads and capture requests have an independent copy budget.
-const COPY_RECTS: usize = 16;
+pub(super) const COPY_RECTS: usize = 16;
 
 // Identities are unique across sources and branches (including SHM snapshots).
 // Only rectangles are retained. A slow consumer outside this window repaints in full.
@@ -159,8 +159,11 @@ impl<T> DrawItem<T> {
 }
 
 impl Placement {
-    // Only an unchanged standard quad can map changed texels directly back
-    // to output pixels. Include one texel of support for linear filtering.
+    fn stationary(&self, item: &DrawItem) -> bool {
+        self.rect == item.rect && self.single_quad() && item.single_quad()
+    }
+
+    // Only called for stationary quads. Include one texel for linear filtering.
     fn patch(&self, item: &DrawItem, mut changed: impl FnMut([f32; 4])) -> Option<()> {
         let (Content::Texture(old, a), Content::Texture(texture, b)) =
             (&self.content, &item.content)
@@ -169,15 +172,12 @@ impl Placement {
         };
         if *old == texture.history.revision
             || a != b
-            || self.rect != item.rect
             || self.opaque != item.opaque
             || self.clip != item.clip
             || self.uv != item.uv
             // A changed edge texel can affect an entire extended strip.
             || self.parameters != [0.; 4]
             || item.parameters != [0.; 4]
-            || self.transition.is_some()
-            || item.transition.is_some()
             || self.shader != ShaderId::DEFAULT
             || item.shader != ShaderId::DEFAULT
         {
@@ -273,26 +273,20 @@ impl Region {
         region
     }
 
-    // Preserve the packed offsets of unsubmitted pixels. A partial overlap
-    // or a full list requires packing the merged region again.
-    pub fn patch_offset(&self, damage: &Self, capacity: usize) -> Option<usize> {
-        let [rect] = damage.0.as_slice() else {
-            return None;
-        };
-        let mut offset = 0;
-        for area in self.iter() {
-            if area.0 == *rect {
-                return Some(offset);
-            }
-            if area.intersects(Area(*rect)) {
-                return None;
-            }
-            offset += area.pixels() as usize * 4;
+    pub fn full(size: vk::Extent2D) -> Self {
+        Self(smallvec![[0, 0, size.width, size.height]])
+    }
+
+    // SHM uploads and capture copies use the same half-open pixel bounds.
+    pub fn checked(rects: &[[u32; 4]], size: vk::Extent2D) -> super::Result<Self> {
+        if rects.is_empty()
+            || rects
+                .iter()
+                .any(|&[x, y, r, b]| x >= r || y >= b || r > size.width || b > size.height)
+        {
+            return Err("invalid pixel copy region".into());
         }
-        if self.0.len() == COPY_RECTS || offset + damage.byte_len() > capacity {
-            return None;
-        }
-        Some(offset)
+        Ok(Self::new(rects))
     }
 
     pub fn extend_copy(&mut self, rects: &[[u32; 4]]) {
@@ -377,17 +371,35 @@ impl RenderTarget {
 
 // Try one split X Y -> Y X. Repeated rectangles can hide a swap, but
 // accepting one requires the entire geometry sequence to match.
-fn swapped_split(old: &[Placement], new: &[DrawItem]) -> Option<usize> {
+fn align_swap(old: &mut [Placement], new: &[DrawItem]) -> Option<usize> {
     if old.len() != new.len() {
         return None;
     }
     let first = new.first()?.rect;
-    let (x, y) = old.split_at(old.iter().position(|a| a.rect == first)?);
-    y.iter()
-        .chain(x)
-        .zip(new)
-        .all(|(a, b)| a.rect == b.rect && a.single_quad() && b.single_quad())
-        .then_some(x.len())
+    let n = old.iter().position(|a| a.rect == first)?;
+    let (x, y) = old.split_at(n);
+    if !y.iter().chain(x).zip(new).all(|(a, b)| a.stationary(b)) {
+        return None;
+    }
+    old.rotate_left(n);
+    Some(old.len() - n)
+}
+
+// Only cross-block overlaps change order. Bound the smaller block once.
+fn swap_damage(
+    items: &[Placement],
+    split: usize,
+    size: vk::Extent2D,
+) -> impl Iterator<Item = Area> + '_ {
+    let (a, b) = items.split_at(split);
+    let (small, large) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    let hull = small
+        .iter()
+        .filter_map(|p| bounds(size, p.rect))
+        .reduce(Area::union);
+    large
+        .iter()
+        .filter_map(move |p| hull?.intersection(bounds(size, p.rect)?))
 }
 
 impl Layer {
@@ -419,7 +431,7 @@ impl Layer {
             if *a == next && pipelines.get(b.shader.0).is_some_and(|p| !p.uses_time) {
                 return;
             }
-            if a.rect == b.rect && a.single_quad() && b.single_quad() {
+            if a.stationary(b) {
                 if a.patch(b, |r| changed(r, Some(index))).is_none() {
                     changed(b.rect, Some(index));
                 }
@@ -445,41 +457,26 @@ impl Layer {
         }
         let old = &mut old[start..end];
         let new = &items[start..next_end];
-        let split = swapped_split(old, new);
-        if let Some(n) = split {
-            old.rotate_left(n);
-        }
+        let split = align_swap(old, new);
         for (index, (a, b)) in old.iter_mut().zip(new).enumerate() {
             compare(start + index, a, b);
         }
         if let Some(n) = split {
-            let (y, x) = old.split_at(old.len() - n);
-            // Only cross-block overlaps change order. Bound the smaller
-            // block once instead of checking every pair of quads.
-            let (small, large) = if x.len() <= y.len() { (x, y) } else { (y, x) };
-            let pixels = |p: &Placement| bounds(size, p.rect);
-            if let Some(hull) = small.iter().filter_map(pixels).reduce(Area::union) {
-                for area in large
-                    .iter()
-                    .filter_map(pixels)
-                    .filter_map(|r| hull.intersection(r))
-                {
-                    areas.include(area);
-                    count += 1;
-                }
+            for area in swap_damage(old, n, size) {
+                areas.include(area);
+                count += 1;
             }
-        } else if old.len() > new.len() {
-            for a in &old[new.len()..] {
-                changed(a.bounds(), None);
+        } else if end != next_end {
+            let common = end.min(next_end);
+            let extra = &items[common..next_end];
+            for removed in &self.snapshot[common..end] {
+                changed(removed.bounds(), None);
             }
-            self.snapshot.drain(next_end..end);
-        } else if new.len() > old.len() {
-            let extra = &new[old.len()..];
-            for b in extra {
-                changed(b.bounds(), None);
+            for added in extra {
+                changed(added.bounds(), None);
             }
             self.snapshot
-                .splice(end..end, extra.iter().map(DrawItem::placement));
+                .splice(common..end, extra.iter().map(DrawItem::placement));
         }
 
         if !areas.0.is_empty() {
@@ -673,15 +670,11 @@ impl Frame<'_> {
     }
 
     fn damage(&self, previous: Option<Revision>) -> Region {
-        let size = self.extent;
         let mut areas = Region::default();
-        if previous
-            .and_then(|r| self.accumulate(r, &mut areas))
-            .is_none()
-        {
-            return Region(smallvec![[0, 0, size.width, size.height]]);
+        match previous.and_then(|r| self.accumulate(r, &mut areas)) {
+            Some(()) => areas,
+            None => Region::full(self.extent),
         }
-        areas
     }
 
     /// Half-open logical bounds since the session's last successful capture.

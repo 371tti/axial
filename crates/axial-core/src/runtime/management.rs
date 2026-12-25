@@ -43,6 +43,26 @@ struct Session {
     palette: Option<axial_management::Palette>,
 }
 
+impl Session {
+    fn publish(
+        &mut self,
+        palette: Option<axial_management::Palette>,
+        mut state: State,
+    ) -> Result<()> {
+        if palette != self.palette {
+            self.replies.try_send(Reply::Palette(palette))?;
+            self.palette = palette;
+        }
+        state.revision = self.state.revision;
+        if self.state != state {
+            state.revision += 1;
+            self.replies.try_send(Reply::State(state.clone()))?;
+            self.state = state;
+        }
+        Ok(())
+    }
+}
+
 impl Management {
     pub(crate) fn active(&self, seat: usize) -> bool {
         self.sessions.contains_key(&seat)
@@ -161,11 +181,12 @@ impl<W: WindowManager> Runtime<W> {
     }
 
     pub(super) fn publish_management(&mut self) {
-        self.management.changed |= self.control.take_metadata_change();
-        if !std::mem::take(&mut self.management.changed) {
+        let changed =
+            std::mem::take(&mut self.management.changed) | self.control.take_metadata_change();
+        if !changed || self.management.sessions.is_empty() {
             return;
         }
-        let selected = self.control.selected_seat();
+        let palette = self.wm.palette();
         self.management.sessions.retain(|&seat, session| {
             let id = session.state.viewport;
             if (seat == 0 && id != self.desktop.active)
@@ -176,35 +197,14 @@ impl<W: WindowManager> Runtime<W> {
             {
                 return false;
             }
-            let palette = self.wm.palette();
-            if palette != session.palette {
-                if session.replies.try_send(Reply::Palette(palette)).is_err() {
-                    eprintln!("axial: management client disconnected or stalled");
-                    return false;
-                }
-                session.palette = palette;
-            }
-            self.control.select_seat(seat);
-            let mut state = self
+            let state = self
                 .wm
                 .management_state(&self.desktop.view_for(&self.control, id));
-            state.viewport = id;
-            state.revision = session.state.revision;
-            if session.state != state {
-                state.revision += 1;
-                if session
-                    .replies
-                    .try_send(Reply::State(state.clone()))
-                    .is_err()
-                {
-                    eprintln!("axial: management client disconnected or stalled");
-                    return false;
-                }
-                session.state = state;
-            }
-            true
+            session
+                .publish(palette, state)
+                .inspect_err(|e| eprintln!("axial: management client: {e}"))
+                .is_ok()
         });
-        self.control.select_seat(selected);
     }
 
     pub(super) fn execute_command(

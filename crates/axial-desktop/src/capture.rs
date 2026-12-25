@@ -270,11 +270,17 @@ impl Capture {
         self.next().await
     }
 
-    /// Coordinates are in buffer pixels, relative to the previous ready frame.
-    pub fn damaged(&self, [x, y, w, h]: [u32; 4]) -> bool {
-        self.state
-            .damage
-            .is_none_or(|[l, t, r, b]| x < r && y < b && l < x + w && t < y + h)
+    /// Wait for a frame that may affect the crop. The destination still
+    /// accumulates every frame, including those outside the requested area.
+    pub async fn next_in(&mut self, [x, y, w, h]: [u32; 4]) -> Result<()> {
+        loop {
+            self.next().await?;
+            if self.state.damage.is_none_or(|[l, t, r, b]| {
+                x < r && y < b && l < x.saturating_add(w) && t < y.saturating_add(h)
+            }) {
+                return Ok(());
+            }
+        }
     }
 
     /// A single destination persists across frames. Cancellation keeps the
