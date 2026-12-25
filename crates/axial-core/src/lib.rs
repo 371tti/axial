@@ -13,6 +13,7 @@ pub use runtime::{Appearance, LiveSettings, Options, Reload, run};
 
 mod desktop;
 mod draw;
+pub use draw::SurfaceBounds;
 mod input;
 mod output;
 mod physical;
@@ -244,6 +245,8 @@ pub struct Corners {
 }
 
 pub struct WindowPlacement {
+    /// Committed bounds sampled alongside the layout, before WM scaling.
+    pub geometry: SurfaceBounds,
     pub window: WindowId,
     /// A fading window may remain visible after it stops accepting new input.
     pub accepts_input: bool,

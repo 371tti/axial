@@ -550,11 +550,14 @@ impl Window {
             return None;
         }
         let requested = self.rect.size();
-        let content = if let Some(snapshot) = snapshot {
-            snapshot.size
+        let (geometry, content) = if let Some(snapshot) = snapshot {
+            (snapshot.geometry, snapshot.geometry.size())
         } else {
-            let committed = desktop.window_size(self.id)?;
-            desktop.pending_size(self.id).unwrap_or(committed)
+            let geometry = desktop.window_geometry(self.id)?;
+            (
+                geometry,
+                desktop.configured_size(self.id).unwrap_or(geometry.size()),
+            )
         };
         let corners = axial_core::Corners {
             target: self.corner_target(wm.views[&desktop.viewport], wm.grid, wm.corner_radius),
@@ -564,6 +567,7 @@ impl Window {
                 .and_then(|c| c.sample(config, now)),
         };
         let mut placement = WindowPlacement {
+            geometry,
             window: self.id,
             accepts_input: !self.minimized,
             scale_to_fit: snapshot.is_some(),

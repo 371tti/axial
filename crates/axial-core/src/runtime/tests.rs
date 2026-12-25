@@ -144,8 +144,10 @@ impl WindowManager for FixedLayout {
             render_camera: camera,
             items: desktop
                 .mapped_windows()
-                .map(|(window, size)| {
+                .map(|(window, geometry)| {
+                    let size = geometry.size();
                     LayoutItem::Window(WindowPlacement {
+                        geometry,
                         window,
                         accepts_input: true,
                         scale_to_fit: true,
@@ -1882,6 +1884,14 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     shell.set_window_geometry(0, 0, 4, 3);
     root.commit();
     sync(&mut client, &mut server)?;
+    let LayoutItem::Window(w) = &mut layout.items[0] else {
+        unreachable!()
+    };
+    w.geometry = server
+        .desktop
+        .view(&server.control)
+        .window_geometry(hit_window)
+        .expect("mapped window");
     let animated = server.desktop.draw(&layout)?;
     let pixels = server.renderer.render_offscreen(
         &mut source_state,
@@ -1899,6 +1909,11 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let LayoutItem::Window(w) = &mut layout.items[0] else {
         unreachable!()
     };
+    w.geometry = server
+        .desktop
+        .view(&server.control)
+        .window_geometry(hit_window)
+        .expect("mapped window");
     w.accepts_input = false;
     w.transition = None;
     server.desktop.pointer = [12., 15.];
@@ -1922,6 +1937,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     layout.items.pop();
 
     let target = |rt: &Runtime<FixedLayout>| {
+        let layout = rt.wm.layout(&rt.desktop.view(&rt.control), Instant::now());
         rt.desktop
             .hit(&layout, None)
             .expect("test layout hit testing succeeds")
@@ -2241,7 +2257,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit_window),
+            .configured_size(hit_window),
         Some([6, 3])
     );
     sync(&mut client, &mut server)?;
@@ -2250,7 +2266,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit_window),
+            .configured_size(hit_window),
         Some([6, 3])
     );
     let begin = |server: &mut Runtime<FixedLayout>, surfaces| {
@@ -2271,12 +2287,15 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         server
             .desktop
             .view(&server.control)
-            .pending_size(hit_window),
+            .configured_size(hit_window),
         None
     );
     // Focus-only configures must not stretch the 3x3 client back to 6x3.
     server.focus(None)?;
-    assert_eq!(server.desktop.view(&server.control).pending_size(id), None);
+    assert_eq!(
+        server.desktop.view(&server.control).configured_size(id),
+        None
+    );
     server.focus(Some(id))?;
     server
         .control

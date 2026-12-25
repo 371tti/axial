@@ -66,7 +66,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         let all_windows = damage.intersects(Damage::OUTPUT | Damage::TREE);
         if damage.contains(Damage::TREE) {
-            damage = (damage - Damage::TREE) | Damage::SURFACE;
+            damage = (damage - Damage::TREE) | Damage::SURFACE | Damage::INPUT;
         }
         if self.control.window_capture_enabled() {
             let changed: HashSet<_> = self
@@ -190,6 +190,7 @@ impl<W: WindowManager> Runtime<W> {
         struct Clock {
             period: Duration,
             normal: bool,
+            preview: bool,
             busy: bool,
         }
         let refresh = |hz: u32| Duration::from_nanos(1_000_000_000_000 / u64::from(hz));
@@ -234,9 +235,11 @@ impl<W: WindowManager> Runtime<W> {
                 let clock = clocks.entry(surface).or_insert(Clock {
                     period,
                     normal,
+                    preview: !normal,
                     busy,
                 });
                 clock.normal |= normal;
+                clock.preview |= !normal;
                 if output.is_some() && schedule.physical.insert(surface.clone()) {
                     clock.period = period;
                     clock.busy = busy;
@@ -282,8 +285,9 @@ impl<W: WindowManager> Runtime<W> {
             // Busy outputs collect the callbacks into their real submission.
             // An idle callback only opens the next opportunity to draw.
             if clock.busy {
-                if WaylandControl::callback_deadline(surface, now, limit)
-                    .is_some_and(|at| at <= now)
+                if clock.preview
+                    && WaylandControl::callback_deadline(surface, now, limit)
+                        .is_some_and(|at| at <= now)
                 {
                     schedule.due.insert(surface.clone());
                 }

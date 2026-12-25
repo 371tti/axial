@@ -23,8 +23,9 @@ use crate::{
     desktop::{Cursors, Desktop, DrawnSurface, SnapshotPart, Surface},
 };
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct SurfaceBounds {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceBounds {
+    clipped: bool,
     x0: i64,
     y0: i64,
     x1: i64,
@@ -33,7 +34,7 @@ pub(super) struct SurfaceBounds {
 
 impl SurfaceBounds {
     // Subsurface bounds can span more than the xdg_toplevel size range.
-    pub(super) fn size(self) -> [u32; 2] {
+    pub fn size(self) -> [u32; 2] {
         [self.x1 - self.x0, self.y1 - self.y0].map(|n| n.min(i64::from(i32::MAX)) as u32)
     }
 }
@@ -448,6 +449,7 @@ impl Desktop {
             let x0 = origin[0] + i64::from(content.origin[0]);
             let y0 = origin[1] + i64::from(content.origin[1]);
             let rect = SurfaceBounds {
+                clipped: false,
                 x0,
                 y0,
                 x1: x0 + i64::from(content.size[0]),
@@ -455,6 +457,7 @@ impl Desktop {
             };
             bounds = Some(if let Some(b) = bounds {
                 SurfaceBounds {
+                    clipped: false,
                     x0: b.x0.min(x0),
                     y0: b.y0.min(y0),
                     x1: b.x1.max(rect.x1),
@@ -475,13 +478,17 @@ impl Desktop {
         if let Some(g) = geometry {
             let (x, y) = (i64::from(g.loc.x), i64::from(g.loc.y));
             let clipped = SurfaceBounds {
+                clipped: false,
                 x0: x.max(bounds.x0),
                 y0: y.max(bounds.y0),
                 x1: (x + i64::from(g.size.w)).min(bounds.x1),
                 y1: (y + i64::from(g.size.h)).min(bounds.y1),
             };
             if clipped.x0 < clipped.x1 && clipped.y0 < clipped.y1 {
-                return Some(clipped);
+                return Some(SurfaceBounds {
+                    clipped: clipped != bounds,
+                    ..clipped
+                });
             }
         }
         Some(bounds)
@@ -501,9 +508,7 @@ impl Desktop {
         }) else {
             return Ok(None);
         };
-        let Some(geometry) = self.geometry(self.toplevel(id)?.wl_surface()) else {
-            return Ok(None);
-        };
+        let geometry = w.geometry;
         let projection = WindowProjection::new(w, layout.camera, geometry.size(), false)?.current;
         let limit = f64::from(i32::MAX / 8);
         let origin = projection
@@ -577,7 +582,7 @@ impl Desktop {
                     if !drawing {
                         continue;
                     }
-                    let part = WindowProjection::new(w, camera, snapshot.size, true)?;
+                    let part = WindowProjection::new(w, camera, snapshot.geometry.size(), true)?;
                     for image in snapshot.parts.iter() {
                         if visit(part.element(
                             image.placement.offset,
@@ -590,9 +595,10 @@ impl Desktop {
                 }
                 LayoutItem::Window(w) => {
                     let window = self.toplevel(w.window)?.wl_surface();
-                    let Some(geometry) = self.geometry(window) else {
+                    if !self.mapped(window) {
                         continue;
-                    };
+                    }
+                    let geometry = w.geometry;
                     let size = geometry.size();
                     let part = WindowProjection::new(w, camera, size, drawing)?;
                     let projection = part.current;
@@ -631,7 +637,7 @@ impl Desktop {
                             if drawing && root == window {
                                 content.drawn.set(Some(DrawnSurface {
                                     window: w.window,
-                                    geometry: size,
+                                    geometry,
                                     offset,
                                     order,
                                 }));
@@ -701,6 +707,16 @@ impl Desktop {
                         if tree(root, [pos[0] - g.x0, pos[1] - g.y0])? {
                             return Ok(());
                         }
+                    }
+                    // Popups above can extend past the parent. Cull the remaining
+                    // tree only if the XDG frame encloses every child.
+                    if drawing
+                        && !geometry.clipped
+                        && w.transition.is_none()
+                        && w.effect.visual_outset == Some(0.)
+                        && outside(part.frame, 0., extent)
+                    {
+                        continue;
                     }
                     if tree(window, [-geometry.x0, -geometry.y0])? {
                         return Ok(());
@@ -1272,6 +1288,13 @@ fn inside_window(clip: RoundedClip<f64>, pointer: [f64; 2]) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
+fn outside([x, y, w, h]: [f64; 4], pad: f64, viewport: [u32; 2]) -> bool {
+    x + w + pad <= 0.
+        || y + h + pad <= 0.
+        || x - pad >= f64::from(viewport[0])
+        || y - pad >= f64::from(viewport[1])
+}
+
 fn visible_rect(
     rect: [f64; 4],
     scale: f64,
@@ -1288,11 +1311,7 @@ fn visible_rect(
         if !pad.is_finite() || pad < 0. {
             return Err("invalid visual bounds".into());
         }
-        if x + w + pad <= 0.
-            || y + h + pad <= 0.
-            || x - pad >= f64::from(viewport[0])
-            || y - pad >= f64::from(viewport[1])
-        {
+        if outside(rect, pad, viewport) {
             return Ok(None);
         }
     }
