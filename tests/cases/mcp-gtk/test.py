@@ -106,4 +106,16 @@ def test(axial):
     assert observer.info().origin == (320, 0), observer.info()
     apply("wmc", command=f"move #{button}")
     assert mcp.call("windows")["view"][0] == [320, 0]
+    # A disconnected owner cannot leave Shift held on the next lease.
+    apply("wmc", command=f"move #{editor}")
+    apply("act", actions=[key("Shift", state="down")])
+    axial.wait_until(lambda: events("down")[-1][-1] == 50)
+    mcp.close()
+    axial.wait_until(lambda: all(v["name"] != "work" for v in observer.viewports()))
+    mcp = Mcp(axial, "--create", "1280x720", "--input")
+    mcp.call("start", viewport="work", seat="writer")
+    apply("wmc", command=f"move #{editor}")
+    apply("act", actions=[key("B")])
+    axial.wait_until(lambda: events("down")[-1][-1] == 56)
+    assert events("down")[-1][0] == ord("b"), events("down")
     mcp.close()

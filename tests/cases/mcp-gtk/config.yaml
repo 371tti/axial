@@ -1,4 +1,5 @@
 ime: inherit
+preallocated_seats: 1
 grid: [16, 16]
 animation: {duration_ms: 0}
 mcp_defaults: {cursor_duration_ms: 250}

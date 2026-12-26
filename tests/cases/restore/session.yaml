@@ -1,5 +1,5 @@
 headless: 1280x720
-seats: [alice]
+seats: [alice, bob]
 env:
   GDK_BACKEND: wayland
   GSK_RENDERER: cairo

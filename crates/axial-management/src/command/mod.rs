@@ -565,8 +565,10 @@ mod tests {
         let stale = Some(state.revision - 1);
         assert!(resolve_execution("settings", &state, stale).is_ok());
         assert!(resolve_execution("settings", &state, None).is_err());
-        assert!(resolve_execution("kill #12", &state, stale).is_err());
-        assert!(resolve_execution("kill #12", &state, Some(state.revision)).is_ok());
+        for command in ["kill #12", "call _ | #12"] {
+            assert!(resolve_execution(command, &state, stale).is_err());
+            assert!(resolve_execution(command, &state, Some(state.revision)).is_ok());
+        }
     }
 
     fn state() -> State {

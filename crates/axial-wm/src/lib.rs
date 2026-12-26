@@ -418,24 +418,8 @@ impl WindowManager for AxialWm {
         preview: Option<u64>,
     ) -> Result<(axial_management::Plan, WmResponse), String> {
         let plan = command::resolve_execution(command, state, preview)?;
-        if matches!(
-            plan.kind,
-            PlanKind::Move(_)
-                | PlanKind::Layout
-                | PlanKind::Place
-                | PlanKind::Window(WindowAction::Restore)
-        ) && let Some(id) = plan.tiles.iter().rev().find_map(|tile| tile.id)
-            && let Some(w) = self.windows.iter().find(|w| w.id.get() == id)
-            && !desktop.can_focus(w.id)
-        {
-            return Err("input is busy on another seat".into());
-        }
-        let tiles = plan
-            .tiles
-            .iter()
-            .filter_map(|tile| Some((tile.id?, tile.rect)));
         let mut out = WmResponse::default();
-        self.apply(desktop, plan.kind, tiles, &mut out);
+        self.apply_plan(desktop, &plan, &mut out)?;
         Ok((plan, out))
     }
 
@@ -515,7 +499,7 @@ impl WindowManager for AxialWm {
             Event::WindowRequest(id, request) => self.request(id, request, desktop, out),
             Event::WindowActivateRequested(id) => {
                 self.finish(desktop, out);
-                self.show(id, desktop, out);
+                self.activate(id, desktop, Activation::Show, out);
             }
             Event::WindowDragRequest {
                 window,
@@ -598,7 +582,7 @@ impl WindowManager for AxialWm {
                                 .and_then(|limits| limits.full(view.rect, self.grid))
                         {
                             self.finish(desktop, out);
-                            self.apply(desktop, PlanKind::Layout, [(id.get(), rect)], out);
+                            self.apply_layout(PlanKind::Layout, [(id.get(), rect)], out);
                         }
                     }
                     Some(Command::Window(action)) => {

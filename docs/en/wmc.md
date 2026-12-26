@@ -129,4 +129,6 @@ The UI communicates over inherited private pipes using one JSON object per line.
 
 For window commands, Core rejects a stale preview, sends the new state and reason, and waits for confirmation. The local panel commands `info`, `blur`, `settings`, `reload` and `debug damage` use the latest state of the invoking Seat even if another Seat has just changed the layout. The UI and Core use the same placement calculation. MCP commands use the same execution path. The WM applies the entire batch after checking targets, duplicates, coordinate range, grid and size constraints. Configure replies arrive asynchronously. History records the actual targets.
 
+When activating a parent window, check whether its modal dialog can receive input. If another Seat is holding a key or otherwise prevents handoff, reject the move or restore before changing geometry or stacking order. This also applies when maximizing a minimized window or making it fullscreen.
+
 Placement uses [World coordinates and Rect](wm.md#world-and-rect). Empty space has no ID. For camera moves, `destination` is the resulting Rect with unchanged dimensions. When a modal child takes focus, `move` reveals that child. No layout tree is retained.

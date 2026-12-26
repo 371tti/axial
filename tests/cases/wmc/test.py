@@ -47,6 +47,18 @@ def test(axial):
     open_panel()
     act(key("Up"), key("Ctrl", "Backspace"), text("50vh"), key("Enter"))
     axial.wait_until(lambda: size() == [600, 400])
+    # A blank column occupies its share of the layout.
+    open_panel()
+    act(text(f"call _ | {target}"), key("Enter"))
+    axial.wait_until(lambda: size() == [600, 800])
+    pos = observer.windows()["windows"][0]["rect"]
+    assert pos == [[600, 0], [600, 800]], pos
+    # An invalid second reference must leave the original placement untouched.
+    open_panel()
+    act(text(f"call {target} | {target}"), key("Enter"))
+    assert observe()["camera"]["focused_window"] is None
+    assert observer.windows()["windows"][0]["rect"] == pos
+    act(key("Escape"))
     # Another Seat can hide the editor while the command panel owns focus.
     open_panel()
     observer.wmc(f"minimize {target}")
