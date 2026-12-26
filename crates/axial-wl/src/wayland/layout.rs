@@ -570,11 +570,7 @@ mod tests {
 
     #[test]
     fn pointer_crosses_only_shared_edges_and_layout_survives_reconnect() {
-        let mode = OutputMode {
-            width: 100,
-            height: 80,
-            refresh_millihz: 60000,
-        };
+        let mode = OutputMode::new(100, 80, 60000);
         let mut wl = WaylandControl::new(
             "DP-5-Viewport",
             mode,

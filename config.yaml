@@ -21,6 +21,8 @@ clipboard_helpers: []   # Trusted clipboard executables, e.g. [/usr/bin/dms] for
 outputs: []             # [] = automatically detect connected displays
 # Initial clockwise rotation for connectors without a saved layout (0, 90, 180 or 270 degrees). Example {DP-2: 270}
 rotations: {}
+# Native panel order before rotation (rgb, bgr, vrgb, vbgr, none). Omit to use DRM. Example {DP-2: rgb}
+subpixel: {}
 grid: [120, 135]        # Width and height in logical pixels
 decorations: none       # none or client (application title bars)
 

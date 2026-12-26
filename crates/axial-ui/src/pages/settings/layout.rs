@@ -461,11 +461,7 @@ mod tests {
         let socket = dir.path().join("wayland");
         let listener = ListeningSocket::bind_absolute(socket.clone())?;
         let file = dir.path().join("outputs.json");
-        let mode = OutputMode {
-            width: 3840,
-            height: 2160,
-            refresh_millihz: 60000,
-        };
+        let mode = OutputMode::new(3840, 2160, 60000);
         let mut server =
             WaylandControl::new("A", mode, &Default::default(), Default::default(), "seat0")?;
         server.enable_output_management(file.clone(), Default::default());

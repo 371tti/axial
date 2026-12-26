@@ -16,8 +16,8 @@ use wayland_client::{
     backend::WaylandError,
     delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
-        wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
+        wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
@@ -172,6 +172,7 @@ struct Client {
     keymap: Option<(std::os::fd::OwnedFd, u32)>,
     finished_modes: usize,
     workspace_outputs: Vec<bool>,
+    output_geometry: Option<(wl_output::Subpixel, wl_output::Transform)>,
     primary_outputs: Vec<String>,
     finished_heads: usize,
     heads: Vec<output_management::Head>,
@@ -482,11 +483,7 @@ impl Dispatch<wl_callback::WlCallback, u32> for Client {
     }
 }
 
-const MODE: OutputMode = OutputMode {
-    width: 96,
-    height: 64,
-    refresh_millihz: 60_000,
-};
+const MODE: OutputMode = OutputMode::new(96, 64, 60_000);
 
 fn test_server(name: &str) -> Result<WaylandControl> {
     WaylandControl::new(name, MODE, &Default::default(), Default::default(), "seat0")
@@ -3412,7 +3409,73 @@ mod workspace {
         self as primary, KdePrimaryOutputV1 as Primary,
     };
 
-    delegate_noop!(Client: ignore WlOutput);
+    impl Dispatch<WlOutput, ()> for Client {
+        fn event(
+            s: &mut Self,
+            _: &WlOutput,
+            event: wl_output::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let wl_output::Event::Geometry {
+                subpixel,
+                transform,
+                ..
+            } = event
+            {
+                s.output_geometry = Some((
+                    subpixel.into_result().expect("subpixel"),
+                    transform.into_result().expect("transform"),
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn a_replacement_panel_reports_native_order_separately_from_rotation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wayland");
+        let socket = ListeningSocket::bind_absolute(path.clone())?;
+        let mut server = test_server("panel")?;
+        server.enable_output_management(
+            dir.path().join("outputs.json"),
+            [("panel".into(), OutputTransform::_90)].into(),
+        );
+        server.disconnect_output(0);
+        server.reconnect_output(
+            0,
+            OutputMode {
+                subpixel: crate::Subpixel::HorizontalBgr,
+                ..MODE
+            },
+        )?;
+        let geometry = |server: &mut WaylandControl| -> Result<_> {
+            let (conn, _, registry, mut client) = connect(server, &socket, &path)?;
+            let mut queue = conn.new_event_queue::<Client>();
+            let _: WlOutput = registry.bind(client.globals["wl_output"], 4, &queue.handle(), ());
+            conn.flush()?;
+            server.dispatch();
+            server.flush()?;
+            read_events(&conn)?;
+            queue.dispatch_pending(&mut client)?;
+            Ok(client.output_geometry.expect("wl_output.geometry"))
+        };
+        assert_eq!(
+            geometry(&mut server)?,
+            (
+                wl_output::Subpixel::HorizontalBgr,
+                wl_output::Transform::_90
+            )
+        );
+        server.publish_viewport(2, "virtual", [320, 200]);
+        assert_eq!(
+            geometry(&mut server)?,
+            (wl_output::Subpixel::Unknown, wl_output::Transform::Normal)
+        );
+        Ok(())
+    }
+
     delegate_noop!(Client: ignore Workspace);
     impl Dispatch<Manager, ()> for Client {
         wayland_client::event_created_child!(Client, Manager, [

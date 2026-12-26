@@ -95,6 +95,10 @@ fn session_and_mcp_edits_preserve_the_example_and_reset_cleanly() {
     let old = update(&path, None).expect("read");
     let new = Config {
         rotations: std::collections::BTreeMap::from([("DP-2".into(), 270)]),
+        subpixel: std::collections::BTreeMap::from([(
+            "DP-2".into(),
+            axial_config::display::Subpixel::Bgr,
+        )]),
         grid: [64, 72],
         ime: axial_config::Ime::Ibus,
         shell: vec!["dms".into(), "run".into()],

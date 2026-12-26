@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     error::Error,
     fs::File,
     io,
@@ -25,6 +25,7 @@ use smithay::{
         session::{Session as _, libseat::LibSeatSession},
         udev::UdevEvent,
     },
+    output::Subpixel,
     reexports::rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
 
@@ -304,7 +305,10 @@ impl Connector {
     }
 
     pub fn mode(&self, hz: Option<u32>) -> Result<OutputMode> {
-        Ok(output_mode(Config::select_mode(&self.port, hz)?))
+        Ok(output_mode(
+            Config::select_mode(&self.port, hz)?,
+            subpixel(&self.port),
+        ))
     }
 }
 
@@ -371,10 +375,12 @@ impl Scanout {
 pub struct KmsOutput {
     outputs: Vec<BoundOutput>,
     devices: Rc<[KmsDevice]>,
+    subpixel_overrides: BTreeMap<String, Subpixel>,
 }
 
 struct BoundOutput {
     config: Config,
+    subpixel_override: Option<Subpixel>,
     pending_mode: Option<Mode>,
     connected: bool,
     retire_after_flip: bool,
@@ -396,10 +402,11 @@ impl Drop for BoundOutput {
 }
 
 impl KmsOutput {
-    pub fn new(devices: Rc<[KmsDevice]>) -> Self {
+    pub fn new(devices: Rc<[KmsDevice]>, subpixel_overrides: BTreeMap<String, Subpixel>) -> Self {
         Self {
             devices,
             outputs: Vec::new(),
+            subpixel_overrides,
         }
     }
 
@@ -448,11 +455,20 @@ impl KmsOutput {
             &planes,
         )?;
         config.info.name.clone_from(&port.name);
+        let subpixel_override = self
+            .subpixel_overrides
+            .get(&port.qualified)
+            .or_else(|| self.subpixel_overrides.get(&port.name))
+            .copied();
+        if let Some(order) = subpixel_override {
+            config.info.mode.subpixel = order;
+        }
         let mode = config.info.mode;
         let (buffers, result) = allocate(&config.info)?;
         let requests = config.test(buffers)?;
         self.outputs.push(BoundOutput {
             config,
+            subpixel_override,
             requests,
             pending_mode: None,
             connected: true,
@@ -549,9 +565,9 @@ impl KmsOutput {
             return Ok(None);
         };
         let config = &mut output.config;
-        let previous = config.mode;
+        let previous = (config.mode, config.info.mode);
         config.mode = mode;
-        config.info.mode = output_mode(mode);
+        config.info.mode = output_mode(mode, config.info.mode.subpixel);
         let next = allocate(&config.info, output.requests.buffers.allocator.path)
             .and_then(|(buffers, t)| Ok((config.test(buffers)?, t)));
         match next {
@@ -565,21 +581,22 @@ impl KmsOutput {
                 Ok(Some((config.info.mode, value)))
             }
             Err(e) => {
-                config.mode = previous;
-                config.info.mode = output_mode(previous);
+                (config.mode, config.info.mode) = previous;
                 Err(e)
             }
         }
     }
 
-    pub fn connected(&self, index: usize) -> bool {
-        self.outputs[index].connected
+    pub fn connected_mode(&self, index: usize) -> Option<OutputMode> {
+        let output = &self.outputs[index];
+        output.connected.then_some(output.config.info.mode)
     }
 
     pub fn refresh_connector(&mut self, index: usize) -> Result<()> {
         let output = &mut self.outputs[index];
-        let config = &output.config;
+        let config = &mut output.config;
         let info = config.card().get_connector(config.connector, true)?;
+        config.info.mode.subpixel = output.subpixel_override.unwrap_or_else(|| subpixel(&info));
         let selected = if info.state() == connector::State::Connected {
             Config::select_mode(&info, config.hz)
                 .map_err(|e| eprintln!("axial: {e}"))
@@ -790,12 +807,25 @@ struct Config {
     mode: Mode,
 }
 
-fn output_mode(mode: Mode) -> OutputMode {
+fn subpixel(port: &connector::Info) -> Subpixel {
+    use connector::SubPixel as Drm;
+    match port.subpixel() {
+        Drm::HorizontalRgb => Subpixel::HorizontalRgb,
+        Drm::HorizontalBgr => Subpixel::HorizontalBgr,
+        Drm::VerticalRgb => Subpixel::VerticalRgb,
+        Drm::VerticalBgr => Subpixel::VerticalBgr,
+        Drm::None => Subpixel::None,
+        _ => Subpixel::Unknown,
+    }
+}
+
+fn output_mode(mode: Mode, subpixel: Subpixel) -> OutputMode {
     let (width, height) = mode.size();
     OutputMode {
         width: width.into(),
         height: height.into(),
         refresh_millihz: refresh_mhz(&mode),
+        subpixel,
     }
 }
 
@@ -895,7 +925,7 @@ impl Config {
         let info = OutputInfo {
             name: port.to_string(),
             device: id,
-            mode: output_mode(mode),
+            mode: output_mode(mode, subpixel(port)),
             format: format as u32,
             modifiers,
             card: card.as_fd().try_clone_to_owned()?,

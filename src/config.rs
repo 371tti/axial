@@ -32,6 +32,7 @@ pub fn prepare(
         shell_helpers,
         clipboard_helpers,
         rotations,
+        subpixel,
         gpu,
         outputs,
         grid,
@@ -134,12 +135,26 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
     }
     let mut names = std::collections::HashSet::new();
     for output in &config.outputs {
-        if output.connector.is_empty() || output.connector.contains(char::is_whitespace) {
-            return Err("outputs requires a connector name such as card1-DP-1".into());
-        }
         if !names.insert(&output.connector) {
             return Err(format!("duplicate output connector {}", output.connector).into());
         }
+    }
+    for name in names.into_iter().chain(config.subpixel.keys()) {
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err("expected a connector name such as card1-DP-1".into());
+        }
+    }
+    for (name, order) in config.subpixel {
+        use axial_config::display::Subpixel::*;
+        use axial_core::Subpixel;
+        let order = match order {
+            Rgb => Subpixel::HorizontalRgb,
+            Bgr => Subpixel::HorizontalBgr,
+            Vrgb => Subpixel::VerticalRgb,
+            Vbgr => Subpixel::VerticalBgr,
+            None => Subpixel::None,
+        };
+        options.subpixel.insert(name, order);
     }
     // A CLI layout replaces the entire saved selection, including its secondary ports.
     if options.headless.is_none() && options.auto_outputs() {

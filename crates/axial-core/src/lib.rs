@@ -2,6 +2,7 @@ use std::{error::Error, ffi::OsString};
 
 pub use axial_config::PhysicalSeat;
 pub use axial_wl::{Decorations, KeyboardConfig, ToplevelRequest, check_keymap};
+pub use smithay::output::Subpixel;
 pub use smithay::utils::Transform as OutputTransform;
 
 pub use axial_renderer::{

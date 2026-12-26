@@ -133,11 +133,23 @@ use smithay::{
     },
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct OutputMode {
     pub width: u32,
     pub height: u32,
     pub refresh_millihz: u32,
+    pub subpixel: Subpixel,
+}
+
+impl OutputMode {
+    pub const fn new(width: u32, height: u32, refresh_millihz: u32) -> Self {
+        Self {
+            width,
+            height,
+            refresh_millihz,
+            subpixel: Subpixel::Unknown,
+        }
+    }
 }
 
 fn xkb(config: &KeyboardConfig) -> Result<XkbConfig<'_>, Box<dyn Error>> {
@@ -701,7 +713,7 @@ impl WaylandControl {
             PhysicalProperties {
                 serial_number: String::new(),
                 size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
+                subpixel: mode.subpixel,
                 make: "Axial".into(),
                 model: name.to_owned(),
             },

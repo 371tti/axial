@@ -157,11 +157,11 @@ impl WaylandControl {
         let size = layout::logical_size(primary);
         let output = Self::make_output(
             "X11",
-            OutputMode {
-                width: size.w as u32,
-                height: size.h as u32,
-                refresh_millihz: primary.current_mode().ok_or("no primary mode")?.refresh as u32,
-            },
+            OutputMode::new(
+                size.w as u32,
+                size.h as u32,
+                primary.current_mode().ok_or("no primary mode")?.refresh as u32,
+            ),
             (0, 0),
         )?;
         let events = EventLoop::<ProtocolState>::try_new()?;

@@ -94,7 +94,7 @@ The table shows when changes to `config.yaml` take effect. Axial applies live ch
 
 | Category | On save | After restarting Axial |
 |---|---|---|
-| [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `grid` |
+| [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `subpixel`, `grid` |
 | [Applications and shell](#launching-the-shell-and-applications) | `terminal` | `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland` |
 | [Keyboard](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime` |
 | [Physical input seats](#physical-input-seats) | `physical_seats` (adding a seat requires a free slot) | `preallocated_seats` |
@@ -538,3 +538,7 @@ Each physical seat can move its pointer across a shared edge in any direction to
 In automatic mode, add newly connected displays on any card opened at startup to the right. When any are explicitly specified, use only the specified connectors. On reconnect, reselect a display mode using the same conditions as startup. Keep a connector disabled if it cannot meet an explicitly requested Hz. Virtual display size remains as configured at startup. See the [physical output specification](../outputs.md) for details.
 
 For displays without a saved layout, set the initial rotation under **GPU and startup → Initial rotation** or in YAML, for example `rotations: {DP-2: 270}`. Use the connector name from the actual machine, and choose the clockwise rendering rotation from 0, 90, 180, or 270 degrees. Unspecified outputs use 0 degrees. At 90 or 270 degrees, arrange and share a 3840×2160 display as 2160×3840.
+
+**GPU and startup → Subpixel layout** sets the panel order reported to Wayland apps per output. **Auto** uses the DRM value and reports `Unknown` when the driver provides no order. Run `axial --list-gpus` to check the driver’s report.
+
+Override only panels whose layout you know, for example `subpixel: {DP-2: rgb}`. Use `rgb` or `bgr` for horizontal layouts, `vrgb` or `vbgr` for vertical layouts, and `none` for displays without a subpixel layout. Specify the native order before rotation, even in portrait mode. Axial reports rotation separately. Changes take effect on restart. Each app decides how to render text.

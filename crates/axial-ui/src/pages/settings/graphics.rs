@@ -2,7 +2,7 @@ use super::*;
 use anti_webui_md3e::components::radio_button;
 use axial_config::{
     OutputConfig,
-    display::{DisplayChoice as Connector, DisplayChoices, GpuChoice},
+    display::{DisplayChoice as Connector, DisplayChoices, GpuChoice, Subpixel},
 };
 
 pub(super) fn section(draft: Draft) -> Div {
@@ -55,7 +55,7 @@ fn startup(draft: Draft) -> Div {
                 Vec::new()
             }
         };
-        let rotations = rotations(draft, &ports);
+        let panels = panel_settings(draft, &ports);
         div()
             .flex()
             .flex_col()
@@ -64,7 +64,7 @@ fn startup(draft: Draft) -> Div {
             .child(card().child(header).child(device_list(draft, gpus)))
             .child(caption("Physical displays"))
             .child(displays.child(display_list(draft, ports)))
-            .child(rotations)
+            .child(panels)
     }))
 }
 
@@ -310,33 +310,40 @@ fn origin(draft: Draft, index: usize) -> Div {
     ))
 }
 
-fn rotations(draft: Draft, ports: &[Connector]) -> Div {
-    let connected: Vec<_> = ports.iter().map(|port| port.name.clone()).collect();
+fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
+    use std::collections::BTreeSet;
+    let connected: Vec<_> = ports
+        .iter()
+        .map(|p| (p.name.clone(), p.qualified.clone()))
+        .collect();
     let names = memo(move || {
-        connected
-            .iter()
-            .chain(draft.get().rotations.keys())
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
+        let config = draft.get();
+        let mut rotations: BTreeSet<_> = config.rotations.keys().cloned().collect();
+        let mut layouts: BTreeSet<_> = config.subpixel.keys().cloned().collect();
+        for (name, qualified) in &connected {
+            rotations.insert(name.clone());
+            if !layouts.contains(qualified) {
+                layouts.insert(name.clone());
+            }
+        }
+        (rotations, layouts)
     });
     div().child(dyn_view(move || {
-        let ports = names.get();
-        if ports.is_empty() {
-            return div().hidden();
-        }
+        let (rotations, layouts) = names.get();
+        let mut panels = div().flex().flex_col().gap(16_f32);
         let mut list = card().child(description(
             "Initial rotation",
             "Clockwise at startup. A saved display layout takes precedence.",
         ));
         let degrees = [0, 90, 180, 270];
-        for port in ports {
+        for port in &rotations {
             let name = signal(port.clone());
             let current = memo(move || draft.get().rotations.get(&name.get()).copied());
             list = list.child(
                 row()
                     .gap(10_f32)
                     .flex_wrap()
-                    .child(div().flex_1().child(port))
+                    .child(div().flex_1().child(port.clone()))
                     .child(reset(
                         draft,
                         move |_, _| current.get().is_some(),
@@ -355,6 +362,39 @@ fn rotations(draft: Draft, ports: &[Connector]) -> Div {
                     )),
             );
         }
-        list
+        if !rotations.is_empty() {
+            panels = panels.child(list);
+        }
+        if layouts.is_empty() {
+            return panels;
+        }
+        let mut pixels = card().child(description(
+            "Subpixel layout",
+            "Auto uses the driver. Choose the panel's native order before rotation. V means vertical.",
+        ));
+        let orders = [
+            None, Some(Subpixel::Rgb), Some(Subpixel::Bgr),
+            Some(Subpixel::Vrgb), Some(Subpixel::Vbgr), Some(Subpixel::None),
+        ];
+        for port in layouts {
+            let name = signal(port.clone());
+            let order = memo(move || draft.get().subpixel.get(&name.get()).copied());
+            pixels = pixels.child(
+                row().gap(10_f32).flex_wrap()
+                    .child(div().flex_1().child(port))
+                    .child(group(
+                        &["Auto", "RGB", "BGR", "VRGB", "VBGR", "None"],
+                        move |i| order.get() == orders[i],
+                        move |i| draft.change(|p| {
+                            if let Some(value) = orders[i] {
+                                p.subpixel.insert(name.get(), value);
+                            } else {
+                                p.subpixel.remove(&name.get());
+                            }
+                        }),
+                    )),
+            );
+        }
+        panels.child(pixels)
     }))
 }

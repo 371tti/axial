@@ -62,6 +62,7 @@ enum Front {
 #[derive(Default)]
 pub struct Options {
     pub rotations: std::collections::BTreeMap<String, OutputTransform>,
+    pub subpixel: std::collections::BTreeMap<String, crate::Subpixel>,
     pub output: Option<crate::OutputConfig>,
     pub secondary: Vec<crate::OutputConfig>,
     pub hz: Option<u32>,
@@ -232,11 +233,7 @@ pub fn run<W: WindowManager + 'static>(
         if !(1..=1000).contains(&hz) {
             return Err("headless refresh must be 1..=1000 Hz".into());
         }
-        let mode = OutputMode {
-            width,
-            height,
-            refresh_millihz: hz * 1000,
-        };
+        let mode = OutputMode::new(width, height, hz * 1000);
         screens.push(Screen::new(mode, TARGETS));
         (
             "Axial-1".to_owned(),
@@ -912,7 +909,7 @@ impl<W: WindowManager> Runtime<W> {
         lock: Option<ObjectId>,
         frame: CompletedFrame,
     ) -> Result<()> {
-        let error = if active && self.pending_vt.is_none() && kms.connected(index) {
+        let error = if active && self.pending_vt.is_none() && kms.connected_mode(index).is_some() {
             match kms.present(index, usize::from(frame.target == screen.targets[1])) {
                 Ok(()) => {
                     self.control.queue_flip(index);
@@ -946,7 +943,7 @@ impl<W: WindowManager> Runtime<W> {
                 Errno::EBUSY | Errno::EAGAIN | Errno::EACCES | Errno::EPERM
             ) {
                 kms.refresh_connector(index)?;
-                if kms.connected(index) {
+                if kms.connected_mode(index).is_some() {
                     return Err(format!(
                         "atomic KMS commit failed on output {index} ({}x{}): {error}",
                         screen.mode.width, screen.mode.height
@@ -1121,7 +1118,7 @@ impl<W: WindowManager> Runtime<W> {
                         && flip.deadline.is_some_and(|at| now >= at)
                     {
                         kms.refresh_connector(i)?;
-                        if kms.connected(i) {
+                        if kms.connected_mode(i).is_some() {
                             return Err(format!(
                                 "KMS page flip timed out on output {i}, refusing to reuse the target"
                             ).into());
@@ -1133,13 +1130,15 @@ impl<W: WindowManager> Runtime<W> {
                             self.complete_capture(i, result, None)?;
                         }
                     }
-                    if !kms.connected(i) && self.desktop.outputs[i].connected {
+                    // A replacement panel can have identical timings and a different pixel order.
+                    let connected = kms.connected_mode(i);
+                    if connected != Some(screen.mode) && self.desktop.outputs[i].connected {
                         self.control.disconnect_output(i);
                         self.desktop.outputs[i].connected = false;
                         self.drain_wayland()?;
                         screen.retry = Retry::default();
                     }
-                    if gpu.is_none() && !kms.connected(i) {
+                    if gpu.is_none() && connected.is_none() {
                         let change = kms.reconfigure(i, |info, route| {
                             output::allocate(
                                 &self.renderer,
@@ -1151,7 +1150,6 @@ impl<W: WindowManager> Runtime<W> {
                         match change {
                             Ok(Some((mode, pair))) => {
                                 let size = self.renderer.replace_scanout(screen.targets, pair);
-                                screen.mode = mode;
                                 self.resize_output(i, size, start.elapsed().as_millis() as u32)?;
                                 eprintln!(
                                     "axial: output {i} reconfigured to {}×{} at {} mHz",
@@ -1163,8 +1161,11 @@ impl<W: WindowManager> Runtime<W> {
                             Err(e) => eprintln!("axial: output {i} mode change failed: {e}"),
                         }
                     }
-                    if kms.connected(i) && !self.desktop.outputs[i].connected {
-                        self.control.reconnect_output(i, screen.mode)?;
+                    if !self.desktop.outputs[i].connected
+                        && let Some(mode) = kms.connected_mode(i)
+                    {
+                        self.control.reconnect_output(i, mode)?;
+                        screen.mode = mode;
                         self.desktop.outputs[i].connected = true;
                         screen.dirty = true;
                         screen.retry = Retry::default();

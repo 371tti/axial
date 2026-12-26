@@ -149,6 +149,7 @@ pub struct Config {
     #[serde(skip_serializing)]
     pub outputs: Vec<OutputConfig>,
     pub rotations: std::collections::BTreeMap<String, u16>,
+    pub subpixel: std::collections::BTreeMap<String, display::Subpixel>,
     pub decorations: Decorations,
     pub physical_seats: Vec<PhysicalSeat>,
     pub keyboard: KeyboardConfig,
@@ -202,6 +203,7 @@ impl Default for Config {
             gpu: None,
             outputs: Vec::new(),
             rotations: Default::default(),
+            subpixel: Default::default(),
             preallocated_seats: 16,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,

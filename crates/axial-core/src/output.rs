@@ -105,12 +105,13 @@ pub fn list_gpus() -> Result<()> {
     for port in Connector::list()? {
         match port.mode(None) {
             Ok(m) => println!(
-                "{}  {}-Viewport  auto={}x{}@{:.2}  preferred-resolution Hz={:?}",
+                "{}  {}-Viewport  auto={}x{}@{:.2}  subpixel={:?}  preferred-resolution Hz={:?}",
                 port.qualified,
                 port.name,
                 m.width,
                 m.height,
                 f64::from(m.refresh_millihz) / 1000.,
+                m.subpixel,
                 port.refresh_rates()
             ),
             Err(e) => eprintln!("{}: {e}", port.qualified),
@@ -175,7 +176,8 @@ pub(super) fn open(
         }
     }
     let devices: Rc<[_]> = devices.into();
-    let ports = KmsOutput::new(devices.clone()).connectors()?;
+    let open_kms = || KmsOutput::new(devices.clone(), options.subpixel.clone());
+    let ports = open_kms().connectors()?;
     if ports.is_empty() {
         return Err("no connected monitors on usable DRM cards".into());
     }
@@ -258,7 +260,7 @@ pub(super) fn open(
                 continue;
             }
         };
-        let mut kms = KmsOutput::new(devices.clone());
+        let mut kms = open_kms();
         let mut displays = Vec::new();
         let mut ordered = candidates.clone();
         ordered.sort_by_key(|p| Some(p.device) != gpu.primary());
@@ -533,11 +535,7 @@ mod tests {
 
     #[test]
     fn prefer_keeping_the_largest_pixel_rate_local() {
-        let mode = |width, height, hz| OutputMode {
-            width,
-            height,
-            refresh_millihz: hz,
-        };
+        let mode = OutputMode::new;
         let screens = [
             (1, mode(1920, 1080, 60000)),
             (1, mode(1920, 1080, 60000)),

@@ -94,7 +94,7 @@ axial --check-config
 
 | 分類 | 保存で反映 | Axial の再起動で反映 |
 |---|---|---|
-| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`grid` |
+| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`subpixel`、`grid` |
 | [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
 | [キーボード](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime` |
 | [物理入力の Seat](#物理入力の-seat) | `physical_seats`（追加には空き枠が必要） | `preallocated_seats` |
@@ -538,3 +538,7 @@ wlr-randr --output DP-6-Viewport --transform 270 --pos -2160,0
 自動検出時は、起動時に開いたどのカードでも、空き端子につないだ画面を右端に追加します。明示指定時は指定した端子だけを使用します。再接続時は起動時と同じ条件で表示モードを選び直します。明示した Hz に対応しない端子は停止したままになります。仮想画面のサイズは起動時のままです。詳細は[物理出力の仕様](../outputs.md)を参照してください。
 
 配置が保存されていない画面の初期回転は **GPU and startup → Initial rotation** または YAML の `rotations: {DP-2: 270}` で指定できます。端子名は実機に合わせ、描画を時計回りに回す角度を 0、90、180、270 から選びます。未指定は 0 度です。90 度と 270 度では 3840×2160 の画面を 2160×3840 として配置・共有します。
+
+**GPU and startup → Subpixel layout** では、Wayland アプリに伝える画面ごとのサブピクセル配列を選べます。**Auto** は DRM の報告値を使い、不明なら `Unknown` を伝えます。報告値は `axial --list-gpus` で確認できます。
+
+配列が分かっている画面だけ、たとえば `subpixel: {DP-2: rgb}` と指定します。横配列は `rgb`・`bgr`、縦配列は `vrgb`・`vbgr`、配列がない画面は `none` です。回転は別に通知するため、縦置きでも回転前の配列を指定します。変更は次回起動時に反映され、文字の描画方法はアプリが決めます。

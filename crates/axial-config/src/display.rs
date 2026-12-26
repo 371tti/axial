@@ -5,6 +5,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Native panel order before applying the output transform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Subpixel {
+    Rgb,
+    Bgr,
+    Vrgb,
+    Vbgr,
+    None,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct DisplayChoices {
     pub ports: Result<Vec<DisplayChoice>, String>,

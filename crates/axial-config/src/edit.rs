@@ -30,7 +30,10 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
         }
         if value.is_null() && matches!(key.as_str(), "gpu" | "accent") {
             doc.remove(key);
-        } else if let Some(section) = value.as_object().filter(|_| key != "rotations") {
+        } else if let Some(section) = value
+            .as_object()
+            .filter(|_| !matches!(key.as_str(), "rotations" | "subpixel"))
+        {
             for (field, leaf) in section {
                 if old[key][field] != *leaf {
                     write(&format!("{key}.{field}"), leaf)?;
