@@ -45,6 +45,19 @@ shortcuts:
   screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
 ```
 
+### Flameshot で範囲を選んで編集する
+
+`flameshot`、`grim`、`xdg-desktop-portal-wlr` を導入し、Axial にログインし直して `flameshot gui` を実行します。Flameshot は Screenshot ポータル経由で画面を取得します。ポータル側で範囲を選ぶアプリには `slurp` も必要です。
+
+PrintScreen から起動する場合は、既存の `shortcuts.commands` に次の割り当てを追加します。Flameshot は自分で撮影するため、`screenshot_editor` は使いません。
+
+```yaml
+shortcuts:
+  commands:
+    SysRq: [flameshot, gui]
+    Print: [flameshot, gui]
+```
+
 ## 共有できない場合
 
 動画が止まる場合は、ログアウト後に TTY から `AXIAL_CAPTURE_TRACE=1 axial-session 2>capture.log` で起動します。`screencopy request` と `screencopy ready` の繰り返し、Viewport 番号、時刻の進みを確認できます。ログに画像は記録しません。

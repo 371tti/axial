@@ -32,12 +32,13 @@ pkgbase = axial-git
 	optdepends = dux-shell: optional desktop panel, launcher and clipboard history
 	optdepends = konsole: default Home+Enter terminal
 	optdepends = fcitx5: default input method
-	optdepends = grim: Print Screen screenshots
+	optdepends = grim: Print Screen and portal screenshots
 	optdepends = shader-slang: compile custom shaders
+	optdepends = slurp: interactive region selection in the screenshot portal
 	optdepends = wireplumber: volume keys via wpctl
 	optdepends = xorg-xwayland: X11 application support
 	optdepends = xdg-desktop-portal-gtk: desktop portals
-	optdepends = xdg-desktop-portal-wlr: screen sharing
+	optdepends = xdg-desktop-portal-wlr: screen sharing and screenshots
 	optdepends = xdg-utils: open the project link from Axial Info
 	optdepends = zenity: screen sharing picker
 	provides = axial=r277.g13e807f74e

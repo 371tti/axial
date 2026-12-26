@@ -45,6 +45,19 @@ shortcuts:
   screenshot_editor: [env, QT_QPA_PLATFORM=xcb, spectacle, --new-instance, --edit-existing, /dev/stdin]
 ```
 
+### Select and edit a region with Flameshot
+
+Install `flameshot`, `grim` and `xdg-desktop-portal-wlr`, log back into Axial and run `flameshot gui`. Flameshot captures the screen through the Screenshot portal. Apps that ask the portal to select a region also need `slurp`.
+
+To launch Flameshot with PrintScreen, merge these bindings into your existing `shortcuts.commands`. Flameshot takes its own screenshot, so leave `screenshot_editor` unchanged.
+
+```yaml
+shortcuts:
+  commands:
+    SysRq: [flameshot, gui]
+    Print: [flameshot, gui]
+```
+
 ## Troubleshooting
 
 If video freezes, log out and run `AXIAL_CAPTURE_TRACE=1 axial-session 2>capture.log` from a TTY. Look for repeated `screencopy request` and `screencopy ready` messages, viewport IDs and advancing timestamps. The log contains no images.
