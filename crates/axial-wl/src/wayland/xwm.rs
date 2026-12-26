@@ -43,6 +43,7 @@ pub(super) struct Server {
     shell: XWaylandShellState,
     handle: LoopHandle<'static, ProtocolState>,
     wm: Option<X11Wm>,
+    theme: Option<String>,
     size: Size<i32, Logical>,
     global: GlobalId,
     pub(super) output: Option<WlOutput>,
@@ -52,6 +53,16 @@ pub(super) struct Server {
 }
 
 impl Server {
+    fn apply_theme(&mut self) {
+        let Some(wm) = &mut self.wm else { return };
+        let key = "Net/ThemeName".to_owned();
+        if let Some(name) = &self.theme {
+            report(wm.set_xsettings(std::iter::once((key, name.clone().into()))));
+        } else {
+            report(wm.remove_xsettings(std::iter::once(key)));
+        }
+    }
+
     pub(super) fn configure(
         &self,
         x: &X11Surface,
@@ -126,6 +137,15 @@ impl Server {
 }
 
 impl WaylandControl {
+    pub fn set_x11_theme(&mut self, theme: Option<String>) {
+        if let Some(server) = &mut self.state.x11
+            && server.theme != theme
+        {
+            server.theme = theme;
+            server.apply_theme();
+        }
+    }
+
     pub fn map_x11(&mut self, top: &Toplevel) {
         if matches!(top, Toplevel::X11(..)) {
             self.state.map_toplevel(top);
@@ -177,6 +197,7 @@ impl WaylandControl {
             match result {
                 Ok(wm) => {
                     server.wm = Some(wm);
+                    server.apply_theme();
                     state.events.push_back(WlEvent::X11Ready);
                 }
                 Err(e) => {
@@ -192,6 +213,7 @@ impl WaylandControl {
             shell: XWaylandShellState::new::<ProtocolState>(dh),
             handle: events.handle(),
             wm: None,
+            theme: None,
             size: (size.w, size.h).into(),
             global: screencopy::x11_output(dh, output),
             output: None,

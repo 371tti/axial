@@ -303,6 +303,10 @@ In **Fixed** mode, selected items and sliders in Settings reflect the accent as 
 
 Until **Desktop** colors arrive, Settings and its previews use default colors. You can still adjust zoom and grid opacity.
 
+**Application colors** can follow the desktop even with `theme: fixed`. For Qt apps launched by Axial, `QT_QPA_PLATFORMTHEME` defaults to `xdgdesktopportal` unless already set. On Xwayland, Axial publishes the GTK theme name through XSettings and selects a matching light or dark variant when available.
+
+Apps may override the desktop preference. If a background stays the same after a switch, try reopening the app.
+
 ## Border and grid shaders
 
 In **Shaders**, `Built-in` means Axial is using the default effect. Clear a path and press Enter to restore it.

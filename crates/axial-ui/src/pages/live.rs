@@ -60,7 +60,7 @@ impl Draft {
             let colors = shared_signal(None);
             let output = colors.clone();
             std::thread::spawn(move || {
-                if let Err(e) = Appearance::watch(|appearance| {
+                if let Err(e) = Appearance::watch(false, |appearance, _| {
                     output.set(Some(appearance.palette().unwrap_or_default()));
                     true
                 }) {

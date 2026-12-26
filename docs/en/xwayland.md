@@ -90,9 +90,11 @@ Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to
 
 **Secondary Seat limitation**. A Wayland GTK 3 client can send its copy request to a different Seat, leaving no image to paste into either X11 or Wayland apps ([#137](../../todo.md#調査と修正)).
 
-Incremental transfers (INCR) monitor property deletion on the InputOnly window that GTK 3 uses to receive large images. `run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply a [fix](../../packaging/patches/smithay-xwm-incr.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+Incremental image transfers (INCR) monitor property deletion on the InputOnly window used by GTK 3. Color changes update `Net/ThemeName` in XSettings and flush the change without waiting for another X11 request.
 
-Use the same script for direct builds. Plain `cargo build` omits the fix and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
+`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [both fixes](../../packaging/patches/smithay-xwm.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+
+Use the same script for direct builds. Plain `cargo build` omits these fixes and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 
 ```sh
 python3 packaging/cargo.py build --locked -p axial -p axial-ui

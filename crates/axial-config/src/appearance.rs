@@ -14,6 +14,7 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
 const APPEARANCE: &str = "org.freedesktop.appearance";
+const INTERFACE: &str = "org.gnome.desktop.interface";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Appearance {
@@ -31,11 +32,19 @@ impl Appearance {
         }
     }
 
-    fn read_from(bus: &Connection) -> Result<Self> {
+    fn read_from(bus: &Connection, namespaces: &[&str]) -> Result<(Self, Option<String>)> {
         let portal = bus.with_proxy(PORTAL, PATH, Duration::from_secs(5));
         let (groups,): (HashMap<String, PropMap>,) =
-            portal.method_call(SETTINGS, "ReadAll", (vec![APPEARANCE],))?;
-        Ok(groups.get(APPEARANCE).map(Self::parse).unwrap_or_default())
+            portal.method_call(SETTINGS, "ReadAll", (namespaces,))?;
+        let theme = groups
+            .get(INTERFACE)
+            .and_then(|props| prop_cast::<String>(props, "gtk-theme"))
+            .filter(|s| !s.is_empty())
+            .cloned();
+        Ok((
+            groups.get(APPEARANCE).map(Self::parse).unwrap_or_default(),
+            theme,
+        ))
     }
 
     fn parse(values: &PropMap) -> Self {
@@ -59,20 +68,29 @@ impl Appearance {
     }
 
     /// Observe desktop colors off the UI thread until the receiver goes away.
-    pub fn watch(mut receive: impl FnMut(Self) -> bool) -> Result<()> {
+    pub fn watch(
+        include_gtk: bool,
+        mut receive: impl FnMut(Self, Option<String>) -> bool,
+    ) -> Result<()> {
         let bus = Connection::new_session()?;
+        let changed = format!(
+            "type='signal',sender='{PORTAL}',path='{PATH}',interface='{SETTINGS}',member='SettingChanged'"
+        );
+        bus.add_match_no_cb(&format!("{changed},arg0='{APPEARANCE}'"))?;
+        let mut namespaces = vec![APPEARANCE];
+        if include_gtk {
+            bus.add_match_no_cb(&format!("{changed},arg0='{INTERFACE}',arg1='gtk-theme'"))?;
+            namespaces.push(INTERFACE);
+        }
         bus.add_match_no_cb(&format!(
-        "type='signal',sender='{PORTAL}',path='{PATH}',interface='{SETTINGS}',member='SettingChanged',arg0='{APPEARANCE}'"
-    ))?;
-        bus.add_match_no_cb(&format!(
-        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{PORTAL}'"
-    ))?;
+            "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{PORTAL}'"
+        ))?;
         // Subscribe before reading. Re-read the whole group so a burst of signals
         // or a new portal owner cannot mix values from different snapshots.
         loop {
-            match Appearance::read_from(&bus) {
-                Ok(appearance) => {
-                    if !receive(appearance) {
+            match Appearance::read_from(&bus, &namespaces) {
+                Ok((appearance, theme)) => {
+                    if !receive(appearance, theme) {
                         return Ok(());
                     }
                 }

@@ -1,4 +1,4 @@
-"""Build with the XWM fix until it lands in the pinned Smithay revision."""
+"""Build with the XWM fixes until they land in the pinned Smithay revision."""
 
 import hashlib
 import json
@@ -15,7 +15,7 @@ def patched_smithay():
             "--frozen" if "--frozen" in sys.argv else "--locked"]
     metadata = json.loads(subprocess.check_output(args))
     smithay, = (p for p in metadata["packages"] if p["name"] == "smithay")
-    patch = Path(__file__).with_name("patches") / "smithay-xwm-incr.patch"
+    patch = Path(__file__).with_name("patches") / "smithay-xwm.patch"
     digest = hashlib.sha256(smithay["source"].encode() + patch.read_bytes()).hexdigest()
     target = Path(metadata["target_directory"])
     dest = target / f"smithay-{digest[:16]}"

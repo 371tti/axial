@@ -209,7 +209,16 @@ impl Clients {
         Ok(())
     }
 
-    pub fn input_environment(&self, cmd: &mut Command) {
+    /// Direct launches, the shell and private D-Bus activation share these defaults.
+    pub fn session_environment(&self, cmd: &mut Command) {
+        cmd.env("WAYLAND_DISPLAY", &self.display)
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("XDG_CURRENT_DESKTOP", "Axial")
+            .env(
+                "QT_QPA_PLATFORMTHEME",
+                std::env::var_os("QT_QPA_PLATFORMTHEME")
+                    .unwrap_or_else(|| "xdgdesktopportal".into()),
+            );
         if let Some(x11) = &self.x11 {
             cmd.env("DISPLAY", x11);
             if let Some(module) = &self.im_module {
@@ -251,16 +260,13 @@ impl Clients {
         let (program, args) = argv.split_first().ok_or("missing client command")?;
         let mut cmd = Command::new(program);
         cmd.args(args)
-            .env("WAYLAND_DISPLAY", &self.display)
-            .env("XDG_SESSION_TYPE", "wayland")
-            .env("XDG_CURRENT_DESKTOP", "Axial")
             .env_remove("AXIAL_PRIVATE_BUS")
             .env_remove("XDG_ACTIVATION_TOKEN")
             .env_remove("DESKTOP_STARTUP_ID")
             .env_remove("VSCODE_IPC_HOOK_CLI")
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY");
-        self.input_environment(&mut cmd);
+        self.session_environment(&mut cmd);
         Ok(cmd)
     }
 

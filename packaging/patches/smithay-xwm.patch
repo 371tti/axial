@@ -10,3 +10,13 @@
 +                )?;
 +                conn.flush()?;
                  return Ok(());
+--- a/src/xwayland/xwm/settings.rs
++++ b/src/xwayland/xwm/settings.rs
+@@ -211,5 +211,5 @@
+             self.atoms._XSETTINGS_SETTINGS,
+             &self.serialize(),
+-        )
+-        .map(|_| ())
++        )?;
++        conn.flush()
+     }

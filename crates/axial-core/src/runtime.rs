@@ -420,8 +420,7 @@ pub fn run<W: WindowManager + 'static>(
     // Publish it before the shell or IME can activate the portal backend.
     if std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
         let mut update = std::process::Command::new("dbus-update-activation-environment");
-        update.env("WAYLAND_DISPLAY", &rt.clients.display);
-        rt.clients.input_environment(&mut update);
+        rt.clients.session_environment(&mut update);
         let names: Vec<_> = update.get_envs().map(|(key, _)| key.to_owned()).collect();
         update.args(names);
         let status = update.status()?;
@@ -981,11 +980,12 @@ impl<W: WindowManager> Runtime<W> {
         let mut last_window = false;
         let mut last_view = 0;
 
+        let x11 = self.clients.x11.is_some();
         let mut watching_appearance = false;
         let mut timeout = Some(Duration::ZERO);
         loop {
-            if !watching_appearance && self.wm.follows_appearance() {
-                appearance::subscribe(event_loop)?;
+            if !watching_appearance && (x11 || self.wm.follows_appearance()) {
+                appearance::subscribe(event_loop, x11)?;
                 watching_appearance = true;
             }
             let before = self.stats_csv.as_ref().map(|_| Instant::now());
