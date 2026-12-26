@@ -3,7 +3,7 @@ package='@PACKAGE@'
 url='@URL@'
 sha256='@SHA256@'
 
-installer 'Arch Linux and CachyOS x86_64  /  v@VERSION@' "$@"
+installer 'Arch Linux and CachyOS x86-64-v3  /  v@VERSION@' "$@"
 
 local_package="$(dirname -- "${BASH_SOURCE[0]}")/$package"
 printf 'Package      %s\n' "$package"

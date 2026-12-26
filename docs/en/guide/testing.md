@@ -14,6 +14,13 @@ Develop on `dev` and push to `dev`. Branch from `dev` and target it in pull requ
 2. After a push to `dev`, if both checks pass and the tested commit is still the tip of `dev`, CI fast-forwards `master` to that exact commit. If the branches have diverged, integrate the changes from `master` into `dev` and run the checks again.
 3. [Release Axial](../../../.github/workflows/release.yml) checks `version` under `[workspace.package]` in the root `Cargo.toml` on `master`. An existing GitHub Release for that version keeps its original assets. To publish new binaries, update this value and `Cargo.lock` on `dev`. All crates inherit this version.
 
+Linux and Windows binaries from GitHub Releases require an **x86-64-v3** CPU. To reproduce the release optimization settings, run this before building or running `./test.sh bench`.
+
+```sh
+export CARGO_ENCODED_RUSTFLAGS=-Ctarget-cpu=x86-64-v3
+export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+```
+
 ## Building the compositor and UI
 
 From the repository root, build `axial` and `axial-ui` into the same directory. WMC, Settings and Info require both binaries.

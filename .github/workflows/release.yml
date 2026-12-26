@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_ENCODED_RUSTFLAGS: -Ctarget-cpu=x86-64-v3
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+
 concurrency:
   group: axial-release
   cancel-in-progress: false
@@ -42,7 +47,8 @@ jobs:
       - name: Build and check the Arch Linux package
         run: |
           python3 packaging/release.py
-          docker run --rm -v "$RELEASE_DIR:/build" -w /build archlinux:base bash -euc '
+          docker run --rm -e CARGO_ENCODED_RUSTFLAGS -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
+            -v "$RELEASE_DIR:/build" -w /build archlinux:base bash -euc '
             source PKGBUILD
             pacman -Syu --needed --noconfirm base-devel "${depends[@]}" "${makedepends[@]}"
             useradd -m -u "$(stat -c %u .)" builder
@@ -126,7 +132,8 @@ jobs:
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --output - | cmp - "$archive"
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Axial $VERSION" --generate-notes "${assets[@]}" SHA256SUMS
+              --title "Axial $VERSION" --notes "Prebuilt binaries require x86-64-v3." \
+              --generate-notes "${assets[@]}" SHA256SUMS
           fi
 
       - name: Update the stable AUR package
