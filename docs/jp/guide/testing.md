@@ -14,6 +14,13 @@
 2. `dev` への push で両方が通り、検証したコミットがまだ `dev` の先頭なら、CI が `master` を同じコミットまで早送りします。分岐していたら更新を止めます。`master` の変更を `dev` に統合して再検証してください。
 3. [リリース](../../../.github/workflows/release.yml)は `master` 上のルート `Cargo.toml` の `[workspace.package]` にある `version` を確認します。同じバージョンの GitHub Release があれば既存の配布物を維持します。新しいバイナリを配布するときは `dev` でこの値と `Cargo.lock` を更新します。全クレートがこのバージョンを継承します。
 
+GitHub Release の Linux・Windows バイナリには **x86-64-v3** 対応 CPU が必要です。配布版と同じ最適化で測るには、ビルドや `./test.sh bench` の前に次を設定します。
+
+```sh
+export CARGO_ENCODED_RUSTFLAGS=-Ctarget-cpu=x86-64-v3
+export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+```
+
 ## 本体と UI のビルド
 
 リポジトリのルートで次を実行すると、`axial` と `axial-ui` が同じディレクトリに生成されます。WMC、設定画面、情報画面を使うには両方が必要です。
