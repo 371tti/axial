@@ -101,30 +101,14 @@ fn cover(item: &DrawItem, origin: [u32; 2]) -> Cover {
     cover
 }
 
-// Cutting disjoint rectangles preserves disjointness. Keep the original
-// visible piece if a split would exceed the budget, never discard a pixel.
-fn subtract(parts: &mut Region, cover: Area) {
-    for i in (0..parts.0.len()).rev() {
-        let a = Area(parts.0[i]);
-        let Some(Area([l, t, r, b])) = a.intersection(cover) else {
-            continue;
-        };
-        let [x, y, u, v] = a.0;
-        let pieces = [[x, y, u, t], [x, b, u, v], [x, t, l, b], [r, t, u, b]]
-            .into_iter()
-            .filter(|[l, t, r, b]| l < r && t < b);
-        if parts.0.len() - 1 + pieces.clone().count() > DrawMask::BITS as usize {
-            continue;
-        }
-        parts.0.swap_remove(i);
-        parts.0.extend(pieces);
-    }
-}
-
 fn expose(area: Area, front: impl Iterator<Item = Area>) -> Region {
     let mut parts = Region(smallvec![area.0]);
     for cover in front {
-        subtract(&mut parts, cover);
+        for i in (0..parts.0.len()).rev() {
+            if let Some(hit) = Area(parts.0[i]).intersection(cover) {
+                parts.cut(i, hit, DrawMask::BITS as usize);
+            }
+        }
         if parts.0.is_empty() {
             break;
         }

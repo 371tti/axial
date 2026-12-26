@@ -291,7 +291,7 @@ impl Region {
 
     pub fn extend_copy(&mut self, rects: &[[u32; 4]]) {
         for &rect in rects {
-            self.include_up_to(Area(rect), COPY_RECTS);
+            self.include_up_to(Area(rect), COPY_RECTS, false);
         }
     }
 
@@ -304,21 +304,47 @@ impl Region {
     }
 
     fn include(&mut self, next: Area) {
-        self.include_up_to(next, DrawMask::BITS as usize);
+        self.include_up_to(next, DrawMask::BITS as usize, true);
     }
 
-    fn include_up_to(&mut self, mut next: Area, limit: usize) {
-        loop {
+    // Remove an intersection without losing visible pixels at the rectangle limit.
+    fn cut(&mut self, i: usize, Area([l, t, r, b]): Area, limit: usize) -> bool {
+        let [x, y, u, v] = self.0[i];
+        let pieces = [[x, y, u, t], [x, b, u, v], [x, t, l, b], [r, t, u, b]]
+            .into_iter()
+            .filter(|[l, t, r, b]| l < r && t < b);
+        if self.0.len() - 1 + pieces.clone().count() > limit {
+            return false;
+        }
+        self.0.swap_remove(i);
+        self.0.extend(pieces);
+        true
+    }
+
+    fn include_up_to(&mut self, mut next: Area, limit: usize, split: bool) {
+        'retry: loop {
             // At capacity, merge into the area that adds the fewest undamaged pixels.
             // The enlarged box may overlap other areas, so check again.
             let mut cheapest = (u64::MAX, 0);
-            for (i, area) in self.iter().enumerate() {
+            for i in 0..self.0.len() {
+                let area = Area(self.0[i]);
                 let merged = area.union(next);
-                if area.intersects(next) || merged.pixels() == area.pixels() + next.pixels() {
-                    cheapest = (0, i);
-                    break;
+                if merged == area {
+                    return;
                 }
-                cheapest = cheapest.min((merged.pixels() - area.pixels(), i));
+                let cost = merged.pixels() - area.pixels();
+                if let Some(hit) = area.intersection(next) {
+                    // Don't fill a hidden corner when the box would cost more
+                    // than both strips. Reserve one slot for the incoming area.
+                    if split && cost > next.pixels() && self.cut(i, hit, limit - 1) {
+                        continue 'retry;
+                    }
+                } else if cost != next.pixels() {
+                    cheapest = cheapest.min((cost, i));
+                    continue;
+                }
+                cheapest = (0, i);
+                break;
             }
             if cheapest.0 != 0 && self.0.len() < limit {
                 self.0.push(next.0);
@@ -756,7 +782,8 @@ impl Frame<'_> {
             .iter()
             .position(|f| areas.iter().any(|a| a.intersects(*f)))
         {
-            areas.include(footprints.swap_remove(i));
+            // Each blur input must fit in one scissor, even where inputs overlap.
+            areas.include_up_to(footprints.swap_remove(i), DrawMask::BITS as usize, false);
         }
     }
 }

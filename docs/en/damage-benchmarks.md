@@ -340,6 +340,14 @@ On an RTX 4070 SUPER with a development build running headless at 1280×720 and 
 
 At `1c3b758`, each update redrew 442,764 px, uploaded 1,760,000 B and issued 6 draw calls. With the declared opaque region included in occlusion culling, all three counts fell to zero on every update. Both runs still submitted 30 times. Video decoding and power consumption were outside this measurement.
 
+<a id="occlusion-corner"></a>
+
+### Simultaneous updates under partial occlusion
+
+On an RTX 4070 SUPER with a release build running headless at 1280×720 and 60 Hz, GNOME Files left an L-shaped part of a background update visible. We updated that surface and a second ARGB surface overlapping the left strip 30 times together. The ARGB surface declared no opaque region, so it could not hide the background.
+
+Merging intersecting updates into one bounding box repainted the interior of Files. Avoiding boxes larger than the sum of the two areas reduced p95 redraw from 595,372 to 258,622 pixels and p95 draw calls from 10 to 8. The rectangle count went from 1 to 2 and uploads stayed at 2,848,000 bytes. The [offscreen check](../../crates/axial-renderer/examples/offscreen.rs) compares pixels against a full render in all four orientations.
+
 <a id="skip-empty-submit"></a>
 
 ### Skipping submissions when the displayed revision matches

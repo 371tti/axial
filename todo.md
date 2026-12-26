@@ -91,7 +91,9 @@
   - [x] **World 共有の範囲**　等倍の Viewport は投影した形状を照合。異倍率と単独 Window 取得は個別計算。画像と履歴は独立させる。
   - [x] **採否**　[遮蔽時の SHM 再転送を修正して比較](docs/jp/damage-benchmarks.md#occlusion-shm)。転送量・描画命令数の削減を理由に残す。GPU ボードの省電力効果は未確認。
   - [x] **ARGB の遮蔽**　Wayland の `opaque_region` の指定・変更・解除を描画時の遮蔽判定に反映。指定のない透過部分・角丸・Blur の入力は残す。[Axial Settings での比較](docs/jp/damage-benchmarks.md#occlusion-argb)
-  - [x] **実機**　不透明な Window で動画を覆ったとき、隠れた部分の更新が止まることを目視で確認。
+  - [x] **完全遮蔽の実機確認**　不透明な Window で動画を完全に覆うと更新が止まる。
+  - [x] **部分遮蔽**　同時更新の重なりを分割し、[Files の背後の L 字](docs/jp/damage-benchmarks.md#occlusion-corner)を大きな矩形に戻さない。
+  - [ ] **部分遮蔽の実機確認**　Edge の動画と背後の Codex を Files で部分的に覆う。両方が更新中でも、`debug damage` で静止した Files の内側まで青く塗り続けないことを確認する。
   - [ ] **正しさ**　隠した動画を再表示したときに最新の映像が出ることを確認。スクロール・散在更新・移動で全面合成と照合し、透過・角丸・Blur・独自 Shader・単独 Window 取得を含める。Frame Callback と消灯抑止の判定は変えない。
   - [ ] **実機確認**　#84 の条件で CPU 記録時間・GPU 時間・電力量・入力から表示までの遅延を測り、#90・#95 の同期と #91 の取得を確認する。維持費に見合う案だけ残す。
 

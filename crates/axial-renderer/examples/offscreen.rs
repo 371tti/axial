@@ -291,6 +291,23 @@ fn check_occlusion(
         let full = renderer.render_offscreen(&mut Default::default(), ids[1], &items, 0.)?;
         assert!(actual == full, "occlusion step {step}");
     }
+
+    // Two updates cross at the exposed corner of an opaque window. Combining
+    // the top and left strips must not repaint the window between them.
+    let mut items = [
+        DrawItem::new([0., 0., 90., 80.], Content::Solid([1.; 4])),
+        DrawItem::new([0., 0., 20., 80.], Content::Solid([0.; 4])),
+        DrawItem::new([20., 20., 70., 60.], Content::Solid([1.; 4])),
+    ];
+    renderer.render_offscreen(&mut scene, ids[0], &items, 0.)?;
+    items[0].content = Content::Solid([0., 0., 1., 1.]);
+    items[1].content = Content::Solid([0.5, 0., 0., 0.5]);
+    let actual = renderer.render_offscreen(&mut scene, ids[0], &items, 0.)?;
+    assert_eq!(
+        renderer.timing().expect("timing enabled").redraw_pixels,
+        90 * 20 + 20 * 60
+    );
+    assert!(actual == renderer.render_offscreen(&mut Default::default(), ids[1], &items, 0.)?);
     Ok(())
 }
 
