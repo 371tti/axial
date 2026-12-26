@@ -1,0 +1,26 @@
+--- a/src/wayland/selection/data_device/mod.rs
++++ b/src/wayland/selection/data_device/mod.rs
+@@ -121,2 +121,7 @@
+ pub trait DataDeviceHandler: Sized + SelectionHandler + WaylandDndGrabHandler {
++    /// Resolve the requesting seat before checking focus and tracking source lifetime.
++    fn selection_seat(&self, client: &Client, seat: &WlSeat, serial: Serial) -> Option<WlSeat> {
++        Some(seat.clone())
++    }
++
+     /// [DataDeviceState] getter
+--- a/src/wayland/selection/data_device/device.rs
++++ b/src/wayland/selection/data_device/device.rs
+@@ -146,3 +146,7 @@
+             }
+-            wl_data_device::Request::SetSelection { source, .. } => {
++            wl_data_device::Request::SetSelection { source, serial } => {
++                let Some(wl_seat) = handler.selection_seat(client, &self.wl_seat, serial.into()) else {
++                    return;
++                };
++                let Some(seat) = Seat::<D>::from_resource(&wl_seat) else { return };
+                 let seat_data = match seat.get_keyboard() {
+@@ -168,3 +172,3 @@
+                         .used_sources
+-                        .insert(source.clone(), self.wl_seat.clone());
++                        .insert(source.clone(), wl_seat);
+                 }

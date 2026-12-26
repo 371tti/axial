@@ -19,7 +19,10 @@ use smithay::{
         },
     },
     utils::{IsAlive, SERIAL_COUNTER, Serial},
-    wayland::seat::{SeatGlobalData, SeatUserData, WaylandFocus},
+    wayland::{
+        seat::{SeatGlobalData, SeatUserData, WaylandFocus},
+        selection::data_device::{DataDeviceHandler, DataDeviceState},
+    },
 };
 use std::{
     borrow::Cow,
@@ -163,6 +166,40 @@ impl Dispatch<WlSeat, SeatUserData<Self>> for ProtocolState {
 
     fn destroyed(state: &mut Self, id: ClientId, seat: &WlSeat, data: &SeatUserData<Self>) {
         smithay::wayland::Dispatch2::destroyed(data, state, id, seat);
+    }
+}
+
+impl DataDeviceHandler for ProtocolState {
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.data_device
+    }
+
+    // GTK 3 can send the right input serial on the first Seat's data device.
+    // Only redirect a write backed by this client's own, still focused input.
+    #[cfg(smithay_selection_seat)]
+    fn selection_seat(
+        &self,
+        client: &Client,
+        requested: &WlSeat,
+        serial: Serial,
+    ) -> Option<WlSeat> {
+        let Some((seat, press)) = self
+            .last_press
+            .iter()
+            .find(|(_, p)| p.matches(serial) || p.key_release == Some(serial))
+        else {
+            return Some(requested.clone());
+        };
+        if seat.owns(requested) {
+            return Some(requested.clone());
+        }
+        if !press.current_for(&client.id())
+            || self.lock.is_some() && !self.independent_seats.contains(seat)
+            || self.destination(&press.focus, seat).is_none()
+        {
+            return None;
+        }
+        seat.client_seats(client).into_iter().next()
     }
 }
 
@@ -734,6 +771,13 @@ impl KeyboardTarget<ProtocolState> for Target {
         time: u32,
     ) {
         if let Some(wire) = state.destination(&self.0, seat) {
+            // A toolkit can process the copy shortcut after receiving key-up.
+            if value == KeyState::Released
+                && let Some(press) = state.last_press.get_mut(seat)
+                && press.focus == self.0
+            {
+                press.key_release = Some(serial);
+            }
             self.0.key(&wire, state, key, value, serial, time);
         }
     }

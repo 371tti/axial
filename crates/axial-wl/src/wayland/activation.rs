@@ -1,4 +1,4 @@
-use super::{ProtocolState, Serial, WlEvent};
+use super::{ClientId, ProtocolState, Serial, WlEvent};
 use smithay::{
     input::Seat,
     reexports::wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
@@ -12,10 +12,21 @@ const LIFETIME: Duration = Duration::from_secs(5);
 
 pub(super) struct Press {
     pub serial: Serial,
-    pub release: Option<Serial>,
+    pub button_release: Option<Serial>,
+    pub key_release: Option<Serial>,
     pub focus: WlSurface,
     pub at: Instant,
     pub issued: bool,
+}
+
+impl Press {
+    pub(super) fn current_for(&self, client: &ClientId) -> bool {
+        self.at.elapsed() <= LIFETIME && self.focus.client().is_some_and(|c| &c.id() == client)
+    }
+
+    pub(super) fn matches(&self, serial: Serial) -> bool {
+        self.serial == serial || self.button_release == Some(serial)
+    }
 }
 
 impl ProtocolState {
@@ -44,10 +55,9 @@ impl ProtocolState {
             return seat;
         }
         let mut clicks = self.last_press.iter_mut().filter(|(source, press)| {
-            press.release.is_some()
+            press.button_release.is_some()
                 && !press.issued
-                && press.at.elapsed() <= LIFETIME
-                && press.focus.client().as_ref() == Some(client)
+                && press.current_for(&client.id())
                 && self.layer_surfaces.contains_key(&press.focus)
                 && has_pointer(source)
         });
@@ -79,12 +89,8 @@ impl XdgActivationHandler for ProtocolState {
             return false;
         };
         if press.issued
-            || press.at.elapsed() > LIFETIME
-            || (serial != press.serial && Some(serial) != press.release)
-            || !press
-                .focus
-                .client()
-                .is_some_and(|client| Some(client.id()) == data.client_id)
+            || !press.matches(serial)
+            || !press.current_for(client)
             || data
                 .surface
                 .is_some_and(|s| s.client() != press.focus.client())

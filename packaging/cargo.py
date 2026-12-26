@@ -1,4 +1,4 @@
-"""Build with the XWM fixes until they land in the pinned Smithay revision."""
+"""Build with the Wayland fixes until they land in the pinned Smithay revision."""
 
 import hashlib
 import json
@@ -15,8 +15,9 @@ def patched_smithay():
             "--frozen" if "--frozen" in sys.argv else "--locked"]
     metadata = json.loads(subprocess.check_output(args))
     smithay, = (p for p in metadata["packages"] if p["name"] == "smithay")
-    patch = Path(__file__).with_name("patches") / "smithay-xwm.patch"
-    digest = hashlib.sha256(smithay["source"].encode() + patch.read_bytes()).hexdigest()
+    root = Path(__file__).resolve().with_name("patches")
+    patches = [root / "smithay-xwm.patch", root / "smithay-selection.patch"]
+    digest = hashlib.sha256(smithay["source"].encode() + b"".join(p.read_bytes() for p in patches)).hexdigest()
     target = Path(metadata["target_directory"])
     dest = target / f"smithay-{digest[:16]}"
     if not dest.exists():
@@ -24,7 +25,7 @@ def patched_smithay():
         with tempfile.TemporaryDirectory(dir=target) as tmp:
             source = Path(smithay["manifest_path"]).parent
             copy = shutil.copytree(source, Path(tmp) / "smithay", ignore=shutil.ignore_patterns(".git"))
-            subprocess.run(["git", "apply", patch.resolve()], cwd=copy, check=True)
+            subprocess.run(["git", "apply", *patches], cwd=copy, check=True)
             if not dest.exists():
                 copy.rename(dest)
     return str(dest)
@@ -32,4 +33,5 @@ def patched_smithay():
 
 if __name__ == "__main__":
     paths = json.dumps([patched_smithay()])
-    os.execvp("cargo", ["cargo", "--config", f"paths={paths}", *sys.argv[1:]])
+    os.environ["AXIAL_PATCHED_SMITHAY"] = "1"
+    os.execvp("cargo", ["cargo", *sys.argv[1:2], "--config", f"paths={paths}", *sys.argv[2:]])

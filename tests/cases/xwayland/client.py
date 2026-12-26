@@ -55,9 +55,12 @@ def key(window, event):
                 GLib.Bytes.new(pixels), GdkPixbuf.Colorspace.RGB, True, 8, 320, 240, 320 * 4
             ))
         else:
-            clipboard.request_image(lambda _, image, data: record(
-                "image OK" if image and image.get_pixels() == pixels else "image failed"
-            ), None)
+            def received(_, image, data):
+                if image is None:
+                    return record("no image")
+                return record("image OK" if image.get_pixels() == pixels else "image corrupt")
+
+            clipboard.request_image(received, None)
     elif key in ("t", "p"):
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY if key == "p" else Gdk.SELECTION_CLIPBOARD)
         if name == "native":

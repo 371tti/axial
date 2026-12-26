@@ -357,19 +357,9 @@ impl XdgShellHandler for ProtocolState {
         };
         // A serial is not a capability on its own. It must have originated from
         // input forwarded to this client, or be the serial of its existing grab.
-        let authorized = self.last_press.get(&seat).is_some_and(
-            |super::activation::Press {
-                 serial: pressed,
-                 release,
-                 focus,
-                 ..
-             }| {
-                if (serial != *pressed && *release != Some(serial)) || !focus.is_alive() {
-                    return false;
-                }
-                self.belongs_to(focus, &root)
-            },
-        );
+        let authorized = self.last_press.get(&seat).is_some_and(|press| {
+            press.matches(serial) && press.focus.is_alive() && self.belongs_to(&press.focus, &root)
+        });
         let active_grab_authorized = pointer.has_grab(serial)
             && keyboard.has_grab(serial)
             && keyboard

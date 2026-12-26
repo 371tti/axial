@@ -88,11 +88,11 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 - 同じ Seat で X11 から Wayland にフォーカスを移しても、X11 のコピー元が有効なら貼り付けられる。X11 から Wayland の選択を読むには、操作元 Seat に X11 フォーカスと読み取り権限が必要。
 - 別 Seat への引き継ぎ、操作元のロック・切断、Xwayland 終了時は、XWM が提示した選択を取り下げる。古い要求を新しい Seat に転送しない。Wayland アプリが所有する選択は消さない。同じ X サーバー内のアプリ同士は隔離されない。
 
-**別 Seat での制限**　Wayland 版 GTK 3 で操作元と異なる Seat にコピーを要求し、画像を貼れない場合がある。受け手が Wayland アプリの場合も再現する（[#137](../../todo.md#調査と修正)）。
+**コピー元の Seat**　Wayland アプリが別の Seat の `wl_data_device` にコピーを要求しても、直近の入力シリアルが操作元を示す場合だけ、書き込み先を補正する。操作元の Seat をアプリが取得済みで、入力先・キーボードフォーカス・ロックの条件を満たす必要がある。貼り付けの権限は変わらない。同じ GTK 3 アプリを別の Seat から続けて操作した場合には[制限が残る](../../todo.md#調査と修正)。
 
 GTK 3 の画像転送（INCR）では InputOnly Window のプロパティ削除を監視する。配色の変更時は XSettings の `Net/ThemeName` を更新し、次の X11 操作を待たずに送信する。
 
-`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[両方の修正](../../packaging/patches/smithay-xwm.patch)を適用する。Cargo の共有キャッシュは変更しない。
+`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)と [Seat 判定の追加](../../packaging/patches/smithay-selection.patch)を適用する。Cargo の共有キャッシュは変更しない。
 
 直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 

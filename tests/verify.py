@@ -22,7 +22,7 @@ SUITES = {"case": Path("tests/cases"), "bench": Path("tests/benchmarks")}
 def basic(gpu):
     yield "benchmark", "python3 -EB -m unittest discover -s tests"
     yield "fmt", "cargo fmt --all -- --check"
-    yield "clippy", "cargo clippy --locked --workspace --all-targets -- -D warnings"
+    yield "clippy", "python3 packaging/cargo.py clippy --locked --workspace --all-targets -- -D warnings"
     yield "unit", "python3 packaging/cargo.py test --workspace --locked"
     if gpu:
         yield "offscreen", "cargo run --locked -p axial-renderer --example offscreen"

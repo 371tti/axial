@@ -88,11 +88,11 @@ Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to
 - After the same Seat switches focus from X11 to Wayland, pasting still works while the X11 source is valid. An X11 request to read a Wayland selection requires X11 focus and read access on the controlling Seat.
 - On handoff, lock or disconnection of the controlling Seat, or Xwayland exit, withdraw the offers published by the XWM. Never redirect old requests to a new Seat. Preserve selections owned by Wayland apps. Applications on a shared X server are not isolated from each other.
 
-**Secondary Seat limitation**. A Wayland GTK 3 client can send its copy request to a different Seat, leaving no image to paste into either X11 or Wayland apps ([#137](../../todo.md#調査と修正)).
+**Clipboard source Seat**. If a Wayland app sends a copy request on another Seat’s `wl_data_device`, Axial redirects the write only when a recent input serial identifies the originating Seat. The app must have bound that Seat and still meet the input routing, keyboard focus and lock checks. Paste permissions stay the same. [Some limitations remain](../../todo.md#調査と修正) when switching Seats in a single GTK 3 app.
 
 Incremental image transfers (INCR) monitor property deletion on the InputOnly window used by GTK 3. Color changes update `Net/ThemeName` in XSettings and flush the change without waiting for another X11 request.
 
-`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [both fixes](../../packaging/patches/smithay-xwm.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [the XWM fixes](../../packaging/patches/smithay-xwm.patch) and [the Seat selection hook](../../packaging/patches/smithay-selection.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
 
 Use the same script for direct builds. Plain `cargo build` omits these fixes and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 

@@ -68,14 +68,16 @@ def test(axial):
     clients["left"].send_signal(signal.SIGUSR1)
     axial.wait_until(lambda: local.info().focus == left and not windows()["left"]["minimized"])
 
-    # The native client owns the image, the X client owns the text.
-    click_and_type(local, "native", 23, "i")
-    click_and_type(local, "left", 23, "image OK")
-    click_and_type(local, "left", 20, "t")
-    tap(local, 25)  # PRIMARY must leave CLIPBOARD intact.
+    # GTK 3 may set the selection on the first wl_data_device even for Bob's
+    # key serial. Only Bob should see the image, including through Xwayland.
+    click_and_type(bob, "native", 23, "i")
+    click_and_type(local, "left", 23, "no image")
+    click_and_type(bob, "left", 23, "image OK")
+    click_and_type(bob, "left", 20, "t")
+    tap(bob, 25)  # PRIMARY must leave CLIPBOARD intact.
     axial.wait_until(lambda: "p" in (axial.runtime / "left").read_text().splitlines())
-    click_and_type(local, "native", 25, "選択")
-    click_and_type(local, "native", 20, "日本語")
+    click_and_type(bob, "native", 25, "選択")
+    click_and_type(bob, "native", 20, "日本語")
     click_and_type(local, "left", 50, "m")
 
     pixel = 4 * (92 * 1280 + 222)

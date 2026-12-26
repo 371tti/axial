@@ -117,9 +117,7 @@ use smithay::{
         },
         output::OutputHandler,
         selection::{
-            data_device::{
-                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
-            },
+            data_device::{DataDeviceState, WaylandDndGrabHandler, set_data_device_focus},
             ext_data_control,
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
@@ -400,12 +398,6 @@ impl SeatHandler for ProtocolState {
 impl PrimarySelectionHandler for ProtocolState {
     fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
         &mut self.primary_selection
-    }
-}
-
-impl DataDeviceHandler for ProtocolState {
-    fn data_device_state(&mut self) -> &mut DataDeviceState {
-        &mut self.data_device
     }
 }
 
@@ -932,7 +924,8 @@ impl WaylandControl {
                 seat.clone(),
                 activation::Press {
                     serial,
-                    release: None,
+                    button_release: None,
+                    key_release: None,
                     focus: surface,
                     at,
                     issued: false,
@@ -1257,12 +1250,11 @@ impl WaylandControl {
         self.pointer.frame(&mut self.state);
         if pressed {
             self.record_press(serial, recipient);
-        } else if let Some(activation::Press { release, focus, .. }) =
-            self.state.last_press.get_mut(&self.inputs[self.selected])
-            && recipient.as_ref() == Some(focus)
+        } else if let Some(press) = self.state.last_press.get_mut(&self.inputs[self.selected])
+            && recipient.as_ref() == Some(&press.focus)
         {
             // Some menus open on button release. Keep the press serial valid too.
-            *release = Some(serial);
+            press.button_release = Some(serial);
         }
     }
 
