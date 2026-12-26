@@ -67,6 +67,12 @@ def key(window, event):
             clipboard.request_text(lambda _, text, data: record(text), None)
         else:
             clipboard.set_text("選択" if key == "p" else "日本語", -1)
+            if key == "p":
+                # Defer answering X11 TARGETS until focus has moved to Wayland.
+                window.get_display().sync()
+                record(key)
+                sys.stdin.buffer.read(1)
+                return True
     elif key == "h":
         window.hide()
     return record(key)
@@ -75,6 +81,10 @@ def key(window, event):
 def allocated(_, size):
     (runtime / (name + ".size")).write_text(f"{size.width}x{size.height}")
 
+
+if name == "native":
+    primary = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
+    primary.connect("owner-change", lambda cb, _: record("primary ready") if cb.wait_is_text_available() else None)
 
 window = Gtk.Window(title=name)
 window.set_decorated(False)

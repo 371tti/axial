@@ -12,6 +12,7 @@ Find a symptom below to see how to diagnose it and what has worked. Keep finding
 | [OBS exits at startup or lists no capture sources](#obs) | Fix verified in a headless 4K session |
 | [X11 apps quit together when an MCP task ends](#xwayland-output) | Use a patched `xwayland-satellite` |
 | [Electron windows are visible but ignore input over RD](#electron-seat) | Local and RD Seat handoff verified on hardware with Chromium |
+| [Paste fails after switching Seats in GTK 3](#gtk-clipboard) | Use a separate process for each Seat |
 | [The half-width/full-width key works only once over Windows RD](#ime) | Manual switching works. Open |
 | [Punctuation near Enter is wrong over Windows RD](#jis) | Improvement confirmed on a ThinkPad E14 |
 | [An IME on an independent Seat cannot forward keys during screen lock](#lock) | Open. Compare input before and after locking the physical display |
@@ -80,6 +81,13 @@ Before the fix, we launched Electron 43 on Wayland and alternated between `seat0
 **To switch control**, release keys and buttons, then click the window from the desired Seat. Other windows on the same connection switch with it. Hover alone does not switch control. No per-app configuration is required. See the [routing rules](../wayland.md#connections-using-one-seat-for-input).
 
 On hardware, both the local and RD Seats could operate the same Chromium window. In headless Electron 43, we verified clicks, scrolling and typing from both Seats. A drag prevented handoff, and the original Seat could interact again after the reserve Seat was returned. After a lock request, Axial rejected input from `seat0` while `reserved-1` could still control the same window from an independent Viewport.
+
+<a id="gtk-clipboard"></a>
+## Paste fails after switching Seats in GTK 3
+
+After copying an image in a Wayland GTK 3 app, pasting text copied on another Seat into that app can still refer to the previous image. Run a separate instance of the destination app for each Seat and focus the corresponding window before pasting. Opening another window in the same process may leave the issue in place.
+
+[Single Seat mode](settings.md#single-seat-apps) exposes only the primary Seat. Copies from another Seat are not redirected to the primary Seat.
 
 <a id="ime"></a>
 ## The half-width/full-width key works only once over Windows RD

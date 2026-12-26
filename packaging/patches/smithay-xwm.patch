@@ -1,6 +1,11 @@
 --- a/src/xwayland/xwm/mod.rs
 +++ b/src/xwayland/xwm/mod.rs
-@@ -1575,2 +1575,9 @@
+@@ -560,1 +560,4 @@
++    /// An X client took ownership. TARGETS may arrive after a focus change.
++    fn selection_pending(&mut self, _xwm: XwmId, _selection: SelectionTarget) {}
++
+     /// A new selection was set by an X client with provided mime_types
+@@ -1575,2 +1578,9 @@
              if attrs.class != WindowClass::INPUT_OUTPUT {
 +                // GTK uses InputOnly requestors. INCR advances when the recipient
 +                // deletes the selection property after reading each chunk.
@@ -10,6 +15,24 @@
 +                )?;
 +                conn.flush()?;
                  return Ok(());
+@@ -1929,4 +1939,4 @@
+             selection.owner = n.owner;
++            selection.timestamp = n.timestamp;
+             if selection.owner == *selection.window {
+-                selection.timestamp = n.timestamp;
+                 return Ok(());
+@@ -1950,2 +1960,5 @@
+             )?;
++            let target = selection.type_().expect("clipboard or primary");
++            drop(_guard);
++            state.selection_pending(xwm_id, target);
+         }
+@@ -1961,2 +1974,5 @@
+                 x if x == xwm.atoms.TARGETS => {
++                    if selection.type_().is_some() && n.time != selection.timestamp {
++                        return Ok(());
++                    }
+                     if let Some(prop) = conn
 --- a/src/xwayland/xwm/settings.rs
 +++ b/src/xwayland/xwm/settings.rs
 @@ -211,5 +211,5 @@

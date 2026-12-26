@@ -23,6 +23,8 @@ type Input = Seat<ProtocolState>;
 pub(super) struct Selections {
     owner: Option<Input>,
     focused: bool,
+    // A TARGETS request belongs to this owner, even after focus leaves X11.
+    pending: [bool; 2],
     // Smithay reports MIME types on changes, but a Seat can focus X11 later.
     offers: HashMap<Input, [Option<Vec<String>>; 2]>,
     serial: u64,
@@ -39,6 +41,7 @@ fn current(seat: &Input, target: SelectionTarget) -> Option<u64> {
 impl Server {
     fn publish(&mut self, seat: &Input, target: SelectionTarget) {
         if let Some(wm) = &mut self.wm
+            && !self.selections.pending[target as usize]
             && current(seat, target).is_none()
         {
             report(
@@ -53,7 +56,8 @@ impl Server {
         }
     }
 
-    pub(super) fn clear_offer(&self, display: &DisplayHandle, target: SelectionTarget) {
+    pub(super) fn clear_offer(&mut self, display: &DisplayHandle, target: SelectionTarget) {
+        self.selections.pending[target as usize] = false;
         if let Some(seat) = &self.selections.owner
             && current(seat, target).is_some()
         {
@@ -125,11 +129,13 @@ impl SelectionHandler for ProtocolState {
         let Some(server) = &mut self.x11 else { return };
         let types = source.map(|s| s.mime_types());
         server.selections.offers.entry(seat.clone()).or_default()[target as usize] = types.clone();
-        if server.selections.focused
-            && server.selections.owner.as_ref() == Some(&seat)
-            && let Some(wm) = &mut server.wm
-        {
-            report(wm.new_selection(target, types));
+        if server.selections.owner.as_ref() == Some(&seat) {
+            server.selections.pending[target as usize] = false;
+            if server.selections.focused
+                && let Some(wm) = &mut server.wm
+            {
+                report(wm.new_selection(target, types));
+            }
         }
     }
     fn send_selection(
@@ -160,14 +166,25 @@ impl ProtocolState {
         self.selection_owner().filter(|_| focused)
     }
 
+    #[cfg(axial_smithay)]
+    pub(super) fn pending_x11_selection(&mut self, target: SelectionTarget) {
+        let focused = self.x11_seat().is_some();
+        if let Some(server) = &mut self.x11 {
+            server.clear_offer(&self.display, target);
+            server.selections.pending[target as usize] = focused;
+        }
+    }
+
     pub(super) fn receive_x11_selection(&mut self, target: SelectionTarget, types: Vec<String>) {
         let Some(seat) = self.selection_owner().cloned() else {
             return;
         };
         let server = self.x11.as_mut().expect("active X11 Seat");
-        // A delayed TARGETS reply can arrive after switching to Wayland.
-        // Refresh an existing X11 offer, but never replace a Wayland owner then.
-        if !server.selections.focused && current(&seat, target).is_none() {
+        #[cfg(axial_smithay)]
+        let allowed = std::mem::take(&mut server.selections.pending[target as usize]);
+        #[cfg(not(axial_smithay))]
+        let allowed = server.selections.focused;
+        if !allowed {
             return;
         }
         server.selections.offers.entry(seat.clone()).or_default()[target as usize] = None;

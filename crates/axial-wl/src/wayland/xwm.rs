@@ -553,11 +553,15 @@ impl XwmHandler for ProtocolState {
     fn send_selection(&mut self, _: XwmId, target: SelectionTarget, mime: String, fd: OwnedFd) {
         self.send_to_x11(target, mime, fd);
     }
+    #[cfg(axial_smithay)]
+    fn selection_pending(&mut self, _: XwmId, target: SelectionTarget) {
+        self.pending_x11_selection(target);
+    }
     fn new_selection(&mut self, _: XwmId, target: SelectionTarget, types: Vec<String>) {
         self.receive_x11_selection(target, types);
     }
     fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
-        if let Some(server) = &self.x11 {
+        if let Some(server) = &mut self.x11 {
             server.clear_offer(&self.display, target);
         }
     }

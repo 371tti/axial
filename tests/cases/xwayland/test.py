@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+from subprocess import PIPE
 import sys
 from unittest import SkipTest
 
@@ -34,7 +35,7 @@ def test(axial):
     clients = {}
     for name, x in [("left", 0), ("right", 1280), ("native", 640), ("video", 3840)]:
         env = dict(os.environ, DISPLAY=display, GDK_BACKEND="wayland" if name == "native" else "x11")
-        clients[name] = axial.launch(sys.executable, client, name, env=env)
+        clients[name] = axial.launch(sys.executable, client, name, env=env, stdin=PIPE if name == "left" else None)
         window = axial.wait_until(lambda: windows().get(name))
         bob.wmc(f"place #{window['id']} {x} 0")
 
@@ -76,6 +77,11 @@ def test(axial):
     click_and_type(bob, "left", 20, "t")
     tap(bob, 25)  # PRIMARY must leave CLIPBOARD intact.
     axial.wait_until(lambda: "p" in (axial.runtime / "left").read_text().splitlines())
+    native = windows()["native"]
+    click(bob, native["rect"][0][0] + 142, 250)
+    axial.wait_until(lambda: bob.info().focus == native["id"])
+    clients["left"].stdin.close()
+    axial.wait_until(lambda: "primary ready" in (axial.runtime / "native").read_text())
     click_and_type(bob, "native", 25, "選択")
     click_and_type(bob, "native", 20, "日本語")
     click_and_type(local, "left", 50, "m")

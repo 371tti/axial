@@ -176,7 +176,7 @@ impl DataDeviceHandler for ProtocolState {
 
     // GTK 3 can send the right input serial on the first Seat's data device.
     // Only redirect a write backed by this client's own, still focused input.
-    #[cfg(smithay_selection_seat)]
+    #[cfg(axial_smithay)]
     fn selection_seat(
         &self,
         client: &Client,
