@@ -24,3 +24,38 @@
 -                        .insert(source.clone(), self.wl_seat.clone());
 +                        .insert(source.clone(), wl_seat);
                  }
+--- a/src/wayland/selection/ext_data_control/mod.rs
++++ b/src/wayland/selection/ext_data_control/mod.rs
+@@ -77,2 +77,7 @@
+ pub trait DataControlHandler: Sized + SelectionHandler {
++    /// Advertise the optional primary selection to this manager binding.
++    fn allow_primary_selection(&self, _client: &Client) -> bool {
++        true
++    }
++
+     /// [`DataControlState`] getter.
+@@ -170,5 +175,5 @@
+             &self,
+-            _state: &mut D,
++            state: &mut D,
+             _handle: &DisplayHandle,
+-            _client: &wayland_server::Client,
++            client: &wayland_server::Client,
+             resource: wayland_server::New<ExtDataControlManagerV1>,
+@@ -179,3 +184,3 @@
+                 ExtDataControlManagerUserData {
+-                    primary: self.primary,
++                    primary: self.primary && state.allow_primary_selection(client),
+                 },
+--- a/src/wayland/selection/seat_data.rs
++++ b/src/wayland/selection/seat_data.rs
+@@ -156,3 +156,8 @@
+                 }
+-                SelectionDevice::ExtDataControl(_) => update_data_control,
++                SelectionDevice::ExtDataControl(device) => {
++                    update_data_control
++                        && (ty != SelectionTarget::Primary
++                            || device.data::<super::ext_data_control::ExtDataControlDeviceUserData>()
++                                .expect("registered data control device").primary)
++                }
+             })

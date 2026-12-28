@@ -1,0 +1,103 @@
+--- a/src/rs/map.rs
++++ b/src/rs/map.rs
+@@ -26,12 +26,19 @@
+ pub struct ObjectMap<Data> {
+     client_objects: Vec<Option<Object<Data>>>,
+     server_objects: Vec<Option<Object<Data>>>,
++    pub(super) live: usize,
++    pub(super) callbacks: usize,
+ }
+
+ impl<Data: Clone> ObjectMap<Data> {
+     /// Create a new empty object map
+     pub fn new() -> Self {
+-        Self { client_objects: Vec::new(), server_objects: Vec::new() }
++        Self { client_objects: Vec::new(), server_objects: Vec::new(), live: 0, callbacks: 0 }
++    }
++
++    fn added(&mut self, interface: &'static Interface) {
++        self.live += 1;
++        self.callbacks += usize::from(interface.name == "wl_callback");
+     }
+
+     /// Find an object in the store
+@@ -49,14 +56,16 @@
+     ///
+     /// Does nothing if the object didn't previously exists
+     pub fn remove(&mut self, id: u32) {
+-        if id == 0 {
+-            // nothing
++        let slot = if id == 0 {
++            return;
+         } else if id >= SERVER_ID_LIMIT {
+-            if let Some(place) = self.server_objects.get_mut((id - SERVER_ID_LIMIT) as usize) {
+-                *place = None;
+-            }
+-        } else if let Some(place) = self.client_objects.get_mut((id - 1) as usize) {
+-            *place = None;
++            self.server_objects.get_mut((id - SERVER_ID_LIMIT) as usize)
++        } else {
++            self.client_objects.get_mut((id - 1) as usize)
++        };
++        if let Some(object) = slot.and_then(Option::take) {
++            self.live -= 1;
++            self.callbacks -= usize::from(object.interface.name == "wl_callback");
+         }
+     }
+
+@@ -65,22 +74,27 @@
+     /// Can fail if the requested id is not the next free id of this store.
+     /// (In which case this is a protocol error)
+     pub fn insert_at(&mut self, id: u32, object: Object<Data>) -> Result<(), ()> {
++        let interface = object.interface;
+         if id == 0 {
+             Err(())
+         } else if id >= SERVER_ID_LIMIT {
+             insert_in_at(&mut self.server_objects, (id - SERVER_ID_LIMIT) as usize, object)
+         } else {
+             insert_in_at(&mut self.client_objects, (id - 1) as usize, object)
+-        }
++        }?;
++        self.added(interface);
++        Ok(())
+     }
+
+     /// Allocate a new id for an object in the client namespace
+     pub fn client_insert_new(&mut self, object: Object<Data>) -> u32 {
++        self.added(object.interface);
+         insert_in(&mut self.client_objects, object) + 1
+     }
+
+     /// Allocate a new id for an object in the server namespace
+     pub fn server_insert_new(&mut self, object: Object<Data>) -> u32 {
++        self.added(object.interface);
+         insert_in(&mut self.server_objects, object) + SERVER_ID_LIMIT
+     }
+
+--- a/src/rs/server_impl/common_poll.rs
++++ b/src/rs/server_impl/common_poll.rs
+@@ -11,7 +11,7 @@
+     core_interfaces::{WL_DISPLAY_INTERFACE, WL_REGISTRY_INTERFACE},
+     protocol::{same_interface, Argument, Message},
+     rs::map::Object,
+-    types::server::InitError,
++    types::server::{InitError, InvalidId},
+ };
+
+ #[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
+@@ -30,6 +30,15 @@
+ #[derive(Debug)]
+ pub struct InnerBackend<D: 'static> {
+     state: Arc<Mutex<State<D>>>,
++}
++
++impl<D> crate::rs::server::Backend<D> {
++    /// Return live object and wl_callback counts across both ID namespaces.
++    pub fn object_counts(&self, client: ClientId) -> Result<(usize, usize), InvalidId> {
++        let state = self.backend.state.lock().unwrap();
++        let map = &state.clients.get_client(client.id)?.map;
++        Ok((map.live, map.callbacks))
++    }
+ }
+
+ impl<D> InnerBackend<D> {

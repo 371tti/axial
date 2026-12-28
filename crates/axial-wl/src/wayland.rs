@@ -99,7 +99,8 @@ use smithay::{
         wayland_server::{
             Client, DataInit, Dispatch, Display, DisplayHandle, ListeningSocket, Resource,
             backend::{
-                ClientData, ClientId, DisconnectReason, GlobalId, ObjectId, protocol::ProtocolError,
+                ClientData, ClientId, DisconnectReason, GlobalId, InvalidId, ObjectId,
+                protocol::ProtocolError,
             },
             protocol::{wl_output, wl_surface::WlSurface},
         },
@@ -345,6 +346,17 @@ fn can_control_clipboard(client: &smithay::reexports::wayland_server::Client) ->
 }
 
 impl ext_data_control::DataControlHandler for ProtocolState {
+    // DMS 2.2.1 never destroys superseded PRIMARY offers. Keep normal clipboard
+    // history available without letting text selection exhaust its connection.
+    #[cfg(axial_smithay)]
+    fn allow_primary_selection(&self, client: &Client) -> bool {
+        client
+            .get_credentials(&self.display)
+            .ok()
+            .and_then(|cred| std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok())
+            .is_none_or(|exe| exe.file_name() != Some(std::ffi::OsStr::new("dms")))
+    }
+
     fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
         &mut self.ext_control
     }
@@ -998,7 +1010,6 @@ impl WaylandControl {
         {
             self.state.display.remove_global::<ProtocolState>(global);
         }
-        let handle = self.state.display.backend_handle();
         let mut idle = 0;
         for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
             let client = self
@@ -1015,22 +1026,14 @@ impl WaylandControl {
                     if count > 0 {
                         self.refresh_route(&client);
                     }
-                    let mut objects = 0;
-                    let mut callbacks = 0;
-                    if handle
-                        .with_all_objects_for(client.clone(), |object| {
-                            objects += 1;
-                            callbacks += usize::from(object.interface().name == "wl_callback");
-                        })
-                        .is_err()
-                    {
+                    let Ok((objects, callbacks)) = self.object_counts(client.clone()) else {
                         self.state.routes.remove(&client);
                         continue;
-                    }
+                    };
                     if objects > MAX_PROTOCOL_OBJECTS_PER_CLIENT
                         || callbacks > MAX_CALLBACKS_PER_CLIENT
                     {
-                        self.disconnect(client, no_memory("Wayland resource limit exceeded"));
+                        self.reject_resources(client, objects, callbacks);
                         continue;
                     }
                     // Stop probing idle sockets once the display is drained. Keep
@@ -1058,6 +1061,64 @@ impl WaylandControl {
             self.clients.push_back(client);
         }
         Ok(())
+    }
+
+    // Server-created objects (e.g. selection offers) can grow between requests.
+    // Count both ID spaces at the object map, independently of request volume.
+    #[cfg(axial_smithay)]
+    fn object_counts(&mut self, client: ClientId) -> Result<(usize, usize), InvalidId> {
+        self.display.backend().object_counts(client)
+    }
+
+    #[cfg(not(axial_smithay))]
+    fn object_counts(&mut self, client: ClientId) -> Result<(usize, usize), InvalidId> {
+        let mut objects = 0;
+        let mut callbacks = 0;
+        self.state
+            .display
+            .backend_handle()
+            .with_all_objects_for(client, |object| {
+                objects += 1;
+                callbacks += usize::from(object.interface().name == "wl_callback");
+            })?;
+        Ok((objects, callbacks))
+    }
+
+    fn reject_resources(&mut self, client: ClientId, objects: usize, callbacks: usize) {
+        let handle = self.state.display.backend_handle();
+        let mut display = None;
+        let mut counts = HashMap::new();
+        handle
+            .with_all_objects_for(client.clone(), |object| {
+                *counts.entry(object.interface().name).or_insert(0usize) += 1;
+                if object.protocol_id() == 1 {
+                    display = Some(object);
+                }
+            })
+            .expect("live client after checking its object count");
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        counts.sort_unstable_by_key(|&(name, count)| (std::cmp::Reverse(count), name));
+        let pid = handle
+            .get_client_credentials(client.clone())
+            .expect("live client")
+            .pid;
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+            .unwrap_or_else(|error| format!("<{error}>").into());
+        eprintln!(
+            "axial: Wayland client {client:?} pid={pid} exe={exe:?} objects={objects} wl_callback={callbacks} interfaces={counts:?}"
+        );
+        let reason = if callbacks > MAX_CALLBACKS_PER_CLIENT {
+            format!("wl_callback {callbacks} > {MAX_CALLBACKS_PER_CLIENT}")
+        } else {
+            format!("objects {objects} > {MAX_PROTOCOL_OBJECTS_PER_CLIENT}")
+        };
+        handle.post_error(
+            display.expect("every connection has wl_display@1"),
+            WL_DISPLAY_NO_MEMORY,
+            std::ffi::CString::new(format!("Wayland resource limit exceeded: {reason}"))
+                .expect("resource counts contain no NUL"),
+        );
+        self.finish_disconnect(client);
     }
 
     pub fn reject(&mut self, surface: &WlSurface, message: &str) {
@@ -1112,7 +1173,11 @@ impl WaylandControl {
             .display
             .backend_handle()
             .kill_client(client.clone(), reason);
-        // Outside request dispatch, kill_client only marks the connection dead.
+        self.finish_disconnect(client);
+    }
+
+    fn finish_disconnect(&mut self, client: ClientId) {
+        // Outside request dispatch, the backend only marks the connection dead.
         // Run the backend destructors now, even if the peer never writes again.
         let _ = self
             .display
@@ -1313,4 +1378,81 @@ fn no_memory(message: &str) -> DisconnectReason {
         object_interface: "wl_display".into(),
         message: message.into(),
     })
+}
+
+#[test]
+fn server_objects_between_requests_count_towards_the_connection_limit() -> Result<(), Box<dyn Error>>
+{
+    use smithay::reexports::{
+        wayland_protocols::ext::workspace::v1::server::ext_workspace_handle_v1::ExtWorkspaceHandleV1,
+        wayland_server::protocol::wl_callback::WlCallback,
+    };
+    use std::os::unix::net::UnixStream;
+
+    struct Peer;
+    wayland_client::delegate_noop!(Peer: ignore wayland_client::protocol::wl_callback::WlCallback);
+
+    let mut wl = WaylandControl::new(
+        "test",
+        OutputMode::new(100, 80, 60000),
+        &Default::default(),
+        Default::default(),
+        "seat0",
+    )?;
+    let (server, peer) = UnixStream::pair()?;
+    let mut display = wl.display_handle();
+    let client = display.insert_client(server, Arc::new(ClientState::default()))?;
+    wl.clients.push_back(client.id());
+    let conn = wayland_client::Connection::from_socket(peer)?;
+    let queue = conn.new_event_queue::<Peer>();
+    let sync = || {
+        conn.display().sync(&queue.handle(), ());
+        conn.flush()
+    };
+
+    // Retiring a callback frees its ID for a different interface.
+    let callback = client.create_resource::<WlCallback, _, ProtocolState>(
+        &display,
+        1,
+        smithay::wayland::GlobalData,
+    )?;
+    assert_eq!(wl.object_counts(client.id())?, (2, 1));
+    display
+        .backend_handle()
+        .destroy_object::<ProtocolState>(&callback.id())?;
+
+    // Simulate server allocations while the peer is idle. The display counts
+    // toward the limit, but the transient wl_display.sync callback is gone
+    // by the time dispatch returns.
+    let allocate =
+        || client.create_resource::<ExtWorkspaceHandleV1, _, ProtocolState>(&display, 1, ());
+    for _ in 1..MAX_PROTOCOL_OBJECTS_PER_CLIENT {
+        allocate()?;
+    }
+    sync()?;
+    wl.dispatch()?;
+    assert_eq!(
+        wl.object_counts(client.id())?,
+        (MAX_PROTOCOL_OBJECTS_PER_CLIENT, 0)
+    );
+
+    allocate()?;
+    sync()?;
+    wl.dispatch()?;
+    assert!(wl.object_counts(client.id()).is_err());
+    use wayland_client::backend::WaylandError;
+    match conn
+        .prepare_read()
+        .expect("single reader")
+        .read()
+        .expect_err("peer rejected")
+    {
+        // libwayland translates WL_DISPLAY_ERROR_NO_MEMORY to ENOMEM.
+        WaylandError::Io(e) => assert_eq!(e.raw_os_error(), Some(libc::ENOMEM)),
+        WaylandError::Protocol(error) => {
+            assert_eq!(error.code, WL_DISPLAY_NO_MEMORY);
+            assert!(error.message.contains("objects 4097 > 4096"));
+        }
+    }
+    Ok(())
 }
