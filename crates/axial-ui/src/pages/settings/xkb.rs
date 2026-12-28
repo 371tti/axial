@@ -1,6 +1,6 @@
 //! XKB names are the stored values. The system registry only supplies suggestions.
 use super::*;
-use anti_webui_md3e::components::{TextFieldStyle, dialog, outlined_text_field};
+use anti_webui_md3e::components::{TextFieldStyle, dialog};
 use axial_config::KeyboardConfig;
 use roxmltree::{Document, Node, ParsingOptions};
 use xkbcommon::xkb;
@@ -167,30 +167,38 @@ fn toggle(options: &str, choice: &Choice, entries: &[Choice]) -> String {
     codes.join(",")
 }
 
-pub(super) fn section(draft: Draft) -> Div {
-    let mut list = column(3.);
-    for (field, title, hint) in [
-        (Field::Layout, "Layout", "Key mapping, e.g. jp or us"),
+pub(super) fn section(draft: Draft, dialog_height: Signal<f32>) -> Div {
+    let mut list = rows();
+    for (field, title, hint, placeholder) in [
+        (
+            Field::Layout,
+            "Layout",
+            "Separate multiple layouts with commas",
+            "e.g. us,jp",
+        ),
         (
             Field::Variant,
             "Variant",
-            "Leave empty for the layout default",
+            "List variants in layout order",
+            "Layout default",
         ),
         (
             Field::Model,
             "Model",
-            "Physical keyboard, e.g. jp106 or pc105",
+            "Physical keyboard type",
+            "e.g. jp106 or pc105",
         ),
         (
             Field::Options,
             "Options",
-            "Select multiple options or enter comma-separated codes",
+            "Choose or enter comma-separated codes",
+            "None",
         ),
     ] {
         let open = signal(false);
         let input = entry(
             draft,
-            None,
+            Some(placeholder),
             move |p| field.value(&p.keyboard).to_owned(),
             move |value| {
                 draft.change(|p| field.set(&mut p.keyboard, value.into()));
@@ -206,23 +214,32 @@ pub(super) fn section(draft: Draft) -> Div {
             "Choose",
             ButtonStyle::tonal().trailing_icon(icons::ARROW_DROP_DOWN),
         )
+        .w(ACTION_WIDTH)
+        .flex_none()
         .on_click(move |_| open.set(true));
         list = list.child(
             field_row()
                 .child(description(title, hint))
-                .child(restore)
-                .child(row().gap(12_f32).child(input.w(FIELD_WIDTH)).child(button))
+                .child(
+                    row()
+                        .gap(12_f32)
+                        .w(32. + 12. + FIELD_WIDTH + 12. + ACTION_WIDTH)
+                        .max_w(pct(100.))
+                        .child(restore)
+                        .child(input.flex_1().min_w(0.))
+                        .child(button),
+                )
                 .child(dialog(
                     move || open.get(),
                     move || open.set(false),
-                    move || picker(draft, field, title, open),
+                    move || picker(dialog_body(dialog_height), draft, field, title, open),
                 )),
         );
     }
     list
 }
 
-fn picker(draft: Draft, field: Field, title: &'static str, open: Signal<bool>) -> Div {
+fn picker(body: Div, draft: Draft, field: Field, title: &'static str, open: Signal<bool>) -> Div {
     let multi = field == Field::Options;
     let header = row()
         .flex_none()
@@ -231,34 +248,21 @@ fn picker(draft: Draft, field: Field, title: &'static str, open: Signal<bool>) -
         .child(
             text_button(if multi { "Done" } else { "Cancel" }).on_click(move |_| open.set(false)),
         );
-    let body = div()
-        .w(524.)
-        .p(22_f32)
-        .flex()
-        .flex_col()
-        .gap(12_f32)
-        .child(header);
+    let body = body.child(header);
     let layout = memo(move || draft.get().keyboard.layout.clone());
     body.child(dyn_view(move || {
         let layouts = layout.get();
         let slot = signal(0);
         let mut content = column(12.);
         if matches!(field, Field::Layout | Field::Variant) && layouts.contains(',') {
-            let mut tabs = wrap(6.);
-            for (i, code) in layouts.split(',').enumerate() {
-                tabs = tabs.child(
-                    text_button(format!("{} · {code}", i + 1))
-                        .dyn_style(move |s| {
-                            if slot.get() == i {
-                                s.bg(color_scheme().secondary_container)
-                            } else {
-                                s
-                            }
-                        })
-                        .on_click(move |_| slot.set(i)),
-                );
-            }
-            content = content.child(tabs);
+            content = content.child(group(
+                layouts
+                    .split(',')
+                    .enumerate()
+                    .map(|(i, code)| (i, format!("{} · {code}", i + 1))),
+                move |i| slot.get() == i,
+                move |i| slot.set(i),
+            ));
         }
         content.child(dyn_view(move || options(draft, field, open, slot.get())))
     }))
@@ -324,7 +328,7 @@ fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div 
         search.get();
         cursor.set(0);
     });
-    let input = outlined_text_field(
+    let input = text_field(
         search,
         TextFieldStyle::new()
             .leading(sized_icon(icons::SEARCH, 20.))

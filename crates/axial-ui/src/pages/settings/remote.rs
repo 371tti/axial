@@ -4,9 +4,16 @@ use std::net::{IpAddr, Ipv4Addr};
 pub(super) fn section(draft: Draft) -> Div {
     let capture = memo(move || draft.get().capture);
     let serving = memo(move || draft.get().rd_server.is_some());
-    let startup = card()
-        .child(row().child(restart_badge()))
-        .child(dyn_view(move || {
+    let mcp = memo(move || draft.get().mcp);
+    let startup = column(12.)
+        .child(
+            wrap(16.)
+                .pr(INSET)
+                .justify_end()
+                .child(heading("Screen sharing").flex_1().min_w(176.))
+                .child(restart_badge()),
+        )
+        .child(card().child(dyn_view(move || {
             if serving.get() {
                 return row().child(description(
                     "Screen capture is on",
@@ -16,59 +23,90 @@ pub(super) fn section(draft: Draft) -> Div {
             toggle(
                 draft,
                 "Screen capture",
-                "Allow screen sharing, remote desktop and MCP.",
+                if capture.get() {
+                    "Allow sharing, remote desktop and Axial MCP."
+                } else {
+                    "Enable capture and restart Axial to use remote desktop and Axial MCP."
+                },
                 |p| p.capture,
                 |p, on| p.capture = on,
             )
-        }));
-    column(14.).child(startup).child(dyn_view(move || {
+        })));
+    column(24.).child(startup).child(dyn_view(move || {
         if !capture.get() {
-            return card().child(description(
-                "Capture disabled",
-                "Enable screen capture and restart Axial to use remote desktop and MCP.",
-            ));
+            return div().hidden();
         }
-        column(14.)
-            .child(caption("Session services"))
-            .child(rd(draft))
-            .child(mcp(draft))
+        column(24.)
+            .child(super::section(
+                "Session services",
+                rows()
+                    .child(rd(draft, serving))
+                    .child(card().rounded(5_f32).child(toggle(
+                        draft,
+                        "Axial MCP",
+                        "Turning off access closes active MCP views and releases their seats.",
+                        |p| p.mcp,
+                        |p, on| p.mcp = on,
+                    ))),
+            ))
+            .child(dyn_view(move || {
+                if mcp.get() {
+                    mcp_defaults(draft)
+                } else {
+                    div().hidden()
+                }
+            }))
     }))
 }
 
-fn mcp(draft: Draft) -> Div {
-    let enabled = memo(move || draft.get().mcp);
-    card()
-        .child(toggle(
-            draft,
-            "Axial MCP",
-            "Turning off access closes active MCP views and releases their seats.",
-            |p| p.mcp,
-            |p, on| p.mcp = on,
-        ))
-        .child(dyn_view(move || {
-            if !enabled.get() {
-                return div().hidden();
-            }
-            let idle = entry(
+fn mcp_defaults(draft: Draft) -> Div {
+    let idle = entry(
+        draft,
+        None,
+        |p| p.mcp_defaults.idle_timeout_secs.to_string(),
+        move |s| {
+            let secs = s
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or("Enter at least 1 second.")?;
+            draft.change(|p| p.mcp_defaults.idle_timeout_secs = secs);
+            Ok(())
+        },
+    );
+    let presets = group(
+        [(60, "1 min"), (300, "5 min"), (600, "10 min")],
+        move |seconds| draft.get().mcp_defaults.idle_timeout_secs == seconds,
+        move |seconds| draft.change(|p| p.mcp_defaults.idle_timeout_secs = seconds),
+    );
+    let timeout = wrap(16.)
+        .child(value_label(
+            "Idle timeout (s)",
+            reset(
                 draft,
-                None,
-                |p| p.mcp_defaults.idle_timeout_secs.to_string(),
-                move |s| {
-                    let secs = s
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|&n| n > 0)
-                        .ok_or("Enter at least 1 second.")?;
-                    draft.change(|p| p.mcp_defaults.idle_timeout_secs = secs);
-                    Ok(())
-                },
-            );
-            column(16.)
-                .child(
-                    wrap(12.)
-                        .child(badge("Applies when axial-mcp restarts"))
-                        .child(caption("Host arguments override these defaults.")),
-                )
+                |p, d| p.mcp_defaults.idle_timeout_secs != d.mcp_defaults.idle_timeout_secs,
+                |p, d| p.mcp_defaults.idle_timeout_secs = d.mcp_defaults.idle_timeout_secs,
+            ),
+        ))
+        .child(
+            row()
+                .flex_1()
+                .min_w(296.)
+                .gap(16_f32)
+                .child(presets.flex_1())
+                .child(idle),
+        );
+    column(12.)
+        .child(
+            wrap(16.)
+                .pr(INSET)
+                .justify_end()
+                .child(heading("MCP defaults").flex_1().min_w(176.))
+                .child(badge("Applies when axial-mcp restarts")),
+        )
+        .child(
+            card()
+                .child(caption("Host arguments override these defaults."))
                 .child(slider(
                     draft,
                     "Pointer move",
@@ -76,42 +114,13 @@ fn mcp(draft: Draft) -> Div {
                     |p| p.mcp_defaults.cursor_duration_ms.into(),
                     |p, v| p.mcp_defaults.cursor_duration_ms = v as u16,
                 ))
-                .child(
-                    wrap(10.)
-                        .child(description(
-                            "Idle timeout",
-                            "Release the seat and views between tool calls.",
-                        ))
-                        .child(reset(
-                            draft,
-                            |p, d| {
-                                p.mcp_defaults.idle_timeout_secs != d.mcp_defaults.idle_timeout_secs
-                            },
-                            |p, d| {
-                                p.mcp_defaults.idle_timeout_secs = d.mcp_defaults.idle_timeout_secs
-                            },
-                        ))
-                        .child(
-                            row()
-                                .gap(10_f32)
-                                .child(group(
-                                    [(60, "1 min"), (300, "5 min"), (600, "10 min")],
-                                    move |seconds| {
-                                        draft.get().mcp_defaults.idle_timeout_secs == seconds
-                                    },
-                                    move |seconds| {
-                                        draft.change(|p| p.mcp_defaults.idle_timeout_secs = seconds)
-                                    },
-                                ))
-                                .child(idle)
-                                .child(div().w(48.).text_size(13_f32).child("s")),
-                        ),
-                )
-        }))
+                .child(column(6.).child(timeout).child(caption(
+                    "When the timeout expires, MCP releases the seat and closes its views.",
+                ))),
+        )
 }
 
-fn rd(draft: Draft) -> Div {
-    let enabled = memo(move || draft.get().rd_server.is_some());
+fn rd(draft: Draft, enabled: Memo<bool>) -> Div {
     let address = signal(IpAddr::V4(Ipv4Addr::LOCALHOST));
     effect(move || {
         if let Some(ip) = draft.get().rd_server {
@@ -123,13 +132,21 @@ fn rd(draft: Draft) -> Div {
         move |on: bool| draft.change(|p| p.rd_server = on.then(|| address.get_untracked())),
     ));
     card()
+        .rounded(5_f32)
         .child(
             row()
-                .gap(16_f32)
-                .child(description(
-                    "Remote desktop",
-                    "Turning off the server or changing its address disconnects clients.",
-                ))
+                .gap(12_f32)
+                .child(dyn_view(move || {
+                    let hint = if enabled.get() {
+                        "Turning off the server or changing its address disconnects clients.".into()
+                    } else {
+                        format!(
+                            "Starts on {}. Set a password first with axial-rd-server passwd USER.",
+                            address.get()
+                        )
+                    };
+                    description("Remote desktop", hint)
+                }))
                 .child(reset(
                     draft,
                     |p, d| p.rd_server != d.rd_server,
@@ -139,12 +156,7 @@ fn rd(draft: Draft) -> Div {
         )
         .child(dyn_view(move || {
             if !enabled.get() {
-                return div().text_size(13_f32).child(text(move || {
-                    format!(
-                        "Starts on {}. Set a password first with axial-rd-server passwd USER.",
-                        address.get()
-                    )
-                }));
+                return div().hidden();
             }
             let input = entry(
                 draft,
@@ -158,7 +170,8 @@ fn rd(draft: Draft) -> Div {
                     Ok(())
                 },
             );
-            wrap(14.)
+            wrap(16.)
+                .justify_end()
                 .child(description(
                     "Listen address",
                     "127.0.0.1 is local only. 0.0.0.0 listens on all IPv4 interfaces.",

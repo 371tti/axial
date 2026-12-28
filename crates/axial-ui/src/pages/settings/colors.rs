@@ -59,47 +59,48 @@ pub(super) fn colors(draft: Draft) -> Div {
         move |theme| draft.get().theme == theme,
         move |theme| draft.change(|p| p.theme = theme),
     );
-    let theme = wrap(10.)
+    let theme = field_row()
+        .child(description(
+            "Color scheme",
+            "Choose an accent or follow the desktop theme.",
+        ))
         .child(
-            div()
-                .flex_1()
-                .min_w(210.)
-                .flex()
-                .flex_col()
-                .child(row().gap(4_f32).child("Color scheme").child(reset(
+            row()
+                .gap(12_f32)
+                .child(reset(
                     draft,
                     |p, d| p.theme != d.theme,
                     |p, d| p.theme = d.theme,
-                )))
-                .child(
-                    div()
-                        .text_size(13_f32)
-                        .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                        .child("Pick an accent or follow the desktop theme"),
-                ),
-        )
-        .child(modes);
-    column(12.)
-        .child(card().child(slider(
+                ))
+                .child(modes),
+        );
+    let window = rows()
+        .child(preview(draft, Page::Appearance))
+        .child(card().rounded(5_f32).child(slider(
             draft,
             "Corner radius",
             Scale::Radius,
             |p| f64::from(p.window_corner_radius),
             |p, n| p.window_corner_radius = n as u8,
-        )))
-        .child(card().child(theme).child(dyn_view(move || {
-            if relative.get() {
-                return div().hidden();
-            }
-            group(
+        )));
+    let scheme = rows().child(theme).child(dyn_view(move || {
+        if relative.get() {
+            return div().hidden();
+        }
+        field_row()
+            .child(div().flex_1().child("Edit color"))
+            .child(group(
                 [
                     (Target::Accent, "Accent"),
                     (Target::Unfocused, "Unfocused border"),
                 ],
                 move |target| selected.get() == target,
                 move |target| selected.set(target),
-            )
-        })))
+            ))
+    }));
+    column(24.)
+        .child(section("Window preview", window))
+        .child(section("Colors", scheme))
         .child(dyn_view(move || {
             let target = if relative.get() {
                 Target::Unfocused

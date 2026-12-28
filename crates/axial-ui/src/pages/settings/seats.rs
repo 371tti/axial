@@ -5,32 +5,33 @@ pub(super) fn section(draft: Draft) -> Div {
     let seats = memo(move || draft.get().physical_seats.clone());
     let devices = signal(input_devices(&draft.get().physical_seats).map_err(|e| e.to_string()));
     let details = signal(false);
-    let header = wrap(10.)
-        .child(description(
-            "Seat names",
-            "Unassigned devices use the primary seat.",
-        ))
+    let header = row()
+        .pr(INSET)
+        .gap(12_f32)
+        .child(heading("Physical seats").flex_1())
         .child(reset(
             draft,
             |p, d| p.physical_seats != d.physical_seats,
             |p, d| p.physical_seats.clone_from(&d.physical_seats),
         ))
         .child(
-            styled_button("Add seat", ButtonStyle::tonal().icon(icons::ADD)).on_click(move |_| {
-                draft.change(|p| {
-                    let name = (1..)
-                        .map(|n| format!("seat{n}"))
-                        .find(|name| !p.physical_seats.iter().any(|s| &s.name == name))
-                        .expect("finite seat list");
-                    p.physical_seats.push(PhysicalSeat {
-                        name,
-                        devices: vec![],
+            styled_button("Add seat", ButtonStyle::tonal().icon(icons::ADD))
+                .w(ACTION_WIDTH)
+                .on_click(move |_| {
+                    draft.change(|p| {
+                        let name = (1..)
+                            .map(|n| format!("seat{n}"))
+                            .find(|name| !p.physical_seats.iter().any(|s| &s.name == name))
+                            .expect("finite seat list");
+                        p.physical_seats.push(PhysicalSeat {
+                            name,
+                            devices: vec![],
+                        });
                     });
-                });
-            }),
+                }),
         );
     let names = dyn_view(move || {
-        let mut list = column(12.);
+        let mut list = card();
         for (i, seat) in seats.get().into_iter().enumerate() {
             let field = bound_entry(
                 draft.message,
@@ -45,32 +46,37 @@ pub(super) fn section(draft: Draft) -> Div {
                 },
             )
             .flex_1()
-            .min_w(116.)
-            .max_w(FIELD_WIDTH);
+            .min_w(0.);
             let label = if i == 0 {
-                "Primary".into()
+                description("Primary", "Receives input from unassigned devices")
             } else {
-                format!("Seat {}", i + 1)
+                div().flex_1().min_w(164.).child(format!("Seat {}", i + 1))
             };
-            list = list.child(
-                row()
-                    .gap(12_f32)
-                    .child(div().w(80.).child(label))
-                    .child(field)
-                    .child(div().w(86.).flex_none().children((i != 0).then(|| {
-                        text_button("Remove").on_click(move |_| {
-                            draft.change(|p| {
-                                p.physical_seats.remove(i);
+            let actions = row()
+                .w(FIELD_WIDTH + 12. + ACTION_WIDTH)
+                .max_w(pct(100.))
+                .gap(12_f32)
+                .child(field)
+                .child(
+                    div()
+                        .w(ACTION_WIDTH)
+                        .flex_none()
+                        .children((i != 0).then(|| {
+                            text_button("Remove").w_full().on_click(move |_| {
+                                draft.change(|p| {
+                                    p.physical_seats.remove(i);
+                                })
                             })
-                        })
-                    }))),
-            );
+                        })),
+                );
+            list = list.child(wrap(16.).justify_end().child(label).child(actions));
         }
-        list
+        list.child(caption(
+            "Release all keys and buttons to apply changes. New seats need a spare seat or a restart.",
+        ))
     });
-    let actions = wrap(8.)
-        .child(caption("Device assignments"))
-        .child(div().flex_1())
+    let actions = row()
+        .gap(8_f32)
         .child(dyn_view(move || {
             text_button(if details.get() {
                 "Hide details"
@@ -87,94 +93,109 @@ pub(super) fn section(draft: Draft) -> Div {
                 },
             ),
         );
-    column(12.)
-        .child(card().child(header).child(names).child(caption(
-            "Changes apply after input is released. Adding a seat needs a free slot or a restart.",
-        )))
-        .child(actions)
-        .child(dyn_view(move || {
-            let mut devices = match devices.get() {
-                Ok(list) => list,
-                Err(e) => return card().child(description("Cannot list input devices", e)),
-            };
-            let seats = seats.get();
-            for path in seats.iter().flat_map(|s| &s.devices) {
-                if !devices.iter().any(|d| d.paths.contains(path)) {
-                    devices.push(InputDevice {
-                        paths: vec![path.clone()],
-                        ..Default::default()
-                    });
-                }
+    let assignments = dyn_view(move || {
+        let mut devices = match devices.get() {
+            Ok(list) => list,
+            Err(e) => return card().child(description("Cannot list input devices", e)),
+        };
+        let seats = seats.get();
+        for path in seats.iter().flat_map(|s| &s.devices) {
+            if !devices.iter().any(|d| d.paths.contains(path)) {
+                devices.push(InputDevice {
+                    paths: vec![path.clone()],
+                    ..Default::default()
+                });
             }
-            let mut list = card().child(description(
-                "Select one or more seats per device",
-                format!(
-                    "Click with a seat’s mouse or press {} on a shared keyboard to switch.",
-                    draft.get().shortcuts.next_seat
-                ),
+        }
+        let mut list = card().child(description(
+            "Select one or more seats per device",
+            format!(
+                "Click a seat’s mouse or press {} on a shared keyboard.",
+                draft.get().shortcuts.next_seat
+            ),
+        ));
+        let mut shown = 0;
+        for device in devices {
+            let assigned = targets(&seats, &device.paths);
+            if !details.get()
+                && !device.keyboard
+                && !device.pointer
+                && assigned == [0]
+                && !device.name.is_empty()
+            {
+                continue;
+            }
+            list = list.child(device_row(draft, &seats, device, assigned, details.get()));
+            shown += 1;
+        }
+        if shown == 0 {
+            list = list.child(description(
+                "No devices found",
+                "Connect a keyboard or pointer and refresh.",
             ));
-            let mut shown = 0;
-            for device in devices {
-                let assigned = targets(&seats, &device.paths);
-                if !details.get()
-                    && !device.keyboard
-                    && !device.pointer
-                    && assigned == [0]
-                    && !device.name.is_empty()
-                {
-                    continue;
-                }
-                list = list.child(device_row(draft, &seats, device, assigned, details.get()));
-                shown += 1;
-            }
-            if shown == 0 {
-                list = list.child(description(
-                    "No devices found",
-                    "Connect a keyboard or pointer and refresh.",
-                ));
-            }
-            list
-        }))
+        }
+        list
+    });
+    column(24.)
+        .child(column(12.).child(header).child(names))
         .child(
-            card()
-                .child(row().child(restart_badge()))
-                .child(spares(draft)),
+            column(12.)
+                .child(
+                    wrap(16.)
+                        .pr(INSET)
+                        .justify_end()
+                        .child(heading("Device assignments").flex_1().min_w(200.))
+                        .child(actions),
+                )
+                .child(assignments),
+        )
+        .child(
+            column(12.)
+                .child(
+                    wrap(16.)
+                        .pr(INSET)
+                        .justify_end()
+                        .child(heading("Seat allocation").flex_1().min_w(176.))
+                        .child(restart_badge()),
+                )
+                .child(card().child(spares(draft))),
         )
 }
 
 fn spares(draft: Draft) -> Div {
     let seats = [0, 1, 2, 4, 8, 16];
-    wrap(12.)
-        .child(description(
-            "Spare seats",
-            "Used for new physical seats and interactive RD or MCP sessions.",
-        ))
+    let controls = row()
+        .gap(12_f32)
+        .max_w(pct(100.))
         .child(reset(
             draft,
             |p, d| p.preallocated_seats != d.preallocated_seats,
             |p, d| p.preallocated_seats = d.preallocated_seats,
         ))
-        .child(
-            row()
-                .gap(12_f32)
-                .child(group(
-                    seats.map(|n| (n, n.to_string())),
-                    move |count| draft.get().preallocated_seats == count,
-                    move |count| draft.change(|p| p.preallocated_seats = count),
-                ))
-                .child(entry(
-                    draft,
-                    None,
-                    |p| p.preallocated_seats.to_string(),
-                    move |s| {
-                        let n = s
-                            .parse::<u8>()
-                            .map_err(|_| "Enter a seat count from 0 to 255.")?;
-                        draft.change(|p| p.preallocated_seats = n.into());
-                        Ok(())
-                    },
-                )),
-        )
+        .child(group(
+            seats.map(|n| (n, n.to_string())),
+            move |count| draft.get().preallocated_seats == count,
+            move |count| draft.change(|p| p.preallocated_seats = count),
+        ))
+        .child(entry(
+            draft,
+            None,
+            |p| p.preallocated_seats.to_string(),
+            move |s| {
+                let n = s
+                    .parse::<u8>()
+                    .map_err(|_| "Enter a seat count from 0 to 255.")?;
+                draft.change(|p| p.preallocated_seats = n.into());
+                Ok(())
+            },
+        ));
+    wrap(16.)
+        .justify_end()
+        .child(description(
+            "Spare seats",
+            "Reserved for new physical seats and interactive remote desktop or MCP sessions.",
+        ))
+        .child(controls)
 }
 
 fn targets(seats: &[PhysicalSeat], paths: &[String]) -> Vec<usize> {
@@ -232,7 +253,8 @@ fn device_row(
         },
     );
     let mut body = column(6.).child(
-        wrap(12.)
+        wrap(16.)
+            .justify_end()
             .child(
                 row()
                     .flex_1()

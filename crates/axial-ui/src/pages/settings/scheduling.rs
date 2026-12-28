@@ -1,6 +1,6 @@
 use super::*;
-use anti_webui_md3e::components::{TextFieldStyle, dialog, outlined_text_field};
-use axial_config::ClientSync;
+use anti_webui_md3e::components::{TextFieldStyle, dialog};
+use axial_config::{ClientScheduling, ClientSync};
 use std::num::NonZeroU32;
 
 fn microseconds(text: &str) -> Result<NonZeroU32, String> {
@@ -12,7 +12,7 @@ fn period(text: &str) -> Result<Option<NonZeroU32>, String> {
     (!text.is_empty()).then(|| microseconds(text)).transpose()
 }
 
-pub(super) fn section(draft: Draft) -> Div {
+pub(super) fn section(draft: Draft, dialog_height: Signal<f32>) -> Div {
     let margin = entry(
         draft,
         None,
@@ -23,69 +23,171 @@ pub(super) fn section(draft: Draft) -> Div {
             Ok(())
         },
     );
-    column(16.)
-        .child(callback_timing(draft))
-        .child(
-            field_row()
-                .child(description(
-                    "Frame margin (µs)",
-                    "Fixed extra time for each estimate, before and after submission.",
-                ))
-                .child(reset(
-                    draft,
-                    |p, d| p.frame_margin_us != d.frame_margin_us,
-                    |p, d| p.frame_margin_us = d.frame_margin_us,
-                ))
-                .child(margin),
-        )
-        .child(caption("Displays"))
-        .child(displays(draft))
-        .child(caption("Applications"))
-        .child(applications(draft))
+    let timing = rows().child(callback_timing(draft)).child(
+        field_row()
+            .child(description(
+                "Frame margin (µs)",
+                "Extra time for app response, preparation and delivery.",
+            ))
+            .child(
+                row()
+                    .gap(12_f32)
+                    .child(reset(
+                        draft,
+                        |p, d| p.frame_margin_us != d.frame_margin_us,
+                        |p, d| p.frame_margin_us = d.frame_margin_us,
+                    ))
+                    .child(margin),
+            ),
+    );
+    column(24.)
+        .child(timing)
+        .child(super::section("Displays", displays(draft)))
+        .child(super::section(
+            "Applications",
+            applications(draft, dialog_height),
+        ))
 }
 
 fn callback_timing(draft: Draft) -> Div {
-    use axial_config::ClientScheduling::{Batch, Hybrid, Immediate, Spread};
+    use ClientScheduling::{Batch, Hybrid, Immediate, Spread};
 
     let mode = memo(move || draft.get().client_scheduling);
+    let choices = group(
+        [
+            (Immediate, "Immediate"),
+            (Spread, "Spread"),
+            (Batch, "Batch"),
+            (Hybrid, "Hybrid"),
+        ],
+        move |choice| mode.get() == choice,
+        move |choice| draft.change(|p| p.client_scheduling = choice),
+    );
     card()
+        .rounded(5_f32)
+        .child(
+            wrap(16.)
+                .justify_end()
+                .child(
+                    row()
+                        .gap(8_f32)
+                        .flex_1()
+                        .min_w(230.)
+                        .child("Frame callback timing")
+                        .child(reset(
+                            draft,
+                            |p, d| p.client_scheduling != d.client_scheduling,
+                            |p, d| p.client_scheduling = d.client_scheduling,
+                        )),
+                )
+                .child(choices),
+        )
+        .child(dyn_view(move || timeline(mode.get())))
         .child(
             row()
-                .child(div().flex_1().child("Frame callback timing"))
-                .child(reset(
-                    draft,
-                    |p, d| p.client_scheduling != d.client_scheduling,
-                    |p, d| p.client_scheduling = d.client_scheduling,
-                )),
-        )
-        .child(group(
-            [
-                (Immediate, "Immediate"),
-                (Spread, "Spread"),
-                (Batch, "Batch"),
-                (Hybrid, "Hybrid"),
-            ],
-            move |choice| mode.get() == choice,
-            move |choice| draft.change(|p| p.client_scheduling = choice),
-        ))
-        .child(
-            div()
+                .gap(8_f32)
                 .text_size(14_f32)
                 .dyn_style(|s| s.text_color(color_scheme().primary))
-                .child("Spread, Batch and Hybrid are experimental and scheduled for removal."),
+                .child(sized_icon(icons::INFO, 18.))
+                .child(
+                    div().flex_1().child(
+                        "Spread, Batch and Hybrid are experimental and scheduled for removal.",
+                    ),
+                ),
         )
-        .child(dyn_view(move || {
-            caption(match mode.get() {
-                Immediate => "Send each callback as soon as it is eligible.",
-                Spread => "Stagger callbacks so each priority level has its own time slot.",
-                Batch => "Send all eligible callbacks at the same time.",
-                Hybrid => "Give the highest priority a full time slot. Halve the slot for each lower priority.",
-            })
-        }))
+}
+
+fn timeline(mode: ClientScheduling) -> Div {
+    use ClientScheduling::{Batch, Hybrid, Immediate, Spread};
+
+    // Percent of one example timeline. Each app needs 16 for its response
+    // and 4 for margin. Only Immediate uses the individual eligibility times.
+    let (hint, starts) = match mode {
+        Immediate => (
+            "Notify each app as soon as it becomes eligible, regardless of priority.",
+            [15., 5., 25., 10.],
+        ),
+        Spread => (
+            "Stagger callbacks so the highest priority app can finish closest to the deadline.",
+            [80., 60., 40., 20.],
+        ),
+        Batch => (
+            "Notify all apps together, leaving time for the slowest response.",
+            [80.; 4],
+        ),
+        Hybrid => (
+            "Keep a full gap for the highest priority, then halve the gap at each lower rank.",
+            [80., 60., 50., 45.],
+        ),
+    };
+
+    let c = color_scheme();
+    let callback = || div().w(3.).h(18.).rounded(2_f32).bg(c.on_surface);
+    let response = || div().h(12.).rounded(4_f32).bg(c.primary);
+    let margin = || div().h(6.).rounded(3_f32).bg(c.tertiary);
+    let legend = wrap(16.)
+        .child(row().gap(6_f32).child(callback()).child("Callback"))
+        .child(
+            row()
+                .gap(6_f32)
+                .child(response().w(20.))
+                .child("Estimated response"),
+        )
+        .child(row().gap(6_f32).child(margin().w(14.)).child("Margin"));
+    let axis = row()
+        .gap(4_f32)
+        .child(div().w(76.).child("Priority"))
+        .child("Earlier")
+        .child(sized_icon(icons::ARROW_FORWARD, 16.))
+        .child("Later")
+        .child(div().flex_1())
+        .child("Image selection");
+    let mut lanes = column(10.).relative();
+    for (priority, start) in ["4 · High", "3", "2", "1 · Low"].into_iter().zip(starts) {
+        let bar = row()
+            .absolute()
+            .left(pct(start))
+            .top(0.)
+            .w(pct(20.))
+            .h(20.)
+            .child(response().w(pct(80.)))
+            .child(margin().w(pct(20.)))
+            .child(callback().absolute().left(0.).top(1.));
+        let track = row()
+            .relative()
+            .flex_1()
+            .h(20.)
+            .child(div().w_full().h(2.).bg(c.outline_variant))
+            .child(bar);
+        lanes = lanes.child(row().child(div().w(80.).child(priority)).child(track));
+    }
+    let deadline = div()
+        .absolute()
+        .right(0.)
+        .top(0.)
+        .bottom(0.)
+        .w(2.)
+        .bg(c.on_surface_variant);
+    column(12.).child(caption(hint)).child(
+        column(16.)
+            .p(20_f32)
+            .rounded(16_f32)
+            .bg(c.surface_container_high)
+            .text_size(13_f32)
+            .text_color(c.on_surface_variant)
+            .child(axis)
+            .child(lanes.child(deadline))
+            .child(
+                wrap(12.)
+                    .child(legend)
+                    .child(div().flex_1())
+                    .child("Example · 4 apps"),
+            ),
+    )
 }
 
 fn displays(draft: Draft) -> Div {
-    let displays = configured_displays(draft);
+    let displays = graphics::configured_displays(draft);
     div().child(dyn_view(move || {
         let names = displays.get();
         if names.is_empty() {
@@ -94,10 +196,28 @@ fn displays(draft: Draft) -> Div {
                 "To set timing per display, choose Customize under GPU and startup. New displays apply after restart.",
             ));
         }
-        let mut list = card().child(description(
-            "Display sync",
-            "Higher priorities reserve time first. Leave the period blank to follow the refresh rate. With sync off, updates run when time is available.",
-        ));
+        // The controls wrap as one unit. Names never determine the column widths.
+        let display_row = |name: Div, sync: Div, period: Div, priority: Div| {
+            let controls = row()
+                .w(300.)
+                .max_w(pct(100.))
+                .gap(12_f32)
+                .child(row().flex_none().w(52.).justify_center().child(sync))
+                .child(period.flex_1().min_w(0.))
+                .child(priority.flex_1().min_w(0.));
+            wrap(8.)
+                .justify_end()
+                .child(name.flex_1().min_w(108.))
+                .child(controls)
+        };
+        let mut list = card()
+            .child(caption("Higher priorities reserve time first. A blank period follows the refresh rate. With sync off, updates use spare time."))
+            .child(display_row(
+                caption("Display"),
+                caption("Sync"),
+                caption("Period (µs)").pl(16_f32),
+                caption("Priority").pl(16_f32),
+            ));
         for (index, name) in names.into_iter().enumerate() {
             let sync = settings_switch(Binding::new(
                 move || draft.get().outputs.get(index).is_some_and(|o| o.sync),
@@ -133,10 +253,7 @@ fn displays(draft: Draft) -> Div {
                     Ok(())
                 },
             );
-            list = list.child(wrap(16.)
-                .child(row().gap(10_f32).child(name).child(sync))
-                .child(row().gap(8_f32).child("Period (µs)").child(interval))
-                .child(row().gap(8_f32).child("Priority").child(priority)));
+            list = list.child(display_row(div().child(name), sync, interval, priority));
         }
         list
     }))
@@ -149,7 +266,7 @@ enum AppDialog {
     Edit(String),
 }
 
-fn applications(draft: Draft) -> Div {
+fn applications(draft: Draft, dialog_height: Signal<f32>) -> Div {
     let selected = signal(AppDialog::Closed);
     let rules = memo(move || draft.get().client_sync.clone());
     card()
@@ -158,7 +275,7 @@ fn applications(draft: Draft) -> Div {
             .child(styled_button("Add app", ButtonStyle::tonal().icon(icons::ADD))
                 .on_click(move |_| selected.set(AppDialog::New))))
         .child(dyn_view(move || {
-            let mut list = column(12.);
+            let mut list = column(20.);
             for (name, rule) in rules.get() {
                 let timing = match (rule.sync, rule.sync_period_us) {
                     (false, _) => "Sync off".into(),
@@ -174,11 +291,11 @@ fn applications(draft: Draft) -> Div {
         .child(dialog(
             move || !matches!(selected.get(), AppDialog::Closed),
             move || selected.set(AppDialog::Closed),
-            move || app_editor(draft, selected),
+            move || app_editor(dialog_body(dialog_height), draft, selected),
         ))
 }
 
-fn app_editor(draft: Draft, selected: Signal<AppDialog>) -> Div {
+fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
     let original = draft.values.get_untracked().expect("loaded settings");
     let (previous, rule) = match selected.get_untracked() {
         AppDialog::New => (None, ClientSync::default()),
@@ -242,12 +359,9 @@ fn app_editor(draft: Draft, selected: Signal<AppDialog>) -> Div {
                 .on_click(move |_| finish(true)),
         );
     }
-    column(16.)
-        .w(480.)
-        .p(24_f32)
-        .child(div().text_size(22_f32).child("App timing"))
+    body.child(div().text_size(22_f32).child("App timing"))
         .child(
-            outlined_text_field(
+            text_field(
                 id,
                 TextFieldStyle::new().label("Wayland app ID or X11 class"),
             )
@@ -259,10 +373,10 @@ fn app_editor(draft: Draft, selected: Signal<AppDialog>) -> Div {
                     "Sync with displays",
                     "With sync off, callback requests alone do not trigger updates.",
                 ))
-                .child(settings_switch(sync.into())),
+                .child(settings_switch(sync)),
         )
         .child(
-            outlined_text_field(
+            text_field(
                 interval,
                 TextFieldStyle::new()
                     .label("Minimum period (µs)")

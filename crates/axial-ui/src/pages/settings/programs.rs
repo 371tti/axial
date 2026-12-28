@@ -1,6 +1,6 @@
 //! Keep partial commands and key changes in the dialog until they form one valid edit.
 use super::*;
-use anti_webui_md3e::components::{TextFieldStyle, dialog, outlined_text_field};
+use anti_webui_md3e::components::{TextFieldStyle, dialog};
 use axial_config::{KeyAction, Media};
 
 const MEDIA: [(Media, &str); 10] = [
@@ -9,7 +9,7 @@ const MEDIA: [(Media, &str); 10] = [
     (Media::Mute, "Mute audio"),
     (Media::MicMute, "Mute mic"),
     (Media::PlayPause, "Play/pause"),
-    (Media::Previous, "Prev"),
+    (Media::Previous, "Previous"),
     (Media::Next, "Next"),
     (Media::Play, "Play"),
     (Media::Pause, "Pause"),
@@ -205,7 +205,7 @@ fn media_label(value: Media) -> &'static str {
         .1
 }
 
-pub(super) fn section(draft: Draft, page: Page) -> Div {
+pub(super) fn section(draft: Draft, page: Page, dialog_height: Signal<f32>) -> Div {
     let selected = signal(None);
     div()
         .flex()
@@ -214,40 +214,29 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
         .child(dialog(
             move || selected.get().is_some(),
             move || selected.set(None),
-            move || editor(draft, selected),
+            move || editor(dialog_body(dialog_height), draft, selected),
         ))
 }
 
 fn list(draft: Draft, selected: Selection, page: Page) -> Div {
     let p = draft.get();
     let s = &p.shortcuts;
-    let mut list = column(4.);
-    let add = |item: Item, icon, label: &str, detail: String, key: &str, restore: Option<Div>| {
-        let mut button = row()
-            .flex_none()
-            .gap(16_f32)
-            .px(INSET)
-            .py(15_f32)
-            .cursor(CursorIcon::Pointer)
-            .focusable()
-            .sheet(|| {
-                Rc::new(
-                    Sheet::new(|s| s.rounded(12_f32).bg(color_scheme().surface_container))
-                        .hover(|s| s.bg(color_scheme().on_surface.with_alpha(0.06))),
-                )
-            })
-            .child(sized_icon(icon, 22.))
+    let edit = |item: Item, icon, label: &str, detail: String, key: &str, restore: Option<Div>| {
+        let interaction = Interaction::new();
+        let name = row()
+            .flex_1()
+            .min_w(164.)
+            .gap(12_f32)
+            .children((page == Page::Programs).then(|| sized_icon(icon, 22.)))
             .child(
                 description(label, detail)
                     .min_w(0.)
                     .overflow_clip()
                     .whitespace_nowrap(),
             );
-        if let Some(restore) = restore {
-            button = button.child(restore);
-        }
+        let mut actions = row().gap(12_f32);
         if !key.is_empty() {
-            button = button.child(
+            actions = actions.child(
                 div()
                     .flex_none()
                     .rounded(8_f32)
@@ -258,25 +247,44 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                     .child(key.replace('+', " + ")),
             );
         }
-        button
-            .child(sized_icon(icons::EDIT, 18.))
+        let actions = actions
+            .child(div().w(32.).flex_none().children(restore))
+            .child(
+                row()
+                    .w(52.)
+                    .flex_none()
+                    .justify_center()
+                    .child(sized_icon(icons::EDIT, 20.)),
+            );
+        field_row()
+            .cursor(CursorIcon::Pointer)
+            .focusable()
+            .interaction(interaction)
+            .dyn_style(move |s| {
+                if interaction.focus_visible() || interaction.hovered() {
+                    s.bg(color_scheme().surface_container_high)
+                } else {
+                    s
+                }
+            })
+            .child(name)
+            .child(actions)
             .on_click(move |_| selected.set(Some(item.clone())))
     };
-    let heading = |title, item: Item, restore| {
+    let add_header = |title, item: Item, restore| {
         row()
-            .mt(16_f32)
-            .mb(4_f32)
-            .child(caption(title))
+            .pr(INSET)
+            .gap(12_f32)
+            .child(heading(title).flex_1())
             .child(restore)
-            .child(div().flex_1())
             .child(
                 styled_button("Add", ButtonStyle::tonal().icon(icons::ADD))
                     .on_click(move |_| selected.set(Some(item.clone()))),
             )
     };
     let apps = |kind: Apps, icon, hint| {
-        let mut rows = column(4.)
-            .child(heading(
+        let section = column(12.)
+            .child(add_header(
                 kind.title(),
                 Item::App(kind, None),
                 reset(
@@ -285,28 +293,29 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                     move |p, d| *kind.paths_mut(p) = kind.paths(d).to_vec(),
                 ),
             ))
-            .child(caption(hint).mb(6_f32));
-        for (i, path) in kind.paths(&p).iter().enumerate() {
-            rows = rows.child(add(
-                Item::App(kind, Some(i)),
-                icon,
-                &path.file_name().unwrap_or_default().to_string_lossy(),
-                path.display().to_string(),
-                "",
-                None,
-            ));
-        }
-        rows
+            .child(caption(hint).px(INSET));
+        let paths = kind.paths(&p);
+        section.children((!paths.is_empty()).then(|| {
+            rows().children(paths.iter().enumerate().map(|(i, path)| {
+                edit(
+                    Item::App(kind, Some(i)),
+                    icon,
+                    &path.file_name().unwrap_or_default().to_string_lossy(),
+                    path.display().to_string(),
+                    "",
+                    None,
+                )
+            }))
+        }))
     };
     if page == Page::Session {
-        list = list
-            .child(row().mb(12_f32).child(restart_badge()))
-            .child(add(
+        let startup = rows()
+            .child(edit(
                 Item::Shell,
                 icons::TERMINAL,
                 "Desktop shell",
                 if p.shell.is_empty() {
-                    "None · Start without a shell".into()
+                    "None · Set a shell to manage trusted helpers".into()
                 } else {
                     format_command(&p.shell)
                 },
@@ -317,17 +326,17 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                     |p, _| p.shell.clear(),
                 )),
             ))
-            .child(card().rounded(12_f32).child(toggle(
+            .child(card().rounded(5_f32).child(toggle(
                 draft,
                 "X11 applications",
-                "Start Xwayland at login. Requires the Xwayland package.",
+                "Start Xwayland at login (package required).",
                 |p| p.xwayland,
                 |p, v| p.xwayland = v,
             )))
-            .child(card().rounded(12_f32).child(toggle(
+            .child(card().rounded(5_f32).child(toggle(
                 draft,
                 "Application title bars",
-                "Ask applications to draw their own window decorations.",
+                "Ask apps to draw their window decorations.",
                 |p| p.decorations == axial_config::Decorations::Client,
                 |p, on| {
                     p.decorations = if on {
@@ -337,23 +346,33 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                     }
                 },
             )));
-        if !p.shell.is_empty() || !p.shell_helpers.is_empty() {
-            list = list.child(apps(
-                Apps::Shell,
-                icons::APPS,
-                "Only direct children of your shell can receive shell privileges.",
+        let shell_helpers = !p.shell.is_empty() || !p.shell_helpers.is_empty();
+        return column(24.)
+            .child(
+                column(12.)
+                    .child(
+                        wrap(16.)
+                            .pr(INSET)
+                            .justify_end()
+                            .child(heading("Desktop integration").flex_1().min_w(200.))
+                            .child(restart_badge()),
+                    )
+                    .child(startup),
+            )
+            .children(shell_helpers.then(|| {
+                apps(
+                    Apps::Shell,
+                    icons::APPS,
+                    "Only direct children of your shell can receive shell privileges.",
+                )
+            }))
+            .child(apps(
+                Apps::Clipboard,
+                icons::CONTENT_PASTE,
+                "Only grant clipboard access to apps you trust.",
             ));
-        } else {
-            list = list
-                .child(caption("Set a desktop shell to manage trusted shell helpers.").mt(12_f32));
-        }
-        return list.child(apps(
-            Apps::Clipboard,
-            icons::CONTENT_PASTE,
-            "Only add programs you trust to read the clipboard, such as a history manager.",
-        ));
     }
-    list = list.child(add(
+    let mut defaults = rows().child(edit(
         Item::Terminal,
         icons::TERMINAL,
         "Terminal",
@@ -374,7 +393,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             "print" | "sysrq" | "key_print" | "key_sysrq"
         )
     });
-    list = list.child(add(
+    defaults = defaults.child(edit(
         Item::Screenshot,
         icons::SCREENSHOT_MONITOR,
         "Screenshot editor",
@@ -394,18 +413,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             },
         )),
     ));
-    if overridden {
-        list = list.child(
-            caption("Custom Print Screen shortcuts below bypass the built-in screenshot editor.")
-                .mt(6_f32),
-        );
-    }
-    list = list.child(apps(
-        Apps::SingleSeat,
-        icons::KEYBOARD,
-        "Use when only local input works in an app. Restart the app after changes.",
-    ));
-    list = list.child(heading(
+    let launch = column(12.).child(add_header(
         "Launch and media keys",
         Item::Command(None),
         reset(
@@ -414,6 +422,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             |p, d| p.shortcuts.commands.clone_from(&d.shortcuts.commands),
         ),
     ));
+    let mut commands = rows();
     for (key, action) in &s.commands {
         let (icon, title, detail) = match action {
             Some(KeyAction::Launch(args)) => {
@@ -430,7 +439,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                 "Built-in key action disabled",
             ),
         };
-        list = list.child(add(
+        commands = commands.child(edit(
             Item::Command(Some(key.clone())),
             icon,
             &title,
@@ -440,11 +449,10 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
         ));
     }
     if s.commands.is_empty() {
-        list = list.child(caption(
-            "No custom shortcuts. Dedicated media keys use their default actions.",
-        ));
+        commands = caption("No custom shortcuts. Dedicated media keys use their default actions.")
+            .px(INSET);
     }
-    list = list.child(heading(
+    let palette_header = add_header(
         "Command palette",
         Item::Palette(None),
         reset(
@@ -452,14 +460,15 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             |p, d| p.shortcuts.wmc != d.shortcuts.wmc,
             |p, d| p.shortcuts.wmc.clone_from(&d.shortcuts.wmc),
         ),
-    ));
+    );
+    let mut palette = rows();
     for (key, initial) in &s.wmc {
         let title = if initial.is_empty() {
             "Empty prompt".into()
         } else {
             format!("{initial}▏")
         };
-        list = list.child(add(
+        palette = palette.child(edit(
             Item::Palette(Some(key.clone())),
             icons::KEYBOARD_COMMAND_KEY,
             &title,
@@ -469,12 +478,27 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
         ));
     }
     if s.wmc.is_empty() {
-        list = list.child(caption("Add a shortcut to open the command palette."));
+        palette = caption("Add a shortcut to open the command palette.").px(INSET);
     }
-    list
+    column(24.)
+        .child(
+            super::section("Default applications", defaults).children(overridden.then(|| {
+                caption(
+                    "Custom Print Screen shortcuts below bypass the built-in screenshot editor.",
+                )
+                .px(INSET)
+            })),
+        )
+        .child(launch.child(commands))
+        .child(column(12.).child(palette_header).child(palette))
+        .child(apps(
+            Apps::SingleSeat,
+            icons::KEYBOARD,
+            "Use when only local input works in an app. Restart the app after changes.",
+        ))
 }
 
-fn editor(draft: Draft, selected: Selection) -> Div {
+fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
     let item = selected.get_untracked().expect("open dialog");
     let original = draft.values.get_untracked().expect("loaded settings");
     let s = &original.shortcuts;
@@ -519,13 +543,10 @@ fn editor(draft: Draft, selected: Selection) -> Div {
     let action = signal(initial);
     let media = signal(media);
     let error = signal(String::new());
-    let mut body = column(16.)
-        .w(528.)
-        .p(24_f32)
-        .child(div().text_size(22_f32).mb(6_f32).child(title));
+    let mut body = body.child(div().text_size(22_f32).mb(6_f32).child(title));
     if item.has_shortcut() {
         body = body.child(
-            outlined_text_field(
+            text_field(
                 key,
                 TextFieldStyle::new()
                     .label("Shortcut")
@@ -580,7 +601,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
             .child("Disable the default action for this key. Remove the binding to restore it."),
         Action::Launch => {
             let mut fields = column(8.)
-                .child(outlined_text_field(command, TextFieldStyle::new().label(label)).w_full())
+                .child(text_field(command, TextFieldStyle::new().label(label)).w_full())
                 .child(caption(hint));
             if suggest {
                 fields = fields.child(suggestions(command, absolute));
@@ -704,7 +725,7 @@ fn suggestions(command: Signal<String>, absolute: bool) -> Div {
         .collect::<Vec<_>>();
     names.sort_unstable();
     names.dedup();
-    div().h(38.).overflow_clip().child(dyn_view(move || {
+    div().h(44.).overflow_clip().child(dyn_view(move || {
         let prefix = command.get();
         if prefix.is_empty() {
             return caption("Type a program name to find installed commands.");

@@ -1,5 +1,5 @@
 use super::*;
-use anti_webui::core::tree::{NodeId, with_doc};
+use anti_webui::core::tree::with_doc;
 use axial_config::AnimationConfig;
 use std::time::{Duration, Instant};
 
@@ -7,59 +7,71 @@ use super::live::Draft;
 mod colors;
 mod fields;
 mod graphics;
+mod input;
 mod layout;
 mod programs;
 mod remote;
+mod scheduling;
 mod seats;
 mod xkb;
+use anti_webui_md3e::components::switch as settings_switch;
 use colors::colors;
+use input::{bound_entry, entry, field_editor, text_field};
 
 const INSET: f32 = 20.;
 const FIELD_WIDTH: f32 = 224.;
+const ACTION_WIDTH: f32 = 124.;
 
-pub(super) fn editor(prefs: Draft, section: Page) -> Div {
-    let heading = match section {
-        Page::Appearance => "Desktop preview",
-        Page::Motion => "Window animations",
-        Page::Viewport => "Viewport preview",
-        Page::Keyboard => "Key repeat",
-        Page::Seats => "Physical seats",
-        Page::Shortcuts => "General",
-        Page::Programs => "Default applications",
-        Page::Session => "Desktop integration",
-        Page::Remote => "Screen capture",
-        Page::Graphics => "Displays and rendering",
-        Page::Shaders => "Custom borders and grid",
-        Page::Info => unreachable!("Info has no editor"),
-    };
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(12_f32)
-        .child(caption(heading));
-    if matches!(section, Page::Appearance | Page::Motion | Page::Viewport) {
-        body = body.child(preview(prefs, section));
-    }
+pub(super) fn editor(
+    prefs: Draft,
+    section: Page,
+    page: Signal<Page>,
+    dialog_height: Signal<f32>,
+) -> Div {
     let controls = match section {
         Page::Appearance => colors(prefs),
         Page::Motion => easing(prefs),
         Page::Viewport => viewport(prefs),
-        Page::Keyboard => keyboard(prefs),
+        Page::Keyboard => keyboard(prefs, dialog_height),
         Page::Seats => seats::section(prefs),
-        Page::Programs | Page::Session => programs::section(prefs, section),
+        Page::Programs | Page::Session => programs::section(prefs, section, dialog_height),
         Page::Remote => remote::section(prefs),
-        Page::Graphics => graphics::section(prefs),
+        Page::Graphics => graphics::section(page),
+        Page::Layout => layout::section(),
+        Page::Startup => graphics::startup(prefs),
+        Page::Scheduling => scheduling::section(prefs, dialog_height),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
     div()
         .flex_1()
-        .min_h(0.0)
-        .mr(-12_f32)
-        .pr(12_f32)
+        .min_h(0.)
+        .mr(-16_f32)
+        .pr(16_f32)
         .overflow_y_scroll()
-        .child(body.child(controls))
+        .child(controls.w_full().pb(12_f32))
+}
+
+fn dialog_body(height: Signal<f32>) -> Div {
+    column(20.)
+        .w(528.)
+        .max_w(pct(100.))
+        .dyn_style(move |s| s.max_h(height.get()))
+        .overflow_y_scroll()
+        .p(24_f32)
+}
+
+fn heading(title: &'static str) -> Div {
+    div()
+        .flex_none()
+        .pl(INSET)
+        .text_size(16_f32)
+        .dyn_style(|s| s.text_color(color_scheme().primary))
+        .child(title)
+}
+
+fn section(title: &'static str, content: Div) -> Div {
+    column(12.).child(heading(title)).child(content)
 }
 
 fn caption(label: &'static str) -> Div {
@@ -90,9 +102,9 @@ fn badge(label: &'static str) -> Div {
 }
 
 fn description(label: impl Into<String>, hint: impl Into<String>) -> Div {
-    column(4.).flex_1().min_w(164.).child(label.into()).child(
+    column(6.).flex_1().min_w(164.).child(label.into()).child(
         div()
-            .text_size(13_f32)
+            .text_size(14_f32)
             .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
             .child(hint.into()),
     )
@@ -104,12 +116,12 @@ fn reset(
     restore: impl Fn(&mut Preferences, &Preferences) + Copy + 'static,
 ) -> Div {
     let dirty = memo(move || changed(&draft.get(), &draft.defaults.get()));
-    div().flex_none().size(28.).child(dyn_view(move || {
+    div().flex_none().size(32.).child(dyn_view(move || {
         if dirty.get() {
             row()
-                .size(28.)
+                .size(32.)
                 .justify_center()
-                .rounded(14_f32)
+                .rounded(16_f32)
                 .focusable()
                 .cursor(CursorIcon::Pointer)
                 .sheet(|| {
@@ -118,7 +130,7 @@ fn reset(
                             .hover(|s| s.bg(color_scheme().on_surface.with_alpha(0.12))),
                     )
                 })
-                .child(sized_icon(icons::RESTART_ALT, 16.))
+                .child(sized_icon(icons::RESTART_ALT, 18.))
                 .on_click(move |e| {
                     e.stop_propagation();
                     draft.change(|p| restore(p, &draft.defaults.get_untracked()));
@@ -137,26 +149,28 @@ fn wrap(gap: f32) -> Div {
     row().flex_wrap().gap(gap)
 }
 
+// Shared outer corners join consecutive settings without clipping their contents to each row.
+fn rows() -> Div {
+    column(3.).flex_none().rounded(18_f32).overflow_clip()
+}
+
 fn card() -> Div {
-    div()
-        .flex()
-        .flex_col()
+    column(20.)
         .flex_none()
         .dyn_style(|s| s.bg(color_scheme().surface_container))
         .p(INSET)
-        .rounded(22_f32)
-        .gap(16_f32)
+        .rounded(18_f32)
 }
 
 fn field_row() -> Div {
-    row()
+    wrap(16.)
         .flex_none()
-        .flex_wrap()
-        .gap(12_f32)
+        .min_h(68.)
+        .justify_end()
         .dyn_style(|s| s.bg(color_scheme().surface_container))
-        .rounded(12_f32)
+        .rounded(5_f32)
         .px(INSET)
-        .py(14_f32)
+        .py(18_f32)
 }
 
 fn dimensions(width: Div, height: Div) -> Div {
@@ -168,7 +182,7 @@ fn group<T: Copy + 'static>(
     selected: impl Fn(T) -> bool + Copy + 'static,
     choose: impl Fn(T) + Copy + 'static,
 ) -> Div {
-    let mut buttons = wrap(3.);
+    let mut buttons = wrap(3.).justify_end();
     for (value, label) in choices {
         let active = memo(move || selected(value));
         let item = row()
@@ -193,15 +207,19 @@ fn group<T: Copy + 'static>(
                         if active.get() {
                             s.bg(c.primary).text_color(c.on_primary).rounded(20_f32)
                         } else {
-                            s.bg(c.surface.mix(c.on_surface, 0.19))
+                            s.bg(c.surface_container_highest)
                                 .text_color(c.on_surface)
-                                .rounded(9_f32)
+                                .rounded(8_f32)
                         }
                     })
                     .hover(|s| {
-                        s.bg(c.primary.mix(c.on_primary, 0.08))
-                            .text_color(c.on_primary)
-                    }),
+                        if active.get() {
+                            s.bg(c.primary.mix(c.on_primary, 0.08))
+                        } else {
+                            s.bg(c.surface_container_highest.mix(c.on_surface, 0.08))
+                        }
+                    })
+                    .focus_visible(|s| s.outline(2_f32).outline_color(c.primary)),
                 )
             })
             // Keep the same width when the checkmark appears, including in wrapped groups.
@@ -220,91 +238,6 @@ fn group<T: Copy + 'static>(
     buttons
 }
 
-// MD3E exposes submit on the field, but focus belongs to its inner editor.
-// Attach to that editor without relying on the number or ordering of wrappers.
-fn field_editor(field: View) -> NodeId {
-    with_doc(|doc| {
-        let mut nodes = vec![field.0];
-        while let Some(id) = nodes.pop() {
-            let node = doc.get(id).expect("mounted field");
-            if node.is_edit() {
-                return id;
-            }
-            nodes.extend_from_slice(&node.children);
-        }
-        unreachable!("a text field contains an editor");
-    })
-}
-
-fn watch_editor(field: View, on_focus: impl Fn(bool) + 'static) {
-    let id = field_editor(field);
-    with_doc(|doc| {
-        let node = doc.get_mut(id).expect("mounted editor");
-        let focus = node.listeners.focus.take().expect("MD3E focus listener");
-        node.listeners.focus = Some(Rc::new(move |focused| {
-            focus(focused);
-            on_focus(focused);
-        }));
-    });
-}
-
-// Keep incomplete edits local until Enter or blur.
-fn entry(
-    draft: Draft,
-    placeholder: Option<&'static str>,
-    read: impl Fn(&Preferences) -> String + 'static,
-    commit: impl Fn(&str) -> Result<(), String> + 'static,
-) -> Div {
-    bound_entry(
-        draft.message,
-        placeholder,
-        move || read(&draft.get()),
-        commit,
-    )
-}
-
-fn bound_entry(
-    message: Signal<String>,
-    placeholder: Option<&'static str>,
-    read: impl Fn() -> String + 'static,
-    commit: impl Fn(&str) -> Result<(), String> + 'static,
-) -> Div {
-    use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
-    let current = memo(read);
-    let value = signal(String::new());
-    effect(move || value.set_if_changed(current.get()));
-    // A deferred blur on Enter can clear focus from the next editor.
-    let finish = Rc::new(move || {
-        let text = value.get_untracked();
-        if text != current.get() {
-            if let Err(error) = commit(text.trim()) {
-                message.set(error);
-            }
-            value.set(current.get());
-        }
-    });
-    let submit = finish.clone();
-    let mut style = TextFieldStyle::new().on_submit(move |_| submit());
-    if let Some(text) = placeholder {
-        style = style.placeholder(text);
-    }
-    let field = outlined_text_field(value, style)
-        .w_full()
-        .on_key_down(move |e| {
-            if e.key == Key::Named(NamedKey::Escape) {
-                e.prevent_default();
-                value.set(current.get());
-            }
-        })
-        .into_view();
-    watch_editor(field, move |focused| {
-        if !focused {
-            finish();
-        }
-    });
-    div().flex_none().w(92.).child(field)
-}
-
 #[derive(Clone, Copy)]
 enum Scale {
     CurveX,
@@ -317,11 +250,11 @@ enum Scale {
     Rate,
 }
 
-fn value_label(label: &'static str, restore: Div) -> Div {
+fn value_label(label: impl Into<String>, restore: Div) -> Div {
     row()
         .flex_none()
-        .w(148.)
-        .child(div().flex_1().child(label))
+        .w(192.)
+        .child(div().flex_1().child(label.into()))
         .child(restore)
 }
 
@@ -395,18 +328,18 @@ fn slider(
         move |p, d| read(p) != read(d),
         move |p, d| write(p, read(d)),
     );
-    let mut name = value_label(label, restore);
-    if curve {
-        name = name.w(54.);
-    }
+    let name = if curve {
+        value_label(label, restore).w(64.)
+    } else {
+        value_label(format!("{label} ({unit})"), restore)
+    };
     let controls = row()
         .flex_1()
-        .min_w(if curve { 190. } else { 260. })
-        .gap(10_f32)
-        .child(styled_slider(value, SliderStyle::new().range(range).track(6.0)).flex_1())
-        .child(field)
-        .children((!curve).then(|| div().w(48.).text_size(13_f32).child(unit)));
-    wrap(10.).child(name).child(controls)
+        .min_w(if curve { 208. } else { 244. })
+        .gap(16_f32)
+        .child(styled_slider(value, SliderStyle::new().range(range).track(8.)).flex_1())
+        .child(field);
+    wrap(16.).child(name).child(controls)
 }
 
 fn easing(draft: Draft) -> Div {
@@ -422,7 +355,7 @@ fn easing(draft: Draft) -> Div {
         move |curve| draft.get().animation.easing == curve,
         move |curve| draft.change(|p| p.animation.easing = curve),
     );
-    let mut sliders = column(8.).flex_1().min_w(296.);
+    let mut sliders = column(16.).flex_1().min_w(296.);
     for (i, label) in ["X1", "Y1", "X2", "Y2"].into_iter().enumerate() {
         let scale = if i % 2 == 0 {
             Scale::CurveX
@@ -477,32 +410,27 @@ fn easing(draft: Draft) -> Div {
         |p| p.animation.duration_ms.into(),
         |p, v| p.animation.duration_ms = v as u16,
     );
-    column(3.)
-        .child(card().py(14_f32).rounded(10_f32).child(duration))
-        .child(
-            card().rounded(10_f32).child(
-                wrap(6.)
-                    .child("Easing")
-                    .child(reset)
-                    .child(div().flex_1())
-                    .child(presets),
-            ),
-        )
-        .child(
-            card()
-                .rounded(10_f32)
-                .child(wrap(26.).child(curve).child(sliders)),
-        )
-}
-
-fn settings_switch(value: Binding<bool>) -> Div {
-    use anti_webui_md3e::{Density, components::switch, density, set_density};
-    // The compact track's 1.5 px border rounds separately from the thumb inset.
-    let previous = density();
-    set_density(Density::Standard);
-    let control = switch(value);
-    set_density(previous);
-    control
+    column(24.)
+        .child(section(
+            "Window animations",
+            rows()
+                .child(preview(draft, Page::Motion))
+                .child(card().rounded(5_f32).child(duration)),
+        ))
+        .child(section(
+            "Easing",
+            rows()
+                .child(
+                    field_row()
+                        .child(row().flex_1().min_w(104.).child("Preset").child(reset))
+                        .child(presets),
+                )
+                .child(
+                    card()
+                        .rounded(5_f32)
+                        .child(wrap(32.).justify_center().child(curve).child(sliders)),
+                ),
+        ))
 }
 
 fn toggle(
@@ -513,7 +441,7 @@ fn toggle(
     write: impl Fn(&mut Preferences, bool) + Copy + 'static,
 ) -> Div {
     row()
-        .gap(12_f32)
+        .gap(16_f32)
         .child(description(label, hint))
         .child(reset(
             draft,
@@ -605,140 +533,171 @@ fn viewport(draft: Draft) -> Div {
             },
         )
     };
-    let grid = card().child(
-        wrap(12.)
-            .child(value_label(
-                "Grid cell (px)",
-                reset(draft, |p, d| p.grid != d.grid, |p, d| p.grid = d.grid),
-            ))
-            .child(dimensions(cell(0), cell(1)))
-            .child(div().flex_1())
-            .child(restart_badge()),
-    );
-    column(14.).child(grid).child(
-        card()
-            .child(slider(
-                draft,
-                "Mod zoom",
-                Scale::Percent(5.),
-                |p| p.animation.mod_zoom * 100.,
-                |p, v| p.animation.mod_zoom = v / 100.,
-            ))
-            .child(slider(
-                draft,
-                "Grid opacity",
-                Scale::Percent(0.),
-                |p| f64::from(p.animation.grid_opacity) * 100.,
-                |p, v| p.animation.grid_opacity = (v / 100.) as f32,
-            ))
-            .child(
-                wrap(12.)
-                    .child(value_label(
-                        "New window",
-                        reset(
-                            draft,
-                            |p, d| p.initial_size != d.initial_size,
-                            |p, d| p.initial_size = d.initial_size,
+    let grid = rows()
+        .child(preview(draft, Page::Viewport))
+        .child(
+            field_row()
+                .child(div().flex_1().min_w(130.).child("Grid cell (px)"))
+                .child(reset(
+                    draft,
+                    |p, d| p.grid != d.grid,
+                    |p, d| p.grid = d.grid,
+                ))
+                .child(dimensions(cell(0), cell(1))),
+        )
+        .child(card().rounded(5_f32).child(slider(
+            draft,
+            "Mod zoom",
+            Scale::Percent(5.),
+            |p| p.animation.mod_zoom * 100.,
+            |p, v| p.animation.mod_zoom = v / 100.,
+        )))
+        .child(card().rounded(5_f32).child(slider(
+            draft,
+            "Grid opacity",
+            Scale::Percent(0.),
+            |p| f64::from(p.animation.grid_opacity) * 100.,
+            |p, v| p.animation.grid_opacity = (v / 100.) as f32,
+        )));
+    let windows = rows()
+        .child(
+            card()
+                .rounded(5_f32)
+                .child(
+                    wrap(16.)
+                        .justify_end()
+                        .child(description(
+                            "New window size",
+                            "Width × height in grid cells, px, vw, vh or full.",
+                        ))
+                        .child(
+                            row()
+                                .gap(12_f32)
+                                .child(reset(
+                                    draft,
+                                    |p, d| p.initial_size != d.initial_size,
+                                    |p, d| p.initial_size = d.initial_size,
+                                ))
+                                .child(dimensions(size(0), size(1))),
                         ),
-                    ))
-                    .child(dimensions(size(0), size(1)))
-                    .child(div().flex_1())
-                    .child(sizes),
-            )
-            .child(
-                div()
-                    .text_size(13_f32)
-                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                    .child("Width × height in grid cells, px, vw, vh or full."),
-            )
-            .child(
-                wrap(12.)
-                    .mt(10_f32)
-                    .child(description(
-                        "Placement",
-                        "Where new and restored windows appear",
-                    ))
-                    .child(reset(
-                        draft,
-                        |p, d| p.initial_position != d.initial_position,
-                        |p, d| p.initial_position = d.initial_position,
-                    ))
-                    .child(position),
-            )
-            .child(
-                wrap(12.)
-                    .mt(10_f32)
-                    .child(value_label(
-                        "Thumbnail FPS",
-                        reset(
+                )
+                .child(sizes),
+        )
+        .child(
+            field_row()
+                .child(description(
+                    "Placement",
+                    "Where new and restored windows appear.",
+                ))
+                .child(
+                    wrap(12.)
+                        .child(reset(
+                            draft,
+                            |p, d| p.initial_position != d.initial_position,
+                            |p, d| p.initial_position = d.initial_position,
+                        ))
+                        .child(position),
+                ),
+        );
+    let thumbnails = card()
+        .child(
+            wrap(16.)
+                .justify_end()
+                .child(description(
+                    "Thumbnail FPS",
+                    "Limit updates outside the normal viewport.",
+                ))
+                .child(
+                    row()
+                        .gap(12_f32)
+                        .child(reset(
                             draft,
                             |p, d| p.thumbnail_fps != d.thumbnail_fps,
                             |p, d| p.thumbnail_fps = d.thumbnail_fps,
-                        ),
-                    ))
-                    .child(rate)
-                    .child(div().flex_1())
-                    .child(fps),
-            )
-            .child(
-                div()
-                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                    .text_size(13_f32)
-                    .child("Only windows outside the normal viewport are throttled."),
-            ),
-    )
+                        ))
+                        .child(rate),
+                ),
+        )
+        .child(fps);
+    column(24.)
+        .child(
+            column(12.)
+                .child(
+                    wrap(12.)
+                        .pr(INSET)
+                        .child(heading("Grid and zoom").flex_1())
+                        .child(badge("Grid size applies after restart")),
+                )
+                .child(grid),
+        )
+        .child(section("New windows", windows))
+        .child(section("Thumbnails", thumbnails))
 }
 
-fn keyboard(draft: Draft) -> Div {
-    let repeat = card()
-        .child(slider(
+fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
+    let repeat = rows()
+        .child(card().rounded(5_f32).child(slider(
             draft,
             "Repeat delay",
             Scale::Delay,
             |p| p.keyboard.repeat_delay_ms.into(),
             |p, v| p.keyboard.repeat_delay_ms = v as i32,
-        ))
-        .child(slider(
-            draft,
-            "Repeat rate",
-            Scale::Rate,
-            |p| p.keyboard.repeat_rate.into(),
-            |p, v| p.keyboard.repeat_rate = v as i32,
-        ))
+        )))
         .child(
-            div()
-                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .child("A rate of 0 turns off key repeat."),
+            card()
+                .rounded(5_f32)
+                .gap(8_f32)
+                .child(slider(
+                    draft,
+                    "Repeat rate",
+                    Scale::Rate,
+                    |p| p.keyboard.repeat_rate.into(),
+                    |p, v| p.keyboard.repeat_rate = v as i32,
+                ))
+                .child(caption("Set the rate to 0 to turn off key repeat.")),
         );
     let fcitx = if programs::installed("fcitx5") {
         "Fcitx5"
     } else {
         "Fcitx5 (not found)"
     };
-    let input = card()
+    let input = card().child(
+        wrap(16.)
+            .justify_end()
+            .child(description(
+                "Input method",
+                "For applications launched by Axial.",
+            ))
+            .child(
+                wrap(12.)
+                    .child(reset(draft, |p, d| p.ime != d.ime, |p, d| p.ime = d.ime))
+                    .child(group(
+                        [
+                            (Ime::Fcitx5, fcitx),
+                            (Ime::Ibus, "IBus"),
+                            (Ime::Inherit, "Inherit"),
+                        ],
+                        move |ime| draft.get().ime == ime,
+                        move |ime| draft.change(|p| p.ime = ime),
+                    )),
+            ),
+    );
+    column(24.)
+        .child(section(
+            "Keyboard layout",
+            xkb::section(draft, dialog_height),
+        ))
+        .child(section("Key repeat", repeat))
         .child(
-            wrap(12.)
-                .child(description(
-                    "Input method",
-                    "Input environment for applications launched by Axial",
-                ))
-                .child(reset(draft, |p, d| p.ime != d.ime, |p, d| p.ime = d.ime))
-                .child(restart_badge()),
+            column(12.)
+                .child(
+                    wrap(16.)
+                        .pr(INSET)
+                        .child(heading("Text input").flex_1())
+                        .child(restart_badge()),
+                )
+                .child(input),
         )
-        .child(group(
-            [
-                (Ime::Fcitx5, fcitx),
-                (Ime::Ibus, "IBus"),
-                (Ime::Inherit, "Inherit"),
-            ],
-            move |ime| draft.get().ime == ime,
-            move |ime| draft.change(|p| p.ime = ime),
-        ));
-    column(14.)
-        .child(repeat)
-        .child(input)
-        .child(caption("Keyboard layout"))
-        .child(xkb::section(draft))
 }
 
 // Keep the destination on screen. Reverse the arrow only after reaching it.
@@ -835,7 +794,7 @@ fn preview(draft: Draft, section: Page) -> Div {
                         )
                     })),
             );
-        return card().p(18_f32).child(track);
+        return card().rounded(5_f32).child(track);
     }
     let scene = memo(move || {
         let p = draft.get();
@@ -857,8 +816,7 @@ fn preview(draft: Draft, section: Page) -> Div {
         scene_view(c, unfocused, radius, zoom, opacity, cell, position)
     }));
     card()
-        .p(14_f32)
-        .gap(10_f32)
+        .rounded(5_f32)
         .child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
 }
 

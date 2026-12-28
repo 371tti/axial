@@ -148,10 +148,11 @@ pub(super) fn section() -> Div {
     };
     request(None);
     let refresh = request.clone();
-    column(12.)
+    column(20.)
         .child(
             row()
-                .gap(10_f32)
+                .px(INSET)
+                .gap(16_f32)
                 .child(div().flex_1().child(dyn_view(move || match status.get() {
                     Ok(title) => description(
                         title,
@@ -245,15 +246,20 @@ fn editor(
                 .child(rotate),
         )
         .child(
-            wrap(10.)
+            wrap(16.)
+                .justify_end()
                 .child(description(
                     "Position",
                     "Top left in pixels. Left and up are negative.",
                 ))
-                .child("X")
-                .child(coordinate(0))
-                .child("Y")
-                .child(coordinate(1)),
+                .child(
+                    row()
+                        .gap(12_f32)
+                        .child("X")
+                        .child(coordinate(0))
+                        .child("Y")
+                        .child(coordinate(1)),
+                ),
         );
     let actions = buttons
         .child(div().flex_1())

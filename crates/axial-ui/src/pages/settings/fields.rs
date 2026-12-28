@@ -12,31 +12,38 @@ fn field(
         draft.change(|p| set(p, text.into()));
         Ok(())
     });
-    field_row()
-        .child(description(label, hint))
+    let name = if hint.is_empty() {
+        div().flex_1().min_w(164.).child(label)
+    } else {
+        description(label, hint)
+    };
+    let controls = row()
+        .gap(12_f32)
         .child(reset(
             draft,
             move |p, d| read(p) != read(d),
             move |p, d| set(p, read(d)),
         ))
-        .child(input.w(FIELD_WIDTH))
+        .child(input.w(FIELD_WIDTH));
+    field_row().child(name).child(controls)
 }
 
 pub(super) fn section(draft: Draft, page: Page) -> Div {
-    let mut list = column(3.);
-    macro_rules! item {
-        ($label:literal, $hint:literal, shortcuts.$key:ident) => {
-            list = list.child(field(
+    macro_rules! key {
+        ($key:ident, $label:literal, $hint:literal) => {
+            field(
                 draft,
                 $label,
                 $hint,
                 None,
                 |p| p.shortcuts.$key.clone(),
                 |p, v| p.shortcuts.$key = v,
-            ));
+            )
         };
-        ($label:literal, $hint:literal, shaders.$key:ident) => {
-            list = list.child(field(
+    }
+    macro_rules! shader {
+        ($key:ident, $label:literal, $hint:literal) => {
+            field(
                 draft,
                 $label,
                 $hint,
@@ -48,110 +55,59 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                         .map_or_else(String::new, |path| path.display().to_string())
                 },
                 |p, v| p.shaders.$key = (!v.is_empty()).then(|| v.into()),
-            ));
+            )
         };
     }
-    let heading = |title| div().mt(18_f32).mb(9_f32).child(caption(title));
     match page {
-        Page::Shaders => {
-            list = list.child(
-                div().text_size(14_f32).dyn_style(|s| s.text_color(color_scheme().on_surface_variant)).mb(12_f32)
-                    .child("Choose a trusted .slang file relative to config.yaml or use an absolute path. Leave a field empty for the built-in effect. Custom shaders require slangc."),
-            );
-            item!(
-                "Window border",
-                "One outline for both focus states and the transition between them",
-                shaders.window_border
-            );
-            item!(
-                "Viewport",
-                "Your normal view and other viewports while zoomed out",
-                shaders.viewport_border
-            );
-            item!("Grid", "Grid shown while holding Mod", shaders.grid);
-        }
-        Page::Shortcuts => {
-            item!("Mod", "Modifier for window controls", shortcuts.modifier);
-            item!(
-                "Open terminal",
-                "Launch the configured terminal",
-                shortcuts.terminal
-            );
-            item!(
-                "Next seat",
-                "Switch a shared keyboard to its next seat",
-                shortcuts.next_seat
-            );
-            list = list.child(heading("Window actions"));
-            item!(
-                "Fill viewport",
-                "Resize to the viewport grid",
-                shortcuts.resize_full
-            );
-            item!("Close", "Request a normal close", shortcuts.close);
-            item!(
-                "Force close",
-                "Hold for five seconds",
-                shortcuts.force_close
-            );
-            item!("Minimize", "Hide the focused window", shortcuts.minimize);
-            item!("Restore", "Show the last hidden window", shortcuts.restore);
-            list = list.child(heading("Viewport"));
-            item!(
-                "Reset view",
-                "Reset camera position and zoom",
-                shortcuts.reset_view
-            );
-            item!(
-                "Zoom in",
-                "Zoom in around the center with Mod",
-                shortcuts.zoom_in
-            );
-            item!(
-                "Zoom out",
-                "Zoom out around the center with Mod",
-                shortcuts.zoom_out
-            );
-            item!("Pan", "Move the viewport by one cell", shortcuts.pan);
-            item!(
-                "Pan to edge",
-                "Move to the next boundary",
-                shortcuts.pan_boundary
-            );
-            list = list.child(heading("Move and resize"));
-            item!(
-                "Carry",
-                "Move the viewport and window together",
-                shortcuts.carry
-            );
-            item!("Swap", "Approach, swap or align windows", shortcuts.swap);
-            item!("Resize", "Resize by one cell", shortcuts.resize);
-            item!(
-                "Resize to edge",
-                "Resize to the next boundary",
-                shortcuts.resize_boundary
-            );
-            list = list.child(heading("Focus"));
-            item!("Focus", "Focus in a direction", shortcuts.focus);
-            item!(
-                "Focus visible",
-                "Skip fully obscured windows",
-                shortcuts.focus_visible
-            );
-            list = list.child(heading("Mouse"));
-            item!(
-                "Carry and resize",
-                "Combine both pointer operations",
-                shortcuts.carry_resize
-            );
-            item!("Zoom", "Modifier for the scroll wheel", shortcuts.zoom);
-            list = list.child(heading("Direction keys"));
-            item!("Left", "Direction key", shortcuts.left);
-            item!("Right", "Direction key", shortcuts.right);
-            item!("Up", "Direction key", shortcuts.up);
-            item!("Down", "Direction key", shortcuts.down);
-        }
+        Page::Shaders => column(12.)
+            .child(heading("Custom borders and grid"))
+            .child(caption("Use a trusted .slang file with an absolute path or a path relative to config.yaml. Custom shaders require slangc. Leave a field blank to use the built-in effect.").px(INSET))
+            .child(rows().children([
+                shader!(window_border, "Window border", "Both focus states and the transition between them"),
+                shader!(viewport_border, "Viewport border", "Your viewport and others shown when zoomed out"),
+                shader!(grid, "Grid", "Shown while you hold Mod"),
+            ])),
+        Page::Shortcuts => column(24.)
+            .child(super::section("General", rows().children([
+                key!(modifier, "Mod", "Main modifier for window and viewport controls"),
+                key!(terminal, "Open terminal", "Launch the terminal set in Applications"),
+                key!(next_seat, "Next seat", "Switch a shared keyboard to its next seat"),
+            ])))
+            .child(super::section("Window actions", rows().children([
+                key!(resize_full, "Fill viewport", "Match the viewport grid"),
+                key!(minimize, "Minimize", "Hide the focused window"),
+                key!(restore, "Restore", "Show last hidden window"),
+                key!(close, "Close", "Ask the window to close"),
+                key!(force_close, "Force close", "Hold 5 seconds to quit"),
+            ])))
+            .child(super::section("Viewport", rows().children([
+                key!(reset_view, "Reset view", "Restore the default position and zoom"),
+                key!(zoom_in, "Zoom in", ""),
+                key!(zoom_out, "Zoom out", ""),
+            ])).child(caption("Both zoom shortcuts must include Mod. Release Mod to return to normal size.").px(INSET)))
+            .child(super::section("Direction keys", rows().children([
+                key!(left, "Left", ""),
+                key!(right, "Right", ""),
+                key!(up, "Up", ""),
+                key!(down, "Down", ""),
+            ])))
+            .child(column(12.)
+                .child(heading("Directional controls"))
+                .child(caption("Enter the modifiers to hold with a direction key. Pan, carry and resize also work with mouse movement.").px(INSET))
+                .child(rows().children([
+                    key!(pan, "Pan", "Move the viewport by one cell"),
+                    key!(pan_boundary, "Pan to edge", "Move the viewport to the next boundary"),
+                    key!(carry, "Carry", "Move the viewport and focused window together"),
+                    key!(swap, "Swap", "Approach, swap or align windows"),
+                    key!(resize, "Resize", "Resize by one cell"),
+                    key!(resize_boundary, "Resize to edge", "Resize to the next boundary"),
+                    key!(focus, "Move focus", "Focus a window in the chosen direction"),
+                    key!(focus_visible, "Focus visible windows", "Skip fully obscured windows"),
+                ])))
+            .child(super::section("Mouse", rows().children([
+                key!(carry_resize, "Carry and resize", "Move and resize a window together"),
+                key!(zoom, "Wheel zoom", "Hold while scrolling to zoom"),
+            ]))),
         _ => unreachable!("text settings page"),
     }
-    list
 }

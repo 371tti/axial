@@ -2,7 +2,7 @@
 
 use anti_webui::{app::headless, prelude::*};
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, connected_button_group};
-use axial_config::Config as Preferences;
+use axial_config::{ClientScheduling, Config as Preferences, OutputConfig};
 use axial_management::{Rect, State, Window};
 use axial_ui::pages::{self, Page};
 
@@ -55,6 +55,9 @@ fn settings_page(name: &str) -> Option<Page> {
         "seats" => Some(Page::Seats),
         "remote" => Some(Page::Remote),
         "graphics" => Some(Page::Graphics),
+        "scheduling" => Some(Page::Scheduling),
+        "layout" => Some(Page::Layout),
+        "startup" => Some(Page::Startup),
         "shaders" => Some(Page::Shaders),
         _ => None,
     }
@@ -68,7 +71,7 @@ fn preview(initial: &str) -> Div {
             .find(|d| d.keyboard && !d.pointer)
             .map(|d| d.paths.clone())
             .unwrap_or_default();
-        let mock = signal(Preferences {
+        let mut sample = Preferences {
             physical_seats: vec![
                 axial_config::PhysicalSeat {
                     devices: shared.clone(),
@@ -89,8 +92,19 @@ fn preview(initial: &str) -> Div {
                 },
             ],
             ..Default::default()
-        });
-        return pages::view(signal(page), None, mock.get(), move |change| {
+        };
+        if page == Page::Scheduling {
+            sample.client_scheduling = ClientScheduling::Hybrid;
+            sample.outputs = vec![
+                OutputConfig {
+                    sync_priority: 1,
+                    ..OutputConfig::new("DP-1".into())
+                },
+                OutputConfig::new("HDMI-A-1".into()),
+            ];
+        }
+        let mock = signal(sample);
+        return pages::view(signal(page), None, Preferences::default(), move |change| {
             if let Some((_, new)) = change {
                 mock.set(new);
             }

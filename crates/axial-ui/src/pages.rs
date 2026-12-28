@@ -3,8 +3,12 @@ use crate::theme::{foreground, paint};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{
     ColorScheme, color_scheme,
-    components::{ButtonStyle, SliderStyle, sized_icon, styled_button, styled_slider, text_button},
+    components::{
+        ButtonStyle, SliderStyle, icon_button, sized_icon, styled_button, styled_slider,
+        text_button,
+    },
     icons,
+    typography::FONT_FAMILY,
 };
 use axial_config::{Config as Preferences, Ime, Theme};
 use axial_management::{Length, Palette};
@@ -26,13 +30,14 @@ pub enum Page {
     Session,
     Remote,
     Graphics,
+    Layout,
+    Startup,
+    Scheduling,
     Shaders,
     Info,
 }
 
 type Edit = Option<(Preferences, Preferences)>;
-pub const FONT: &str = "UDEV Gothic NFLG";
-const LOGO: &str = include_str!("../../../images/logo.svg");
 const BANNER: &[u8] = include_bytes!("../../../images/axial-banner.svg");
 const PROJECT: &str = "https://github.com/371tti/axial";
 
@@ -47,7 +52,10 @@ fn guide(section: Page) -> String {
         Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
         Page::Session => ("セッションとシェル", "session-and-shell"),
         Page::Remote => ("リモートアクセス", "remote-access"),
-        Page::Graphics => ("複数の物理出力", "multiple-physical-outputs"),
+        Page::Scheduling => ("描画の同期", "multiple-physical-outputs"),
+        Page::Graphics | Page::Layout | Page::Startup => {
+            ("複数の物理出力", "multiple-physical-outputs")
+        }
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
         Page::Info => unreachable!("Info links to the project"),
     };
@@ -63,12 +71,6 @@ pub fn register_fonts() -> Result<(), NotAFont> {
     const UDEV: &[u8] =
         include_bytes!("../../../third_party/udev-gothic/UDEVGothicNFLG-Regular.ttf");
     register_font(UDEV)?;
-    // MD3E labels explicitly request its primary family. Its bundled fonts are disabled.
-    let md3_family = anti_webui_md3e::typography::FONT_FAMILY
-        .split(',')
-        .next()
-        .expect("primary family");
-    register_font_as(UDEV, md3_family)?;
     Ok(())
 }
 
@@ -102,226 +104,287 @@ fn row() -> Div {
     div().flex().flex_row().items_center()
 }
 
-pub fn view(
-    page: Signal<Page>,
-    path: Option<PathBuf>,
-    defaults: Preferences,
-    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
-) -> Div {
-    let edits = live::Draft::new(defaults, edit, path.as_deref());
-    let palette = edits.palette;
-    // Keep the editor wide enough for a label and its controls, even when tiled.
-    let narrow = signal(false);
-    let rail = signal(false);
-    let short = signal(false);
-    crate::theme::follow(move || palette.get().unwrap_or_default());
-    let light = memo(|| color_scheme().surface.g > color_scheme().on_surface.g);
-    let logo = img(move || {
-        if light.get() {
-            LOGO.replace("currentColor", "#1f2328").into_bytes()
-        } else {
-            LOGO.as_bytes().to_vec()
-        }
-    });
-    anti_webui_md3e::set_density(anti_webui_md3e::Density::Compact);
-    let sections = [
-        (
-            Page::Appearance,
-            "Appearance",
-            "Theme, accent and borders",
-            icons::PALETTE,
-        ),
-        (
-            Page::Motion,
-            "Motion",
-            "Easing and duration",
-            icons::ANIMATION,
-        ),
-        (
-            Page::Viewport,
-            "Viewport",
-            "Grid, zoom and window size",
-            icons::DESKTOP_WINDOWS,
-        ),
-        (
-            Page::Keyboard,
-            "Keyboard",
-            "Layout, repeat and IME",
-            icons::KEYBOARD,
-        ),
-        (
-            Page::Seats,
-            "Input seats",
-            "Keyboards and pointers",
-            icons::MOUSE,
-        ),
-        (
-            Page::Shortcuts,
-            "Shortcuts",
-            "Window and viewport controls",
-            icons::KEYBOARD_ALT,
-        ),
-        (
-            Page::Programs,
-            "Applications",
-            "Terminal and launch commands",
-            icons::APPS,
-        ),
-        (
-            Page::Session,
-            "Session",
-            "Shell, helpers and X11",
-            icons::SETTINGS,
-        ),
-        (
-            Page::Remote,
-            "Remote access",
-            "Remote desktop and MCP",
-            icons::SCREEN_SHARE,
-        ),
-        (
-            Page::Graphics,
-            "Graphics",
-            "Displays, GPU and scheduling",
-            icons::MEMORY,
-        ),
-        (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),
-        (Page::Info, "Info", "Version and project", icons::INFO),
-    ];
-    let mut menu = div()
-        .dyn_style(move |s| {
-            if rail.get() {
-                s.w(126.).px(8_f32)
-            } else if narrow.get() {
-                s.w(208.).px(10_f32)
-            } else {
-                s.w(290.).px(14_f32)
-            }
-        })
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .overflow_y_scroll()
-        .py(12_f32)
-        .gap(3_f32)
-        .child(
-            row().flex_none().h(60.).px(12_f32).child(
-                logo.h(34.)
-                    .dyn_style(move |s| s.w(if rail.get() { 86. } else { 124. })),
+const CATEGORIES: &[&[Page]] = &[
+    &[
+        Page::Appearance,
+        Page::Motion,
+        Page::Viewport,
+        Page::Graphics,
+    ],
+    &[Page::Keyboard, Page::Shortcuts, Page::Seats],
+    &[Page::Programs, Page::Session, Page::Remote],
+    &[Page::Info],
+];
+
+const GRAPHICS: [Page; 4] = [Page::Layout, Page::Startup, Page::Scheduling, Page::Shaders];
+
+impl Page {
+    fn parent(self) -> Option<Self> {
+        GRAPHICS.contains(&self).then_some(Self::Graphics)
+    }
+
+    fn matches(self, query: &str) -> bool {
+        let (name, hint, _) = self.details();
+        let terms = match self {
+            Self::Scheduling => "immediate spread batch hybrid priority",
+            Self::Viewport => "position size placement fps thumbnails",
+            Self::Keyboard => "variant model fcitx ibus xkb",
+            Self::Programs => "screenshot media shortcuts command palette",
+            Self::Session => "title bars decorations xwayland",
+            Self::Appearance => "accent radius",
+            _ => "",
+        };
+        [name, hint, terms]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
+    }
+
+    fn details(self) -> (&'static str, &'static str, &'static icons::Symbol) {
+        use Page::*;
+        match self {
+            Appearance => ("Appearance", "Theme, colors and borders", icons::PALETTE),
+            Motion => ("Motion", "Duration and easing", icons::ANIMATION),
+            Viewport => (
+                "Viewport",
+                "Grid, zoom and new windows",
+                icons::DESKTOP_WINDOWS,
             ),
-        );
-    let nav_row = move || {
-        row().flex_none().dyn_style(move |s| {
-            if rail.get() {
-                s.flex_col()
-                    .justify_center()
-                    .h(62.)
-                    .gap(1_f32)
-                    .text_size(12_f32)
-            } else if narrow.get() {
-                s.h(48.).px(10_f32).gap(8_f32)
-            } else {
-                s.h(if short.get() { 49. } else { 55. })
-                    .px(14_f32)
-                    .gap(12_f32)
-            }
-        })
+            Graphics => ("Graphics", "Displays, GPU and scheduling", icons::MEMORY),
+            Layout => (
+                "Arrange displays",
+                "Position and rotate connected displays",
+                icons::MONITOR,
+            ),
+            Startup => (
+                "GPU and startup",
+                "Rendering device, refresh rate and subpixel layout",
+                icons::MEMORY,
+            ),
+            Scheduling => (
+                "Scheduling",
+                "Frame callbacks, margins, sync and priorities",
+                icons::SCHEDULE,
+            ),
+            Shaders => (
+                "Shaders",
+                "Custom window borders, viewport and grid",
+                icons::CODE,
+            ),
+            Keyboard => ("Keyboard", "Layout, repeat and IME", icons::KEYBOARD),
+            Shortcuts => (
+                "Shortcuts",
+                "Window and viewport controls",
+                icons::KEYBOARD_ALT,
+            ),
+            Seats => ("Input seats", "Keyboards and pointers", icons::MOUSE),
+            Programs => ("Applications", "Terminal and launch commands", icons::APPS),
+            Session => ("Session", "Shell, clipboard and X11", icons::SETTINGS),
+            Remote => (
+                "Remote access",
+                "Remote desktop and MCP",
+                icons::SCREEN_SHARE,
+            ),
+            Info => ("Info", "Version and project", icons::INFO),
+        }
+    }
+}
+
+fn sidebar(
+    page: Signal<Page>,
+    menu: Signal<bool>,
+    path: Option<PathBuf>,
+    error: SharedSignal<String>,
+) -> Div {
+    let query = signal(String::new());
+    let select = move |id| {
+        page.set(id);
+        menu.set(false);
+        query.set(String::new());
     };
-    for (id, label, hint, icon) in sections {
-        let item = nav_row()
-            .focusable()
-            .cursor(CursorIcon::Pointer)
-            .transition(Transition::ms(160).ease_out())
-            .sheet(move || {
-                let c = color_scheme();
-                let selected = page.get() == id;
-                let bg = if selected {
-                    c.secondary_container
-                } else {
-                    c.surface_container
+    let search = row()
+        .flex_none()
+        .h(48.)
+        .gap(12_f32)
+        .pl(16_f32)
+        .pr(4_f32)
+        .rounded(24_f32)
+        .dyn_style(|s| s.bg(color_scheme().surface_container_high))
+        .child(sized_icon(icons::SEARCH, 22.).dyn_style(|s| s.text_color(color_scheme().primary)))
+        .child(
+            text_input()
+                .value(query)
+                .placeholder("Search settings")
+                .flex_1()
+                .min_w(0.)
+                .h_full()
+                .dyn_style(|s| s.caret_color(color_scheme().primary))
+                .on_submit(move |text| {
+                    let needle = text.trim().to_lowercase();
+                    if needle.is_empty() {
+                        return;
+                    }
+                    let pages = || {
+                        CATEGORIES
+                            .iter()
+                            .copied()
+                            .chain([GRAPHICS.as_slice()])
+                            .flatten()
+                            .copied()
+                    };
+                    if let Some(id) = pages()
+                        .find(|id| id.details().0.to_lowercase().starts_with(&needle))
+                        .or_else(|| pages().find(|id| id.matches(&needle)))
+                    {
+                        select(id);
+                    }
+                })
+                .on_key_down(move |e| {
+                    if e.key == Key::Named(NamedKey::Escape) {
+                        e.prevent_default();
+                        query.set(String::new());
+                    }
+                }),
+        )
+        .child(dyn_view(move || {
+            if query.get().is_empty() {
+                return div().hidden();
+            }
+            icon_button(icons::CLOSE).on_click(move |_| query.set(String::new()))
+        }));
+    let categories = dyn_view(move || {
+        let needle = query.get().trim().to_lowercase();
+        let searching = !needle.is_empty();
+        let mut content = div().flex().flex_col().gap(14_f32);
+        let mut found = false;
+        for (index, group) in CATEGORIES
+            .iter()
+            .copied()
+            .chain(searching.then_some(GRAPHICS.as_slice()))
+            .enumerate()
+        {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(3_f32)
+                .rounded(18_f32)
+                .overflow_clip();
+            let mut empty = true;
+            for &id in group {
+                let (label, hint, icon) = id.details();
+                if searching && !id.matches(&needle) {
+                    continue;
+                }
+                empty = false;
+                let active = move || {
+                    let current = page.get();
+                    current == id || (!searching && current.parent() == Some(id))
                 };
-                Rc::new(
-                    Sheet::new(|s| s.bg(bg).rounded(if selected { 17_f32 } else { 8_f32 }))
-                        .hover(|s| s.bg(bg.mix(c.on_surface, 0.06))),
-                )
-            })
-            .child(
-                row()
-                    .size(36.)
+                let item = row()
                     .flex_none()
-                    .justify_center()
-                    .rounded(18_f32)
-                    .dyn_style(move |s| {
+                    .min_h(58.)
+                    .px(16_f32)
+                    .py(8_f32)
+                    .gap(14_f32)
+                    .focusable()
+                    .cursor(CursorIcon::Pointer)
+                    .transition(Transition::ms(140).ease_out())
+                    .sheet(move || {
                         let c = color_scheme();
-                        if page.get() == id {
-                            s.bg(c.primary).text_color(c.on_primary)
+                        let bg = if active() {
+                            c.secondary_container
                         } else {
-                            s.bg(c.surface_container_high)
-                                .text_color(c.on_surface_variant)
-                        }
+                            c.surface_container
+                        };
+                        Rc::new(
+                            Sheet::new(|s| s.bg(bg).rounded(if active() { 18_f32 } else { 5_f32 }))
+                                .hover(|s| s.bg(bg.mix(c.on_surface, 0.08)))
+                                .focus_visible(|s| {
+                                    s.outline(2_f32)
+                                        .outline_offset(-2_f32)
+                                        .outline_color(c.primary)
+                                }),
+                        )
                     })
                     .child(
-                        sized_icon(icon, 22.)
-                            .transition_of([Prop::FontAxes], Transition::ms(200).ease_out())
+                        row()
+                            .size(36.)
+                            .flex_none()
+                            .justify_center()
+                            .rounded(18_f32)
                             .dyn_style(move |s| {
-                                s.font_axis(b"FILL", if page.get() == id { 1. } else { 0. })
-                            }),
-                    ),
-            )
-            .child(
-                div().flex().flex_col().gap(4_f32).child(label).child(
-                    div()
-                        .text_size(12_f32)
-                        .dyn_style(move |s| {
-                            if narrow.get() {
-                                s.hidden()
-                            } else {
-                                s.text_color(color_scheme().on_surface_variant)
-                            }
-                        })
-                        .child(hint),
-                ),
-            )
-            .on_click(move |_| page.set(id));
-        if matches!(id, Page::Keyboard | Page::Session) {
-            menu = menu.child(div().flex_none().h(6.));
+                                let c = color_scheme();
+                                let accent = match index {
+                                    1 => c.tertiary,
+                                    2 => c.secondary,
+                                    _ => c.primary,
+                                };
+                                s.bg(accent).text_color(foreground(accent))
+                            })
+                            .child(sized_icon(icon, 21.).dyn_style(move |s| {
+                                s.font_axis(b"FILL", if active() { 1. } else { 0. })
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(0.)
+                            .gap(4_f32)
+                            .text_size(15_f32)
+                            .child(label)
+                            .child(
+                                div()
+                                    .text_size(12_f32)
+                                    .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+                                    .child(hint),
+                            ),
+                    )
+                    .on_click(move |_| select(id));
+                list = list.child(item);
+            }
+            if !empty {
+                found = true;
+                content = content.child(list);
+            }
         }
-        menu = menu.child(item);
-    }
-    let open_error = shared_signal(String::new());
+        if !found {
+            return div().p(16_f32).child("No matching pages");
+        }
+        content
+    });
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(16_f32)
+        .size_full()
+        .child(search)
+        .child(
+            div()
+                .flex_1()
+                .min_h(0.)
+                .mr(-12_f32)
+                .pr(12_f32)
+                .overflow_y_scroll()
+                .child(categories),
+        );
     if let Some(path) = path {
-        let status = open_error.clone();
-        let edit_file = nav_row()
-            .focusable()
-            .cursor(CursorIcon::Pointer)
-            .rounded(16_f32)
-            .sheet(|| {
-                Rc::new(Sheet::default().hover(|s| s.bg(color_scheme().surface_container_high)))
-            })
-            .child(
-                row()
-                    .size(36.)
-                    .justify_center()
-                    .child(sized_icon(icons::EDIT_DOCUMENT, 22.)),
+        let status = error.clone();
+        body = body.child(
+            styled_button(
+                "Edit config.yaml",
+                ButtonStyle::text().icon(icons::EDIT_DOCUMENT),
             )
-            .child(text(move || {
-                if rail.get() {
-                    "Edit YAML"
-                } else {
-                    "Edit config.yaml"
-                }
-            }))
             .on_click(move |_| {
                 if !path.exists() {
                     return status.set("Change a setting to create the file first.".into());
                 }
                 open(path.clone(), status.clone());
-            });
-        menu = menu.child(div().flex_1()).child(edit_file);
+            }),
+        );
     }
-    let error = open_error.clone();
-    menu = menu.child(dyn_view(move || {
+    body.child(dyn_view(move || {
         let message = error.get();
         if message.is_empty() {
             return div().hidden();
@@ -331,14 +394,26 @@ pub fn view(
             .text_size(13_f32)
             .dyn_style(|s| s.text_color(color_scheme().error))
             .child(message)
-    }));
+    }))
+}
+
+pub fn view(
+    page: Signal<Page>,
+    path: Option<PathBuf>,
+    defaults: Preferences,
+    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
+) -> Div {
+    let edits = live::Draft::new(defaults, edit, path.as_deref());
+    let palette = edits.palette;
+    crate::theme::follow(move || palette.get().unwrap_or_default());
+    let compact = signal(false);
+    let menu = signal(false);
+    let open_error = shared_signal(String::new());
+    let navigation = sidebar(page, menu, path, open_error.clone());
     let ready = memo(move || edits.values.get().is_some());
     let panel = move |(section, ready): (Page, bool)| {
-        let title = sections
-            .iter()
-            .find(|(id, ..)| *id == section)
-            .expect("page title")
-            .1;
+        let title = section.details().0;
+        let dialog_height = signal(0_f32);
         let panel = div()
             .absolute()
             .top(0.)
@@ -346,16 +421,26 @@ pub fn view(
             .size_full()
             .flex()
             .flex_col()
-            .gap(20_f32);
+            .gap(24_f32)
+            .on_resized(move |_, height| dialog_height.set_if_changed(height));
+        let mut header = row()
+            .flex_none()
+            .min_h(48.)
+            .gap(16_f32)
+            .child(dyn_view(move || {
+                if let Some(parent) = section.parent() {
+                    icon_button(icons::ARROW_BACK).on_click(move |_| page.set(parent))
+                } else if compact.get() {
+                    icon_button(icons::ARROW_BACK).on_click(move |_| menu.set(true))
+                } else {
+                    div().hidden()
+                }
+            }))
+            .child(div().flex_none().text_size(24_f32).child(title));
         if section == Page::Info {
             return panel
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .text_size(24_f32)
-                        .child(concat!("Axial  ", env!("CARGO_PKG_VERSION"))),
-                )
-                .child(info());
+                .child(header)
+                .child(div().flex_1().min_h(0.).overflow_y_scroll().child(info()));
         }
         let status = div()
             .flex_1()
@@ -373,10 +458,7 @@ pub fn view(
                 }
             }));
         let error = open_error.clone();
-        let header = row()
-            .flex_none()
-            .gap(12_f32)
-            .child(div().flex_none().text_size(24_f32).child(title))
+        header = header
             .child(status)
             .child(dyn_view(move || {
                 if edits.failed.get() {
@@ -397,7 +479,7 @@ pub fn view(
                 .on_click(move |_| open(guide(section).into(), error.clone())),
             );
         let body = if ready {
-            settings::editor(edits, section)
+            settings::editor(edits, section, page, dialog_height)
         } else {
             div()
                 .flex_1()
@@ -411,18 +493,33 @@ pub fn view(
         .transition(Transition::ms(200).cubic_bezier(0.85, 0.2, 0., 0.9));
     row()
         .size_full()
-        .on_resized(move |w, h| {
-            narrow.set_if_changed(w < 1024.);
-            rail.set_if_changed(w < 800.);
-            short.set_if_changed(h < 880.);
+        .on_resized(move |w, _| {
+            compact.set_if_changed(w < 852.);
+            if w >= 852. {
+                menu.set_if_changed(false);
+            }
         })
         .dyn_style(|s| {
             let c = color_scheme();
             s.bg(c.surface).text_color(c.on_surface)
         })
-        .font_family(FONT)
+        .font_family(FONT_FAMILY)
         .text_size(15_f32)
-        .child(menu)
+        .child(
+            navigation
+                .flex_none()
+                .py(24_f32)
+                .px(16_f32)
+                .dyn_style(move |s| {
+                    if !compact.get() {
+                        s.w(308.)
+                    } else if menu.get() {
+                        s.w_full()
+                    } else {
+                        s.hidden()
+                    }
+                }),
+        )
         .child(
             div()
                 .flex_1()
@@ -432,7 +529,13 @@ pub fn view(
                 .flex_col()
                 .items_center()
                 .py(24_f32)
-                .dyn_style(move |s| s.px(if narrow.get() { 16_f32 } else { 28_f32 }))
+                .dyn_style(move |s| {
+                    if menu.get() && compact.get() {
+                        s.hidden()
+                    } else {
+                        s.px(if compact.get() { 20_f32 } else { 32_f32 })
+                    }
+                })
                 .child(div().relative().size_full().max_w(920.).child(content)),
         )
 }
@@ -456,6 +559,11 @@ fn info() -> Div {
         .flex_col()
         .items_center()
         .gap(12_f32)
+        .child(
+            div()
+                .text_size(22_f32)
+                .child(concat!("Axial  ", env!("CARGO_PKG_VERSION"))),
+        )
         .child(img(BANNER).w_full().aspect_ratio(3.0))
         .child(
             div()

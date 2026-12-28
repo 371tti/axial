@@ -5,34 +5,43 @@ use axial_config::{
     display::{DisplayChoice as Connector, DisplayChoices, GpuChoice, Subpixel},
 };
 
-mod scheduling;
-
-pub(super) fn section(draft: Draft) -> Div {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Tab {
-        Layout,
-        Startup,
-        Scheduling,
-    }
-    let selected = signal(Tab::Layout);
-    column(16.)
-        .child(group(
-            [
-                (Tab::Layout, "Arrange displays"),
-                (Tab::Startup, "GPU and startup"),
-                (Tab::Scheduling, "Scheduling"),
-            ],
-            move |tab| selected.get() == tab,
-            move |tab| selected.set(tab),
+pub(super) fn section(page: Signal<Page>) -> Div {
+    let link = move |target: Page| {
+        let (title, hint, icon) = target.details();
+        field_row()
+            .focusable()
+            .cursor(CursorIcon::Pointer)
+            .sheet(|| {
+                let c = color_scheme();
+                Rc::new(
+                    Sheet::default()
+                        .hover(|s| s.bg(c.surface_container_high))
+                        .focus_visible(|s| {
+                            s.outline(2_f32)
+                                .outline_offset(-2_f32)
+                                .outline_color(c.primary)
+                        }),
+                )
+            })
+            .child(sized_icon(icon, 24.).dyn_style(|s| s.text_color(color_scheme().primary)))
+            .child(description(title, hint))
+            .child(sized_icon(icons::CHEVRON_RIGHT, 22.))
+            .on_click(move |_| page.set(target))
+    };
+    column(24.)
+        .child(super::section(
+            "Displays",
+            rows().child(link(Page::Layout)).child(link(Page::Startup)),
         ))
-        .child(dyn_view(move || match selected.get() {
-            Tab::Layout => layout::section(),
-            Tab::Startup => startup(draft),
-            Tab::Scheduling => scheduling::section(draft),
-        }))
+        .child(super::section(
+            "Rendering",
+            rows()
+                .child(link(Page::Scheduling))
+                .child(link(Page::Shaders)),
+        ))
 }
 
-fn startup(draft: Draft) -> Div {
+pub(super) fn startup(draft: Draft) -> Div {
     let refresh = signal(());
     div().child(dyn_view(move || {
         refresh.get();
@@ -44,7 +53,7 @@ fn startup(draft: Draft) -> Div {
                 styled_button("Refresh", ButtonStyle::text().trailing_icon(icons::REFRESH))
                     .on_click(move |_| refresh.set(())),
             );
-        let mut displays = card();
+        let mut displays = column(16.);
         let DisplayChoices { ports, gpus } = match discover() {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -61,11 +70,15 @@ fn startup(draft: Draft) -> Div {
             }
         };
         let panels = panel_settings(draft, &ports);
-        column(16.)
-            .child(caption("Rendering GPU"))
-            .child(card().child(header).child(device_list(draft, gpus)))
-            .child(caption("Physical displays"))
-            .child(displays.child(display_list(draft, ports)))
+        column(24.)
+            .child(super::section(
+                "Rendering GPU",
+                card().child(header).child(device_list(draft, gpus)),
+            ))
+            .child(super::section(
+                "Physical displays",
+                displays.child(display_list(draft, ports)),
+            ))
             .child(panels)
     }))
 }
@@ -165,7 +178,7 @@ fn device_list(draft: Draft, devices: Result<Vec<GpuChoice>, String>) -> Div {
 }
 
 // Rebuild rows only when their order or membership changes.
-fn configured_displays(draft: Draft) -> Memo<Vec<String>> {
+pub(super) fn configured_displays(draft: Draft) -> Memo<Vec<String>> {
     memo(move || {
         draft
             .get()
@@ -180,8 +193,8 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
     let selected = configured_displays(draft);
     div().child(dyn_view(move || {
         let names = selected.get();
-        let mut rows = column(16.);
-        let mut header = wrap(12.);
+        let mut rows = rows();
+        let mut header = field_row();
         if names.is_empty() {
             header = header.child(description(
                 "Automatic", "Use all connected displays. Changes apply after restart.",
@@ -207,7 +220,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             let port = ports.iter().find(|p| p.matches(name));
             let title = port.map_or(name, |p| &p.qualified);
             let role = if index == 0 { "Primary" } else { "Additional display" };
-            let mut line = wrap(8.).child(description(title, role));
+            let mut line = wrap(12.).justify_end().child(description(title, role));
             if index != 0 {
                 line = line.child(text_button("Make primary").on_click(move |_| {
                     draft.change(|p| p.outputs[..=index].rotate_right(1));
@@ -223,13 +236,13 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
                 None => div().dyn_style(|s| s.text_color(color_scheme().error))
                     .child("Unavailable. Reconnect this display or change the selection before restarting."),
             };
-            rows = rows.child(line).child(choices).child(origin(draft, index));
+            rows = rows.child(card().rounded(5_f32).child(line).child(choices).child(origin(draft, index)));
         }
         for port in ports.iter().filter(|port| !names.iter().any(|n| port.matches(n))) {
             let mode = port.mode.as_ref()
                 .map(|&[w, h, mhz]| format!("{w} × {h}  ·  {:.2} Hz", f64::from(mhz) / 1000.))
                 .unwrap_or_else(|e| e.to_string());
-            let mut line = row().gap(8_f32).child(description(&port.qualified, mode));
+            let mut line = field_row().child(description(&port.qualified, mode));
             if !names.is_empty() {
                 let add = output(port);
                 line = line.child(text_button("Add").on_click(move |_| {
@@ -275,11 +288,15 @@ fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
 }
 
 fn origin(draft: Draft, index: usize) -> Div {
-    let line = wrap(10.).child(description(
+    let line = wrap(16.).justify_end().child(description(
         "World origin",
         "Bottom-left of this Viewport in pixels.",
     ));
-    let mut fields = row().gap(10_f32);
+    let mut fields = row().gap(12_f32).child(reset(
+        draft,
+        move |p, _| p.outputs.get(index).is_some_and(|o| o.origin.is_some()),
+        move |p, _| p.outputs[index].origin = None,
+    ));
     for (axis, label) in ["X", "Y"].into_iter().enumerate() {
         fields = fields.child(label).child(entry(
             draft,
@@ -300,11 +317,7 @@ fn origin(draft: Draft, index: usize) -> Div {
             },
         ));
     }
-    line.child(fields).child(reset(
-        draft,
-        move |p, _| p.outputs.get(index).is_some_and(|o| o.origin.is_some()),
-        move |p, _| p.outputs[index].origin = None,
-    ))
+    line.child(fields)
 }
 
 fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
