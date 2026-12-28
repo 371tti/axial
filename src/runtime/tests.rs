@@ -928,8 +928,33 @@ fn handoff_projects_only_single_seat_devices() -> Result<()> {
         .events
         .pointer_enter
         .expect("test client must have entered the pointer surface");
+    // Both cursor protocols reply on the bound pointer but update only the
+    // source Seat. A stale serial must not hide its cursor.
+    while server.next_event().is_some() {}
+    let shapes: WpCursorShapeManagerV1 = peer.bind(1);
+    let device = shapes.get_pointer(&pointer, &qh, ());
+    let comp: wl_compositor::WlCompositor = peer.bind(5);
+    let cursor = comp.create_surface(&qh, ());
+    device.set_shape(serial, Shape::Text);
+    pointer.set_cursor(serial, Some(&cursor), 1, 0);
+    pointer.set_cursor(serial.wrapping_sub(1), None, 0, 0);
     warp.warp_pointer(&window, &pointer, 1., 1., serial);
     peer.sync(&mut server)?;
+    {
+        use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+        let mut images =
+            std::iter::from_fn(|| server.next_event()).filter_map(|event| match event {
+                WlEvent::CursorImageChanged(seat, image) => Some((seat, image)),
+                _ => None,
+            });
+        assert!(
+            matches!(images.next(), Some((seat, CursorImageStatus::Named(CursorIcon::Text))) if seat == "seat0")
+        );
+        assert!(
+            matches!(images.next(), Some((seat, CursorImageStatus::Surface(s))) if seat == "seat0" && s.id().protocol_id() == cursor.id().protocol_id())
+        );
+        assert!(images.next().is_none());
+    }
     assert!(server.take_pointer_warp().is_none());
     assert_eq!(
         server.constrain_pointer(&surface, [2., 2., 20., 20.], [1.; 2], [5.; 2], [6., 7.]),

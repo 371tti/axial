@@ -92,7 +92,7 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 
 GTK 3 の画像転送（INCR）では InputOnly Window のプロパティ削除を監視する。配色の変更時は XSettings の `Net/ThemeName` を更新し、次の X11 操作を待たずに送信する。
 
-`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)、[Seat 判定の追加](../../packaging/patches/smithay-selection.patch)、[同期した子 Surface の修正](../../packaging/patches/smithay-subsurface.patch)を適用する。Cargo の共有キャッシュは変更しない。
+`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)、[Seat 判定の追加](../../packaging/patches/smithay-selection.patch)、[カーソルの配送](../../packaging/patches/smithay-cursor.patch)、[同期した子 Surface の修正](../../packaging/patches/smithay-subsurface.patch)を適用する。Cargo の共有キャッシュは変更しない。
 
 直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 

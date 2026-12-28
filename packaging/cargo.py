@@ -33,7 +33,7 @@ if __name__ == "__main__":
             "--frozen" if "--frozen" in sys.argv else "--locked"]
     metadata = json.loads(subprocess.check_output(args))
     paths = json.dumps([
-        patched(metadata, "smithay", "xwm", "selection", "subsurface"),
+        patched(metadata, "smithay", "xwm", "selection", "subsurface", "cursor"),
         patched(metadata, "wayland-backend", "counts"),
     ])
     os.environ["AXIAL_PATCHED_SMITHAY"] = "1"

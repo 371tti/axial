@@ -407,6 +407,26 @@ impl SeatHandler for ProtocolState {
         }
     }
 
+    #[cfg(axial_smithay)]
+    fn cursor_seat(
+        &self,
+        client: &Client,
+        wire: Seat<Self>,
+        serial: Serial,
+        allowed: bool,
+    ) -> Option<Seat<Self>> {
+        let Some(route) = self
+            .routes
+            .get(&client.id())
+            .filter(|r| r.projects(routing::Project::Pointer))
+        else {
+            return allowed.then_some(wire);
+        };
+        // The forwarded enter did not replace the wire Seat's own focus or serial.
+        (route.wire == wire && route.pointer_focus(self)?.serial == serial)
+            .then(|| route.source.clone())
+    }
+
     fn cursor_image(&mut self, seat: &Seat<Self>, image: CursorImageStatus) {
         self.events
             .push_back(WlEvent::CursorImageChanged(seat.name().into(), image));
@@ -1102,6 +1122,13 @@ impl WaylandControl {
             .expect("live client after checking its object count");
         let mut counts: Vec<_> = counts.into_iter().collect();
         counts.sort_unstable_by_key(|&(name, count)| (std::cmp::Reverse(count), name));
+        // Xwayland inherits a socketpair created by Axial, so peer credentials
+        // alone would incorrectly identify the compositor as the offending app.
+        let xwayland = self
+            .state
+            .x11
+            .as_ref()
+            .is_some_and(|x| x.client.id() == client);
         let pid = handle
             .get_client_credentials(client.clone())
             .expect("live client")
@@ -1109,7 +1136,7 @@ impl WaylandControl {
         let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
             .unwrap_or_else(|error| format!("<{error}>").into());
         eprintln!(
-            "axial: Wayland client {client:?} pid={pid} exe={exe:?} objects={objects} wl_callback={callbacks} interfaces={counts:?}"
+            "axial: Wayland client {client:?} pid={pid} exe={exe:?} xwayland={xwayland} objects={objects} wl_callback={callbacks} interfaces={counts:?}"
         );
         let reason = if callbacks > MAX_CALLBACKS_PER_CLIENT {
             format!("wl_callback {callbacks} > {MAX_CALLBACKS_PER_CLIENT}")

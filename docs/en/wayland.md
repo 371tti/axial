@@ -20,6 +20,8 @@ For initial Popup placement and repositioning, calculate constraints in the View
 
 Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors through the normal rendering path.
 
+The resource-limit log identifies Xwayland connections separately. Their peer PID and executable can identify Axial itself because Axial creates the socket pair.
+
 ### Shell and World
 
 `ext-workspace-v1` places all desktop outputs in one group and reports the shared World as one active, read-only workspace. Adding a Seat or Viewport preserves this workspace. Clients also receive membership for outputs they bind later. KDE output order lists connected physical outputs in registration order, then published virtual outputs in ID order. The first is primary. Capture-only connections cannot enumerate these globals.
@@ -114,6 +116,7 @@ For clients that request devices on every Seat but listen to just one, [`single_
 - Each Seat remembers its Window ID behind a Layer. When a Window is hidden or disappears, only Seats that had selected it choose a successor. Automatic selection cannot take a single-Seat connection away from another focused Seat.
 - Mapping the Layer and creating devices can occur in either order. Once both are ready and the Layer has focus, deliver `enter` and modifier state before the first key. On handoff send `leave` on the old route first. Deliver key, modifier and pointer events only once.
 - Keep focus, pressed state, grabs, serials, IME and clipboard authorization on the source Seat. Resolve Seat references returned by the client using the same connection's mapping. Leave other connections and the physical lock screen unaffected.
+- For a forwarded pointer, validate `set_cursor` and `set_shape` against the current `enter` serial, connection and destination Seat. Update only the source Seat’s cursor. Xwayland cursor images use this path so their frame callbacks complete when drawn.
 - Reevaluate delivery when devices appear or disappear. Keep the source across Viewport changes. Returning a pooled Seat cancels pending gestures and clears modifier locks and routes. Close the panel if its owner loses the assignment or authorization. Never transfer it to another Seat.
 
 ### Input Hit Testing

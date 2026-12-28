@@ -1,0 +1,72 @@
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -168,2 +168,14 @@
+
++    /// Resolve the seat and validate cursor requests for a forwarded pointer.
++    #[cfg(feature = "wayland_frontend")]
++    fn cursor_seat(
++        &self,
++        _client: &wayland_server::Client,
++        wire: Seat<Self>,
++        _serial: Serial,
++        allowed: bool,
++    ) -> Option<Seat<Self>> {
++        allowed.then_some(wire)
++    }
++
+     /// Callback that will be notified whenever a client requests to set a custom cursor image.
+--- a/src/wayland/seat/pointer.rs
++++ b/src/wayland/seat/pointer.rs
+@@ -383,3 +383,3 @@
+         state: &mut D,
+-        _client: &wayland_server::Client,
++        client: &wayland_server::Client,
+         pointer: &WlPointer,
+@@ -401,5 +401,13 @@
+
+-                if !allow_setting_cursor(handle, Serial(serial), &pointer.id()) {
++                let wire = state
++                    .seat_state()
++                    .seats
++                    .iter()
++                    .find(|seat| seat.get_pointer().map(|h| h == *handle).unwrap_or(false))
++                    .cloned();
++
++                let allowed = allow_setting_cursor(handle, Serial(serial), &pointer.id());
++                let Some(seat) = wire.and_then(|wire| state.cursor_seat(client, wire, Serial(serial), allowed)) else {
+                     return;
+-                }
++                };
+
+@@ -444,12 +452,3 @@
+
+-                let seat = state
+-                    .seat_state()
+-                    .seats
+-                    .iter()
+-                    .find(|seat| seat.get_pointer().map(|h| h == *handle).unwrap_or(false))
+-                    .cloned();
+-
+-                if let Some(seat) = seat {
+-                    state.cursor_image(&seat, cursor_image)
+-                }
++                state.cursor_image(&seat, cursor_image)
+             }
+--- a/src/wayland/cursor_shape.rs
++++ b/src/wayland/cursor_shape.rs
+@@ -261,3 +261,3 @@
+         state: &mut D,
+-        _client: &wayland_server::Client,
++        client: &wayland_server::Client,
+         resource: &CursorShapeDevice,
+@@ -284,6 +284,7 @@
+
+-                        if !allow_setting_cursor(&handle, Serial(serial), &resource.id()) {
+-                            return;
+-                        }
++                        let allowed = allow_setting_cursor(&handle, Serial(serial), &resource.id());
++                        let Some(seat) = state.cursor_seat(client, seat, Serial(serial), allowed) else {
++                            return;
++                        };
+
+                         let cursor_icon = shape_to_cursor_icon(shape);

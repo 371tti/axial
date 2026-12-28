@@ -207,7 +207,7 @@ impl DataDeviceHandler for ProtocolState {
 pub(super) struct Route {
     client: Client,
     pub(super) source: Input,
-    wire: Input,
+    pub(super) wire: Input,
     project: Project,
 }
 
@@ -584,7 +584,7 @@ impl ProtocolState {
 }
 
 impl Route {
-    fn projects(&self, device: Project) -> bool {
+    pub(super) fn projects(&self, device: Project) -> bool {
         self.source != self.wire
             && (self.project == Project::Both
                 || self.project == device
@@ -630,12 +630,17 @@ impl Route {
         };
     }
 
+    pub(super) fn pointer_focus<'a>(
+        &self,
+        state: &'a ProtocolState,
+    ) -> Option<&'a super::warp::Enter> {
+        state.pointer_enters.get(&self.source).filter(|enter| {
+            enter.surface.is_alive() && enter.surface.client().as_ref() == Some(&self.client)
+        })
+    }
+
     fn pointer_enter(&self, state: &ProtocolState) {
-        let Some(focus) = state
-            .pointer_enters
-            .get(&self.source)
-            .filter(|e| e.surface.client().as_ref() == Some(&self.client))
-        else {
+        let Some(focus) = self.pointer_focus(state) else {
             return;
         };
         if let Some(ptr) = focus.wire.client_pointers(&self.client).last() {

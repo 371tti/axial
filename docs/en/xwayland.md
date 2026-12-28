@@ -92,7 +92,7 @@ Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to
 
 Incremental image transfers (INCR) monitor property deletion on the InputOnly window used by GTK 3. Color changes update `Net/ThemeName` in XSettings and flush the change without waiting for another X11 request.
 
-`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [the XWM fixes](../../packaging/patches/smithay-xwm.patch) and [the Seat selection hook](../../packaging/patches/smithay-selection.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [XWM fixes](../../packaging/patches/smithay-xwm.patch), [Seat selection](../../packaging/patches/smithay-selection.patch), [cursor routing](../../packaging/patches/smithay-cursor.patch) and [synchronized subsurface fixes](../../packaging/patches/smithay-subsurface.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
 
 Use the same script for direct builds. Plain `cargo build` omits these fixes and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 
