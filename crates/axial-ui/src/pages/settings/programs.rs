@@ -494,7 +494,8 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
         .child(apps(
             Apps::SingleSeat,
             icons::KEYBOARD,
-            "Use when only local input works in an app. Restart the app after changes.",
+            "Add an app such as Konsole if typing or IME conversion only works locally. \
+             Apply changes and restart the app. It will see just one seat at a time.",
         ))
 }
 

@@ -661,6 +661,7 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
     } else {
         "Fcitx5 (not found)"
     };
+    let using_fcitx = memo(move || draft.get().ime == Ime::Fcitx5);
     let input = card().child(
         wrap(16.)
             .justify_end()
@@ -681,7 +682,30 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
                         move |ime| draft.change(|p| p.ime = ime),
                     )),
             ),
-    );
+    ).child(dyn_view(move || {
+        if !using_fcitx.get() {
+            return div().hidden();
+        }
+        column(8.)
+            .child(
+                row()
+                    .gap(8_f32)
+                    .dyn_style(|s| s.text_color(color_scheme().primary))
+                    .child(sized_icon(icons::INFO, 18.))
+                    .child("Separate input modes by seat"),
+            )
+            .child(caption(
+                "In Fcitx5 → Global Options → Behavior, set Share Input State to No \
+                 (ShareInputState=No). Axial leaves this setting unchanged.",
+            ))
+            .child(caption(
+                "Use Wayland text input for local, remote desktop and MCP seats. Apps that \
+                 connect directly to Fcitx5 over D-Bus can still share a mode in the same field.",
+            ))
+            .child(caption(
+                "If the IME only works locally in a Qt app, try Applications → Single-seat compatibility.",
+            ))
+    }));
     column(24.)
         .child(section(
             "Keyboard layout",

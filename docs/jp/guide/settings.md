@@ -460,7 +460,8 @@ shortcuts:
 - 既定の `ime: fcitx5` では、`gdbus` でセッションバス上の Fcitx5 に Seat ごとの Wayland 接続を渡します。Fcitx5 が未起動なら D-Bus が起動します。TTY にセッションバスがない場合は起動コマンドの先頭に `dbus-run-session --` を付けてください。
 - **Keyboard → Input method** に **Fcitx5 (not found)** と表示されたら、`fcitx5` が設定画面の `PATH` に見つかりません。Fcitx5 を使う場合はインストール先を確認し、**Keyboard** を開き直してください。
 - Fcitx5 に Mozc を追加します。Wayland の文字入力を優先するため、Axial は `GTK_IM_MODULE` を空にし、`QT_IM_MODULES=wayland;fcitx` を設定します。従来の Qt 向けには `QT_IM_MODULE=fcitx` を残します。`ime: ibus` は両方に `ibus` を設定し、`ime: inherit` は起動元の環境を引き継ぎます。
-- 手元・RD・MCP で入力モードを分けるには、Fcitx5 の「入力状態を共有」を「いいえ」（`ShareInputState=No`）にします。[Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。主 Seat でしか日本語を入力できない Qt アプリは [Single-seat applications](#single-seat-apps) に追加して再起動してください。
+- 手元・RD・MCP で入力モードを分けるには、Fcitx5 の **グローバルオプション → 動作 → 入力状態を共有する** を **いいえ**（`ShareInputState=No`）にします。Axial の **Keyboard → Text input** で **Fcitx5** を選ぶとこの手順が表示されます。Axial は Fcitx5 の設定を変更しません。
+- [Seat ごとの変換](../wayland.md#ime-seat)には、操作する Seat でアプリが `text-input-v3` を有効にする必要があります。Konsole などの Qt アプリで主 Seat からしか日本語を入力できない場合は、対象を [Applications → Single-seat compatibility](#single-seat-apps) に追加し、アプリを再起動してください。
 - 切り替えが連動して見えるときは、別プロセスの端末を二つ開き、片方だけで半角／全角を押して両方で `A` と Enter を押します。トレイや `fcitx5-remote -n` の表示だけでは、各 Seat が「あ」「a」のどちらを入力するか分かりません。MCP では `key` で確認します。`text` は IME を経由しません。
 - XIM や GTK・Qt の `fcitx` モジュールでは、アプリと Fcitx5 が入力状態を管理します。同じ入力欄を RD と MCP で使う場合、`ShareInputState=No` でも入力モードを共有することがあります。
 - 端末で `a` を短く押して1文字だけ入ることを確認します。続いて Fcitx5 の切り替えキー（例として半角／全角や Ctrl + Space）を押し、`nihon` → Space → Enter で「日本」を確定します。

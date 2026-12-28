@@ -128,8 +128,12 @@ impl Page {
         let terms = match self {
             Self::Scheduling => "immediate spread batch hybrid priority",
             Self::Viewport => "position size placement fps thumbnails",
-            Self::Keyboard => "variant model fcitx ibus xkb",
-            Self::Programs => "screenshot media shortcuts command palette",
+            Self::Keyboard => {
+                "variant model xkb input method fcitx5 ibus share input state shareinputstate=no"
+            }
+            Self::Programs => {
+                "screenshot media shortcuts command palette single-seat compatibility single_seat_apps konsole qt"
+            }
             Self::Session => "title bars decorations xwayland",
             Self::Appearance => "accent radius",
             _ => "",

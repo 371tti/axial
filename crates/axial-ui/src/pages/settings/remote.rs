@@ -116,7 +116,10 @@ fn mcp_defaults(draft: Draft) -> Div {
                 ))
                 .child(column(6.).child(timeout).child(caption(
                     "When the timeout expires, MCP releases the seat and closes its views.",
-                ))),
+                )))
+                .child(caption(
+                    "To test the IME over MCP, use the key action. The text action inserts text directly.",
+                )),
         )
 }
 
