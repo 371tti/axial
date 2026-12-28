@@ -1,0 +1,19 @@
+<resources>
+    <string name="viewer_expand">Show session controls</string>
+    <string name="viewer_collapse">Hide session controls</string>
+    <string name="viewer_help">Session controls</string>
+    <string name="viewer_disconnect">Disconnect</string>
+    <string name="viewer_fit">Fit to screen</string>
+    <string name="viewer_keyboard">Show keyboard</string>
+    <string name="viewer_hide_keyboard">Hide keyboard</string>
+    <string name="viewer_view_only">View only</string>
+    <string name="viewer_interactive">Touchpad</string>
+    <string name="viewer_gestures">Slide one finger to move the pointer. Tap to click, tap with two fingers to right-click, or hold and drag to select. Slide two fingers to scroll at normal size.</string>
+    <string name="viewer_zoom">Pinch to zoom. When zoomed in, slide two fingers to pan. Use Fit to screen to reset.</string>
+    <string name="viewer_shortcuts">Tap modifiers before a key or click. Super + M finds windows. Swipe the shortcut row for more keys. Labels use US key positions. Your remote keyboard layout determines the characters.</string>
+    <string name="viewer_ime">IME</string>
+    <string name="viewer_space">Space</string>
+    <string name="viewer_enter">Enter</string>
+    <string name="viewer_shift">Shift</string>
+    <string name="viewer_delete">Backspace</string>
+</resources>

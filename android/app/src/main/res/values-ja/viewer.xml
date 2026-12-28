@@ -1,0 +1,19 @@
+<resources>
+    <string name="viewer_expand">操作バーを表示</string>
+    <string name="viewer_collapse">操作バーを折りたたむ</string>
+    <string name="viewer_help">セッションの操作</string>
+    <string name="viewer_disconnect">切断</string>
+    <string name="viewer_fit">画面に合わせる</string>
+    <string name="viewer_keyboard">キーボードを表示</string>
+    <string name="viewer_hide_keyboard">キーボードを隠す</string>
+    <string name="viewer_view_only">閲覧のみ</string>
+    <string name="viewer_interactive">タッチパッド</string>
+    <string name="viewer_gestures">指1本でポインターを移動。タップで左クリック、2本指のタップで右クリック、長押しして動かすとドラッグできます。通常表示では2本指でスクロールできます。</string>
+    <string name="viewer_zoom">2本指を広げて拡大し、そのまま動かすと表示範囲を移動できます。「画面に合わせる」で元に戻ります。</string>
+    <string name="viewer_shortcuts">修飾キーは次のキー入力やクリックまで有効です。Super + M でウィンドウを検索できます。上段を横にスワイプすると他のキーが現れます。表記は英語配列で、入力文字は接続先の配列に従います。</string>
+    <string name="viewer_ime">半/全</string>
+    <string name="viewer_space">空白</string>
+    <string name="viewer_enter">改行</string>
+    <string name="viewer_shift">シフト</string>
+    <string name="viewer_delete">1文字削除</string>
+</resources>

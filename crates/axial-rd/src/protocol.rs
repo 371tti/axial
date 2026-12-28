@@ -1,4 +1,5 @@
 //! One ordered control stream per connection. Video never uses this stream.
+pub mod client;
 pub mod video;
 use anyhow::{Result, ensure};
 use quinn::{RecvStream, SendStream, TransportConfig};

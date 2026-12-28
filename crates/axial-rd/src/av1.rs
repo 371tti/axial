@@ -7,17 +7,19 @@ pub fn validate_extent([width, height]: [u32; 2]) -> Result<()> {
             && width % 2 == 0
             && height % 2 == 0
             && width <= 4096
-            && width.div_ceil(64) * height.div_ceil(64) <= 2304,
+            && width.div_ceil(64).saturating_mul(height.div_ceil(64)) <= 2304,
         "unsupported single-tile AV1 extent {width}x{height}"
     );
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) const REF_DELTAS: [i8; 8] = [1, 0, 0, 0, -1, 0, -1, -1];
 
 // Our AV1 subset is one frame OBU per access unit, one key reference, no
 // superres, segmentation or CDEF. The driver can override quantization and
 // deblocking levels, so read them from the actual encoded header.
+#[cfg_attr(target_os = "android", allow(dead_code))] // MediaCodec consumes the full OBU.
 pub(crate) struct Header {
     pub inter: bool,
     pub screen: u32,
@@ -149,6 +151,11 @@ pub(crate) fn header(data: &[u8]) -> Result<Header> {
         reduced,
         offset,
     })
+}
+
+#[test]
+fn oversized_viewport_cannot_wrap_the_tile_count() {
+    assert!(validate_extent([4096, u32::MAX - 1]).is_err());
 }
 
 #[test]

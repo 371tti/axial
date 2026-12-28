@@ -4,13 +4,14 @@
 
 [Host setup](#host-setup) · [Connect](#connect-from-a-client) · [Quality and bandwidth](#image-quality-and-bandwidth) · [Diagnostics](#diagnosing-video-and-input) · [Server defaults](#server-defaults)
 
-Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. Press **Ctrl + Alt + Esc** to return to your local desktop and stay connected.
+Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. On desktop clients, press **Ctrl + Alt + Esc** to return to your local desktop and stay connected.
 
-| Device | Required AV1 hardware capability |
+| Device | Required AV1 capability |
 |---|---|
 | Host running Axial | Vulkan Video encoding |
 | Linux client | Vulkan Video decoding |
 | Windows client | D3D11 Video decoding |
+| [Android](#android) (arm64-v8a / x86_64) | MediaCodec decoding at the selected resolution |
 
 [Both Axial installers](../guide.md) include the server and client. On another PC, you can download just the client from [Releases](https://github.com/371tti/axial/releases/latest).
 
@@ -35,6 +36,28 @@ Replace `192.168.1.10` with the host’s IP address. `127.0.0.1` listens on the 
 A server started automatically exits when Axial exits.
 
 Connections to independent Viewports continue while the [screen is locked](sharing.md#screen-locking).
+
+## Android
+
+**Axial RD** connects Android 10 and later phones and tablets to Axial. It uses the [host setup](#host-setup) above. Microsoft RDP servers are unsupported.
+
+1. Select **Add PC** and enter the hostname or IP and RD username. **Advanced settings** lets you change the UDP port (default 4433), bitrate and frame rate limits.
+2. **New desktop** creates an independent Viewport (1280×720 by default). For **Existing desktop**, leave the Viewport name blank to choose from a list after login. **View only** sends no input.
+3. Save and tap the card. On first connection, compare the SHA-256 fingerprint with the PC before accepting its key and entering the RD password. The app never saves passwords. A key change blocks login. After checking the change on the PC, use ⋮ → **Forget server key** on the card and reconnect.
+4. Slide one finger to move the pointer, tap to click or hold and drag. Tap with two fingers to right-click, slide to scroll or pinch to zoom. When zoomed in, slide two fingers to pan.
+5. Open the keyboard from the top toolbar. Scroll the shortcut row sideways for more keys. Tap a modifier before a key or click to combine them. Labels use US positions. The remote layout and IME determine the characters.
+6. Use the power button to disconnect. Rotation keeps the session open. Leaving the app so it is no longer visible disconnects it.
+
+### Build the APK
+
+On x86_64 Linux, install JDK 17 or 21, stable Rust, CMake and the Android SDK (Platform 35, Build Tools 35.0.0, NDK 27.3.13750724). Point `ANDROID_HOME` to the SDK and start at the repository root.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cd android
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
 ## Connect from a Client
 

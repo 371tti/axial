@@ -1,6 +1,8 @@
 //! Remote desktop transport and video codecs.
 pub mod protocol;
 
+#[cfg(any(target_os = "android", test))]
+pub mod android;
 mod av1;
 pub use av1::validate_extent;
 
@@ -15,15 +17,15 @@ mod d3d11;
 #[cfg(windows)]
 pub use d3d11::{Decoder, Presenter};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod codec;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod decode;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod encode;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod gpu;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod present;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub use {decode::Decoder, encode::Encoder, present::Presenter};

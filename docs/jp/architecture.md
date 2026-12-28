@@ -42,6 +42,7 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-desktop` | RD と MCP が共有するローカルの Viewport 取得、Wayland 転送、Seat 入力 |
 | `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画面の観察、入力、カメラとウィンドウの操作 |
 | `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の取得と再生 |
+| `axial-rd-android` / `android/app` | 共有 RD 通信と JNI、Android の操作画面と MediaCodec による映像表示 |
 | `axial-rd` | 双方が共有する通信形式、AV1 の符号化・復号、色変換と表示。Linux は Vulkan Video、Windows クライアントは D3D11 Video と DXGI |
 
 `axial settings` と `axial info` は同じディレクトリにある `axial-ui` を起動する。設定画面は GPU・出力の一覧取得時と保存前の検証時にだけ本体を呼び出す。保存時は本体の `--check-config` で一時ファイルを検証してから設定ファイルを置き換える。

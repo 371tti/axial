@@ -9,13 +9,11 @@ mod trust;
 mod viewer;
 
 use anyhow::{Context, Result, bail, ensure};
-use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, Selection, receive, send};
+use axial_rd::protocol::client::{connect, reply};
+use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, Selection, send};
 use clap::Parser;
-use std::{
-    net::SocketAddr,
-    time::{Duration, Instant},
-};
-use tokio::{net::lookup_host, time::timeout};
+use std::time::{Duration, Instant};
+use tokio::time::timeout;
 
 #[derive(Parser)]
 #[command(
@@ -85,41 +83,6 @@ fn parse_size(text: &str) -> Result<[u32; 2], String> {
             .ok_or("expected positive even dimensions")
     };
     Ok([dim(w)?, dim(h)?])
-}
-
-async fn connect(host: &str, port: u16) -> Result<(quinn::Endpoint, quinn::Connection)> {
-    let mut last = None;
-    for addr in lookup_host((host, port)).await? {
-        let bind: SocketAddr = if addr.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        }
-        .parse()?;
-        let mut endpoint = quinn::Endpoint::client(bind)?;
-        endpoint.set_default_client_config(trust::tls()?);
-        match timeout(
-            Duration::from_secs(8),
-            endpoint.connect(addr, rd::TLS_NAME)?,
-        )
-        .await
-        {
-            Ok(Ok(connection)) => return Ok((endpoint, connection)),
-            Ok(Err(e)) => last = Some(format!("{addr}: {e}")),
-            Err(_) => last = Some(format!("no response from {addr} over UDP")),
-        }
-    }
-    bail!(
-        "{}",
-        last.unwrap_or_else(|| format!("no address for {host}"))
-    )
-}
-
-async fn reply(rx: &mut quinn::RecvStream) -> Result<Reply> {
-    match timeout(Duration::from_secs(15), receive(rx)).await?? {
-        Reply::Error(e) => bail!("server: {e}"),
-        other => Ok(other),
-    }
 }
 
 #[tokio::main]

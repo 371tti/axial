@@ -7,6 +7,7 @@ edition.workspace = true
 [workspace]
 default-members = [".", "crates/axial-ui"]
 members = [
+    "android/native",
     "crates/axial-config",
     "crates/axial-core",
     "crates/axial-desktop",

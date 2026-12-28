@@ -1,0 +1,37 @@
+<resources>
+    <string name="home_pcs">マイ PC</string>
+    <string name="home_empty">PC を追加して始めましょう</string>
+    <string name="home_intro">Axial が動いている PC を登録すると、ここからデスクトップを開けます。</string>
+    <string name="home_add">PC を追加</string>
+    <string name="home_help">PC 側の準備</string>
+    <string name="home_setup">1. 接続先の PC で Axial を起動し、端末で次のコマンドを実行します。alice は好きな登録名に置き換えてください。\n\naxial-rd-server passwd alice\n\n2. Axial の設定で「Remote access」を開き、サーバーをオンにして PC の待受 IP を指定します。\n\n3. このアプリで同じ IP と登録名を使って PC を追加します。初回は PC に表示される公開鍵の SHA-256 と照合してください。</string>
+    <string name="home_search">PC を検索</string>
+    <string name="home_no_results">該当する PC がありません</string>
+    <string name="home_edit">PC を編集</string>
+    <string name="home_close">閉じる</string>
+    <string name="home_more">%1$s のその他の操作</string>
+    <string name="home_forget">サーバーの鍵を削除</string>
+    <string name="home_remove">PC を削除</string>
+    <string name="home_confirm_remove">「%1$s」を一覧から削除しますか？ 保存済みのサーバーの鍵は残ります。</string>
+    <string name="home_save">保存</string>
+    <string name="home_host">ホスト名または IP アドレス</string>
+    <string name="home_host_error">ポート番号を含めずに入力してください</string>
+    <string name="home_user">RD ユーザー名</string>
+    <string name="home_user_error">半角英数字・ハイフン・下線で 32 文字以内</string>
+    <string name="home_name">表示名（任意）</string>
+    <string name="home_screen">画面</string>
+    <string name="home_new">新しい画面</string>
+    <string name="home_share">既存の画面</string>
+    <string name="home_viewport">共有する Viewport 名</string>
+    <string name="home_custom">カスタム</string>
+    <string name="home_width">幅（px）</string>
+    <string name="home_height">高さ（px）</string>
+    <string name="home_size_error">幅と高さは偶数で指定してください。大きすぎる場合は解像度を下げてください。</string>
+    <string name="home_view_only">閲覧のみ</string>
+    <string name="home_advanced">詳細設定</string>
+    <string name="home_port">UDP ポート</string>
+    <string name="home_bitrate">帯域上限（Mbps）</string>
+    <string name="home_fps">フレームレート上限（fps）</string>
+    <string name="home_default">空欄の場合は PC 側の設定を使います。</string>
+    <string name="home_range">%1$s の範囲で入力してください</string>
+</resources>

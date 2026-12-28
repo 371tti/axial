@@ -12,9 +12,9 @@ rustls.workspace = true
 rustls-webpki = "0.103"
 serde.workspace = true
 sha2 = "0.10"
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "net"] }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 # AV1 encode and decode require newer Vulkan headers than the renderer uses.
 ash = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
 ash-window = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
