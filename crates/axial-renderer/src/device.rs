@@ -96,6 +96,8 @@ pub(super) struct Scanout {
 }
 
 pub(super) struct Vulkan {
+    pub semaphore_fd: Option<ash::khr::external_semaphore_fd::Device>,
+    pub command_usage: vk::CommandBufferUsageFlags,
     pub instance: Rc<Instance>,
     pub device: ash::Device,
     pub queue: vk::Queue,
@@ -386,17 +388,27 @@ impl Gpu {
         let device = unsafe { instance.create_device(gpu, &info, None)? };
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
         let mut vk11 = vk::PhysicalDeviceVulkan11Properties::default();
-        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut vk11);
+        let mut driver = vk::PhysicalDeviceDriverProperties::default();
+        let mut props = vk::PhysicalDeviceProperties2::default()
+            .push_next(&mut vk11)
+            .push_next(&mut driver);
         unsafe { instance.get_physical_device_properties2(gpu, &mut props) };
+        let props = props.properties;
         eprintln!(
             "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={:?}",
-            self.name,
-            props.properties.vendor_id,
-            props.properties.device_id,
-            props.properties.driver_version,
-            self.render
+            self.name, props.vendor_id, props.device_id, props.driver_version, self.render
         );
+        // NVIDIA's proprietary driver spends much less CPU time resetting this
+        // buffer with SIMULTANEOUS_USE. We still wait for the fence before reuse.
+        let command_usage = if driver.driver_id == vk::DriverId::NVIDIA_PROPRIETARY {
+            vk::CommandBufferUsageFlags::SIMULTANEOUS_USE
+        } else {
+            vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT
+        };
         Ok(Rc::new(Vulkan {
+            command_usage,
+            semaphore_fd: (!import_formats.is_empty())
+                .then(|| ash::khr::external_semaphore_fd::Device::new(instance, &device)),
             instance: self.instance.clone(),
             device,
             queue,
@@ -406,7 +418,7 @@ impl Gpu {
             import_formats,
             capture_modifiers,
             render_device: self.render,
-            limits: props.properties.limits,
+            limits: props.limits,
             memory: self.memory,
             max_allocation_size: vk11.max_memory_allocation_size,
             allocations: Cell::new(0),

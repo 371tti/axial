@@ -221,7 +221,7 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
 fn list(draft: Draft, selected: Selection, page: Page) -> Div {
     let p = draft.get();
     let s = &p.shortcuts;
-    let mut list = div().flex().flex_col().gap(4_f32);
+    let mut list = column(4.);
     let add = |item: Item, icon, label: &str, detail: String, key: &str, restore: Option<Div>| {
         let mut button = row()
             .flex_none()
@@ -275,10 +275,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             )
     };
     let apps = |kind: Apps, icon, hint| {
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .gap(4_f32)
+        let mut rows = column(4.)
             .child(heading(
                 kind.title(),
                 Item::App(kind, None),
@@ -522,10 +519,7 @@ fn editor(draft: Draft, selected: Selection) -> Div {
     let action = signal(initial);
     let media = signal(media);
     let error = signal(String::new());
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(16_f32)
+    let mut body = column(16.)
         .w(528.)
         .p(24_f32)
         .child(div().text_size(22_f32).mb(6_f32).child(title));
@@ -541,11 +535,14 @@ fn editor(draft: Draft, selected: Selection) -> Div {
         );
     }
     if matches!(item, Item::Command(_)) {
-        let modes = [Action::Launch, Action::Media, Action::Unbind];
         body = body.child(group(
-            &["Launch", "Media", "Unbind"],
-            move |i| action.get() == modes[i],
-            move |i| action.set_if_changed(modes[i]),
+            [
+                (Action::Launch, "Launch"),
+                (Action::Media, "Media"),
+                (Action::Unbind, "Unbind"),
+            ],
+            move |mode| action.get() == mode,
+            move |mode| action.set_if_changed(mode),
         ));
     }
     let (label, hint) = match item {
@@ -575,24 +572,21 @@ fn editor(draft: Draft, selected: Selection) -> Div {
     let choices = presets(&item);
     body = body.child(dyn_view(move || match action.get() {
         Action::Media => group(
-            &MEDIA.map(|(_, label)| label),
-            move |i| media.get() == MEDIA[i].0,
-            move |i| media.set(MEDIA[i].0),
+            MEDIA,
+            move |key| media.get() == key,
+            move |key| media.set(key),
         ),
         Action::Unbind => div()
             .child("Disable the default action for this key. Remove the binding to restore it."),
         Action::Launch => {
-            let mut fields = div()
-                .flex()
-                .flex_col()
-                .gap(8_f32)
+            let mut fields = column(8.)
                 .child(outlined_text_field(command, TextFieldStyle::new().label(label)).w_full())
                 .child(caption(hint));
             if suggest {
                 fields = fields.child(suggestions(command, absolute));
             }
             if !choices.is_empty() {
-                let mut buttons = row().flex_wrap().gap(4_f32);
+                let mut buttons = wrap(4.);
                 for &(name, cmd) in &choices {
                     buttons =
                         buttons.child(text_button(name).on_click(move |_| command.set(cmd.into())));
@@ -681,13 +675,15 @@ fn presets(item: &Item) -> Vec<(&'static str, &'static str)> {
         }
         Item::Command(_) | Item::App(..) => return Vec::new(),
     };
-    let path = std::env::var_os("PATH").unwrap_or_default();
     apps.iter()
-        .filter(|(_, bin, _)| {
-            bin.is_empty() || std::env::split_paths(&path).any(|dir| executable(&dir.join(bin)))
-        })
+        .filter(|(_, bin, _)| bin.is_empty() || installed(bin))
         .map(|&(label, _, command)| (label, command))
         .collect()
+}
+
+pub(super) fn installed(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(bin))))
 }
 
 fn executable(path: &std::path::Path) -> bool {

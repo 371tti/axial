@@ -1,15 +1,18 @@
 mod blur;
+pub(super) mod replay;
+use super::frame::{DrawMode, scissor};
+use axial_core::damage::Unbounded;
 
 use std::{
     collections::HashMap,
-    mem::size_of,
     os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
     slice,
 };
 
-use super::damage::{Area, DrawMask, Region};
+use super::damage::{Area, DrawMask, Region, bounds};
 use ash::vk;
+use nix::poll::{PollFd, PollFlags, poll};
 use smallvec::SmallVec;
 
 use super::{
@@ -40,7 +43,7 @@ fn packed_copies(areas: impl Iterator<Item = Area>) -> SmallVec<[vk::BufferImage
     let mut offset = 0;
     areas
         .map(|part| {
-            let area = part.rect();
+            let area = scissor(part);
             let copy = copy_region(vk::Extent3D {
                 width: area.extent.width,
                 height: area.extent.height,
@@ -64,28 +67,85 @@ struct Draw<'a> {
     mask: DrawMask,
 }
 
-impl Renderer {
-    pub(super) fn nonlocal(&self, items: &[DrawItem]) -> Option<&'static str> {
-        items.iter().find_map(|item| {
-            if self.pipelines.get(item.shader.0).is_none_or(|p| !p.bounded) {
-                Some("shader")
-            } else if item
-                .transition
-                .is_some_and(|t| t.easing.y.iter().any(|y| !(0.0..=1.).contains(y)))
-            {
-                Some("transition")
-            } else {
-                None
-            }
-        })
+impl PushConstants {
+    fn bytes(&self) -> &[u8; 128] {
+        // The repr(C) shader ABI is exactly 32 initialized 32-bit words.
+        const { assert!(size_of::<Self>() == 128) };
+        unsafe { &*std::ptr::from_ref(self).cast() }
     }
+}
 
+impl Draw<'_> {
+    fn constants(&self, target: &RenderTarget, time: f32, uses_time: bool) -> PushConstants {
+        let item = self.item;
+        let (kind, color) = match &item.content {
+            Content::Solid(color) => (2, *color),
+            Content::Decoration(d) => (4, d.accent),
+            Content::Texture(texture, opacity) => (texture.format as u32, [*opacity; 4]),
+            Content::Blur(..) => (3, [1.; 4]),
+        };
+        let logical = target.logical_extent();
+        let mut push = PushConstants {
+            flags: kind
+                | ((target.rotation as u32) << 3)
+                | (((color[3] * 65535.).round() as u32) << 16),
+            rect: item.rect,
+            uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
+            uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
+            color,
+            viewport_time: [
+                logical[0] as f32,
+                logical[1] as f32,
+                if uses_time { time } else { 0. },
+                item.transition.map_or(1., |t| t.easing.t),
+            ],
+            parameters: item.parameters,
+            from_rect: item.transition.map_or(item.rect, |t| t.from),
+            easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
+            radii: 0,
+        };
+        if let Some(clip) = item.clip {
+            // Keep the push block at 128 bytes. Textures and blur need no
+            // tint, and window outlines need no grid phase or pitch.
+            if matches!(item.content, Content::Decoration(_)) {
+                push.parameters = clip.frame;
+            } else {
+                push.color = clip.frame;
+            }
+            // Four independent 8.2 px radii. Store the whole pixels in
+            // byte order and the fractional pairs above the clip bit.
+            push.flags |= 1 << 5;
+            for (i, radius) in clip.corners.into_iter().enumerate() {
+                let quarters = (radius * 4.).round() as u32;
+                push.radii |= (quarters >> 2) << (8 * i);
+                push.flags |= (quarters & 3) << (6 + 2 * i);
+            }
+        }
+        if let Content::Decoration(d) = &item.content {
+            // Guides already have their sampled screen rect. Reuse the
+            // geometry transition slots to keep the 128-byte push ABI.
+            push.from_rect = d.base;
+            push.easing_y = [d.amount, f32::from(d.active)];
+            push.viewport_time[2] = d.progress;
+            push.viewport_time[3] = d.motion_progress;
+        }
+        push
+    }
+}
+
+fn descriptor(view: vk::ImageView) -> vk::DescriptorImageInfo {
+    vk::DescriptorImageInfo::default()
+        .image_view(view)
+        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+}
+
+impl Renderer {
     pub(super) fn submit(
         &mut self,
         frame: Frame<'_>,
         time: f32,
         copy: Option<CopyTo>,
-    ) -> Result<u64> {
+    ) -> Result<()> {
         let id = frame.id;
         let items = frame.items;
         if self.in_flight.is_some() {
@@ -102,26 +162,54 @@ impl Renderer {
             self.vulkan.display.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
         let target_image = Rc::clone(&target.image);
         let device = &self.vulkan.device;
-        let cmd = self.command_buffer;
         let draw_calls;
         let started = frame.started;
-        let nonlocal = frame.nonlocal;
-        let front = frame.debug_front.map(|id| &self.targets[&id]);
-        let (redraw, marks) = frame.redraw(target, front, copy.is_some());
-        // Redraw is already in physical coordinates, including blur and debug marks.
+        let nonlocal = frame.changes.unbounded().map(|why| match why {
+            Unbounded::Transition => "transition",
+            Unbounded::Shader => "shader",
+        });
+        let partial = |front| {
+            let (redraw, marks, missing) = frame.redraw(target, front, copy.is_some());
+            let masks = frame.changes.draw_masks(&redraw);
+            (redraw, marks, masks, missing)
+        };
+        let (redraw, marks, masks, missing_pixels) = match frame.mode {
+            DrawMode::Normal => partial(None),
+            DrawMode::Damage(id) => partial(Some(
+                self.targets
+                    .get(&id)
+                    .ok_or("missing diagnostic render target")?,
+            )),
+            DrawMode::Full => (
+                Region::full(target.logical_extent()),
+                Vec::new(),
+                smallvec::smallvec![1; items.len()],
+                None,
+            ),
+        };
+        // Rotate only when emitting Vulkan scissors and transfers.
         let scanout_copy = target
             .scanout_copy
             .as_ref()
-            .filter(|_| !redraw.0.is_empty())
+            .filter(|_| !redraw.rects().is_empty())
             .cloned();
         let copying = copy.is_some() || scanout_copy.is_some();
-        let overlay = marks.as_deref().unwrap_or_default();
         let mut textures = Vec::new();
-        let mut draws = Vec::with_capacity(items.len() + overlay.len());
+        let mut draws = Vec::with_capacity(items.len() + marks.len());
         let mut slots = HashMap::new();
         let mut max_radius = 0;
         let mut aliases = Vec::new();
-        for (item_index, item) in items.iter().chain(overlay).enumerate() {
+        let scene = items.iter().zip(masks);
+        let debug = marks.iter().map(|mark| {
+            let mut mask = 0;
+            if let Some(rect) = bounds(target.logical_extent(), mark.rect) {
+                for (bit, area) in redraw.iter().enumerate() {
+                    mask |= DrawMask::from(rect.intersects(area)) << bit;
+                }
+            }
+            (mark, mask)
+        });
+        for (item, mask) in scene.chain(debug) {
             self.validate_item(item)?;
             let texture = match &item.content {
                 Content::Texture(t, _) => t,
@@ -131,7 +219,6 @@ impl Renderer {
             {
                 return Err("aliased DMA-BUF capture destination".into());
             }
-            let mask = frame.draw_mask(item_index, item, target, &redraw);
             if mask == 0 {
                 continue;
             }
@@ -165,92 +252,121 @@ impl Renderer {
         }
 
         let scratch = blur::prepare(&mut self.backdrop, &self.vulkan, target, max_radius)?;
-        let destination = match &copy {
-            Some(CopyTo::Dmabuf(dst, _)) => {
-                if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
-                    return Err("invalid DMA-BUF capture destination".into());
-                }
-                Some(
-                    dst.dmabuf
-                        .as_deref()
-                        .ok_or("capture destination has no DMA-BUF")?,
-                )
+        if let Some(CopyTo::Dmabuf(dst, _)) = &copy {
+            if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
+                return Err("invalid DMA-BUF capture destination".into());
             }
-            _ => None,
-        };
-        unsafe {
-            device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
-            let sets = self.descriptors(&textures, &self.backdrop[..scratch])?;
-            device.begin_command_buffer(
-                cmd,
-                &vk::CommandBufferBeginInfo::default()
-                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
-            )?;
-            if let Some(pool) = self.timestamps {
-                device.cmd_reset_query_pool(cmd, pool, 0, 2);
-                device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, pool, 0);
+            if dst.dmabuf.is_none() {
+                return Err("capture destination has no DMA-BUF".into());
             }
-            for texture in &textures {
-                if texture.dmabuf.is_some() {
-                    self.acquire_texture(texture);
-                } else {
-                    self.record_upload(texture);
-                }
-            }
-            self.acquire(target, foreign);
-            draw_calls = self.draw(target, &draws, sets.split_at(scratch), time, &redraw);
-            if copying {
-                self.prepare_copy(target);
-            }
-            if let Some(dst) = &scanout_copy {
-                self.copy_dmabuf(
-                    target,
-                    dst.handle,
-                    redraw.iter().map(Area::rect),
-                    target.layout != vk::ImageLayout::UNDEFINED,
-                );
-            }
-            match &copy {
-                Some(CopyTo::Host(buffer, region)) => self.copy_readback(target, buffer, region),
-                Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(
-                    target,
-                    dst.image.handle,
-                    area.iter().map(|a| target.rotate(a).rect()),
-                    true,
-                ),
-                None => {}
-            }
-            if foreign {
-                self.release(target, copying);
-            }
-            for texture in &textures {
-                if texture.dmabuf.is_some() {
-                    self.release_texture(texture);
-                }
-            }
-            if let Some(pool) = self.timestamps {
-                device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, pool, 1);
-            }
-            device.end_command_buffer(cmd)?;
-            device.reset_fences(&[self.fence])?;
         }
-        let recording = started.map(|start| start.elapsed());
-        let (mut sync_semaphores, waits) = self.prepare_dmabuf_sync(&textures, destination)?;
-        let command = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
-        let submit = vk::SubmitInfo2::default()
-            .command_buffer_infos(slice::from_ref(&command))
-            .wait_semaphore_infos(&waits);
-        if let Some(recording) = recording {
+        let key = if copying || scratch != 0 || textures.iter().any(|t| t.upload_pending()) {
+            None
+        } else {
+            self.replay_key(target, &draws, redraw.rects(), time)
+        };
+        let replayed = self.commands.select(key.as_ref());
+        if replayed {
+            draw_calls = draws.len();
+        } else {
+            let cmd = self.commands.buffer();
+            unsafe {
+                device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
+                let views: SmallVec<[_; 4]> = textures
+                    .iter()
+                    .map(|texture| descriptor(texture.image.view))
+                    .chain(
+                        self.backdrop[..scratch]
+                            .iter()
+                            .map(|image| descriptor(image.view)),
+                    )
+                    .collect();
+                self.commands.current().bind_images(
+                    device,
+                    self.descriptor_pool,
+                    self.descriptor_set_layout,
+                    &views,
+                )?;
+                let sets = &self.commands.sets()[..views.len()];
+                let mut usage = self.vulkan.command_usage;
+                if key.is_some() {
+                    usage &= !vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT;
+                }
+                device.begin_command_buffer(
+                    cmd,
+                    &vk::CommandBufferBeginInfo::default().flags(usage),
+                )?;
+                if let Some(pool) = self.timestamps {
+                    device.cmd_reset_query_pool(cmd, pool, 0, 2);
+                    device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, pool, 0);
+                }
+                for texture in &textures {
+                    if texture.dmabuf.is_some() {
+                        self.acquire_texture(texture);
+                    } else {
+                        self.record_upload(texture);
+                    }
+                }
+                self.acquire(target, foreign);
+                draw_calls =
+                    self.draw(target, &draws, sets.split_at(textures.len()), time, &redraw);
+                if copying {
+                    self.prepare_copy(target);
+                }
+                if let Some(dst) = &scanout_copy {
+                    self.copy_dmabuf(
+                        target,
+                        dst.handle,
+                        redraw.iter().map(|a| scissor(target.rotate(a))),
+                        target.layout != vk::ImageLayout::UNDEFINED,
+                    );
+                }
+                match &copy {
+                    Some(CopyTo::Host(buffer, region)) => {
+                        self.copy_readback(target, buffer, region)
+                    }
+                    Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(
+                        target,
+                        dst.image.handle,
+                        area.iter().map(|a| scissor(target.rotate(a))),
+                        true,
+                    ),
+                    None => {}
+                }
+                if foreign {
+                    self.release(target, copying);
+                }
+                for texture in &textures {
+                    if texture.dmabuf.is_some() {
+                        self.release_texture(texture);
+                    }
+                }
+                if let Some(pool) = self.timestamps {
+                    device.cmd_write_timestamp2(
+                        cmd,
+                        vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+                        pool,
+                        1,
+                    );
+                }
+                device.end_command_buffer(cmd)?;
+            }
+            self.commands.current().key = key;
+        }
+        let mut timing = started.map(|start| {
+            let recording = start.elapsed();
             let extent = target.image.extent;
             let pixels = u64::from(extent.width) * u64::from(extent.height);
             let redraw_pixels = redraw.iter().map(|r| r.pixels()).sum();
-            self.timing = Some(super::SubmissionTime {
+            super::SubmissionTime {
+                missing_pixels,
                 frame_id: self.next_frame_id,
                 recording,
                 redraw_pixels,
-                damage_rects: frame.damage_rects,
-                redraw_rects: redraw.0.len(),
+                damage_rects: frame.changes.damage_rects(),
+                redraw_rects: redraw.rects().len(),
                 draw_calls,
+                replayed,
                 full_redraw: (redraw_pixels == pixels).then(|| {
                     nonlocal.unwrap_or(if target.revision.is_none() {
                         "invalidated"
@@ -267,61 +383,72 @@ impl Renderer {
                     Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
                     None => 0,
                 },
-                submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
-            });
-        }
-        let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
-        // Device loss on submit must be treated as pending for resource lifetime.
-        let frame_id = self.next_frame_id;
-        if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            let target = self.targets.get_mut(&id).expect("submitted target");
-            target.layout = if foreign {
-                vk::ImageLayout::GENERAL
-            } else if copying {
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL
-            } else {
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
-            };
-            self.next_frame_id = self.next_frame_id.wrapping_add(1);
-            let readback = match copy {
-                Some(CopyTo::Host(buffer, regions)) => Some(Readback {
+                submitted: Default::default(),
+            }
+        });
+        let layout = if foreign {
+            vk::ImageLayout::GENERAL
+        } else if copying {
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+        } else {
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+        };
+        let (readback, destination) = match copy {
+            Some(CopyTo::Host(buffer, regions)) => (
+                Some(Readback {
                     buffer,
                     regions,
                     rotation: target.rotation,
-                    frame_id,
+                    frame_id: self.next_frame_id,
                 }),
-                Some(CopyTo::Dmabuf(dst, _)) => {
-                    textures.push(dst);
-                    None
-                }
-                None => None,
-            };
+                None,
+            ),
+            Some(CopyTo::Dmabuf(dst, _)) => (None, Some(dst)),
+            None => (None, None),
+        };
+        unsafe { device.reset_fences(&[self.fence])? };
+        let mut sync = SubmissionSync {
+            gpu: self.vulkan.clone(),
+            waits: Vec::new(),
+        };
+        let write = destination.as_ref().and_then(|dst| dst.dmabuf.as_deref());
+        sync.prepare_waits(&textures, write)?;
+        let command = vk::CommandBufferSubmitInfo::default().command_buffer(self.commands.buffer());
+        let submit = vk::SubmitInfo2::default()
+            .command_buffer_infos(slice::from_ref(&command))
+            .wait_semaphore_infos(&sync.waits);
+        if let Some(stats) = timing.as_mut() {
+            stats.submitted = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into();
+        }
+        let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
+        // Device loss on submit must be treated as pending for resource lifetime.
+        if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
+            self.targets.get_mut(&id).expect("submitted target").layout = layout;
+            self.next_frame_id = self.next_frame_id.wrapping_add(1);
             textures.extend(aliases);
+            textures.extend(destination);
             self.in_flight = Some(Submission {
                 target: id,
-                revision: Some(frame.revision),
+                revision: Some(frame.changes.revision()),
                 marks,
                 _image: target_image,
                 _scanout_copy: scanout_copy,
                 textures,
                 readback,
-                sync_semaphores,
+                _sync: sync,
             });
-        } else {
-            for semaphore in sync_semaphores.drain(..) {
-                unsafe { device.destroy_semaphore(semaphore, None) };
-            }
         }
         result?;
+        self.timing = timing;
         if let Some(waiter) = &mut self.waiter {
             waiter.arm()?;
         }
-        Ok(frame_id)
+        Ok(())
     }
 
     fn validate_item(&self, item: &DrawItem) -> Result<()> {
         let valid_rect = |r: [f32; 4]| r[2] > 0. && r[3] > 0. && r.into_iter().all(f32::is_finite);
-        if item.shader.0 >= self.pipelines.len()
+        if item.shader.index() >= self.pipelines.len()
             || !valid_rect(item.rect)
             || item
                 .clip
@@ -379,55 +506,10 @@ impl Renderer {
         }
     }
 
-    fn descriptors(
-        &self,
-        textures: &[TextureRef],
-        scratch: &[super::Image],
-    ) -> Result<Vec<vk::DescriptorSet>> {
-        if textures.is_empty() && scratch.is_empty() {
-            return Ok(Vec::new());
-        }
-        let device = &self.vulkan.device;
-        let layouts = vec![self.descriptor_set_layout; textures.len() + scratch.len()];
-        let sets = unsafe {
-            device.reset_descriptor_pool(
-                self.descriptor_pool,
-                vk::DescriptorPoolResetFlags::empty(),
-            )?;
-            device.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(self.descriptor_pool)
-                    .set_layouts(&layouts),
-            )?
-        };
-        let views: Vec<_> = scratch
-            .iter()
-            .chain(textures.iter().map(|t| t.image.as_ref()))
-            .map(|image| {
-                vk::DescriptorImageInfo::default()
-                    .image_view(image.view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-            })
-            .collect();
-        let writes: Vec<_> = sets
-            .iter()
-            .zip(&views)
-            .map(|(&set, image)| {
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                    .image_info(slice::from_ref(image))
-            })
-            .collect();
-        unsafe { device.update_descriptor_sets(&writes, &[]) };
-        Ok(sets)
-    }
-
     fn barrier(&self, barrier: vk::ImageMemoryBarrier2<'_>) {
         unsafe {
             self.vulkan.device.cmd_pipeline_barrier2(
-                self.command_buffer,
+                self.commands.buffer(),
                 &vk::DependencyInfo::default().image_memory_barriers(&[barrier]),
             );
         }
@@ -533,7 +615,7 @@ impl Renderer {
             .collect();
         unsafe {
             self.vulkan.device.cmd_copy_image(
-                self.command_buffer,
+                self.commands.buffer(),
                 target.image.handle,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 image,
@@ -628,14 +710,14 @@ impl Renderer {
         let device = &self.vulkan.device;
         unsafe {
             device.cmd_copy_image_to_buffer(
-                self.command_buffer,
+                self.commands.buffer(),
                 target.image.handle,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 buffer.handle,
                 &copies,
             );
             device.cmd_pipeline_barrier2(
-                self.command_buffer,
+                self.commands.buffer(),
                 &vk::DependencyInfo::default().buffer_memory_barriers(&[release]),
             );
         }
@@ -645,14 +727,14 @@ impl Renderer {
         &self,
         target: &RenderTarget,
         draws: &[Draw<'_>],
-        (scratch, sets): (&[vk::DescriptorSet], &[vk::DescriptorSet]),
+        (sets, scratch): (&[vk::DescriptorSet], &[vk::DescriptorSet]),
         time: f32,
         regions: &Region,
     ) -> usize {
         let Some(first) = regions.iter().next() else {
             return 0;
         };
-        let multi = regions.0.len() > 1;
+        let multi = regions.rects().len() > 1;
         let mut draw_calls = 0;
         let device = &self.vulkan.device;
         let extent = vk::Extent2D {
@@ -678,13 +760,13 @@ impl Renderer {
                 .render_area(if multi {
                     vk::Rect2D::default().extent(extent)
                 } else {
-                    first.rect()
+                    scissor(target.rotate(first))
                 })
                 .layer_count(1)
                 .color_attachments(std::slice::from_ref(&attachment));
-            device.cmd_begin_rendering(self.command_buffer, &rendering);
+            device.cmd_begin_rendering(self.commands.buffer(), &rendering);
             device.cmd_set_viewport(
-                self.command_buffer,
+                self.commands.buffer(),
                 0,
                 &[vk::Viewport {
                     x: 0.0,
@@ -700,10 +782,14 @@ impl Renderer {
             if multi {
                 let clear: SmallVec<[_; DrawMask::BITS as usize]> = regions
                     .iter()
-                    .map(|r| vk::ClearRect::default().rect(r.rect()).layer_count(1))
+                    .map(|r| {
+                        vk::ClearRect::default()
+                            .rect(scissor(target.rotate(r)))
+                            .layer_count(1)
+                    })
                     .collect();
                 device.cmd_clear_attachments(
-                    self.command_buffer,
+                    self.commands.buffer(),
                     &[vk::ClearAttachment::default()
                         .aspect_mask(vk::ImageAspectFlags::COLOR)
                         .clear_value(attachment.clear_value)],
@@ -712,56 +798,13 @@ impl Renderer {
             }
             for (index, redraw) in regions.iter().enumerate() {
                 let bit = 1 << index;
-                let area = redraw.rect();
-                device.cmd_set_scissor(self.command_buffer, 0, &[area]);
+                let redraw = target.rotate(redraw);
+                let area = scissor(redraw);
+                device.cmd_set_scissor(self.commands.buffer(), 0, &[area]);
                 for draw in draws.iter().filter(|draw| draw.mask & bit != 0) {
                     let item = draw.item;
-                    let (kind, color) = match &item.content {
-                        Content::Solid(color) => (2, *color),
-                        Content::Decoration(d) => (4, d.accent),
-                        Content::Texture(texture, opacity) => {
-                            (texture.format as u32, [*opacity; 4])
-                        }
-                        Content::Blur(..) => (3, [1.; 4]),
-                    };
-                    let pipeline = &self.pipelines[item.shader.0];
-                    let logical = target.logical_extent();
-                    let mut push = PushConstants {
-                        flags: kind
-                            | ((target.rotation as u32) << 3)
-                            | (((color[3] * 65535.).round() as u32) << 16),
-                        rect: item.rect,
-                        uv01: [item.uv[0][0], item.uv[0][1], item.uv[1][0], item.uv[1][1]],
-                        uv23: [item.uv[2][0], item.uv[2][1], item.uv[3][0], item.uv[3][1]],
-                        color,
-                        viewport_time: [
-                            logical.width as f32,
-                            logical.height as f32,
-                            if pipeline.uses_time { time } else { 0. },
-                            item.transition.map_or(1., |t| t.easing.t),
-                        ],
-                        parameters: item.parameters,
-                        from_rect: item.transition.map_or(item.rect, |t| t.from),
-                        easing_y: item.transition.map_or([0.; 2], |t| t.easing.y),
-                        radii: 0,
-                    };
-                    if let Some(clip) = item.clip {
-                        // Keep the push block at 128 bytes. Textures and blur need no
-                        // tint, and window outlines need no grid phase or pitch.
-                        if matches!(item.content, Content::Decoration(_)) {
-                            push.parameters = clip.frame;
-                        } else {
-                            push.color = clip.frame;
-                        }
-                        // Four independent 8.2 px radii. Store the whole pixels in
-                        // byte order and the fractional pairs above the clip bit.
-                        push.flags |= 1 << 5;
-                        for (i, radius) in clip.corners.into_iter().enumerate() {
-                            let quarters = (radius * 4.).round() as u32;
-                            push.radii |= (quarters >> 2) << (8 * i);
-                            push.flags |= (quarters & 3) << (6 + 2 * i);
-                        }
-                    }
+                    let pipeline = &self.pipelines[item.shader.index()];
+                    let mut push = draw.constants(target, time, pipeline.uses_time);
                     let (handle, set) = if let Content::Blur(_, radius) = item.content {
                         let input = if pipeline.bounded {
                             let Some(input) = target.backdrop_area(item, radius, redraw) else {
@@ -771,8 +814,8 @@ impl Renderer {
                         } else {
                             redraw
                         };
-                        device.cmd_end_rendering(self.command_buffer);
-                        self.snapshot(target, input.rect());
+                        device.cmd_end_rendering(self.commands.buffer());
+                        self.snapshot(target, scissor(input));
                         let set = self.filter_backdrop(
                             input,
                             radius,
@@ -780,22 +823,14 @@ impl Renderer {
                             &mut push,
                             &mut draw_calls,
                         );
-                        device.cmd_set_scissor(self.command_buffer, 0, &[area]);
+                        device.cmd_set_scissor(self.commands.buffer(), 0, &[area]);
                         let load = attachment.load_op(vk::AttachmentLoadOp::LOAD);
                         let resume = rendering.color_attachments(slice::from_ref(&load));
-                        device.cmd_begin_rendering(self.command_buffer, &resume);
+                        device.cmd_begin_rendering(self.commands.buffer(), &resume);
                         (self.blur_pipeline, set)
                     } else {
                         (pipeline.handle, sets[draw.slot])
                     };
-                    if let Content::Decoration(d) = &item.content {
-                        // Guides already have their sampled screen rect. Reuse the
-                        // geometry transition slots to keep the 128-byte push ABI.
-                        push.from_rect = d.base;
-                        push.easing_y = [d.amount, f32::from(d.active)];
-                        push.viewport_time[2] = d.progress;
-                        push.viewport_time[3] = d.motion_progress;
-                    }
                     self.bind_draw(handle, set);
                     let rects = item.rects();
                     for &rect in rects {
@@ -812,14 +847,14 @@ impl Renderer {
                     }
                 }
             }
-            device.cmd_end_rendering(self.command_buffer);
+            device.cmd_end_rendering(self.commands.buffer());
         }
         draw_calls
     }
 
     fn bind_draw(&self, pipeline: vk::Pipeline, set: vk::DescriptorSet) {
         let device = &self.vulkan.device;
-        let cmd = self.command_buffer;
+        let cmd = self.commands.buffer();
         let graphics = vk::PipelineBindPoint::GRAPHICS;
         unsafe {
             device.cmd_bind_pipeline(cmd, graphics, pipeline);
@@ -829,19 +864,15 @@ impl Renderer {
 
     fn draw_quad(&self, push: &PushConstants) {
         unsafe {
-            let bytes = slice::from_raw_parts(
-                (push as *const PushConstants).cast::<u8>(),
-                size_of::<PushConstants>(),
-            );
             let device = &self.vulkan.device;
             device.cmd_push_constants(
-                self.command_buffer,
+                self.commands.buffer(),
                 self.pipeline_layout,
                 vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
                 0,
-                bytes,
+                push.bytes(),
             );
-            device.cmd_draw(self.command_buffer, 6, 1, 0, 0);
+            device.cmd_draw(self.commands.buffer(), 6, 1, 0, 0);
         }
     }
 
@@ -883,13 +914,13 @@ impl Renderer {
             .size(vk::WHOLE_SIZE);
         unsafe {
             self.vulkan.device.cmd_pipeline_barrier2(
-                self.command_buffer,
+                self.commands.buffer(),
                 &vk::DependencyInfo::default()
                     .image_memory_barriers(std::slice::from_ref(&image_to_transfer))
                     .buffer_memory_barriers(std::slice::from_ref(&buffer_to_transfer)),
             );
             self.vulkan.device.cmd_copy_buffer_to_image(
-                self.command_buffer,
+                self.commands.buffer(),
                 staging.handle,
                 texture.image.handle,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
@@ -903,7 +934,7 @@ impl Renderer {
                 .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             self.vulkan.device.cmd_pipeline_barrier2(
-                self.command_buffer,
+                self.commands.buffer(),
                 &vk::DependencyInfo::default()
                     .image_memory_barriers(std::slice::from_ref(&to_sample)),
             );
@@ -937,57 +968,71 @@ impl Renderer {
                 .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT),
         );
     }
+}
 
-    fn prepare_dmabuf_sync(
-        &self,
+// Keep imported waits alive through submission, including device loss.
+pub(super) struct SubmissionSync {
+    gpu: Rc<super::Vulkan>,
+    waits: Vec<vk::SemaphoreSubmitInfo<'static>>,
+}
+
+impl Drop for SubmissionSync {
+    fn drop(&mut self) {
+        for info in &self.waits {
+            unsafe { self.gpu.device.destroy_semaphore(info.semaphore, None) };
+        }
+    }
+}
+
+impl SubmissionSync {
+    fn prepare_waits(
+        &mut self,
         textures: &[TextureRef],
         destination: Option<&dyn AsFd>,
-    ) -> Result<(Vec<vk::Semaphore>, Vec<vk::SemaphoreSubmitInfo<'static>>)> {
-        if destination.is_none() && !textures.iter().any(|texture| texture.dmabuf.is_some()) {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        let device = &self.vulkan.device;
-        let api = ash::khr::external_semaphore_fd::Device::new(&self.vulkan.instance.raw, device);
-        let mut semaphores = Vec::new();
-        let mut waits = Vec::new();
-        let build = (|| -> Result<()> {
-            let reads = textures
-                .iter()
-                .filter(|texture| !texture.explicit_sync)
-                .filter_map(|texture| texture.dmabuf.as_deref().map(|fd| (fd, 1)));
-            let write = destination.map(|fd| (fd, 2));
-            for (fd, flags) in reads.chain(write) {
-                let sync_fd = access_fence(fd.as_fd().as_raw_fd(), flags)?;
-                let semaphore =
-                    unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)? };
-                let import = vk::ImportSemaphoreFdInfoKHR::default()
+    ) -> Result<()> {
+        let reads = textures
+            .iter()
+            .filter(|texture| !texture.explicit_sync)
+            .filter_map(|texture| {
+                texture
+                    .dmabuf
+                    .as_deref()
+                    .map(|fd| (fd, 1, PollFlags::POLLIN))
+            });
+        let write = destination.map(|fd| (fd, 2, PollFlags::POLLOUT));
+        for (fd, flags, access) in reads.chain(write) {
+            // Linux DMA-BUF poll and EXPORT_SYNC_FILE observe the same fences.
+            // Snapshot each access at submission, never cache readiness across commits.
+            let mut fds = [PollFd::new(fd.as_fd(), access)];
+            poll(&mut fds, 0u8)?;
+            if fds[0].revents() == Some(access) {
+                continue;
+            }
+            let sync_fd = access_fence(fd.as_fd().as_raw_fd(), flags)?;
+            let api = self
+                .gpu
+                .semaphore_fd
+                .as_ref()
+                .expect("DMA-BUF import enabled");
+            let semaphore = unsafe {
+                self.gpu
+                    .device
+                    .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?
+            };
+            self.waits.push(
+                vk::SemaphoreSubmitInfo::default()
                     .semaphore(semaphore)
-                    .flags(vk::SemaphoreImportFlags::TEMPORARY)
-                    .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
-                    .fd(sync_fd.as_raw_fd());
-                if let Err(error) = unsafe { api.import_semaphore_fd(&import) } {
-                    unsafe { device.destroy_semaphore(semaphore, None) };
-                    return Err(error.into());
-                }
-                let _ = sync_fd.into_raw_fd();
-                semaphores.push(semaphore);
-                waits.push(
-                    vk::SemaphoreSubmitInfo::default()
-                        .semaphore(semaphore)
-                        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
-                );
-            }
-            Ok(())
-        })();
-        match build {
-            Ok(()) => Ok((semaphores, waits)),
-            Err(error) => {
-                for semaphore in semaphores {
-                    unsafe { device.destroy_semaphore(semaphore, None) };
-                }
-                Err(error)
-            }
+                    .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
+            );
+            let import = vk::ImportSemaphoreFdInfoKHR::default()
+                .semaphore(semaphore)
+                .flags(vk::SemaphoreImportFlags::TEMPORARY)
+                .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+                .fd(sync_fd.as_raw_fd());
+            unsafe { api.import_semaphore_fd(&import)? };
+            let _ = sync_fd.into_raw_fd();
         }
+        Ok(())
     }
 }
 

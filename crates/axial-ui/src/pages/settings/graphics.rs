@@ -7,14 +7,11 @@ use axial_config::{
 
 pub(super) fn section(draft: Draft) -> Div {
     let selected = signal(0);
-    div()
-        .flex()
-        .flex_col()
-        .gap(16_f32)
+    column(16.)
         .child(group(
-            &["Arrange displays", "GPU and startup"],
-            move |i| selected.get() == i,
-            move |i| selected.set(i),
+            [(0, "Arrange displays"), (1, "GPU and startup")],
+            move |tab| selected.get() == tab,
+            move |tab| selected.set(tab),
         ))
         .child(dyn_view(move || {
             if selected.get() == 0 {
@@ -29,9 +26,7 @@ fn startup(draft: Draft) -> Div {
     let refresh = signal(());
     div().child(dyn_view(move || {
         refresh.get();
-        let header = row()
-            .flex_wrap()
-            .gap(12_f32)
+        let header = wrap(12.)
             .child(restart_badge())
             .child(div().flex_1())
             .child(reset(draft, |p, _| p.gpu.is_some(), |p, _| p.gpu = None))
@@ -56,10 +51,7 @@ fn startup(draft: Draft) -> Div {
             }
         };
         let panels = panel_settings(draft, &ports);
-        div()
-            .flex()
-            .flex_col()
-            .gap(16_f32)
+        column(16.)
             .child(caption("Rendering GPU"))
             .child(card().child(header).child(device_list(draft, gpus)))
             .child(caption("Physical displays"))
@@ -74,7 +66,7 @@ fn discover() -> Result<DisplayChoices, Box<dyn std::error::Error>> {
 }
 
 fn device_list(draft: Draft, devices: Result<Vec<GpuChoice>, String>) -> Div {
-    let mut list = div().flex().flex_col().gap(6_f32);
+    let mut list = column(6.);
     let devices = match devices {
         Ok(devices) => devices,
         Err(error) => {
@@ -174,8 +166,8 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
     });
     div().child(dyn_view(move || {
         let names = selected.get();
-        let mut rows = div().flex().flex_col().gap(16_f32);
-        let mut header = row().flex_wrap().gap(12_f32);
+        let mut rows = column(16.);
+        let mut header = wrap(12.);
         if names.is_empty() {
             header = header.child(description(
                 "Automatic", "Use all connected displays. Changes apply after restart.",
@@ -201,7 +193,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             let port = ports.iter().find(|p| p.matches(name));
             let title = port.map_or(name, |p| &p.qualified);
             let role = if index == 0 { "Primary" } else { "Additional display" };
-            let mut line = row().flex_wrap().gap(8_f32).child(description(title, role));
+            let mut line = wrap(8.).child(description(title, role));
             if index != 0 {
                 line = line.child(text_button("Make primary").on_click(move |_| {
                     draft.change(|p| p.outputs[..=index].rotate_right(1));
@@ -237,35 +229,26 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
 }
 
 fn output(port: &Connector) -> OutputConfig {
-    OutputConfig {
-        connector: port.name.clone(),
-        hz: None,
-        origin: None,
-    }
+    OutputConfig::new(port.name.clone())
 }
 
 fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
-    let mut labels = vec!["Auto".to_string()];
-    let hz = port.refresh_rates.clone();
-    labels.extend(hz.iter().map(|rate| format!("{rate} Hz")));
-    let rates = signal(hz);
+    let rates = port.refresh_rates.clone();
+    let choices = std::iter::once((None, "Auto".to_owned())).chain(
+        rates
+            .iter()
+            .map(|&hz| (std::num::NonZeroU32::new(hz), format!("{hz} Hz"))),
+    );
     let selected = memo(move || draft.get().outputs.get(index).and_then(|o| o.hz));
-    let rate = move |i: usize| {
-        i.checked_sub(1)
-            .and_then(|j| std::num::NonZeroU32::new(rates.get()[j]))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(8_f32)
+    column(8.)
         .child(group(
-            &labels,
-            move |i| selected.get() == rate(i),
-            move |i| draft.change(|p| p.outputs[index].hz = rate(i)),
+            choices,
+            move |hz| selected.get() == hz,
+            move |hz| draft.change(|p| p.outputs[index].hz = hz),
         ))
         .child(dyn_view(move || {
             if let Some(hz) = selected.get()
-                && !rates.get().contains(&hz.get())
+                && !rates.contains(&hz.get())
             {
                 return div()
                     .dyn_style(|s| s.text_color(color_scheme().error))
@@ -278,7 +261,7 @@ fn rates(draft: Draft, index: usize, port: &Connector) -> Div {
 }
 
 fn origin(draft: Draft, index: usize) -> Div {
-    let line = row().flex_wrap().gap(10_f32).child(description(
+    let line = wrap(10.).child(description(
         "World origin",
         "Bottom-left of this Viewport in pixels.",
     ));
@@ -330,19 +313,16 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
     });
     div().child(dyn_view(move || {
         let (rotations, layouts) = names.get();
-        let mut panels = div().flex().flex_col().gap(16_f32);
+        let mut panels = column(16.);
         let mut list = card().child(description(
             "Initial rotation",
             "Clockwise at startup. A saved display layout takes precedence.",
         ));
-        let degrees = [0, 90, 180, 270];
         for port in &rotations {
             let name = signal(port.clone());
             let current = memo(move || draft.get().rotations.get(&name.get()).copied());
             list = list.child(
-                row()
-                    .gap(10_f32)
-                    .flex_wrap()
+                wrap(10.)
                     .child(div().flex_1().child(port.clone()))
                     .child(reset(
                         draft,
@@ -352,11 +332,11 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
                         },
                     ))
                     .child(group(
-                        &["0°", "90°", "180°", "270°"],
-                        move |i| current.get().unwrap_or_default() == degrees[i],
-                        move |i| {
+                        [(0,"0°"),(90,"90°"),(180,"180°"),(270,"270°")],
+                        move |degrees| current.get().unwrap_or_default() == degrees,
+                        move |degrees| {
                             draft.change(|p| {
-                                p.rotations.insert(name.get(), degrees[i]);
+                                p.rotations.insert(name.get(), degrees);
                             })
                         },
                     )),
@@ -373,20 +353,20 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
             "Auto uses the driver. Choose the panel's native order before rotation. V means vertical.",
         ));
         let orders = [
-            None, Some(Subpixel::Rgb), Some(Subpixel::Bgr),
-            Some(Subpixel::Vrgb), Some(Subpixel::Vbgr), Some(Subpixel::None),
+            (None,"Auto"), (Some(Subpixel::Rgb),"RGB"), (Some(Subpixel::Bgr),"BGR"),
+            (Some(Subpixel::Vrgb),"VRGB"), (Some(Subpixel::Vbgr),"VBGR"), (Some(Subpixel::None),"None"),
         ];
         for port in layouts {
             let name = signal(port.clone());
-            let order = memo(move || draft.get().subpixel.get(&name.get()).copied());
+            let current = memo(move || draft.get().subpixel.get(&name.get()).copied());
             pixels = pixels.child(
-                row().gap(10_f32).flex_wrap()
+                wrap(10.)
                     .child(div().flex_1().child(port))
                     .child(group(
-                        &["Auto", "RGB", "BGR", "VRGB", "VBGR", "None"],
-                        move |i| order.get() == orders[i],
-                        move |i| draft.change(|p| {
-                            if let Some(value) = orders[i] {
+                        orders,
+                        move |order| current.get() == order,
+                        move |order| draft.change(|p| {
+                            if let Some(value) = order {
                                 p.subpixel.insert(name.get(), value);
                             } else {
                                 p.subpixel.remove(&name.get());

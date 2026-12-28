@@ -232,15 +232,15 @@ fn covered(target: Rect, front: impl Iterator<Item = Rect>) -> bool {
     true
 }
 
-impl AxialWm {
+impl<S: Clone> AxialWm<S> {
     pub(super) fn reveal_window(
         &mut self,
-        desktop: &DesktopView,
+        desktop: &impl DesktopView,
         target: Rect,
         direction: Option<(usize, i8)>,
         out: &mut WmResponse,
     ) {
-        let view = self.viewport(desktop.viewport);
+        let view = self.viewport(desktop.viewport());
         let next = view.revealing(target, self.grid, direction);
         if view != next {
             self.start_view(desktop, out).rect = next;
@@ -278,14 +278,14 @@ impl AxialWm {
     pub(super) fn step(
         &mut self,
         step: Step,
-        desktop: &DesktopView,
+        desktop: &impl DesktopView,
         axis: usize,
         dir: i8,
         out: &mut WmResponse,
     ) {
         let grid = self.grid[axis];
         let unit = i64::from(dir) * i64::from(grid);
-        let view = self.viewport(desktop.viewport);
+        let view = self.viewport(desktop.viewport());
         let distance = |resize: Option<(usize, i8)>| {
             let targets = self
                 .neighbors(resize.map(|(i, _)| i))
@@ -305,7 +305,7 @@ impl AxialWm {
         match step {
             Step::Focus | Step::FocusVisible => {
                 let from = desktop
-                    .focused_window
+                    .focused_window()
                     .map_or(view, |id| self.window(id).rect);
                 if let Some(i) = self.focus_target(from, axis, dir, step == Step::FocusVisible) {
                     self.activate(
@@ -326,7 +326,7 @@ impl AxialWm {
                 } else {
                     unit
                 };
-                let carry = desktop.focused_window.filter(|_| step == Step::Carry);
+                let carry = desktop.focused_window().filter(|_| step == Step::Carry);
                 self.move_view(desktop, delta, carry, out);
             }
             Step::Swap => {
@@ -357,7 +357,7 @@ impl AxialWm {
                     return;
                 };
                 let Window { id, rect, .. } = self.windows[i];
-                let held = self.seats[desktop.seat]
+                let held = self.seats[desktop.seat()]
                     .key_edges
                     .get(&id)
                     .map_or(0, |e| e[axis]);
@@ -375,8 +375,8 @@ impl AxialWm {
                     .expect("resize target belongs to the desktop");
                 let next = geometry::resized(rect, axis, edge, delta, grid, limits.axis(axis));
                 if next != rect {
-                    self.place(id, next, resizing(false), out);
-                    self.seats[desktop.seat].key_edges.entry(id).or_default()[axis] = edge;
+                    self.windows[i].place(next, self.animation, resizing(false), out);
+                    self.seats[desktop.seat()].key_edges.entry(id).or_default()[axis] = edge;
                 }
             }
         }

@@ -90,19 +90,12 @@ fn badge(label: &'static str) -> Div {
 }
 
 fn description(label: impl Into<String>, hint: impl Into<String>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(4_f32)
-        .flex_1()
-        .min_w(164.)
-        .child(label.into())
-        .child(
-            div()
-                .text_size(13_f32)
-                .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
-                .child(hint.into()),
-        )
+    column(4.).flex_1().min_w(164.).child(label.into()).child(
+        div()
+            .text_size(13_f32)
+            .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
+            .child(hint.into()),
+    )
 }
 
 fn reset(
@@ -136,6 +129,14 @@ fn reset(
     }))
 }
 
+fn column(gap: f32) -> Div {
+    div().flex().flex_col().gap(gap)
+}
+
+fn wrap(gap: f32) -> Div {
+    row().flex_wrap().gap(gap)
+}
+
 fn card() -> Div {
     div()
         .flex()
@@ -162,14 +163,14 @@ fn dimensions(width: Div, height: Div) -> Div {
     row().gap(12_f32).child(width).child("×").child(height)
 }
 
-fn group(
-    labels: &[impl AsRef<str>],
-    selected: impl Fn(usize) -> bool + Copy + 'static,
-    choose: impl Fn(usize) + Copy + 'static,
+fn group<T: Copy + 'static>(
+    choices: impl IntoIterator<Item = (T, impl Into<String>)>,
+    selected: impl Fn(T) -> bool + Copy + 'static,
+    choose: impl Fn(T) + Copy + 'static,
 ) -> Div {
-    let mut buttons = row().flex_wrap().gap(3_f32);
-    for (i, label) in labels.iter().enumerate() {
-        let active = memo(move || selected(i));
+    let mut buttons = wrap(3.);
+    for (value, label) in choices {
+        let active = memo(move || selected(value));
         let item = row()
             .flex_none()
             .h(40.)
@@ -212,8 +213,8 @@ fn group(
                     .dyn_style(move |s| s.opacity(if active.get() { 1_f32 } else { 0_f32 }))
                     .child(sized_icon(icons::CHECK, 14.)),
             )
-            .child(label.as_ref().to_owned())
-            .on_click(move |_| choose(i));
+            .child(label.into())
+            .on_click(move |_| choose(value));
         buttons = buttons.child(item);
     }
     buttons
@@ -401,31 +402,23 @@ fn slider(
         .child(styled_slider(value, SliderStyle::new().range(range).track(6.0)).flex_1())
         .child(field)
         .children((!curve).then(|| div().w(48.).text_size(13_f32).child(unit)));
-    row().flex_wrap().gap(10_f32).child(name).child(controls)
+    wrap(10.).child(name).child(controls)
 }
 
 fn easing(draft: Draft) -> Div {
-    let presets = [
-        draft.defaults.get_untracked().animation.easing,
-        [0., 0., 1., 1.],
-        [0.42, 0., 1., 1.],
-        [0., 0., 0.58, 1.],
-        [0.42, 0., 0.58, 1.],
-        [0.34, 1.56, 0.64, 1.],
-    ];
     let presets = group(
-        &[
-            "Default",
-            "Linear",
-            "Ease in",
-            "Ease out",
-            "Ease in-out",
-            "Overshoot",
+        [
+            (draft.defaults.get_untracked().animation.easing, "Default"),
+            ([0., 0., 1., 1.], "Linear"),
+            ([0.42, 0., 1., 1.], "Ease in"),
+            ([0., 0., 0.58, 1.], "Ease out"),
+            ([0.42, 0., 0.58, 1.], "Ease in-out"),
+            ([0.34, 1.56, 0.64, 1.], "Overshoot"),
         ],
-        move |i| draft.get().animation.easing == presets[i],
-        move |i| draft.change(|p| p.animation.easing = presets[i]),
+        move |curve| draft.get().animation.easing == curve,
+        move |curve| draft.change(|p| p.animation.easing = curve),
     );
-    let mut sliders = div().flex().flex_col().gap(8_f32).flex_1().min_w(296.);
+    let mut sliders = column(8.).flex_1().min_w(296.);
     for (i, label) in ["X1", "Y1", "X2", "Y2"].into_iter().enumerate() {
         let scale = if i % 2 == 0 {
             Scale::CurveX
@@ -480,16 +473,11 @@ fn easing(draft: Draft) -> Div {
         |p| p.animation.duration_ms.into(),
         |p, v| p.animation.duration_ms = v as u16,
     );
-    div()
-        .flex()
-        .flex_col()
-        .gap(3_f32)
+    column(3.)
         .child(card().py(14_f32).rounded(10_f32).child(duration))
         .child(
             card().rounded(10_f32).child(
-                row()
-                    .flex_wrap()
-                    .gap(6_f32)
+                wrap(6.)
                     .child("Easing")
                     .child(reset)
                     .child(div().flex_1())
@@ -499,7 +487,7 @@ fn easing(draft: Draft) -> Div {
         .child(
             card()
                 .rounded(10_f32)
-                .child(row().gap(26_f32).flex_wrap().child(curve).child(sliders)),
+                .child(wrap(26.).child(curve).child(sliders)),
         )
 }
 
@@ -535,28 +523,35 @@ fn toggle(
 }
 
 fn viewport(draft: Draft) -> Div {
-    const SIZES: [[Length; 2]; 3] = [
-        [Length::Vw(50), Length::Vh(100)],
-        [Length::Vw(75), Length::Vh(100)],
-        [Length::Full; 2],
-    ];
     use axial_config::InitialPosition::{Avoid, Cascade, Center};
-    let positions = [Center, Cascade, Avoid];
     let position = group(
-        &["Center", "Cascade", "Avoid overlap"],
-        move |i| draft.get().initial_position == positions[i],
-        move |i| draft.change(|p| p.initial_position = positions[i]),
+        [
+            (Center, "Center"),
+            (Cascade, "Cascade"),
+            (Avoid, "Avoid overlap"),
+        ],
+        move |v| draft.get().initial_position == v,
+        move |v| draft.change(|p| p.initial_position = v),
     );
-    const RATES: [Option<u8>; 5] = [None, Some(0), Some(15), Some(30), Some(60)];
     let sizes = group(
-        &["Half", "Wide", "Full"],
-        move |i| draft.get().initial_size == SIZES[i],
-        move |i| draft.change(|p| p.initial_size = SIZES[i]),
+        [
+            ([Length::Vw(50), Length::Vh(100)], "Half"),
+            ([Length::Vw(75), Length::Vh(100)], "Wide"),
+            ([Length::Full; 2], "Full"),
+        ],
+        move |v| draft.get().initial_size == v,
+        move |v| draft.change(|p| p.initial_size = v),
     );
     let fps = group(
-        &["Normal", "Pause", "15", "30", "60"],
-        move |i| draft.get().thumbnail_fps == RATES[i],
-        move |i| draft.change(|p| p.thumbnail_fps = RATES[i]),
+        [
+            (None, "Normal"),
+            (Some(0), "Pause"),
+            (Some(15), "15"),
+            (Some(30), "30"),
+            (Some(60), "60"),
+        ],
+        move |v| draft.get().thumbnail_fps == v,
+        move |v| draft.change(|p| p.thumbnail_fps = v),
     );
     let size = move |axis: usize| {
         entry(
@@ -607,9 +602,7 @@ fn viewport(draft: Draft) -> Div {
         )
     };
     let grid = card().child(
-        row()
-            .flex_wrap()
-            .gap(12_f32)
+        wrap(12.)
             .child(value_label(
                 "Grid cell (px)",
                 reset(draft, |p, d| p.grid != d.grid, |p, d| p.grid = d.grid),
@@ -618,7 +611,7 @@ fn viewport(draft: Draft) -> Div {
             .child(div().flex_1())
             .child(restart_badge()),
     );
-    div().flex().flex_col().gap(14_f32).child(grid).child(
+    column(14.).child(grid).child(
         card()
             .child(slider(
                 draft,
@@ -635,9 +628,7 @@ fn viewport(draft: Draft) -> Div {
                 |p, v| p.animation.grid_opacity = (v / 100.) as f32,
             ))
             .child(
-                row()
-                    .gap(12_f32)
-                    .flex_wrap()
+                wrap(12.)
                     .child(value_label(
                         "New window",
                         reset(
@@ -657,9 +648,7 @@ fn viewport(draft: Draft) -> Div {
                     .child("Width × height in grid cells, px, vw, vh or full."),
             )
             .child(
-                row()
-                    .gap(12_f32)
-                    .flex_wrap()
+                wrap(12.)
                     .mt(10_f32)
                     .child(description(
                         "Placement",
@@ -673,9 +662,7 @@ fn viewport(draft: Draft) -> Div {
                     .child(position),
             )
             .child(
-                row()
-                    .gap(12_f32)
-                    .flex_wrap()
+                wrap(12.)
                     .mt(10_f32)
                     .child(value_label(
                         "Thumbnail FPS",
@@ -719,12 +706,14 @@ fn keyboard(draft: Draft) -> Div {
                 .dyn_style(|s| s.text_color(color_scheme().on_surface_variant))
                 .child("A rate of 0 turns off key repeat."),
         );
-    let methods = [Ime::Fcitx5, Ime::Ibus, Ime::Inherit];
+    let fcitx = if programs::installed("fcitx5") {
+        "Fcitx5"
+    } else {
+        "Fcitx5 (not found)"
+    };
     let input = card()
         .child(
-            row()
-                .gap(12_f32)
-                .flex_wrap()
+            wrap(12.)
                 .child(description(
                     "Input method",
                     "Input environment for applications launched by Axial",
@@ -733,14 +722,15 @@ fn keyboard(draft: Draft) -> Div {
                 .child(restart_badge()),
         )
         .child(group(
-            &["Fcitx5", "IBus", "Inherit"],
-            move |i| draft.get().ime == methods[i],
-            move |i| draft.change(|p| p.ime = methods[i]),
+            [
+                (Ime::Fcitx5, fcitx),
+                (Ime::Ibus, "IBus"),
+                (Ime::Inherit, "Inherit"),
+            ],
+            move |ime| draft.get().ime == ime,
+            move |ime| draft.change(|p| p.ime = ime),
         ));
-    div()
-        .flex()
-        .flex_col()
-        .gap(14_f32)
+    column(14.)
         .child(repeat)
         .child(input)
         .child(caption("Keyboard layout"))

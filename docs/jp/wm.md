@@ -79,54 +79,19 @@ Seat は Viewport への割り当てと Window へのフォーカスを別々に
 
 ## WM と Core の境界
 
+[Core のイベントと配置](../../crates/axial-core/src/wm.rs)は ID と値だけを使う。[WM の API](../../crates/axial-wm/src/api.rs) が必要とする `DesktopView` を [Runtime の Desktop](../../src/desktop.rs) が呼び出しごとに提供する。[起動処理](../../src/main.rs)で設定を検証し、解決済みの ShaderId を持つ WM を `runtime::run` に渡す。
+
 ```rust
-fn main() {
-    axial_core::run(AxialWm::new());
-}
-
-trait WindowManager {
-    fn update(
-        &mut self,
-        desktop: &DesktopView<'_>,
-        event: Event,
-    ) -> WmResponse;
-
-    fn layout(
-        &self,
-        desktop: &DesktopView<'_>,
-        now: Instant,
-    ) -> Layout;
+trait WindowManager<S> {
+    fn update(&mut self, desktop: &impl DesktopView<Snapshot = S>, event: Event) -> WmResponse;
+    fn layout(&self, desktop: &impl DesktopView<Snapshot = S>, now: Instant) -> Layout<S>;
+    // その他の操作は上記 API を参照。
 }
 ```
 
-`update` は WM 内部の状態を変更し、Runtime・Protocol に対する要求を返す。`layout` は現在の配置を生成する副作用のない処理とする。
-
-```rust
-struct WmResponse {
-    actions: Vec<Action>,
-    input: InputDisposition,
-}
-
-enum Action {
-    Focus(Option<WindowId>),
-    Configure(WindowId, ConfigureRequest),
-    Close(WindowId, CloseMode),
-    HoldClose(WindowId),
-    Redraw,
-}
-
-enum InputDisposition {
-    Forward,
-    Consume,
-}
-```
-
-これらの型は WM と Core の[内部インターフェイス](api.md)を示す。
-
-- WM は ID・値型・読み取り専用 View を使用する。
-- Wayland Object・Vulkan Handle・Runtime 内部への可変参照を公開しない。
-- WM 内部の配置変更を Command として表現する必要はない。
-- `DesktopView` は呼び出し時に構築し、長期保持しない。
+- `update` が WM の配置を変更する。`WmResponse` はまとめられる再描画要求、順番に実行する `Vec<Action>`、入力の扱いを別々に返す。起動・メディア操作・プロトコル要求は Runtime が実行する。
+- `layout` は指定時刻の配置を生成する。閉じるアニメーションだけは Window 消滅後も最後の画像を使う。WM は `WindowSnapshot<S>` の位置と寿命を管理し、画像を保持する `S` の中身は Runtime だけが解釈する。
+- 配置やフォーカスの問い合わせに使う `DesktopView` は保持しない。Wayland Object、Vulkan Handle、Runtime 内部への可変参照を WM に公開しない。
 - 入力の消費・転送は WL の Grab・Serial・Seat の規則に従う。転送済みの押下と解放の整合性を維持する。
 - Protocol 要求は対象 ID と状態を検証して適用する。
 

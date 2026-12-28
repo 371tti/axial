@@ -3,6 +3,7 @@ pub mod capture;
 
 use anyhow::{Context, Result, bail, ensure};
 use axial_management::control;
+pub use control::CameraCommand;
 use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg};
 use std::{
     env,
@@ -167,26 +168,40 @@ pub struct SeatInfo {
     pub focus: Option<u64>,
 }
 
-pub enum CameraCommand {
-    View([i64; 2]),
-    Pan([i64; 2]),
-    Zoom(f64),
+async fn exchange(
+    stream: &mut BufStream<tokio::net::UnixStream>,
+    mut cmd: String,
+) -> Result<String> {
+    ensure!(
+        cmd.len() < control::LINE_LIMIT && !cmd.contains(['\n', '\r']),
+        "expected a single short command"
+    );
+    cmd.push('\n');
+    stream.write_all(cmd.as_bytes()).await?;
+    stream.flush().await?;
+    let mut reply = String::new();
+    if stream.read_line(&mut reply).await? == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "seat connection closed",
+        )
+        .into());
+    }
+    let body = reply
+        .strip_prefix("OK ")
+        .with_context(|| format!("seat command rejected: {}", reply.trim_end()))?;
+    Ok(body.trim_end().to_owned())
 }
 
 impl Seat {
     pub async fn claim(owner: &str, view: &View) -> Result<Self> {
         check_name(owner)?;
-        let mut seat = Self {
-            name: owner.to_owned(),
-            stream: BufStream::new(
-                tokio::net::UnixStream::connect(socket("pool")?)
-                    .await
-                    .context("no spare seat socket")?,
-            ),
-            target: format!("target {} {}", view.id, view.generation),
-        };
-        let version = seat
-            .command("api".into())
+        let mut stream = BufStream::new(
+            tokio::net::UnixStream::connect(socket("pool")?)
+                .await
+                .context("no spare seat socket")?,
+        );
+        let version = exchange(&mut stream, "api".into())
             .await
             .context("cannot identify Axial Control API")?;
         ensure!(
@@ -194,38 +209,24 @@ impl Seat {
             "unsupported Axial Control API {version}, expected {}",
             control::VERSION
         );
-        seat.command(format!("claim {owner}"))
+        exchange(&mut stream, format!("claim {owner}"))
             .await
             .context("cannot claim seat; check the name and spare seat availability")?;
-        seat.command(format!("{} attach {}", seat.target, view.name))
-            .await?;
+        let mut seat = Self {
+            name: owner.to_owned(),
+            stream,
+            target: format!("target {} {}", view.id, view.generation),
+        };
+        seat.command(format!("attach {}", view.name)).await?;
         Ok(seat)
     }
 
-    async fn command(&mut self, mut cmd: String) -> Result<String> {
-        ensure!(
-            cmd.len() < control::LINE_LIMIT && !cmd.contains(['\n', '\r']),
-            "expected a single short command"
-        );
-        cmd.push('\n');
-        self.stream.write_all(cmd.as_bytes()).await?;
-        self.stream.flush().await?;
-        let mut reply = String::new();
-        if self.stream.read_line(&mut reply).await? == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "seat connection closed",
-            )
-            .into());
-        }
-        let body = reply
-            .strip_prefix("OK ")
-            .with_context(|| format!("seat command rejected: {}", reply.trim_end()))?;
-        Ok(body.trim_end().to_owned())
+    async fn command(&mut self, cmd: impl std::fmt::Display) -> Result<String> {
+        exchange(&mut self.stream, format!("{} {cmd}", self.target)).await
     }
 
     pub async fn info(&mut self) -> Result<SeatInfo> {
-        let reply = self.command(format!("{} info", self.target)).await?;
+        let reply = self.command("info").await?;
         let fields: Vec<_> = reply.split_ascii_whitespace().collect();
         let [_, _, x, y, left, bottom, scale, focus] = fields.as_slice() else {
             bail!("invalid seat info");
@@ -245,34 +246,28 @@ impl Seat {
             CameraCommand::Pan([x, y]) => format!("pan {x} {y}"),
             CameraCommand::Zoom(scale) => format!("zoom {scale}"),
         };
-        self.command(format!("{} {cmd}", self.target)).await?;
+        self.command(cmd).await?;
         self.info().await
     }
 
     pub async fn viewports(&mut self) -> Result<Vec<control::ViewportInfo>> {
-        let reply = self.command(format!("{} viewports", self.target)).await?;
+        let reply = self.command("viewports").await?;
         Ok(serde_json::from_str(&reply)?)
     }
 
     pub async fn windows(&mut self) -> Result<control::Windows> {
-        let reply = self.command(format!("{} windows", self.target)).await?;
+        let reply = self.command("windows").await?;
         Ok(serde_json::from_str(&reply)?)
     }
 
     pub async fn wmc(&mut self, command: &str) -> Result<control::WmcResult> {
-        let reply = self
-            .command(format!("{} wmc {command}", self.target))
-            .await?;
+        let reply = self.command(format!("wmc {command}")).await?;
         Ok(serde_json::from_str(&reply)?)
     }
 
     pub async fn text(&mut self, text: &str) -> Result<()> {
-        self.command(format!(
-            "{} text {}",
-            self.target,
-            serde_json::to_string(text)?
-        ))
-        .await?;
+        self.command(format!("text {}", serde_json::to_string(text)?))
+            .await?;
         Ok(())
     }
 
@@ -285,7 +280,7 @@ impl Seat {
             Input::Key(code, pressed) => format!("key {code} {}", state(pressed)),
             Input::Scroll(x, y) => format!("scroll {x} {y}"),
         };
-        self.command(format!("{} {cmd}", self.target)).await?;
+        self.command(cmd).await?;
         Ok(())
     }
 }

@@ -51,7 +51,7 @@ use super::{
 };
 mod children;
 use super::damage;
-pub(super) use children::ChildUpdate;
+use children::ChildUpdate;
 pub use children::surface_position;
 
 const MAX_SURFACES_PER_CLIENT: usize = 1024;
@@ -438,8 +438,7 @@ impl CompositorHandler for ProtocolState {
             let attrs = attrs.current();
             let mut changes = states.cached_state.get::<Changes>();
             let changes = changes.current();
-            self.child_updates
-                .extend(changes.children.drain(..).map(|(op, _)| op));
+            let children = mem::take(&mut changes.children);
             let previous = info.buffer.get();
             let buffer = changes.buffer.info(previous);
             // wl_surface.offset changes the cursor hotspot, including across
@@ -483,7 +482,7 @@ impl CompositorHandler for ProtocolState {
             info.buffer.set(buffer);
             let damage = mem::take(&mut changes.damage);
             if changed.is_empty() {
-                return Some((size, previous.is_some(), None));
+                return Some((size, previous.is_some(), None, children));
             }
             let regions = |region: Option<&RegionAttributes>| {
                 region
@@ -510,9 +509,9 @@ impl CompositorHandler for ProtocolState {
                 uv,
                 delta: changes.delta.take(),
             };
-            Some((size, previous.is_some(), Some(commit)))
+            Some((size, previous.is_some(), Some(commit), children))
         });
-        let Some((size, was_mapped, commit)) = result else {
+        let Some((size, was_mapped, commit, children)) = result else {
             return;
         };
         if self
@@ -521,6 +520,11 @@ impl CompositorHandler for ProtocolState {
             .is_some_and(|l| !l.validate(surface, size))
         {
             return;
+        }
+        // Restacking locks the parent again. Apply here, outside with_states,
+        // even when a fence released this commit after request dispatch.
+        for (op, _) in children {
+            op.apply();
         }
         if self.xdg_commit(surface, size.is_some(), was_mapped)
             && self.layer_commit(surface, size.is_some(), was_mapped)
@@ -723,7 +727,6 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             _ => {}
         }
         smithay::wayland::Dispatch2::request(data, state, client, surface, request, display, init);
-        state.apply_children(client, display, init);
     }
 
     fn destroyed(state: &mut Self, client: ClientId, surface: &WlSurface, data: &SurfaceUserData) {
@@ -901,6 +904,17 @@ impl WaylandControl {
         let frames = &mut self.frames[output];
         debug_assert!(frames.flipping.is_empty());
         mem::swap(&mut frames.flipping, &mut frames.submitted);
+    }
+
+    pub fn cancel_flip(&mut self, output: usize) {
+        Self::resolve(
+            &mut self.frames[output].flipping,
+            &self.state.outputs[output],
+            None,
+            Refresh::Unknown,
+            0,
+            Kind::empty(),
+        );
     }
 
     pub fn finish_flip(&mut self, output: usize, time: Duration, sequence: u32) {

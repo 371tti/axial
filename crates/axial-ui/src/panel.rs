@@ -12,7 +12,7 @@ use anti_webui::{
 };
 use axial_config::wmc::{Action, Config};
 use axial_management::command::{Candidate, complete_command, resolve};
-use axial_management::{Execution, Reply, State, WindowInfo};
+use axial_management::{Execution, PanelRequest, Reply, State, WindowInfo};
 use std::{io, rc::Rc, thread};
 
 type Error = Box<dyn std::error::Error>;
@@ -252,11 +252,14 @@ impl Panel {
         if !self.live {
             return;
         }
-        let request = Execution {
+        self.send(PanelRequest::Execute(Execution {
             revision: plan.revision,
             command: self.editor.with(|e| e.line.text.clone()),
             history_limit: self.config.with(|c| c.history_limit),
-        };
+        }));
+    }
+
+    fn send(self, request: PanelRequest) {
         match axial_management::send(io::stdout().lock(), &request) {
             Ok(()) => self.pending.set(true),
             Err(err) => self.error.set(Some(err.to_string())),
@@ -269,8 +272,11 @@ impl Panel {
         } else if self.info.get_untracked().is_some() {
             self.info.set(None);
             self.input.focus();
+        } else if self.live {
+            // Wait for the owner to release the Seat before restoring focus.
+            self.send(PanelRequest::Cancel);
         } else {
-            quit()
+            quit();
         }
     }
 

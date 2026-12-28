@@ -148,10 +148,7 @@ pub(super) fn section() -> Div {
     };
     request(None);
     let refresh = request.clone();
-    div()
-        .flex()
-        .flex_col()
-        .gap(12_f32)
+    column(12.)
         .child(
             row()
                 .gap(10_f32)
@@ -212,20 +209,20 @@ fn editor(
         )
     };
     let rotate = group(
-        &["0°", "90°", "180°", "270°"],
-        move |i| active.get().rotation as usize == i,
-        move |i| {
+        [(0, "0°"), (1, "90°"), (2, "180°"), (3, "270°")],
+        move |rotation| active.get().rotation == rotation,
+        move |rotation| {
             screens.update(|v| {
                 let index = selected.get();
                 let before = v[index].size();
-                v[index].rotation = i as u32;
+                v[index].rotation = rotation;
                 if before != v[index].size() {
                     v[index].position = snap(v, index, v[index].position, 0);
                 }
             })
         },
     );
-    let mut buttons = row().flex_wrap().gap(6_f32);
+    let mut buttons = wrap(6.);
     for (axis, label) in ["Row", "Column"].into_iter().enumerate() {
         buttons = buttons.child(text_button(label).on_click(move |_| {
             screens.update(|v| {
@@ -239,9 +236,7 @@ fn editor(
     }
     let controls = card()
         .child(
-            row()
-                .flex_wrap()
-                .gap(12_f32)
+            wrap(12.)
                 .child(div().flex_1().min_w(172.).child(text(move || {
                     let d = active.get();
                     let [w, h] = d.size();
@@ -250,9 +245,7 @@ fn editor(
                 .child(rotate),
         )
         .child(
-            row()
-                .gap(10_f32)
-                .flex_wrap()
+            wrap(10.)
                 .child(description(
                     "Position",
                     "Top left in pixels. Left and up are negative.",
@@ -276,14 +269,11 @@ fn editor(
             )
             .on_click(move |_| apply(screens.get())),
         );
-    div()
-        .flex()
-        .flex_col()
-        .gap(12_f32)
+    column(12.)
         .child(canvas(screens, selected))
         .child(controls)
         .child(
-            row().gap(12_f32).flex_wrap().child(
+            wrap(12.).child(
                 div()
                     .flex_1()
                     .text_size(13_f32)
@@ -490,7 +480,7 @@ mod tests {
                 "display management stalled"
             );
             server.accept(&listener, |_| None)?;
-            server.dispatch();
+            server.dispatch()?;
             server.flush()?;
             thread::sleep(Duration::from_millis(1));
         }

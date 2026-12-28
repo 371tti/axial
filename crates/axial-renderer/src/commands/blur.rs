@@ -111,14 +111,14 @@ impl Renderer {
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::STORE);
         let rendering = vk::RenderingInfo::default()
-            .render_area(dest.rect())
+            .render_area(super::scissor(dest))
             .layer_count(1)
             .color_attachments(std::slice::from_ref(&attachment));
         let device = &self.vulkan.device;
-        let cmd = self.command_buffer;
+        let cmd = self.commands.buffer();
         unsafe {
             device.cmd_begin_rendering(cmd, &rendering);
-            device.cmd_set_scissor(cmd, 0, &[dest.rect()]);
+            device.cmd_set_scissor(cmd, 0, &[super::scissor(dest)]);
             self.bind_draw(self.blur_pipeline, source);
             // Keep the output viewport. The scissor limits this unit quad to the reduced region.
             self.draw_quad(&PushConstants {

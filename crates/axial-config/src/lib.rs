@@ -34,6 +34,16 @@ pub struct OutputConfig {
     pub origin: Option<[i64; 2]>,
 }
 
+impl OutputConfig {
+    pub fn new(connector: String) -> Self {
+        Self {
+            connector,
+            hz: None,
+            origin: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Ime {

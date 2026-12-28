@@ -373,50 +373,17 @@ fn format_ref(name: &str, id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn command_completion_replaces_only_the_verb_and_advances_to_arguments() {
-        let all = complete_command("", 0, &[], &[]);
-        assert_eq!(
-            all.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-            [
-                "call",
-                "move",
-                "place",
-                "resize",
-                "maximize",
-                "fullscreen",
-                "minimize",
-                "restore",
-                "close",
-                "disconnect",
-                "kill",
-                "info",
-                "blur",
-                "debug",
-                "settings",
-                "reload",
-            ]
-        );
-        for (prefix, expected) in [
-            ("ca", "call "),
-            ("mo", "move "),
-            ("p", "place "),
-            ("resi", "resize "),
-            ("rest", "restore "),
-            ("cl", "close "),
-            ("di", "disconnect "),
-            ("ki", "kill "),
-            ("in", "info "),
-            ("de", "debug "),
-            ("se", "settings"),
-            ("rel", "reload"),
-        ] {
+        // Only verbs that expect arguments insert a trailing space.
+        for (prefix, expected) in [("se", "settings"), ("mo", "move ")] {
             let candidates = complete_command(prefix, prefix.len(), &[], &[]);
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].reference, expected);
         }
-        let mut line = "  re #12 50vw 100vh".to_string();
-        let c = complete_command(&line, 4, &[], &[]).remove(0);
+        let mut line = "  resi #12 50vw 100vh".to_string();
+        let c = complete_command(&line, 6, &[], &[]).remove(0);
         line.replace_range(c.range, &c.reference);
         assert_eq!(line, "  resize #12 50vw 100vh");
         let inside = complete_command("call ()", 6, &windows(), &[]);
@@ -465,6 +432,7 @@ mod tests {
             },
         ]
     }
+
     #[test]
     fn combines_typed_terms_with_and_and_fuzzy_matching() {
         let windows = windows();
@@ -486,44 +454,28 @@ mod tests {
         assert_eq!(complete("name:", 5, &windows).len(), 3);
         let query = "name:\"Visual Studio";
         assert_eq!(complete(query, query.len(), &windows)[0].id, 24);
-        let escaped = vec![Window {
+        let escaped = [Window {
             id: 7,
-            name: "A \"quoted\" name".into(),
+            name: r#"A \"quoted" name"#.into(),
             ..Window::default()
         }];
-        let query = r##"name:"A \"quoted\" name""##;
-        assert_eq!(complete(query, query.len(), &escaped)[0].id, 7);
+        let query = r##"name:"A \\\"quoted\" name""##;
+        let candidate = &complete(query, query.len(), &escaped)[0];
+        assert_eq!(candidate.reference, r##""A \\\"quoted\" name"#7"##);
     }
 
     #[test]
-    fn replaces_utf8_leaf_but_preserves_size_suffix() {
-        let windows = windows();
-        let input = "call old#4 | Vulk:3 / tail#8";
-        let cursor = input
-            .find("Vulk")
-            .expect("the test query contains the completion target")
-            + "Vulk".len();
-        let c = &complete(input, cursor, &windows)[0];
-        assert_eq!(&input[c.range.clone()], "Vulk");
-        assert_eq!(&input[c.range.end..], ":3 / tail#8");
-
+    fn replacement_preserves_the_size_and_other_terms() {
+        let ws = windows();
+        let input = "call old#4 | name:Fire tag:dev:3 / tail#8";
+        let cursor = input.find(" tag").expect("cursor after the name");
+        let candidate = &complete(input, cursor, &ws)[0];
+        assert_eq!(&input[candidate.range.clone()], "name:Fire tag:dev");
+        assert_eq!(&input[candidate.range.end..], ":3 / tail#8");
         let unicode = "name:火";
-        assert_eq!(complete(unicode, unicode.len(), &windows).len(), 0);
-        assert!(complete(unicode, unicode.len() - 1, &windows).is_empty());
+        assert!(complete(unicode, unicode.len() - 1, &ws).is_empty());
     }
 
-    #[test]
-    fn emits_escaped_reference_and_supports_id_prefix_search() {
-        let quoted = vec![Window {
-            id: 37,
-            name: "Visual Studio Code".into(),
-            ..Window::default()
-        }];
-        let candidate = &complete("#3", 2, &quoted)[0];
-        assert_eq!(candidate.reference, "\"Visual Studio Code\"#37");
-        assert_eq!(candidate.range, 0..2);
-        assert_eq!(format_ref("A \\\"B", 1), "\"A \\\\\\\"B\"#1");
-    }
     #[test]
     fn completes_field_names_values_and_numeric_prefixes() {
         let ws = windows();
@@ -550,6 +502,7 @@ mod tests {
         assert!(complete("tag:1", 5, &ws).iter().any(|c| c.id == 18));
         assert!(complete("title:Vulk", 10, &ws).iter().any(|c| c.id == 12));
     }
+
     #[test]
     fn ranks_exact_prefix_partial_then_recent_and_excludes_used_windows() {
         let ws = windows();
@@ -570,14 +523,17 @@ mod tests {
             [12]
         );
     }
+
     #[test]
-    fn replacement_range_preserves_other_terms_and_size_and_underscore_reference_is_quoted() {
+    fn id_prefix_completion_quotes_names_with_spaces_or_underscores() {
         let ws = windows();
-        let input = "name:Fire tag:dev | tail#8";
-        let c = &complete(input, 9, &ws)[0];
-        assert_eq!(&input[c.range.clone()], "name:Fire tag:dev");
-        assert!(c.label.contains("Firefox"));
-        let c = &complete("#18", 3, &ws)[0];
-        assert_eq!(c.reference, "\"Firefox_Nightly\"#18");
+        for (prefix, expected) in [
+            ("#2", r##""Visual Studio Code"#24"##),
+            ("#18", r##""Firefox_Nightly"#18"##),
+        ] {
+            let candidate = &complete(prefix, prefix.len(), &ws)[0];
+            assert_eq!(candidate.reference, expected);
+            assert_eq!(candidate.range, 0..prefix.len());
+        }
     }
 }

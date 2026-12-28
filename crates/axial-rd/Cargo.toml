@@ -1,0 +1,32 @@
+[package]
+name = "axial-rd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+quinn.workspace = true
+raw-window-handle = { version = "0.6", features = ["std"] }
+rustls.workspace = true
+rustls-webpki = "0.103"
+serde.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(not(windows))'.dependencies]
+# AV1 encode and decode require newer Vulkan headers than the renderer uses.
+ash = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
+ash-window = { git = "https://github.com/ash-rs/ash", rev = "262b731dca440eba411f2abd70cbfc3c7edec0d2" }
+
+[target.'cfg(windows)'.dependencies]
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+] }
+
+[lints]
+workspace = true

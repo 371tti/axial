@@ -3,7 +3,7 @@ mod capture;
 mod desktop;
 
 use anyhow::{Context, Result, ensure};
-use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, receive, send};
+use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, receive, send};
 use clap::{Parser, Subcommand};
 use quinn::{Connection, Endpoint};
 use serde::Deserialize;
@@ -337,7 +337,7 @@ async fn main() -> Result<()> {
         "first run axial-rd-server passwd USER"
     );
     desktop::list()?;
-    axial_rd_video::Encoder::check()?;
+    axial_rd::Encoder::check()?;
     let endpoint = Endpoint::server(account::tls(&dir)?, (address, config.port).into())?;
     println!("Axial RD listening on {}", endpoint.local_addr()?);
     let server = Arc::new(Server {

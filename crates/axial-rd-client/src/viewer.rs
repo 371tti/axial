@@ -1,7 +1,7 @@
 use crate::{grab::Grab, input::Input};
 use anyhow::{Context, Result, bail};
-use axial_rd_protocol::{Control, Reply, receive, send, video};
-use axial_rd_video::Presenter;
+use axial_rd::Presenter;
+use axial_rd::protocol::{Control, Reply, receive, send, video};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -64,7 +64,7 @@ impl Display {
     pub fn size(&self) -> Result<[u32; 2]> {
         let size = self.monitor.size();
         let extent = [size.width & !1, size.height & !1];
-        axial_rd_video::validate_extent(extent)
+        axial_rd::validate_extent(extent)
             .context("display size unsupported, specify a smaller --size WIDTHxHEIGHT")?;
         Ok(extent)
     }
@@ -353,7 +353,7 @@ async fn frames(
                 check.reset();
                 if let Some((id,bytes))=decoder.push(&data?)?{
                     if stats {
-                        let (q, sct, ibc) = axial_rd_video::frame_stats(&bytes)?;
+                        let (q, sct, ibc) = axial_rd::frame_stats(&bytes)?;
                         q_sum += u64::from(q);
                         screen += u64::from(sct);
                         intrabc += u64::from(ibc);

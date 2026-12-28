@@ -25,7 +25,7 @@ Wayland app ── xdg + wl_surface ───┤
                                    ↓
                           WL   プロトコル処理
                                    ↓
-                          Core WindowId + Surface ↔ WM 配置
+                          Runtime WindowId + Surface ↔ WM 配置
                                    ↓
                               描画・入力判定
 ```
@@ -33,10 +33,10 @@ Wayland app ── xdg + wl_surface ───┤
 | 所有者 | 決めること |
 |---|---|
 | `axial-wl` | Xwayland の接続、XWM、XID と Surface の対応、X11 に公開する出力と入力機器、プロトコルへの応答 |
-| `axial-core` | セッション内の WindowId、起動元 Seat の解決、マップ中の Surface と Texture、既存の描画・入力経路への接続 |
+| `axial` の Runtime | セッション内の WindowId、起動元 Seat の解決、マップ中の Surface と Texture、既存の描画・入力経路への接続 |
 | `axial-wm` | World の目標 Rect、順序、フォーカス方針、サイズ制約、最大化・全画面・復元 |
 
-[Desktop の Window 表](../../crates/axial-core/src/desktop.rs)は XDG と X11 の両方を `Toplevel` として保持する。X11 は関連付け解除後の後始末にも使うため、対応する `WlSurface` を保持する。描画、ヒットテスト、WMC、Shell、RD、MCP で同じ配置とバッファを使う。
+[Desktop の Window 表](../../src/desktop.rs)は XDG と X11 の両方を `Toplevel` として保持する。X11 は関連付け解除後の後始末にも使うため、対応する `WlSurface` を保持する。描画、ヒットテスト、WMC、Shell、RD、MCP で同じ配置とバッファを使う。
 
 ## X11 に見せる画面
 
@@ -92,7 +92,7 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 
 GTK 3 の画像転送（INCR）では InputOnly Window のプロパティ削除を監視する。配色の変更時は XSettings の `Net/ThemeName` を更新し、次の X11 操作を待たずに送信する。
 
-`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)と [Seat 判定の追加](../../packaging/patches/smithay-selection.patch)を適用する。Cargo の共有キャッシュは変更しない。
+`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)、[Seat 判定の追加](../../packaging/patches/smithay-selection.patch)、[同期した子 Surface の修正](../../packaging/patches/smithay-subsurface.patch)を適用する。Cargo の共有キャッシュは変更しない。
 
 直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 
@@ -102,7 +102,7 @@ python3 packaging/cargo.py build --locked -p axial -p axial-ui
 
 ### 日本語入力
 
-[アプリ起動時の IME 設定](../../crates/axial-core/src/runtime/clients.rs)を共通で使う。Wayland アプリは従来の [Seat ごとの IME](wayland.md#ime-seat) を維持する。X11 アプリには GTK・Qt の入力モジュールと XIM を利用できる環境を渡す。
+[アプリ起動時の IME 設定](../../src/runtime/clients.rs)を共通で使う。Wayland アプリは従来の [Seat ごとの IME](wayland.md#ime-seat) を維持する。X11 アプリには GTK・Qt の入力モジュールと XIM を利用できる環境を渡す。
 
 - `ime: fcitx5` では `XMODIFIERS=@im=fcitx` を設定する。専用 D-Bus では起動時の DISPLAY を使う。共有バスでは XWM の準備後に [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) で接続し、他の接続を維持する。
 - `ime: ibus` では `XMODIFIERS=@im=ibus` を使い、`ime: inherit` では入力設定を継承する。直接起動と専用 D-Bus 経由の起動で DISPLAY と IME 設定を揃える。
@@ -112,7 +112,7 @@ python3 packaging/cargo.py build --locked -p axial -p axial-ui
 
 - `xwayland: false` では起動しない。有効時は [XWayland::spawn](https://github.com/Smithay/smithay/blob/d54371145b17a8408d28ba9948af90f2887a9e36/src/xwayland/xserver.rs) が待受ソケットを確保する。起動時にアプリと専用 D-Bus へ DISPLAY を渡し、Ready を待つ間も Wayland の処理を続ける。
 - [WaylandControl](../../crates/axial-wl/src/wayland.rs) は返された Client を dispatch 対象に登録する。Smithay の `XWaylandClientData` の compositor state を使い、Axial の接続別上限と配送情報は user data から参照する。通常の接続と共通の参照箇所で解決し、専用接続だけに XWayland Shell を許可する。
-- Ready で `X11Wm::start_wm` を呼ぶ。WL 内の `EventLoop<ProtocolState>` の FD を Core の `EventLoop<Runtime<W>>` で監視し、通知時だけ同じスレッドで待ち時間ゼロで dispatch する。
+- Ready で `X11Wm::start_wm` を呼ぶ。WL 内の `EventLoop<ProtocolState>` の FD を Runtime の `EventLoop<Runtime<W>>` で監視し、通知時だけ同じスレッドで待ち時間ゼロで dispatch する。
 - 起動失敗は理由を通知し、Wayland の起動を続ける。Xwayland が終了したら当該 XWM のイベントソース、入力経路、Window だけを片付ける。Xwayland の再起動には再ログインが必要。
 
 ## 初版の合格条件

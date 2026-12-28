@@ -1,4 +1,4 @@
-use axial_core::Appearance;
+use axial_config::appearance::Appearance;
 use axial_management::Palette;
 
 fn linear(v: f64) -> f32 {

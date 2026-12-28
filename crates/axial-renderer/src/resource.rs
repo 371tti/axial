@@ -326,6 +326,12 @@ pub(super) struct Upload {
     pub written: usize,
 }
 
+#[derive(Clone, Copy)]
+enum StagingWrite {
+    Packed(usize),
+    Patch { offset: usize, block: Area },
+}
+
 impl Upload {
     pub(super) fn stage(
         gpu: &Rc<Vulkan>,
@@ -338,8 +344,8 @@ impl Upload {
             Some(buffer) => buffer,
             None => Buffer::new(gpu, written, vk::BufferUsageFlags::TRANSFER_SRC)?,
         };
+        buffer.write(StagingWrite::Packed(0), &areas, fill)?;
         buffer.len = written;
-        buffer.write(0, written, |dst| fill(&areas.0, dst))?;
         Ok(Self {
             buffer,
             areas,
@@ -347,27 +353,22 @@ impl Upload {
         })
     }
 
-    // Preserve the packed offsets of unsubmitted pixels. A partial overlap
-    // or a full list requires packing the merged region again.
-    fn patch(&self, damage: &Region) -> Option<(usize, usize)> {
-        let [rect] = damage.0.as_slice() else {
-            return None;
-        };
-        let len = Area(*rect).pixels() as usize * 4;
+    // Keep the offsets of pending pixels stable. Repack only when the new
+    // rectangles cross a block boundary or cannot be appended together.
+    fn destination(&self, damage: &Region) -> Option<StagingWrite> {
         let mut offset = 0;
-        for area in self.areas.iter() {
-            if area.0 == *rect {
-                return Some((offset, len));
+        for block in self.areas.iter() {
+            if damage.iter().any(|a| block.intersects(a)) {
+                return damage
+                    .iter()
+                    .all(|a| block.union(a) == block)
+                    .then_some(StagingWrite::Patch { offset, block });
             }
-            if area.intersects(Area(*rect)) {
-                return None;
-            }
-            offset += area.pixels() as usize * 4;
+            offset += block.pixels() as usize * 4;
         }
-        if self.areas.0.len() == COPY_RECTS || offset + len > self.buffer.capacity {
-            return None;
-        }
-        Some((offset, len))
+        (self.areas.rects().len() + damage.rects().len() <= COPY_RECTS
+            && offset + damage.byte_len() <= self.buffer.capacity)
+            .then_some(StagingWrite::Packed(offset))
     }
 }
 
@@ -379,20 +380,20 @@ impl Renderer {
         fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<()> {
         if let Some(upload) = pending
-            && let Some((offset, len)) = upload.patch(damage)
+            && let Some(target) = upload.destination(damage)
         {
-            upload
-                .buffer
-                .write(offset, len, |dst| fill(&damage.0, dst))?;
-            if offset == upload.buffer.len {
-                upload.areas.0.extend_from_slice(&damage.0);
-                upload.buffer.len += len;
+            upload.buffer.write(target, damage, fill)?;
+            upload.written = damage.byte_len();
+            if let StagingWrite::Packed(_) = target {
+                for area in damage.iter() {
+                    upload.areas.append_disjoint(area);
+                }
+                upload.buffer.len += upload.written;
             }
-            upload.written = len;
         } else {
             let mut areas = damage.clone();
             if let Some(old) = pending {
-                areas.extend_copy(&old.areas.0);
+                areas.extend_copy(old.areas.rects());
             }
             let upload = Upload::stage(&self.vulkan, self.spare_staging.take(), areas, fill)?;
             self.recycle_upload(pending.replace(upload));
@@ -422,9 +423,15 @@ impl Buffer {
             capacity: len,
             len,
         };
+        // Staging writes must have no fallible flush after replacing pending pixels.
+        // Readback still prefers cached memory, even when it requires invalidation.
+        let mut flags = vk::MemoryPropertyFlags::HOST_VISIBLE;
+        if usage.contains(vk::BufferUsageFlags::TRANSFER_SRC) {
+            flags |= vk::MemoryPropertyFlags::HOST_COHERENT;
+        }
         buffer.memory.allocate(
             unsafe { device.get_buffer_memory_requirements(buffer.handle) },
-            vk::MemoryPropertyFlags::HOST_VISIBLE,
+            flags,
             vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle),
             None,
         )?;
@@ -464,34 +471,45 @@ impl Buffer {
 
     fn write(
         &mut self,
-        offset: usize,
-        len: usize,
-        fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<&mut [u8]>,
+        target: StagingWrite,
+        areas: &Region,
+        fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<()> {
+        // An interrupted client copy must not overwrite any pending pixels.
+        let len = areas.byte_len();
         let data = self.map()?;
-        let gpu = &self.memory.gpu;
-        let device = &gpu.device;
-        let result: Result<()> = (|| {
-            let mapped: &mut [MaybeUninit<u8>] =
-                unsafe { slice::from_raw_parts_mut(data.cast(), self.capacity) };
-            let dest = &mut mapped[offset..offset + len];
+        let result = (|| {
+            let mapped = unsafe { slice::from_raw_parts_mut(data.cast(), self.capacity) };
+            let mut scratch = Vec::<u8>::new();
+            let (dest, patch) = match target {
+                StagingWrite::Packed(offset) => (&mut mapped[offset..offset + len], None),
+                StagingWrite::Patch { offset, block } => {
+                    scratch.try_reserve_exact(len)?;
+                    (
+                        &mut scratch.spare_capacity_mut()[..len],
+                        Some((&mut mapped[offset..], block)),
+                    )
+                }
+            };
             let start = dest.as_ptr().cast::<u8>();
-            let written = fill(dest)?;
+            let mut written = fill(areas.rects(), dest)?;
             if written.as_ptr() != start || written.len() != len {
                 return Err("incomplete texture staging write".into());
             }
-            if !self.memory.coherent {
-                let atom = gpu.limits.non_coherent_atom_size;
-                let start = offset as u64 / atom * atom;
-                let end = ((offset + len) as u64)
-                    .next_multiple_of(atom)
-                    .min(self.memory.bytes);
-                let range = self.range().offset(start).size(end - start);
-                unsafe { device.flush_mapped_memory_ranges(&[range])? };
+            if let Some((block, Area([left, top, right, _]))) = patch {
+                let stride = (right - left) as usize * 4;
+                for &[x, y, r, b] in areas.rects() {
+                    let width = (r - x) as usize * 4;
+                    for row in y..b {
+                        let i = (row - top) as usize * stride + (x - left) as usize * 4;
+                        block[i..i + width].write_copy_of_slice(&written[..width]);
+                        written = &mut written[width..];
+                    }
+                }
             }
             Ok(())
         })();
-        unsafe { device.unmap_memory(self.memory.handle) };
+        unsafe { self.memory.gpu.device.unmap_memory(self.memory.handle) };
         result
     }
 

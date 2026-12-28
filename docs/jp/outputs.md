@@ -38,7 +38,7 @@ VRAM 容量は表示のみに使う。Headless と `--list-gpus` は 3 以降の
 
 GPU コピーでは表示バッファごとに合成画像を 1 枚保持し、その画像に今回描き直した物理領域だけを同じ GPU 提出内で転送する。初回と履歴不足時は全面転送。通常表示は CPU へ読み戻さず、GPU 完了後に KMS へ提出する。新しい画面は同じ描画 GPU で経路を選び、モード変更時はその画面の経路でバッファを再確保する。[クライアントの画像を取り込む条件](buffers.md#linux-dma-buf)は別に検証する。
 
-Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Core は Target ID の対応と利用順序を調停する。
+Renderer は RenderTarget の GPU Resource と GPU 利用状態を所有する。WL は DRM Framebuffer と KMS 利用状態を所有する。Runtime は Target ID の対応と利用順序を調停する。
 
 ### Capability
 
@@ -114,9 +114,9 @@ Available → Rendering → Ready → Queued → ScanningOut
 
 ### Viewport 取得の内部インターフェイス
 
-Core に実画面・仮想画面で共通の取得処理を設ける。公開側で取得許可を確認し、対象を Viewport ID に、転送先を検証済みのバッファに解決する。映像取得に Seat の割り当ては要求しない。入力権限、Viewport の生成・破棄、映像の符号化はこのインターフェイスの対象外とする。
+Runtime に実画面・仮想画面で共通の取得処理を設ける。公開側で取得許可を確認し、対象を Viewport ID に、転送先を検証済みのバッファに解決する。映像取得に Seat の割り当ては要求しない。入力権限、Viewport の生成・破棄、映像の符号化はこのインターフェイスの対象外とする。
 
-- 1 回の要求に対象 Viewport、カーソルの有無、転送先を渡す。Core は通常の合成経路を使い、Wayland オブジェクト、RD の接続やスロット番号を扱わない。
+- 1 回の要求に対象 Viewport、カーソルの有無、転送先を渡す。Runtime は通常の合成経路を使う。取得元と転送先の検証は WL、接続とスロット番号の管理は RD が担う。
 - 転送先を読み出せる時点でフレーム情報とともに完了を非同期で通知する。失敗や対象消失も要求元に返す。取得待ちで通常描画や入力を止めず、切断時も GPU が使用中のバッファは完了まで保持する。
 
 外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。

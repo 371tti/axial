@@ -23,7 +23,7 @@ fn field(
 }
 
 pub(super) fn section(draft: Draft, page: Page) -> Div {
-    let mut list = div().flex().flex_col().gap(3_f32);
+    let mut list = column(3.);
     macro_rules! item {
         ($label:literal, $hint:literal, shortcuts.$key:ident) => {
             list = list.child(field(

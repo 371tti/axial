@@ -523,7 +523,7 @@ impl KmsOutput {
         Ok(())
     }
 
-    pub fn event_fds(&self) -> impl Iterator<Item = io::Result<OwnedFd>> + '_ {
+    pub fn event_fds(&self) -> impl ExactSizeIterator<Item = io::Result<OwnedFd>> + '_ {
         self.devices
             .iter()
             .map(|d| d.device.card().as_fd().try_clone_to_owned())
@@ -718,31 +718,43 @@ impl KmsOutput {
         })
     }
 
-    pub fn receive_page_flips(&mut self, device: usize) -> Result<Vec<(usize, Duration, u32)>> {
-        let device = &self.devices[device];
-        let id = device.id;
-        let events = match device.device.card().receive_events() {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Vec::new()),
-            result => result?,
-        };
+    pub fn receive_page_flips(
+        &mut self,
+        device: usize,
+        drain: bool,
+    ) -> Result<Vec<(usize, Duration, u32)>> {
+        let id = self.devices[device].id;
         let active = self.is_active();
         let mut flips = Vec::new();
-        for event in events {
-            if let Event::PageFlip(event) = event {
-                let index = self
-                    .outputs
-                    .iter()
-                    .position(|o| o.config.info.device == id && o.config.crtc == event.crtc)
-                    .ok_or("page flip on an unexpected card/CRTC")?;
-                let output = &mut self.outputs[index];
-                output.scanout.complete()?;
-                if active && std::mem::take(&mut output.retire_after_flip) {
-                    self.disable_idle(index)?;
+        loop {
+            let events = match self.devices[device].device.card().receive_events() {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(flips),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            let mut events = events.peekable();
+            if events.peek().is_none() {
+                return Err("DRM event stream ended".into());
+            }
+            for event in events {
+                if let Event::PageFlip(event) = event {
+                    let index = self
+                        .outputs
+                        .iter()
+                        .position(|o| o.config.info.device == id && o.config.crtc == event.crtc)
+                        .ok_or("page flip on an unexpected card/CRTC")?;
+                    let output = &mut self.outputs[index];
+                    output.scanout.complete()?;
+                    if active && std::mem::take(&mut output.retire_after_flip) {
+                        self.disable_idle(index)?;
+                    }
+                    flips.push((index, event.duration, event.frame));
                 }
-                flips.push((index, event.duration, event.frame));
+            }
+            if !drain {
+                return Ok(flips);
             }
         }
-        Ok(flips)
     }
 
     pub fn shutdown(mut self) -> Result<()> {

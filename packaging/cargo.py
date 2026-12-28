@@ -16,7 +16,7 @@ def patched_smithay():
     metadata = json.loads(subprocess.check_output(args))
     smithay, = (p for p in metadata["packages"] if p["name"] == "smithay")
     root = Path(__file__).resolve().with_name("patches")
-    patches = [root / "smithay-xwm.patch", root / "smithay-selection.patch"]
+    patches = [root / "smithay-xwm.patch", root / "smithay-selection.patch", root / "smithay-subsurface.patch"]
     digest = hashlib.sha256(smithay["source"].encode() + b"".join(p.read_bytes() for p in patches)).hexdigest()
     target = Path(metadata["target_directory"])
     dest = target / f"smithay-{digest[:16]}"

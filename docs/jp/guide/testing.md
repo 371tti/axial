@@ -181,12 +181,12 @@ Headless では最初に要件を満たす Vulkan GPU を使います。比較�
 以下の検証には Vulkan Validation Layers と、ログイン時に設定される `XDG_RUNTIME_DIR` を使います。
 
 ```bash
-cargo build --workspace --locked
-cargo test --workspace --locked
+python3 packaging/cargo.py build --workspace --locked
+python3 packaging/cargo.py test --workspace --locked
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LAYER_VALIDATE_SYNC=1
 cargo run --locked -p axial-renderer --example offscreen
-cargo test --workspace --locked -- --ignored --nocapture
+python3 packaging/cargo.py test --workspace --locked -- --ignored --nocapture
 grep -H '^connected$' /sys/class/drm/card*-*/status
 target/debug/axial --list-gpus
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60

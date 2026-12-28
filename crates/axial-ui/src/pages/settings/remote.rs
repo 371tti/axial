@@ -21,26 +21,18 @@ pub(super) fn section(draft: Draft) -> Div {
                 |p, on| p.capture = on,
             )
         }));
-    div()
-        .flex()
-        .flex_col()
-        .gap(14_f32)
-        .child(startup)
-        .child(dyn_view(move || {
-            if !capture.get() {
-                return card().child(description(
-                    "Capture disabled",
-                    "Enable screen capture and restart Axial to use remote desktop and MCP.",
-                ));
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap(14_f32)
-                .child(caption("Session services"))
-                .child(rd(draft))
-                .child(mcp(draft))
-        }))
+    column(14.).child(startup).child(dyn_view(move || {
+        if !capture.get() {
+            return card().child(description(
+                "Capture disabled",
+                "Enable screen capture and restart Axial to use remote desktop and MCP.",
+            ));
+        }
+        column(14.)
+            .child(caption("Session services"))
+            .child(rd(draft))
+            .child(mcp(draft))
+    }))
 }
 
 fn mcp(draft: Draft) -> Div {
@@ -71,15 +63,9 @@ fn mcp(draft: Draft) -> Div {
                     Ok(())
                 },
             );
-            let times = [60, 300, 600];
-            div()
-                .flex()
-                .flex_col()
-                .gap(16_f32)
+            column(16.)
                 .child(
-                    row()
-                        .gap(12_f32)
-                        .flex_wrap()
+                    wrap(12.)
                         .child(badge("Applies when axial-mcp restarts"))
                         .child(caption("Host arguments override these defaults.")),
                 )
@@ -91,9 +77,7 @@ fn mcp(draft: Draft) -> Div {
                     |p, v| p.mcp_defaults.cursor_duration_ms = v as u16,
                 ))
                 .child(
-                    row()
-                        .gap(10_f32)
-                        .flex_wrap()
+                    wrap(10.)
                         .child(description(
                             "Idle timeout",
                             "Release the seat and views between tool calls.",
@@ -111,11 +95,12 @@ fn mcp(draft: Draft) -> Div {
                             row()
                                 .gap(10_f32)
                                 .child(group(
-                                    &["1 min", "5 min", "10 min"],
-                                    move |i| draft.get().mcp_defaults.idle_timeout_secs == times[i],
-                                    move |i| {
-                                        draft
-                                            .change(|p| p.mcp_defaults.idle_timeout_secs = times[i])
+                                    [(60, "1 min"), (300, "5 min"), (600, "10 min")],
+                                    move |seconds| {
+                                        draft.get().mcp_defaults.idle_timeout_secs == seconds
+                                    },
+                                    move |seconds| {
+                                        draft.change(|p| p.mcp_defaults.idle_timeout_secs = seconds)
                                     },
                                 ))
                                 .child(idle)
@@ -173,9 +158,7 @@ fn rd(draft: Draft) -> Div {
                     Ok(())
                 },
             );
-            row()
-                .flex_wrap()
-                .gap(14_f32)
+            wrap(14.)
                 .child(description(
                     "Listen address",
                     "127.0.0.1 is local only. 0.0.0.0 listens on all IPv4 interfaces.",

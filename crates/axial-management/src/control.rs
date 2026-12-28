@@ -19,6 +19,12 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+pub enum CameraCommand {
+    View([i64; 2]),
+    Pan([i64; 2]),
+    Zoom(f64),
+}
+
 /// Camera metadata only. No Seat state or capture authority is included.
 #[derive(Serialize, Deserialize)]
 pub struct ViewportInfo {

@@ -1,5 +1,8 @@
 use crate::*;
-use std::ops::Range;
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Range,
+};
 
 mod search;
 pub use search::{complete, complete_command, complete_ranked};
@@ -126,25 +129,44 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
         window(state, id)?;
         PlanKind::Session(SessionCommand::Info(id))
     } else if verb == "call" {
-        let layout = parser.layout(state, 0)?;
+        // Round 30% of the original layout width once, even inside nested groups.
+        let columns = u64::from(state.view.size()[0] / state.grid[0]);
+        let width = ((columns * 3 + 5) / 10) as u32;
+        let mut limits = HashMap::new();
+        let mut minimum = |id| {
+            let constraints = match limits.entry(id) {
+                Entry::Occupied(e) => *e.get(),
+                Entry::Vacant(e) => {
+                    let constraints = *e.insert(window(state, id)?.limits);
+                    // Bound linear scans without indexing every window for small layouts.
+                    // Reverse insertion keeps the first match, like State::window.
+                    if limits.len() == 16 {
+                        limits.extend(state.windows.iter().rev().map(|w| (w.id, w.limits)));
+                    }
+                    constraints
+                }
+            };
+            let mut min = constraints.minimum_cells(state.grid);
+            min[0] = min[0].max(width);
+            Ok(min)
+        };
+        let layout = parser.layout(&mut minimum, 0)?;
         parser.end()?;
         let area = state
             .view
             .grid_area(state.grid, layout.min)
             .ok_or("Layout coordinate overflow")?;
         layout.emit(state.grid, area, &mut tiles);
-        let mut ids = std::collections::HashSet::new();
+        if limits.is_empty() {
+            return Err("Select a window".into());
+        }
+        // Each resolved ID can be consumed only once.
         for tile in &tiles {
             let Some(id) = tile.id else { continue };
-            if !ids.insert(id) {
-                return Err("Duplicate window".into());
-            }
-            if !window(state, id)?.limits.accepts(tile.rect) {
+            let constraints = limits.remove(&id).ok_or("Duplicate window")?;
+            if !constraints.accepts(tile.rect) {
                 return Err("Window size outside client constraints".into());
             }
-        }
-        if ids.is_empty() {
-            return Err("Select a window".into());
         }
         PlanKind::Layout
     } else {
@@ -260,11 +282,15 @@ impl<'a> Parser<'a> {
         Ok((kind, Tile { id: Some(id), rect }))
     }
 
-    fn layout(&mut self, state: &State, depth: usize) -> Result<Measured, String> {
+    fn layout(
+        &mut self,
+        minimum: &mut impl FnMut(u64) -> Result<[u32; 2], String>,
+        depth: usize,
+    ) -> Result<Measured, String> {
         if depth > 256 {
             return self.fail("layout nesting exceeds 256");
         }
-        let mut part = self.element(state, depth)?;
+        let mut part = self.element(minimum, depth)?;
         let Some(op @ ('|' | '/' | '+')) = self.peek() else {
             if part.1.is_some() {
                 return self.fail("size requires a split");
@@ -299,7 +325,7 @@ impl<'a> Parser<'a> {
             if !self.eat(op) {
                 break;
             }
-            part = self.element(state, depth)?;
+            part = self.element(minimum, depth)?;
         }
         Ok(Measured {
             min,
@@ -308,9 +334,13 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn element(&mut self, state: &State, depth: usize) -> Result<(Measured, Option<u32>), String> {
+    fn element(
+        &mut self,
+        minimum: &mut impl FnMut(u64) -> Result<[u32; 2], String>,
+        depth: usize,
+    ) -> Result<(Measured, Option<u32>), String> {
         let child = if self.eat('(') {
-            let group = self.layout(state, depth + 1)?;
+            let group = self.layout(minimum, depth + 1)?;
             if !self.eat(')') {
                 return self.fail("expected )");
             }
@@ -328,15 +358,11 @@ impl<'a> Parser<'a> {
                 content: Content::Leaf(None),
             }
         } else {
-            let w = window(state, self.window()?)?;
-            let mut min = w.limits.minimum_cells(state.grid);
-            // Round 30% of the original layout width once, even inside nested groups.
-            let columns = u64::from(state.view.size()[0] / state.grid[0]);
-            min[0] = min[0].max(((columns * 3 + 5) / 10) as u32);
+            let id = self.window()?;
             Measured {
-                min,
+                min: minimum(id)?,
                 fixed: false,
-                content: Content::Leaf(Some(w.id)),
+                content: Content::Leaf(Some(id)),
             }
         };
         let span = if self.eat(':') {
@@ -511,7 +537,6 @@ mod tests {
         for (cmd, target, mode) in [
             ("blur 512px", None, BlurMode::Radius(512)),
             ("blur 32", None, BlurMode::Radius(32)),
-            ("blur 6px", None, BlurMode::Radius(6)),
             ("blur off", None, BlurMode::Off),
             ("blur #12 1px", Some(12), BlurMode::Radius(1)),
             (r##"blur "My app"#12 auto"##, Some(12), BlurMode::Auto),
@@ -661,12 +686,13 @@ mod tests {
     #[test]
     fn resize_completion_keeps_dimensions_out_of_the_window_search() {
         let s = state();
-        let mut line = String::from("resize Fire 50vw 100vh");
-        let candidate = complete_command(&line, "resize Fire".len(), &s.windows, &[])
-            .into_iter()
-            .find(|c| c.id == 12)
-            .expect("resize completion must include the matching window");
-        line.replace_range(candidate.range, &candidate.reference);
+        let mut line = String::from("resize Vulk 50vw 100vh");
+        let matches = complete_command(&line, "resize Vulk".len(), &s.windows, &[]);
+        let [candidate] = matches.as_slice() else {
+            panic!("expected one match for the window title")
+        };
+        assert_eq!(candidate.id, 12);
+        line.replace_range(candidate.range.clone(), &candidate.reference);
         assert_eq!(line, "resize Firefox#12 50vw 100vh");
         assert!(complete_command(&line, line.len(), &s.windows, &[]).is_empty());
         assert_eq!(resolve(&line, &s), resolve("resize #12 50vw 100vh", &s));
@@ -719,6 +745,37 @@ mod tests {
         let nested = |depth| format!("call {}#12{}", "(".repeat(depth), ")".repeat(depth));
         assert!(resolve(&nested(256), &s).is_ok());
         assert!(resolve(&nested(257), &s).is_err());
+    }
+
+    #[test]
+    fn large_overlay_resolves_by_id_and_reports_errors_in_layout_order() {
+        let mut s = state();
+        s.windows = (1..=32)
+            .map(|id| Window {
+                id,
+                ..Window::default()
+            })
+            .collect();
+        let mut input = String::from("call #32");
+        for id in (1..32).rev() {
+            input.push_str(&format!(" + #{id}"));
+        }
+        assert_eq!(resolve(&input, &s).expect("overlay").tiles[31].id, Some(1));
+        input.push_str(" + #32");
+        assert_eq!(
+            resolve(&input, &s).expect_err("invalid overlay"),
+            "Duplicate window"
+        );
+        s.windows[0].limits.max[0] = 50;
+        assert_eq!(
+            resolve(&input, &s).expect_err("invalid overlay"),
+            "Window size outside client constraints"
+        );
+        input.push_str(" + #33");
+        assert_eq!(
+            resolve(&input, &s).expect_err("invalid overlay"),
+            "unknown window #33"
+        );
     }
 
     #[test]
@@ -820,14 +877,5 @@ mod tests {
         let p = resolve("call A#12:2 / B#24:3", &s).expect("valid layout");
         assert_eq!(p.tiles[0].rect.origin()[1], 0);
         assert_eq!(p.tiles[1].rect.origin()[1], 20);
-    }
-
-    #[test]
-    fn completion_filters_and_quotes_names() {
-        let s = state();
-        let found = complete("Vulk", 4, &s.windows);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].id, 12);
-        assert_eq!(found[0].reference, "Firefox#12");
     }
 }

@@ -6,18 +6,9 @@
 
 ## Composition
 
-Core は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、Viewport 座標の DrawList を生成する。
+Runtime は WM の Layout と WL の確定済み SurfaceTree を組み合わせ、Viewport 座標の DrawList を生成する。
 
-```rust
-struct DrawItem {
-    rect: RenderRect,
-    uv: [[f32; 2]; 4],
-    content: Content,
-    clip: Option<RoundedClip>,
-    shader: ShaderId,
-    parameters: Parameters,
-}
-```
+[DrawItem](../../crates/axial-core/src/scene.rs) は矩形、UV、描画内容、不透明領域、クリップ、シェーダーとその引数、補間情報を持つ。画像は型引数で受け取る。
 
 - SurfaceTree は Smithay の順序付き Traversal を利用する。
 - Buffer Transform・Buffer Scale・Surface Offset・Subsurface Position を反映する。
@@ -39,20 +30,7 @@ struct DrawItem {
 
 ## Renderer
 
-Renderer の入力は RenderTarget・DrawList・描画時刻である。Window・Surface・World を認識しない。
-
-```rust
-impl Renderer {
-    fn render(
-        &mut self,
-        target: RenderTargetId,
-        items: &[DrawItem],
-        time: RenderTime,
-    ) -> Result<(), RenderError>;
-
-    fn poll_completion(&mut self) -> Result<Completion, RenderError>;
-}
-```
+[Renderer::prepare](../../crates/axial-renderer/src/frame.rs) は取得元の Composition、描画先の ID、描画項目の列、カーソルの開始位置から Frame を作る。Runtime は同じ Frame の差分を画面取得と合成に使う。[Renderer::render](../../crates/axial-renderer/src/lib.rs) は Frame と描画時刻を受け取り、命令を記録または再利用して直ちに提出する。Renderer は Window・Surface・World を認識しない。
 
 ```text
 Required Uploads
@@ -67,8 +45,17 @@ Required Uploads
 - Vulkan Dynamic Rendering と Synchronization2 を使用する。
 - 頂点は Vertex Shader 内で生成する。
 - Rasterization・Clipping・Scissor・Blending は GPU の固定機能を使用する。
-- 初期実装は通常の Descriptor Set と DrawItem ごとの Draw Call を許容する。
+- 通常の Descriptor Set を使い、描画対象の DrawItem ごとに描画命令を発行する。
 - 描画順序を変更する Batching は行わない。
+
+<a id="command-reuse"></a>
+### 描画命令の再利用
+
+[Renderer](../../crates/axial-renderer/src/commands.rs) は、再描画が 1 矩形、描画が 8 件以内で、画像の転送も背景のぼかしも要らない場合に、[記録済みの命令](../../crates/axial-renderer/src/commands/replay.rs)を最大 8 件保持する。描画先の初期レイアウトが未定義のときは再利用しない。
+
+描画先の画像・レイアウト・回転、再描画矩形、シェーダーの世代、時刻計測の有無に加え、描画順に入力画像・シェーダー・定数を照合する。画像の識別には弱参照を使い、同じハンドル値を持つ別の画像を区別する。記録ごとに Descriptor Set を持ち、クライアントのバッファは記録のために保持しない。命令を再利用する場合も、今回の画像の利用権と [DMA-BUF の待機](buffers.md#linux-dma-buf)は提出ごとに扱う。
+
+[NVIDIA のプロプライエタリドライバー](../../crates/axial-renderer/src/device.rs)ではリセット時の CPU 負荷を抑えるため `SIMULTANEOUS_USE` を使う。他のドライバーでは一度だけ提出する命令に限り `ONE_TIME_SUBMIT` を付ける。いずれも前の提出の Fence 完了を確認してから再利用する。
 
 ### 部分合成
 
@@ -78,17 +65,17 @@ WL は Commit まで `damage` と `damage_buffer` を座標系ごとに最大 64
 
 Viewport と個別 Window の取得元ごとに、Content と Cursor の描画順・形状・色・UV・透明度・画像世代を独立して記録する。Viewport の名前タブは Content、Seat の名前タグは Cursor に含める。個別 Window の取得には名前タグを含めない。Cursor は描画命令の末尾部分とし、必要な場合だけ Content に重ねて同じ画像へ直接描く。カーソルを除外した取得では Cursor の履歴を進めない。表示の切り替え時は以前の位置を消し、必要な位置に描く。
 
-描画順が変わったときは、矩形列の両端から対応する項目を探し、色・UV・画像世代などの内容を比較する。残りが連続する 2 区間の入れ替えなら、順序変更による差分は両区間の重なりに限られる。要素の少ない区間を囲む矩形と他方の各矩形との交差を追加する。入れ替えを確認できない場合や対象区間に Blur・補間中の項目を含む場合は位置ごとに比較する。GPU には常に新しい描画順で渡す。[測定結果](damage-benchmarks.md#draw-order-gpu)
+描画順の照合では、末尾の矩形が一致する範囲をそろえ、項目数の差だけ追加・削除する。同数なら先頭からも一致する範囲を除く。残りが連続する 2 区間の入れ替えなら、順序変更による差分は両区間の重なりに限られる。要素の少ない区間を囲む矩形と他方の各矩形との交差を追加する。入れ替えを確認できない場合や対象区間に Blur・補間中の項目を含む場合は位置ごとに比較する。対応が決まったら末尾も含めて色・UV・画像世代などを比較する。GPU には常に新しい描画順で渡す。[測定結果](damage-benchmarks.md#draw-order-gpu)
 
 Surface と各層は直近 8 回の変更領域を保持する。履歴にクライアントの画像やバッファ参照を残さない。合成時の履歴が足りなければ全面更新する。
 
 変更・追加・削除した項目の旧位置と新位置を論理出力の範囲に切り詰め、外側に丸める。合成は最大 32 矩形、画像の転送と取得先へのコピーは最大 16 矩形。合成では、重なる 2 矩形の外接矩形が元の面積の和より大きく、上限内で分割できる場合は重複部分だけを取り除く。これで L 字の更新が隠れた角を塗り直すのを抑える。転送・コピーと Blur の入力は重なりをまとめる。上限を超えるときは追加面積が最小の領域にまとめる。背景 Blur の出力に及ぶ変更を履歴に含め、再構築する入力範囲は描画時に広げる。
 
-[遮蔽判定](../../crates/axial-renderer/src/damage/visibility.rs)では、手前の不透明な部分を引いた可視領域を描画順に保持する。位置が変わらない矩形の内容更新は可視部分に絞り、描画命令の選別にも同じ領域を使う。移動時は旧位置と新位置を再描画する。隠れていた間も画像の世代を追い、再露出時には最新の内容を描く。
+[遮蔽判定](../../crates/axial-core/src/damage/visibility.rs)では、同時に届いた変更をまとめて手前から調べる。位置が変わらない項目は、変化した画素のうち見える範囲だけを履歴に残す。描画命令は描画先ごとに必要な再描画矩形から選ぶ。移動時は旧位置と新位置を再描画する。隠れていた間も画像の世代を追い、再露出時には最新の内容を描く。
 
 - 標準 Shader で不透明度が 1 のとき、単色と XRGB は全面、ARGB はアプリが `wl_surface.set_opaque_region` で指定した範囲だけを遮蔽元にする。バッファの再添付がなくても、領域の変更・解除は Surface のコミットに合わせて反映する。
-- 遮蔽範囲は内側に丸め、角丸の四隅、補間中の端、縮小時に透過部分と混ざる境界を残す。先に描く Blur の入力に重なる要素は遮蔽元から外す。分割が上限を超える部分は元の矩形を残す。
-- 等倍の Viewport 間で共有するのは形状だけ。投影後の整数座標を共通の原点に寄せ、描画順に矩形と不透明部分を照合する。配置変更の影響を受けた領域は次の参照時に再計算する。移動中の遮蔽元 1 件はその時点の位置で別途判定する。別倍率と単独 Window 取得は取得元ごとに計算する。
+- 遮蔽範囲は内側に丸め、角丸の四隅、補間中の端、縮小時に透過部分と混ざる境界を残す。先に描く Blur の入力に重なる要素は遮蔽元から外す。可視部分の分割が上限を超える場合は未処理の変更列を二分する。単独の変更や描画命令の選択で引き切れない部分は残す。
+- Viewport と単独 Window の取得元ごとに、そのフレームの画面座標で計算する。手前の項目で全域が覆われたらそこで走査を終える。可視部分の一時的な分割は 64 個まで。
 - 各描画先の画像と各取得元の履歴は独立させる。遮蔽によって [Frame Callback](frames.md) や消灯抑止の判定を変えない。
 
 回転後の物理座標で、単一矩形は Render Area のクリアを使う。複数矩形は描画開始をまとめ、対象だけをクリアして矩形ごとに Scissor を切り替える。各矩形で背景から順に合成し、実際に読む画像だけ転送と同期を準備する。差分が空でも必要な同期・コピー・表示は維持する。
@@ -122,7 +109,7 @@ Vertex Shader は頂点生成・座標変換・視覚的変形、Fragment Shader
 
 ### 装飾のアニメーション
 
-Core は入力処理後に Viewport とキーボードフォーカス先の組を WM に渡す。WM は同一の組を選んだ Seat をまとめ、最後の Seat が離れたときに枠を非フォーカス色へ戻す。再操作時は直前の補間値から次の目標に向かう。
+Runtime は入力処理後に Viewport とキーボードフォーカス先の組を WM に渡す。WM は同一の組を選んだ Seat をまとめ、最後の Seat が離れたときに枠を非フォーカス色へ戻す。再操作時は直前の補間値から次の目標に向かう。
 
 `progress` と `motionProgress` は設定時間に対する線形の経過率で、終了時と継続時間 0 の場合は 1 とする。WM は色の補間率 `amount` に設定のイージングを適用し、0〜1 に収める。標準とカスタムの両方で同じ Fragment Shader 入口がリニア RGB の乗算済みアルファで色を補間する。
 

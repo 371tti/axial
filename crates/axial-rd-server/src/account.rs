@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
-use axial_rd_protocol::{self as rd, Login};
+use axial_rd::protocol::{self as rd, Login};
 use nix::unistd::geteuid;
 use rand_core::OsRng;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};

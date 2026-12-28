@@ -1,0 +1,198 @@
+--- a/src/wayland/compositor/tree.rs
++++ b/src/wayland/compositor/tree.rs
+@@ -255,56 +255,22 @@
+         }
+     }
+
+-    fn commit_sync_surface_tree(
+-        surface: &WlSurface,
+-        parent_transaction: &PendingTransaction,
+-        dh: &DisplayHandle,
+-    ) {
+-        let children = PrivateSurfaceData::get_children(surface);
+-        let mut my_data = Self::lock_user_data(surface);
+-
+-        for child in children {
+-            Self::commit_sync_surface_tree(&child, &my_data.pending_transaction, dh);
+-        }
+-
+-        let current_txid = my_data.current_txid;
+-        my_data.public_data.cached_state.commit(Some(current_txid), dh);
+-        my_data
+-            .pending_transaction
+-            .insert_state(surface.clone(), current_txid);
+-
+-        let child_tx = std::mem::take(&mut my_data.pending_transaction);
+-        child_tx.merge_into(parent_transaction);
+-        my_data.current_txid.0 = my_data.current_txid.0.wrapping_add(1);
+-    }
+-
+     pub fn commit<C: CompositorHandler + 'static>(surface: &WlSurface, dh: &DisplayHandle, state: &mut C) {
+         let is_sync = is_effectively_sync(surface);
+-        let children = PrivateSurfaceData::get_children(surface);
+         let mut my_data = Self::lock_user_data(surface);
+         // commit our state
+         let current_txid = my_data.current_txid;
+         my_data.public_data.cached_state.commit(Some(current_txid), dh);
+-        // take all our children state into our pending transaction
+-        for child in children {
+-            // if the child is effectively sync, take its state
+-            // this is the case if either we are effectively sync, or the child is explicitly sync
+-            let mut child_data = Self::lock_user_data(&child);
+-            let is_child_sync = child_data
+-                .public_data
+-                .data_map
+-                .get::<super::handlers::SubsurfaceState>()
+-                .map(|s| s.sync.load(Ordering::Acquire))
+-                .unwrap_or(false);
+-
+-            // if we are not sync, but the child is we also have to commit the complete child surface tree
+-            if !is_sync && is_child_sync {
+-                std::mem::drop(child_data);
+-                Self::commit_sync_surface_tree(&child, &my_data.pending_transaction, dh);
+-            } else if is_sync || is_child_sync {
++        // wl_surface.commit depends on the cached updates of direct children.
++        // Each child already latched its own children at the time of its commit.
++        for child in my_data.children.iter().filter(|s| *s != surface) {
++            let mut child_data = Self::lock_user_data(child);
++            if !child_data.pending_transaction.has_updates() {
++                continue;
++            }
++            if is_sync || child_data.is_direct_sync() {
+                 let child_tx = std::mem::take(&mut child_data.pending_transaction);
+                 child_tx.merge_into(&my_data.pending_transaction);
+-                child_data.current_txid.0 = child_data.current_txid.0.wrapping_add(1);
+             }
+         }
+         my_data
+@@ -312,25 +278,49 @@
+             .insert_state(surface.clone(), current_txid);
+         my_data.current_txid.0 = my_data.current_txid.0.wrapping_add(1);
+         if !is_sync {
+-            let client = match surface.client() {
+-                Some(client) => client,
+-                None => return,
+-            };
+-            // if we are not sync, add the transaction to the queue
+             let tx = std::mem::take(&mut my_data.pending_transaction);
+-            let mut queue_guard = state.client_compositor_state(&client).queue.lock().unwrap();
+-            let queue = queue_guard.get_or_insert_with(TransactionQueue::default);
++            drop(my_data);
++            Self::submit(surface, dh, state, tx);
++        }
++    }
++
++    fn is_direct_sync(&self) -> bool {
++        self.public_data
++            .data_map
++            .get::<super::handlers::SubsurfaceState>()
++            .is_some_and(|s| s.sync.load(Ordering::Acquire))
++    }
++
++    // Changing effective sync releases cached transactions, not uncommitted requests.
++    // Stop at locally synchronized descendants. Earlier updates latched by an
++    // ancestor are already in that ancestor's transaction.
++    pub fn release_cached<C: CompositorHandler + 'static>(surface: &WlSurface, dh: &DisplayHandle, state: &mut C) {
++        let mut stack = vec![surface.clone()];
++        while let Some(node) = stack.pop() {
++            let mut data = Self::lock_user_data(&node);
++            if data.is_direct_sync() {
++                continue;
++            }
++            stack.extend(data.children.iter().filter(|s| *s != &node).cloned());
++            if data.pending_transaction.has_updates() {
++                let tx = std::mem::take(&mut data.pending_transaction);
++                drop(data);
++                Self::submit(&node, dh, state, tx);
++            }
++        }
++    }
++
++    fn submit<C: CompositorHandler + 'static>(surface: &WlSurface, dh: &DisplayHandle, state: &mut C, tx: PendingTransaction) {
++        let Some(client) = surface.client() else { return };
++        let transactions = {
++            let mut guard = state.client_compositor_state(&client).queue.lock().unwrap();
++            let queue = guard.get_or_insert_with(TransactionQueue::default);
+             queue.append(tx.finalize());
+-            // release the mutex, as applying the transaction will try to lock it
+-            std::mem::drop(my_data);
+-            // trigger the queue
+-            let transactions = queue.take_ready();
+-            // release the queue lock
+-            std::mem::drop(queue_guard);
+-            // apply might call commit, which might call blocker_cleared, so we need to free the queue before applying
+-            for transaction in transactions {
+-                transaction.apply(dh, state)
+-            }
++            queue.take_ready()
++        };
++        // Application may reenter a commit or clear a blocker.
++        for transaction in transactions {
++            transaction.apply(dh, state);
+         }
+     }
+
+--- a/src/wayland/compositor/transaction.rs
++++ b/src/wayland/compositor/transaction.rs
+@@ -155,6 +155,10 @@
+             };
+             next = tmp;
+         }
++    }
++
++    pub(crate) fn has_updates(&self) -> bool {
++        self.with_inner_state(|state| !state.surfaces.is_empty())
+     }
+
+     pub(crate) fn insert_state(&self, surface: WlSurface, id: Serial) {
+--- a/src/wayland/compositor/handlers.rs
++++ b/src/wayland/compositor/handlers.rs
+@@ -492,6 +492,12 @@
+     pub fn surface(&self) -> &WlSurface {
+         &self.surface
+     }
++
++    /// Apply a parent-latched stacking request without dispatching a new request.
++    pub fn place_relative(&self, sibling: &WlSurface, above: bool) -> Result<(), ()> {
++        let to = if above { Location::After } else { Location::Before };
++        PrivateSurfaceData::reorder(&self.surface, to, sibling)
++    }
+ }
+ /// The cached state associated with a subsurface
+ #[derive(Debug)]
+@@ -563,7 +569,7 @@
+         client: &wayland_server::Client,
+         subsurface: &WlSubsurface,
+         request: wl_subsurface::Request,
+-        _dh: &DisplayHandle,
++        dh: &DisplayHandle,
+         _data_init: &mut DataInit<'_, D>,
+     ) {
+         match request {
+@@ -604,14 +610,18 @@
+                     .sync
+                     .store(true, Ordering::Release);
+             }),
+-            wl_subsurface::Request::SetDesync => PrivateSurfaceData::with_states(&self.surface, |state| {
+-                state
+-                    .data_map
+-                    .get::<SubsurfaceState>()
+-                    .unwrap()
+-                    .sync
+-                    .store(false, Ordering::Release);
+-            }),
++            wl_subsurface::Request::SetDesync => {
++                let was_sync = PrivateSurfaceData::with_states(&self.surface, |data| {
++                    data.data_map
++                        .get::<SubsurfaceState>()
++                        .unwrap()
++                        .sync
++                        .swap(false, Ordering::AcqRel)
++                });
++                if was_sync && !is_effectively_sync(&self.surface) {
++                    PrivateSurfaceData::release_cached(&self.surface, dh, state);
++                }
++            }
+             wl_subsurface::Request::Destroy => {
+                 // Our destructor already handles it
+             }

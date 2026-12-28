@@ -237,6 +237,12 @@ impl WaylandControl {
             session.covered.insert(index);
         }
     }
+    pub fn suspend_outputs(&mut self) {
+        if let Some(session) = &mut self.state.lock {
+            session.covered.clear();
+        }
+    }
+
     pub fn confirm_lock(&mut self) {
         if let Some(session) = &mut self.state.lock
             && !session.confirmed

@@ -26,7 +26,8 @@ def basic(gpu):
     yield "unit", "python3 packaging/cargo.py test --workspace --locked"
     if gpu:
         yield "offscreen", "cargo run --locked -p axial-renderer --example offscreen"
-        yield "runtime", "python3 packaging/cargo.py test --locked -p axial-core --lib -- --ignored --nocapture"
+        yield "runtime", "python3 packaging/cargo.py test --locked -p axial --bin axial -- --ignored --nocapture"
+        yield "replay", "python3 packaging/cargo.py test --locked -p axial-renderer --lib -- --ignored --nocapture"
         yield "control", "python3 packaging/cargo.py test --locked -p axial --test control -- --ignored --nocapture"
 
 

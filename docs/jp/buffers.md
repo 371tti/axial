@@ -10,13 +10,13 @@
 
 Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組だけを通知する。クライアントから受け取った寸法、Plane、Offset、Stride を検証し、FD を複製して取り込む。DMA-BUF の内容を CPU で転送しない。レンダリング完了を待つための同期と、外部所有権の移譲を区別する。
 
-単一 Plane の AR24 と XR24 を扱う。Vulkan への取り込み成功後に `wl_buffer` の作成成功を通知し、同じ Buffer への再 Attach では Image を再利用する。描画時に DMA-BUF の書き込み完了を示す sync file を取り出し、一時的な Vulkan Semaphore として GPU で待つ。Queue Family の所有権は FOREIGN から取得し、Sample 後に FOREIGN へ返す。
+単一 Plane の AR24 と XR24 を扱う。Vulkan への取り込み成功後に `wl_buffer` の作成成功を通知し、同じ Buffer への再 Attach では Image を再利用する。暗黙同期では提出直前に [DMA-BUF の poll](https://docs.kernel.org/driver-api/dma-buf.html#implicit-fence-poll-support) で待ち時間を 0 にして調べる。読み取りは `POLLIN`、取得先への書き込みは `POLLOUT` を使う。必要なアクセスが既に可能なら待機を省く。未完了なら sync file を取り出し、一時的な Vulkan Semaphore として GPU で待つ。判定結果は次の提出へ持ち越さない。Queue Family の所有権は FOREIGN から取得し、Sample 後に FOREIGN へ返す。
 
 確定済み Surface と実行中の Submission が Texture を共有する。最後の参照が消えるまで対応する Buffer の利用権を維持する。未確定の Attach、再 Attach、複数 Surface、クライアント切断でも早期 Release や二重 Release を起こさない。利用権は `wl_buffer` 単位で管理し、クライアントは Release まで同じメモリを別名でも上書きしない。
 
 ### Explicit Sync
 
-[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) は選択した GPU の Render Node で Timeline の取り込み、通知登録、Signal と完了通知の受信を確認してから公開する。Acquire は eventfd で Smithay のトランザクションを解除し、同期サブサーフェスをまとめて適用する。
+[linux-drm-syncobj-v1](https://wayland.app/protocols/linux-drm-syncobj-v1) は選択した GPU の Render Node で Timeline の取り込み、通知登録、Signal と完了通知の受信を確認してから公開する。Commit 時に Acquire の完了を待ち時間 0 で確認する。完了済みなら待機を登録しない。未提出・未完了なら eventfd で Smithay のトランザクションを解除する。どちらも同期サブサーフェスの適用順序と Release の条件は共通。
 
 - WL は明示同期を選んだ Surface の非 NULL の DMA-BUF Attach ごとに、Acquire と Release の同期点を Commit と一緒に確定する。未対応の Buffer や不正な同期点はプロトコルエラーとする。明示同期を使わない Surface は既存の暗黙同期を維持する。
 - Acquire 完了までは該当する更新を読み取らず、他のクライアントの描画や入力を止めない。明示同期の画像に暗黙同期の待機を重ねない。Vulkan のメモリ依存と外部所有権の移譲は維持する。
@@ -24,9 +24,7 @@ Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組
 
 ### SHM
 
-Core は Surface ごとの現在の Texture を保持する。Renderer は Texture の Image・Staging・Upload 状態を管理する。
-
-Frame・FrameStream・FramePolicy・Content Registry は導入しない。
+Runtime は Surface ごとの現在の Texture を保持する。Renderer は Texture の Image・Staging・Upload 状態を管理する。
 
 ```text
 Client SHM
@@ -35,14 +33,15 @@ Client SHM
     → Sampled Image
 ```
 
-新しい SHM Buffer が確定した時点で Client Memory を Renderer 所有の Staging にコピーする。Core は WL の読み取り処理と Renderer の Staging Allocation を接続する。
+新しい SHM Buffer が確定した時点で Client Memory を Renderer 所有の Staging にコピーする。Runtime は WL の読み取り処理と Renderer の Staging Allocation を接続する。
 
 - Smithay の SHM 読み取り機構を利用し、Format・Extent・Stride・Offset・メモリ範囲を検証する。
 - ARGB8888 / XRGB8888 を初期対応 Format とする。
 - SHM プールは複数画像を格納できる。コピー対象の有効画素を1画像 64 MiB、コピー待ち合計 128 MiB までとし、プール全体のサイズと区別する。
-- 同じ寸法・形式の SHM 画像を単独で所有し、部分更新の範囲が確定していれば既存 Image を使う。GPU が使用中の画像や終了アニメーションなどが参照する画像は更新せず、新規 Image を全面初期化する。
-- 未送信の Staging を単独で所有し、今回の変更が 1 矩形なら、既存の矩形と一致するときはその位置に上書きする。離れた矩形は空き容量と矩形数の上限内で末尾に追記する。それ以外は未送信分も含めて最新の SHM から詰め直す。初回の全面転送は省かず、合成履歴には今回の変更だけを記録する。[コピー量の比較](damage-benchmarks.md#avoided-work)
-- 矩形を一度の SHM 読み取りで一つの Staging に順番に詰める。GPU には同じ順序のオフセットと範囲を一回のコピー命令で渡す。画像の全面初期化が必要な場合も、合成履歴には確定した変更範囲を使う。
+- 同じ GPU・寸法・形式の SHM 画像を単独で所有し、更新範囲が確定していれば、全面更新でも既存の Image を再利用する。GPU が使用中の画像や終了アニメーションなどが参照する画像は更新せず、新規 Image を全面初期化する。
+- [未送信の Staging](../../crates/axial-renderer/src/resource.rs) の一つの転送矩形に今回の全変更が収まれば、変更画素だけを一度に読み、成功後に該当する行の該当部分を置き換える。途中で読み取りに失敗しても、前回確定した画素と世代は変わらない。
+- 既存の転送矩形から全て離れていれば、空き容量と矩形数の上限内で末尾へ直接追記する。どちらにも該当しなければ、未送信分と今回の変更を合わせて別の Staging に詰め、成功時に交換する。
+- 転送元はホストから書き込み可能でキャッシュの明示的な反映が要らないメモリを使う。GPU には転送矩形を格納順に一回のコピー命令で渡す。初回は全面転送し、合成履歴には今回の変更だけを記録する。
 - 同じ `wl_buffer` の再 Attach も新たな Content として扱い、ID の一致だけでコピーを省略しない。
 - 新たな Buffer の Attach を伴わない Commit は、既存のコピー済み Content を維持して確定した Surface State を反映する。
 - NULL Buffer の Attach が確定した場合は Content を除去する。
@@ -56,7 +55,7 @@ GPU Upload は Texture が初めて描画される Submission に含める。独
 
 GPU が使用中の Texture と Staging は Submission が保持する。GPU 完了を確認した Staging と、送信前に置き換えた Staging のうち、Renderer は割り当てサイズが 4 MiB 以下のものを最大 1 本だけ予備として保持する。待機中の分も Renderer の総メモリ上限に含める。
 
-次の Upload で容量が足りれば、そのバッファを Texture に引き渡す。足りなければ解放して必要なサイズを確保する。書き込み・転送・統計の対象は今回使う先頭の範囲だけとする。非 Coherent メモリの Flush はその範囲を `nonCoherentAtomSize` の境界または割り当て末尾まで広げる。
+次の Upload で容量が足りれば、そのバッファを Texture に引き渡す。足りなければ解放して必要なサイズを確保する。書き込み・転送・統計の対象は今回使う先頭の範囲だけとする。
 
 ## Resource Limits
 
@@ -70,14 +69,7 @@ Buffer Extent、Client ごとの Surface / Buffer / Protocol Resource 数、未�
 
 ## GPU Synchronization / Lifetime
 
-Renderer は単一の InFlight Submission を保持する。
-
-```rust
-struct Submission {
-    // Fence, CommandBuffer, Descriptor and execution resources
-    resources: Vec<ResourceRef>,
-}
-```
+Renderer は同時に一つだけ [Submission](../../crates/axial-renderer/src/lib.rs) を保持する。
 
 - GPU が使用する Texture・Staging・Pipeline・Descriptor・Target 等を完了まで保持する。
 - 論理状態の更新によって提出済みの描画入力が変化しないようにする。
@@ -94,7 +86,7 @@ External Target Acquire → Color Attachment
 Color Attachment → External Target Release
 ```
 
-非 Coherent Host Memory では必要な Flush を行う。Image Layout・必要なアクセス同期・外部 Queue Family Ownership を Vulkan と対象 Driver の契約に従って処理する。
+Image Layout・必要なアクセス同期・外部 Queue Family Ownership を Vulkan と対象 Driver の契約に従って処理する。
 
 InFlight 1 や Fence 完了を理由に Memory Dependency を省略しない。
 

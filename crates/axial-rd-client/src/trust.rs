@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use axial_rd_protocol as rd;
+use axial_rd::protocol as rd;
 use rustls::{
     DigitallySignedStruct, Error, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},

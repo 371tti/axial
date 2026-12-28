@@ -67,6 +67,22 @@ impl Point {
         Card(self.0.node.as_fd()).syncobj_eventfd(self.0.handle, self.1, fd.as_fd(), false)?;
         Ok(fd)
     }
+
+    fn watch(&self, poll: &OwnedFd) -> io::Result<Option<OwnedFd>> {
+        // A point may have completed before Commit or not even be submitted yet.
+        // Test completion without sleeping. Registration also covers a signal
+        // racing with this check.
+        let card = Card(self.0.node.as_fd());
+        match card.syncobj_timeline_wait(&[self.0.handle], &[self.1], 0, false, true, false) {
+            Ok(_) => Ok(None),
+            Err(e) if e.raw_os_error() == Some(libc::ETIME) => {
+                let fd = self.notification()?;
+                watch_acquire(poll, &fd)?;
+                Ok(Some(fd))
+            }
+            Err(e) => Err(e),
+        }
+    }
 }
 
 struct Pending {
@@ -172,11 +188,10 @@ impl Sync {
         if Arc::ptr_eq(&acquire.0, &release.0) && acquire.1 >= release.1 {
             return error(sync::Error::ConflictingPoints);
         }
-        let fd = match acquire.notification().and_then(|fd| {
-            watch_acquire(&self.poll, &fd)?;
-            Ok(fd)
-        }) {
-            Ok(fd) => fd,
+        *content = content.explicit(release);
+        let fd = match acquire.watch(&self.poll) {
+            Ok(None) => return Ok(None),
+            Ok(Some(fd)) => fd,
             Err(e) => {
                 reject(surface, &format!("cannot watch DRM acquire point: {e}"));
                 return Err(());
@@ -193,7 +208,6 @@ impl Sync {
                 _acquire: acquire,
             },
         );
-        *content = content.explicit(release);
         Ok(Some(barrier))
     }
 

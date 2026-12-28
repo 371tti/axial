@@ -118,7 +118,7 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
             generation: offer.generation,
             cursor: offer.cursor,
             size: state.copies.targets[&offer.viewport].size,
-            frame: CopyFrame::Wlr(frame.clone(), offer.region),
+            frame: std::rc::Rc::new(CopyFrame::Wlr(frame.clone(), offer.region)),
             buffer,
             destination: None,
         });

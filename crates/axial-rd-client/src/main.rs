@@ -9,7 +9,7 @@ mod trust;
 mod viewer;
 
 use anyhow::{Context, Result, bail, ensure};
-use axial_rd_protocol::{self as rd, Control, Login, Open, Reply, Selection, receive, send};
+use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, Selection, receive, send};
 use clap::Parser;
 use std::{
     net::SocketAddr,
@@ -133,7 +133,7 @@ async fn main() -> Result<()> {
         return key.forget();
     }
     if !args.list {
-        axial_rd_video::Decoder::check()?;
+        axial_rd::Decoder::check()?;
     }
     let (endpoint, connection) = connect(host, args.port).await?;
     key.verify(&connection)?;
@@ -233,7 +233,7 @@ async fn main() -> Result<()> {
                     }
                 }
             }).await.context("no complete video frame")??;
-            axial_rd_video::Decoder::probe([width, height], &first)?;
+            axial_rd::Decoder::probe([width, height], &first)?;
             println!(
                 "AV1  {} bytes  GPU decode + conversion complete",
                 first.len()

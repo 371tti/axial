@@ -1,13 +1,10 @@
 use std::time::{Duration, Instant};
 
 use axial_config::AnimationConfig;
-use axial_core::{
-    BezierSample, Camera, DesktopView, Effect, LayoutItem, Outline, ShaderId, WindowPlacement,
-    WindowSnapshot, WindowTransition, WmResponse,
-};
+use axial_core::{BezierSample, Camera, Effect, Outline, WindowPlacement, WindowTransition};
 
 use crate::{
-    AxialWm, Viewport, Window,
+    AxialWm, DesktopView, LayoutItem, Viewport, Window, WindowSnapshot, WmResponse,
     geometry::{pan, translate},
 };
 
@@ -183,17 +180,17 @@ impl Viewport {
     }
 }
 
-impl AxialWm {
+impl<S: Clone> AxialWm<S> {
     pub(super) fn start_view(
         &mut self,
-        desktop: &DesktopView<'_>,
+        desktop: &impl DesktopView,
         out: &mut WmResponse,
     ) -> &mut Viewport {
         out.redraw = true;
         let now = Instant::now();
         let view = self
             .views
-            .get_mut(&desktop.viewport)
+            .get_mut(&desktop.viewport())
             .expect("active viewport is registered");
         let (from, grid_from, _) = view.at(self.animation, now);
         view.motion = Some(ViewMotion {
@@ -203,7 +200,7 @@ impl AxialWm {
             grid_to: if self
                 .seats
                 .iter()
-                .any(|s| s.mod_view == Some(desktop.viewport))
+                .any(|s| s.mod_view == Some(desktop.viewport()))
             {
                 1.
             } else {
@@ -213,7 +210,12 @@ impl AxialWm {
         view
     }
 
-    pub(super) fn grid_guide(&self, camera: Camera, output: [u32; 2], guides: Blend) -> LayoutItem {
+    pub(super) fn grid_guide(
+        &self,
+        camera: Camera,
+        output: [u32; 2],
+        guides: Blend,
+    ) -> LayoutItem<S> {
         let pitch = self.grid.map(|n| f64::from(n) * camera.scale);
         let phase = [0, 1].map(|i| {
             // Choose the nearest line before converting the phase to f32.
@@ -238,7 +240,7 @@ impl AxialWm {
                 ),
             ),
             effect: Effect {
-                shader: ShaderId::custom(1),
+                shader: self.shaders.grid,
                 parameters: [phase[0], phase[1], pitch[0], pitch[1]].map(|n| n as f32),
                 ..Effect::default()
             },
@@ -251,11 +253,11 @@ pub(super) fn tint([r, g, b]: [f32; 3], alpha: f32) -> [f32; 4] {
 }
 
 /// The local guide stays in screen space even while the camera pans.
-pub(super) fn viewport_frame(
+pub(super) fn viewport_frame<S>(
     scale: f64,
     output: [u32; 2],
     outline: Outline,
-    items: &mut Vec<LayoutItem>,
+    items: &mut Vec<LayoutItem<S>>,
 ) {
     let [w, h] = output.map(f64::from);
     let margin = (1. - scale) * 0.5;
@@ -304,19 +306,19 @@ impl Sample {
     }
 }
 
-pub(super) struct Closing {
+pub(super) struct Closing<S> {
     pub window: Window,
-    pub snapshot: WindowSnapshot,
+    pub snapshot: WindowSnapshot<S>,
     pub index: usize,
     pub until: Instant,
 }
 
-impl AxialWm {
+impl<S: Clone> AxialWm<S> {
     pub(super) fn animate_close(
         &mut self,
         mut window: Window,
         index: usize,
-        desktop: &DesktopView,
+        desktop: &impl DesktopView<Snapshot = S>,
     ) {
         if window.minimized || self.animation.duration_ms == 0 {
             return;
@@ -461,14 +463,14 @@ impl Window {
         self.motion = (config.duration_ms != 0).then_some(WindowMotion { start: now, from });
     }
 
-    pub(super) fn layout(
+    pub(super) fn layout<S: Clone>(
         &self,
-        desktop: &DesktopView<'_>,
+        desktop: &impl DesktopView,
         camera: Camera,
-        wm: &AxialWm,
+        wm: &AxialWm<S>,
         outline: Option<Outline>,
         now: Instant,
-        snapshot: Option<&WindowSnapshot>,
+        snapshot: Option<&WindowSnapshot<S>>,
     ) -> Option<(WindowPlacement, bool)> {
         let config = wm.animation;
         let target = self.target();
@@ -487,10 +489,10 @@ impl Window {
             )
         };
         let corners = axial_core::Corners {
-            target: self.corner_target(wm.views[&desktop.viewport], wm.grid, wm.corner_radius),
+            target: self.corner_target(wm.views[&desktop.viewport()], wm.grid, wm.corner_radius),
             animated: self
                 .corners
-                .get(&desktop.viewport)
+                .get(&desktop.viewport())
                 .and_then(|c| c.sample(config, now)),
         };
         let mut placement = WindowPlacement {
@@ -509,9 +511,9 @@ impl Window {
         let end = placement.target_rect(camera);
         let [x, y, w, h] = end;
         let rounding = placement.corners.animated.is_some()
-            && x < f64::from(desktop.output_size[0])
+            && x < f64::from(desktop.output_size()[0])
             && x + w > 0.
-            && y < f64::from(desktop.output_size[1])
+            && y < f64::from(desktop.output_size()[1])
             && y + h > 0.;
         let Some((from, easing, progress)) = transition else {
             return Some((placement, rounding));
@@ -526,7 +528,7 @@ impl Window {
         };
         if from.opacity != target.opacity {
             placement.scale_to_fit = true;
-            placement.effect.shader = ShaderId::custom(0);
+            placement.effect.shader = wm.shaders.fade;
             placement.effect.parameters = [from.opacity, target.opacity, 0., 0.];
         } else if t.from == end {
             return Some((placement, rounding));
@@ -542,7 +544,7 @@ impl Window {
             }
         }
         placement.transition = Some(t);
-        Some((placement, crosses_output(t, end, desktop.output_size)))
+        Some((placement, crosses_output(t, end, desktop.output_size())))
     }
 }
 
@@ -786,7 +788,7 @@ mod tests {
         };
         let outline = Outline {
             decoration: axial_core::Decoration::solid([1.; 4]),
-            shader: ShaderId::custom(1),
+            shader: axial_core::ShaderId::custom(1),
         };
         for (t, expected) in [
             (0., [0., 0., 960., 640.]),
@@ -794,7 +796,7 @@ mod tests {
             (1., [240., 160., 480., 320.]),
         ] {
             let mut items = Vec::new();
-            viewport_frame(
+            viewport_frame::<()>(
                 camera_at(from, to, t).scale,
                 [960, 640],
                 outline,

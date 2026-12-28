@@ -465,11 +465,30 @@ version = "0.2.3"
 dependencies = [
  "axial-config",
  "axial-core",
+ "axial-management",
+ "axial-renderer",
+ "axial-wl",
  "axial-wm",
+ "bitflags 2.13.2",
+ "cairo-rs",
+ "calloop 0.14.5",
  "clap",
+ "dbus",
+ "dirs",
+ "nix",
+ "palette",
+ "resvg",
+ "serde",
  "serde-saphyr",
  "serde_json",
+ "smallvec",
+ "smithay",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-misc",
+ "wayland-protocols-plasma",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]
@@ -491,27 +510,7 @@ dependencies = [
 name = "axial-core"
 version = "0.2.3"
 dependencies = [
- "axial-config",
- "axial-management",
- "axial-renderer",
- "axial-wl",
- "bitflags 2.13.2",
- "cairo-rs",
- "calloop 0.14.5",
- "dbus",
- "dirs",
- "nix",
- "palette",
- "resvg",
- "serde",
- "serde_json",
- "smithay",
- "tempfile",
- "wayland-client",
- "wayland-protocols",
- "wayland-protocols-misc",
- "wayland-protocols-plasma",
- "wayland-protocols-wlr",
+ "smallvec",
 ]
 
 [[package]]
@@ -555,12 +554,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "axial-rd"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "ash 0.38.0+1.4.352",
+ "ash-window",
+ "bytemuck",
+ "postcard",
+ "quinn",
+ "raw-window-handle",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "sha2",
+ "tokio",
+ "windows",
+]
+
+[[package]]
 name = "axial-rd-client"
 version = "0.2.3"
 dependencies = [
  "anyhow",
- "axial-rd-protocol",
- "axial-rd-video",
+ "axial-rd",
  "clap",
  "dirs",
  "quinn",
@@ -575,28 +592,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "axial-rd-protocol"
-version = "0.2.3"
-dependencies = [
- "anyhow",
- "postcard",
- "quinn",
- "rustls",
- "rustls-webpki",
- "serde",
- "sha2",
- "tokio",
-]
-
-[[package]]
 name = "axial-rd-server"
 version = "0.2.3"
 dependencies = [
  "anyhow",
  "argon2",
  "axial-desktop",
- "axial-rd-protocol",
- "axial-rd-video",
+ "axial-rd",
  "clap",
  "dirs",
  "gbm",
@@ -613,22 +615,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "axial-rd-video"
-version = "0.2.3"
-dependencies = [
- "anyhow",
- "ash 0.38.0+1.4.352",
- "ash-window",
- "bytemuck",
- "raw-window-handle",
- "windows",
-]
-
-[[package]]
 name = "axial-renderer"
 version = "0.2.3"
 dependencies = [
  "ash 0.38.0+1.3.281",
+ "axial-core",
  "nix",
  "rspirv",
  "smallvec",
@@ -664,6 +655,7 @@ dependencies = [
 name = "axial-wl"
 version = "0.2.3"
 dependencies = [
+ "axial-core",
  "axial-management",
  "axial-renderer",
  "bitflags 2.13.2",
@@ -690,7 +682,6 @@ dependencies = [
  "axial-config",
  "axial-core",
  "axial-management",
- "dbus",
 ]
 
 [[package]]

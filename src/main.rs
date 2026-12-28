@@ -1,10 +1,24 @@
 mod config;
+mod desktop;
+mod draw;
+mod input;
+mod output;
+mod runtime;
+mod stats;
 
-use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
+use std::{env, error::Error, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 use axial_config::{Config, wmc};
-use axial_core::{Options, WindowManager};
+use axial_wl::check_keymap;
 use clap::{Parser, Subcommand};
+use desktop::Snapshot;
+use output::{OutputConfig, display_choices, list_gpus, probe};
+use runtime::Options;
+
+type WindowSnapshot = axial_wm::WindowSnapshot<Snapshot>;
+type Layout = axial_wm::Layout<Snapshot>;
+type LayoutItem = axial_wm::LayoutItem<Snapshot>;
+type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 #[derive(Parser)]
 #[command(group = clap::ArgGroup::new("session").multiple(true), version, about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
@@ -142,7 +156,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn start() -> Result<(), Box<dyn std::error::Error>> {
+fn start() -> Result<()> {
     let args = Args::parse();
     match args.operation {
         Some(Operation::Info { .. } | Operation::Settings { .. }) => {
@@ -173,25 +187,21 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.display_choices {
-        serde_json::to_writer(std::io::stdout().lock(), &axial_core::display_choices())?;
+        serde_json::to_writer(std::io::stdout().lock(), &display_choices())?;
         return Ok(());
     }
     if args.list_gpus {
-        return axial_core::list_gpus();
+        return list_gpus();
     }
     if let Some(path) = args.probe {
-        return axial_core::probe(&path, args.gpu.as_deref(), args.output.as_deref(), args.hz);
+        return probe(&path, args.gpu.as_deref(), args.output.as_deref(), args.hz);
     }
 
     let mut options = Options {
         headless: args.headless,
         gpu: args.gpu,
         hz: args.hz,
-        output: args.output.map(|connector| axial_core::OutputConfig {
-            connector,
-            hz: None,
-            origin: None,
-        }),
+        output: args.output.map(OutputConfig::new),
         agents: args.agent,
         stats: args.stats,
         stats_csv: args.stats_csv,
@@ -208,10 +218,10 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             s.parse()
                 .map_err(|_| "--secondary expects integer World coordinates")
         };
-        options.secondary.push(axial_core::OutputConfig {
-            connector: name.clone(),
+        options.secondary.push(OutputConfig {
             hz: Some(hz),
             origin: Some([coordinate(x)?, coordinate(y)?]),
+            ..OutputConfig::new(name.clone())
         });
     }
     let explicit = args.config.is_some();
@@ -227,7 +237,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Some(key) => Some(key),
         None => environment("AXIAL_MOD")?,
     };
-    let load = |required| -> Result<_, Box<dyn std::error::Error>> {
+    let load = |required| -> Result<_> {
         let (mut config, label) = Config::load(path.as_deref(), required)?;
         if args.capture || args.no_capture {
             config.capture = args.capture;
@@ -241,10 +251,10 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Ok((config, label))
     };
     let (mut config, label) = load(explicit)?;
-    let mut wm =
+    let config::Candidate { mut wm, shaders } =
         config::apply(config.clone(), &mut options).map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
-        axial_core::check_keymap(&options.keyboard).map_err(|e| format!("{label}: {e}"))?;
+        check_keymap(&options.keyboard).map_err(|e| format!("{label}: {e}"))?;
         println!("Configuration OK ({label})");
         return Ok(());
     }
@@ -252,9 +262,10 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         Ok(style) => wm.ui_style = style,
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
-    axial_core::run(wm, options, path.as_deref(), |wm, live| {
+    options.shaders = shaders;
+    runtime::run(wm, options, path.as_deref(), |wm, live| {
         let (next, _) = load(explicit)?;
-        let (mut effective, candidate, mut report) = config::prepare(&config, next, wm)?;
+        let (mut effective, candidate, mut report) = config::prepare(&config, next, live.shaders)?;
         if effective.physical_seats != config.physical_seats
             && !live.plan_physical_seats(&effective.physical_seats)?
         {
@@ -263,12 +274,8 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             report.restart.push("physical_seats");
         }
         if !report.changed.is_empty() {
-            live.install(
-                &config.keyboard,
-                &effective.keyboard,
-                (wm.shaders() != candidate.shaders()).then(|| candidate.shaders()),
-            )?;
-            wm.reconfigure(candidate);
+            live.install(&config.keyboard, &effective.keyboard, candidate.shaders)?;
+            wm.reconfigure(candidate.wm);
             config = effective;
         }
         report.warning = match wmc::Config::load(None).map(|c| c.style) {

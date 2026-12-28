@@ -4,13 +4,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+axial-core.workspace = true
 axial-management.workspace = true
 bitflags.workspace = true
 drm = "0.14.1"
 gbm = { workspace = true, features = ["drm-support"] }
 getrandom = "0.4"
 libc = "0.2"
-nix = { workspace = true, features = ["socket"] }
+nix = { workspace = true, features = ["ioctl", "socket"] }
 rustix = { version = "1", features = ["process", "event"] }
 serde.workspace = true
 serde_json.workspace = true

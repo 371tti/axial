@@ -5,8 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axial-rd-protocol.workspace = true
-axial-rd-video.workspace = true
+axial-rd.workspace = true
 clap.workspace = true
 dirs.workspace = true
 quinn.workspace = true

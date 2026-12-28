@@ -6,6 +6,8 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 
 ここには合意した目標仕様を記す。現行の使い方は [利用ガイド](guide.md)、外部連携は [API と安定性](api.md) と [Wayland API 対応表](wayland-api.md)、実装順と未完了の作業は [タスク一覧](../../todo.md#対応順) を参照する。
 
+[コアと Runtime の分担](design/README.md)に、操作を受け付ける場所と、各描画先の差分を確定する時点をまとめる。
+
 ## 分野別の仕様
 
 | 調べたいこと | 参照先 |
@@ -30,7 +32,8 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 |---|---|
 | `axial-renderer` | GPU Resource、Texture、Shader、描画実行、GPU 同期 |
 | `axial-wl` | Wayland Protocol、Surface、Input、Session、DRM/KMS |
-| `axial-core` | EventLoop、WM API、描画入力生成、描画・表示の調停 |
+| `axial` | Runtime、イベントループ、実行時の権限確認、描画入力生成、提出・表示・通知の調停 |
+| `axial-core` | Window と入力の値型、座標変換、描画要素、可視領域、画像と合成の差分 |
 | `axial-wm` | Layout、Interaction、Camera、Animation、Policy |
 | `axial-management` | World のスナップショット、配置要求、IPC の形式と検証 |
 | `axial-config` | 本体と設定画面で共有する設定型、ショートカットの解析、`config.yaml` と `wmc.yaml` の読み込み |
@@ -38,20 +41,17 @@ Axial は一つの World に Window を置き、各 Viewport から必要な範�
 | `axial-ui` | 別プロセスの Wayland 入力パネル、配置プレビュー、情報・設定画面 |
 | `axial-desktop` | RD と MCP が共有するローカルの Viewport 取得、Wayland 転送、Seat 入力 |
 | `axial-mcp` | MCP ホストが別プロセスで起動する stdio サーバー。画面の観察、入力、カメラとウィンドウの操作 |
-| `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の符号化と復号 |
-| `axial-rd-protocol` | RD のサーバーとクライアントが共有する通信形式 |
-| `axial-rd-video` | AV1 の符号化・復号、色変換と表示。Linux は Vulkan Video、Windows クライアントは D3D11 Video と DXGI |
+| `axial-rd-server` / `axial-rd-client` | リモート接続、入力の送受信、映像の取得と再生 |
+| `axial-rd` | 双方が共有する通信形式、AV1 の符号化・復号、色変換と表示。Linux は Vulkan Video、Windows クライアントは D3D11 Video と DXGI |
 
 `axial settings` と `axial info` は同じディレクトリにある `axial-ui` を起動する。設定画面は GPU・出力の一覧取得時と保存前の検証時にだけ本体を呼び出す。保存時は本体の `--check-config` で一時ファイルを検証してから設定ファイルを置き換える。
 
-Renderer と WL は互いに依存しない。Renderer は単独利用可能とし、Core は両者を統合する WM 開発用 Runtime Library とする。
-
-Core は境界で必要な値・FD・ID を受け渡す。これらの受け渡しだけを目的とした汎用 Backend Interface や追加 Crate は導入しない。
+[Runtime](../../src/runtime.rs) が [WM](../../crates/axial-wm/src/api.rs)、WL、Renderer を接続する。Renderer と WL は実行時に互いを参照しない。どちらも [Core の差分](../../crates/axial-core/src/damage.rs)を同じ論理座標と世代で扱う。Core にはプロトコルのオブジェクトや GPU ハンドルを渡さない。
 
 ```text
 WM Layout ──────────────┐
-WL SurfaceTree ─────────┼─ Core: DrawList ─ Renderer ─┬─ KMS
-Core Surface Texture ───┘                            └─ 外部バッファ
+WL SurfaceTree ─────────┼─ Runtime の DrawList → Core の差分 → Renderer ┬─ KMS
+Desktop Surface Texture ┘                                              └─ 取得先
 ```
 
 ## 状態の所有者
@@ -63,8 +63,9 @@ Core Surface Texture ───┘                            └─ 外部バッ
 | Seat / Focus / Grab / Output | WL |
 | DRM Framebuffer / KMS 利用状態 | WL |
 | Window Rect / Order / Viewport Rect / Animation | WM |
-| Surface と現在の Texture の対応 | Core |
-| 描画需要 / 提出と表示の対応 | Core |
+| Surface と現在の Texture の対応 | Runtime |
+| 描画需要 / 提出と表示の対応 | Runtime |
+| 論理合成の履歴 | 取得元ごとの Composition（Core） |
 | Texture / Pipeline / RenderTarget / GPU Submission | Renderer |
 
 ## 設計上の不変条件
@@ -78,7 +79,7 @@ Core Surface Texture ───┘                            └─ 外部バッ
 
 ## 設定の再読み込み
 
-`config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Core がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
+`config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Runtime がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
 
 <a id="reload-plan"></a>
 ### 部分反映

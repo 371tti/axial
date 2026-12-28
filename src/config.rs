@@ -1,20 +1,30 @@
+use crate::{
+    Snapshot,
+    runtime::{Options, Reload},
+};
 use axial_config::{Config, Ime, Theme};
-use axial_core::{Options, Reload, WindowManager};
-use axial_wm::AxialWm;
+use axial_core::ShaderId;
+use axial_renderer::{FADE_SHADER, GRID_SHADER, ShaderSource};
+use axial_wm::{AxialWm, Shaders};
 use std::{error::Error, fs};
 
 #[cfg(test)]
 mod edit_tests;
 
+pub struct Candidate {
+    pub wm: AxialWm<Snapshot>,
+    pub shaders: Vec<ShaderSource>,
+}
+
 pub fn prepare(
     current: &Config,
     mut next: Config,
-    wm: &AxialWm,
-) -> Result<(Config, AxialWm, Reload), Box<dyn Error>> {
+    shaders: &[ShaderSource],
+) -> Result<(Config, Candidate, Reload), Box<dyn Error>> {
     // Validate the complete candidate before keeping the live subset.
     let mut options = Options::default();
     let candidate = apply(next.clone(), &mut options)?;
-    axial_core::check_keymap(&next.keyboard)?;
+    crate::check_keymap(&next.keyboard)?;
     let mut restart = Vec::new();
     let mut changed = Vec::new();
     macro_rules! startup {
@@ -68,7 +78,7 @@ pub fn prepare(
         rd_server,
         keyboard
     );
-    if next.shaders != current.shaders || candidate.shaders() != wm.shaders() {
+    if next.shaders != current.shaders || candidate.shaders != shaders {
         changed.push("shaders");
     }
     let report = Reload {
@@ -83,7 +93,7 @@ pub fn prepare(
     Ok((next, candidate, report))
 }
 
-pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn Error>> {
+pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
     config.validate_colors()?;
     config.mcp_defaults.validate()?;
     axial_config::validate_physical_seats(&config.physical_seats)?;
@@ -146,7 +156,7 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
     }
     for (name, order) in config.subpixel {
         use axial_config::display::Subpixel::*;
-        use axial_core::Subpixel;
+        use smithay::output::Subpixel;
         let order = match order {
             Rgb => Subpixel::HorizontalRgb,
             Bgr => Subpixel::HorizontalBgr,
@@ -163,7 +173,7 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
         options.secondary = outputs.collect();
     }
     for (name, degrees) in config.rotations {
-        use axial_core::OutputTransform;
+        use smithay::utils::Transform as OutputTransform;
         let rotation = match degrees {
             0 => OutputTransform::Normal,
             90 => OutputTransform::_90,
@@ -190,6 +200,24 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
         Ime::Ibus => Some("ibus".into()),
         Ime::Inherit => None,
     };
+    let compile = |path: std::path::PathBuf| {
+        ShaderSource::decoration(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let grid_shader = config
+        .shaders
+        .grid
+        .map(compile)
+        .transpose()?
+        .unwrap_or(GRID_SHADER);
+    let mut shaders = vec![FADE_SHADER, grid_shader];
+    let mut border = |path| -> Result<ShaderId, String> {
+        let Some(path) = path else {
+            return Ok(ShaderId::DEFAULT);
+        };
+        let id = ShaderId::custom(shaders.len());
+        shaders.push(compile(path)?);
+        Ok(id)
+    };
     let mut wm = AxialWm::new(
         config.shortcuts,
         config.grid,
@@ -197,7 +225,12 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
         config.initial_position,
         config.terminal,
         config.animation,
-        config.shaders,
+        Shaders {
+            fade: ShaderId::custom(0),
+            grid: ShaderId::custom(1),
+            window_border: border(config.shaders.window_border)?,
+            viewport_border: border(config.shaders.viewport_border)?,
+        },
     )?;
     wm.set_theme(
         config.theme == Theme::Relative,
@@ -205,7 +238,7 @@ pub fn apply(config: Config, options: &mut Options) -> Result<AxialWm, Box<dyn E
         config.unfocused_border_color,
         config.window_corner_radius,
     );
-    Ok(wm)
+    Ok(Candidate { wm, shaders })
 }
 
 #[cfg(test)]
@@ -221,7 +254,7 @@ mod tests {
         let mut options = Options::default();
         apply(example, &mut options).expect("default configuration must apply");
         assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
-        axial_core::check_keymap(&options.keyboard).expect("valid default keymap");
+        crate::check_keymap(&options.keyboard).expect("valid default keymap");
     }
 
     #[test]
@@ -257,18 +290,19 @@ mod tests {
         next.grid = [24, 24];
         next.physical_seats[0].name = "Local".into();
         next.terminal = vec!["foot".into()];
-        let (active, wm, report) = prepare(&initial, next.clone(), &wm).expect("partial update");
+        let (active, wm, report) =
+            prepare(&initial, next.clone(), &wm.shaders).expect("partial update");
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
         assert_eq!(report.restart, ["grid"]);
         assert_eq!(active.grid, initial.grid);
         assert_eq!(active.physical_seats, next.physical_seats);
-        let (_, _, report) = prepare(&active, next.clone(), &wm).expect("resave");
+        let (_, _, report) = prepare(&active, next.clone(), &wm.shaders).expect("resave");
         assert_eq!(report.restart, ["grid"]);
         assert!(report.changed.is_empty());
         next.grid = [0, 24];
         next.terminal = vec!["other".into()];
-        assert!(prepare(&active, next, &wm).is_err());
-        let (_, _, report) = prepare(&active, initial, &wm).expect("revert");
+        assert!(prepare(&active, next, &wm.shaders).is_err());
+        let (_, _, report) = prepare(&active, initial, &wm.shaders).expect("revert");
         assert!(report.restart.is_empty());
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
     }
@@ -331,7 +365,7 @@ mod tests {
                 let mut options = Options::default();
                 assert!(
                     apply(config, &mut options).is_err()
-                        || axial_core::check_keymap(&options.keyboard).is_err(),
+                        || crate::check_keymap(&options.keyboard).is_err(),
                     "accepted {text}",
                 );
             }

@@ -1,7 +1,7 @@
 use crate::desktop::View;
 use anyhow::{Context, Result};
 use axial_desktop::capture::Capture;
-use axial_rd_video::Encoder;
+use axial_rd::Encoder;
 use gbm::{Device, Format, Modifier};
 use std::{fs, os::unix::fs::MetadataExt};
 

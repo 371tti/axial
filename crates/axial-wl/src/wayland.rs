@@ -69,7 +69,7 @@ pub use xdg::{icon::ToplevelIcon, root_surface};
 pub use dmabuf::DmabufContent;
 pub use layer::accepts_layer_input;
 use routing::Target;
-pub use screencopy::CaptureSource;
+pub use screencopy::{CaptureSource, CopyBatch};
 pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, FrameSurfaces, SurfaceCommit, surface_position};
 
@@ -222,14 +222,7 @@ pub enum WlEvent {
     ToplevelRequest(WlSurface, ToplevelRequest),
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum ToplevelRequest {
-    Close,
-    Resize([u32; 2]),
-    Minimized(bool),
-    Maximized(bool),
-    Fullscreen(bool),
-}
+pub use axial_core::ToplevelRequest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientRole {
@@ -321,7 +314,6 @@ struct ProtocolState {
     layer_surfaces: HashMap<WlSurface, (Output, smithay::desktop::LayerSurface)>,
     events: VecDeque<WlEvent>,
     shm_leases: shm::ShmLeases,
-    child_updates: Vec<surface::ChildUpdate>,
     region_lengths: HashMap<ObjectId, usize>,
     region_rects: usize,
     surface_count: usize,
@@ -678,7 +670,6 @@ impl WaylandControl {
             foreign_toplevel_list: ForeignToplevelListState::new::<ProtocolState>(&handle),
             foreign_toplevel_handles: HashMap::new(),
             managers: Vec::new(),
-            child_updates: Vec::new(),
             region_lengths: HashMap::new(),
             region_rects: 0,
             surface_count: 0,
@@ -992,7 +983,9 @@ impl WaylandControl {
         Ok(())
     }
 
-    pub fn dispatch(&mut self) {
+    pub fn dispatch(&mut self) -> io::Result<()> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
         let now = std::time::Instant::now();
         while let Some((_, global)) = self
             .state
@@ -1002,6 +995,7 @@ impl WaylandControl {
             self.state.display.remove_global::<ProtocolState>(global);
         }
         let handle = self.state.display.backend_handle();
+        let mut idle = 0;
         for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
             let client = self
                 .clients
@@ -1035,8 +1029,22 @@ impl WaylandControl {
                         self.disconnect(client, no_memory("Wayland resource limit exceeded"));
                         continue;
                     }
+                    // Stop probing idle sockets once the display is drained. Keep
+                    // recent senders at the front only when nobody else is ready.
+                    if !self.clients.is_empty() {
+                        let mut display = [PollFd::new(&self.display, PollFlags::IN)];
+                        if rustix::io::retry_on_intr(|| {
+                            poll(&mut display, Some(&Timespec::default()))
+                        })? == 0
+                        {
+                            self.clients.rotate_right(idle);
+                            self.clients.push_front(client);
+                            break;
+                        }
+                    }
+                    idle = 0;
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => idle += 1,
                 // The backend closes and cleans up a disconnected or invalid client.
                 Err(_) => {
                     self.state.routes.remove(&client);
@@ -1045,6 +1053,7 @@ impl WaylandControl {
             }
             self.clients.push_back(client);
         }
+        Ok(())
     }
 
     pub fn reject(&mut self, surface: &WlSurface, message: &str) {

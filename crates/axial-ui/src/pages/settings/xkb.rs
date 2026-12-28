@@ -168,7 +168,7 @@ fn toggle(options: &str, choice: &Choice, entries: &[Choice]) -> String {
 }
 
 pub(super) fn section(draft: Draft) -> Div {
-    let mut list = div().flex().flex_col().gap(3_f32);
+    let mut list = column(3.);
     for (field, title, hint) in [
         (Field::Layout, "Layout", "Key mapping, e.g. jp or us"),
         (
@@ -242,9 +242,9 @@ fn picker(draft: Draft, field: Field, title: &'static str, open: Signal<bool>) -
     body.child(dyn_view(move || {
         let layouts = layout.get();
         let slot = signal(0);
-        let mut content = div().flex().flex_col().gap(12_f32);
+        let mut content = column(12.);
         if matches!(field, Field::Layout | Field::Variant) && layouts.contains(',') {
-            let mut tabs = row().gap(6_f32).flex_wrap();
+            let mut tabs = wrap(6.);
             for (i, code) in layouts.split(',').enumerate() {
                 tabs = tabs.child(
                     text_button(format!("{} · {code}", i + 1))
@@ -359,12 +359,7 @@ fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div 
     let results = dyn_view(move || {
         let items = entries.get();
         let hits = matches.get();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap(3_f32)
-            .h(328.)
-            .overflow_y_scroll();
+        let mut list = column(3.).h(328.).overflow_y_scroll();
         if hits.is_empty() {
             return list.child("No matching XKB entries");
         }
@@ -427,12 +422,7 @@ fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div 
         });
         list
     });
-    div()
-        .flex()
-        .flex_col()
-        .gap(12_f32)
-        .child(input)
-        .child(results)
+    column(12.).child(input).child(results)
 }
 
 #[cfg(test)]

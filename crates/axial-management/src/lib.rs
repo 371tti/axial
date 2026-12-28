@@ -159,6 +159,12 @@ impl Plan {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub enum PanelRequest {
+    Execute(Execution),
+    Cancel,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Execution {
     pub revision: u64,
     pub command: String,
@@ -293,14 +299,17 @@ impl State {
 }
 
 /// Back-to-front transient family and the topmost modal descendant.
-/// Remove each family once, including for malformed cyclic client relationships.
+/// Each window supplies at most one parent. Ignoring the root's parent keeps
+/// the group unique even when a client supplies a cycle.
 pub fn activation_group<I: Copy + Eq + std::hash::Hash>(
     id: I,
     links: impl Iterator<Item = (I, I, bool)>,
 ) -> (Vec<I>, I) {
     let mut children = std::collections::HashMap::<_, Vec<_>>::new();
     for (parent, child, modal) in links {
-        children.entry(parent).or_default().push((child, modal));
+        if child != id {
+            children.entry(parent).or_default().push((child, modal));
+        }
     }
     let mut focus = id;
     let mut group = vec![id];
@@ -318,4 +327,10 @@ pub fn activation_group<I: Copy + Eq + std::hash::Hash>(
         i += 1;
     }
     (group, focus)
+}
+
+#[test]
+fn cyclic_parents_raise_each_window_once_and_keep_the_modal_on_top() {
+    let links = [(3, 1, true), (1, 2, false), (1, 3, true)];
+    assert_eq!(activation_group(1, links.into_iter()), (vec![1, 2, 3], 3));
 }

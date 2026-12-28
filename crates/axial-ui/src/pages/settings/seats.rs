@@ -5,9 +5,7 @@ pub(super) fn section(draft: Draft) -> Div {
     let seats = memo(move || draft.get().physical_seats.clone());
     let devices = signal(input_devices(&draft.get().physical_seats).map_err(|e| e.to_string()));
     let details = signal(false);
-    let header = row()
-        .gap(10_f32)
-        .flex_wrap()
+    let header = wrap(10.)
         .child(description(
             "Seat names",
             "Unassigned devices use the primary seat.",
@@ -32,7 +30,7 @@ pub(super) fn section(draft: Draft) -> Div {
             }),
         );
     let names = dyn_view(move || {
-        let mut list = div().flex().flex_col().gap(12_f32);
+        let mut list = column(12.);
         for (i, seat) in seats.get().into_iter().enumerate() {
             let field = bound_entry(
                 draft.message,
@@ -70,9 +68,7 @@ pub(super) fn section(draft: Draft) -> Div {
         }
         list
     });
-    let actions = row()
-        .gap(8_f32)
-        .flex_wrap()
+    let actions = wrap(8.)
         .child(caption("Device assignments"))
         .child(div().flex_1())
         .child(dyn_view(move || {
@@ -91,10 +87,7 @@ pub(super) fn section(draft: Draft) -> Div {
                 },
             ),
         );
-    div()
-        .flex()
-        .flex_col()
-        .gap(12_f32)
+    column(12.)
         .child(card().child(header).child(names).child(caption(
             "Changes apply after input is released. Adding a seat needs a free slot or a restart.",
         )))
@@ -151,9 +144,7 @@ pub(super) fn section(draft: Draft) -> Div {
 
 fn spares(draft: Draft) -> Div {
     let seats = [0, 1, 2, 4, 8, 16];
-    row()
-        .gap(12_f32)
-        .flex_wrap()
+    wrap(12.)
         .child(description(
             "Spare seats",
             "Used for new physical seats and interactive RD or MCP sessions.",
@@ -167,9 +158,9 @@ fn spares(draft: Draft) -> Div {
             row()
                 .gap(12_f32)
                 .child(group(
-                    &seats.map(|n| n.to_string()),
-                    move |i| draft.get().preallocated_seats == seats[i],
-                    move |i| draft.change(|p| p.preallocated_seats = seats[i]),
+                    seats.map(|n| (n, n.to_string())),
+                    move |count| draft.get().preallocated_seats == count,
+                    move |count| draft.change(|p| p.preallocated_seats = count),
                 ))
                 .child(entry(
                     draft,
@@ -226,7 +217,6 @@ fn device_row(
     } else {
         icons::KEYBOARD
     };
-    let labels: Vec<_> = seats.iter().map(|s| &s.name).collect();
     let name = if device.name.is_empty() {
         "Disconnected".to_owned()
     } else {
@@ -235,16 +225,14 @@ fn device_row(
     let paths = signal(device.paths);
     let selected = signal(selected);
     let choices = group(
-        &labels,
+        seats.iter().map(|s| &s.name).enumerate(),
         move |i| selected.with(|s| s.contains(&i)),
         move |i| {
             paths.with(|paths| draft.change(|p| toggle(&mut p.physical_seats, paths, i)));
         },
     );
-    let mut body = div().flex().flex_col().gap(6_f32).child(
-        row()
-            .gap(12_f32)
-            .flex_wrap()
+    let mut body = column(6.).child(
+        wrap(12.)
             .child(
                 row()
                     .flex_1()

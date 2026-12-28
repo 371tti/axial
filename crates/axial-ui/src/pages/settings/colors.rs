@@ -55,21 +55,11 @@ pub(super) fn colors(draft: Draft) -> Div {
     let selected = signal(Target::Accent);
     let hidden = memo(move || draft.get().unfocused_border_color.is_none());
     let modes = group(
-        &["Fixed", "Desktop"],
-        move |i| relative.get() == (i == 1),
-        move |i| {
-            draft.change(|p| {
-                p.theme = if i == 1 {
-                    Theme::Relative
-                } else {
-                    Theme::Fixed
-                }
-            })
-        },
+        [(Theme::Fixed, "Fixed"), (Theme::Relative, "Desktop")],
+        move |theme| draft.get().theme == theme,
+        move |theme| draft.change(|p| p.theme = theme),
     );
-    let theme = row()
-        .gap(10_f32)
-        .flex_wrap()
+    let theme = wrap(10.)
         .child(
             div()
                 .flex_1()
@@ -89,10 +79,7 @@ pub(super) fn colors(draft: Draft) -> Div {
                 ),
         )
         .child(modes);
-    div()
-        .flex()
-        .flex_col()
-        .gap(12_f32)
+    column(12.)
         .child(card().child(slider(
             draft,
             "Corner radius",
@@ -104,11 +91,13 @@ pub(super) fn colors(draft: Draft) -> Div {
             if relative.get() {
                 return div().hidden();
             }
-            let targets = [Target::Accent, Target::Unfocused];
             group(
-                &["Accent", "Unfocused border"],
-                move |i| selected.get() == targets[i],
-                move |i| selected.set(targets[i]),
+                [
+                    (Target::Accent, "Accent"),
+                    (Target::Unfocused, "Unfocused border"),
+                ],
+                move |target| selected.get() == target,
+                move |target| selected.set(target),
             )
         })))
         .child(dyn_view(move || {
@@ -247,9 +236,15 @@ fn picker(draft: Draft, target: Target) -> Div {
     let original = target.get(&draft.values.get_untracked().expect("loaded settings"));
     let format = signal(Rgb);
     let switch = group(
-        &["RGB", "HEX", "HSV", "HSL", "OKLCH"],
-        move |i| format.get() == [Rgb, Hex, Hsv, Hsl, Oklch][i],
-        move |i| format.set([Rgb, Hex, Hsv, Hsl, Oklch][i]),
+        [
+            (Rgb, "RGB"),
+            (Hex, "HEX"),
+            (Hsv, "HSV"),
+            (Hsl, "HSL"),
+            (Oklch, "OKLCH"),
+        ],
+        move |model| format.get() == model,
+        move |model| format.set(model),
     );
     let sample = row()
         .rounded(20_f32)
@@ -266,9 +261,7 @@ fn picker(draft: Draft, target: Target) -> Div {
                 .size(34.)
                 .dyn_style(move |s| s.bg(paint(target.rgb(&draft.get())))),
         );
-    let heading = row()
-        .flex_wrap()
-        .gap(8_f32)
+    let heading = wrap(8.)
         .child(match target {
             Target::Accent => "Accent color",
             Target::Unfocused => "Unfocused border",
@@ -292,7 +285,7 @@ fn picker(draft: Draft, target: Target) -> Div {
         }));
     let controls = dyn_view(move || {
         let mode = format.get();
-        let mut list = div().flex().flex_col().gap(10_f32);
+        let mut list = column(10.);
         if mode == Hex {
             let field = entry(
                 draft,
@@ -352,7 +345,7 @@ fn picker(draft: Draft, target: Target) -> Div {
         }
         list
     });
-    let mut swatches = row().gap(10_f32).flex_wrap();
+    let mut swatches = wrap(10.);
     for color in [
         target.default_rgb(),
         [0.48, 0.65, 1.],
@@ -386,26 +379,20 @@ fn picker(draft: Draft, target: Target) -> Div {
                 .on_click(move |_| draft.change(|p| target.set(p, value))),
         );
     }
-    let palette = div()
-        .flex()
-        .flex_col()
-        .gap(6_f32)
+    let palette = column(6.)
         .flex_1()
         .min_w(228.)
         .max_w(300.)
         .child(spectrum(picker))
         .child(track(picker, Hsv, 0, true));
-    let detail = div()
-        .flex()
-        .flex_col()
-        .gap(16_f32)
+    let detail = column(16.)
         .min_w(296.)
         .flex_1()
         .child(switch)
         .child(controls);
     card()
         .child(heading)
-        .child(row().gap(24_f32).flex_wrap().child(palette).child(detail))
+        .child(wrap(24.).child(palette).child(detail))
         .child(swatches)
 }
 

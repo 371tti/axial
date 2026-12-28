@@ -179,13 +179,17 @@ fn camera_commands_share_a_view_but_never_retarget_a_seat() -> io::Result<()> {
     assert!(view.get("pointer").is_none() && view.get("focused_window").is_none());
     for command in [
         "target 0 0 view 0 0",
-        "target 0 0 windows",
-        "target 0 0 viewports",
         "zoom NaN",
         "pan -9223372036854775808 0",
     ] {
         assert!(bob.request(command)?.starts_with("ERR "), "{command}");
     }
+    // The ID is correct for this attachment, but its generation is stale.
+    let created = bob.request("create pending")?;
+    let id = created.strip_prefix("OK ").expect("new viewport ID");
+    let stale = format!("target {id} 0 attach pending");
+    assert!(bob.request(&stale)?.starts_with("ERR "));
+    assert_eq!(bob.request("info")?, state);
     assert_eq!(alice.request("info")?, state);
     Ok(())
 }

@@ -1,7 +1,7 @@
 use anyhow::{Result, bail, ensure};
 use axial_desktop::{Input, Seat};
 pub use axial_desktop::{View, list};
-use axial_rd_protocol::{Control, Open, Selection};
+use axial_rd::protocol::{Control, Open, Selection};
 use rand_core::{OsRng, RngCore};
 
 pub async fn open(request: Open) -> Result<(View, Option<Seat>)> {
@@ -9,7 +9,7 @@ pub async fn open(request: Open) -> Result<(View, Option<Seat>)> {
     let name = owner.clone();
     let view = tokio::task::spawn_blocking(move || match request.target {
         Selection::Create { width, height } => {
-            axial_rd_video::validate_extent([width, height])?;
+            axial_rd::validate_extent([width, height])?;
             View::create(&name, [width, height], axial_desktop::Creator::Remote)
         }
         Selection::Share(name) => View::open(&name),

@@ -35,14 +35,14 @@
 
 `debug damage` は起動元の物理 Viewport で[更新範囲の表示](guide/testing.md#性能を比較する)を切り替える。初期状態はオフ。設定ファイルには保存しない。
 
-`reload` はホットリロードを要求する。`settings` と `reload` は引数を取らない。いずれの WMC セッションコマンドも Core がパネルの所有者を確認して実行し、外部制御の `wmc` では受け付けない。
+`reload` はホットリロードを要求する。`settings` と `reload` は引数を取らない。いずれの WMC セッションコマンドも Runtime がパネルの所有者を確認して実行し、外部制御の `wmc` では受け付けない。
 
 <a id="panel"></a>
 ## 展開式パネル
 
 コマンド名をクリックすると、後続の引数を入力できる。例えば `move` を選ぶと Window 一覧が開く。候補のクリックだけでは実行しない。入力欄の横に、今使える補完または確定のキーと取消キーを表示する。キー名は `wmc.yaml` に従う。
 
-`axial-ui` は [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland バックエンドと Material 3 Expressive を使う。専用接続から DMA-BUF フィードバックを取得し、コンポジターと同じ GPU で描画する。検索・補完・配置計算は `axial-management::command`、確定と Seat ごとの履歴は Core が担当する。
+`axial-ui` は [AntiWebUI](https://github.com/bea4dev/AntiWebUI) の Wayland バックエンドと Material 3 Expressive を使う。専用接続から DMA-BUF フィードバックを取得し、コンポジターと同じ GPU で描画する。検索・補完・配置計算は `axial-management::command`、確定と Seat ごとの履歴は Runtime が担当する。
 
 `cargo run -p axial-ui --example panel` で同じパネルをサンプルの World で試せる。下のボタンでコマンド一覧・検索・左右分割・入れ子を切り替える。単体プレビューでは Enter による実行を無効にする。
 
@@ -125,7 +125,9 @@ Axial 本体が Seat ごとにセッション中の履歴をメモリに保持�
 
 ## プレビューと確定の整合性
 
-標準入出力を継承した非公開パイプで、1 行に 1 件の JSON を送る。Core は起動時の Seat と Viewport をセッションに固定し、配置に関係する状態が変わると revision を進めて Window の重なり順・親子関係・Viewport・Grid を送る。UI はコマンドからプレビューを計算し、確定時に入力文字列・表示した revision・履歴上限を返す。
+標準入出力を継承した非公開パイプで、1 行に 1 件の JSON を送る。Runtime は起動時の Seat と Viewport をセッションに固定し、配置に関係する状態が変わると revision を進めて Window の重なり順・親子関係・Viewport・Grid を送る。UI はコマンドからプレビューを計算し、確定時に入力文字列・表示した revision・履歴上限を返す。
+
+パネルを閉じる Esc は `Cancel` を同じパイプに送る。Runtime は操作を適用せずセッションを外し、応答パイプを閉じる。パネルはその終了を受けてから閉じる。フォーカスが元に戻った時点で次の起動を受け付けられる。
 
 Window 操作では確定時の revision が古ければ適用を止め、最新状態と理由を返して再確認を待つ。ローカルパネル専用の `info`・`blur`・`settings`・`reload`・`debug damage` は配置に依存しないため、別の Seat が配置を変えた直後でも起動元 Seat の最新状態で実行する。同じ状態では UI と同じ計算で配置を確定する。MCP からのコマンドも同じ処理を通す。対象・重複・座標範囲・グリッド・寸法制約をすべて確認してから WM が一括適用し、Configure の応答は非同期に受ける。履歴には実際に適用した対象を記録する。
 

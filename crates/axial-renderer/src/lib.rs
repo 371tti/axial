@@ -1,11 +1,15 @@
 mod commands;
 mod completion;
-mod damage;
 mod device;
+mod frame;
 mod resource;
 mod shader;
 
-pub use damage::{Composition, Frame, Occlusion, Revision};
+pub use axial_core::{
+    BezierSample, Decoration, FULL_UV, RoundedClip, ShaderId, Transition,
+    damage::{self, Composition, Revision},
+};
+pub use frame::{DrawMode, Frame};
 
 use ash::vk;
 use damage::Region;
@@ -81,49 +85,18 @@ impl ImportedTexture {
 
 pub type TextureRef = Rc<Texture>;
 
-#[derive(PartialEq)]
-pub enum Content<T = TextureRef> {
-    Solid([f32; 4]),
-    Decoration(Decoration),
-    Texture(T, f32),
-    /// Disjoint rectangles sharing one snapshot, and the filter radius in pixels.
-    Blur(Rc<[[f32; 4]]>, u16),
-}
+pub type DrawItem = axial_core::DrawItem<TextureRef>;
+pub type Content = axial_core::Content<TextureRef>;
 
-/// A finite transition between two linear, premultiplied guide colors.
-/// Progress always runs forward. Amount may reverse from an interrupted value.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Decoration {
-    pub base: [f32; 4],
-    pub accent: [f32; 4],
-    pub progress: f32,
-    pub motion_progress: f32,
-    pub amount: f32,
-    pub active: bool,
-}
-
-impl Decoration {
-    pub fn solid(color: [f32; 4]) -> Self {
-        Self {
-            base: color,
-            accent: color,
-            progress: 1.,
-            motion_progress: 1.,
-            amount: 1.,
-            active: true,
-        }
+impl axial_core::Image for Texture {
+    fn size(&self) -> [u32; 2] {
+        self.size()
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ShaderId(usize);
-
-impl ShaderId {
-    pub const DEFAULT: Self = Self(0);
-
-    /// The zero-based index returned from `WindowManager::shaders`.
-    pub const fn custom(index: usize) -> Self {
-        Self(index + 1)
+    fn is_opaque(&self) -> bool {
+        self.is_opaque()
+    }
+    fn history(&self) -> &damage::History {
+        &self.history
     }
 }
 
@@ -153,96 +126,6 @@ pub const GRID_SHADER: ShaderSource = ShaderSource {
     fragment_spirv: Cow::Borrowed(include_bytes!(concat!(env!("OUT_DIR"), "/grid.spv"))),
     uses_time: false,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BezierSample {
-    /// Parameter solving x(t) = elapsed / duration, shared by every vertex.
-    pub t: f32,
-    pub y: [f32; 2],
-}
-
-impl BezierSample {
-    pub fn is_valid(self) -> bool {
-        (0.0..=1.0).contains(&self.t) && self.y.into_iter().all(f32::is_finite)
-    }
-
-    /// Same polynomial as the shader, for input, culling and interrupted gestures.
-    pub fn value(self) -> f32 {
-        let t = self.t;
-        let s = 1. - t;
-        3. * s * t * (s * self.y[0] + t * self.y[1]) + t * t * t
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Transition {
-    pub from: [f32; 4],
-    pub easing: BezierSample,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RoundedClip<T = f32> {
-    /// Shared clipping bounds in unrotated output pixels.
-    pub frame: [T; 4],
-    /// Screen radii in row order (top left, top right, bottom left, bottom right).
-    pub corners: [f32; 4],
-}
-
-#[derive(PartialEq)]
-pub struct DrawItem<T = TextureRef> {
-    pub rect: [f32; 4],
-    pub transition: Option<Transition>,
-    pub uv: [[f32; 2]; 4],
-    pub content: Content<T>,
-    /// Guaranteed opaque parts of an alpha texture, in normalized quad coordinates.
-    pub opaque: Option<Rc<[[f32; 4]]>>,
-    pub clip: Option<RoundedClip>,
-    pub shader: ShaderId,
-    pub parameters: [f32; 4],
-}
-
-pub const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-
-impl DrawItem {
-    /// Crop in logical surface coordinates. Extend the last texel up to
-    /// `end` without sampling outside a transformed wp_viewport source.
-    pub fn crop(&mut self, first: [f64; 2], last: [f64; 2], end: [f64; 2]) {
-        let Content::Texture(texture, _) = &self.content else {
-            unreachable!("only textures have a source rectangle");
-        };
-        let [tl, tr, _, bl] = self.uv;
-        let uv = |x: f64, y: f64| {
-            [0, 1].map(|i| tl[i] + (tr[i] - tl[i]) * x as f32 + (bl[i] - tl[i]) * y as f32)
-        };
-        let a = uv(first[0], first[1]);
-        let b = uv(last[0], last[1]);
-        self.uv = [
-            a,
-            uv(end[0], first[1]),
-            uv(end[0], end[1]),
-            uv(first[0], end[1]),
-        ];
-        // Clamp to texel centers so linear filtering cannot bleed across the crop.
-        for (i, n) in texture.size().into_iter().enumerate() {
-            let inset = (0.5 / n as f32).min((b[i] - a[i]).abs() * 0.5);
-            self.parameters[i] = a[i].min(b[i]) + inset;
-            self.parameters[i + 2] = a[i].max(b[i]) - inset;
-        }
-    }
-
-    pub fn new(rect: [f32; 4], content: Content) -> Self {
-        Self {
-            rect,
-            content,
-            opaque: None,
-            clip: None,
-            uv: FULL_UV,
-            transition: None,
-            shader: ShaderId::DEFAULT,
-            parameters: [0.; 4],
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RenderTargetId {
@@ -290,14 +173,14 @@ enum CopyTo {
 
 struct Submission {
     revision: Option<Revision>,
-    marks: Option<Rc<[DrawItem]>>,
+    marks: Vec<DrawItem>,
     target: RenderTargetId,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
     _scanout_copy: Option<Rc<Image>>,
     textures: Vec<TextureRef>,
     readback: Option<Readback>,
-    sync_semaphores: Vec<vk::Semaphore>,
+    _sync: commands::SubmissionSync,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -347,19 +230,16 @@ impl RenderTarget {
             readable,
             rotation: Rotation::Normal,
             revision: None,
-            marks: None,
+            marks: Vec::new(),
             layout: vk::ImageLayout::UNDEFINED,
         })
     }
 
-    fn logical_extent(&self) -> vk::Extent2D {
+    fn logical_extent(&self) -> [u32; 2] {
         let vk::Extent3D { width, height, .. } = self.image.extent;
         match self.rotation {
-            Rotation::Clockwise | Rotation::Counterclockwise => vk::Extent2D {
-                width: height,
-                height: width,
-            },
-            _ => vk::Extent2D { width, height },
+            Rotation::Clockwise | Rotation::Counterclockwise => [height, width],
+            _ => [width, height],
         }
     }
 }
@@ -367,7 +247,7 @@ impl RenderTarget {
 struct RenderTarget {
     revision: Option<Revision>,
     // Only this image needs to erase its previous diagnostic overlay.
-    marks: Option<Rc<[DrawItem]>>,
+    marks: Vec<DrawItem>,
     rotation: Rotation,
     image: Rc<Image>,
     // This display buffer always has the same revision as its private attachment.
@@ -420,7 +300,7 @@ pub struct Renderer {
     white_texture: TextureRef,
     backdrop: Vec<Image>,
     command_pool: vk::CommandPool,
-    command_buffer: vk::CommandBuffer,
+    commands: commands::replay::Recordings,
     fence: vk::Fence,
     waiter: Option<completion::Waiter>,
     in_flight: Option<Submission>,
@@ -436,10 +316,14 @@ pub struct Renderer {
 pub struct SubmissionTime {
     pub frame_id: u64,
     pub recording: Duration,
+    /// Pending damage on this target before expanding blur inputs or debug marks.
+    pub missing_pixels: Option<u64>,
     pub redraw_pixels: u64,
     pub damage_rects: usize,
     pub redraw_rects: usize,
     pub draw_calls: usize,
+    /// Submitted existing commands with the current frame’s input fences.
+    pub replayed: bool,
     pub full_redraw: Option<&'static str>,
     pub upload_bytes: u64,
     pub copy_bytes: u64,
@@ -462,12 +346,6 @@ pub struct Readback {
     buffer: Buffer,
 }
 
-/// Pixels captured from a completed render submission, in tightly packed sRGB BGRA8 order.
-pub struct FrameReadback {
-    pub frame_id: u64,
-    pub pixels: Vec<u8>,
-}
-
 pub fn is_device_lost(error: &(dyn Error + 'static)) -> bool {
     error.downcast_ref::<vk::Result>() == Some(&vk::Result::ERROR_DEVICE_LOST)
 }
@@ -482,6 +360,10 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 
 impl Texture {
     /// Bytes read from the client on the last commit, not the accumulated GPU transfer.
+    pub fn upload_pending(&self) -> bool {
+        self.staging.borrow().is_some()
+    }
+
     pub fn copied_bytes(&self) -> u64 {
         self.staging
             .borrow()
@@ -517,7 +399,12 @@ impl Texture {
             return Err("texture exceeds Vulkan image dimension limit".into());
         }
         let image = Image::texture(vulkan, extent)?;
-        let upload = Upload::stage(vulkan, spare, Region::full(extent), fill)?;
+        let upload = Upload::stage(
+            vulkan,
+            spare,
+            Region::full([extent.width, extent.height]),
+            fill,
+        )?;
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
@@ -574,7 +461,7 @@ impl Renderer {
                 |_, dest| Ok(dest.write_copy_of_slice(&[255; 4])),
             )?,
             command_pool: vk::CommandPool::null(),
-            command_buffer: vk::CommandBuffer::null(),
+            commands: Default::default(),
             fence: vk::Fence::null(),
             waiter: None,
             in_flight: None,
@@ -600,13 +487,10 @@ impl Renderer {
         fill: impl for<'a> FnOnce(&[[u32; 4]], &'a mut [MaybeUninit<u8>]) -> Result<&'a mut [u8]>,
     ) -> Result<TextureRef> {
         let extent = vk::Extent2D { width, height };
-        let history = if let Some((old, rects)) = previous.filter(|(t, rects)| {
-            t.size() == [width, height]
-                && t.format == format
-                && *rects != [[0, 0, width, height]]
-                && t.image.belongs_to(&self.vulkan)
+        let history = if let Some((old, rects)) = previous.filter(|(t, _)| {
+            t.size() == [width, height] && t.format == format && t.image.belongs_to(&self.vulkan)
         }) {
-            let damage = Region::checked(rects, extent)?;
+            let damage = Region::checked(rects, [width, height])?;
             if let Some(texture) = Rc::get_mut(old)
                 && texture.dmabuf.is_none()
             {
@@ -720,6 +604,7 @@ impl Renderer {
 
     pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
         for id in ids {
+            assert_ne!(self.in_flight(), Some(id));
             self.targets.remove(&id);
         }
     }
@@ -739,12 +624,10 @@ impl Renderer {
     /// Set the transform for future submissions. In-flight readbacks retain their rotation.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
-            let target = self.targets.get_mut(&id).expect("scanout target");
-            target.revision = None;
-            target.rotation = rotation;
+            self.invalidate(id);
+            self.targets.get_mut(&id).expect("scanout target").rotation = rotation;
         }
-        let size = self.targets[&ids[0]].logical_extent();
-        [size.width, size.height]
+        self.targets[&ids[0]].logical_extent()
     }
 
     pub fn validate_viewport(&self, [width, height]: [u32; 2]) -> Result<()> {
@@ -794,7 +677,7 @@ impl Renderer {
         if self.pipelines.len() > MAX_CUSTOM_SHADERS {
             return Err("renderer custom shader limit exceeded".into());
         }
-        let id = ShaderId(self.pipelines.len());
+        let id = ShaderId::custom(self.pipelines.len() - 1);
         let pipeline = self.custom_pipeline(shader)?;
         self.pipelines.push(pipeline);
         Ok(id)
@@ -820,8 +703,10 @@ impl Renderer {
         let allocate_info = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.command_pool)
             .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(1);
-        self.command_buffer = unsafe { device.allocate_command_buffers(&allocate_info)?[0] };
+            .command_buffer_count(commands::replay::BUFFER_COUNT);
+        self.commands = commands::replay::Recordings::new(unsafe {
+            device.allocate_command_buffers(&allocate_info)?
+        });
         self.fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None)? };
         let sampler_info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::NEAREST)
@@ -851,7 +736,7 @@ impl Renderer {
             )?
         };
         // Debug overlays can add white, and one blur item can use two images.
-        let sets = MAX_DRAW_ITEMS as u32 + 2;
+        let sets = MAX_DRAW_ITEMS as u32 + 2 + commands::replay::EXTRA_SETS;
         let pool_sizes = [
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::SAMPLED_IMAGE)
@@ -899,11 +784,11 @@ impl Renderer {
 
     pub fn displays(&self, target: RenderTargetId, revision: Revision) -> bool {
         let image = &self.targets[&target];
-        image.revision == Some(revision) && image.marks.is_none()
+        image.revision == Some(revision) && image.marks.is_empty()
     }
 
     pub fn render(&mut self, frame: Frame<'_>, time: f32) -> Result<()> {
-        self.submit(frame, time, None).map(|_| ())
+        self.submit(frame, time, None)
     }
 
     /// The destination is an imported XRGB8888 buffer negotiated for transfer.
@@ -918,7 +803,6 @@ impl Renderer {
         assert!(id.is_offscreen());
         let regions = Region::checked(rects, self.targets[&id].logical_extent())?;
         self.submit(frame, time, Some(CopyTo::Dmabuf(destination, regions)))
-            .map(|_| ())
     }
 
     /// Read half-open logical rectangles, or the entire image when omitted.
@@ -927,7 +811,7 @@ impl Renderer {
         frame: Frame<'_>,
         time: f32,
         rects: Option<&[[u32; 4]]>,
-    ) -> Result<u64> {
+    ) -> Result<()> {
         let id = frame.id;
         let target = self
             .targets
@@ -961,7 +845,7 @@ impl Renderer {
         if self.vulkan.display.is_some() {
             return Err("cannot read back externally owned scanout images".into());
         }
-        let frame = source.prepare(self, id, items, None);
+        let frame = self.prepare(source, id, items, None);
         self.read_regions(frame, time, None)?;
         self.wait_for_submission()?;
         let readback = self
@@ -980,6 +864,7 @@ impl Renderer {
     }
 
     pub fn enable_timing(&mut self) -> Result<()> {
+        assert!(self.in_flight.is_none());
         if self.vulkan.timestamp_bits > 0 && self.timestamps.is_none() {
             let info = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::TIMESTAMP)
@@ -1044,9 +929,6 @@ impl Renderer {
         target.marks = submission.marks;
         for texture in &submission.textures {
             self.recycle_upload(texture.staging.take());
-        }
-        for semaphore in &submission.sync_semaphores {
-            unsafe { self.vulkan.device.destroy_semaphore(*semaphore, None) };
         }
         CompletedFrame {
             gpu_time: None,
@@ -1120,4 +1002,40 @@ impl Drop for Renderer {
             device.destroy_sampler(self.sampler, None);
         }
     }
+}
+
+#[test]
+#[ignore = "requires Vulkan"]
+fn replay_overwrites_the_previous_texture_and_respects_uv_changes() -> Result<()> {
+    use TextureFormat::Argb8888Premultiplied as Argb;
+    let mut gpu = Renderer::new(2, 1, None)?;
+    gpu.enable_timing()?;
+    let target = RenderTargetId::FIRST;
+    let mut scene = Composition::default();
+    let mut pixels = [255, 0, 0, 255, 0, 255, 0, 255];
+    let a = gpu.upload_texture(2, 1, Argb, &pixels)?;
+    let b = gpu.upload_texture(2, 1, Argb, &[255; 8])?;
+    let [mut a, mut b] = [a, b].map(|t| [DrawItem::new([0., 0., 2., 1.], Content::Texture(t, 1.))]);
+
+    gpu.render_offscreen(&mut scene, target, &a, 0.)?;
+    for flip in [false, true] {
+        if flip {
+            a[0].uv.rotate_left(2);
+            b[0].uv.rotate_left(2);
+            pixels.rotate_left(4);
+        }
+        // First B restores the attachment layout. Then record A, B and replay A over white.
+        for (items, replayed) in [(&b, false), (&a, false), (&b, false), (&a, true)] {
+            gpu.render(gpu.prepare(&mut scene, target, items, None), 0.)?;
+            gpu.wait_for_submission()?;
+            gpu.complete();
+            let timing = gpu.timing().expect("timing enabled");
+            assert_eq!(timing.replayed, replayed, "flip={flip}");
+        }
+        // A fresh draw during readback would hide a skipped or stale replay.
+        let actual = gpu.render_offscreen(&mut scene, target, &a, 0.)?;
+        assert_eq!(gpu.timing().expect("timing enabled").redraw_pixels, 0);
+        assert_eq!(actual, pixels);
+    }
+    Ok(())
 }

@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut samples = vec![];
             for i in 0..120 {
                 renderer.invalidate(target);
-                renderer.render(state.prepare(&renderer, target, &items, None), 0.)?;
+                renderer.render(renderer.prepare(&mut state, target, &items, None), 0.)?;
                 let frame = loop {
                     if let Some(frame) = renderer.poll_completion()? {
                         break frame;

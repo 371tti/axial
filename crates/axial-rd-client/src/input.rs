@@ -1,4 +1,4 @@
-use axial_rd_protocol::Control;
+use axial_rd::protocol::Control;
 use std::collections::BTreeSet;
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 

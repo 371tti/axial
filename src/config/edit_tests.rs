@@ -6,7 +6,7 @@ fn update(path: &Path, change: Option<(Config, Config)>) -> Result<Config, Box<d
     axial_config::edit::update(
         |file| {
             let (config, _) = Config::load(Some(file), true)?;
-            axial_core::check_keymap(&config.keyboard)?;
+            crate::check_keymap(&config.keyboard)?;
             apply(config, &mut Options::default())?;
             Ok(())
         },
@@ -57,10 +57,9 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
     let saved = fs::read_to_string(&path).expect("saved config");
     assert!(saved.contains("# relative follows the XDG Settings portal"));
     assert!(saved.contains("# Move, zoom, resize and visibility transitions"));
-    let initial: Config = serde_saphyr::from_str(EXAMPLE).expect("original");
-    let wm = apply(initial.clone(), &mut Options::default()).expect("WM");
+    let wm = apply(old.clone(), &mut Options::default()).expect("WM");
     let (written, _) = Config::load(Some(&path), true).expect("edited YAML");
-    let (live, _, report) = prepare(&initial, written.clone(), &wm).expect("hot reload");
+    let (live, _, report) = prepare(&old, written.clone(), &wm.shaders).expect("hot reload");
     assert!(report.restart.is_empty());
     assert_eq!(live, written);
     for key in [
@@ -149,7 +148,7 @@ fn gpu_override_is_restart_only_and_automatic_removes_it() {
     assert_eq!(update(&path, None).expect("read pin"), manual);
     let (saved, _) = Config::load(Some(&path), true).expect("saved");
     let wm = apply(Config::default(), &mut Options::default()).expect("WM");
-    let (live, _, report) = prepare(&Config::default(), saved, &wm).expect("reload");
+    let (live, _, report) = prepare(&Config::default(), saved, &wm.shaders).expect("reload");
     assert_eq!(report.restart, ["gpu"]);
     assert_eq!(live.gpu, None);
     update(&path, Some((manual, auto))).expect("automatic");
@@ -175,7 +174,7 @@ fn display_selection_round_trips_and_waits_for_restart() {
     let wm = apply(saved.clone(), &mut session).expect("startup");
     assert_eq!(session.output.as_ref(), fixed.outputs.first());
     assert_eq!(session.secondary, fixed.outputs[1..]);
-    let (active, _, report) = prepare(&Config::default(), saved, &wm).expect("reload");
+    let (active, _, report) = prepare(&Config::default(), saved, &wm.shaders).expect("reload");
     assert!(active.outputs.is_empty());
     assert_eq!(report.restart, ["outputs"]);
     let mut reordered = fixed.clone();
@@ -241,6 +240,23 @@ fn application_edits_preserve_arguments_media_overrides_and_palette_spaces() {
     next.shortcuts.wmc.insert("Mod+R".into(), "resize ".into());
     update(&path, Some((before, next.clone()))).expect("apply commands");
     assert_eq!(update(&path, None).expect("reload"), next);
+}
+
+#[test]
+fn reload_detects_shader_changes_at_the_same_path() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("border.slang");
+    let mut config = Config::default();
+    config.shaders.window_border = Some(file.clone());
+    fs::write(&file, include_str!("../../examples/shaders/focus.slang"))?;
+    let initial = apply(config.clone(), &mut Options::default())?;
+
+    fs::write(&file, include_str!("../../examples/shaders/viewport.slang"))?;
+    let (_, updated, report) = prepare(&config, config.clone(), &initial.shaders)?;
+    assert_eq!(report.changed, ["shaders"]);
+    let (_, _, report) = prepare(&config, config.clone(), &updated.shaders)?;
+    assert!(report.changed.is_empty());
+    Ok(())
 }
 
 #[test]
