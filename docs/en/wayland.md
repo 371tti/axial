@@ -24,6 +24,8 @@ Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors thr
 
 `ext-workspace-v1` places all desktop outputs in one group and reports the shared World as one active, read-only workspace. Adding a Seat or Viewport preserves this workspace. Clients also receive membership for outputs they bind later. KDE output order lists connected physical outputs in registration order, then published virtual outputs in ID order. The first is primary. Capture-only connections cannot enumerate these globals.
 
+When withdrawing an output, keep accepting binds for five seconds to cover requests already in flight when `global_remove` is sent. Runtime wakes at the earliest deadline and removes all expired globals even if Wayland clients remain idle.
+
 KDE idle shares per-Seat idle monitoring. Simulated activity resets only the requesting timer. KDE keystate has no Seat argument, so only authorized Shell connections receive the primary Seat’s lock indicators.
 
 ## Committing Surface State

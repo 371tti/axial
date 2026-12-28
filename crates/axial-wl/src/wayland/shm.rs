@@ -11,16 +11,20 @@ use std::{
 use smithay::{
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource,
-        backend::ObjectId,
-        protocol::{wl_buffer::WlBuffer, wl_shm, wl_shm_pool},
+        backend::{ClientId, ObjectId},
+        protocol::{
+            wl_buffer::{self, WlBuffer},
+            wl_shm, wl_shm_pool,
+        },
     },
     wayland::{
         buffer::BufferHandler,
-        shm::{ShmHandler, ShmPoolUserData, ShmState, with_buffer_contents},
+        shm::{ShmBufferUserData, ShmHandler, ShmPoolUserData, ShmState, with_buffer_contents},
+        single_pixel_buffer::SinglePixelBufferUserData,
     },
 };
 
-use super::ProtocolState;
+use super::{ProtocolState, forward::Forward};
 
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PENDING_SHM_BYTES: usize = 128 * 1024 * 1024;
@@ -186,6 +190,28 @@ impl ShmContent {
     }
 }
 
+impl Forward<ShmBufferUserData> for WlBuffer {}
+impl Forward<smithay::backend::allocator::dmabuf::Dmabuf> for WlBuffer {}
+
+// Smithay handles only the explicit destroy request for single-pixel buffers.
+// Use the resource destructor for both that request and client disconnect.
+impl Dispatch<WlBuffer, SinglePixelBufferUserData> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &WlBuffer,
+        _: wl_buffer::Request,
+        _: &SinglePixelBufferUserData,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+
+    fn destroyed(state: &mut Self, _: ClientId, buffer: &WlBuffer, _: &SinglePixelBufferUserData) {
+        state.buffer_destroyed(buffer);
+    }
+}
+
 impl BufferHandler for ProtocolState {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
         self.icons.buffer_destroyed(buffer);
@@ -228,4 +254,36 @@ impl Dispatch<wl_shm_pool::WlShmPool, ShmPoolUserData, ProtocolState> for Protoc
             data, state, client, pool, request, display, data_init,
         );
     }
+}
+
+#[test]
+fn disconnect_retires_single_pixel_buffers_without_destroy() -> Result<(), Box<dyn Error>> {
+    use super::{ClientState, WaylandControl};
+    use std::os::unix::net::UnixStream;
+
+    let mut wl = WaylandControl::for_test()?;
+    let (server, peer) = UnixStream::pair()?;
+    let mut display = wl.display_handle();
+    let client = display.insert_client(server, Arc::new(ClientState::default()))?;
+    wl.clients.push_back(client.id());
+    let buffer = client.create_resource::<WlBuffer, _, ProtocolState>(
+        &display,
+        1,
+        SinglePixelBufferUserData {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: u32::MAX,
+        },
+    )?;
+    let content = wl.state.shm_leases.attach(buffer)?;
+    assert_eq!(wl.state.shm_leases.buffers.len(), 1);
+    drop(peer);
+    wl.dispatch()?;
+    assert!(wl.state.shm_leases.buffers.is_empty());
+    assert_eq!(
+        content.copy_to(&[], &mut [MaybeUninit::uninit(); 4])?,
+        &[0, 0, 0, 255]
+    );
+    Ok(())
 }

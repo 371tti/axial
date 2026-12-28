@@ -36,6 +36,8 @@ DMS 2.2.1 は `ext-data-control-v1` の主選択（PRIMARY）が変わっても�
 
 `ext-workspace-v1` では、すべてのデスクトップ出力を一つのグループにまとめ、共有 World を常時アクティブな読み取り専用 Workspace として通知する。Seat や Viewport の追加で Workspace は増えない。出力を後から bind した場合にも所属を通知する。KDE の出力順は接続中の実画面の登録順、続いて公開中の仮想出力の ID 順とし、先頭を主画面とする。取得専用の接続にはこれらの一覧を公開しない。
 
+出力の公開を停止するときは、`global_remove` と行き違いで届く `bind` を 5 秒間受け付ける。Runtime は次に猶予が切れる時刻に起床し、Wayland からの受信がなくても期限を過ぎた登録をまとめて削除する。
+
 KDE idle は Seat ごとの無操作監視を共有する。疑似操作は要求元タイマーだけを更新する。Seat を指定できない KDE keystate は認可した Shell 接続に限定し、主 Seat のロックキーの状態を返す。
 
 ## Surface の状態確定

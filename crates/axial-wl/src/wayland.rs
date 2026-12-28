@@ -999,10 +999,8 @@ impl WaylandControl {
         Ok(())
     }
 
-    pub fn dispatch(&mut self) -> io::Result<()> {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
-
-        let now = std::time::Instant::now();
+    /// Release retired globals even if no Wayland client sends another request.
+    pub fn expire_outputs(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
         while let Some((_, global)) = self
             .state
             .retired_outputs
@@ -1010,6 +1008,12 @@ impl WaylandControl {
         {
             self.state.display.remove_global::<ProtocolState>(global);
         }
+        self.state.retired_outputs.front().map(|&(at, _)| at)
+    }
+
+    pub fn dispatch(&mut self) -> io::Result<()> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
         let mut idle = 0;
         for _ in 0..self.clients.len().min(MAX_CLIENTS_PER_DISPATCH) {
             let client = self
@@ -1380,6 +1384,38 @@ fn no_memory(message: &str) -> DisconnectReason {
     })
 }
 
+#[cfg(test)]
+impl WaylandControl {
+    fn for_test() -> Result<Self, Box<dyn Error>> {
+        Self::new(
+            "test",
+            OutputMode::new(100, 80, 60000),
+            &Default::default(),
+            Default::default(),
+            "seat0",
+        )
+    }
+}
+
+#[test]
+fn outputs_expire_without_client_traffic() -> Result<(), Box<dyn Error>> {
+    let mut wl = WaylandControl::for_test()?;
+    wl.publish_viewport(1, "scratch", [100, 80]);
+    let output = wl.state.viewport_outputs[&1].1.clone();
+    let handle = wl.display_handle().backend_handle();
+    let before = std::time::Instant::now();
+    wl.unpublish_viewport(1);
+    let deadline = wl.expire_outputs(before).expect("bind grace period");
+    assert!(deadline >= before + std::time::Duration::from_secs(5));
+    assert!(handle.global_info(output.clone())?.disabled);
+    assert_eq!(
+        wl.expire_outputs(deadline + std::time::Duration::from_secs(1)),
+        None
+    );
+    assert!(handle.global_info(output).is_err());
+    Ok(())
+}
+
 #[test]
 fn server_objects_between_requests_count_towards_the_connection_limit() -> Result<(), Box<dyn Error>>
 {
@@ -1392,13 +1428,7 @@ fn server_objects_between_requests_count_towards_the_connection_limit() -> Resul
     struct Peer;
     wayland_client::delegate_noop!(Peer: ignore wayland_client::protocol::wl_callback::WlCallback);
 
-    let mut wl = WaylandControl::new(
-        "test",
-        OutputMode::new(100, 80, 60000),
-        &Default::default(),
-        Default::default(),
-        "seat0",
-    )?;
+    let mut wl = WaylandControl::for_test()?;
     let (server, peer) = UnixStream::pair()?;
     let mut display = wl.display_handle();
     let client = display.insert_client(server, Arc::new(ClientState::default()))?;

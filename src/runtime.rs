@@ -1771,6 +1771,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.inputs.iter().filter_map(Input::key_deadline).min(),
                 callback_wake,
                 idle,
+                self.control.expire_outputs(now),
             ]
             .into_iter()
             .flatten()

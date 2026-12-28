@@ -108,7 +108,6 @@ forward!(
     wlr::data_control::v1::server::zwlr_data_control_source_v1::ZwlrDataControlSourceV1,
     wlr::layer_shell::v1::server::zwlr_layer_shell_v1::ZwlrLayerShellV1,
     wlr::layer_shell::v1::server::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
-    wl::wl_buffer::WlBuffer,
     wl::wl_data_device::WlDataDevice,
     wl::wl_data_device_manager::WlDataDeviceManager,
     wl::wl_data_source::WlDataSource,
