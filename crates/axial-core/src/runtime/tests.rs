@@ -184,6 +184,7 @@ struct Client {
     releases: usize,
     frames: Vec<(u32, u32)>,
     feedback: Vec<(u32, Option<(u32, u32)>)>,
+    last_refresh_ns: u32,
     synced: bool,
     kde_idle: Vec<bool>,
     num_lock: Vec<bool>,
@@ -457,8 +458,14 @@ impl Dispatch<WpPresentationFeedback, u32> for Client {
         match e {
             feedback::Event::Discarded => s.feedback.push((*id, None)),
             feedback::Event::Presented {
-                tv_nsec, seq_lo, ..
-            } => s.feedback.push((*id, Some((tv_nsec, seq_lo)))),
+                tv_nsec,
+                seq_lo,
+                refresh,
+                ..
+            } => {
+                s.last_refresh_ns = refresh;
+                s.feedback.push((*id, Some((tv_nsec, seq_lo))));
+            }
             _ => {}
         }
     }
@@ -2445,6 +2452,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(Duration::from_millis(3001)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.feedback.last(), Some(&(3, Some((1_000_000, 0)))));
+    assert_eq!(client.last_refresh_ns, 16_666_666);
     let mut screens = [Screen::new(MODE, TARGETS)];
     screens[0].dirty = false;
     let start = Instant::now();
