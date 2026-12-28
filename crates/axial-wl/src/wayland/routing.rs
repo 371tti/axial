@@ -411,7 +411,9 @@ impl WaylandControl {
             let pointer = seat.get_pointer().expect("seat provides a pointer");
             // The incoming Seat may be holding the focus shortcut itself.
             let focused = keyboard.current_focus().as_ref().is_some_and(same);
-            if (i == old && focused && !keyboard.pressed_keys().is_empty())
+            if (i == old
+                && focused
+                && (!keyboard.pressed_keys().is_empty() || self.state.text.queued_keys(seat)))
                 || ((i == next || focused) && super::ime::blocks_focus(&keyboard))
                 || ((i == next || pointer.current_focus().as_ref().is_some_and(same))
                     && pointer.is_grabbed())

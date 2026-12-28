@@ -1,6 +1,6 @@
 //! Each text field belongs to its client's keyboard. The focused logical Seat
 //! owns the conversion, even when a client exposes just one keyboard.
-use super::{ProtocolState, Seat, WaylandControl, WlSurface};
+use super::{KeyState, KeyboardHandle, Keycode, ProtocolState, Seat, WaylandControl, WlSurface};
 use smithay::{
     reexports::{
         wayland_protocols::wp::text_input::zv3::server::{
@@ -20,12 +20,17 @@ use smithay::{
         input_method::{InputMethodHandler, InputMethodUserData, PopupParent, PopupSurface},
     },
 };
+use std::time::{Duration, Instant};
 type Input = Seat<ProtocolState>;
+
+const IME_WAIT: Duration = Duration::from_millis(16);
+const MAX_PENDING_KEYS: usize = 32;
 
 #[derive(Default)]
 pub(super) struct TextState {
     fields: Vec<Field>,
     methods: std::collections::HashMap<Input, Ime>,
+    queued: bool,
 }
 
 struct Field {
@@ -62,7 +67,10 @@ struct Ime {
     composing: bool,
     edit: Option<Edit>,
     serial: u32,
-    activated: u32,
+    activated: Option<u32>,
+    wait_until: Option<Instant>,
+    keys: Vec<(Keycode, KeyState, u32)>,
+    keys_for_field: bool,
 }
 
 #[derive(Default)]
@@ -73,7 +81,39 @@ struct Edit {
 }
 
 impl Ime {
+    // The client may never enable this field, or the IME may not grab.
+    // Bound the wait from focus/activation, never from the last key.
+    fn await_grab(&mut self) {
+        if self.keys.is_empty() {
+            self.wait_until = Some(Instant::now() + IME_WAIT);
+        }
+    }
+
+    fn defer(&mut self, keyboard: &KeyboardHandle<ProtocolState>, state: KeyState) -> bool {
+        if !self.keys.is_empty() {
+            return true;
+        }
+        let Some(end) = self.wait_until else {
+            return false;
+        };
+        if Instant::now() >= end {
+            self.wait_until = None;
+            return false;
+        }
+        // Never hold the release of a key that was already sent to XKB.
+        state == KeyState::Pressed
+            && keyboard.pressed_keys().is_empty()
+            && !super::ime::blocks_focus(keyboard)
+    }
+
     fn reset(&mut self) {
+        // GTK can send enable/disable/enable together on focus. Keys that
+        // preceded enable belong to the window until its focus changes.
+        if self.keys_for_field {
+            self.keys.clear();
+            self.wait_until = None;
+        }
+        self.activated = None;
         self.composing = false;
         self.edit = None;
         self.cursor = [0; 4];
@@ -86,9 +126,14 @@ impl Ime {
 }
 
 impl Field {
-    fn enter(&mut self, source: &Input, surface: &WlSurface) {
+    fn enter(&mut self, source: &Input, surface: &WlSurface, ime: Option<&mut Ime>) {
         self.resource.enter(surface);
         self.focus = Some((source.clone(), surface.clone()));
+        if let Some(ime) = ime
+            && ime.activated.is_none()
+        {
+            ime.await_grab();
+        }
     }
 
     fn leave(&mut self) {
@@ -133,7 +178,7 @@ impl TextState {
             .iter_mut()
             .filter(|f| &f.wire == wire && f.resource.id().same_client_as(&surface.id()))
         {
-            field.enter(source, surface);
+            field.enter(source, surface, self.methods.get_mut(source));
         }
     }
 
@@ -149,6 +194,8 @@ impl TextState {
         }
         let ime = self.methods.get_mut(source)?;
         ime.reset();
+        ime.keys.clear();
+        ime.wait_until = None;
         let popup = ime.popup.as_mut()?;
         let old = popup.clone();
         popup.set_parent(None);
@@ -169,9 +216,63 @@ impl TextState {
     fn active(&self, source: &Input) -> Option<&Field> {
         self.fields.iter().find(|f| f.enabled && f.focused(source))
     }
+
+    pub(super) fn queued_keys(&self, source: &Input) -> bool {
+        self.methods
+            .get(source)
+            .is_some_and(|ime| !ime.keys.is_empty())
+    }
 }
 
 impl WaylandControl {
+    // Keep press/release and modifier ordering intact by deferring before XKB.
+    pub fn keyboard_input(&mut self, key: Keycode, state: KeyState, time: u32) {
+        let seat = &self.inputs[self.selected];
+        if let Some(ime) = self.state.text.methods.get_mut(seat)
+            && ime.defer(&self.keyboard, state)
+        {
+            self.state.text.queued = true;
+            if ime.keys.is_empty() {
+                ime.keys_for_field = ime.activated.is_some();
+            }
+            ime.keys.push((key, state, time));
+            if ime.keys.len() == MAX_PENDING_KEYS {
+                ime.wait_until = None;
+                self.flush_ime_keys(Instant::now());
+            }
+            return;
+        }
+        self.forward_key(key, state, time);
+    }
+
+    pub fn flush_ime_keys(&mut self, now: Instant) -> Option<Instant> {
+        if !self.state.text.queued {
+            return None;
+        }
+        let selected = self.selected;
+        let mut next = None;
+        for i in 0..self.inputs.len() {
+            let Some(ime) = self.state.text.methods.get_mut(&self.inputs[i]) else {
+                continue;
+            };
+            if ime.keys.is_empty() {
+                continue;
+            }
+            if let Some(end) = ime.wait_until.filter(|&end| now < end) {
+                next = Some(next.map_or(end, |at: Instant| at.min(end)));
+                continue;
+            }
+            let keys = std::mem::take(&mut ime.keys);
+            self.select_seat(i);
+            for (key, state, time) in keys {
+                self.forward_key(key, state, time);
+            }
+        }
+        self.select_seat(selected);
+        self.state.text.queued = next.is_some();
+        next
+    }
+
     pub fn commit_text(&self, text: String) -> Result<(), &'static str> {
         let seat = &self.inputs[self.selected];
         let state = &self.state.text;
@@ -184,12 +285,13 @@ impl WaylandControl {
                 })
             })
             .ok_or("no enabled text-input-v3 at keyboard focus")?;
-        if state
-            .methods
-            .get(seat)
-            .is_some_and(|ime| ime.composing || ime.edit.is_some())
-        {
-            return Err("input method is composing");
+        if let Some(ime) = state.methods.get(seat) {
+            if !ime.keys.is_empty() {
+                return Err("keyboard input pending");
+            }
+            if ime.composing || ime.edit.is_some() {
+                return Err("input method is composing");
+            }
         }
         field.resource.commit_string(Some(text));
         field.resource.done(field.serial);
@@ -227,7 +329,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                 && target.0.id().same_client_as(&field.resource.id())
                 && state.text_destination(&target.0, &source).as_ref() == Some(&field.wire)
             {
-                field.enter(&source, &target.0);
+                field.enter(&source, &target.0, state.text.methods.get_mut(&source));
             }
             state.text.fields.push(field);
         }
@@ -352,7 +454,8 @@ impl ProtocolState {
         if let Some(enable) = update.enable {
             ime.reset();
             if enable {
-                ime.activated = ime.serial;
+                ime.await_grab();
+                ime.activated = Some(ime.serial);
                 ime.object.activate();
             } else {
                 ime.object.deactivate();
@@ -448,7 +551,10 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
                 composing: false,
                 edit: None,
                 serial: 0,
-                activated: 0,
+                activated: None,
+                wait_until: None,
+                keys: Vec::new(),
+                keys_for_field: false,
             },
         );
         // If the IME connected late, ask the field to resend its full state
@@ -461,7 +567,7 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
         {
             let surface = field.focus.as_ref().expect("active field").1.clone();
             field.leave();
-            field.enter(&source, &surface);
+            field.enter(&source, &surface, state.text.methods.get_mut(&source));
         }
     }
 }
@@ -502,9 +608,15 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
             method::Request::Commit { serial } => {
                 let edit = ime.edit.take().unwrap_or_default();
                 // Never apply a late conversion to a different field.
-                if serial.wrapping_sub(ime.activated) > ime.serial.wrapping_sub(ime.activated) {
+                let Some(start) = ime.activated else {
+                    return;
+                };
+                if serial.wrapping_sub(start) > ime.serial.wrapping_sub(start) {
                     return;
                 }
+                // Fcitx acknowledges activation after installing the new grab.
+                // An older grab may still be alive during a focus change.
+                ime.wait_until = None;
                 let current = serial == ime.serial;
                 if current {
                     ime.composing = edit.preedit.as_ref().is_some_and(|(s, _, _)| !s.is_empty());

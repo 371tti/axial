@@ -1750,6 +1750,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             let idle = self
                 .control
                 .idle_deadline(now, self.idle_inhibited(now, &plans)?);
+            let ime_deadline = self.control.flush_ime_keys(Instant::now());
             self.control.flush()?;
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
@@ -1771,6 +1772,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.inputs.iter().filter_map(Input::key_deadline).min(),
                 callback_wake,
                 idle,
+                ime_deadline,
                 self.control.expire_outputs(now),
             ]
             .into_iter()

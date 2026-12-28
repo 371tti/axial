@@ -124,7 +124,7 @@ An `act` action can specify `{"op":"text","text":"日本語 A🙂"}`. Use `key` 
 
 - Accept 1–4000 UTF-8 bytes without NUL per action. Preserve whitespace and newlines. On the existing Seat connection, `axial-desktop` sends `target ID GENERATION text` followed by one JSON string. Bound the encoded line length at both ends. Core also checks the decoded length. Never split a submission.
 - At dispatch, Core checks the Seat assignment, target generation and lock state. WL sends one `commit_string` and `done` pair to the active `text-input-v3` matching that Seat’s keyboard focus. Never use another Seat’s input field, the clipboard or simulated keystrokes.
-- Stop at the failed action if the field is unsupported, no input target is active or an IME composition would conflict. Success confirms dispatch only. If a click enables the field, wait for the application to respond before sending text. Keep text out of errors.
+- Stop at the failed action if no field is enabled, [earlier keys are queued](wayland.md#ime-seat) or the IME is composing. Success confirms dispatch only. If a click enables the field, wait for the application to respond before sending text. Keep text out of errors.
 
 ### Continuous pointer motion (#79)
 

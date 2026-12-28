@@ -1268,7 +1268,7 @@ impl WaylandControl {
         self.keyboard.current_focus().map(|t| t.0)
     }
 
-    pub fn keyboard_input(&mut self, key: Keycode, key_state: KeyState, time: u32) {
+    fn forward_key(&mut self, key: Keycode, key_state: KeyState, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
         self.keyboard
             .input(&mut self.state, key, key_state, serial, time, |_, _, _| {
