@@ -12,7 +12,109 @@ fn period(text: &str) -> Result<Option<NonZeroU32>, String> {
     (!text.is_empty()).then(|| microseconds(text)).transpose()
 }
 
-pub(super) fn section(draft: Draft, dialog_height: Signal<f32>) -> Div {
+pub(super) fn section(live: Draft, height: Signal<f32>) -> Div {
+    let scope = preview::inspect(live);
+    column(0.).flex_1().min_h(0.).child(dyn_view(move || {
+        let Some(result) = scope.get() else {
+            return caption("Checking the running session…");
+        };
+        let current = live.get();
+        let draft = live.stage();
+        let active = match result {
+            Ok(active) => active.map(|s| s.connectors),
+            Err(e) => {
+                return description(
+                    "Scheduling preview unavailable",
+                    format!("Restart Axial with preview support. {e}"),
+                );
+            }
+        };
+        let save = move || {
+            if draft.save() {
+                live.reload(true);
+                if !live.failed.get_untracked() {
+                    live.message.set("Saved to config.yaml".into());
+                }
+            }
+        };
+        let trial = preview::Preview::new(move |result| match result {
+            Ok(true) => save(),
+            Ok(false) => {
+                draft.reset();
+                draft.message.set("Previous settings restored".into());
+            }
+            Err(e) => {
+                draft.failed.set(true);
+                draft.message.set(e);
+            }
+        });
+        let dirty = memo(move || draft.get() != current);
+        effect(move || {
+            if dirty.get() && !live.failed.get_untracked() {
+                live.message.set(String::new());
+            }
+        });
+        let online = active.is_some();
+        let actions = wrap(12.)
+            .flex_none()
+            .px(INSET)
+            .child(description(
+                if online {
+                    "Try changes for 15 seconds"
+                } else {
+                    "Editing another configuration"
+                },
+                if online {
+                    "Apply starts a preview. Only Keep changes saves it."
+                } else {
+                    "This file is not used by the current session. Saving won't change it."
+                },
+            ))
+            .child(
+                row()
+                    .gap(8_f32)
+                    .child(text_button("Reset").on_click(move |_| draft.reset()))
+                    .child(
+                        styled_button(
+                            if online { "Apply" } else { "Save file" },
+                            ButtonStyle::filled()
+                                .disabled_when(move || !dirty.get() || trial.busy.get()),
+                        )
+                        .on_click(move |_| {
+                            if online {
+                                draft.message.set("Applying…".into());
+                                trial.apply(preview::Change::Scheduling(draft.get().scheduling()));
+                            } else {
+                                save();
+                            }
+                        }),
+                    ),
+            );
+        column(12.)
+            .flex_1()
+            .min_h(0.)
+            .child(actions.disabled(move || trial.busy.get()))
+            .child(
+                div()
+                    .px(INSET)
+                    .text_size(14_f32)
+                    .dyn_style(move |s| {
+                        s.text_color(if draft.failed.get() {
+                            color_scheme().error
+                        } else {
+                            color_scheme().primary
+                        })
+                    })
+                    .child(text(move || draft.message.get())),
+            )
+            .child(scroll(
+                controls(draft, height, active).disabled(move || trial.busy.get()),
+            ))
+            .child(trial.dialog("Keep these timing settings?", height))
+    }))
+}
+
+fn controls(draft: Draft, dialog_height: Signal<f32>, active: Option<Vec<String>>) -> Div {
     let margin = entry(
         draft,
         None,
@@ -42,7 +144,7 @@ pub(super) fn section(draft: Draft, dialog_height: Signal<f32>) -> Div {
     );
     column(24.)
         .child(timing)
-        .child(super::section("Displays", displays(draft)))
+        .child(super::section("Displays", displays(draft, active)))
         .child(super::section(
             "Applications",
             applications(draft, dialog_height),
@@ -186,15 +288,15 @@ fn timeline(mode: ClientScheduling) -> Div {
     )
 }
 
-fn displays(draft: Draft) -> Div {
+fn displays(draft: Draft, active: Option<Vec<String>>) -> Div {
     let displays = graphics::configured_displays(draft);
     div().child(dyn_view(move || {
         let names = displays.get();
         if names.is_empty() {
             return card().child(description(
                 "Automatic display selection",
-                "To set timing per display, choose Customize under GPU and startup. New displays apply after restart.",
-            ));
+                "To set timing per display, choose Customize under GPU and startup.",
+            )).child(row().child(restart_badge()));
         }
         // The controls wrap as one unit. Names never determine the column widths.
         let display_row = |name: Div, sync: Div, period: Div, priority: Div| {
@@ -253,7 +355,13 @@ fn displays(draft: Draft) -> Div {
                     Ok(())
                 },
             );
-            list = list.child(display_row(div().child(name), sync, interval, priority));
+            let mut row = display_row(div().child(name.clone()), sync, interval, priority);
+            if active.as_ref().is_some_and(|names| !names.contains(&name)) {
+                row = column(8.).child(row).child(
+                    wrap(8.).child(restart_badge()).child(caption("Excluded from the preview. Start Axial with this connector in config.yaml."))
+                );
+            }
+            list = list.child(row);
         }
         list
     }))
@@ -398,7 +506,7 @@ fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
                 .child(div().flex_1())
                 .child(text_button("Cancel").on_click(move |_| selected.set(AppDialog::Closed)))
                 .child(
-                    styled_button("Apply", ButtonStyle::filled()).on_click(move |_| finish(false)),
+                    styled_button("Done", ButtonStyle::filled()).on_click(move |_| finish(false)),
                 ),
         )
 }

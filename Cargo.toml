@@ -58,6 +58,7 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
 wayland-protocols-plasma = "0.3"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-scanner = "0.31"
 windows = "0.62"
 
 [workspace.lints.clippy]

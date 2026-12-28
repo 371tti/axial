@@ -194,7 +194,9 @@ fn display_selection_round_trips_and_waits_for_restart() {
     assert_eq!(report.changed, ["outputs.sync"]);
     assert!(active.outputs[1].sync);
     assert_eq!(
-        report.outputs[1].sync_period_us.map(|us| us.get()),
+        report.scheduling.outputs[1]
+            .sync_period_us
+            .map(|us| us.get()),
         Some(20000)
     );
     update(&path, Some((fixed, reordered.clone()))).expect("change primary");

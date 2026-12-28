@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="axial_settings_v1">
+  <interface name="axial_settings_v1" version="1">
+    <description summary="temporary settings owned by this binding">
+      A preview exists only until its deadline, explicit cancellation or
+      disconnection. Only the original binding may confirm it.
+    </description>
+    <request name="preview_layout">
+      <description summary="make the next apply of this configuration temporary">
+        The configuration still reports success, cancellation or failure.
+        A successful preview also sends started.
+      </description>
+      <arg name="configuration" type="object" interface="zwlr_output_configuration_v1"/>
+    </request>
+    <request name="inspect">
+      <arg name="path" type="array" summary="absolute path of the edited file"/>
+    </request>
+    <request name="preview_schedule">
+      <arg name="settings" type="fd" summary="sealed scheduling preferences"/>
+    </request>
+    <request name="keep">
+      <description summary="confirm the active preview before its deadline">
+        For layouts the compositor saves before sending kept. For scheduling
+        the editor saves only after receiving kept and then disconnects.
+        The compositor reloads the file when that connection closes.
+      </description>
+    </request>
+    <request name="revert"/>
+    <request name="destroy" type="destructor"/>
+    <event name="current">
+      <arg name="capture" type="uint" summary="whether capture was enabled at startup"/>
+    </event>
+    <event name="connector">
+      <arg name="name" type="string" summary="connector taking timing from this file"/>
+    </event>
+    <event name="started">
+      <arg name="seconds" type="uint"/>
+    </event>
+    <event name="kept"/>
+    <event name="reverted"/>
+    <event name="failed">
+      <arg name="message" type="string"/>
+    </event>
+  </interface>
+</protocol>

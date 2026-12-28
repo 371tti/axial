@@ -125,7 +125,6 @@ pub fn update(
         serde_saphyr::from_str(&source)?
     };
     current.validate_colors()?;
-    current.validate_client_sync()?;
     current.animation.validate()?;
     current.mcp_defaults.validate()?;
     crate::validate_physical_seats(&current.physical_seats)?;

@@ -11,13 +11,14 @@ axial-config = { workspace = true, features = ["edit"] }
 axial-management.workspace = true
 clap.workspace = true
 dirs.workspace = true
-nix = { workspace = true, features = ["inotify", "socket", "user"] }
+nix = { workspace = true, features = ["fs", "inotify", "socket", "user"] }
 palette.workspace = true
 roxmltree = "0.21"
 serde_json.workspace = true
 shlex = "2"
 wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
+wayland-scanner.workspace = true
 xkbcommon = "0.9"
 xkeysym = "0.2"
 

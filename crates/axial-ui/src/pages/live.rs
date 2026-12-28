@@ -13,6 +13,8 @@ pub(super) struct Draft {
     pub defaults: Signal<Rc<Preferences>>,
     pub message: Signal<String>,
     pub failed: Signal<bool>,
+    pub path: Signal<Option<PathBuf>>,
+    staged: bool,
     edit: Signal<Update>,
 }
 
@@ -30,6 +32,8 @@ impl Draft {
             defaults: signal(Rc::new(defaults)),
             message: signal(String::new()),
             failed: signal(false),
+            path: signal(path.map(Path::to_owned)),
+            staged: false,
             edit: signal(Rc::new(edit)),
         };
         state.reload(true);
@@ -83,6 +87,26 @@ impl Draft {
         self.values.get().expect("loaded settings")
     }
 
+    // Only the main draft has a save timer and a close handler. A preview
+    // edits a separate snapshot, never flushed by navigation or window close.
+    pub fn stage(self) -> Self {
+        let original = self.values.get_untracked();
+        Self {
+            base: signal(original.clone()),
+            values: signal(original),
+            message: signal(String::new()),
+            failed: signal(false),
+            staged: true,
+            ..self
+        }
+    }
+
+    pub fn reset(self) {
+        self.values.set(self.base.get_untracked());
+        self.message.set(String::new());
+        self.failed.set(false);
+    }
+
     pub fn change(self, update: impl FnOnce(&mut Preferences)) {
         let mut next = self.values.get_untracked().expect("loaded settings");
         update(Rc::make_mut(&mut next));
@@ -92,6 +116,8 @@ impl Draft {
         self.message
             .set(if Some(&next) == self.base.get_untracked().as_ref() {
                 String::new()
+            } else if self.staged {
+                "Not applied".into()
             } else {
                 "Saving…".into()
             });
@@ -99,7 +125,7 @@ impl Draft {
         self.values.set(Some(next));
     }
 
-    fn save(self) -> bool {
+    pub fn save(self) -> bool {
         let (Some(base), Some(next)) = (self.base.get_untracked(), self.values.get_untracked())
         else {
             return true;
@@ -111,7 +137,7 @@ impl Draft {
             Ok(_) => {
                 self.base.set(Some(next));
                 self.failed.set(false);
-                self.message.set("Saved".into());
+                self.message.set("Saved to config.yaml".into());
                 true
             }
             Err(error) => {

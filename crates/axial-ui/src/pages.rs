@@ -52,7 +52,7 @@ fn guide(section: Page) -> String {
         Page::Programs => ("アプリと起動キー", "applications-and-launch-keys"),
         Page::Session => ("セッションとシェル", "session-and-shell"),
         Page::Remote => ("リモートアクセス", "remote-access"),
-        Page::Scheduling => ("描画の同期", "multiple-physical-outputs"),
+        Page::Scheduling => ("描画の同期", "scheduling"),
         Page::Graphics | Page::Layout | Page::Startup => {
             ("複数の物理出力", "multiple-physical-outputs")
         }

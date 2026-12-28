@@ -30,10 +30,24 @@ Select **Guide** in the upper right to open the relevant section on GitHub. On t
 | [Applications](#applications-and-launch-keys) | Choose a terminal and screenshot editor, set [per-app Seat compatibility](#single-seat-apps) and assign launch, media and palette keys. |
 | [Session](#session-and-shell) | Choose a desktop shell, manage helper permissions and configure X11 and application title bars. |
 | [Remote access](#remote-access) | Manage capture, the RD listen address, MCP pointer timing and idle timeout. |
-| [Graphics](#multiple-physical-outputs) | Arrange and rotate displays. Choose the rendering GPU, displays, primary display, refresh rates and initial World positions for the next session. |
-| [Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
+| [Graphics → Arrange displays](#multiple-physical-outputs) | Position and rotate connected displays. |
+| [Graphics → GPU and startup](#multiple-physical-outputs) | Choose the rendering GPU, displays, primary display, refresh rates and initial World positions for the next session. |
+| [Graphics → Scheduling](#scheduling) | Adjust frame callbacks, fixed margin, per-display sync and priority, and per-app timing. |
+| [Graphics → Shaders](#border-and-grid-shaders) | Choose Slang files for window borders, viewport borders and the grid. Relative paths start in the folder containing `config.yaml`. |
 
-File changes save automatically after a short pause. Select **Apply** to save the physical display layout. Settings marked **Applies when Axial restarts** take effect the next time Axial starts. If you are editing the active session’s file, the WM applies live settings once all seats have released their keys and buttons. Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
+### When changes take effect
+
+| Label in [Graphics](../../assets/screenshots/graphics.png) and Settings | What happens |
+|---|---|
+| **15-second preview** | Select **Apply** in **Arrange displays** or **Scheduling** to try a change. Select **Keep changes** within 15 seconds to save it. |
+| **Applies when Axial restarts** | The change takes effect at the next Axial startup. This includes the GPU, connector selection, refresh rates and initial rotation. |
+| **Applies after saving** or no label | Ordinary settings save automatically after a short pause. When editing the active file, release the keys and buttons on all seats to apply live changes. |
+
+Select **Revert** or press **Esc** to end a preview immediately. Axial restores your previous settings if you close Settings or let the 15 seconds run out. Before applying, use **Reset** or leave the page to discard your edits. Direct file edits skip the preview.
+
+<img src="../../assets/screenshots/confirm-settings.png" width="720" alt="Countdown with Revert and Keep changes buttons">
+
+Colors are saved as sRGB components from 0 to 1. Out-of-gamut OKLCH values are clipped to sRGB on save.
 
 **Edit config.yaml** opens the same file in your default application. External edits reload automatically. If they conflict with pending changes, use **Discard edits** to drop the pending changes and load the file.
 
@@ -94,7 +108,8 @@ The table shows when changes to `config.yaml` take effect. Axial applies live ch
 
 | Category | On save | After restarting Axial |
 |---|---|---|
-| [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, `outputs`, `rotations`, `subpixel`, `grid` |
+| [Displays and placement](#multiple-physical-outputs) | `initial_size`, `initial_position` | `gpu`, connector, mode and origin in `outputs`, `rotations`, `subpixel`, `grid` |
+| [Scheduling](#scheduling) | `client_scheduling`, `frame_margin_us`, `client_sync` and sync settings for existing outputs | Adding, removing or reordering connectors |
 | [Applications and shell](#launching-the-shell-and-applications) | `terminal` | `shell`, `shell_helpers`, `clipboard_helpers`, `xwayland` |
 | [Keyboard](#keyboard-and-japanese-input) | `keyboard`, `shortcuts`, `single_seat_apps` | `ime` |
 | [Physical input seats](#physical-input-seats) | `physical_seats` (adding a seat requires a free slot) | `preallocated_seats` |
@@ -263,6 +278,28 @@ In `config.yaml`, specify each sRGB channel from 0 to 1. The default is a muted 
 ```yaml
 unfocused_border_color: [0.32, 0.35, 0.40]
 ```
+
+## Scheduling
+
+Open **Settings → Graphics → Scheduling** to adjust when Axial requests frames. Selecting a mode changes the diagram. Select **Apply** to [preview the changes](#when-changes-take-effect) and **Keep changes** to save them together in `config.yaml`. Reloading the configuration cancels an unconfirmed preview. When editing a different configuration file, **Save file** updates only that file.
+
+**Spread, Batch and Hybrid are experimental and scheduled for removal.** Choose the default Immediate for long-term use.
+
+| Frame callback timing | When Axial sends callbacks |
+|---|---|
+| Immediate | As soon as an app is eligible. |
+| Spread | Work back from composition, giving the highest priority the last slot. |
+| Batch | Notify all apps together, allowing time for the slowest app. |
+| Hybrid | Reserve the full top-priority slot, then halve the spacing at each lower rank. |
+
+<img src="../../assets/screenshots/scheduling.png" width="720" alt="Hybrid places the highest priority closest to image selection and narrows the spacing for lower ranks">
+
+The diagram shows four example apps, ordered by priority. Time runs left to right. The short ticks mark callbacks, thick bars show estimated response time and thin bars show the margin. The right edge marks image selection. The diagram uses illustrative timings.
+
+- **Frame margin (µs)** adds a fixed allowance to each estimate for app response, preparation and delivery.
+- **Displays** controls sync, period and priority. An empty period follows the refresh rate. The preview includes only connectors selected from `config.yaml` at startup. Changes to rows marked for restart are saved for later. With automatic detection, select **GPU and startup → Customize** and start Axial with those connectors first.
+- **Applications → Add app** accepts a Wayland app ID or X11 class. Leave the period blank to remove the app-specific limit. Use **Edit** to update or remove a rule.
+- Spread and Hybrid prioritize the keyboard-focused window. Press **Mod + /** and enter `priority #12 2` or `priority viewport 1` to override priority until the target closes. Use `auto` to clear an override.
 
 ## Animation
 
@@ -489,7 +526,7 @@ Open **Settings → Graphics → Arrange displays** to position connected physic
 
 1. Select a display and choose its clockwise rotation. Drag it to snap to a neighboring edge. **Row** and **Column** arrange all displays horizontally or vertically.
 2. For precise positioning, enter the top-left **X** and **Y** in pixels. Values increase to the right and down. Each display must be reachable across shared edges. Overlapping displays prevent applying the layout.
-3. **Apply** saves the layout and rotation immediately. **Reset** discards pending edits. Use **Refresh** after connecting or disconnecting a display or changing the layout with another tool.
+3. Select **Apply** to try the layout and rotation. Check the image and pointer movement, then select **Keep changes** within 15 seconds to save. If the display is unusable, wait for Axial to restore the previous layout. Use **Refresh** after connecting or disconnecting a display or changing the layout with another tool.
 
 Open **Graphics → GPU and startup** to select the rendering GPU. Leave **Automatic** selected to favor paths that minimize cross-GPU transfers for the requested connectors and connected displays. See [selection priority](../outputs.md#selection-priority).
 

@@ -1,4 +1,4 @@
-use super::{ProtocolState, WaylandControl, screencopy::access};
+use super::{ProtocolState, WaylandControl, preview::Editor, screencopy::access};
 use smithay::{
     output::Output,
     reexports::{
@@ -36,11 +36,22 @@ pub(super) struct Layout {
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Placement {
+pub(super) struct Placement {
     x: i32,
     y: i32,
     #[serde(default, with = "rotation")]
     transform: Orientation,
+}
+
+impl Placement {
+    fn current(output: &Output) -> Self {
+        let (x, y) = output.current_location().into();
+        Self {
+            x,
+            y,
+            transform: output.current_transform(),
+        }
+    }
 }
 
 mod rotation {
@@ -84,22 +95,15 @@ impl Layout {
             .unwrap_or_default()
     }
 
-    fn save(&mut self, heads: &HashMap<usize, Change>) -> io::Result<()> {
-        // Preserve disconnected connectors. Commit the whole proposal before
-        // announcing success or changing any live wl_output.
+    pub(super) fn save(
+        &mut self,
+        outputs: &[Output],
+        heads: &[(usize, Placement)],
+    ) -> io::Result<()> {
+        // Keep disconnected connectors and persist all changes atomically.
         let mut next = self.placements.clone();
-        for h in heads.values() {
-            let (x, y) = h
-                .position
-                .unwrap_or_else(|| h.output.current_location().into());
-            next.insert(
-                h.output.name(),
-                Placement {
-                    x,
-                    y,
-                    transform: h.transform.unwrap_or_else(|| h.output.current_transform()),
-                },
-            );
+        for &(index, placement) in heads {
+            next.insert(outputs[index].name(), placement);
         }
         if next == self.placements {
             return Ok(());
@@ -158,24 +162,22 @@ impl Binding {
 }
 
 impl ProtocolState {
-    fn apply_layout(&mut self, heads: &HashMap<usize, Change>) {
+    pub(super) fn apply_layout(&mut self, heads: &[(usize, Placement)]) {
         let mut changed = false;
-        for (&i, h) in heads {
-            let position = h
-                .position
-                .filter(|&p| h.output.current_location() != p.into());
-            let transform = h.transform.filter(|&t| t != h.output.current_transform());
+        for &(i, p) in heads {
+            let output = self.outputs[i].clone();
+            let position = (output.current_location() != (p.x, p.y).into()).then_some((p.x, p.y));
+            let transform = (p.transform != output.current_transform()).then_some(p.transform);
             if position.is_none() && transform.is_none() {
                 continue;
             }
-            h.output
-                .change_current_state(None, transform, None, position.map(Into::into));
+            output.change_current_state(None, transform, None, position.map(Into::into));
             if transform.is_some() {
-                smithay::desktop::layer_map_for_output(&h.output).arrange();
+                smithay::desktop::layer_map_for_output(&output).arrange();
                 self.events.push_back(super::WlEvent::LayersChanged);
                 let source = super::CaptureSource::Physical(i);
                 self.stop_source(source);
-                self.copies.publish(&self.display, source, &h.output);
+                self.copies.publish(&self.display, source, &output);
             }
             for b in &self.layout.clients {
                 let head = &b.heads[&i].0;
@@ -379,10 +381,11 @@ type OutputKey = (usize, Output);
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Head: OutputKey] => super::Ignore);
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Mode: Output] => super::Ignore);
 #[derive(Default)]
-struct Proposal {
+pub(super) struct Proposal {
     serial: u32,
     used: bool,
     heads: HashMap<usize, Change>,
+    pub(super) preview: Option<Editor>,
 }
 
 struct Change {
@@ -468,12 +471,43 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                     config.failed();
                 } else if matches!(request, Test) {
                     config.succeeded();
-                } else if let Err(err) = state.layout.save(&p.heads) {
-                    eprintln!("Axial: cannot save display layout: {err}");
+                } else if state.preview.blocks_layout(p.preview.is_some()) {
                     config.failed();
                 } else {
+                    let after: Vec<_> = p
+                        .heads
+                        .iter()
+                        .map(|(&i, h)| {
+                            let mut placement = Placement::current(&h.output);
+                            if let Some(pos) = h.position {
+                                (placement.x, placement.y) = pos;
+                            }
+                            if let Some(t) = h.transform {
+                                placement.transform = t;
+                            }
+                            (i, placement)
+                        })
+                        .collect();
+                    if let Some(owner) = p.preview.take() {
+                        if !owner.is_alive() {
+                            config.failed();
+                            return;
+                        }
+                        let before = after
+                            .iter()
+                            .map(|&(i, _)| (i, Placement::current(&state.outputs[i])))
+                            .collect();
+                        state.apply_layout(&after);
+                        state.preview.start_layout(owner, before, after);
+                    } else {
+                        if let Err(err) = state.layout.save(&state.outputs, &after) {
+                            eprintln!("Axial: cannot save display layout: {err}");
+                            config.failed();
+                            return;
+                        }
+                        state.apply_layout(&after);
+                    }
                     config.succeeded();
-                    state.apply_layout(&p.heads);
                 }
             }
             _ => unreachable!(),

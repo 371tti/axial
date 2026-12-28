@@ -233,6 +233,12 @@ GDK_BACKEND=wayland target/debug/axial \
 
 Mod キーとグリッドの既定値は `--print-config` で確認できます。`--` の前に `--mod capslock --grid 64x48` を加えるか、環境変数 `AXIAL_MOD` と `AXIAL_GRID` を設定します。コマンドラインの指定を優先します。キー名は `super`、`leftsuper`、`rightsuper`、`home`、`capslock`、または Linux evdev キーコードの数値（例 `102` は Home）が使えます。Home は既定の端末起動キーと重なるため、先に [ショートカット](settings.md#ショートカット)を変更してください。
 
+### 画面配置と描画の同期を試す
+
+1. 2 台接続し、[Arrange displays](settings.md#複数の物理出力) で片方を回転して配置を変え、**Apply** を押す。15 秒間操作せず、両画面の向き、ポインタが通れる辺、パネルの位置が元に戻ることを確認する。
+2. **Revert** と試用中の設定画面の終了でも復元を確認する。次は **Keep changes** を押し、再接続・再起動後も確定した配置が残ることを確認する。
+3. [Scheduling](settings.md#描画の同期) で固定余裕と同期優先度を変更する。試用中と取り消し後は `config.yaml` が変わらず、確認後だけ保存されることを確かめる。GPU と Hz は再起動まで変わらない。
+
 ### 終了と通知の確認
 
 作業中のアプリとは別のプロセスで、空のテスト用ウィンドウを開きます。通常の **Mod + Q** はアプリに終了を要求するので、長押しを試すときは一時的に `shortcuts.force_close` を `Mod+Shift+Q` に設定します。

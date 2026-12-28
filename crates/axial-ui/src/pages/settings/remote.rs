@@ -5,15 +5,10 @@ pub(super) fn section(draft: Draft) -> Div {
     let capture = memo(move || draft.get().capture);
     let serving = memo(move || draft.get().rd_server.is_some());
     let mcp = memo(move || draft.get().mcp);
-    let startup = column(12.)
-        .child(
-            wrap(16.)
-                .pr(INSET)
-                .justify_end()
-                .child(heading("Screen sharing").flex_1().min_w(176.))
-                .child(restart_badge()),
-        )
-        .child(card().child(dyn_view(move || {
+    let session = preview::inspect(draft);
+    let startup = startup_section(
+        "Screen sharing",
+        card().child(dyn_view(move || {
             if serving.get() {
                 return row().child(description(
                     "Screen capture is on",
@@ -31,15 +26,15 @@ pub(super) fn section(draft: Draft) -> Div {
                 |p| p.capture,
                 |p, on| p.capture = on,
             )
-        })));
+        })),
+    );
     column(24.).child(startup).child(dyn_view(move || {
         if !capture.get() {
             return div().hidden();
         }
         column(24.)
-            .child(super::section(
-                "Session services",
-                rows()
+            .child(dyn_view(move || {
+                let services = rows()
                     .child(rd(draft, serving))
                     .child(card().rounded(5_f32).child(toggle(
                         draft,
@@ -47,8 +42,21 @@ pub(super) fn section(draft: Draft) -> Div {
                         "Turning off access closes active MCP views and releases their seats.",
                         |p| p.mcp,
                         |p, on| p.mcp = on,
-                    ))),
-            ))
+                    )));
+                match session.get() {
+                    Some(Ok(Some(active))) if !active.capture => {
+                        startup_section("Session services", services)
+                    }
+                    Some(Ok(Some(_))) => super::section("Session services", services),
+                    _ => super::section(
+                        "Session services",
+                        services.child(
+                            caption("These services need screen capture enabled at startup.")
+                                .px(INSET),
+                        ),
+                    ),
+                }
+            }))
             .child(dyn_view(move || {
                 if mcp.get() {
                     mcp_defaults(draft)

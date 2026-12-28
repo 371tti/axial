@@ -27,7 +27,7 @@ pub const DEFAULT_CORNER_RADIUS: u8 = 10;
 pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 
 /// The first configured output is primary. Coordinates are in the shared World.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputConfig {
     pub connector: String,
@@ -66,11 +66,34 @@ impl Default for ClientSync {
     }
 }
 
+fn client_rules<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<std::collections::BTreeMap<String, ClientSync>, D::Error> {
+    let rules = std::collections::BTreeMap::<String, ClientSync>::deserialize(input)?;
+    if rules.keys().any(|id| id.trim().is_empty()) {
+        return Err(serde::de::Error::custom(
+            "client_sync requires a nonempty app ID or X11 class",
+        ));
+    }
+    Ok(rules)
+}
+
 fn sync_enabled() -> bool {
     true
 }
 
 impl OutputConfig {
+    /// A pending connector change must never retime a different live screen.
+    pub fn update_sync(active: &mut [Self], saved: &[Self]) {
+        for output in active {
+            if let Some(next) = saved.iter().find(|o| o.connector == output.connector) {
+                output.sync = next.sync;
+                output.sync_priority = next.sync_priority;
+                output.sync_period_us = next.sync_period_us;
+            }
+        }
+    }
+
     pub fn new(connector: String) -> Self {
         Self {
             connector,
@@ -79,6 +102,39 @@ impl OutputConfig {
             sync: sync_enabled(),
             sync_priority: 0,
             sync_period_us: None,
+        }
+    }
+}
+
+/// The timing settings which can be tried together without changing a display mode.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scheduling {
+    pub mode: ClientScheduling,
+    #[serde(deserialize_with = "client_rules")]
+    pub clients: std::collections::BTreeMap<String, ClientSync>,
+    pub margin_us: NonZeroU32,
+    pub outputs: Vec<OutputConfig>,
+}
+
+impl Default for Scheduling {
+    fn default() -> Self {
+        Self {
+            mode: ClientScheduling::default(),
+            clients: Default::default(),
+            margin_us: NonZeroU32::new(100).expect("positive frame margin"),
+            outputs: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn scheduling(&self) -> Scheduling {
+        Scheduling {
+            mode: self.client_scheduling,
+            clients: self.client_sync.clone(),
+            margin_us: self.frame_margin_us,
+            outputs: self.outputs.clone(),
         }
     }
 }
@@ -219,6 +275,7 @@ pub struct Config {
     pub rd_server: Option<std::net::IpAddr>,
     pub preallocated_seats: usize,
     pub client_scheduling: ClientScheduling,
+    #[serde(deserialize_with = "client_rules")]
     pub client_sync: std::collections::BTreeMap<String, ClientSync>,
     pub frame_margin_us: NonZeroU32,
     pub thumbnail_fps: Option<u8>,
@@ -259,7 +316,7 @@ impl Default for Config {
             preallocated_seats: 16,
             client_scheduling: ClientScheduling::default(),
             client_sync: Default::default(),
-            frame_margin_us: NonZeroU32::new(100).expect("positive frame margin"),
+            frame_margin_us: Scheduling::default().margin_us,
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
             initial_size: [Length::Vw(50), Length::Vh(100)],
@@ -312,13 +369,6 @@ impl Config {
             )),
             Err(e) => Err(format!("{label}: {e}").into()),
         }
-    }
-
-    pub fn validate_client_sync(&self) -> Result<(), Box<dyn Error>> {
-        if self.client_sync.keys().any(|id| id.trim().is_empty()) {
-            return Err("client_sync requires a nonempty app ID or X11 class".into());
-        }
-        Ok(())
     }
 
     pub fn validate_colors(&self) -> Result<(), Box<dyn Error>> {

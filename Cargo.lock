@@ -646,6 +646,7 @@ dependencies = [
  "tempfile",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "wayland-server",
  "xkbcommon",
  "xkeysym",
@@ -673,6 +674,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
+ "wayland-scanner",
 ]
 
 [[package]]

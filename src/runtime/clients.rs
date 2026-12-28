@@ -32,6 +32,7 @@ pub(super) struct Clients {
     launches: std::collections::HashMap<u32, usize>,
     shell: Option<u32>,
     shell_helpers: Vec<fs::Metadata>,
+    settings: Option<fs::Metadata>,
     pub clipboard_helpers: Vec<fs::Metadata>,
     pub single_seat_apps: Vec<fs::Metadata>,
     pub startup: Option<u32>,
@@ -60,6 +61,9 @@ impl Clients {
             bell: None,
             shell: None,
             shell_helpers: Vec::new(),
+            settings: std::env::current_exe()
+                .ok()
+                .and_then(|path| path.with_file_name("axial-ui").metadata().ok()),
             clipboard_helpers: Vec::new(),
             single_seat_apps: Vec::new(),
             startup: None,
@@ -111,14 +115,11 @@ impl Clients {
         if self.shell == Some(pid) {
             return Some(ClientRole::Shell);
         }
-        if self.shell_helpers.is_empty()
-            && self.clipboard_helpers.is_empty()
-            && self.single_seat_apps.is_empty()
-        {
-            return None;
-        }
         let exe = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
         let matches = |file: &fs::Metadata| file.dev() == exe.dev() && file.ino() == exe.ino();
+        if self.settings.as_ref().is_some_and(matches) {
+            return Some(ClientRole::Settings);
+        }
         // A shell can also launch ordinary applications. Never trust the whole tree.
         if self.shell_helpers.iter().any(matches)
             && self

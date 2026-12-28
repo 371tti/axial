@@ -9,6 +9,7 @@ mod fields;
 mod graphics;
 mod input;
 mod layout;
+mod preview;
 mod programs;
 mod remote;
 mod scheduling;
@@ -37,12 +38,16 @@ pub(super) fn editor(
         Page::Programs | Page::Session => programs::section(prefs, section, dialog_height),
         Page::Remote => remote::section(prefs),
         Page::Graphics => graphics::section(page),
-        Page::Layout => layout::section(),
+        Page::Layout => layout::section(dialog_height),
         Page::Startup => graphics::startup(prefs),
-        Page::Scheduling => scheduling::section(prefs, dialog_height),
+        Page::Scheduling => return scheduling::section(prefs, dialog_height),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
         Page::Info => unreachable!("Info has no editor"),
     };
+    scroll(controls)
+}
+
+fn scroll(controls: Div) -> Div {
     div()
         .flex_1()
         .min_h(0.)
@@ -83,6 +88,17 @@ fn caption(label: &'static str) -> Div {
 
 fn restart_badge() -> Div {
     badge("Applies when Axial restarts")
+}
+
+fn startup_section(title: &'static str, content: Div) -> Div {
+    column(12.)
+        .child(
+            wrap(12.)
+                .pr(INSET)
+                .child(heading(title).flex_1().min_w(176.))
+                .child(restart_badge()),
+        )
+        .child(content)
 }
 
 fn badge(label: &'static str) -> Div {
@@ -537,7 +553,14 @@ fn viewport(draft: Draft) -> Div {
         .child(preview(draft, Page::Viewport))
         .child(
             field_row()
-                .child(div().flex_1().min_w(130.).child("Grid cell (px)"))
+                .child(
+                    column(8.)
+                        .flex_1()
+                        .min_w(222.)
+                        .items_start()
+                        .child("Grid cell (px)")
+                        .child(restart_badge()),
+                )
                 .child(reset(
                     draft,
                     |p, d| p.grid != d.grid,
@@ -620,16 +643,7 @@ fn viewport(draft: Draft) -> Div {
         )
         .child(fps);
     column(24.)
-        .child(
-            column(12.)
-                .child(
-                    wrap(12.)
-                        .pr(INSET)
-                        .child(heading("Grid and zoom").flex_1())
-                        .child(badge("Grid size applies after restart")),
-                )
-                .child(grid),
-        )
+        .child(section("Grid and zoom", grid))
         .child(section("New windows", windows))
         .child(section("Thumbnails", thumbnails))
 }
@@ -712,16 +726,7 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
             xkb::section(draft, dialog_height),
         ))
         .child(section("Key repeat", repeat))
-        .child(
-            column(12.)
-                .child(
-                    wrap(16.)
-                        .pr(INSET)
-                        .child(heading("Text input").flex_1())
-                        .child(restart_badge()),
-                )
-                .child(input),
-        )
+        .child(startup_section("Text input", input))
 }
 
 // Keep the destination on screen. Reverse the arrow only after reaching it.

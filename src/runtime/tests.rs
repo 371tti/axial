@@ -2621,7 +2621,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     server
         .control
         .finish_frame(0, Some(Duration::from_millis(3003)));
-    server.client_scheduling = ClientScheduling::Hybrid;
+    server.scheduling.mode = ClientScheduling::Hybrid;
     let next = deadline + 2 * screens[0].clock.period();
     screens[0].clock.presented(next);
     let q = screens[0]

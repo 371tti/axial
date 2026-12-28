@@ -272,10 +272,12 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             .on_click(move |_| selected.set(Some(item.clone())))
     };
     let add_header = |title, item: Item, restore| {
-        row()
+        wrap(12.)
             .pr(INSET)
-            .gap(12_f32)
-            .child(heading(title).flex_1())
+            .child(heading(title).flex_1().min_w(190.))
+            .children(
+                matches!(item, Item::App(Apps::Shell | Apps::Clipboard, _)).then(restart_badge),
+            )
             .child(restore)
             .child(
                 styled_button("Add", ButtonStyle::tonal().icon(icons::ADD))
@@ -348,17 +350,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             )));
         let shell_helpers = !p.shell.is_empty() || !p.shell_helpers.is_empty();
         return column(24.)
-            .child(
-                column(12.)
-                    .child(
-                        wrap(16.)
-                            .pr(INSET)
-                            .justify_end()
-                            .child(heading("Desktop integration").flex_1().min_w(200.))
-                            .child(restart_badge()),
-                    )
-                    .child(startup),
-            )
+            .child(startup_section("Desktop integration", startup))
             .children(shell_helpers.then(|| {
                 apps(
                     Apps::Shell,
@@ -545,6 +537,12 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
     let media = signal(media);
     let error = signal(String::new());
     let mut body = body.child(div().text_size(22_f32).mb(6_f32).child(title));
+    if matches!(
+        item,
+        Item::Shell | Item::App(Apps::Shell | Apps::Clipboard, _)
+    ) {
+        body = body.child(row().child(restart_badge()));
+    }
     if item.has_shortcut() {
         body = body.child(
             text_field(
@@ -568,10 +566,7 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
         ));
     }
     let (label, hint) = match item {
-        Item::Shell => (
-            "Startup command",
-            "Leave blank for no shell. Restart Axial to apply.",
-        ),
+        Item::Shell => ("Startup command", "Leave blank for no shell."),
         Item::App(..) => (
             "Executable path",
             "Paste the path from WMC info or search by name. Use the app itself, without quotes or arguments.",

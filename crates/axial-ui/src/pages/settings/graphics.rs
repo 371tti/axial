@@ -25,6 +25,12 @@ pub(super) fn section(page: Signal<Page>) -> Div {
             })
             .child(sized_icon(icon, 24.).dyn_style(|s| s.text_color(color_scheme().primary)))
             .child(description(title, hint))
+            .children(match target {
+                Page::Layout | Page::Scheduling => Some(badge("15-second preview")),
+                Page::Startup => Some(restart_badge()),
+                Page::Shaders => Some(badge("Applies after saving")),
+                _ => None,
+            })
             .child(sized_icon(icons::CHEVRON_RIGHT, 22.))
             .on_click(move |_| page.set(target))
     };
@@ -46,8 +52,7 @@ pub(super) fn startup(draft: Draft) -> Div {
     div().child(dyn_view(move || {
         refresh.get();
         let header = wrap(12.)
-            .child(restart_badge())
-            .child(div().flex_1())
+            .child(caption("Auto-saved for the next session.").flex_1())
             .child(reset(draft, |p, _| p.gpu.is_some(), |p, _| p.gpu = None))
             .child(
                 styled_button("Refresh", ButtonStyle::text().trailing_icon(icons::REFRESH))
@@ -71,11 +76,11 @@ pub(super) fn startup(draft: Draft) -> Div {
         };
         let panels = panel_settings(draft, &ports);
         column(24.)
-            .child(super::section(
+            .child(startup_section(
                 "Rendering GPU",
                 card().child(header).child(device_list(draft, gpus)),
             ))
-            .child(super::section(
+            .child(startup_section(
                 "Physical displays",
                 displays.child(display_list(draft, ports)),
             ))
@@ -197,7 +202,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
         let mut header = field_row();
         if names.is_empty() {
             header = header.child(description(
-                "Automatic", "Use all connected displays. Changes apply after restart.",
+                "Automatic", "Use all connected displays.",
             ));
             if !ports.is_empty() {
                 let outputs = ports.iter().map(output).collect::<Vec<_>>();
@@ -209,7 +214,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             header = header
                 .child(description(
                     "Fixed selection",
-                    "All selected displays must be connected at startup. Changes apply after restart.",
+                    "All selected displays must be connected at startup.",
                 ))
                 .child(text_button("Use automatic").on_click(move |_| {
                     draft.change(|p| p.outputs.clear());
@@ -220,7 +225,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             let port = ports.iter().find(|p| p.matches(name));
             let title = port.map_or(name, |p| &p.qualified);
             let role = if index == 0 { "Primary" } else { "Additional display" };
-            let mut line = wrap(12.).justify_end().child(description(title, role));
+            let mut line = wrap(12.).justify_end().child(description(title, role)).child(restart_badge());
             if index != 0 {
                 line = line.child(text_button("Make primary").on_click(move |_| {
                     draft.change(|p| p.outputs[..=index].rotate_right(1));
@@ -245,7 +250,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
             let mut line = field_row().child(description(&port.qualified, mode));
             if !names.is_empty() {
                 let add = output(port);
-                line = line.child(text_button("Add").on_click(move |_| {
+                line = line.child(restart_badge()).child(text_button("Add").on_click(move |_| {
                     draft.change(|p| p.outputs.push(add.clone()));
                 }));
             }
@@ -341,8 +346,7 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
     div().child(dyn_view(move || {
         let (rotations, layouts) = names.get();
         let mut panels = column(16.);
-        let mut list = card().child(description(
-            "Initial rotation",
+        let mut list = card().child(caption(
             "Clockwise at startup. A saved display layout takes precedence.",
         ));
         for port in &rotations {
@@ -370,13 +374,12 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
             );
         }
         if !rotations.is_empty() {
-            panels = panels.child(list);
+            panels = panels.child(startup_section("Initial rotation", list));
         }
         if layouts.is_empty() {
             return panels;
         }
-        let mut pixels = card().child(description(
-            "Subpixel layout",
+        let mut pixels = card().child(caption(
             "Auto uses the driver. Choose the panel's native order before rotation. V means vertical.",
         ));
         let orders = [
@@ -402,6 +405,6 @@ fn panel_settings(draft: Draft, ports: &[Connector]) -> Div {
                     )),
             );
         }
-        panels.child(pixels)
+        panels.child(startup_section("Subpixel layout", pixels))
     }))
 }

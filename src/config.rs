@@ -6,7 +6,7 @@ use axial_config::{Config, Ime, Theme};
 use axial_core::ShaderId;
 use axial_renderer::{FADE_SHADER, GRID_SHADER, ShaderSource};
 use axial_wm::{AxialWm, Shaders};
-use std::{error::Error, fs, time::Duration};
+use std::{error::Error, fs};
 
 #[cfg(test)]
 mod edit_tests;
@@ -56,17 +56,7 @@ pub fn prepare(
     }
     // Follow connectors across pending layout changes, including reordering.
     let mut active = current.outputs.clone();
-    for output in &mut active {
-        if let Some(saved) = next
-            .outputs
-            .iter()
-            .find(|o| o.connector == output.connector)
-        {
-            output.sync = saved.sync;
-            output.sync_priority = saved.sync_priority;
-            output.sync_period_us = saved.sync_period_us;
-        }
-    }
+    axial_config::OutputConfig::update_sync(&mut active, &next.outputs);
     if active != current.outputs {
         changed.push("outputs.sync");
     }
@@ -113,10 +103,14 @@ pub fn prepare(
         changed,
         restart,
         warning: None,
-        outputs: next.outputs.clone(),
-        client_scheduling: options.client_scheduling,
-        client_sync: options.client_sync,
-        frame_margin: options.frame_margin,
+        scheduling: axial_config::Scheduling {
+            outputs: if use_saved_outputs {
+                next.outputs.clone()
+            } else {
+                Vec::new()
+            },
+            ..options.scheduling
+        },
         thumbnail_fps: next.thumbnail_fps,
         mcp: next.capture && next.mcp,
         rd_server: next.rd_server,
@@ -126,9 +120,12 @@ pub fn prepare(
 
 pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
     config.validate_colors()?;
-    config.validate_client_sync()?;
     config.mcp_defaults.validate()?;
     axial_config::validate_physical_seats(&config.physical_seats)?;
+    options.scheduling = config.scheduling();
+    if !options.use_saved_outputs() {
+        options.scheduling.outputs.clear();
+    }
     options.physical_seats = config.physical_seats;
     if config.shell.first().is_some_and(|s| s.trim().is_empty())
         || config.shell.iter().any(|s| s.contains('\0'))
@@ -222,9 +219,6 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
     options.mcp = config.capture && config.mcp;
     options.xwayland = config.xwayland;
     options.rd_server = config.rd_server;
-    options.client_scheduling = config.client_scheduling;
-    options.client_sync = config.client_sync;
-    options.frame_margin = Duration::from_micros(config.frame_margin_us.get().into());
     options.thumbnail_fps = config.thumbnail_fps;
     options.preallocated_seats = config.preallocated_seats;
     options.shell = config.shell.into_iter().map(Into::into).collect();

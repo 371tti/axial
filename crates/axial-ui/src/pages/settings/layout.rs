@@ -1,15 +1,6 @@
 //! Physical display coordinates use the top left as origin. World cameras are independent.
 use super::*;
-mod protocol;
-use protocol::Snapshot;
-
-#[derive(Clone, Debug, PartialEq)]
-struct Display {
-    name: String,
-    position: [i64; 2],
-    native: [i32; 2],
-    rotation: u32,
-}
+use preview::{Change, Display, Preview, Snapshot};
 
 impl Display {
     fn size(&self) -> [i64; 2] {
@@ -103,60 +94,54 @@ fn problem(displays: &[Display]) -> Option<&'static str> {
 
 type Screens = Signal<Vec<Display>>;
 
-pub(super) fn section() -> Div {
+pub(super) fn section(height: Signal<f32>) -> Div {
     let saved = signal(None::<Snapshot>);
     let selected = signal(0usize);
-    let busy = signal(false);
-    let status = signal(Ok::<_, String>(""));
-    let reply = ui_channel(
-        move |(applying, result): (bool, Result<Snapshot, String>)| {
-            busy.set(false);
-            match result {
-                Ok(snapshot) => {
-                    if !applying || selected.get_untracked() >= snapshot.displays.len() {
-                        selected.set(0);
-                    }
-                    saved.set(Some(snapshot));
-                    status.set(Ok(if applying {
-                        "Layout applied"
-                    } else {
-                        "Display layout"
-                    }));
+    let reading = signal(false);
+    let status = signal(Ok::<_, String>("Display layout"));
+    let reply = ui_channel(move |result: Result<Snapshot, String>| {
+        reading.set(false);
+        match result {
+            Ok(snapshot) => {
+                if selected.get_untracked() >= snapshot.displays.len() {
+                    selected.set(0);
                 }
-                Err(error) => status.set(Err(error)),
+                saved.set(Some(snapshot));
             }
-        },
-    );
-    let request = move |change: Option<(Snapshot, Vec<Display>)>| {
-        if busy.get_untracked() {
-            return;
+            Err(error) => status.set(Err(error)),
         }
-        busy.set(true);
-        let applying = change.is_some();
-        status.set(Ok(if applying {
-            "Applying…"
-        } else {
-            "Reading displays…"
-        }));
+    });
+    let refresh = move || {
+        reading.set(true);
         let reply = reply.clone();
         std::thread::spawn(move || {
             let result = wayland_client::Connection::connect_to_env()
                 .map_err(|e| e.to_string())
-                .and_then(|conn| protocol::request(conn, change).map_err(|e| e.to_string()));
-            reply.send((applying, result));
+                .and_then(|conn| preview::read(conn).map_err(|e| e.to_string()));
+            reply.send(result);
         });
     };
-    request(None);
-    let refresh = request.clone();
+    refresh();
+    let reread = refresh.clone();
+    let trial = Preview::new(move |result| {
+        status.set(result.map(|kept| {
+            if kept {
+                "Layout saved"
+            } else {
+                "Previous layout restored"
+            }
+        }));
+        reread();
+    });
+    let busy = move || reading.get() || trial.busy.get();
     column(20.)
         .child(
-            row()
+            wrap(12.)
                 .px(INSET)
-                .gap(16_f32)
-                .child(div().flex_1().child(dyn_view(move || match status.get() {
+                .child(div().flex_1().min_w(180.).child(dyn_view(move || match status.get() {
                     Ok(title) => description(
-                        title,
-                        "Drag to a shared edge. Apply saves the layout without moving World cameras.",
+                        if reading.get() { "Reading displays…" } else if trial.busy.get() { "Trying layout…" } else { title },
+                        "Drag displays to a shared edge. Apply tries the layout for 15 seconds. Keep changes to save it.",
                     ),
                     Err(error) => description("Couldn't update display layout", error)
                         .dyn_style(|s| s.text_color(color_scheme().error)),
@@ -164,23 +149,24 @@ pub(super) fn section() -> Div {
                 .child(
                     styled_button(
                         "Refresh",
-                        ButtonStyle::text()
-                            .trailing_icon(icons::REFRESH)
-                            .disabled_when(move || busy.get()),
+                        ButtonStyle::text().trailing_icon(icons::REFRESH).disabled_when(busy),
                     )
-                    .on_click(move |_| refresh(None)),
+                    .on_click(move |_| {
+                        status.set(Ok("Display layout"));
+                        refresh();
+                    }),
                 ),
         )
         .child(dyn_view(move || {
             let Some(original) = saved.get() else {
                 return div().hidden();
             };
-            let send = request.clone();
             editor(original.displays.clone(), selected, move |screens| {
-                send(Some((original.clone(), screens)))
-            })
-            .disabled(move || busy.get())
+                status.set(Ok("Display layout"));
+                trial.apply(Change::Layout(original.clone(), screens));
+            }).disabled(busy)
         }))
+        .child(trial.dialog("Keep this display layout?", height))
 }
 
 fn editor(
@@ -445,53 +431,5 @@ mod tests {
         screens[2].position = snap(&screens, 2, [3850, -3845], 30);
         assert_eq!(screens[2].position, [3840, -3840]);
         assert_eq!(problem(&screens), None);
-    }
-
-    #[test]
-    fn apply_and_reopen_a_rotated_display_without_overwriting_a_newer_layout()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use axial_wl::{OutputMode, WaylandControl};
-        use std::{os::unix::net::UnixStream, thread, time::Instant};
-        use wayland_server::ListeningSocket;
-        let dir = tempfile::tempdir()?;
-        let socket = dir.path().join("wayland");
-        let listener = ListeningSocket::bind_absolute(socket.clone())?;
-        let file = dir.path().join("outputs.json");
-        let mode = OutputMode::new(3840, 2160, 60000);
-        let mut server =
-            WaylandControl::new("A", mode, &Default::default(), Default::default(), "seat0")?;
-        server.enable_output_management(file.clone(), Default::default());
-        server.add_output("B", mode)?;
-        let client = thread::spawn(move || {
-            let request = |change| {
-                let stream = UnixStream::connect(&socket).expect("private socket");
-                protocol::request(
-                    wayland_client::Connection::from_socket(stream).expect("client"),
-                    change,
-                )
-            };
-            let original = request(None).expect("query");
-            let mut next = original.displays.clone();
-            next[1].rotation = 1;
-            next[1].position = [-2160, 0];
-            let saved = request(Some((original.clone(), next.clone()))).expect("apply");
-            assert_eq!(saved.displays, next);
-            assert!(request(Some((original.clone(), original.displays))).is_err());
-            assert_eq!(request(None).expect("reopen").displays, next);
-        });
-        let start = Instant::now();
-        while !client.is_finished() {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "display management stalled"
-            );
-            server.accept(&listener, |_| None)?;
-            server.dispatch()?;
-            server.flush()?;
-            thread::sleep(Duration::from_millis(1));
-        }
-        client.join().expect("client result");
-        assert!(file.exists());
-        Ok(())
     }
 }

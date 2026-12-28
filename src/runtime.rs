@@ -1,6 +1,6 @@
 use crate::desktop::{Damage, ViewportIcon};
 use crate::stats::{Trace, Wake};
-use axial_config::{ClientScheduling, PhysicalSeat};
+use axial_config::{ClientScheduling, PhysicalSeat, Scheduling};
 use axial_core::{Event, InputDisposition, WindowId};
 use axial_wm::{Action, DesktopView as _, WindowManager, WmResponse};
 use smithay::utils::Transform as OutputTransform;
@@ -83,9 +83,7 @@ pub struct Options {
     pub headless: Option<[u32; 2]>,
     pub gpu: Option<std::path::PathBuf>,
     pub preallocated_seats: usize,
-    pub client_scheduling: ClientScheduling,
-    pub client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
-    pub frame_margin: Duration,
+    pub scheduling: Scheduling,
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
     pub stats: bool,
@@ -219,14 +217,11 @@ impl LiveSettings<'_> {
 }
 
 pub struct Reload {
-    pub outputs: Vec<output::OutputConfig>,
     pub single_seat_apps: Vec<std::fs::Metadata>,
     pub mcp: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub restart: Vec<&'static str>,
-    pub client_scheduling: ClientScheduling,
-    pub client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
-    pub frame_margin: Duration,
+    pub scheduling: Scheduling,
     pub thumbnail_fps: Option<u8>,
     pub changed: Vec<&'static str>,
     pub warning: Option<String>,
@@ -395,8 +390,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         rt.add_screen(&mut screens, display)?;
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
-    rt.client_scheduling = options.client_scheduling;
-    rt.client_sync = options.client_sync;
+    rt.scheduling = options.scheduling;
     for (screen, config) in screens
         .iter_mut()
         .zip(options.output.iter().chain(&options.secondary))
@@ -493,6 +487,15 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         // Watch the directory so editors can replace the file by rename.
         use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
         let path = std::path::absolute(path)?;
+        rt.control.enable_settings(
+            path.clone(),
+            rt.scheduling
+                .outputs
+                .iter()
+                .map(|o| o.connector.clone())
+                .collect(),
+            options.capture,
+        );
         rt.management.config_path = Some(path.clone());
         let watch = || -> Result<Inotify> {
             let dir = path
@@ -530,7 +533,6 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         &mut event_loop,
         output.as_mut(),
         options.duration,
-        options.frame_margin,
         &mut screens,
         reload,
     );
@@ -580,8 +582,7 @@ pub(super) struct Runtime<W> {
     controls: control::Controls,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
-    client_scheduling: ClientScheduling,
-    client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
+    scheduling: Scheduling,
     notified: HashMap<WlSurface, demand::Notified>,
     captured: HashMap<WlSurface, bool>,
     wake: Wake,
@@ -630,8 +631,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             controls: Default::default(),
             stats_csv: None,
             offscreens: HashMap::new(),
-            client_scheduling: ClientScheduling::default(),
-            client_sync: Default::default(),
+            scheduling: Scheduling::default(),
             notified: Default::default(),
             captured: Default::default(),
             wake: Wake::empty(),
@@ -1076,12 +1076,25 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(None)
     }
 
+    fn set_scheduling(&mut self, screens: &mut [Screen], next: Scheduling) -> Scheduling {
+        if self.scheduling.outputs != next.outputs || self.scheduling.clients != next.clients {
+            self.notified.clear();
+            for (screen, config) in screens.iter_mut().zip(&next.outputs) {
+                screen.clock.configure(config);
+            }
+        } else if self.scheduling != next {
+            for state in self.notified.values_mut() {
+                state.timer = None;
+            }
+        }
+        std::mem::replace(&mut self.scheduling, next)
+    }
+
     fn drive(
         &mut self,
         event_loop: &mut EventLoop<'_, Self>,
         mut output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
-        mut margin: Duration,
         screens: &mut Vec<Screen>,
         mut reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
     ) -> Result<()> {
@@ -1090,6 +1103,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .map(|d| start.checked_add(d).ok_or("duration is too long"))
             .transpose()?;
         let mut gpu: Option<Submission> = None;
+        let mut original_schedule = None;
         let mut pause_deadline = None;
         let mut scheduler = demand::Schedule::default();
         let mut drain_deadline = None;
@@ -1164,6 +1178,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     }
                 }
             }
+            self.control.expire_preview(Instant::now());
             self.drain_wayland()?;
             self.publish_management();
             let now = Instant::now();
@@ -1431,6 +1446,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 && self.routes.idle()
             {
                 self.reload = false;
+                self.control.cancel_schedule_preview();
                 let (font, palette) = self.wm.label_style();
                 let old_font = font.to_owned();
                 let mut seats = None;
@@ -1450,26 +1466,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         self.apply_physical_seats(plan)?;
                     }
                     self.clients.single_seat_apps = std::mem::take(&mut update.single_seat_apps);
-                    if update.changed.contains(&"outputs.sync")
-                        || update.changed.contains(&"client_sync")
-                    {
-                        self.notified.clear();
-                    }
-                    if self.client_scheduling != update.client_scheduling
-                        || margin != update.frame_margin
-                    {
-                        for state in self.notified.values_mut() {
-                            state.timer = None;
-                        }
-                    }
-                    self.client_scheduling = update.client_scheduling;
-                    self.client_sync = std::mem::take(&mut update.client_sync);
-                    margin = update.frame_margin;
-                    if update.changed.contains(&"outputs.sync") {
-                        for (screen, config) in screens.iter_mut().zip(&update.outputs) {
-                            screen.clock.configure(config);
-                        }
-                    }
+                    original_schedule = None;
+                    self.set_scheduling(screens, std::mem::take(&mut update.scheduling));
                 }
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
@@ -1493,6 +1491,18 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
                 self.notifications.report(result);
             }
+            if !self.control.testing_schedule()
+                && let Some(original) = original_schedule.take()
+            {
+                self.set_scheduling(screens, original);
+            }
+            if let Some(mut next) = self.control.start_schedule_preview::<Scheduling>() {
+                let mut active = self.scheduling.outputs.clone();
+                axial_config::OutputConfig::update_sync(&mut active, &next.outputs);
+                next.outputs = active;
+                original_schedule = Some(self.set_scheduling(screens, next));
+            }
+            let margin = Duration::from_micros(self.scheduling.margin_us.get().into());
             self.collect_temporary_views();
             if gpu.is_none() {
                 self.collect_offscreens();
@@ -1774,6 +1784,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 idle,
                 ime_deadline,
                 self.control.expire_outputs(now),
+                self.control.preview_deadline(),
             ]
             .into_iter()
             .flatten()
@@ -1877,6 +1888,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         }
                     }
                 }
+                WlEvent::ReloadSettings => self.reload = true,
                 WlEvent::Popup(request) => popups.push(request),
                 WlEvent::LayersChanged => {
                     layers_changed = true;

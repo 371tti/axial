@@ -49,6 +49,7 @@ mod ime;
 mod keystate;
 mod layer;
 mod layout;
+mod preview;
 mod routing;
 pub use routing::{ClientInfo, Project as SharedDevices, RouteChange};
 mod screencopy;
@@ -203,6 +204,7 @@ const MAX_PROTOCOL_OBJECTS_PER_CLIENT: usize = 4096;
 const WL_DISPLAY_NO_MEMORY: u32 = 2;
 
 pub enum WlEvent {
+    ReloadSettings,
     LockChanged,
     SystemBell,
     ImportDmabuf(smithay::backend::allocator::dmabuf::Dmabuf, ImportNotifier),
@@ -227,6 +229,7 @@ pub use axial_core::ToplevelRequest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientRole {
+    Settings,
     Xwayland,
     Shell,
     Clipboard,
@@ -279,6 +282,7 @@ struct ProtocolState {
     keys: keystate::Keys,
     shortcuts: KeyboardShortcutsInhibitState,
     layout: layout::Layout,
+    preview: preview::Preview,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
     retired_outputs: VecDeque<(std::time::Instant, GlobalId)>,
@@ -658,6 +662,7 @@ impl WaylandControl {
             keys: Default::default(),
             shortcuts: KeyboardShortcutsInhibitState::new::<ProtocolState>(&handle),
             layout: Default::default(),
+            preview: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
             retired_outputs: VecDeque::new(),
@@ -764,6 +769,7 @@ impl WaylandControl {
     }
 
     pub fn add_output(&mut self, name: &str, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
+        self.state.cancel_preview();
         let index = self.state.outputs.len();
         let position = if let Some(pos) = self.state.layout.position(name) {
             pos
@@ -795,6 +801,7 @@ impl WaylandControl {
     }
 
     pub fn disconnect_output(&mut self, index: usize) {
+        self.state.cancel_preview();
         if let Some(lock) = &mut self.state.lock {
             lock.disconnect(index);
         }
@@ -818,6 +825,7 @@ impl WaylandControl {
         index: usize,
         mode: OutputMode,
     ) -> Result<(), Box<dyn Error>> {
+        self.state.cancel_preview();
         let state = &mut self.state;
         let output = Self::make_output(
             &state.outputs[index].name(),

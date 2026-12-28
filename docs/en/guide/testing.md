@@ -233,6 +233,12 @@ GDK_BACKEND=wayland target/debug/axial \
 
 Check the defaults for the Mod key and grid with `--print-config`. Add `--mod capslock --grid 64x48` before `--`, or set the `AXIAL_MOD` and `AXIAL_GRID` environment variables. Command-line settings take precedence. Key names can be `super`, `leftsuper`, `rightsuper`, `home`, `capslock`, or a numeric Linux evdev keycode (for example, `102` is Home). Before using Home as Mod, [change one of the terminal shortcuts](settings.md#shortcuts) to avoid a conflict.
 
+### Checking layout and scheduling previews
+
+1. Connect two displays. In [Arrange displays](settings.md#multiple-physical-outputs), rotate one display, move it and select **Apply**. Wait 15 seconds and check both orientations, the shared edge for pointer movement and panel placement.
+2. Check restoration with **Revert** and by closing Settings during a preview. Repeat with **Keep changes** and verify the saved layout after reconnecting and restarting.
+3. In [Scheduling](settings.md#scheduling), change the frame margin and sync priority. Check that `config.yaml` stays unchanged during the preview and after cancellation. Confirm to save. GPU and refresh rate changes must wait for a restart.
+
 ### Checking force quit and notifications
 
 Open an empty test window in a process separate from your work. Since **Mod + Q** immediately requests a normal close, temporarily set `shortcuts.force_close` to `Mod+Shift+Q` to test the hold separately.

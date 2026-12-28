@@ -80,6 +80,12 @@ When existing structure makes correctness difficult to verify, redesign around r
 
 Use inotify to detect saved `config.yaml` replacement in the same directory. SIGHUP reloads the same file. Core coalesces events and applies configuration when all keys and buttons on all Seats are released. Preserve startup overrides from CLI and environment variables.
 
+### Settings previews
+
+Expose the private Wayland interface `axial_settings_v1` only to the `axial-ui` executable identified alongside Axial at startup. When the edited file matches the running session, report whether capture started enabled and which connectors take their timing from that file.
+
+Allow one preview per session. The Wayland adapter owns the binding and the 15-second deadline. Only that binding can confirm. Restore on cancellation, expiry, disconnect, session lock or an output topology change. The adapter saves [display layouts](outputs.md#physical-display-arrangement). Settings keeps timing edits separate from autosave and sends them in a sealed file descriptor. The runtime retains the original values while trying timing changes for matching connectors, app rules and the fixed margin. Once Axial accepts confirmation, Settings validates and replaces `config.yaml`. The runtime reloads the saved file. An external reload takes the same path and restores the original timing if loading fails.
+
 <a id="reload-plan"></a>
 ### Partial reload
 

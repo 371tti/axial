@@ -320,10 +320,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 input.hover = Some((id, surface));
             }
         }
-        let schedule = self.client_scheduling != ClientScheduling::Immediate;
+        let schedule = self.scheduling.mode != ClientScheduling::Immediate;
         let mut timed = Vec::new();
         let ranked = matches!(
-            self.client_scheduling,
+            self.scheduling.mode,
             ClientScheduling::Spread | ClientScheduling::Hybrid
         );
         let focused = if ranked {
@@ -347,15 +347,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             } else {
                 continue;
             };
-            let window = if ranked || !self.client_sync.is_empty() {
+            let window = if ranked || !self.scheduling.clients.is_empty() {
                 self.desktop.owning_window(&surface, &self.control)
             } else {
                 None
             };
             let policy = window
-                .filter(|_| !self.client_sync.is_empty())
+                .filter(|_| !self.scheduling.clients.is_empty())
                 .and_then(|id| {
-                    self.desktop.windows()[&id].with_app_id(|id| self.client_sync.get(id))
+                    self.desktop.windows()[&id].with_app_id(|id| self.scheduling.clients.get(id))
                 })
                 .copied()
                 .unwrap_or_default();
@@ -436,7 +436,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.deliver(delivery, at, None, now, &mut wake);
             }
         }
-        schedule::place(self.client_scheduling, now, jobs, &mut timed);
+        schedule::place(self.scheduling.mode, now, jobs, &mut timed);
         for callback in timed {
             let timer = callback.planned();
             self.deliver(callback.payload, callback.at, Some(timer), now, &mut wake);

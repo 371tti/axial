@@ -72,8 +72,10 @@ pub(super) fn section(draft: Draft) -> Div {
             list = list.child(wrap(16.).justify_end().child(label).child(actions));
         }
         list.child(caption(
-            "Release all keys and buttons to apply changes. New seats need a spare seat or a restart.",
-        ))
+            "Axial uses new names and assignments after all keys and buttons are released. Adding a seat requires a spare slot or a restart.",
+        )).child(wrap(12.)
+            .child(caption("Seat names reported to Wayland apps").flex_1().min_w(180.))
+            .child(restart_badge()))
     });
     let actions = row()
         .gap(8_f32)
@@ -149,17 +151,10 @@ pub(super) fn section(draft: Draft) -> Div {
                 )
                 .child(assignments),
         )
-        .child(
-            column(12.)
-                .child(
-                    wrap(16.)
-                        .pr(INSET)
-                        .justify_end()
-                        .child(heading("Seat allocation").flex_1().min_w(176.))
-                        .child(restart_badge()),
-                )
-                .child(card().child(spares(draft))),
-        )
+        .child(startup_section(
+            "Seat allocation",
+            card().child(spares(draft)),
+        ))
 }
 
 fn spares(draft: Draft) -> Div {
