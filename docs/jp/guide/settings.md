@@ -94,11 +94,12 @@ axial --check-config
 
 | 分類 | 保存で反映 | Axial の再起動で反映 |
 |---|---|---|
-| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`subpixel`、`grid` |
+| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs` の端子・モード・位置、`rotations`、`subpixel`、`grid` |
 | [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
 | [キーボード](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime` |
 | [物理入力の Seat](#物理入力の-seat) | `physical_seats`（追加には空き枠が必要） | `preallocated_seats` |
 | [外観](#ウィンドウの外観) | `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shaders` | `decorations` |
+| [描画の同期](#描画の同期) | `frame_margin_us`、`client_sync`、既存出力の同期設定 | 出力の追加・削除や並べ替え |
 | [アニメーション](#アニメーション) | `animation`、`thumbnail_fps` | — |
 | [リモートアクセス](#リモートアクセス) | `mcp`、`rd_server`（起動時に `capture: true` が必要） | `capture` |
 
@@ -263,6 +264,23 @@ window_corner_radius: 10
 ```yaml
 unfocused_border_color: [0.32, 0.35, 0.40]
 ```
+
+## 描画の同期
+
+```yaml
+outputs:
+  - {connector: card1-DP-1, hz: 165, sync_priority: 1}
+  - {connector: card1-HDMI-A-1, hz: 60, sync_period_us: 33333}
+frame_margin_us: 100
+client_sync:
+  org.example.Player: {sync_period_us: 33333}
+  org.example.Viewer: {sync: false}
+```
+
+- `outputs` の各端子は `sync: true`、`sync_priority: 0` が既定です。大きい優先度ほど[提出目標](../frames.md#提出時刻の決め方)を守ります。`sync_period_us` を省くと画面の周期を使い、画面より短い指定は画面の周期に合わせます。`sync: false` の出力は周期を予約せず、更新要求に応じて空き時間に描きます。
+- `frame_margin_us` は準備と提出後の見積もりにそれぞれ加える固定の余裕です。既定は 100 µs です。余裕と周期には正の整数を指定します。
+- `client_sync` は Wayland のアプリ ID または X11 のクラス名に対応します。`sync_period_us` は同じ Surface への通知の最短間隔です。`sync: false` では画面の周期に合わせず、通知だけを繰り返し要求しても自動では進みません。サムネイルの制限は共通です。
+- 設定ファイルで選択した物理出力は、同じ端子の同期設定を保存時に反映します。自動検出とヘッドレス出力には既定値を使います。
 
 ## アニメーション
 

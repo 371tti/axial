@@ -505,6 +505,7 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+ "smallvec",
  "smithay",
  "tempfile",
  "wayland-client",

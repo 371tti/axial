@@ -15,8 +15,10 @@ clipboard_helpers: []   # Trusted clipboard executables, e.g. [/usr/bin/dms] for
 # gpu: /dev/dri/by-path/pci-0000:00:02.0-render  # Optional rendering GPU. See axial --list-gpus.
 # Replace outputs: [] with a fixed list, primary first. All listed displays must be connected at startup.
 # Each entry requires a connector. Hz and World origin [x, y] are optional.
+# Sync settings reload live on existing connectors. Higher sync_priority wins (default 0).
+# sync defaults to true. Omit sync_period_us to use the display mode period.
 # outputs:
-#   - {connector: card1-eDP-1, hz: 60}
+#   - {connector: card1-eDP-1, hz: 60, sync: true, sync_priority: 1, sync_period_us: 33333}
 #   - {connector: card2-DP-1, hz: 120, origin: [1920, 0]}
 outputs: []             # [] = automatically detect connected displays
 # Initial clockwise rotation for connectors without a saved layout (0, 90, 180 or 270 degrees). Example {DP-2: 270}
@@ -77,6 +79,11 @@ window_corner_radius: 10  # Screen pixels, 0 to disable. Corners touching a view
 #   grid: shaders/grid.slang
 
 # Animation and viewport updates
+frame_margin_us: 100    # Extra time per frame scheduling estimate, in positive whole microseconds
+# Match exact Wayland app IDs or X11 classes for frame callbacks only.
+# sync defaults to true. The optional period sets a minimum callback interval in microseconds.
+# client_sync:
+#   org.example.Player: {sync_period_us: 33333}
 thumbnail_fps: null     # Outside the 1:1 frame when zoomed out: null = normal, 0 = defer, positive = callbacks/s
 animation:
   duration_ms: 150       # Move, zoom, resize and visibility transitions (0–2000 ms). Set to 0 for instant changes.

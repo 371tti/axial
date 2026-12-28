@@ -824,12 +824,21 @@ impl WaylandControl {
         }
     }
 
-    pub fn waiting_for_copy(&self, source: CaptureSource) -> bool {
-        self.state
+    /// Identity of the capture, so re-requesting a callback cannot re-use it.
+    pub fn copy_request(
+        &self,
+        source: CaptureSource,
+    ) -> Option<smithay::reexports::wayland_server::backend::ObjectId> {
+        let request = self
+            .state
             .copies
             .pending
             .iter()
-            .any(|r| r.viewport == source && r.frame.is_alive())
+            .find(|r| r.viewport == source && r.frame.is_alive())?;
+        Some(match &request.frame {
+            CopyFrame::Ext(frame, _) => frame.id(),
+            CopyFrame::Wlr(frame, _) => frame.id(),
+        })
     }
 
     pub fn offscreen_pending(&self, source: CaptureSource, can_read: bool) -> bool {

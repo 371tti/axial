@@ -138,10 +138,10 @@ impl Controls {
         Ok(reader.try_clone()?)
     }
 
-    fn stop_captures(&mut self, physical: impl Fn(usize) -> bool) {
+    pub(super) fn stop_captures(&mut self, physical: impl Fn(usize) -> bool, reason: &str) {
         let keep = |id, sender: &Answer| {
             if physical(id) {
-                let _ = sender.send(Reply::Line("ERR session locked".into()));
+                let _ = sender.send(Reply::Line(format!("ERR {reason}")));
                 return false;
             }
             true
@@ -488,7 +488,7 @@ impl<W: WindowManager> Runtime<W> {
         }
         if self.control.locked() {
             self.controls
-                .stop_captures(|id| self.desktop.output_for(id).is_some());
+                .stop_captures(|id| self.desktop.output_for(id).is_some(), "session locked");
         }
         self.desktop.dirty |= Damage::OUTPUT;
         Ok(())
@@ -884,8 +884,11 @@ impl<W: WindowManager> Runtime<W> {
                 None if index == 0 => Some(self.desktop.active),
                 None => seat.viewport,
             };
-            if id.is_some_and(|id| self.control.locked() && self.desktop.output_for(id).is_some()) {
+            let output = id.and_then(|id| self.desktop.output_for(id));
+            if output.is_some() && self.control.locked() {
                 let _ = answer.send(Reply::Line("ERR session locked".into()));
+            } else if output.is_some_and(|i| !self.desktop.outputs[i].connected) {
+                let _ = answer.send(Reply::Line("ERR output disconnected".into()));
             } else if let Some(id) = id {
                 self.controls.pending.push_back((id, answer));
             } else {

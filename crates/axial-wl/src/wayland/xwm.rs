@@ -147,8 +147,13 @@ impl WaylandControl {
     }
 
     pub fn map_x11(&mut self, top: &Toplevel) {
-        if matches!(top, Toplevel::X11(..)) {
+        if let Toplevel::X11(root, _) = top {
             self.state.map_toplevel(top);
+            // Xwayland can wait for its first callback before submitting the
+            // configured size. Placement may move it offscreen before scanout.
+            if self.grant_unshown(root) {
+                self.finish_idle_callbacks(root);
+            }
         }
     }
 

@@ -270,6 +270,7 @@ impl Renderer {
                 submitted: nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into(),
             });
         }
+        self.last_submit = std::time::Instant::now();
         let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
         // Device loss on submit must be treated as pending for resource lifetime.
         let frame_id = self.next_frame_id;
@@ -304,6 +305,7 @@ impl Renderer {
                 _image: target_image,
                 _scanout_copy: scanout_copy,
                 textures,
+                slots,
                 readback,
                 sync_semaphores,
             });

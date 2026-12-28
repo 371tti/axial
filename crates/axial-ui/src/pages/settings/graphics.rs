@@ -237,11 +237,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
 }
 
 fn output(port: &Connector) -> OutputConfig {
-    OutputConfig {
-        connector: port.name.clone(),
-        hz: None,
-        origin: None,
-    }
+    OutputConfig::new(port.name.clone())
 }
 
 fn rates(draft: Draft, index: usize, port: &Connector) -> Div {

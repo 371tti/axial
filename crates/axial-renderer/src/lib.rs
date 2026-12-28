@@ -296,6 +296,7 @@ struct Submission {
     _image: Rc<Image>,
     _scanout_copy: Option<Rc<Image>>,
     textures: Vec<TextureRef>,
+    slots: HashMap<vk::ImageView, usize>,
     readback: Option<Readback>,
     sync_semaphores: Vec<vk::Semaphore>,
 }
@@ -427,6 +428,7 @@ pub struct Renderer {
     next_frame_id: u64,
     timestamps: Option<vk::QueryPool>,
     timing: Option<SubmissionTime>,
+    last_submit: std::time::Instant,
     // A pending upload moves this buffer into its Texture until GPU completion.
     spare_staging: Cell<Option<Buffer>>,
     readback_buffers: HashMap<usize, Buffer>,
@@ -581,6 +583,7 @@ impl Renderer {
             next_frame_id: 0,
             timestamps: None,
             timing: None,
+            last_submit: std::time::Instant::now(),
             spare_staging: Cell::default(),
             readback_buffers: Default::default(),
             vulkan,
@@ -971,8 +974,19 @@ impl Renderer {
         self.with_readback(readback, |_, parts| parts[0].1.to_vec())
     }
 
+    /// The descriptor map contains only images actually used by this submission.
+    pub fn uploading(&self, texture: &TextureRef) -> bool {
+        self.in_flight.as_ref().is_some_and(|job| {
+            texture.staging.borrow().is_some() && job.slots.contains_key(&texture.image.view)
+        })
+    }
+
     pub fn in_flight(&self) -> Option<RenderTargetId> {
         self.in_flight.as_ref().map(|s| s.target)
+    }
+
+    pub fn last_submit(&self) -> std::time::Instant {
+        self.last_submit
     }
 
     pub fn timing(&self) -> Option<SubmissionTime> {

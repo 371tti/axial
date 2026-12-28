@@ -560,6 +560,59 @@ fn only_the_private_ime_connection_can_grab_input_and_inject_keys() -> Result<()
 }
 
 #[test]
+fn reverse_flips_cannot_consume_callbacks_for_a_newer_image() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wayland");
+    let socket = ListeningSocket::bind_absolute(path.clone())?;
+    let mut server = test_server("slow")?;
+    server.add_output("fast", OutputMode::new(96, 64, 165_000))?;
+    let (conn, _, registry, mut client) = connect(&mut server, &socket, &path)?;
+    let mut queue = conn.new_event_queue::<Client>();
+    let qh = queue.handle();
+    let comp: wl_compositor::WlCompositor =
+        registry.bind(client.globals["wl_compositor"], 5, &qh, ());
+    let window = comp.create_surface(&qh, ());
+    let commit = |server: &mut WaylandControl, id| -> Result<_> {
+        window.offset(1, 0);
+        window.frame(&qh, id);
+        window.commit();
+        conn.flush()?;
+        server.dispatch();
+        Ok(std::iter::from_fn(|| server.next_event())
+            .find_map(|event| match event {
+                WlEvent::SurfaceCommitted(c) => Some(c.surface),
+                _ => None,
+            })
+            .expect("image commit"))
+    };
+    let surface = commit(&mut server, 1)?;
+    let mut visible = axial_wl::FrameSurfaces::default();
+    visible.normal.insert(surface.clone());
+    server.begin_frame(CaptureSource::Physical(0), visible.clone());
+    server.queue_flip(0);
+    commit(&mut server, 2)?;
+    server.begin_frame(CaptureSource::Physical(1), visible.clone());
+    server.queue_flip(1);
+    commit(&mut server, 3)?;
+    for output in [1, 0] {
+        server.finish_flip(output, Duration::from_millis(20), 1);
+        server.finish_idle_callbacks(&surface);
+    }
+    server.flush()?;
+    read_events(&conn)?;
+    queue.dispatch_pending(&mut client)?;
+    assert!(matches!(client.frames.as_slice(), [(1, _), (2, _)]));
+    assert!(server.callback_pending(&surface));
+    server.unchanged(&visible);
+    server.finish_idle_callbacks(&surface);
+    server.flush()?;
+    read_events(&conn)?;
+    queue.dispatch_pending(&mut client)?;
+    assert!(matches!(client.frames.as_slice(), [(1, _), (2, _), (3, _)]));
+    Ok(())
+}
+
+#[test]
 fn handoff_projects_only_single_seat_devices() -> Result<()> {
     use smithay::backend::input::{Axis, KeyState};
     use smithay::input::pointer::AxisFrame;
@@ -2267,14 +2320,19 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Some([6, 3])
     );
     let begin = |server: &mut Runtime<FixedLayout>, surfaces| {
-        server.control.begin_frame(
-            CaptureSource::Physical(0),
-            surfaces,
-            &HashSet::new(),
-            &HashSet::new(),
-        );
+        server
+            .control
+            .begin_frame(CaptureSource::Physical(0), surfaces);
     };
     begin(&mut server, list.surfaces.clone());
+    let pending =
+        |control: &WaylandControl| control.pending_callbacks(&list.surfaces).next().is_some();
+    let notify = |control: &mut WaylandControl| {
+        for s in &list.surfaces.normal {
+            control.finish_idle_callbacks(s);
+        }
+    };
+    notify(&mut server.control);
     server.desktop.dirty = Damage::empty();
     root.frame(&qh, 2);
     root.commit();
@@ -2298,29 +2356,27 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(123)));
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames, [(1, 123)]);
+    assert!(matches!(client.frames.as_slice(), [(1, _)]));
     // A window copy cannot consume the callbacks reserved by the physical output.
-    server.control.begin_frame(
-        CaptureSource::Window(id.get()),
-        list.surfaces.clone(),
-        &list.surfaces.normal,
-        &HashSet::new(),
-    );
-    assert!(list.surfaces.callbacks_requested());
+    server
+        .control
+        .begin_frame(CaptureSource::Window(id.get()), list.surfaces.clone());
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server.control.finish_frame(0, None);
-    assert!(list.surfaces.callbacks_requested());
+    assert!(pending(&server.control));
     begin(&mut server, Default::default());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(124)));
-    assert!(list.surfaces.callbacks_requested());
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(125)));
+    notify(&mut server.control);
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames, [(1, 123), (2, 125)]);
+    assert!(matches!(client.frames.as_slice(), [(1, _), (2, _)]));
 
     // An unchanged front can stay on screen even if the back image is stale.
     // Requesting presentation for the same pixels must still reach a real flip.
@@ -2389,51 +2445,58 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(Duration::from_millis(3001)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.feedback.last(), Some(&(3, Some((1_000_000, 0)))));
-    assert!(
-        server
-            .control
-            .visible(CaptureSource::Physical(0))
-            .expect("submitted preview")
-            .callbacks_requested()
-    );
+    let mut screens = [Screen::new(MODE, TARGETS)];
+    screens[0].dirty = false;
+    let start = Instant::now();
+    let margin = Duration::from_micros(100);
+    screens[0].clock.presented(start);
+    let deadline = screens[0]
+        .clock
+        .opportunity(start, margin)
+        .expect("synchronized clock")
+        .at;
+    assert_eq!(server.callbacks(&screens, start, None, true, margin), None);
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(Duration::from_millis(3002)));
+    assert_eq!(server.callbacks(&screens, start, None, true, margin), None);
+    assert!(!pending(&server.control));
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames.last(), Some(&(3, 3002)));
+    assert!(matches!(client.frames.last(), Some((3, _))));
 
-    // A new callback without pixel changes needs neither a submit nor a
-    // presentation. Advance the scheduler's clock, not the test's wall clock.
-    let mut screens = [Screen::new(MODE, TARGETS)];
-    screens[0].dirty = false;
-    let start = Instant::now();
+    // A callback-only commit uses the next opportunity even with a flip
+    // outstanding. Neither new pixels nor presentation feedback are needed.
     root.frame(&qh, 4);
     root.commit();
     sync(&mut client, &mut server)?;
-    let period = Duration::from_nanos(1_000_000_000_000 / u64::from(MODE.refresh_millihz));
-    let deadline =
-        WaylandControl::callback_deadline(preview.iter().next().expect("root"), start, period)
-            .expect("callback on visible root");
-    assert_eq!(
-        server
-            .callbacks(&screens, deadline - Duration::from_nanos(1), None, true)
-            .wake,
-        Some(deadline)
-    );
     screens[0].flip = Some(Flip {
         deadline: Some(deadline + FRAME_TIMEOUT),
         timing: None,
         lock: None,
         readback: None,
     });
-    server.callbacks(&screens, deadline, None, true);
-    assert!(list.surfaces.callbacks_requested());
+    assert_eq!(
+        server.callbacks(
+            &screens,
+            deadline - Duration::from_nanos(1),
+            None,
+            true,
+            margin
+        ),
+        Some(deadline)
+    );
+    server.callbacks(&screens, deadline, None, true, margin);
     screens[0].flip = None;
-    let idle = server.callbacks(&screens, deadline, None, true);
-    assert!(idle.wake.is_none() && idle.due.is_empty());
-    assert!(!screens[0].dirty && !list.surfaces.callbacks_requested());
-    server.callbacks(&screens, deadline + period, None, true);
+    assert!(!screens[0].dirty && !pending(&server.control));
+    server.callbacks(
+        &screens,
+        deadline + Duration::from_millis(30),
+        None,
+        true,
+        margin,
+    );
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames.iter().filter(|(id, _)| *id == 4).count(), 1);
     assert_eq!(client.feedback.len(), 3);

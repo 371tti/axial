@@ -166,7 +166,7 @@ fn display_selection_round_trips_and_waits_for_restart() {
     let auto = update(&path, None).expect("load automatic config");
     let mut fixed = auto.clone();
     fixed.outputs = serde_saphyr::from_str(
-        "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0] }",
+        "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0], sync: false, sync_priority: -1, sync_period_us: 20000 }",
     )
     .expect("mixed-card layout");
     update(&path, Some((auto.clone(), fixed.clone()))).expect("save outputs");
@@ -180,6 +180,16 @@ fn display_selection_round_trips_and_waits_for_restart() {
     assert_eq!(report.restart, ["outputs"]);
     let mut reordered = fixed.clone();
     reordered.outputs.reverse();
+    let mut pending = reordered.clone();
+    pending.outputs[0].sync = true;
+    let (active, _, report) = prepare(&fixed, pending, &wm).expect("live sync");
+    assert_eq!(report.restart, ["outputs"]);
+    assert_eq!(report.changed, ["outputs.sync"]);
+    assert!(active.outputs[1].sync);
+    assert_eq!(
+        report.outputs[1].sync_period_us.map(|us| us.get()),
+        Some(20000)
+    );
     update(&path, Some((fixed, reordered.clone()))).expect("change primary");
     assert_eq!(update(&path, None).expect("reread"), reordered);
     update(&path, Some((reordered, auto.clone()))).expect("restore automatic");

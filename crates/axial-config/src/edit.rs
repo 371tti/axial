@@ -32,7 +32,7 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
             doc.remove(key);
         } else if let Some(section) = value
             .as_object()
-            .filter(|_| !matches!(key.as_str(), "rotations" | "subpixel"))
+            .filter(|_| !matches!(key.as_str(), "rotations" | "subpixel" | "client_sync"))
         {
             for (field, leaf) in section {
                 if old[key][field] != *leaf {
@@ -67,6 +67,15 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
                 xy.push(x);
                 xy.push(y);
                 row.set("origin", xy);
+            }
+            if !output.sync {
+                row.set("sync", false);
+            }
+            if output.sync_priority != 0 {
+                row.set("sync_priority", output.sync_priority);
+            }
+            if let Some(period) = output.sync_period_us {
+                row.set("sync_period_us", period.get());
             }
             outputs.push(row);
         }
@@ -126,4 +135,16 @@ pub fn update(
     }
     temp.persist(path)?;
     Ok(next)
+}
+
+#[cfg(test)]
+#[test]
+fn client_sync_preserves_literal_app_ids_and_removes_stale_entries() -> Result<(), Box<dyn Error>> {
+    let old: Config = serde_saphyr::from_str("client_sync: {old: {sync: false}}")?;
+    let next: Config =
+        serde_saphyr::from_str("client_sync: {org.example.Player: {sync_period_us: 33333}}")?;
+    let doc: Document = "client_sync: {old: {sync: false}}".parse()?;
+    write_changes(&doc, &old, &next)?;
+    assert_eq!(serde_saphyr::from_str::<Config>(&doc.to_string())?, next);
+    Ok(())
 }

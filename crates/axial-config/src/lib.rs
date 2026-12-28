@@ -3,6 +3,7 @@
 use serde::Deserialize;
 use std::{
     error::Error,
+    num::NonZeroU32,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -30,8 +31,46 @@ pub const DEFAULT_GRID: [u32; 2] = [120, 135];
 #[serde(deny_unknown_fields)]
 pub struct OutputConfig {
     pub connector: String,
-    pub hz: Option<std::num::NonZeroU32>,
+    pub hz: Option<NonZeroU32>,
     pub origin: Option<[i64; 2]>,
+    #[serde(default = "sync_enabled")]
+    pub sync: bool,
+    #[serde(default)]
+    pub sync_priority: i32,
+    pub sync_period_us: Option<NonZeroU32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClientSync {
+    pub sync: bool,
+    pub sync_period_us: Option<NonZeroU32>,
+}
+
+impl Default for ClientSync {
+    fn default() -> Self {
+        Self {
+            sync: true,
+            sync_period_us: None,
+        }
+    }
+}
+
+fn sync_enabled() -> bool {
+    true
+}
+
+impl OutputConfig {
+    pub fn new(connector: String) -> Self {
+        Self {
+            connector,
+            hz: None,
+            origin: None,
+            sync: sync_enabled(),
+            sync_priority: 0,
+            sync_period_us: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -169,6 +208,8 @@ pub struct Config {
     pub xwayland: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub preallocated_seats: usize,
+    pub client_sync: std::collections::BTreeMap<String, ClientSync>,
+    pub frame_margin_us: NonZeroU32,
     pub thumbnail_fps: Option<u8>,
     pub grid: [u32; 2],
     #[serde(skip_serializing)]
@@ -205,6 +246,8 @@ impl Default for Config {
             rotations: Default::default(),
             subpixel: Default::default(),
             preallocated_seats: 16,
+            client_sync: Default::default(),
+            frame_margin_us: NonZeroU32::new(100).expect("positive frame margin"),
             thumbnail_fps: None,
             grid: DEFAULT_GRID,
             initial_size: [Length::Vw(50), Length::Vh(100)],
