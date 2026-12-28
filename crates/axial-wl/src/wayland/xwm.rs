@@ -559,8 +559,8 @@ impl XwmHandler for ProtocolState {
         self.send_to_x11(target, mime, fd);
     }
     #[cfg(axial_smithay)]
-    fn selection_pending(&mut self, _: XwmId, target: SelectionTarget) {
-        self.pending_x11_selection(target);
+    fn selection_pending(&mut self, _: XwmId, target: SelectionTarget, sequence: u64) {
+        self.pending_x11_selection(target, sequence);
     }
     fn new_selection(&mut self, _: XwmId, target: SelectionTarget, types: Vec<String>) {
         self.receive_x11_selection(target, types);

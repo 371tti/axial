@@ -19,12 +19,20 @@ use smithay::{
 use std::{collections::HashMap, os::fd::OwnedFd};
 type Input = Seat<ProtocolState>;
 
+// XFixes and TARGETS may both arrive after focus leaves X11. Use the X
+// server's order for ownership changes. A newer local copy resets both.
+#[derive(Default)]
+struct Incoming {
+    #[cfg(axial_smithay)]
+    accepted: std::ops::Range<u64>,
+    pending: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Selections {
     owner: Option<Input>,
     focused: bool,
-    // A TARGETS request belongs to this owner, even after focus leaves X11.
-    pending: [bool; 2],
+    incoming: [Incoming; 2],
     // Smithay reports MIME types on changes, but a Seat can focus X11 later.
     offers: HashMap<Input, [Option<Vec<String>>; 2]>,
     serial: u64,
@@ -39,9 +47,34 @@ fn current(seat: &Input, target: SelectionTarget) -> Option<u64> {
 }
 
 impl Server {
+    #[cfg(axial_smithay)]
+    fn mark_selection_focus(&mut self, targets: &[SelectionTarget]) {
+        let wm = self
+            .wm
+            .as_ref()
+            .expect("X11 focus requires a window manager");
+        let sequence = match wm.selection_boundary() {
+            Ok(sequence) => sequence,
+            Err(error) => {
+                eprintln!("axial: X11 selection boundary: {error}");
+                self.selections.incoming = Default::default();
+                self.stopped = true;
+                return;
+            }
+        };
+        for &target in targets {
+            let interval = &mut self.selections.incoming[target as usize].accepted;
+            if self.selections.focused {
+                *interval = sequence..u64::MAX;
+            } else {
+                interval.end = sequence;
+            }
+        }
+    }
+
     fn publish(&mut self, seat: &Input, target: SelectionTarget) {
         if let Some(wm) = &mut self.wm
-            && !self.selections.pending[target as usize]
+            && !self.selections.incoming[target as usize].pending
             && current(seat, target).is_none()
         {
             report(
@@ -57,7 +90,7 @@ impl Server {
     }
 
     pub(super) fn clear_offer(&mut self, display: &DisplayHandle, target: SelectionTarget) {
-        self.selections.pending[target as usize] = false;
+        self.selections.incoming[target as usize].pending = false;
         if let Some(seat) = &self.selections.owner
             && current(seat, target).is_some()
         {
@@ -77,6 +110,7 @@ impl Server {
         }
         self.selections.owner = None;
         self.selections.focused = false;
+        self.selections.incoming = Default::default();
     }
 
     pub(in crate::wayland) fn release_selection(
@@ -108,12 +142,17 @@ impl Server {
             }
             self.selections.owner = Some(seat.clone());
         }
+        if self.selections.focused == focused {
+            return;
+        }
         self.selections.focused = focused;
         if focused {
             for target in [Clipboard, Primary] {
                 self.publish(seat, target);
             }
         }
+        #[cfg(axial_smithay)]
+        self.mark_selection_focus(&[Clipboard, Primary]);
     }
 }
 
@@ -130,11 +169,13 @@ impl SelectionHandler for ProtocolState {
         let types = source.map(|s| s.mime_types());
         server.selections.offers.entry(seat.clone()).or_default()[target as usize] = types.clone();
         if server.selections.owner.as_ref() == Some(&seat) {
-            server.selections.pending[target as usize] = false;
+            server.selections.incoming[target as usize] = Incoming::default();
             if server.selections.focused
                 && let Some(wm) = &mut server.wm
             {
                 report(wm.new_selection(target, types));
+                #[cfg(axial_smithay)]
+                server.mark_selection_focus(&[target]);
             }
         }
     }
@@ -167,11 +208,12 @@ impl ProtocolState {
     }
 
     #[cfg(axial_smithay)]
-    pub(super) fn pending_x11_selection(&mut self, target: SelectionTarget) {
-        let focused = self.x11_seat().is_some();
+    pub(super) fn pending_x11_selection(&mut self, target: SelectionTarget, sequence: u64) {
+        let active = self.selection_owner().is_some();
         if let Some(server) = &mut self.x11 {
             server.clear_offer(&self.display, target);
-            server.selections.pending[target as usize] = focused;
+            let incoming = &mut server.selections.incoming[target as usize];
+            incoming.pending = active && incoming.accepted.contains(&sequence);
         }
     }
 
@@ -181,7 +223,7 @@ impl ProtocolState {
         };
         let server = self.x11.as_mut().expect("active X11 Seat");
         #[cfg(axial_smithay)]
-        let allowed = std::mem::take(&mut server.selections.pending[target as usize]);
+        let allowed = std::mem::take(&mut server.selections.incoming[target as usize].pending);
         #[cfg(not(axial_smithay))]
         let allowed = server.selections.focused;
         if !allowed {

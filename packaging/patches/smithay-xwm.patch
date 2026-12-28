@@ -1,11 +1,27 @@
 --- a/src/xwayland/xwm/mod.rs
 +++ b/src/xwayland/xwm/mod.rs
-@@ -560,1 +560,4 @@
+@@ -559,2 +559,5 @@
+
 +    /// An X client took ownership. TARGETS may arrive after a focus change.
-+    fn selection_pending(&mut self, _xwm: XwmId, _selection: SelectionTarget) {}
++    fn selection_pending(&mut self, _xwm: XwmId, _selection: SelectionTarget, _sequence: u64) {}
 +
      /// A new selection was set by an X client with provided mime_types
-@@ -1575,2 +1578,9 @@
+@@ -1287,2 +1290,9 @@
+
++    /// Mark an edge in the same request stream used by XFixes. No round trip.
++    pub fn selection_boundary(&self) -> Result<u64, ConnectionError> {
++        let sequence = self.conn.no_operation()?.sequence_number();
++        self.conn.flush()?;
++        Ok(sequence)
++    }
++
+     /// Notify Xwayland of a new selection.
+@@ -1521,3 +1531,3 @@
+     xwm_id: XwmId,
+-    event: Event,
++    (event, sequence): (Event, u64),
+ ) -> Result<(), Box<dyn std::error::Error>>
+@@ -1575,2 +1585,9 @@
              if attrs.class != WindowClass::INPUT_OUTPUT {
 +                // GTK uses InputOnly requestors. INCR advances when the recipient
 +                // deletes the selection property after reading each chunk.
@@ -15,19 +31,19 @@
 +                )?;
 +                conn.flush()?;
                  return Ok(());
-@@ -1929,4 +1939,4 @@
+@@ -1929,4 +1946,4 @@
              selection.owner = n.owner;
 +            selection.timestamp = n.timestamp;
              if selection.owner == *selection.window {
 -                selection.timestamp = n.timestamp;
                  return Ok(());
-@@ -1950,2 +1960,5 @@
+@@ -1950,2 +1967,5 @@
              )?;
 +            let target = selection.type_().expect("clipboard or primary");
 +            drop(_guard);
-+            state.selection_pending(xwm_id, target);
++            state.selection_pending(xwm_id, target, sequence);
          }
-@@ -1961,2 +1974,5 @@
+@@ -1961,2 +1981,5 @@
                  x if x == xwm.atoms.TARGETS => {
 +                    if selection.type_().is_some() && n.time != selection.timestamp {
 +                        return Ok(());
@@ -35,11 +51,43 @@
                      if let Some(prop) = conn
 --- a/src/xwayland/xwm/settings.rs
 +++ b/src/xwayland/xwm/settings.rs
-@@ -211,5 +211,5 @@
-             self.atoms._XSETTINGS_SETTINGS,
+@@ -211,4 +211,4 @@
              &self.serialize(),
 -        )
 -        .map(|_| ())
 +        )?;
 +        conn.flush()
      }
+--- a/src/utils/x11rb.rs
++++ b/src/utils/x11rb.rs
+@@ -38,3 +38,3 @@
+     connection: Arc<RustConnection>,
+-    channel: Option<Channel<Event>>,
++    channel: Option<Channel<(Event, u64)>>,
+     event_thread: Option<JoinHandle<()>>,
+@@ -94,3 +94,3 @@
+ impl EventSource for X11Source {
+-    type Event = ChannelEvent<Event>;
++    type Event = ChannelEvent<(Event, u64)>;
+     type Metadata = ();
+@@ -156,5 +156,5 @@
+ /// calloop.
+-fn run_event_thread(connection: Arc<RustConnection>, sender: Sender<Event>) {
++fn run_event_thread(connection: Arc<RustConnection>, sender: Sender<(Event, u64)>) {
+     loop {
+-        let event = match connection.wait_for_event() {
++        let event = match connection.wait_for_event_with_sequence() {
+             Ok(event) => event,
+--- a/src/backend/x11/mod.rs
++++ b/src/backend/x11/mod.rs
+@@ -583,3 +583,3 @@
+             .process_events(readiness, token, |event, _| match event {
+-                calloop::channel::Event::Msg(event) => {
++                calloop::channel::Event::Msg((event, _)) => {
+                     X11Inner::process_event(&inner, event, &mut callback);
+--- a/src/input/keyboard/mod.rs
++++ b/src/input/keyboard/mod.rs
+@@ -1640,2 +1640,3 @@
+             old_focus.leave(self.seat, data, serial);
++            data.focus_changed(self.seat, None);
+         }
