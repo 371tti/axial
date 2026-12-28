@@ -919,11 +919,7 @@ impl WaylandControl {
 
     pub fn finish_flip(&mut self, output: usize, time: Duration, sequence: u32) {
         let monitor = &self.state.outputs[output];
-        let rate = monitor
-            .current_mode()
-            .expect("output has a current mode")
-            .refresh as u64;
-        let refresh = Refresh::fixed(Duration::from_nanos(1_000_000_000_000 / rate));
+        let refresh = Refresh::fixed(Self::mode_period(monitor));
         Self::resolve(
             &mut self.frames[output].flipping,
             monitor,
@@ -934,15 +930,29 @@ impl WaylandControl {
         );
     }
 
+    fn mode_period(monitor: &Output) -> Duration {
+        let rate = monitor
+            .current_mode()
+            .expect("output has a current mode")
+            .refresh;
+        Duration::from_nanos(1_000_000_000_000 / rate as u64)
+    }
+
     pub fn finish_frame(&mut self, output: usize, time: Option<Duration>) {
         let frames = &mut self.frames[output];
         let capture = frames.virtual_output.take();
         let monitor = capture.as_ref().unwrap_or(&self.state.outputs[output]);
+        // A headless display has a maximum cadence. A capture has no clock.
+        let refresh = if capture.is_none() && time.is_some() {
+            Refresh::variable(Self::mode_period(monitor))
+        } else {
+            Refresh::Unknown
+        };
         Self::resolve(
             &mut frames.submitted,
             monitor,
             time,
-            Refresh::Unknown,
+            refresh,
             0,
             Kind::empty(),
         );

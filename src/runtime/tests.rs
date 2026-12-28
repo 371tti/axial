@@ -684,7 +684,7 @@ fn frame_callbacks_do_not_consume_presentation_feedback() -> Result<()> {
         peer.events.feedback.as_slice(),
         [(1, Some((6_060_606, _)))]
     ));
-    assert_eq!(peer.events.last_refresh_ns, 0);
+    assert_eq!(peer.events.last_refresh_ns, 6_060_606);
 
     window.frame(&qh, 2);
     clock.feedback(&window, &qh, 2);
@@ -706,6 +706,32 @@ fn frame_callbacks_do_not_consume_presentation_feedback() -> Result<()> {
     assert_eq!(peer.events.feedback[1..], [(2, Some((12_121_212, 42)))]);
     assert_eq!(peer.events.last_refresh_ns, 6_060_606);
 
+    // v1 cannot encode a variable cadence. An on-demand viewport has
+    // no clock even when it is published with a nominal output mode.
+    let legacy: WpPresentation = peer.bind(1);
+    legacy.feedback(&window, &qh, 3);
+    window.commit();
+    peer.sync(&mut server)?;
+    begin(&mut server);
+    server.finish_frame(0, Some(Duration::from_millis(30)));
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.feedback[2], (3, Some((30_000_000, 0))));
+    assert_eq!(peer.events.last_refresh_ns, 0);
+
+    server.publish_viewport(1, "shared", [96, 64]);
+    clock.feedback(&window, &qh, 4);
+    window.commit();
+    peer.sync(&mut server)?;
+    server.begin_frame(
+        CaptureSource::Virtual(1),
+        visible,
+        &HashSet::new(),
+        &HashSet::new(),
+    );
+    server.finish_frame(0, Some(Duration::from_millis(50)));
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.feedback[3], (4, Some((50_000_000, 0))));
+    assert_eq!(peer.events.last_refresh_ns, 0);
     Ok(())
 }
 
