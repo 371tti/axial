@@ -32,7 +32,7 @@ pub fn commands() -> impl Iterator<Item = &'static str> {
     ["call", "move", "place", "resize"]
         .into_iter()
         .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(["info", "blur", "debug"])
+        .chain(["info", "blur", "priority", "debug"])
         .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
 }
 
@@ -116,18 +116,34 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
         let target = if target.trim().is_empty() {
             None
         } else {
-            let mut parser = Parser::new(target);
-            let id = parser.window()?;
-            parser.end()?;
-            window(state, id)?;
-            Some(id)
+            Some(Parser::new(target).window_target(state)?)
         };
         PlanKind::Session(SessionCommand::Blur(target, mode))
+    } else if verb == "priority" {
+        let usage = "Expected priority <window>|viewport[:name] <integer>|auto";
+        let (target, value) = input[parser.i..]
+            .trim()
+            .rsplit_once(char::is_whitespace)
+            .ok_or(usage)?;
+        let priority = match value {
+            "auto" => None,
+            _ => Some(value.parse::<i32>().map_err(|_| usage)?),
+        };
+        let target = target.trim_end();
+        PlanKind::Session(if target == "viewport" {
+            SessionCommand::ViewportPriority(state.viewport, priority)
+        } else if let Some(name) = target.strip_prefix("viewport:") {
+            let &(id, _) = state
+                .viewports
+                .iter()
+                .find(|(_, view)| view == name)
+                .ok_or_else(|| format!("unknown viewport {name:?}"))?;
+            SessionCommand::ViewportPriority(id, priority)
+        } else {
+            SessionCommand::WindowPriority(Parser::new(target).window_target(state)?, priority)
+        })
     } else if verb == "info" {
-        let id = parser.window()?;
-        parser.end()?;
-        window(state, id)?;
-        PlanKind::Session(SessionCommand::Info(id))
+        PlanKind::Session(SessionCommand::Info(parser.window_target(state)?))
     } else if verb == "call" {
         // Round 30% of the original layout width once, even inside nested groups.
         let columns = u64::from(state.view.size()[0] / state.grid[0]);
@@ -380,6 +396,13 @@ impl<'a> Parser<'a> {
         };
         Ok((child, span))
     }
+    fn window_target(mut self, state: &State) -> Result<u64, String> {
+        let id = self.window()?;
+        self.end()?;
+        window(state, id)?;
+        Ok(id)
+    }
+
     fn window(&mut self) -> Result<u64, String> {
         self.ws();
         if self.eat('"') {
@@ -514,7 +537,79 @@ mod tests {
             assert!(plan.tiles.is_empty());
             assert!(resolve(&format!("{verb} #12"), &state).is_err());
             let input = format!("{verb} ");
-            assert!(complete_command(&input, input.len(), &state.windows, &[]).is_empty());
+            assert!(complete_command(&input, input.len(), &state, &[]).is_empty());
+        }
+    }
+
+    #[test]
+    fn priority_resolves_live_targets_without_moving_them_or_granting_external_access() {
+        let state = state();
+        for (command, action) in [
+            (
+                r##"priority "My app"#12 -2147483648"##,
+                SessionCommand::WindowPriority(12, Some(i32::MIN)),
+            ),
+            (
+                "priority #12 auto",
+                SessionCommand::WindowPriority(12, None),
+            ),
+            (
+                "priority viewport 0",
+                SessionCommand::ViewportPriority(2, Some(0)),
+            ),
+            (
+                "priority viewport:remote +2147483647",
+                SessionCommand::ViewportPriority(7, Some(i32::MAX)),
+            ),
+            (
+                "priority viewport:remote auto",
+                SessionCommand::ViewportPriority(7, None),
+            ),
+        ] {
+            let plan = resolve_execution(command, &state, Some(state.revision)).expect("priority");
+            assert_eq!(plan.kind, PlanKind::Session(action));
+            assert!(plan.tiles.is_empty());
+            assert!(resolve_execution(command, &state, None).is_err());
+        }
+        for command in [
+            "priority #999 1",
+            "priority viewport:missing auto",
+            "priority viewport: 1",
+            "priority viewport 2147483648",
+            "priority #12 -2147483649",
+            "priority #12auto",
+            "priority #12 1 2",
+            "priority 1",
+        ] {
+            assert!(resolve(command, &state).is_err(), "{command}");
+        }
+    }
+
+    #[test]
+    fn priority_completion_keeps_the_value_and_distinguishes_targets_from_auto() {
+        let state = state();
+        for (prefix, suffix, expected) in [
+            (
+                "priority viewport:rem",
+                " -1",
+                "priority viewport:remote -1",
+            ),
+            ("priority Vulk", " +1", "priority Firefox#12 +1"),
+            (
+                "priority viewport:remote a",
+                "",
+                "priority viewport:remote auto",
+            ),
+            ("priority #12　a", "", "priority #12　auto"),
+        ] {
+            let mut line = format!("{prefix}{suffix}");
+            let choices = complete_command(&line, prefix.len(), &state, &[]);
+            let [choice] = choices.as_slice() else {
+                panic!("expected one choice for {line}")
+            };
+            line.replace_range(choice.range.clone(), &choice.reference);
+            assert_eq!(line, expected);
+            assert!(resolve(&line, &state).is_ok());
         }
     }
 
@@ -526,7 +621,7 @@ mod tests {
         assert_eq!(plan.kind, PlanKind::Session(SessionCommand::DebugDamage));
         assert!(resolve_execution(input, &state, None).is_err());
         assert!(resolve("debug damage #12", &state).is_err());
-        let choices = complete_command("debug d", 7, &state.windows, &[]);
+        let choices = complete_command("debug d", 7, &state, &[]);
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].reference, "damage");
     }
@@ -561,11 +656,11 @@ mod tests {
             assert!(resolve(cmd, &state).is_err(), "{cmd}");
         }
         let input = "blur #12　a";
-        let items = complete_command(input, input.len(), &state.windows, &[]);
+        let items = complete_command(input, input.len(), &state, &[]);
         assert_eq!(items[0].reference, "auto");
         assert_eq!(&input[items[0].range.clone()], "a");
         let input = "blur 6p";
-        let items = complete_command(input, input.len(), &state.windows, &[]);
+        let items = complete_command(input, input.len(), &state, &[]);
         assert_eq!(items[0].reference, "6px");
     }
 
@@ -580,7 +675,7 @@ mod tests {
         for invalid in ["info", "info #999", "info #12 #12"] {
             assert!(resolve(invalid, &state).is_err());
         }
-        let items = complete_command("info ", 5, &state.windows, &[]);
+        let items = complete_command("info ", 5, &state, &[]);
         assert!(items.iter().any(|item| item.id == 12));
     }
 
@@ -601,6 +696,7 @@ mod tests {
             revision: 7,
             initial_position: InitialPosition::default(),
             viewport: 2,
+            viewports: vec![(2, "DP-1".into()), (7, "remote".into())],
             view: rect([0, 0], [120, 80]),
             grid: [10, 10],
             windows: vec![
@@ -687,14 +783,14 @@ mod tests {
     fn resize_completion_keeps_dimensions_out_of_the_window_search() {
         let s = state();
         let mut line = String::from("resize Vulk 50vw 100vh");
-        let matches = complete_command(&line, "resize Vulk".len(), &s.windows, &[]);
+        let matches = complete_command(&line, "resize Vulk".len(), &s, &[]);
         let [candidate] = matches.as_slice() else {
             panic!("expected one match for the window title")
         };
         assert_eq!(candidate.id, 12);
         line.replace_range(candidate.range.clone(), &candidate.reference);
         assert_eq!(line, "resize Firefox#12 50vw 100vh");
-        assert!(complete_command(&line, line.len(), &s.windows, &[]).is_empty());
+        assert!(complete_command(&line, line.len(), &s, &[]).is_empty());
         assert_eq!(resolve(&line, &s), resolve("resize #12 50vw 100vh", &s));
     }
 

@@ -50,6 +50,10 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
         },
         terminal: vec!["foot".into(), "--title=some title".into()],
         single_seat_apps: vec![std::env::current_exe().expect("test executable")],
+        client_scheduling: axial_config::ClientScheduling::Hybrid,
+        frame_margin_us: 175.try_into().expect("positive margin"),
+        client_sync: serde_saphyr::from_str("org.example.Player: {sync_period_us: 33333}")
+            .expect("app rule"),
         thumbnail_fps: Some(10),
         ..old.clone()
     };
@@ -59,7 +63,7 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
     assert!(saved.contains("# Move, zoom, resize and visibility transitions"));
     let wm = apply(old.clone(), &mut Options::default()).expect("WM");
     let (written, _) = Config::load(Some(&path), true).expect("edited YAML");
-    let (live, _, report) = prepare(&old, written.clone(), &wm.shaders).expect("hot reload");
+    let (live, _, report) = prepare(&old, written.clone(), &wm.shaders, true).expect("hot reload");
     assert!(report.restart.is_empty());
     assert_eq!(live, written);
     for key in [
@@ -70,6 +74,9 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
         "initial_size",
         "initial_position",
         "animation",
+        "client_scheduling",
+        "client_sync",
+        "frame_margin_us",
         "thumbnail_fps",
         "mcp",
         "rd_server",
@@ -148,7 +155,7 @@ fn gpu_override_is_restart_only_and_automatic_removes_it() {
     assert_eq!(update(&path, None).expect("read pin"), manual);
     let (saved, _) = Config::load(Some(&path), true).expect("saved");
     let wm = apply(Config::default(), &mut Options::default()).expect("WM");
-    let (live, _, report) = prepare(&Config::default(), saved, &wm.shaders).expect("reload");
+    let (live, _, report) = prepare(&Config::default(), saved, &wm.shaders, true).expect("reload");
     assert_eq!(report.restart, ["gpu"]);
     assert_eq!(live.gpu, None);
     update(&path, Some((manual, auto))).expect("automatic");
@@ -165,7 +172,7 @@ fn display_selection_round_trips_and_waits_for_restart() {
     let auto = update(&path, None).expect("load automatic config");
     let mut fixed = auto.clone();
     fixed.outputs = serde_saphyr::from_str(
-        "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0] }",
+        "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0], sync: false, sync_priority: -1, sync_period_us: 20000 }",
     )
     .expect("mixed-card layout");
     update(&path, Some((auto.clone(), fixed.clone()))).expect("save outputs");
@@ -174,11 +181,22 @@ fn display_selection_round_trips_and_waits_for_restart() {
     let wm = apply(saved.clone(), &mut session).expect("startup");
     assert_eq!(session.output.as_ref(), fixed.outputs.first());
     assert_eq!(session.secondary, fixed.outputs[1..]);
-    let (active, _, report) = prepare(&Config::default(), saved, &wm.shaders).expect("reload");
+    let (active, _, report) =
+        prepare(&Config::default(), saved, &wm.shaders, true).expect("reload");
     assert!(active.outputs.is_empty());
     assert_eq!(report.restart, ["outputs"]);
     let mut reordered = fixed.clone();
     reordered.outputs.reverse();
+    let mut pending = reordered.clone();
+    pending.outputs[0].sync = true;
+    let (active, _, report) = prepare(&fixed, pending, &wm.shaders, true).expect("live sync");
+    assert_eq!(report.restart, ["outputs"]);
+    assert_eq!(report.changed, ["outputs.sync"]);
+    assert!(active.outputs[1].sync);
+    assert_eq!(
+        report.outputs[1].sync_period_us.map(|us| us.get()),
+        Some(20000)
+    );
     update(&path, Some((fixed, reordered.clone()))).expect("change primary");
     assert_eq!(update(&path, None).expect("reread"), reordered);
     update(&path, Some((reordered, auto.clone()))).expect("restore automatic");
@@ -252,9 +270,9 @@ fn reload_detects_shader_changes_at_the_same_path() -> Result<(), Box<dyn Error>
     let initial = apply(config.clone(), &mut Options::default())?;
 
     fs::write(&file, include_str!("../../examples/shaders/viewport.slang"))?;
-    let (_, updated, report) = prepare(&config, config.clone(), &initial.shaders)?;
+    let (_, updated, report) = prepare(&config, config.clone(), &initial.shaders, true)?;
     assert_eq!(report.changed, ["shaders"]);
-    let (_, _, report) = prepare(&config, config.clone(), &updated.shaders)?;
+    let (_, _, report) = prepare(&config, config.clone(), &updated.shaders, true)?;
     assert!(report.changed.is_empty());
     Ok(())
 }

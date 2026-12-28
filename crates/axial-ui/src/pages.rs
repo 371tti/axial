@@ -182,7 +182,7 @@ pub fn view(
         (
             Page::Graphics,
             "Graphics",
-            "Display layout and GPU",
+            "Displays, GPU and scheduling",
             icons::MEMORY,
         ),
         (Page::Shaders, "Shaders", "Borders and grid", icons::CODE),

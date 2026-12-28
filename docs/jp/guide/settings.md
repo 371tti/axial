@@ -30,7 +30,7 @@
 | [Applications](#アプリと起動キー) | 端末、スクリーンショット、[アプリ別の Seat 設定](#single-seat-apps)、アプリ起動・メディア操作・WMC のキー割り当てを変更できます。 |
 | [Session](#セッションとシェル) | シェルの起動、補助アプリの権限、X11 アプリ、タイトルバーを設定します。 |
 | [Remote access](#リモートアクセス) | 画面取得、RD の待受 IP、MCP の移動時間とタイムアウトを変更できます。 |
-| [Graphics](#複数の物理出力) | 画面の配置と回転を変更します。次回起動時の描画 GPU、使用する画面、主画面、Hz、World の初期位置も選べます。 |
+| [Graphics](#複数の物理出力) | 画面の配置、回転、[描画の同期](#描画の同期)を変更します。次回起動時の描画 GPU、使用する画面、主画面、Hz、World の初期位置も選べます。 |
 | [Shaders](#枠とグリッドのシェーダー) | ウィンドウ枠、Viewport 枠、グリッドに使う Slang ファイルを指定します。相対パスの基準は `config.yaml` のあるディレクトリです。 |
 
 設定ファイルの変更は操作が止まると自動保存されます。物理画面の配置は **Apply** で確定します。**Applies when Axial restarts** の表示がある項目は、次に Axial を起動したときに反映されます。セッションが使うファイルを編集した場合、すべての Seat でキーとボタンを離すと自動リロード対応の項目が反映されます。色は sRGB の各成分を 0〜1 で保存します。色域外の OKLCH の値は sRGB の範囲に収めて保存します。
@@ -94,11 +94,12 @@ axial --check-config
 
 | 分類 | 保存で反映 | Axial の再起動で反映 |
 |---|---|---|
-| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs`、`rotations`、`subpixel`、`grid` |
+| [画面と配置](#複数の物理出力) | `initial_size`、`initial_position` | `gpu`、`outputs` の端子・モード・位置、`rotations`、`subpixel`、`grid` |
 | [アプリとシェル](#シェルとアプリの起動) | `terminal` | `shell`、`shell_helpers`、`clipboard_helpers`、`xwayland` |
 | [キーボード](#キーボードと日本語入力) | `keyboard`、`shortcuts`、`single_seat_apps` | `ime` |
 | [物理入力の Seat](#物理入力の-seat) | `physical_seats`（追加には空き枠が必要） | `preallocated_seats` |
 | [外観](#ウィンドウの外観) | `theme`、`accent`、`unfocused_border_color`、`window_corner_radius`、`shaders` | `decorations` |
+| [描画の同期](#描画の同期) | `client_scheduling`、`frame_margin_us`、`client_sync`、既存出力の同期設定 | 出力の追加・削除や並べ替え |
 | [アニメーション](#アニメーション) | `animation`、`thumbnail_fps` | — |
 | [リモートアクセス](#リモートアクセス) | `mcp`、`rd_server`（起動時に `capture: true` が必要） | `capture` |
 
@@ -263,6 +264,41 @@ window_corner_radius: 10
 ```yaml
 unfocused_border_color: [0.32, 0.35, 0.40]
 ```
+
+## 描画の同期
+
+**Settings → Graphics → Scheduling** で、アプリに次の画像を要求する時刻と、見積もりに加える余裕を変更できます。保存時に再読み込みされるので、同じアプリを動かしたまま切り替えられます。
+
+**Spread・Batch・Hybrid は比較実験用のため、3 方式とも削除予定です。** 継続して使う設定には既定の Immediate を選んでください。
+
+| Frame callback timing | 通知のタイミング |
+|---|---|
+| Immediate（既定） | 通知できるようになったらすぐ送ります。 |
+| Spread | 優先度の高い順に、合成の直前から逆算して描画時間を確保します。 |
+| Batch | 最も時間のかかるアプリに合わせて一斉に送ります。 |
+| Hybrid | 最上位の時間を確保し、次の順位から順に間隔を半分にします。 |
+
+**Frame margin (µs)** は各見積もりに加える固定の余裕です。例えば 100 を指定すると、合成の準備、提出後の処理、アプリの応答にそれぞれ 100 µs を加えます。
+
+- **Displays** で端子ごとの同期、周期と優先度を変更できます。自動検出中は **GPU and startup → Customize** で端子を指定します。周期を空欄にすると画面の Hz に従います。
+- **Applications → Add app** で Wayland のアプリ ID または X11 クラス名を入力します。**Edit** から変更・削除できます。周期を空欄にするとアプリ独自の制限を外します。
+- Spread と Hybrid ではキーボードフォーカスのあるウィンドウを優先します。**Mod + /** で `priority #12 2` や `priority viewport 1` を実行すると、対象を閉じるまで[優先度を上書き](controls.md#描画の優先度を変える)できます。`auto` で解除できます。
+
+```yaml
+outputs:
+  - {connector: card1-DP-1, hz: 165, sync_priority: 1}
+  - {connector: card1-HDMI-A-1, hz: 60, sync_period_us: 33333}
+client_scheduling: immediate
+frame_margin_us: 100
+client_sync:
+  org.example.Player: {sync_period_us: 33333}
+  org.example.Viewer: {sync: false}
+```
+
+- `outputs` の各端子は `sync: true`、`sync_priority: 0` が既定です。大きい値ほど先に[提出目標](../frames.md#提出時刻の決め方)に合わせて時間を確保します。`sync_period_us` を省くと画面の周期を使い、画面より短い指定は画面の周期に合わせます。`sync: false` の出力は周期を予約せず、更新要求に応じて空き時間に描きます。
+- `frame_margin_us` は準備と提出後の見積もりにそれぞれ加える固定の余裕です。既定は 100 µs です。余裕と周期には正の整数を指定します。
+- `client_sync` は Wayland のアプリ ID または X11 のクラス名と完全一致で照合します。`sync_period_us` は同期中の同じ Surface への通知の最短間隔です。`sync: false` では画面の周期に合わせず、通知だけを繰り返し要求しても自動では進みません。サムネイルの制限は共通です。
+- 設定ファイルで選択した物理出力は、同じ端子の同期設定を保存時に反映します。自動検出、コマンドラインで画面を指定した場合、ヘッドレス出力には出力ごとの既定値を使います。
 
 ## アニメーション
 

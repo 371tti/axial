@@ -1,5 +1,5 @@
 use super::Candidate;
-use crate::Window;
+use crate::{State, Window};
 use std::{borrow::Cow, ops::Range};
 
 const FIELDS: [&str; 7] = ["name", "app", "title", "proc", "pid", "tag", "type"];
@@ -12,7 +12,7 @@ pub fn complete(input: &str, cursor: usize, windows: &[Window]) -> Vec<Candidate
 pub fn complete_command(
     input: &str,
     cursor: usize,
-    windows: &[Window],
+    state: &State,
     recent: &[u64],
 ) -> Vec<Candidate> {
     if !input.is_char_boundary(cursor) {
@@ -48,7 +48,11 @@ pub fn complete_command(
             .filter(|value| value.starts_with(args[start..cursor].trim_start()))
             .map(|&value| Candidate {
                 range: offset + start..input.len(),
-                label: value.into(),
+                label: if command == "priority" {
+                    "auto · restore default priority".into()
+                } else {
+                    value.into()
+                },
                 reference: value.into(),
                 id: 0,
             })
@@ -68,17 +72,39 @@ pub fn complete_command(
             options(start, &["on", "off", "auto"])
         }
     };
-    if matches!(command, "resize" | "place" | "blur") {
+    if matches!(command, "resize" | "place" | "blur" | "priority") {
         let mut parser = super::Parser::new(args);
-        if parser.window().is_ok() {
+        let viewport = command == "priority"
+            && args
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word == "viewport" || word.starts_with("viewport:"));
+        if viewport {
+            parser.ws();
+            parser.take_while(|c| !c.is_whitespace());
+        }
+        if viewport || parser.window().is_ok() {
             target = &args[..parser.i];
-            if command == "blur" && cursor > parser.i {
+            if cursor > parser.i {
                 parser.ws();
-                return blur_options(parser.i.min(cursor));
+                if parser.i == target.len() {
+                    return Vec::new();
+                }
+                let start = parser.i.min(cursor);
+                match command {
+                    "blur" => return blur_options(start),
+                    "priority" => return options(start, &["auto"]),
+                    _ => return Vec::new(),
+                }
             }
         } else {
             // Keep trailing arguments when completing a partial window search.
-            for _ in 0..2 {
+            let count = if matches!(command, "resize" | "place") {
+                2
+            } else {
+                1
+            };
+            for _ in 0..count {
                 let Some((prefix, suffix)) = target.trim_end().rsplit_once(char::is_whitespace)
                 else {
                     break;
@@ -86,6 +112,7 @@ pub fn complete_command(
                 let argument = match command {
                     "place" => suffix.parse::<i64>().is_ok(),
                     "blur" => super::blur_mode(suffix).is_some(),
+                    "priority" => suffix == "auto" || suffix.parse::<i32>().is_ok(),
                     _ => super::Length::parse(suffix).is_ok(),
                 };
                 if prefix.trim().is_empty() || !argument {
@@ -95,10 +122,36 @@ pub fn complete_command(
             }
         }
     }
-    let mut candidates = complete_ranked(target, cursor, windows, recent);
+    let mut candidates = if command == "priority" && target.trim_start().starts_with("viewport:") {
+        Vec::new()
+    } else {
+        complete_ranked(target, cursor, &state.windows, recent)
+    };
     for candidate in &mut candidates {
         candidate.range.start += offset;
         candidate.range.end += offset;
+    }
+    if command == "priority" && cursor <= target.len() {
+        let prefix = target[..cursor].trim_start();
+        let viewports = std::iter::once("viewport".to_string())
+            .chain(
+                state
+                    .viewports
+                    .iter()
+                    .map(|(_, name)| format!("viewport:{name}")),
+            )
+            .filter(|label| label.starts_with(prefix))
+            .map(|label| Candidate {
+                range: offset..offset + target.len(),
+                reference: if target.len() == args.len() {
+                    format!("{label} ")
+                } else {
+                    label.clone()
+                },
+                label,
+                id: 0,
+            });
+        candidates.splice(..0, viewports);
     }
     if command == "blur" && target == args {
         candidates.splice(..0, blur_options(0));
@@ -376,22 +429,26 @@ mod tests {
 
     #[test]
     fn command_completion_replaces_only_the_verb_and_advances_to_arguments() {
+        let state = State {
+            windows: windows(),
+            ..Default::default()
+        };
         // Only verbs that expect arguments insert a trailing space.
         for (prefix, expected) in [("se", "settings"), ("mo", "move ")] {
-            let candidates = complete_command(prefix, prefix.len(), &[], &[]);
+            let candidates = complete_command(prefix, prefix.len(), &state, &[]);
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].reference, expected);
         }
         let mut line = "  resi #12 50vw 100vh".to_string();
-        let c = complete_command(&line, 6, &[], &[]).remove(0);
+        let c = complete_command(&line, 6, &state, &[]).remove(0);
         line.replace_range(c.range, &c.reference);
         assert_eq!(line, "  resize #12 50vw 100vh");
-        let inside = complete_command("call ()", 6, &windows(), &[]);
+        let inside = complete_command("call ()", 6, &state, &[]);
         assert!(inside.iter().any(|c| c.id == 12 && c.range == (6..6)));
         let grouped = "call (#12 / _) | ";
         let after = grouped.find('|').expect("split operator");
-        assert!(complete_command(grouped, after, &windows(), &[]).is_empty());
-        let next = complete_command(grouped, grouped.len(), &windows(), &[]);
+        assert!(complete_command(grouped, after, &state, &[]).is_empty());
+        let next = complete_command(grouped, grouped.len(), &state, &[]);
         assert!(next.iter().any(|c| c.id == 18));
     }
 

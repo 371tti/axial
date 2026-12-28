@@ -593,7 +593,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.set_pointer(position);
         let hit = self.hit()?;
         if self.desktop.output_for(viewport).is_none() {
-            self.inputs[index].hover = hit.as_ref().map(|h| (viewport, h.surface.clone()));
+            self.inputs[index].hover = hit
+                .as_ref()
+                .filter(|h| self.control.grant_unshown(&h.surface))
+                .map(|h| (viewport, h.surface.clone()));
         }
         self.point_motion(hit, time, relative.as_ref());
         Ok(())

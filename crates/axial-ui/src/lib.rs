@@ -22,6 +22,8 @@ pub fn command_help(verb: &str) -> Option<&'static str> {
         "kill" => "Terminate the client and all its windows",
         "info" => "Inspect a window, its seats, viewports and process",
         "blur" => "Background blur · blur [window] on | off | auto | 1px–512px",
+        "priority" => "Scheduling priority · window or viewport[:name] · integer or auto",
+        "viewport" => "Set scheduling priority for this viewport",
         "on" => "Enable blur at the session radius, or set a radius such as 64px",
         "off" => "Disable background blur",
         "auto" => "Restore application blur or reset the session radius to 32 px",

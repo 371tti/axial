@@ -30,6 +30,35 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
         }
         if value.is_null() && matches!(key.as_str(), "gpu" | "accent") {
             doc.remove(key);
+        } else if key == "client_sync" {
+            // App IDs are literal keys (often dotted), not dotted YAML paths.
+            if next.client_sync.is_empty() {
+                doc.remove(key);
+                continue;
+            }
+            let existing = doc.get_mapping(key);
+            let rules = existing.clone().unwrap_or_default();
+            for (id, policy) in &next.client_sync {
+                if current.client_sync.get(id) == Some(policy) {
+                    continue;
+                }
+                let rule = Mapping::new_flow();
+                if !policy.sync || policy.sync_period_us.is_none() {
+                    rule.set("sync", policy.sync);
+                }
+                if let Some(us) = policy.sync_period_us {
+                    rule.set("sync_period_us", us.get());
+                }
+                rules.set(id.as_str(), rule);
+            }
+            for id in current.client_sync.keys() {
+                if !next.client_sync.contains_key(id) {
+                    rules.remove(id.as_str());
+                }
+            }
+            if existing.is_none() {
+                doc.set(key, rules);
+            }
         } else if let Some(section) = value
             .as_object()
             .filter(|_| !matches!(key.as_str(), "rotations" | "subpixel"))
@@ -68,6 +97,15 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
                 xy.push(y);
                 row.set("origin", xy);
             }
+            if !output.sync {
+                row.set("sync", false);
+            }
+            if output.sync_priority != 0 {
+                row.set("sync_priority", output.sync_priority);
+            }
+            if let Some(period) = output.sync_period_us {
+                row.set("sync_period_us", period.get());
+            }
             outputs.push(row);
         }
         doc.set("outputs", outputs);
@@ -87,6 +125,7 @@ pub fn update(
         serde_saphyr::from_str(&source)?
     };
     current.validate_colors()?;
+    current.validate_client_sync()?;
     current.animation.validate()?;
     current.mcp_defaults.validate()?;
     crate::validate_physical_seats(&current.physical_seats)?;
@@ -126,4 +165,28 @@ pub fn update(
     }
     temp.persist(path)?;
     Ok(next)
+}
+
+#[cfg(test)]
+#[test]
+fn client_sync_preserves_literal_app_ids_and_removes_stale_entries() -> Result<(), Box<dyn Error>> {
+    for text in [
+        "client_sync: {old: {sync: false}}",
+        "client_sync:\n  old: {sync: false}\n  org.keep.App: {sync: false} # saved rule\n",
+    ] {
+        let old: Config = serde_saphyr::from_str(text)?;
+        let mut next = old.clone();
+        next.client_sync.remove("old");
+        next.client_sync.insert(
+            "org.example.Player".into(),
+            serde_saphyr::from_str("{sync_period_us: 33333}")?,
+        );
+        let doc: Document = text.parse()?;
+        write_changes(&doc, &old, &next)?;
+        assert_eq!(serde_saphyr::from_str::<Config>(&doc.to_string())?, next);
+        if text.contains("# saved rule") {
+            assert!(doc.to_string().contains("# saved rule"));
+        }
+    }
+    Ok(())
 }

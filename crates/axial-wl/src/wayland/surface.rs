@@ -99,6 +99,9 @@ bitflags::bitflags! {
 }
 
 pub struct SurfaceCommit {
+    /// Last callback sent before the client committed this attachment. A fence
+    /// can defer application until after a newer callback has already been sent.
+    pub after_callback: Option<Instant>,
     pub input_changed: bool,
     pub surface: WlSurface,
     pub buffer: BufferUpdate,
@@ -190,6 +193,8 @@ struct Changes {
     explicit: Option<Arc<()>>,
     feedback: Feedback,
     last_done: Option<Instant>,
+    image_pending: bool,
+    after_callback: Option<Instant>,
     revision: u64,
     changed: Change,
     blur: Option<Arc<RegionAttributes>>,
@@ -265,11 +270,33 @@ impl Changes {
         attrs.buffer_scale = scale;
         attrs.buffer_transform = transform;
     }
+}
 
-    fn notify(&mut self, callbacks: Vec<FrameCallback>, now: Instant, time: Duration) {
-        self.last_done = Some(now);
-        for callback in callbacks {
-            callback.0.done(time.as_millis() as u32);
+// Requests stay in commit order on the surface. A grant covers only the
+// prefix known at selection, independent of the order of later page flips.
+pub(super) struct Grant {
+    count: usize,
+    updated: bool,
+    last_done: Option<Instant>,
+}
+
+impl ProtocolState {
+    fn grant(&mut self, surface: &WlSurface, current: &Changes, updated: bool) {
+        if current.callbacks.is_empty() {
+            return;
+        }
+        let grant = self.grants.entry(surface.clone()).or_insert(Grant {
+            count: 0,
+            updated: false,
+            last_done: current.last_done,
+        });
+        grant.count = current.callbacks.len();
+        grant.updated |= updated;
+    }
+
+    fn confirm(&mut self, surface: &WlSurface, current: &mut Changes) {
+        if mem::take(&mut current.image_pending) {
+            self.grant(surface, current, true);
         }
     }
 }
@@ -297,6 +324,7 @@ impl Cacheable for Changes {
                 Default::default()
             };
             current.buffer = self.buffer;
+            current.after_callback = self.after_callback;
         }
         if self.blur.is_some() {
             current.blur = self.blur;
@@ -480,6 +508,15 @@ impl CompositorHandler for ProtocolState {
                 None => (None, [[0.; 2]; 4]),
             };
             info.buffer.set(buffer);
+            changes.image_pending |=
+                changed.intersects(Change::PIXELS | Change::APPEARANCE | Change::GEOMETRY);
+            if !changes.callbacks.is_empty() {
+                self.pending_callbacks.insert(surface.clone());
+                // A callback-only commit can reuse a previously selected image.
+                if !changes.image_pending {
+                    self.grant(surface, changes, false);
+                }
+            }
             let damage = mem::take(&mut changes.damage);
             if changed.is_empty() {
                 return Some((size, previous.is_some(), None, children));
@@ -495,6 +532,7 @@ impl CompositorHandler for ProtocolState {
                 regions(attrs.opaque_region.as_ref())
             };
             let commit = SurfaceCommit {
+                after_callback: changes.after_callback.take(),
                 input_changed: changed.intersects(Change::GEOMETRY | Change::INPUT),
                 surface: surface.clone(),
                 opacity: alpha,
@@ -535,6 +573,8 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.pending_callbacks.remove(surface);
+        self.grants.remove(surface);
         self.forget_x11(surface);
         if let Some(sync) = &mut self.sync {
             sync.destroyed(surface);
@@ -708,7 +748,16 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         smithay::wayland::compositor::add_blocker(surface, barrier);
                     }
                 }
-                with_pending(surface, |changes, states| {
+                with_states(surface, |states| {
+                    let mut cache = states.cached_state.get::<Changes>();
+                    let sent = cache.current().last_done;
+                    let changes = cache.pending();
+                    if matches!(
+                        changes.buffer,
+                        BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)
+                    ) {
+                        changes.after_callback = sent;
+                    }
                     // Smithay 0.7 keeps its size check after layer.destroy resets
                     // the anchors. Let the remaining wl_surface commits through
                     // (e.g. Qt detaching the buffer) without validating a dead role.
@@ -737,7 +786,6 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
 struct Submitted {
     surface: WlSurface,
     revision: u64,
-    callbacks: Vec<FrameCallback>,
     feedback: Feedback,
 }
 type FrameBatch = Vec<Submitted>;
@@ -757,31 +805,17 @@ pub struct FrameSurfaces {
 }
 
 impl FrameSurfaces {
-    /// Visit normal surfaces first so a preview cannot throttle the same content.
-    pub fn with_visibility(&self) -> impl Iterator<Item = (&WlSurface, bool)> {
-        self.normal
-            .iter()
-            .map(|s| (s, true))
-            .chain(self.previews.iter().map(|s| (s, false)))
+    fn iter(&self) -> impl Iterator<Item = &WlSurface> {
+        self.normal.union(&self.previews).filter(|s| s.is_alive())
     }
 
     pub fn affected(&self, changed: &HashSet<WlSurface>) -> bool {
         !self.normal.is_disjoint(changed) || !self.previews.is_disjoint(changed)
     }
 
-    pub fn callbacks_requested(&self) -> bool {
-        self.any_pending(|c| !c.callbacks.is_empty())
-    }
-
     pub fn presentation_requested(&self) -> bool {
-        self.any_pending(|c| !c.feedback.callbacks.is_empty())
-    }
-
-    fn any_pending(&self, pending: impl Fn(&Changes) -> bool) -> bool {
-        self.normal
-            .iter()
-            .chain(&self.previews)
-            .any(|s| s.is_alive() && with_current(s, |changes| pending(changes)))
+        self.iter()
+            .any(|s| with_current(s, |changes| !changes.feedback.callbacks.is_empty()))
     }
 }
 
@@ -803,41 +837,41 @@ impl WaylandControl {
         self.visible.get(&source)
     }
 
-    pub fn begin_frame(
-        &mut self,
-        source: CaptureSource,
-        surfaces: FrameSurfaces,
-        physical: &HashSet<WlSurface>,
-        due: &HashSet<WlSurface>,
-    ) {
-        let frames = &mut self.frames[source.output()];
+    pub fn visible_on_output(&self, surface: &WlSurface) -> bool {
+        (0..self.state.outputs.len()).any(|i| {
+            self.visible(CaptureSource::Physical(i))
+                .is_some_and(|frame| {
+                    frame.normal.contains(surface) || frame.previews.contains(surface)
+                })
+        })
+    }
+
+    /// The renderer found the selected image already on screen.
+    pub fn unchanged(&mut self, surfaces: &FrameSurfaces) {
+        for surface in surfaces.iter() {
+            with_current(surface, |current| self.state.confirm(surface, current));
+        }
+    }
+
+    /// Call after successful submission, before dispatching any more commits.
+    pub fn begin_frame(&mut self, source: CaptureSource, surfaces: FrameSurfaces) {
+        let output = source.output();
         assert!(
-            frames.submitted.is_empty(),
+            self.frames[output].submitted.is_empty(),
             "only one submission is supported"
         );
-        let present = !matches!(source, CaptureSource::Window(_));
-        for (surface, normal) in surfaces.with_visibility() {
-            // Copies leave callbacks awaiting a physical page flip alone.
-            if source.physical().is_none() && physical.contains(surface) {
-                continue;
-            }
+        for surface in surfaces.iter() {
             with_current(surface, |current| {
-                // Only frame callbacks are throttled. Feedback follows the exact commit.
-                let take = !current.callbacks.is_empty() && (normal || due.contains(surface));
-                if take || (present && !current.feedback.callbacks.is_empty()) {
-                    frames.submitted.push(Submitted {
+                self.state.confirm(surface, current);
+                // A copy can confirm the image but cannot claim a monitor's feedback.
+                if !current.feedback.callbacks.is_empty()
+                    && !matches!(source, CaptureSource::Window(_))
+                    && (source.physical().is_some() || !self.visible_on_output(surface))
+                {
+                    self.frames[output].submitted.push(Submitted {
                         surface: surface.clone(),
                         revision: current.revision,
-                        callbacks: if take {
-                            mem::take(&mut current.callbacks)
-                        } else {
-                            Vec::new()
-                        },
-                        feedback: if present {
-                            mem::take(&mut current.feedback)
-                        } else {
-                            Feedback::default()
-                        },
+                        feedback: mem::take(&mut current.feedback),
                     });
                 }
             });
@@ -849,6 +883,7 @@ impl WaylandControl {
                 .as_ref()
                 .map(|_| self.state.outputs[i].clone()),
             CaptureSource::Virtual(id) => {
+                let frames = &mut self.frames[output];
                 frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
                 frames.virtual_output.clone()
             }
@@ -874,30 +909,63 @@ impl WaylandControl {
         }
     }
 
-    pub fn callback_deadline(
-        surface: &WlSurface,
-        now: Instant,
-        period: Duration,
-    ) -> Option<Instant> {
-        if !surface.is_alive() {
-            return None;
-        }
-        with_current(surface, |current| {
-            (!current.callbacks.is_empty())
-                .then(|| current.last_done.map_or(now, |last| last + period))
-        })
+    pub fn has_grants(&self) -> bool {
+        !self.state.grants.is_empty()
     }
 
-    /// Advance only wl_surface.frame on unchanged content. Feedback and buffer
-    /// ownership always stay with the real render/presentation path.
-    pub fn finish_idle_callbacks(surface: &WlSurface, now: Instant) {
+    /// Include requests still awaiting image selection. Intersect the sets
+    /// without locking idle surfaces, visiting normal views before previews.
+    pub fn pending_callbacks<'a>(
+        &'a self,
+        visible: &'a FrameSurfaces,
+    ) -> impl Iterator<Item = (&'a WlSurface, bool)> {
+        let pending = &self.state.pending_callbacks;
+        visible
+            .normal
+            .intersection(pending)
+            .map(|s| (s, true))
+            .chain(visible.previews.intersection(pending).map(|s| (s, false)))
+            .filter(|(s, _)| s.is_alive())
+    }
+
+    pub fn callback_pending(&self, surface: &WlSurface) -> bool {
+        self.state.pending_callbacks.contains(surface) && surface.is_alive()
+    }
+
+    /// One opportunity between captures or on X11 mapping. Neither confirms
+    /// an image nor completes presentation feedback.
+    pub fn grant_unshown(&mut self, surface: &WlSurface) -> bool {
+        if !self.callback_pending(surface) || self.visible_on_output(surface) {
+            return false;
+        }
+        with_current(surface, |current| self.state.grant(surface, current, false));
+        true
+    }
+
+    /// Previous delivery and image progress for the granted prefix.
+    pub fn ready_callback(&self, surface: &WlSurface) -> Option<(Option<Instant>, bool)> {
+        let grant = self.state.grants.get(surface)?;
+        surface
+            .is_alive()
+            .then_some((grant.last_done, grant.updated))
+    }
+
+    pub fn finish_idle_callbacks(&mut self, surface: &WlSurface) -> Option<Instant> {
+        let grant = self.state.grants.remove(surface)?;
         let at: Duration = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .into();
+        let sent = Instant::now();
         with_current(surface, |current| {
-            let callbacks = mem::take(&mut current.callbacks);
-            current.notify(callbacks, now, at);
+            current.last_done = Some(sent);
+            for callback in current.callbacks.drain(..grant.count) {
+                callback.0.done(at.as_millis() as u32);
+            }
+            if current.callbacks.is_empty() {
+                self.state.pending_callbacks.remove(surface);
+            }
         });
+        Some(sent)
     }
 
     pub fn queue_flip(&mut self, output: usize) {
@@ -969,7 +1037,6 @@ impl WaylandControl {
         for Submitted {
             surface,
             revision,
-            mut callbacks,
             mut feedback,
         } in batch.drain(..)
         {
@@ -977,18 +1044,11 @@ impl WaylandControl {
                 continue;
             }
             if let Some(time) = time {
-                if !callbacks.is_empty() {
-                    with_current(&surface, |current| {
-                        current.notify(callbacks, Instant::now(), time)
-                    });
-                }
                 for request in feedback.callbacks.drain(..) {
                     request.presented(monitor, time, refresh, seq, flags);
                 }
             } else {
                 with_current(&surface, |current| {
-                    callbacks.append(&mut current.callbacks);
-                    current.callbacks = callbacks;
                     if current.revision == revision {
                         current.feedback = feedback;
                     }

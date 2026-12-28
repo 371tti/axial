@@ -420,6 +420,7 @@ impl Renderer {
         if let Some(stats) = timing.as_mut() {
             stats.submitted = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)?.into();
         }
+        let submitted_at = std::time::Instant::now();
         let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
         // Device loss on submit must be treated as pending for resource lifetime.
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
@@ -428,12 +429,14 @@ impl Renderer {
             textures.extend(aliases);
             textures.extend(destination);
             self.in_flight = Some(Submission {
+                submitted_at,
                 target: id,
                 revision: Some(frame.changes.revision()),
                 marks,
                 _image: target_image,
                 _scanout_copy: scanout_copy,
                 textures,
+                slots,
                 readback,
                 _sync: sync,
             });

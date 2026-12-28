@@ -209,7 +209,7 @@ struct Client {
     decoration: Option<deco::Mode>,
     releases: usize,
     copies: Vec<bool>,
-    frames: Vec<(u32, u32)>,
+    frames: Vec<u32>,
     feedback: Vec<(u32, Option<(u32, u32)>)>,
     last_refresh_ns: u32,
     synced: bool,
@@ -420,11 +420,11 @@ impl Dispatch<wl_callback::WlCallback, u32> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_callback::Event::Done { callback_data } = e {
+        if let wl_callback::Event::Done { .. } = e {
             if *id == 0 {
                 s.synced = true;
             } else {
-                s.frames.push((*id, callback_data));
+                s.frames.push(*id);
             }
         }
     }
@@ -434,6 +434,13 @@ const MODE: OutputMode = OutputMode::new(96, 64, 60_000);
 
 fn test_server(name: &str) -> Result<WaylandControl> {
     WaylandControl::new(name, MODE, &Default::default(), Default::default(), "seat0")
+}
+
+fn visible_surface(surface: &WlSurface) -> axial_wl::FrameSurfaces {
+    axial_wl::FrameSurfaces {
+        normal: HashSet::from([surface.clone()]),
+        ..Default::default()
+    }
 }
 
 // One connection and one queue for the registry and every object bound through it.
@@ -482,10 +489,7 @@ impl Peer {
     fn commit_surface(
         &mut self,
         server: &mut WaylandControl,
-    ) -> Result<(
-        wl_surface::WlSurface,
-        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
-    )> {
+    ) -> Result<(wl_surface::WlSurface, WlSurface)> {
         let comp: wl_compositor::WlCompositor = self.bind(5);
         let window = comp.create_surface(&self.queue.handle(), ());
         window.offset(1, 0);
@@ -585,10 +589,7 @@ fn synchronized_descendants_are_latched_by_their_direct_parent() -> Result<()> {
     let parent = comp.create_surface(&qh, ());
     let parent_role = subs.get_subsurface(&parent, &root, &qh, ());
     let leaf_role = subs.get_subsurface(&leaf, &parent, &qh, ());
-    let visible = axial_wl::FrameSurfaces {
-        normal: HashSet::from([surface.clone()]),
-        ..Default::default()
-    };
+    server.unchanged(&visible_surface(&surface));
     parent.commit();
     root.commit();
     peer.sync(&mut server)?;
@@ -598,7 +599,7 @@ fn synchronized_descendants_are_latched_by_their_direct_parent() -> Result<()> {
     leaf.commit();
     root.commit();
     peer.sync(&mut server)?;
-    assert!(!visible.callbacks_requested());
+    assert!(!server.callback_pending(&surface));
 
     // Only the first request was committed when the parent latched its child.
     parent.commit();
@@ -606,16 +607,16 @@ fn synchronized_descendants_are_latched_by_their_direct_parent() -> Result<()> {
     leaf.commit();
     root.commit();
     peer.sync(&mut server)?;
-    WaylandControl::finish_idle_callbacks(&surface, Instant::now());
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert!(matches!(peer.events.frames.as_slice(), [(1, _)]));
+    assert_eq!(peer.events.frames, [1]);
 
     parent.commit();
     root.commit();
     peer.sync(&mut server)?;
-    WaylandControl::finish_idle_callbacks(&surface, Instant::now());
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert!(matches!(peer.events.frames.as_slice(), [(1, _), (2, _)]));
+    assert_eq!(peer.events.frames, [1, 2]);
     // The leaf inherits synchronization until its parent also switches.
     // Release the cached commit only, leaving the fourth request pending.
     leaf_role.set_desync();
@@ -623,21 +624,18 @@ fn synchronized_descendants_are_latched_by_their_direct_parent() -> Result<()> {
     leaf.commit();
     leaf.frame(&qh, 4);
     peer.sync(&mut server)?;
-    assert!(!visible.callbacks_requested());
+    assert!(!server.callback_pending(&surface));
     parent_role.set_desync();
     peer.sync(&mut server)?;
-    assert!(visible.callbacks_requested());
-    WaylandControl::finish_idle_callbacks(&surface, Instant::now());
+    assert!(server.callback_pending(&surface));
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert!(matches!(
-        peer.events.frames.as_slice(),
-        [(1, _), (2, _), (3, _)]
-    ));
+    assert_eq!(peer.events.frames, [1, 2, 3]);
     leaf.commit();
     peer.sync(&mut server)?;
-    WaylandControl::finish_idle_callbacks(&surface, Instant::now());
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert_eq!(peer.events.frames.last().map(|(id, _)| *id), Some(4));
+    assert_eq!(peer.events.frames, [1, 2, 3, 4]);
     Ok(())
 }
 
@@ -654,27 +652,20 @@ fn frame_callbacks_do_not_consume_presentation_feedback() -> Result<()> {
     let (window, surface) = peer.commit_surface(&mut server)?;
     let clock: WpPresentation = peer.bind(2);
     let qh = peer.queue.handle();
-    let visible = axial_wl::FrameSurfaces {
-        normal: HashSet::from([surface.clone()]),
-        ..Default::default()
-    };
+    let visible = visible_surface(&surface);
     let begin = |server: &mut WaylandControl| {
-        server.begin_frame(
-            CaptureSource::Physical(0),
-            visible.clone(),
-            &HashSet::new(),
-            &HashSet::new(),
-        );
+        server.begin_frame(CaptureSource::Physical(0), visible.clone());
     };
 
     // A callback alone cannot tell the client when the frame was presented.
+    server.unchanged(&visible);
     window.frame(&qh, 1);
     clock.feedback(&window, &qh, 1);
     window.commit();
     peer.sync(&mut server)?;
-    WaylandControl::finish_idle_callbacks(&surface, Instant::now());
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert_eq!(peer.events.frames.len(), 1);
+    assert_eq!(peer.events.frames, [1]);
     assert!(peer.events.feedback.is_empty());
 
     begin(&mut server);
@@ -696,13 +687,14 @@ fn frame_callbacks_do_not_consume_presentation_feedback() -> Result<()> {
     // even if the output is restored with exactly the same mode.
     server.cancel_flip(0);
     peer.sync(&mut server)?;
-    assert_eq!(peer.events.frames.len(), 1);
+    assert_eq!(peer.events.frames, [1]);
     assert_eq!(peer.events.feedback.len(), 1);
     begin(&mut server);
     server.queue_flip(0);
     server.finish_flip(0, Duration::from_nanos(12_121_212), 42);
+    server.finish_idle_callbacks(&surface);
     peer.sync(&mut server)?;
-    assert!(matches!(peer.events.frames.as_slice(), [(1, _), (2, _)]));
+    assert_eq!(peer.events.frames, [1, 2]);
     assert_eq!(peer.events.feedback[1..], [(2, Some((12_121_212, 42)))]);
     assert_eq!(peer.events.last_refresh_ns, 6_060_606);
 
@@ -722,16 +714,58 @@ fn frame_callbacks_do_not_consume_presentation_feedback() -> Result<()> {
     clock.feedback(&window, &qh, 4);
     window.commit();
     peer.sync(&mut server)?;
-    server.begin_frame(
-        CaptureSource::Virtual(1),
-        visible,
-        &HashSet::new(),
-        &HashSet::new(),
-    );
+    // A copy cannot claim feedback until the surface leaves the display.
+    server.begin_frame(CaptureSource::Virtual(1), visible.clone());
+    server.finish_frame(0, Some(Duration::from_millis(40)));
+    assert!(visible.presentation_requested());
+    server.begin_frame(CaptureSource::Physical(0), Default::default());
+    server.finish_frame(0, Some(Duration::from_millis(45)));
+    server.begin_frame(CaptureSource::Virtual(1), visible);
     server.finish_frame(0, Some(Duration::from_millis(50)));
     peer.sync(&mut server)?;
     assert_eq!(peer.events.feedback[3], (4, Some((50_000_000, 0))));
     assert_eq!(peer.events.last_refresh_ns, 0);
+    Ok(())
+}
+
+#[test]
+fn reverse_flips_cannot_consume_callbacks_for_a_newer_image() -> Result<()> {
+    let mut server = test_server("slow")?;
+    server.add_output("fast", OutputMode::new(96, 64, 165_000))?;
+    let mut peer = Peer::connect(&mut server, None)?;
+    let (window, surface) = peer.commit_surface(&mut server)?;
+    let visible = visible_surface(&surface);
+    let clock: WpPresentation = peer.bind(2);
+    let qh = peer.queue.handle();
+    let mut commit = |server: &mut WaylandControl, id| {
+        window.offset(1, 0);
+        window.frame(&qh, id);
+        window.commit();
+        peer.sync(server)
+    };
+    for output in [0, 1] {
+        let id = output as u32 + 1;
+        clock.feedback(&window, &qh, id);
+        commit(&mut server, id)?;
+        server.begin_frame(CaptureSource::Physical(output), visible.clone());
+        server.queue_flip(output);
+    }
+    commit(&mut server, 3)?;
+    for output in [1, 0] {
+        server.finish_flip(output, Duration::from_millis(20), 1);
+        server.finish_idle_callbacks(&surface);
+    }
+    peer.sync(&mut server)?;
+    assert!(matches!(
+        peer.events.feedback.as_slice(),
+        [(2, Some(_)), (1, Some(_))]
+    ));
+    assert_eq!(peer.events.frames, [1, 2]);
+    assert!(server.callback_pending(&surface));
+    server.unchanged(&visible);
+    server.finish_idle_callbacks(&surface);
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.frames, [1, 2, 3]);
     Ok(())
 }
 
@@ -1285,8 +1319,10 @@ fn completion_before_the_ping_wins_over_the_watchdog() -> Result<()> {
     let mut scene = Composition::default();
     let frame = rt.renderer.prepare(&mut scene, TARGETS[0], &[], None);
     rt.renderer.render(frame, 0.)?;
-    let deadline = Instant::now() + FRAME_TIMEOUT;
+    let started = Instant::now();
+    let deadline = started + FRAME_TIMEOUT;
     let mut gpu = Some(Submission {
+        started,
         deadline,
         copy: rt.control.begin_copy(CaptureSource::Physical(0), false),
         lock: None,
@@ -2337,14 +2373,19 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Some([6, 3])
     );
     let begin = |server: &mut Runtime<FixedLayout>, surfaces| {
-        server.control.begin_frame(
-            CaptureSource::Physical(0),
-            surfaces,
-            &HashSet::new(),
-            &HashSet::new(),
-        );
+        server
+            .control
+            .begin_frame(CaptureSource::Physical(0), surfaces);
     };
     begin(&mut server, list.surfaces.clone());
+    let pending =
+        |control: &WaylandControl| control.pending_callbacks(&list.surfaces).next().is_some();
+    let notify = |control: &mut WaylandControl| {
+        for s in &list.surfaces.normal {
+            control.finish_idle_callbacks(s);
+        }
+    };
+    notify(&mut server.control);
     server.desktop.dirty = Damage::empty();
     root.frame(&qh, 2);
     root.commit();
@@ -2368,29 +2409,27 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(123)));
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames, [(1, 123)]);
+    assert_eq!(client.frames, [1]);
     // A window copy cannot consume the callbacks reserved by the physical output.
-    server.control.begin_frame(
-        CaptureSource::Window(id.get()),
-        list.surfaces.clone(),
-        &list.surfaces.normal,
-        &HashSet::new(),
-    );
-    assert!(list.surfaces.callbacks_requested());
+    server
+        .control
+        .begin_frame(CaptureSource::Window(id.get()), list.surfaces.clone());
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server.control.finish_frame(0, None);
-    assert!(list.surfaces.callbacks_requested());
+    assert!(pending(&server.control));
     begin(&mut server, Default::default());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(124)));
-    assert!(list.surfaces.callbacks_requested());
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(std::time::Duration::from_millis(125)));
+    notify(&mut server.control);
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames, [(1, 123), (2, 125)]);
+    assert_eq!(client.frames, [1, 2]);
 
     // An unchanged front can stay on screen even if the back image is stale.
     // Requesting presentation for the same pixels must still reach a real flip.
@@ -2451,7 +2490,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     begin(
         &mut server,
         axial_wl::FrameSurfaces {
-            previews: preview.clone(),
+            previews: preview,
             ..Default::default()
         },
     );
@@ -2460,38 +2499,42 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .finish_frame(0, Some(Duration::from_millis(3001)));
     sync(&mut client, &mut server)?;
     assert_eq!(client.feedback.last(), Some(&(3, Some((1_000_000, 0)))));
-    assert!(
-        server
-            .control
-            .visible(CaptureSource::Physical(0))
-            .expect("submitted preview")
-            .callbacks_requested()
+    assert_eq!(client.last_refresh_ns, 16_666_666);
+    let mut screens = [Screen::new(MODE, TARGETS)];
+    screens[0].dirty = false;
+    // Use a slow synthetic clock so the real Wayland round trip is well
+    // inside one opportunity even with validation and a busy test host.
+    screens[0].clock = schedule::FrameClock::new(1000);
+    let start = Instant::now();
+    let margin = Duration::from_micros(100);
+    screens[0].clock.presented(start);
+    let deadline = screens[0]
+        .clock
+        .opportunity(start, margin)
+        .expect("synchronized clock")
+        .at;
+    assert_eq!(
+        server.callbacks(&screens, start, None, true, margin, &[]),
+        None
     );
+    assert!(pending(&server.control));
     begin(&mut server, list.surfaces.clone());
     server
         .control
         .finish_frame(0, Some(Duration::from_millis(3002)));
+    assert_eq!(
+        server.callbacks(&screens, start, None, true, margin, &[]),
+        None
+    );
+    assert!(!pending(&server.control));
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames.last(), Some(&(3, 3002)));
+    assert_eq!(client.frames, [1, 2, 3]);
 
-    // A new callback without pixel changes needs neither a submit nor a
-    // presentation. Advance the scheduler's clock, not the test's wall clock.
-    let mut screens = [Screen::new(MODE, TARGETS)];
-    screens[0].dirty = false;
-    let start = Instant::now();
+    // A callback-only commit uses the next opportunity even with a flip
+    // outstanding. Neither new pixels nor presentation feedback are needed.
     root.frame(&qh, 4);
     root.commit();
     sync(&mut client, &mut server)?;
-    let period = Duration::from_nanos(1_000_000_000_000 / u64::from(MODE.refresh_millihz));
-    let deadline =
-        WaylandControl::callback_deadline(preview.iter().next().expect("root"), start, period)
-            .expect("callback on visible root");
-    assert_eq!(
-        server
-            .callbacks(&screens, deadline - Duration::from_nanos(1), None, true)
-            .wake,
-        Some(deadline)
-    );
     screens[0].flip = Some(Flip {
         deadline: Some(deadline + FRAME_TIMEOUT),
         presentation: Some(Presentation {
@@ -2500,15 +2543,30 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             readback: None,
         }),
     });
-    server.callbacks(&screens, deadline, None, true);
-    assert!(list.surfaces.callbacks_requested());
+    assert_eq!(
+        server.callbacks(
+            &screens,
+            deadline - Duration::from_nanos(1),
+            None,
+            true,
+            margin,
+            &[]
+        ),
+        Some(deadline)
+    );
+    server.callbacks(&screens, deadline, None, true, margin, &[]);
     screens[0].flip = None;
-    let idle = server.callbacks(&screens, deadline, None, true);
-    assert!(idle.wake.is_none() && idle.due.is_empty());
-    assert!(!screens[0].dirty && !list.surfaces.callbacks_requested());
-    server.callbacks(&screens, deadline + period, None, true);
+    assert!(!screens[0].dirty && !pending(&server.control));
+    server.callbacks(
+        &screens,
+        deadline + Duration::from_millis(30),
+        None,
+        true,
+        margin,
+        &[],
+    );
     sync(&mut client, &mut server)?;
-    assert_eq!(client.frames.iter().filter(|(id, _)| *id == 4).count(), 1);
+    assert_eq!(client.frames, [1, 2, 3, 4]);
     assert_eq!(client.feedback.len(), 3);
 
     // Replace the same buffer ID while a submission still samples the old texture.
@@ -2520,6 +2578,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     )?;
     drop(list);
     let released = client.releases;
+    root.frame(&qh, 5);
     root.attach(Some(&red), 0, 0);
     root.commit();
     sync(&mut client, &mut server)?;
@@ -2528,6 +2587,36 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let list = server.desktop.draw(&layout)?;
     let pixels = render(&mut server.renderer, FIRST, &list.items)?;
     assert_eq!(at(&pixels, 3, 6), [0, 0, 0, 255]);
+
+    // The first attachment following callback 4 must actually feed the planner.
+    // Missing the sample would send callback 5 immediately. Missing its timer
+    // would defer it again when the wake arrives beyond image selection.
+    begin(&mut server, list.surfaces.clone());
+    server
+        .control
+        .finish_frame(0, Some(Duration::from_millis(3003)));
+    server.client_scheduling = ClientScheduling::Hybrid;
+    let next = deadline + 2 * screens[0].clock.period();
+    screens[0].clock.presented(next);
+    let q = screens[0]
+        .clock
+        .opportunity(next, margin)
+        .expect("next tick")
+        .at;
+    let timer = server
+        .callbacks(&screens, next, None, true, margin, &[])
+        .expect("timed response");
+    assert!(next < timer && timer <= q - margin);
+    assert!(
+        server
+            .control
+            .pending_callbacks(&list.surfaces)
+            .next()
+            .is_some()
+    );
+    server.callbacks(&screens, q + margin, None, true, margin, &[]);
+    sync(&mut client, &mut server)?;
+    assert_eq!(client.frames, [1, 2, 3, 4, 5]);
 
     // A desynchronized buffer can be ready before the parent adds the child.
     let overlay = comp.create_surface(&qh, ());

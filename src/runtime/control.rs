@@ -328,6 +328,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let id = self.desktop.insert_viewport(view);
         self.wm.set_viewport(id, rect);
         self.control.publish_viewport(id, name, size);
+        self.management.changed = true;
         Ok(id)
     }
 
@@ -1027,6 +1028,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.control.unpublish_viewport(id);
         self.desktop.views.remove(&id);
         self.wm.remove_viewport(id);
+        self.management.changed = true;
         self.desktop.dirty |= Damage::WM;
     }
 

@@ -141,8 +141,7 @@ impl Panel {
                 return Vec::new();
             }
             base.with(|line| {
-                let mut items =
-                    complete_command(&line.text, line.cursor, &state.get().windows, &recent);
+                let mut items = complete_command(&line.text, line.cursor, &state.get(), &recent);
                 items.retain(|item| line.text[item.range.clone()] != item.reference);
                 items
             })

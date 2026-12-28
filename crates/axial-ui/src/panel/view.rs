@@ -1,7 +1,7 @@
 use super::{Action, Panel, row};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
-use axial_management::{Plan, Rect, State, command::Candidate};
+use axial_management::{Plan, PlanKind, Rect, SessionCommand, State, command::Candidate};
 
 const ICON: &[u8] = include_bytes!("../../../../images/axial.svg");
 
@@ -239,20 +239,27 @@ impl Panel {
                     .flex_none()
                     .justify_center()
                     .child(diagram(&state, &plan, w, limit, c)),
-                Ok(_) if empty => {
-                    row()
-                        .p(12_f32)
-                        .text_color(c.on_surface_variant)
-                        .child(if self.live {
-                            self.editor.with(|e| {
-                                crate::command_help(
-                                    e.line.text.split_whitespace().next().unwrap_or(""),
-                                )
+                Ok(plan) if empty => {
+                    let help = match plan.kind {
+                        _ if !self.live => "Preview only",
+                        PlanKind::Session(SessionCommand::WindowPriority(_, None)) => {
+                            "Restore focus-based window priority"
+                        }
+                        PlanKind::Session(SessionCommand::ViewportPriority(_, None)) => {
+                            "Restore configured viewport priority"
+                        }
+                        PlanKind::Session(SessionCommand::WindowPriority(_, Some(_))) => {
+                            "Set window priority regardless of focus"
+                        }
+                        PlanKind::Session(SessionCommand::ViewportPriority(_, Some(_))) => {
+                            "Override viewport priority for this session"
+                        }
+                        _ => self.editor.with(|e| {
+                            crate::command_help(e.line.text.split_whitespace().next().unwrap_or(""))
                                 .unwrap_or("Ready")
-                            })
-                        } else {
-                            "Preview only"
-                        })
+                        }),
+                    };
+                    row().p(12_f32).text_color(c.on_surface_variant).child(help)
                 }
                 _ => div().hidden(),
             }
@@ -290,6 +297,8 @@ fn candidate(
             "settings" => icons::SETTINGS,
             "info" => icons::INFO,
             "blur" | "on" | "off" | "auto" => icons::BLUR_ON,
+            "priority" => icons::FLIP_TO_FRONT,
+            "viewport" => icons::ASPECT_RATIO,
             "reload" => icons::REFRESH,
             "debug" | "damage" => icons::BUG_REPORT,
             _ => icons::KEYBOARD_TAB,

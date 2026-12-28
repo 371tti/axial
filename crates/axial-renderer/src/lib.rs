@@ -172,6 +172,7 @@ enum CopyTo {
 }
 
 struct Submission {
+    submitted_at: std::time::Instant,
     revision: Option<Revision>,
     marks: Vec<DrawItem>,
     target: RenderTargetId,
@@ -179,6 +180,7 @@ struct Submission {
     _image: Rc<Image>,
     _scanout_copy: Option<Rc<Image>>,
     textures: Vec<TextureRef>,
+    slots: HashMap<vk::ImageView, usize>,
     readback: Option<Readback>,
     _sync: commands::SubmissionSync,
 }
@@ -333,6 +335,7 @@ pub struct SubmissionTime {
 
 /// A failed host copy does not invalidate a completed presentation target.
 pub struct CompletedFrame {
+    pub submitted_at: std::time::Instant,
     pub gpu_time: Option<Duration>,
     pub target: RenderTargetId,
     pub readback: Option<Readback>,
@@ -855,8 +858,22 @@ impl Renderer {
         self.with_readback(readback, |_, parts| parts[0].1.to_vec())
     }
 
+    /// The descriptor map contains only images actually used by this submission.
+    pub fn uploading(&self, texture: &TextureRef) -> bool {
+        self.in_flight.as_ref().is_some_and(|job| {
+            texture.upload_pending() && job.slots.contains_key(&texture.image.view)
+        })
+    }
+
     pub fn in_flight(&self) -> Option<RenderTargetId> {
         self.in_flight.as_ref().map(|s| s.target)
+    }
+
+    pub fn submitted_at(&self) -> std::time::Instant {
+        self.in_flight
+            .as_ref()
+            .expect("pending submission")
+            .submitted_at
     }
 
     pub fn timing(&self) -> Option<SubmissionTime> {
@@ -931,6 +948,7 @@ impl Renderer {
             self.recycle_upload(texture.staging.take());
         }
         CompletedFrame {
+            submitted_at: submission.submitted_at,
             gpu_time: None,
             target: submission.target,
             readback: submission.readback,

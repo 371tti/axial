@@ -28,7 +28,7 @@ pub(super) fn editor(prefs: Draft, section: Page) -> Div {
         Page::Programs => "Default applications",
         Page::Session => "Desktop integration",
         Page::Remote => "Screen capture",
-        Page::Graphics => "Physical displays",
+        Page::Graphics => "Displays and rendering",
         Page::Shaders => "Custom borders and grid",
         Page::Info => unreachable!("Info has no editor"),
     };
@@ -270,32 +270,36 @@ fn bound_entry(
     commit: impl Fn(&str) -> Result<(), String> + 'static,
 ) -> Div {
     use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
-    let input = node_ref();
     let current = memo(read);
     let value = signal(String::new());
     effect(move || value.set_if_changed(current.get()));
-    let mut style = TextFieldStyle::new().on_submit(move |_| input.blur());
+    // A deferred blur on Enter can clear focus from the next editor.
+    let finish = Rc::new(move || {
+        let text = value.get_untracked();
+        if text != current.get() {
+            if let Err(error) = commit(text.trim()) {
+                message.set(error);
+            }
+            value.set(current.get());
+        }
+    });
+    let submit = finish.clone();
+    let mut style = TextFieldStyle::new().on_submit(move |_| submit());
     if let Some(text) = placeholder {
         style = style.placeholder(text);
     }
     let field = outlined_text_field(value, style)
         .w_full()
-        .node_ref(input)
         .on_key_down(move |e| {
             if e.key == Key::Named(NamedKey::Escape) {
                 e.prevent_default();
                 value.set(current.get());
-                input.blur();
             }
         })
         .into_view();
     watch_editor(field, move |focused| {
-        let text = value.get_untracked();
-        if !focused && text != current.get() {
-            if let Err(error) = commit(text.trim()) {
-                message.set(error);
-            }
-            value.set(current.get());
+        if !focused {
+            finish();
         }
     });
     div().flex_none().w(92.).child(field)

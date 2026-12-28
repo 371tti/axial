@@ -8,7 +8,7 @@ use smithay::{
     },
     wayland::{
         compositor::with_states,
-        shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
+        shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData, XdgToplevelSurfaceRoleAttributes},
     },
     xwayland::X11Surface,
 };
@@ -73,6 +73,29 @@ impl Toplevel {
             };
             return (x.title(), app_id);
         }
+        self.with_xdg_attributes(|attributes| {
+            (
+                attributes.title.clone().unwrap_or_default(),
+                attributes.app_id.clone().unwrap_or_default(),
+            )
+        })
+    }
+
+    /// Use the exact application identity for rules, even if a display label
+    /// would fall back to the X11 instance. Avoid copying Wayland window titles.
+    pub fn with_app_id<T>(&self, read: impl FnOnce(&str) -> T) -> T {
+        match self {
+            Self::X11(_, x) => read(&x.class()),
+            Self::Wayland(_) => {
+                self.with_xdg_attributes(|a| read(a.app_id.as_deref().unwrap_or_default()))
+            }
+        }
+    }
+
+    fn with_xdg_attributes<T>(
+        &self,
+        read: impl FnOnce(&XdgToplevelSurfaceRoleAttributes) -> T,
+    ) -> T {
         with_states(self.wl_surface(), |states| {
             let attributes = states
                 .data_map
@@ -80,10 +103,7 @@ impl Toplevel {
                 .expect("toplevel has compositor state")
                 .lock()
                 .expect("XDG toplevel state lock is not poisoned");
-            (
-                attributes.title.clone().unwrap_or_default(),
-                attributes.app_id.clone().unwrap_or_default(),
-            )
+            read(&attributes)
         })
     }
 }

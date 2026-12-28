@@ -103,6 +103,7 @@ impl SizeLimits {
 pub struct State {
     pub revision: u64,
     pub viewport: usize,
+    pub viewports: Vec<(usize, String)>,
     pub view: Rect,
     pub grid: [u32; 2],
     pub initial_position: InitialPosition,
@@ -136,6 +137,8 @@ pub enum PlanKind {
 pub enum SessionCommand {
     Info(u64),
     Blur(Option<u64>, BlurMode),
+    WindowPriority(u64, Option<i32>),
+    ViewportPriority(usize, Option<i32>),
     Settings,
     Reload,
     DebugDamage,

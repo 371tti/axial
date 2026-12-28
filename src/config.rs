@@ -6,7 +6,7 @@ use axial_config::{Config, Ime, Theme};
 use axial_core::ShaderId;
 use axial_renderer::{FADE_SHADER, GRID_SHADER, ShaderSource};
 use axial_wm::{AxialWm, Shaders};
-use std::{error::Error, fs};
+use std::{error::Error, fs, time::Duration};
 
 #[cfg(test)]
 mod edit_tests;
@@ -20,6 +20,7 @@ pub fn prepare(
     current: &Config,
     mut next: Config,
     shaders: &[ShaderSource],
+    use_saved_outputs: bool,
 ) -> Result<(Config, Candidate, Reload), Box<dyn Error>> {
     // Validate the complete candidate before keeping the live subset.
     let mut options = Options::default();
@@ -44,12 +45,35 @@ pub fn prepare(
         rotations,
         subpixel,
         gpu,
-        outputs,
         grid,
         preallocated_seats,
         xwayland,
         capture
     );
+    if !use_saved_outputs {
+        // A CLI layout or headless session never uses the saved connector clocks.
+        startup!(outputs);
+    }
+    // Follow connectors across pending layout changes, including reordering.
+    let mut active = current.outputs.clone();
+    for output in &mut active {
+        if let Some(saved) = next
+            .outputs
+            .iter()
+            .find(|o| o.connector == output.connector)
+        {
+            output.sync = saved.sync;
+            output.sync_priority = saved.sync_priority;
+            output.sync_period_us = saved.sync_period_us;
+        }
+    }
+    if active != current.outputs {
+        changed.push("outputs.sync");
+    }
+    if active != next.outputs {
+        restart.push("outputs");
+        next.outputs = active;
+    }
     if !current.capture {
         // The shared capture sockets are created at session startup.
         startup!(mcp, rd_server);
@@ -73,6 +97,9 @@ pub fn prepare(
         initial_size,
         initial_position,
         animation,
+        client_scheduling,
+        client_sync,
+        frame_margin_us,
         thumbnail_fps,
         mcp,
         rd_server,
@@ -86,6 +113,10 @@ pub fn prepare(
         changed,
         restart,
         warning: None,
+        outputs: next.outputs.clone(),
+        client_scheduling: options.client_scheduling,
+        client_sync: options.client_sync,
+        frame_margin: options.frame_margin,
         thumbnail_fps: next.thumbnail_fps,
         mcp: next.capture && next.mcp,
         rd_server: next.rd_server,
@@ -95,6 +126,7 @@ pub fn prepare(
 
 pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
     config.validate_colors()?;
+    config.validate_client_sync()?;
     config.mcp_defaults.validate()?;
     axial_config::validate_physical_seats(&config.physical_seats)?;
     options.physical_seats = config.physical_seats;
@@ -167,7 +199,7 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
         options.subpixel.insert(name, order);
     }
     // A CLI layout replaces the entire saved selection, including its secondary ports.
-    if options.headless.is_none() && options.auto_outputs() {
+    if options.use_saved_outputs() {
         let mut outputs = config.outputs.into_iter();
         options.output = outputs.next();
         options.secondary = outputs.collect();
@@ -190,6 +222,9 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
     options.mcp = config.capture && config.mcp;
     options.xwayland = config.xwayland;
     options.rd_server = config.rd_server;
+    options.client_scheduling = config.client_scheduling;
+    options.client_sync = config.client_sync;
+    options.frame_margin = Duration::from_micros(config.frame_margin_us.get().into());
     options.thumbnail_fps = config.thumbnail_fps;
     options.preallocated_seats = config.preallocated_seats;
     options.shell = config.shell.into_iter().map(Into::into).collect();
@@ -291,18 +326,18 @@ mod tests {
         next.physical_seats[0].name = "Local".into();
         next.terminal = vec!["foot".into()];
         let (active, wm, report) =
-            prepare(&initial, next.clone(), &wm.shaders).expect("partial update");
+            prepare(&initial, next.clone(), &wm.shaders, true).expect("partial update");
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
         assert_eq!(report.restart, ["grid"]);
         assert_eq!(active.grid, initial.grid);
         assert_eq!(active.physical_seats, next.physical_seats);
-        let (_, _, report) = prepare(&active, next.clone(), &wm.shaders).expect("resave");
+        let (_, _, report) = prepare(&active, next.clone(), &wm.shaders, true).expect("resave");
         assert_eq!(report.restart, ["grid"]);
         assert!(report.changed.is_empty());
         next.grid = [0, 24];
         next.terminal = vec!["other".into()];
-        assert!(prepare(&active, next, &wm.shaders).is_err());
-        let (_, _, report) = prepare(&active, initial, &wm.shaders).expect("revert");
+        assert!(prepare(&active, next, &wm.shaders, true).is_err());
+        let (_, _, report) = prepare(&active, initial, &wm.shaders, true).expect("revert");
         assert!(report.restart.is_empty());
         assert_eq!(report.changed, ["physical_seats", "terminal"]);
     }
@@ -322,7 +357,14 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            apply(cfg.clone(), &mut options).expect("apply");
+            let saved = options.use_saved_outputs();
+            let wm = apply(cfg.clone(), &mut options).expect("apply");
+            let mut next = cfg.clone();
+            next.outputs[0].sync = false;
+            let (active, _, report) = prepare(&cfg, next, &wm.shaders, saved).expect("reload");
+            assert_eq!(active.outputs, cfg.outputs);
+            assert!(report.changed.is_empty());
+            assert_eq!(report.restart, ["outputs"]);
             assert!(options.output.is_none() && options.secondary.is_empty());
         }
     }
@@ -340,6 +382,12 @@ mod tests {
             "physical_seats: [{name: Desk}, {name: A, devices: [/dev/input/by-path/test-event-kbd, /dev/input/by-path/test-event-kbd]}]",
             "grid: [0, 32]",
             "outputs: [{connector: ''}]",
+            "client_scheduling: unknown",
+            "client_sync: {'   ': {sync: false}}",
+            "client_sync: {org.example.Player: {sync_period_us: 0}}",
+            "frame_margin_us: 0",
+            "frame_margin_us: -1",
+            "outputs: [{connector: DP-1, sync: false, sync_period_us: 0}]",
             "outputs: [{connector: DP-1, hz: 0}]",
             "outputs: [{connector: DP-1}, {connector: DP-1}]",
             "outputs: [{connector: DP-1, origin: [0]}]",

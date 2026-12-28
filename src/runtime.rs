@@ -1,6 +1,6 @@
 use crate::desktop::{Damage, ViewportIcon};
 use crate::stats::{Trace, Wake};
-use axial_config::PhysicalSeat;
+use axial_config::{ClientScheduling, PhysicalSeat};
 use axial_core::{Event, InputDisposition, WindowId};
 use axial_wm::{Action, DesktopView as _, WindowManager, WmResponse};
 use smithay::utils::Transform as OutputTransform;
@@ -47,9 +47,11 @@ mod close;
 pub(crate) use close::CloseHold;
 mod control;
 mod demand;
+use demand::Next;
 mod management;
 mod media;
 mod notifications;
+mod schedule;
 #[cfg(test)]
 mod tests;
 
@@ -81,6 +83,9 @@ pub struct Options {
     pub headless: Option<[u32; 2]>,
     pub gpu: Option<std::path::PathBuf>,
     pub preallocated_seats: usize,
+    pub client_scheduling: ClientScheduling,
+    pub client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
+    pub frame_margin: Duration,
     pub thumbnail_fps: Option<u8>,
     pub agents: Vec<String>,
     pub stats: bool,
@@ -97,6 +102,10 @@ pub struct Options {
 }
 
 impl Options {
+    pub fn use_saved_outputs(&self) -> bool {
+        self.headless.is_none() && self.auto_outputs()
+    }
+
     pub fn auto_outputs(&self) -> bool {
         self.output.is_none() && self.secondary.is_empty() && self.hz.is_none()
     }
@@ -122,6 +131,7 @@ struct Offscreen {
 // One render is outstanding per device. Only a successful commit transfers
 // the lock acknowledgement and readback to the output's pending flip.
 struct Submission {
+    started: Instant,
     deadline: Instant,
     copy: CopyBatch,
     lock: Option<ObjectId>,
@@ -142,6 +152,7 @@ struct Presentation {
 }
 
 struct Screen {
+    clock: schedule::FrameClock,
     mode: OutputMode,
     targets: [RenderTargetId; 2],
     flip: Option<Flip>,
@@ -161,6 +172,7 @@ impl Screen {
         Self {
             mode,
             targets,
+            clock: schedule::FrameClock::new(mode.refresh_millihz),
             flip: None,
             dirty: true,
             retry: Retry::default(),
@@ -207,10 +219,14 @@ impl LiveSettings<'_> {
 }
 
 pub struct Reload {
+    pub outputs: Vec<output::OutputConfig>,
     pub single_seat_apps: Vec<std::fs::Metadata>,
     pub mcp: bool,
     pub rd_server: Option<std::net::IpAddr>,
     pub restart: Vec<&'static str>,
+    pub client_scheduling: ClientScheduling,
+    pub client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
+    pub frame_margin: Duration,
     pub thumbnail_fps: Option<u8>,
     pub changed: Vec<&'static str>,
     pub warning: Option<String>,
@@ -379,6 +395,14 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         rt.add_screen(&mut screens, display)?;
     }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
+    rt.client_scheduling = options.client_scheduling;
+    rt.client_sync = options.client_sync;
+    for (screen, config) in screens
+        .iter_mut()
+        .zip(options.output.iter().chain(&options.secondary))
+    {
+        screen.clock.configure(config);
+    }
     rt.register_wayland(&event_loop, clients)?;
 
     rt.register_physical(&options.physical_seats, &options.keyboard)?;
@@ -502,12 +526,11 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         }
     }
 
-    let interval = Duration::from_secs_f64(1000. / f64::from(mode.refresh_millihz));
     let result = rt.drive(
         &mut event_loop,
         output.as_mut(),
         options.duration,
-        interval,
+        options.frame_margin,
         &mut screens,
         reload,
     );
@@ -557,6 +580,10 @@ pub(super) struct Runtime<W> {
     controls: control::Controls,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
+    client_scheduling: ClientScheduling,
+    client_sync: std::collections::BTreeMap<String, axial_config::ClientSync>,
+    notified: HashMap<WlSurface, demand::Notified>,
+    captured: HashMap<WlSurface, bool>,
     wake: Wake,
 }
 
@@ -603,6 +630,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             controls: Default::default(),
             stats_csv: None,
             offscreens: HashMap::new(),
+            client_scheduling: ClientScheduling::default(),
+            client_sync: Default::default(),
+            notified: Default::default(),
+            captured: Default::default(),
             wake: Wake::empty(),
         })
     }
@@ -749,13 +780,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(true)
     }
 
-    fn capture_window(
-        &mut self,
-        id: u64,
-        now: Instant,
-        time: f32,
-        callbacks: &demand::Callbacks,
-    ) -> Result<Option<CopyBatch>> {
+    fn capture_window(&mut self, id: u64, now: Instant, time: f32) -> Result<Option<CopyBatch>> {
         let source = CaptureSource::Window(id);
         let mut copy = self.control.begin_copy(source, true);
         let cursor = copy.cursor().expect("scheduled window capture");
@@ -770,8 +795,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
             self.submit_image(&mut copy, target, &list, time, false, None)?;
-            self.control
-                .begin_frame(source, list.surfaces, &callbacks.physical, &callbacks.due);
+            self.grant_capture(&list.surfaces);
+            self.control.begin_frame(source, list.surfaces);
             Ok(())
         })();
         match submit {
@@ -882,6 +907,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let rect = axial_management::Rect::new(origin, size).ok_or("viewport outside World")?;
         self.control.add_output(&view.name, mode)?;
         let viewport = self.desktop.insert_viewport(view);
+        self.management.changed = true;
         self.wm.set_viewport(viewport, rect);
         self.desktop.outputs.push(crate::desktop::DisplayBinding {
             viewport,
@@ -972,6 +998,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.control.disconnect_output(i);
         self.controls.stop_captures(Some(i), "output disconnected");
         self.desktop.outputs[i].connected = false;
+        screen.clock.restart();
         screen.retry = Retry::default();
     }
 
@@ -1054,7 +1081,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         event_loop: &mut EventLoop<'_, Self>,
         mut output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
-        interval: Duration,
+        mut margin: Duration,
         screens: &mut Vec<Screen>,
         mut reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
     ) -> Result<()> {
@@ -1064,14 +1091,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .transpose()?;
         let mut gpu: Option<Submission> = None;
         let mut pause_deadline = None;
-        let mut next_screen = 0;
-        let mut next_frame = start;
-        let mut last_offscreen = false;
-        let mut last_window = false;
-        let mut last_view = 0;
+        let mut scheduler = demand::Schedule::default();
         let mut drain_deadline = None;
         let mut flip_deadline = None;
-
         let x11 = self.clients.x11.is_some();
         let mut watching_appearance = false;
         let mut wake_at = Some(start);
@@ -1118,6 +1140,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                             self.renderer.invalidate(target);
                         }
                         screen.dirty = true;
+                        screen.clock.restart();
                         if let Some(flip) = &mut screen.flip {
                             flip.deadline = Some(Instant::now() + FRAME_TIMEOUT);
                         }
@@ -1168,6 +1191,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         screens[index].dirty = true;
                         continue;
                     };
+                    let stamp: Duration = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+                        .now()
+                        .into();
+                    screens[index]
+                        .clock
+                        .presented(Instant::now() - stamp.saturating_sub(timestamp));
                     if let Some(submission) = flip.timing {
                         let id = self.desktop.outputs[index].viewport;
                         if let Some(csv) = &mut self.stats_csv {
@@ -1212,11 +1241,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         stats.complete(timing, completed.gpu_time, layout, draw, reasons);
                     }
                 }
+                let submitted = completed.submitted_at;
                 match (completed.target, output.as_deref_mut()) {
                     (RenderTargetId::Output(_), Some(kms)) => {
                         let index = job.copy.source().output();
                         let screen = &mut screens[index];
                         self.present(kms, index, screen, job, completed)?;
+                        if screen.flip.is_some() {
+                            screen.clock.complete(submitted, Instant::now(), false);
+                        }
                     }
                     (RenderTargetId::Output(_), None) if job.revoked => {
                         self.control.finish_frame(0, None);
@@ -1225,6 +1258,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     }
                     (RenderTargetId::Output(_), None) => {
                         self.finish_offscreen(job.copy, completed)?;
+                        screens[0].clock.complete(submitted, Instant::now(), true);
                         self.control.covered(0, job.lock);
                         screens[0].retry = Retry::default();
                     }
@@ -1233,6 +1267,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                             self.control.finish_copy(job.copy, None, None);
                         } else {
                             self.finish_offscreen(job.copy, completed)?;
+                            scheduler.capture.observe(job.started.elapsed());
                         }
                     }
                 }
@@ -1290,6 +1325,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         if let Some(flip) = &mut screen.flip {
                             flip.deadline = Some(Instant::now() + FRAME_TIMEOUT);
                         }
+                        screen.clock.mode_changed(mode.refresh_millihz);
                         self.desktop.outputs[i].connected = true;
                         screen.dirty = true;
                         screen.retry = Retry::default();
@@ -1414,6 +1450,26 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         self.apply_physical_seats(plan)?;
                     }
                     self.clients.single_seat_apps = std::mem::take(&mut update.single_seat_apps);
+                    if update.changed.contains(&"outputs.sync")
+                        || update.changed.contains(&"client_sync")
+                    {
+                        self.notified.clear();
+                    }
+                    if self.client_scheduling != update.client_scheduling
+                        || margin != update.frame_margin
+                    {
+                        for state in self.notified.values_mut() {
+                            state.timer = None;
+                        }
+                    }
+                    self.client_scheduling = update.client_scheduling;
+                    self.client_sync = std::mem::take(&mut update.client_sync);
+                    margin = update.frame_margin;
+                    if update.changed.contains(&"outputs.sync") {
+                        for (screen, config) in screens.iter_mut().zip(&update.outputs) {
+                            screen.clock.configure(config);
+                        }
+                    }
                 }
                 if let Ok(update) = &result
                     && !update.changed.is_empty()
@@ -1451,70 +1507,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 .thumbnail_fps
                 .filter(|&fps| fps > 0)
                 .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
-            let callbacks = self.callbacks(screens, now, preview_interval, active);
-            let can_submit = !self.stop && gpu.is_none();
-            let scanout = active && self.pending_vt.is_none();
-            let mut render_wake = None;
-            let mut due = None;
-            if can_submit && scanout {
-                for i in (next_screen..screens.len()).chain(0..next_screen) {
-                    let screen = &screens[i];
-                    if screen.flip.is_some()
-                        || !self.desktop.outputs[i].connected
-                        || !(screen.dirty || self.scanout_pending(i))
-                    {
-                        continue;
-                    }
-                    let Some(slot) = output
-                        .as_ref()
-                        .map_or(Some(0), |kms| kms.available_target(i))
-                    else {
-                        continue;
-                    };
-                    let ready = screen
-                        .retry
-                        .after
-                        .max(output.is_none().then_some(next_frame));
-                    if let Some(at) = ready.filter(|&at| at > now) {
-                        render_wake = Some(render_wake.map_or(at, |prev: Instant| prev.min(at)));
-                        continue;
-                    }
-                    due = Some((i, slot));
-                    break;
-                }
-            }
-            let (pending_view, window) = if can_submit && (due.is_none() || !last_offscreen) {
-                let views = &self.desktop.views;
-                let pending = views
-                    .range(last_view + 1..)
-                    .chain(views.range(..=last_view))
-                    .map(|(&id, _)| id)
-                    .find(|&id| {
-                        let source = self.desktop.capture_source(id);
-                        // DMA-BUF copies bypass the readback slot, but still need a live output.
-                        if source
-                            .physical()
-                            .is_some_and(|i| !scanout || !self.desktop.outputs[i].connected)
-                        {
-                            return false;
-                        }
-                        let can_read = screens[source.output()].can_read();
-                        self.control.offscreen_pending(source, can_read)
-                            || can_read
-                                && source.physical().is_none()
-                                && self.controls.pending(source)
-                    });
-                (pending, self.control.pending_window(screens[0].can_read()))
+            let started = Instant::now();
+            let work = if self.stop || gpu.is_some() {
+                Next::Wait(None)
             } else {
-                (None, None)
+                scheduler.next(self, screens, output.as_deref(), active, started, margin)
             };
-            let offscreen = pending_view.is_some() || window.is_some();
-            if let Some(id) = window
-                && (!last_window || pending_view.is_none())
-            {
-                if let Some(copy) =
-                    self.capture_window(id, now, start.elapsed().as_secs_f32(), &callbacks)?
-                {
+            if let Next::Window(id) = work {
+                if let Some(copy) = self.capture_window(id, now, start.elapsed().as_secs_f32())? {
                     if let Some(csv) = &mut self.stats_csv {
                         csv.submit(
                             format_args!("window-{id}"),
@@ -1524,6 +1524,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         )?;
                     }
                     gpu = Some(Submission {
+                        started,
                         deadline: Instant::now() + FRAME_TIMEOUT,
                         copy,
                         lock: None,
@@ -1531,32 +1532,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         measure: None,
                     });
                 }
-                last_offscreen = true;
-                last_window = true;
-            } else if due.is_some() || offscreen {
-                let (viewport, target) = if offscreen {
-                    let id = pending_view.expect("pending offscreen capture");
-                    last_view = id;
-                    last_window = false;
-                    (
-                        id,
-                        self.offscreen_target(
-                            self.desktop.capture_source(id),
-                            self.desktop.views[&id].size,
-                        ),
-                    )
-                } else {
-                    let (i, slot) = due.expect("runnable output");
-                    next_screen = (i + 1) % screens.len();
-                    (
-                        self.desktop.outputs[i].viewport,
-                        Ok(screens[i].targets[slot]),
-                    )
-                };
-                last_offscreen = offscreen;
+            } else if let Next::View { viewport, target } = work {
                 let source = self.desktop.capture_source(viewport);
                 let output_id = source.output();
+                let offscreen = target.is_none();
                 let physical_copy = offscreen && source.physical().is_some();
+                let target = match target {
+                    Some(id) => Ok(id),
+                    None => self.offscreen_target(source, self.desktop.views[&viewport].size),
+                };
                 let plan = plans
                     .entry(viewport)
                     .or_insert_with(|| self.prepare(viewport, now));
@@ -1657,7 +1641,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 });
                 match submission {
                     Ok(false) => {
-                        // Leave callbacks on unchanged surfaces for the next idle dispatch.
+                        self.control.unchanged(&list.surfaces);
+                        screens[output_id].clock.skip();
                         self.desktop.viewport_mut(viewport).reasons = Damage::empty();
                         screens[output_id].dirty = false;
                         if let Some(csv) = &mut self.stats_csv {
@@ -1678,7 +1663,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                             };
                         }
                         let measure = if let Some(stats) = &mut view.stats {
-                            if list.surfaces.callbacks_requested() {
+                            if self
+                                .control
+                                .pending_callbacks(&list.surfaces)
+                                .next()
+                                .is_some()
+                            {
                                 reasons |= Damage::CALLBACK;
                             }
                             if let Some(csv) = &mut self.stats_csv {
@@ -1700,18 +1690,19 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                             self.control.damage_captures(source, !list.next_frame);
                         }
                         if !physical_copy {
-                            self.control.begin_frame(
-                                source,
-                                list.surfaces,
-                                &callbacks.physical,
-                                &callbacks.due,
-                            );
+                            if offscreen {
+                                self.grant_capture(&list.surfaces);
+                            }
+                            self.control.begin_frame(source, list.surfaces);
                         }
                         if !offscreen {
                             screens[output_id].dirty = animate;
-                            next_frame = now + interval;
+                            screens[output_id]
+                                .clock
+                                .submitted(self.renderer.submitted_at() - started);
                         }
                         gpu = Some(Submission {
+                            started,
                             deadline: Instant::now() + FRAME_TIMEOUT,
                             copy,
                             lock: self.control.lock_id(),
@@ -1738,6 +1729,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     }
                 }
             }
+            // Confirm callbacks once, after a successful submission or an unchanged image.
+            let callback_wake = self.callbacks(
+                screens,
+                Instant::now(),
+                preview_interval,
+                active,
+                margin,
+                &scheduler.jobs,
+            );
             // Timings taken by the rendering path are already on the submit row.
             if let Some(csv) = &mut self.stats_csv {
                 for (&id, plan) in &plans {
@@ -1753,12 +1753,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.control.flush()?;
             let now = Instant::now();
             let end = end.filter(|_| !self.stop);
+            let render_wake = match work {
+                Next::Wait(at) => at,
+                _ if gpu.is_none() => Some(now),
+                _ => None,
+            };
             if self.stop && !waiting {
                 return Ok(());
-            }
-            // Re-evaluate other outputs after a skipped image or failed submit.
-            if gpu.is_none() && (offscreen || due.is_some()) {
-                render_wake = Some(now);
             }
             wake_at = [
                 animation_deadline,
@@ -1768,7 +1769,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 pause_deadline,
                 end,
                 self.inputs.iter().filter_map(Input::key_deadline).min(),
-                callbacks.wake,
+                callback_wake,
                 idle,
             ]
             .into_iter()
@@ -1879,6 +1880,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     self.desktop.dirty |= Damage::TREE;
                 }
                 WlEvent::SurfaceCommitted(commit) => {
+                    let response = commit.after_callback.and_then(|sent| {
+                        self.notified
+                            .get_mut(&commit.surface)
+                            .map(|state| (state, sent))
+                    });
                     if let Some(event) = self.desktop.commit(
                         &self.renderer,
                         &mut self.control,
@@ -1887,8 +1893,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     )? {
                         updates.push((0, event));
                     }
+                    if let Some((state, sent)) = response {
+                        state.observe(sent);
+                    }
                 }
                 WlEvent::SurfaceDestroyed(surface) => {
+                    self.notified.remove(&surface);
+                    self.captured.remove(&surface);
                     self.desktop.destroy_surface(&surface);
                     self.controls.surface_destroyed(&surface);
                 }

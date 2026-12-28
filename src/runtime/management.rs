@@ -60,7 +60,12 @@ impl Session {
         {
             return false;
         }
-        let state = wm.management_state(&desktop.view_for(control, id));
+        let mut state = wm.management_state(&desktop.view_for(control, id));
+        state.viewports = desktop
+            .views
+            .iter()
+            .map(|(&id, view)| (id, view.name.clone()))
+            .collect();
         self.publish(wm.palette(), state)
             .inspect_err(|e| eprintln!("axial: management client: {e}"))
             .is_ok()
@@ -322,6 +327,21 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.desktop.blur.set(target.map(WindowId), mode);
                 self.desktop.dirty |= Damage::WM;
                 ids.extend(target);
+            }
+            PlanKind::Session(SessionCommand::WindowPriority(id, priority)) => {
+                if let Some(priority) = priority {
+                    self.desktop
+                        .window_priorities
+                        .insert(WindowId(id), priority);
+                } else {
+                    self.desktop.window_priorities.remove(&WindowId(id));
+                }
+                self.desktop.dirty |= Damage::WM;
+                ids.push(id);
+            }
+            PlanKind::Session(SessionCommand::ViewportPriority(id, priority)) => {
+                self.desktop.viewport_mut(id).priority = priority;
+                self.desktop.dirty |= Damage::WM;
             }
             PlanKind::Session(SessionCommand::Settings) => self.open_settings(state)?,
             PlanKind::Session(SessionCommand::Reload) => self.reload = true,

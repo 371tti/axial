@@ -357,6 +357,7 @@ pub(super) struct Surface {
 }
 
 pub(super) struct Viewport {
+    pub priority: Option<i32>,
     pub stats: Option<Box<crate::stats::Stats>>,
     pub reasons: Damage,
     pub scene: crate::draw::Scene,
@@ -441,6 +442,7 @@ pub(super) struct Desktop {
     x11_ids: HashMap<u32, WindowId>,
     pub x11_popups: Vec<(WlSurface, WlSurface, [i64; 2])>,
     pub blur: BlurSettings,
+    pub window_priorities: HashMap<WindowId, i32>,
     pub imports: HashMap<WeakDmabuf, ImportedTexture>,
     next_id: u64,
     pub surfaces: HashMap<WlSurface, Surface>,
@@ -474,6 +476,7 @@ impl Desktop {
             windows: HashMap::new(),
             roots: HashMap::new(),
             x11_ids: HashMap::new(),
+            window_priorities: HashMap::new(),
             blur: BlurSettings {
                 enabled: true,
                 radius: BlurSettings::DEFAULT_RADIUS,
@@ -522,6 +525,7 @@ impl Desktop {
         style: (&str, axial_management::Palette),
     ) -> Result<Viewport> {
         Ok(Viewport {
+            priority: None,
             style: ViewStyle::new(renderer, self.next_view, &name, icon, style)?,
             icon,
             stats: renderer.timing().map(|_| Box::default()),
@@ -595,6 +599,7 @@ impl Desktop {
         }
         self.x11_popups.retain(|(parent, _, _)| parent != root);
         self.blur.windows.remove(&id);
+        self.window_priorities.remove(&id);
         self.dirty |= Damage::WM;
         Some(id)
     }
@@ -605,6 +610,19 @@ impl Desktop {
 
     pub fn mapped(&self, root: &WlSurface) -> bool {
         root.is_alive() && self.surfaces.contains_key(root)
+    }
+
+    pub fn owning_window(&self, surface: &WlSurface, control: &WaylandControl) -> Option<WindowId> {
+        let root = axial_wl::root_surface(surface.clone());
+        self.id(&root)
+            .or_else(|| self.id(&control.xdg_popup_root(&root)?))
+            .or_else(|| {
+                let (parent, _, _) = self
+                    .x11_popups
+                    .iter()
+                    .find(|(_, popup, _)| *popup == root)?;
+                self.id(parent)
+            })
     }
 
     pub fn id(&self, root: &WlSurface) -> Option<WindowId> {

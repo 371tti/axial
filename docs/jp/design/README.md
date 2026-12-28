@@ -8,8 +8,9 @@
 
 1. [Control v1 の接続](../../../src/runtime/control/socket.rs)では行の長さと構文を検査し、型付きの要求をイベントループに渡す。切断は操作と区別して伝える。[実行時](../../../src/runtime/control.rs)に接続の Seat とロック状態を確認し、対象を指定した操作ではその ID と公開世代も照合する。受信後に対象が変わり得るため、同名の Viewport が残っていても世代が違えば操作を拒否する。
 2. [Desktop](../../../src/desktop.rs) が Window ID と Surface の対応を管理する。[WM](../../../crates/axial-wm/src/api.rs) は呼び出し中だけ Desktop を参照し、配置を更新する。Runtime は WM の要求を順に実行し、再描画の理由は出力ごとにまとめる。
-3. [描画需要の判定](../../../src/runtime/demand.rs)では合成履歴を進めない。描画可能な出力を選び、その時点の Layout と確定済みの SurfaceTree から [DrawList](../../../src/draw.rs) を作る。過去の DrawList を出力ごとにキューに積まない。
+3. [描画需要の判定](../../../src/runtime/demand.rs)では合成履歴を進めない。[出力ごとの時計](../../../src/runtime/schedule.rs)が優先度と提出目標から合成区間を予約する。実行する先頭の 1 件だけ、その時点の Layout と確定済みの SurfaceTree から [DrawList](../../../src/draw.rs) を作る。過去の DrawList を出力ごとにキューに積まない。
 4. [Renderer](../../../crates/axial-renderer/src/frame.rs) が合成の変更を求める。Runtime は同じ変更を描画と画面取得に渡し、[描画命令を記録または再利用](../rendering.md#command-reuse)して直ちに提出する。GPU 完了と物理画面への表示完了は別々に処理する。
+5. [Frame Callback](../frames.md#client-の通知時刻) は提出済み、または画像が変わらなかった Surface の通知可能な要求だけを扱う。通知時刻の配置は合成予定を読み取る。出力の予約も差分の世代も変更しない。
 
 [RD](../remote-desktop.md) と [MCP](../axial-mcp.md) は [axial-desktop](../../../crates/axial-desktop/src/lib.rs) を通して Viewport の取得と Seat への入力を行う。RD のサーバーとクライアントで共有する通信形式と映像処理は [axial-rd](../../../crates/axial-rd/src/lib.rs) に置く。
 

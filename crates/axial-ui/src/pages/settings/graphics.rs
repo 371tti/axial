@@ -5,20 +5,30 @@ use axial_config::{
     display::{DisplayChoice as Connector, DisplayChoices, GpuChoice, Subpixel},
 };
 
+mod scheduling;
+
 pub(super) fn section(draft: Draft) -> Div {
-    let selected = signal(0);
+    #[derive(Clone, Copy, PartialEq)]
+    enum Tab {
+        Layout,
+        Startup,
+        Scheduling,
+    }
+    let selected = signal(Tab::Layout);
     column(16.)
         .child(group(
-            [(0, "Arrange displays"), (1, "GPU and startup")],
+            [
+                (Tab::Layout, "Arrange displays"),
+                (Tab::Startup, "GPU and startup"),
+                (Tab::Scheduling, "Scheduling"),
+            ],
             move |tab| selected.get() == tab,
             move |tab| selected.set(tab),
         ))
-        .child(dyn_view(move || {
-            if selected.get() == 0 {
-                layout::section()
-            } else {
-                startup(draft)
-            }
+        .child(dyn_view(move || match selected.get() {
+            Tab::Layout => layout::section(),
+            Tab::Startup => startup(draft),
+            Tab::Scheduling => scheduling::section(draft),
         }))
 }
 
@@ -154,16 +164,20 @@ fn device_list(draft: Draft, devices: Result<Vec<GpuChoice>, String>) -> Div {
     }))
 }
 
-fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
-    // Rebuild rows only when their order or membership changes.
-    let selected = memo(move || {
+// Rebuild rows only when their order or membership changes.
+fn configured_displays(draft: Draft) -> Memo<Vec<String>> {
+    memo(move || {
         draft
             .get()
             .outputs
             .iter()
             .map(|o| o.connector.clone())
-            .collect::<Vec<_>>()
-    });
+            .collect()
+    })
+}
+
+fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
+    let selected = configured_displays(draft);
     div().child(dyn_view(move || {
         let names = selected.get();
         let mut rows = column(16.);

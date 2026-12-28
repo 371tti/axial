@@ -251,6 +251,7 @@ fn start() -> Result<()> {
         Ok((config, label))
     };
     let (mut config, label) = load(explicit)?;
+    let use_saved_outputs = options.use_saved_outputs();
     let config::Candidate { mut wm, shaders } =
         config::apply(config.clone(), &mut options).map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
@@ -265,7 +266,8 @@ fn start() -> Result<()> {
     options.shaders = shaders;
     runtime::run(wm, options, path.as_deref(), |wm, live| {
         let (next, _) = load(explicit)?;
-        let (mut effective, candidate, mut report) = config::prepare(&config, next, live.shaders)?;
+        let (mut effective, candidate, mut report) =
+            config::prepare(&config, next, live.shaders, use_saved_outputs)?;
         if effective.physical_seats != config.physical_seats
             && !live.plan_physical_seats(&effective.physical_seats)?
         {

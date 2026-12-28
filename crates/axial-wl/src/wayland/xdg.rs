@@ -81,6 +81,13 @@ pub struct Popup {
 }
 
 impl WaylandControl {
+    pub fn xdg_popup_root(&self, surface: &WlSurface) -> Option<WlSurface> {
+        let popup @ PopupKind::Xdg(_) = self.state.popups.find_popup(surface)? else {
+            return None;
+        };
+        find_popup_root_surface(&popup).ok()
+    }
+
     pub fn popup_grab_seat(&self, popup: &Popup) -> Option<&str> {
         self.state.popup_grabs.iter().find_map(|(seat, grab)| {
             (grab.current_grab()?.0 == *popup.surface.wl_surface()).then(|| seat.name())
