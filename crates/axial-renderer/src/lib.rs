@@ -229,6 +229,7 @@ impl RenderTarget {
         Ok(Self {
             image: Rc::new(image),
             scanout_copy: scanout_copy.map(Rc::new),
+            transparent: false,
             readable,
             rotation: Rotation::Normal,
             revision: None,
@@ -247,6 +248,7 @@ impl RenderTarget {
 }
 
 struct RenderTarget {
+    transparent: bool,
     revision: Option<Revision>,
     // Only this image needs to erase its previous diagnostic overlay.
     marks: Vec<DrawItem>,
@@ -343,6 +345,7 @@ pub struct CompletedFrame {
 
 /// Completed GPU buffer. Keep it separate from the next submission until consumed.
 pub struct Readback {
+    transparent: bool,
     rotation: Rotation,
     regions: Region,
     frame_id: u64,
@@ -655,6 +658,13 @@ impl Renderer {
         Ok(id)
     }
 
+    /// A standalone sprite keeps alpha through compositing and SHM readback.
+    pub fn create_transparent_offscreen(&mut self, size: [u32; 2]) -> Result<RenderTargetId> {
+        let id = self.create_offscreen(size)?;
+        self.targets.get_mut(&id).expect("new target").transparent = true;
+        Ok(id)
+    }
+
     pub fn remove_offscreen(&mut self, id: RenderTargetId) {
         assert!(id.is_offscreen() && self.in_flight() != Some(id));
         self.targets.remove(&id);
@@ -955,7 +965,7 @@ impl Renderer {
         }
     }
 
-    /// Borrow the upright composition. Only rotated targets require a copy.
+    /// Borrow opaque upright pixels directly. Rotate or convert alpha when requested.
     pub fn with_readback<T>(
         &mut self,
         frame: Readback,
@@ -972,7 +982,11 @@ impl Renderer {
                     let (part, rest) = pixels.split_at(area.pixels() as usize * 4);
                     pixels = rest;
                     let [x, _, r, _] = area.0;
-                    (area.0, frame.rotation.upright((r - x) as usize, part))
+                    let mut pixels = frame.rotation.upright((r - x) as usize, part);
+                    if frame.transparent {
+                        premultiply_srgb(pixels.to_mut());
+                    }
+                    (area.0, pixels)
                 })
                 .collect();
             consume(frame.frame_id, &parts)
@@ -984,6 +998,33 @@ impl Renderer {
             self.readback_buffers.insert(frame.buffer.len, frame.buffer);
         }
         result
+    }
+}
+
+// Vulkan encodes linear premultiplied RGB into the sRGB target. Wayland ARGB
+// requires premultiplication after the transfer function instead.
+fn premultiply_srgb(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = pixel[3];
+        if alpha == 255 || alpha == 0 {
+            continue;
+        }
+        let a = f32::from(alpha) / 255.;
+        for c in &mut pixel[..3] {
+            let s = f32::from(*c) / 255.;
+            let linear = if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            };
+            let straight = (linear / a).min(1.);
+            let encoded = if straight <= 0.0031308 {
+                straight * 12.92
+            } else {
+                1.055 * straight.powf(1. / 2.4) - 0.055
+            };
+            *c = (encoded * f32::from(alpha)).round() as u8;
+        }
     }
 }
 

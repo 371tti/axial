@@ -1535,7 +1535,9 @@ fn completion_before_the_ping_wins_over_the_watchdog() -> Result<()> {
     let mut gpu = Some(Submission {
         started,
         deadline,
-        copy: rt.control.begin_copy(CaptureSource::Physical(0), false),
+        copy: rt
+            .control
+            .begin_copy(CaptureSource::Physical(0), CapturePass::Display),
         lock: None,
         revoked: false,
         measure: None,
@@ -2655,7 +2657,9 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         Ok(())
     };
     let submit = |rt: &mut Runtime<FixedLayout>, target, front| {
-        let mut copy = rt.control.begin_copy(CaptureSource::Physical(0), false);
+        let mut copy = rt
+            .control
+            .begin_copy(CaptureSource::Physical(0), CapturePass::Display);
         rt.submit_image(&mut copy, target, &list, 0., false, front)
     };
     let [front, back] = TARGETS;
@@ -3101,7 +3105,15 @@ mod readback {
             manager.capture_output(0, &output, &qh, ()).copy(&buffer);
             peer.conn.flush()?;
             server.dispatch()?;
-            let batch = server.begin_copy(source, true);
+            // A full readback slot must leave the request in the queue. When
+            // it becomes free, never satisfy a cursor-free request with a
+            // local screenshot that includes the pointer.
+            let busy = CapturePass::Offscreen { can_read: false };
+            assert!(!server.capture_pending(source, busy, false));
+            assert_eq!(server.begin_copy(source, busy).cursor(), None);
+            let batch = server.begin_copy(source, CapturePass::Offscreen { can_read: true });
+            assert_eq!(batch.cursor(), Some(false));
+            assert!(!batch.can_share_local(CapturePass::Offscreen { can_read: true }));
             Ok((batch, peer, file))
         };
         let (a, mut first, fa) = submit(1)?;

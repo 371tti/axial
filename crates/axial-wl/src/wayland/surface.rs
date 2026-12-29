@@ -904,7 +904,7 @@ impl WaylandControl {
                 self.state.confirm(surface, current);
                 // A copy can confirm the image but cannot claim a monitor's feedback.
                 if !current.feedback.callbacks.is_empty()
-                    && !matches!(source, CaptureSource::Window(_))
+                    && !matches!(source, CaptureSource::Window(_) | CaptureSource::Cursor(_))
                     && (source.physical().is_some() || !self.visible_on_output(surface))
                 {
                     self.frames[output].submitted.push(Submitted {
@@ -917,7 +917,7 @@ impl WaylandControl {
         }
 
         let monitor = match source {
-            CaptureSource::Window(_) => return,
+            CaptureSource::Window(_) | CaptureSource::Cursor(_) => return,
             CaptureSource::Physical(i) => self.state.output_globals[i]
                 .as_ref()
                 .map(|_| self.state.outputs[i].clone()),

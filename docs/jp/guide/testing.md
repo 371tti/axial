@@ -57,6 +57,7 @@ UI だけを変更した場合は `cargo build --locked -p axial-ui` で更新�
 
 | ケース | 確認する内容 |
 | --- | --- |
+| `cursor-session` | 専用 Seat のカーソル取得。入場時の位置とホットスポット、透明背景の ARGB8888 画像、移動時は位置だけの更新、Seat を切り離したときの退場と保留中の取得の破棄 |
 | `explicit-sync` | Acquire の遅延、2 画面からの取得、同じ DMA-BUF の再 Attach、Surface 破棄・切断時の各 Release 点 |
 | `shm-damage` | Viewport ごとの枠色、角丸とカスタム枠の再読み込み、Frame Callback の進行、負座標での 1 px 更新、同一 Commit で両座標系から対角を更新、余白付き SHM 2 枚の交互利用と Release |
 | `mcp-session` | 作業終了・無操作時の解放、同じプロセスでの Seat 再利用、古い観察 ID の拒否 |

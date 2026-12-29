@@ -25,13 +25,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-外部プロトコルの XML 108 ファイルを集計すると、重複を除いて **134 / 277 種類**のインターフェースに対応している。下表は同じ識別子を XML ごとに数える。[Axial の設定用プロトコル](#axial-settings-v1) は別枠で扱う。
+外部プロトコルの XML 108 ファイルを集計すると、重複を除いて **135 / 277 種類**のインターフェースに対応している。下表は同じ識別子を XML ごとに数える。[Axial の設定用プロトコル](#axial-settings-v1) は別枠で扱う。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 20 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 45 / 76 |
+| [Staging](#staging) | 31 | 46 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -442,12 +442,12 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-image-copy-capture-v1
 
-[取得元](#ext-image-capture-source-v1) へのアクセスを認めた Portal と Viewport 専用接続に公開。XRGB8888 の SHM に加え、GPU が対応する場合は XRGB8888 の DMA-BUF にも転送できる。取得元と同じ寸法と、Axial が通知した modifier を指定する。`paint_cursors` でカーソルを映像に含められる。
+[取得元](#ext-image-capture-source-v1) へのアクセスを認めた Portal と Viewport 専用接続に公開。通常の映像は XRGB8888 の SHM に加え、GPU が対応する場合は XRGB8888 の DMA-BUF にも転送できる。取得元と同じ寸法と、Axial が通知した modifier を指定する。`paint_cursors` でカーソルを映像に含められる。
 
 - [x] `ext_image_copy_capture_manager_v1` 画像コピー方式のキャプチャを開始する機能を提供する。
 - [x] `ext_image_copy_capture_session_v1` 画像キャプチャセッションを管理する。
 - [x] `ext_image_copy_capture_frame_v1` キャプチャした1フレームの取得と状態を扱う。
-- [ ] `ext_image_copy_capture_cursor_session_v1` カーソル単独の配信は未対応。`get_capture_session` で作成したセッションに直ちに `stopped` を返す。
+- [x] `ext_image_copy_capture_cursor_session_v1` 選択した `wl_pointer` の [カーソルを単独で取得](wayland.md#カーソル単独の取得) する。位置をイベントで、透過画像を ARGB8888 の SHM で受け取る。移動だけでは画像を再送しない。
 
 <details>
 <summary>要求とイベント</summary>

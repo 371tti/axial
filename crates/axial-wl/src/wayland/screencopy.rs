@@ -1,5 +1,7 @@
 //! Authorized viewport and toplevel capture into client-supplied SHM or DMA-BUF storage.
+mod pointer;
 mod wlr;
+pub use pointer::CursorImage;
 
 use super::{ClientState, DmabufContent, ProtocolState, WaylandControl};
 use axial_core::damage::{Changes, Revision};
@@ -56,6 +58,8 @@ use std::{
 #[derive(Default)]
 pub(super) struct Copies {
     enabled: bool,
+    cursors: HashMap<CaptureSource, pointer::Stream>,
+    refresh_cursors: bool,
     outputs_locked: bool,
     pub portal: bool,
     trace: bool,
@@ -88,9 +92,12 @@ struct CaptureTarget {
 impl Copies {
     fn constraints(&self, session: &Session, source: CaptureSource) {
         let [w, h] = self.targets[&source].size;
+        if w == 0 {
+            return;
+        } // Paused until the pointer first intersects the source.
         session.buffer_size(w, h);
-        session.shm_format(Format::Xrgb8888);
-        if !self.modifiers.is_empty() {
+        session.shm_format(source.shm_format());
+        if !source.is_cursor() && !self.modifiers.is_empty() {
             if let Some(device) = self.device {
                 session.dmabuf_device(device.to_ne_bytes().to_vec());
             }
@@ -102,6 +109,24 @@ impl Copies {
             session.dmabuf_format(Fourcc::Xrgb8888 as u32, modifiers);
         }
         session.done();
+    }
+
+    fn resize(&mut self, source: CaptureSource, size: [u32; 2]) {
+        let target = self.targets.entry(source).or_default();
+        if target.size == size {
+            return;
+        }
+        target.size = size;
+        if let Some(sessions) = self.sessions.get(&source) {
+            for session in sessions {
+                self.constraints(session, source);
+            }
+        }
+        for req in self.pending.extract_if(.., |r| r.viewport == source) {
+            if req.frame.is_alive() {
+                req.frame.failed(frame::FailureReason::BufferConstraints);
+            }
+        }
     }
 
     pub fn publish(
@@ -138,7 +163,7 @@ impl Copies {
         if request.destination.is_none() {
             let size = request.region().size;
             let valid = with_buffer_contents(&request.buffer, |_, _, data| {
-                data.format == Format::Xrgb8888
+                data.format == request.viewport.shm_format()
                     && data.width == size.w
                     && data.height == size.h
                     && (matches!(*request.frame, CopyFrame::Ext(..)) || data.stride == size.w * 4)
@@ -170,12 +195,14 @@ pub enum CaptureSource {
     Physical(usize),
     Virtual(usize),
     Window(u64),
+    Cursor(u64),
 }
 
 type SourceBinding = Option<(CaptureSource, std::sync::Weak<()>)>;
 
 impl ProtocolState {
     pub(super) fn stop_source(&mut self, source: CaptureSource) {
+        self.stop_cursors(source);
         let Some(target) = self.copies.targets.remove(&source) else {
             return;
         };
@@ -231,10 +258,22 @@ impl ProtocolState {
 }
 
 impl CaptureSource {
+    pub fn is_cursor(self) -> bool {
+        matches!(self, Self::Cursor(_))
+    }
+
+    fn shm_format(self) -> Format {
+        if self.is_cursor() {
+            Format::Argb8888
+        } else {
+            Format::Xrgb8888
+        }
+    }
+
     pub fn physical(self) -> Option<usize> {
         match self {
             Self::Physical(i) => Some(i),
-            Self::Virtual(_) | Self::Window(_) => None,
+            Self::Virtual(_) | Self::Window(_) | Self::Cursor(_) => None,
         }
     }
 
@@ -356,12 +395,33 @@ impl CopyRequest {
         self.frame.is_alive()
             && (self.frame.dirty()
                 || (self.destination.is_none()
-                    && !matches!(self.viewport, CaptureSource::Window(_))
+                    && matches!(
+                        self.viewport,
+                        CaptureSource::Physical(_) | CaptureSource::Virtual(_)
+                    )
                     && !self.update.buffer.is_empty()))
     }
 
-    fn readback(&self, source: CaptureSource) -> bool {
-        self.viewport == source && self.destination.is_none() && self.ready_to_copy()
+    fn eligible(&self, pass: CapturePass) -> bool {
+        pass.accepts(self.viewport, self.cursor, self.destination.is_some()) && self.ready_to_copy()
+    }
+}
+
+/// The scheduler and the submission point must agree about the readback slot.
+/// Only a full physical image with cursors can ride the display submission.
+#[derive(Clone, Copy)]
+pub enum CapturePass {
+    Display,
+    Offscreen { can_read: bool },
+}
+
+impl CapturePass {
+    fn accepts(self, source: CaptureSource, cursor: bool, dma: bool) -> bool {
+        let display = source.physical().is_some() && cursor && !dma;
+        match self {
+            Self::Display => display,
+            Self::Offscreen { can_read } => !display && (dma || can_read),
+        }
     }
 }
 
@@ -476,69 +536,60 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
-                let viewport = source
-                    .data::<SourceBinding>()
-                    .expect("capture source has a binding")
-                    .clone();
-                let session = init.init(
+                state.new_capture(
+                    init,
                     session,
-                    Capture {
-                        cursor: options.contains(manager::Options::PaintCursors),
-                        viewport: viewport.clone(),
-                        current: Mutex::default(),
-                        progress: Progress::new(),
-                    },
+                    binding(&source),
+                    options.contains(manager::Options::PaintCursors),
+                    Progress::new(),
                 );
-                let Some((viewport, _)) = viewport.filter(|(v, g)| state.current_source(*v, g))
-                else {
-                    session.stopped();
-                    return;
-                };
-                state.copies.constraints(&session, viewport);
-                state
-                    .copies
-                    .sessions
-                    .entry(viewport)
-                    .or_default()
-                    .push(session);
             }
-            manager::Request::CreatePointerCursorSession { session, .. } => {
-                init.init(session, Mutex::new(false));
+            manager::Request::CreatePointerCursorSession {
+                session,
+                source,
+                pointer,
+            } => {
+                state.new_cursor(init, session, binding(&source), pointer);
             }
             _ => {}
         }
     }
 }
-impl Dispatch<Cursor, Mutex<bool>> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        cursor: &Cursor,
-        req: cursor::Request,
-        used: &Mutex<bool>,
-        _: &DisplayHandle,
+
+fn binding(source: &Source) -> SourceBinding {
+    source
+        .data::<SourceBinding>()
+        .expect("capture source has a binding")
+        .clone()
+}
+
+impl ProtocolState {
+    fn new_capture(
+        &mut self,
         init: &mut DataInit<'_, Self>,
+        session: New<Session>,
+        viewport: SourceBinding,
+        cursor: bool,
+        progress: Arc<Progress>,
     ) {
-        if let cursor::Request::GetCaptureSession { session } = req {
-            let session = init.init(
-                session,
-                Capture {
-                    viewport: None,
-                    cursor: false,
-                    current: Mutex::default(),
-                    progress: Progress::new(),
-                },
-            );
-            if std::mem::replace(
-                &mut *used.lock().expect("shared state mutex is not poisoned"),
-                true,
-            ) {
-                cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
-            }
+        let session = init.init(
+            session,
+            Capture {
+                cursor,
+                viewport: viewport.clone(),
+                current: Mutex::default(),
+                progress,
+            },
+        );
+        let Some((id, _)) = viewport.filter(|(v, g)| self.current_source(*v, g)) else {
             session.stopped();
-        }
+            return;
+        };
+        self.copies.constraints(&session, id);
+        self.copies.sessions.entry(id).or_default().push(session);
     }
 }
+
 impl Dispatch<Session, Capture> for ProtocolState {
     fn destroyed(
         state: &mut Self,
@@ -587,6 +638,18 @@ impl Dispatch<Session, Capture> for ProtocolState {
     }
 }
 impl Dispatch<Frame, FrameData> for ProtocolState {
+    fn destroyed(
+        state: &mut Self,
+        _: smithay::reexports::wayland_server::backend::ClientId,
+        frame: &Frame,
+        _: &FrameData,
+    ) {
+        state
+            .copies
+            .pending
+            .retain(|r| !matches!(&*r.frame, CopyFrame::Ext(f, _) if f == frame));
+    }
+
     fn request(
         state: &mut Self,
         _: &Client,
@@ -646,7 +709,8 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
                     let format = dma.format();
                     let [w, h] = size;
-                    if format.code != Fourcc::Xrgb8888
+                    if viewport.is_cursor()
+                        || format.code != Fourcc::Xrgb8888
                         || !state.copies.modifiers.contains(&format.modifier.into())
                         || dma.size().w != w as i32
                         || dma.size().h != h as i32
@@ -721,40 +785,21 @@ impl WaylandControl {
         };
         mapped.list.user_data().insert_if_missing(|| id);
         let source = CaptureSource::Window(id);
-        let copies = &mut self.state.copies;
-        let target = copies
-            .targets
-            .entry(source)
-            .or_insert_with(|| CaptureTarget {
-                size,
-                ..Default::default()
-            });
-        if target.size != size {
-            target.size = size;
-            if let Some(sessions) = copies.sessions.get(&source) {
-                for session in sessions {
-                    copies.constraints(session, source);
-                }
-            }
-            for req in copies.pending.extract_if(.., |r| r.viewport == source) {
-                req.frame.failed(frame::FailureReason::BufferConstraints);
-            }
-        }
+        self.state.copies.resize(source, size);
     }
 
-    pub fn pending_window(&self, shm_available: bool) -> Option<u64> {
+    pub fn pending_capture(&self, can_read: bool) -> Option<CaptureSource> {
         self.state
             .copies
             .pending
             .iter()
-            .find_map(|r| match r.viewport {
-                CaptureSource::Window(id)
-                    if r.ready_to_copy() && (r.destination.is_some() || shm_available) =>
-                {
-                    Some(id)
-                }
-                _ => None,
+            .find(|r| {
+                matches!(
+                    r.viewport,
+                    CaptureSource::Window(_) | CaptureSource::Cursor(_)
+                ) && r.eligible(CapturePass::Offscreen { can_read })
             })
+            .map(|r| r.viewport)
     }
 
     /// A new publication (including unlock or reconnect) invalidates prior input.
@@ -860,59 +905,54 @@ impl WaylandControl {
         })
     }
 
-    pub fn offscreen_pending(&self, source: CaptureSource, can_read: bool) -> bool {
-        self.state.copies.pending.iter().any(|r| {
-            r.viewport == source
-                && r.ready_to_copy()
-                && (r.destination.is_some()
-                    || can_read && !(r.cursor && source.physical().is_some()))
-        })
-    }
-
-    pub fn scanout_pending(&self, index: usize) -> bool {
-        self.state
-            .copies
-            .pending
-            .iter()
-            .any(|r| r.cursor && r.readback(CaptureSource::Physical(index)))
-    }
-
-    // Called once after scheduling. The single GPU submission owns at most one
-    // DMA-BUF destination. Readbacks may share pixels only with matching cursors.
-    pub fn begin_copy(&mut self, source: CaptureSource, offscreen: bool) -> CopyBatch {
-        let copies = &mut self.state.copies;
-        let mut requests = Vec::new();
-        if offscreen
-            && let Some(index) = copies
+    pub fn capture_pending(&self, source: CaptureSource, pass: CapturePass, local: bool) -> bool {
+        (local && pass.accepts(source, true, false))
+            || self
+                .state
+                .copies
                 .pending
                 .iter()
-                .position(|r| r.viewport == source && r.destination.is_some() && r.ready_to_copy())
+                .any(|r| r.viewport == source && r.eligible(pass))
+    }
+
+    // Serve the oldest eligible request. DMA-BUF takes one destination, SHM
+    // recipients with matching cursor settings can share a readback.
+    pub fn begin_copy(&mut self, source: CaptureSource, pass: CapturePass) -> CopyBatch {
+        let copies = &mut self.state.copies;
+        let mut requests = Vec::new();
+        if let Some(index) = copies
+            .pending
+            .iter()
+            .position(|r| r.viewport == source && r.eligible(pass))
         {
-            let req = copies.pending.remove(index);
-            copies
+            let first = copies.pending.remove(index);
+            if let Some(stream) = copies.cursors.get(&source) {
+                stream.begin_copy();
+            }
+            let target = copies
                 .targets
                 .get_mut(&source)
-                .expect("published DMA source")
-                .dma = Rc::downgrade(&req.frame);
-            requests.push(req);
-        } else {
-            let mut cursor = source.physical().map(|_| !offscreen);
-            requests.extend(copies.pending.extract_if(.., |r| {
-                r.readback(source) && *cursor.get_or_insert(r.cursor) == r.cursor
-            }));
-            if !requests.is_empty() {
-                let target = copies
-                    .targets
-                    .get_mut(&source)
-                    .expect("published SHM source");
+                .expect("published capture source");
+            let dma = first.destination.is_some();
+            let cursor = first.cursor;
+            requests.push(first);
+            if dma {
+                target.dma = Rc::downgrade(&requests[0].frame);
+            } else {
+                requests.extend(copies.pending.extract_if(index.., |r| {
+                    r.viewport == source
+                        && r.destination.is_none()
+                        && r.cursor == cursor
+                        && r.ready_to_copy()
+                }));
                 target.readbacks.retain(|f| f.strong_count() != 0);
                 target
                     .readbacks
                     .extend(requests.iter().map(|req| Rc::downgrade(&req.frame)));
             }
-        }
-        for req in &requests {
-            req.frame.set_dirty(false);
+            for req in &requests {
+                req.frame.set_dirty(false);
+            }
         }
         CopyBatch { source, requests }
     }
@@ -921,6 +961,12 @@ impl WaylandControl {
 impl CopyBatch {
     pub fn source(&self) -> CaptureSource {
         self.source
+    }
+
+    pub fn can_share_local(&self, pass: CapturePass) -> bool {
+        pass.accepts(self.source, true, false)
+            && self.gpu_destination().is_none()
+            && self.cursor() != Some(false)
     }
 
     pub fn cursor(&self) -> Option<bool> {

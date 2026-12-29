@@ -25,13 +25,13 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **134 of 277 distinct interfaces** across 108 external XML files. The table counts each interface once per XML file. [Axial’s private settings protocol](#axial-settings-v1) is listed separately.
+Axial implements **135 of 277 distinct interfaces** across 108 external XML files. The table counts each interface once per XML file. [Axial’s private settings protocol](#axial-settings-v1) is listed separately.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
 | [Core](#core) | 1 | 20 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 45 / 76 |
+| [Staging](#staging) | 31 | 46 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -442,12 +442,12 @@ An authorized portal may select a viewport or toplevel. Connections scoped to a 
 
 ### ext-image-copy-capture-v1
 
-Available to the authorized portal and to [viewport capture connections](#ext-image-capture-source-v1). Axial accepts XRGB8888 SHM buffers. When the GPU supports capture modifiers, it also accepts XRGB8888 DMA-BUFs matching the source dimensions and an advertised modifier. Set `paint_cursors` to include cursors in the frames.
+Available to the authorized portal and to [viewport capture connections](#ext-image-capture-source-v1). For regular frames, Axial accepts XRGB8888 SHM buffers. When the GPU supports capture modifiers, it also accepts XRGB8888 DMA-BUFs matching the source dimensions and an advertised modifier. Set `paint_cursors` to include cursors in the frames.
 
 - [x] `ext_image_copy_capture_manager_v1` Start an image copy capture.
 - [x] `ext_image_copy_capture_session_v1` Manage a capture session.
 - [x] `ext_image_copy_capture_frame_v1` Acquire a frame and report its status.
-- [ ] `ext_image_copy_capture_cursor_session_v1` Separate cursor streams are unavailable. The session created by `get_capture_session` immediately receives `stopped`.
+- [x] `ext_image_copy_capture_cursor_session_v1` [Capture the cursor separately](wayland.md#separate-cursor-capture) for a selected `wl_pointer`. Receive position events and a cursor image with transparency in ARGB8888 SHM. Motion alone sends no new image.
 
 <details>
 <summary>Requests and events</summary>

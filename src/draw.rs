@@ -50,6 +50,11 @@ impl CursorMotion {
         });
     }
 
+    pub fn project_point(point: [f64; 2], source: Camera, observer: Camera) -> [f64; 2] {
+        let origin = observer.screen_position(source.origin, source.fractional_offset);
+        [0, 1].map(|i| origin[i] + point[i] * observer.scale / source.scale)
+    }
+
     pub fn project(
         self,
         now: Instant,
@@ -57,11 +62,8 @@ impl CursorMotion {
         observer: Camera,
         size: [u32; 2],
     ) -> ([f64; 2], bool) {
-        let origin = observer.screen_position(source.origin, source.fractional_offset);
-        let project =
-            |point: [f64; 2]| [0, 1].map(|i| origin[i] + point[i] * observer.scale / source.scale);
-        let current = project(self.at(now));
-        let end = project(self.to);
+        let current = Self::project_point(self.at(now), source, observer);
+        let end = Self::project_point(self.to, source, observer);
         // An off-screen cursor can enter the view before reaching its target.
         let moving = current != end
             && (0..2).all(|i| {
@@ -983,6 +985,122 @@ impl Desktop {
         list
     }
 
+    fn cursor_items(
+        &self,
+        list: &mut DrawList,
+        cursor: &Cursor<'_>,
+        pointer: [f64; 2],
+        extent: Option<[u32; 2]>,
+    ) -> Result<()> {
+        match cursor.image {
+            CursorImageStatus::Hidden => return Ok(()),
+            CursorImageStatus::Named(icon) => list.items.push(cursor.sprites.item(*icon, pointer)),
+            CursorImageStatus::Surface(root) => {
+                let hotspot = with_states(root, |states| {
+                    states
+                        .data_map
+                        .get::<CursorImageSurfaceData>()
+                        .expect("cursor surface has cursor image state")
+                        .lock()
+                        .expect("Wayland surface state lock is not poisoned")
+                        .hotspot
+                });
+                let mut result = Ok(());
+                self.tree(
+                    root,
+                    [-i64::from(hotspot.x), -i64::from(hotspot.y)],
+                    |surface, content, local, _| {
+                        let rect = Projection {
+                            position: pointer,
+                            scale: [1.; 2],
+                        }
+                        .offset(local)
+                        .rect(content.size.map(f64::from));
+                        let Some(extent) = extent else {
+                            list.surface(surface, content, rect.map(|p| p as f32));
+                            return false;
+                        };
+                        match visible_rect(rect, 1., Effect::default(), extent) {
+                            Ok(Some(rect)) => {
+                                list.surface(surface, content, rect);
+                            }
+                            Ok(None) => {}
+                            Err(e) => result = Err(e),
+                        }
+                        result.is_err()
+                    },
+                );
+                result?;
+            }
+        }
+        Ok(())
+    }
+
+    // Keep the complete sprite, including the part beyond the capture boundary.
+    // Normalizing to image coordinates makes motion independent of texture damage.
+    pub fn cursor_image(
+        &self,
+        cursor: Cursor<'_>,
+        extent: [u32; 2],
+    ) -> Result<Option<(axial_wl::CursorImage, DrawList)>> {
+        let position = cursor.position.map(|p| p.floor() as i32);
+        let mut list = DrawList::default();
+        self.cursor_items(&mut list, &cursor, [0.; 2], None)?;
+        if list.items.is_empty() {
+            return Ok(None);
+        }
+        let mut min = [i64::MAX; 2];
+        let mut max = [i64::MIN; 2];
+        for item in &list.items {
+            for i in 0..2 {
+                let origin = i64::from(i32::try_from(item.rect[i] as i64)?);
+                min[i] = min[i].min(origin);
+                max[i] = max[i].max(origin + item.rect[i + 2] as i64);
+            }
+        }
+        if (0..2).any(|i| {
+            max[i] + i64::from(position[i]) <= 0
+                || min[i] + i64::from(position[i]) >= i64::from(extent[i])
+        }) {
+            return Ok(None);
+        }
+        let size = [
+            u32::try_from(max[0] - min[0])?,
+            u32::try_from(max[1] - min[1])?,
+        ];
+        let hotspot = [i32::try_from(-min[0])?, i32::try_from(-min[1])?];
+        for item in &mut list.items {
+            item.rect[0] += hotspot[0] as f32;
+            item.rect[1] += hotspot[1] as f32;
+        }
+        list.items.reverse();
+        Ok(Some((
+            axial_wl::CursorImage {
+                position,
+                hotspot,
+                size,
+            },
+            list,
+        )))
+    }
+
+    pub fn window_pointer(&self, id: WindowId, hit: &Hit) -> Option<([f64; 2], [u32; 2])> {
+        if hit.window != Some(id) {
+            return None;
+        }
+        let root = self.windows().get(&id)?.wl_surface();
+        let g = self.geometry(root)?;
+        let mut result = None;
+        self.tree(root, [-g.x0, -g.y0], |surface, _, local, _| {
+            if *surface != hit.surface {
+                return false;
+            }
+            result = Some(([0, 1].map(|i| local[i] as f64 + hit.local[i]), g.size()));
+            true
+        });
+        result
+    }
+
     fn draw_cursors<'a>(
         &self,
         list: &mut DrawList,
@@ -991,50 +1109,11 @@ impl Desktop {
     ) -> Result<()> {
         let first = list.items.len();
         list.cursor_start = Some(first);
-        let effect = Effect::default();
         let mut tags = Vec::new();
         for cursor in cursors {
             let start = list.items.len();
             let pointer = cursor.position.map(f64::floor);
-            match cursor.image {
-                CursorImageStatus::Hidden => continue,
-                CursorImageStatus::Named(icon) => {
-                    list.items.push(cursor.sprites.item(*icon, pointer))
-                }
-                CursorImageStatus::Surface(root) => {
-                    let hotspot = with_states(root, |states| {
-                        states
-                            .data_map
-                            .get::<CursorImageSurfaceData>()
-                            .expect("cursor surface has cursor image state")
-                            .lock()
-                            .expect("Wayland surface state lock is not poisoned")
-                            .hotspot
-                    });
-                    let mut result = Ok(());
-                    self.tree(
-                        root,
-                        [-i64::from(hotspot.x), -i64::from(hotspot.y)],
-                        |surface, content, local, _| {
-                            let rect = Projection {
-                                position: pointer,
-                                scale: [1.; 2],
-                            }
-                            .offset(local)
-                            .rect(content.size.map(f64::from));
-                            match visible_rect(rect, 1., effect, extent) {
-                                Ok(Some(rect)) => {
-                                    list.surface(surface, content, rect);
-                                }
-                                Ok(None) => {}
-                                Err(e) => result = Err(e),
-                            }
-                            result.is_err()
-                        },
-                    );
-                    result?;
-                }
-            }
+            self.cursor_items(list, &cursor, pointer, Some(extent))?;
             if list.items.len() > start
                 && let Some(texture) = cursor.tag
                 && let Some(item) = cursor.sprites.tag(texture, pointer, extent, &tags)

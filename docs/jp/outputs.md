@@ -122,6 +122,10 @@ Runtime に実画面・仮想画面で共通の取得処理を設ける。公開
 
 外部公開には既存の [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) と [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) を優先する。許可された `wl_output` から取得元を選び、クライアントが提示した `wl_buffer` へ転送する。DMA-BUF は書き込み可能な形式・modifier の組だけを通知する。同じ機能のために独自プロトコルを追加しない。
 
+[カーソル単独の取得](wayland.md#カーソル単独の取得)では、別 Viewport のポインターも入力時の座標を投影する。画像は乗算済みアルファの ARGB8888 SHM に転送し、範囲外や非表示の間は転送を休止する。RD の映像には引き続きカーソルを含め、MCP の観察画像には含めない。
+
+[取得経路の選択](../../crates/axial-wl/src/wayland/screencopy.rs)は、描画予定を決めるときと実際に要求を取り出すときで共通にする。実画面と同じカーソル付きの CPU 読み戻しは表示用の合成結果を共有できる。別画像が必要なときは、読み戻し枠が空いた SHM 要求と、この枠を使わない DMA-BUF 要求から、取得元ごとに処理できる最古の要求を選ぶ。カーソルの有無が異なる要求はまとめない。
+
 `--screencopy` 有効時、通常のソケットに接続した `/usr/bin/grim` には `wlr-screencopy` v1 とロックされていない物理出力を公開する。結合時に重ならないよう各出力の論理位置を通知する。独立 Viewport と個別 Window は含めない。
 
 単一 Viewport の取得専用接続では、スクリーンショット用に `wlr-screencopy` v1 も公開する。カーソルの有無を指定でき、指定矩形を Viewport 内に切り詰めて XRGB8888 SHM に転送する。取得元の世代を検証し、物理画面のロックや切断をまたいで古い要求を再利用しない。Portal には出力・Window ともに上記の ext 系プロトコルを公開する。

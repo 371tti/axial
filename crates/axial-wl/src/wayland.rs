@@ -73,7 +73,7 @@ pub use xdg::{icon::ToplevelIcon, root_surface};
 pub use dmabuf::DmabufContent;
 pub use layer::accepts_layer_input;
 use routing::Target;
-pub use screencopy::{CaptureSource, CopyBatch};
+pub use screencopy::{CapturePass, CaptureSource, CopyBatch, CursorImage};
 pub use shm::{ShmContent, ShmFormat};
 pub use surface::{BufferUpdate, FrameSurfaces, SurfaceCommit, surface_position};
 

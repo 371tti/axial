@@ -122,6 +122,10 @@ Core provides common capture processing for physical and virtual displays. The p
 
 Prefer the existing [ext-image-capture-source-v1](https://wayland.app/protocols/ext-image-capture-source-v1) and [ext-image-copy-capture-v1](https://wayland.app/protocols/ext-image-copy-capture-v1) for external access. Select a capture source from permitted `wl_output`s and copy to a client-provided `wl_buffer`. For DMA-BUF, advertise only writable Format/Modifier pairs. Do not add a custom protocol for the same capability.
 
+[Separate cursor capture](wayland.md#separate-cursor-capture) projects the actual input coordinates even across Viewports. Images use premultiplied ARGB8888 SHM. Delivery pauses while the cursor is hidden or outside the source. RD continues to embed cursors in video. MCP excludes them from observations.
+
+Scheduling and submission share the [capture selection rules](../../crates/axial-wl/src/wayland/screencopy.rs). A CPU readback with the same cursors as a physical display can share its composition. For a separate image, select the oldest eligible request per source. SHM requires a free readback slot. DMA-BUF can proceed while that slot is busy. Only requests with the same cursor setting can share pixels.
+
 With `--screencopy`, `/usr/bin/grim` on the regular socket sees `wlr-screencopy` v1 and unlocked physical outputs at their logical positions for combined screenshots. Exclude independent Viewports and individual Windows.
 
 Single-viewport capture connections also expose `wlr-screencopy` v1 for screenshots. Clip requested regions to the viewport and copy to XRGB8888 SHM with optional cursors. Check the source generation so earlier requests cannot survive a physical screen lock or disconnection. The portal uses the ext protocols for both output and window capture.

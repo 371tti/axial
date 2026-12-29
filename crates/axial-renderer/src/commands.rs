@@ -396,6 +396,7 @@ impl Renderer {
         let (readback, destination) = match copy {
             Some(CopyTo::Host(buffer, regions)) => (
                 Some(Readback {
+                    transparent: target.transparent,
                     buffer,
                     regions,
                     rotation: target.rotation,
@@ -756,7 +757,7 @@ impl Renderer {
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(vk::ClearValue {
                     color: vk::ClearColorValue {
-                        float32: [0.0, 0.0, 0.0, 1.0],
+                        float32: [0.0, 0.0, 0.0, if target.transparent { 0. } else { 1. }],
                     },
                 });
             let rendering = vk::RenderingInfo::default()

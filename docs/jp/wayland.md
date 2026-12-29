@@ -219,3 +219,9 @@ Shell の自動ロックや消灯には [ext-idle-notify-v1](https://wayland.app
 - Seat ごとに Wayland の Keyboard、Pointer、Focus、Grab、Serial、押下中のキー・ボタン、カーソルを分離する。切断時は押下を解放する。物理 Seat の取得用接続から入力を受け付けない。
 - 1 Seat につき 1 接続、未処理要求は 1 件。入出力待ちは接続側で行い、EventLoop にコマンドと応答先だけを渡す。キャプチャ連続要求と通常描画の両方に実行機会を与える。
 - [Control API](api/control.md) に操作とデータ形式を定める。[安定性](api.md)は機能ごとに区別する。
+
+### カーソル単独の取得
+
+許可済みの [取得元](wayland-api.md#ext-image-capture-source-v1) と追跡する `wl_pointer` を `create_pointer_cursor_session` に指定する。`ext_image_copy_capture_cursor_session_v1` はカーソルの出入りを `enter` と `leave`、取得元内の位置を `position` で通知する。移動だけでは画像を再送しない。
+
+透過画像は `get_capture_session` で作るセッションを使い、ARGB8888 の SHM に受け取る。`hotspot` は次の `ready` で届く画像内の基準点を示す。同じカーソルセッションに対する 2 回目の `get_capture_session` は `duplicate_session` エラーとなる。取得元がなくなると画像セッションに `stopped` を送る。

@@ -1,4 +1,5 @@
 //! A small Wayland client for events that cannot be inferred from a screenshot.
+mod cursor;
 mod damage;
 mod sync;
 use std::{
@@ -37,6 +38,7 @@ struct Client {
     callbacks: usize,
     node: Option<u64>,
     seats: HashMap<u32, String>,
+    cursor: cursor::State,
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for Client {
@@ -138,6 +140,9 @@ fn main() -> Result<()> {
     let qh = queue.handle();
     let mut client = Client::default();
     let mode = std::env::args().nth(1).ok_or("expected a scenario")?;
+    if mode == "cursor" {
+        return cursor::exercise(&globals, queue, &mut client);
+    }
     let version = match mode.as_str() {
         "sync" | "disconnect" => 7,
         _ => 4,

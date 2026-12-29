@@ -57,6 +57,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 
 | Case | What it checks |
 | --- | --- |
+| `cursor-session` | Capture a dedicated seat’s cursor. Check the initial position and hotspot, an ARGB8888 image with a transparent background, position-only updates on movement, leave on detach and cancellation of a pending frame |
 | `explicit-sync` | Delayed acquire, capture from two views, reattaching the same DMA-BUF, and each release point on surface destruction and disconnect |
 | `shm-damage` | Per-Viewport border colors, live changes to corner radius and custom borders, frame callback progress, single-pixel updates at negative World coordinates, opposite corners updated in both coordinate spaces in one commit, alternating two padded SHM buffers and waiting for release |
 | `mcp-session` | Cleanup on finish and idle expiry, seat reuse in the same process and rejection of stale observation IDs |

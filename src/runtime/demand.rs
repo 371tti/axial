@@ -99,8 +99,9 @@ pub(super) type Plans = HashMap<usize, Prepared>;
 
 impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     pub(super) fn scanout_pending(&self, output: usize) -> bool {
-        self.controls.pending(CaptureSource::Physical(output))
-            || self.control.scanout_pending(output)
+        let source = CaptureSource::Physical(output);
+        self.control
+            .capture_pending(source, CapturePass::Display, self.controls.pending(source))
     }
 
     pub(super) fn prepare(&self, id: usize, now: Instant) -> Prepared {
@@ -490,7 +491,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
 #[derive(Clone, Copy)]
 pub(super) enum Next {
     Wait(Option<Instant>),
-    Window(u64),
+    Capture(CaptureSource),
     View {
         viewport: usize,
         target: Option<RenderTargetId>,
@@ -503,7 +504,7 @@ pub(super) struct Schedule {
     last_view: usize,
     last_offscreen: bool,
     capture_due: Option<Instant>,
-    last_window: bool,
+    last_capture: bool,
     pub jobs: Vec<schedule::Slot>,
     pub capture: schedule::Estimate,
 }
@@ -580,7 +581,7 @@ impl Schedule {
             if can_start && (!self.last_offscreen || first.is_none_or(|s| s.start() > now)) {
                 self.capture_due = None;
                 self.last_offscreen = true;
-                self.last_window = matches!(work, Next::Window(_));
+                self.last_capture = matches!(work, Next::Capture(_));
                 if let Next::View { viewport, .. } = work {
                     self.last_view = viewport;
                 }
@@ -613,9 +614,9 @@ impl Schedule {
         screens: &[Screen],
         active: bool,
     ) -> Option<Next> {
-        let window = rt.control.pending_window(screens[0].can_read());
+        let capture = rt.control.pending_capture(screens[0].can_read());
         let views = &rt.desktop.views;
-        if (self.last_window || window.is_none())
+        if (self.last_capture || capture.is_none())
             && let Some((&viewport, _)) = views
                 .range(self.last_view + 1..)
                 .chain(views.range(..=self.last_view))
@@ -630,8 +631,11 @@ impl Schedule {
                         return false;
                     }
                     let can_read = screens[source.output()].can_read();
-                    rt.control.offscreen_pending(source, can_read)
-                        || can_read && source.physical().is_none() && rt.controls.pending(source)
+                    rt.control.capture_pending(
+                        source,
+                        CapturePass::Offscreen { can_read },
+                        rt.controls.pending(source),
+                    )
                 })
         {
             return Some(Next::View {
@@ -639,7 +643,7 @@ impl Schedule {
                 target: None,
             });
         }
-        window.map(Next::Window)
+        capture.map(Next::Capture)
     }
 }
 

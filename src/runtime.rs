@@ -15,8 +15,8 @@ use axial_renderer::{
     SubmissionTime, is_device_lost,
 };
 use axial_wl::{
-    CaptureSource, CopyBatch, Decorations, KeyboardConfig, KmsOutput, OutputMode, Toplevel,
-    ToplevelRequest, WaylandControl, WlEvent,
+    CapturePass, CaptureSource, CopyBatch, Decorations, KeyboardConfig, KmsOutput, OutputMode,
+    Toplevel, ToplevelRequest, WaylandControl, WlEvent,
 };
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
@@ -120,9 +120,11 @@ fn scanout_rotation(transform: OutputTransform) -> Rotation {
     }
 }
 
+type PointerImages = HashMap<CaptureSource, (crate::draw::DrawList, [u32; 2])>;
+
 struct Offscreen {
     publication: Option<u64>,
-    window: Option<Box<axial_renderer::Composition>>,
+    composition: Option<Box<axial_renderer::Composition>>,
     size: [u32; 2],
     target: RenderTargetId,
 }
@@ -713,12 +715,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         if let Some(old) = self.offscreens.remove(&source) {
             self.renderer.remove_offscreen(old.target);
         }
-        let target = self.renderer.create_offscreen(size)?;
+        let target = if source.is_cursor() {
+            self.renderer.create_transparent_offscreen(size)?
+        } else {
+            self.renderer.create_offscreen(size)?
+        };
         self.offscreens.insert(
             source,
             Offscreen {
                 publication,
-                window: None,
+                composition: None,
                 size,
                 target,
             },
@@ -759,13 +765,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let viewport = match source {
             CaptureSource::Virtual(id) => Some(id),
             CaptureSource::Physical(i) => Some(self.desktop.outputs[i].viewport),
-            CaptureSource::Window(_) => None,
+            CaptureSource::Window(_) | CaptureSource::Cursor(_) => None,
         };
         let composition = if let Some(id) = viewport {
             &mut self.desktop.viewport_mut(id).scene.composition
         } else {
-            let window = self.offscreens.get_mut(&source).expect("window target");
-            window.window.get_or_insert_default().as_mut()
+            let capture = self.offscreens.get_mut(&source).expect("capture target");
+            capture.composition.get_or_insert_default().as_mut()
         };
         let mut frame = self
             .renderer
@@ -792,18 +798,59 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(true)
     }
 
-    fn capture_window(&mut self, id: u64, now: Instant, time: f32) -> Result<Option<CopyBatch>> {
-        let source = CaptureSource::Window(id);
-        let mut copy = self.control.begin_copy(source, true);
-        let cursor = copy.cursor().expect("scheduled window capture");
-        let submit: Result<()> = (|| {
-            let hit = if cursor && !self.control.locked() {
-                let layout = self.wm.layout(&self.desktop.view(&self.control), now);
-                self.desktop.hit(&layout, None)?
-            } else {
-                None
+    fn pointer_captures(&mut self, now: Instant, changed: bool) -> PointerImages {
+        let mut prepared = PointerImages::new();
+        for (id, source, seat) in self.control.cursor_streams(changed) {
+            let (image, list) = match self.capture_pointer(source, seat, now) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => {
+                    self.control.update_cursor_stream(id, None, false);
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("axial: stopping cursor capture: {e}");
+                    self.control.stop_cursor_stream(id);
+                    continue;
+                }
             };
-            let (list, size) = self.desktop.draw_window(WindowId(id), hit)?;
+            let changed = self
+                .offscreens
+                .get(&id)
+                .and_then(|entry| entry.composition.as_ref())
+                .is_none_or(|scene| !scene.matches(&list.items, None, false));
+            self.control.update_cursor_stream(id, Some(image), changed);
+            if self.control.copy_request(id).is_some() {
+                prepared.insert(id, (list, image.size));
+            }
+        }
+        prepared
+    }
+
+    fn capture_image(
+        &mut self,
+        source: CaptureSource,
+        now: Instant,
+        time: f32,
+        can_read: bool,
+        mut pointers: PointerImages,
+    ) -> Result<Option<CopyBatch>> {
+        let mut copy = self
+            .control
+            .begin_copy(source, CapturePass::Offscreen { can_read });
+        let submit: Result<()> = (|| {
+            let (list, size) = match source {
+                CaptureSource::Cursor(_) => pointers.remove(&source).expect("visible cursor"),
+                CaptureSource::Window(id) => {
+                    let hit = if copy.cursor() == Some(true) && !self.control.locked() {
+                        let layout = self.wm.layout(&self.desktop.view(&self.control), now);
+                        self.desktop.hit(&layout, None)?
+                    } else {
+                        None
+                    };
+                    self.desktop.draw_window(WindowId(id), hit)?
+                }
+                _ => unreachable!("viewports use the display path"),
+            };
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
             self.submit_image(&mut copy, target, &list, time, false, None)?;
@@ -817,7 +864,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             Err(e) if self.renderer.in_flight().is_some() || is_device_lost(e.as_ref()) => Err(e),
             Err(e) => {
                 self.control.finish_copy(copy, None, None);
-                eprintln!("axial: window capture failed: {e}");
+                eprintln!("axial: offscreen capture failed: {e}");
                 Ok(None)
             }
         }
@@ -1537,7 +1584,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             // The one submission point. No input/DRM callback may render halfway
             // through a batch of related commits or WM operations.
             let mut plans = demand::Plans::new();
+            let changed = !self.desktop.dirty.is_empty();
             self.damage_views(screens, now, &mut plans)?;
+            let pointers = self.pointer_captures(now, changed);
             let preview_interval = self
                 .desktop
                 .thumbnail_fps
@@ -1549,11 +1598,17 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             } else {
                 scheduler.next(self, screens, output.as_deref(), active, started, margin)
             };
-            if let Next::Window(id) = work {
-                if let Some(copy) = self.capture_window(id, now, start.elapsed().as_secs_f32())? {
+            if let Next::Capture(source) = work {
+                if let Some(copy) = self.capture_image(
+                    source,
+                    now,
+                    start.elapsed().as_secs_f32(),
+                    screens[0].can_read(),
+                    pointers,
+                )? {
                     if let Some(csv) = &mut self.stats_csv {
                         csv.submit(
-                            format_args!("window-{id}"),
+                            format_args!("{source:?}"),
                             self.renderer.timing().expect("CSV enables timing"),
                             None,
                             Damage::CAPTURE,
@@ -1597,7 +1652,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         }
                     }
                 }
-                let mut copy = self.control.begin_copy(source, offscreen);
+                let pass = if offscreen {
+                    CapturePass::Offscreen {
+                        can_read: screens[output_id].can_read(),
+                    }
+                } else {
+                    CapturePass::Display
+                };
+                let mut copy = self.control.begin_copy(source, pass);
                 let cursor = copy.cursor().unwrap_or(true);
                 let gpu_copy = copy.gpu_destination().is_some();
                 let (mut list, draw_time) = if let Some(prepared) =
@@ -1634,10 +1696,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     }
                 }
                 let time = start.elapsed().as_secs_f32();
-                let local = !physical_copy
-                    && !gpu_copy
-                    && cursor
-                    && self.controls.begin_capture(source, view.size);
+                let local =
+                    copy.can_share_local(pass) && self.controls.begin_capture(source, view.size);
                 let capture = local || copy.cursor().is_some();
                 let camera = (!locked).then_some(layout.render_camera);
                 let submission = target.and_then(|target| {

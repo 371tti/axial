@@ -213,3 +213,9 @@ Use [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) for S
 - Separate Wayland Keyboard, Pointer, Focus, Grab, Serial, pressed keys/buttons, and cursor for each Seat. Release pressed inputs on disconnect. Do not accept input from the physical Seat's capture connection.
 - Allow one connection and one outstanding request per Seat. Wait for I/O on the connection side and pass only commands and response destinations to the EventLoop. Give both continuous capture requests and normal rendering an opportunity to run.
 - [Control](api/control.md) defines operations and data formats. [Stability](api.md) is specified per interface.
+
+### Separate cursor capture
+
+Call `create_pointer_cursor_session` with an authorized [capture source](wayland-api.md#ext-image-capture-source-v1) and the `wl_pointer` to track. The `ext_image_copy_capture_cursor_session_v1` object reports visibility through `enter` and `leave` and coordinates within the source through `position`. Motion alone sends no new image.
+
+Use `get_capture_session` to receive the cursor image with transparency in ARGB8888 SHM. The `hotspot` event identifies the reference point in the image delivered by the next `ready` event. Calling `get_capture_session` twice on the same cursor session raises `duplicate_session`. If the source disappears, the image session receives `stopped`.
