@@ -227,6 +227,13 @@ impl ProtocolState {
 }
 
 impl WaylandControl {
+    pub fn output_refresh_millihz(&self, i: usize) -> u32 {
+        self.state.outputs[i]
+            .current_mode()
+            .expect("configured output")
+            .refresh as u32
+    }
+
     pub fn output_transform(&self, i: usize) -> Orientation {
         self.state.outputs[i].current_transform()
     }

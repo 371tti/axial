@@ -155,6 +155,8 @@ cat /sys/class/powercap/intel-rapl:0/name
 
 Repeat in alternating order under the same conditions. Compare J for equal work and mean W at idle. Other applications contribute to package and GPU energy readings. Keep scopes separate. Record the conditions and decision for each change in the [optimization notes](../damage-benchmarks.md).
 
+For a running session, open [WMC](controls.md#wmc) and enter `info stats`. The panel contributes its own redraws. Close it before comparative measurements. The `submit_ns` field in `--stats-csv` measures elapsed time inside `vkQueueSubmit2`. A dedicated thread writes batches to disk and drains the last one at shutdown. If the queue fills up, the trace ends without an `end` marker and the report rejects it.
+
 **Rendering statistics** can be shown at the top left of each Viewport with `./run.sh --stats -- alacritty`. They include IDs and counts for recent composited frames and physical PageFlips, CPU and GPU time, and redraw reasons. Physical presentation time is `N/A` for headless and virtual displays. Rendering does not continue just to collect statistics while idle.
 
 **Damage overlay** — On a physical display, press **Mod + /**, enter `debug damage` and press **Enter**. Repeat to turn it off. Light blue shows changes since the previous displayed frame. Orange outlines show the normal redraw area, including buffer reuse and blur. The last marks stay visible while idle.

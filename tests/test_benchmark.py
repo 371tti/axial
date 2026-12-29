@@ -19,7 +19,7 @@ class Benchmark(unittest.TestCase):
         self.window = {"start_ns": 100, "end_ns": 200, "cpu_ns": 125, "energy": {}}
         (self.out / "interval.json").write_text(json.dumps(self.window))
         with (self.out / "trace.csv").open("w") as f:
-            fields = ("event at_ns viewport frame gpu_ns shm_bytes layout_ns list_ns record_ns "
+            fields = ("event at_ns viewport frame gpu_ns shm_bytes layout_ns list_ns record_ns submit_ns "
                       "redraw_pixels upload_bytes copy_bytes damage_rects redraw_rects draw_calls "
                       "scanout_copy_bytes refresh_millihz")
             writer = csv.DictWriter(f, fields.split())
@@ -32,6 +32,7 @@ class Benchmark(unittest.TestCase):
                 ("end", 20_000_250, "", "", ""),
             ]:
                 writer.writerow(dict(event=event, at_ns=at, viewport=view, frame=frame, gpu_ns=gpu,
+                                     submit_ns=8 if event == "submit" and frame == 2 else "",
                                      copy_bytes=64 if event == "submit" and frame == 2 else 0,
                                      scanout_copy_bytes=128 if event == "submit" and frame == 3 else 0,
                                      refresh_millihz={0: 60000, 2: 30000}[view] if event == "flip" else ""))
@@ -39,6 +40,7 @@ class Benchmark(unittest.TestCase):
     def test_latency_follows_submissions(self):
         views = benchmark.stats(self.out)["views"]
         self.assertEqual(views["0"]["completion_ns_total"], 70)
+        self.assertEqual(views["0"]["submit_ns_p95"], 8)
         self.assertEqual(views["0"]["presentation_ns_p95"], 20_000_000)
         self.assertEqual(views["0"]["flips"], 0)
         self.assertEqual(views["0"]["capture_gpu_ns_p95"], 10)

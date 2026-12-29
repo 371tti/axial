@@ -136,6 +136,7 @@ pub enum PlanKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionCommand {
     Info(u64),
+    Stats(usize),
     Blur(Option<u64>, BlurMode),
     WindowPriority(u64, Option<i32>),
     ViewportPriority(usize, Option<i32>),
@@ -164,6 +165,7 @@ impl Plan {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum PanelRequest {
     Execute(Execution),
+    StopStats,
     Cancel,
 }
 
@@ -253,6 +255,47 @@ pub struct WindowInfo {
     pub buffer_size: Option<[u32; 2]>,
 }
 
+/// One viewport's lifetime counters and the last complete sampling interval.
+/// Statistics never participate in layout revisions.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ViewportStats {
+    pub viewport: usize,
+    pub name: String,
+    pub size: [u32; 2],
+    pub refresh_millihz: Option<u32>,
+    pub submitted: u64,
+    pub completed: u64,
+    pub discarded: u64,
+    pub presented: Option<u64>,
+    pub last_flip_ms: Option<f64>,
+    pub last_latency_ms: Option<f64>,
+    pub sample: Option<StatsSample>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StatsSample {
+    pub seconds: f64,
+    pub frames: u64,
+    pub timing: Option<FrameStats>,
+}
+
+/// Durations are elapsed milliseconds per completed composition.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FrameStats {
+    pub layout_ms: f64,
+    pub list_ms: f64,
+    pub record_ms: f64,
+    pub submit_ms: f64,
+    pub gpu_ms: Option<f64>,
+    pub gpu_p95_ms: Option<f64>,
+    pub redraw_percent: f64,
+    pub draw_calls: f64,
+    pub replayed: u64,
+    pub upload_bytes: u64,
+    pub copy_bytes: u64,
+    pub reasons: Vec<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Palette(Option<Palette>),
@@ -262,6 +305,14 @@ pub enum Reply {
     },
     State(State),
     Info(Box<WindowInfo>),
+    Stats {
+        report: Box<ViewportStats>,
+        periodic: bool,
+    },
+    StatsStopped {
+        viewport: usize,
+        reason: String,
+    },
     Applied,
     Rejected(String),
 }

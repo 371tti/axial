@@ -1,4 +1,5 @@
 mod details;
+mod stats;
 mod view;
 
 use crate::{
@@ -12,7 +13,7 @@ use anti_webui::{
 };
 use axial_config::wmc::{Action, Config};
 use axial_management::command::{Candidate, complete_command, resolve};
-use axial_management::{Execution, PanelRequest, Reply, State, WindowInfo};
+use axial_management::{Execution, PanelRequest, Reply, State, ViewportStats, WindowInfo};
 use std::{io, rc::Rc, thread};
 
 type Error = Box<dyn std::error::Error>;
@@ -45,8 +46,7 @@ pub fn run(initial: String, output: String) -> Result<(), Error> {
         let tx = ui_channel(move |reply| match reply {
             Some(Reply::State(state)) => {
                 if panel.info.with_untracked(|info| {
-                    info.as_ref()
-                        .is_some_and(|i| state.window(i.window.id).is_none())
+                    matches!(info, Some(Details::Window(i)) if state.window(i.window.id).is_none())
                 }) {
                     panel.info.set(None);
                 }
@@ -56,7 +56,27 @@ pub fn run(initial: String, output: String) -> Result<(), Error> {
             Some(Reply::Info(info)) => {
                 panel.pending.set(false);
                 panel.cycle.set(None);
-                panel.info.set(Some(Rc::from(info)));
+                panel.info.set(Some(Details::Window(Rc::from(info))));
+            }
+            Some(Reply::Stats { report, periodic }) => {
+                // An update already in the pipe must not reopen a dismissed panel.
+                // A named target can be recreated between preview and execution.
+                // Only a command response resolves that name and clears pending.
+                if !periodic && panel.watching().is_some() {
+                    panel.pending.set(false);
+                    panel.info.set(Some(Details::Stats(Rc::from(report))));
+                } else if periodic
+                    && !panel.pending.get_untracked()
+                    && panel.watching() == Some(report.viewport)
+                {
+                    panel.info.set(Some(Details::Stats(Rc::from(report))));
+                }
+            }
+            Some(Reply::StatsStopped { viewport, reason }) => {
+                if !panel.pending.get_untracked() && panel.watching() == Some(viewport) {
+                    panel.info.set(None);
+                    panel.error.set(Some(reason));
+                }
             }
             Some(Reply::Palette(colors)) => panel.config.update(|config| config.desktop = colors),
             Some(Reply::Rejected(reason)) => {
@@ -105,9 +125,16 @@ struct Panel {
     candidates: Memo<Vec<Candidate>>,
     plan: Memo<Result<axial_management::Plan, String>>,
     pending: Signal<bool>,
-    info: Signal<Option<Rc<WindowInfo>>>,
+    info: Signal<Option<Details>>,
     error: Signal<Option<String>>,
     live: bool,
+}
+
+#[derive(Clone)]
+enum Details {
+    Window(Rc<WindowInfo>),
+    Waiting(usize),
+    Stats(Rc<ViewportStats>),
 }
 
 fn row() -> Div {
@@ -162,9 +189,27 @@ impl Panel {
         }
     }
 
+    fn watching(self) -> Option<usize> {
+        self.info.with_untracked(|info| match info {
+            Some(Details::Stats(stats)) => Some(stats.viewport),
+            Some(Details::Waiting(id)) => Some(*id),
+            _ => None,
+        })
+    }
+
+    fn dismiss(self) {
+        if self.watching().is_some() {
+            self.pending.set(false);
+            if let Err(e) = axial_management::send(io::stdout().lock(), &PanelRequest::StopStats) {
+                self.error.set(Some(e.to_string()));
+            }
+        }
+        self.info.set(None);
+    }
+
     fn changed(self) {
         self.error.set(None);
-        self.info.set(None);
+        self.dismiss();
         self.editor.with(|e| {
             self.input
                 .set_text(&e.line.text, (e.line.anchor, e.line.cursor))
@@ -191,7 +236,7 @@ impl Panel {
             self.error.set(None);
             self.editor.update(|e| {
                 if e.line.text != line.text {
-                    self.info.set(None);
+                    self.dismiss();
                     e.replace(0..e.line.text.len(), &line.text)
                 }
                 e.line = line;
@@ -251,6 +296,13 @@ impl Panel {
         if !self.live {
             return;
         }
+        if let axial_management::PlanKind::Session(axial_management::SessionCommand::Stats(id)) =
+            plan.kind
+            && self.watching() != Some(id)
+        {
+            self.cycle.set(None);
+            self.info.set(Some(Details::Waiting(id)));
+        }
         self.send(PanelRequest::Execute(Execution {
             revision: plan.revision,
             command: self.editor.with(|e| e.line.text.clone()),
@@ -269,7 +321,7 @@ impl Panel {
         if self.highlight().is_some() {
             self.cycle.set(None);
         } else if self.info.get_untracked().is_some() {
-            self.info.set(None);
+            self.dismiss();
             self.input.focus();
         } else if self.live {
             // Wait for the owner to release the Seat before restoring focus.

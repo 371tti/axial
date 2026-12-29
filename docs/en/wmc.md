@@ -26,6 +26,8 @@ The entire command, including its name, can be edited. Completion, preview, and 
 - **Focused by** lists the Seats that retain this window as their focus behind the panel. **Input owner** identifies the Seat handling shared input for this Wayland connection. If only one input type is shared, the label specifies keyboard, pointer or text input. **Seat policy** shows whether automatic detection or a [per-app override](guide/settings.md#single-seat-apps) applied when the client connected.
 - The connecting process supplies the PID and executable identity. Window and Surface counts cover the Wayland connection. Buffer size refers to the target's root Surface. Core returns these details only on request over the private pipe.
 
+`info stats` and `info stats viewport` show [rendering statistics](frames.md#per-viewport-rendering-metrics) for the Viewport that opened the panel. `info stats viewport:<name>` selects a named Viewport. Apply reports the interval since the last sample. Editing, cancelling, closing the panel, removing the target or disconnecting its display stops updates. Locking the session also ends subscriptions to physical displays from independent Seats. Updates leave layout revisions and command history unchanged. `info stats#12` still selects a Window.
+
 `settings` and the terminal command `axial info` share one regular window per Wayland display. `settings` restores the existing editor and keeps the current page. Close the window before switching configuration files.
 
 `blur [<target>] on|off|auto|<radius>` controls [background blur](guide/controls.md#wmc) across all Viewports for the current session. The radius is an integer from 1 to 512 output pixels. Both `6px` and `6` set the same radius.

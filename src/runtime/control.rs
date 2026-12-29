@@ -562,7 +562,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         if self.control.locked() {
             self.controls.stop_captures(None, "session locked");
+            self.management
+                .stop_stats(|id| self.desktop.output_for(id).is_some(), "Session locked");
         }
+        self.management.changed = true;
         self.desktop.dirty |= Damage::OUTPUT;
         Ok(())
     }

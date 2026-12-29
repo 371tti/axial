@@ -80,7 +80,7 @@ impl Renderer {
             layout: target.layout,
             rotation: target.rotation,
             area,
-            timestamps: self.timestamps.is_some(),
+            timestamps: self.active_timestamps().is_some(),
             shader_epoch: self.shader_epoch,
             quads,
         })

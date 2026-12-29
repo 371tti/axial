@@ -127,6 +127,12 @@ Replace `|` with `/` to place the first window below the second. Each window in 
 
 Press **Mod + /**, choose `info`, select a window and press **Enter**. If you know its ID, enter `info #1` directly. The palette shows the protocol (Wayland or Xwayland), position, size, overlapping Viewports, focused Seats, input owner, PID and executable. **Enter** refreshes the details. **Esc** returns to the prompt.
 
+**View rendering statistics**
+
+Press **Mod + /**, enter `info stats` and press **Enter**. The panel shows composition FPS, redraw percentage, GPU time and submission counts for its Viewport about once a second. No startup flags are required. To inspect another Viewport, type `info stats viewport:` and press **Tab** to choose a name. **Enter** ends the current sample immediately. **Esc** stops updates and returns to the prompt.
+
+Drawing the panel itself contributes to the totals on its Viewport. To check idle behavior, inspect it from another Viewport. [Read the metrics](../frames.md#per-viewport-rendering-metrics).
+
 Run `settings` to open [Settings](settings.md#settings-window) or `reload` to reload the session configuration.
 
 **Blur the background**

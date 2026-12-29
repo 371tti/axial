@@ -98,3 +98,13 @@ Correlate rendering demand, GPU submission, completion, and presentation by View
 Use the same PageFlip event as [Presentation Feedback](#presentation-feedback) for physical presentation time. Exclude capture-only frames from physical presentation totals. Measure virtual-output compositing completion separately from presentation on the remote client.
 
 The on-screen display includes the target Viewport's resolution, refresh rate, and these statistics. Show the latest confirmed values during normal rendering. Updating numbers alone must not request a redraw or timer wakeup. While idle, the last values remain visible, so compare submission counts to verify that no rendering is occurring.
+
+### Live statistics in WMC
+
+The [panel](wmc.md) returns Viewport totals immediately on `info stats`. Subsequent samples show the measured interval and completion count about once a second. FPS divides completed compositions, including captures, by the actual interval in seconds. An idle sample shows 0 FPS. Unavailable values appear as a dash.
+
+- **Host time per frame** shows mean elapsed time for layout, draw list construction, recording and `vkQueueSubmit2`. This includes time the thread spent waiting. GPU mean and p95 include only frames with available timestamps.
+- **Redrawn** averages each frame’s redrawn fraction of its submitted area. Draw calls are averaged per frame. Command reuse, upload bytes and copy bytes are totals for the interval. Copies include transfers into scanout images. The footer combines redraw reasons across the sample.
+- **Viewport totals** count submissions, GPU completions, physical presentations and discards since Viewport creation. Cancelling a presentation after GPU completion counts both a completion and a discard. Physical displays also show the last flip interval and submission-to-flip latency.
+
+The default path keeps counters. Detailed timing runs only while subscribed or when `--stats` or `--stats-csv` is active. Query usage changes between submissions. After fence notification the event loop reads timestamps without waiting and hands each interval to the existing reply thread. That thread computes means and p95 and writes the report to the panel. If the queue is full, the compositor skips that automatic update.

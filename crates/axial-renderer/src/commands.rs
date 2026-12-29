@@ -296,7 +296,7 @@ impl Renderer {
                     cmd,
                     &vk::CommandBufferBeginInfo::default().flags(usage),
                 )?;
-                if let Some(pool) = self.timestamps {
+                if let Some(pool) = self.active_timestamps() {
                     device.cmd_reset_query_pool(cmd, pool, 0, 2);
                     device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, pool, 0);
                 }
@@ -341,7 +341,7 @@ impl Renderer {
                         self.release_texture(texture);
                     }
                 }
-                if let Some(pool) = self.timestamps {
+                if let Some(pool) = self.active_timestamps() {
                     device.cmd_write_timestamp2(
                         cmd,
                         vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
@@ -362,6 +362,7 @@ impl Renderer {
                 missing_pixels,
                 frame_id: self.next_frame_id,
                 recording,
+                submit: Default::default(),
                 redraw_pixels,
                 damage_rects: frame.changes.damage_rects(),
                 redraw_rects: redraw.rects().len(),
@@ -423,6 +424,9 @@ impl Renderer {
         }
         let submitted_at = std::time::Instant::now();
         let result = unsafe { device.queue_submit2(self.vulkan.queue, &[submit], self.fence) };
+        if let Some(stats) = &mut timing {
+            stats.submit = submitted_at.elapsed();
+        }
         // Device loss on submit must be treated as pending for resource lifetime.
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
             self.targets.get_mut(&id).expect("submitted target").layout = layout;

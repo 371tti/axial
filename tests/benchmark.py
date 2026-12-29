@@ -27,11 +27,12 @@ def stats(output):
     flips = Counter()
     wakes = shm_bytes = shm_commits = 0
     for row in rows:
-        if None in row or row["refresh_millihz"] is None:
+        if None in row or None in row.values():
             raise ValueError("malformed trace row")
         if start <= int(row["at_ns"]) < end:
             if row["event"] == "submit":
                 frame, submitted = row["frame"], int(row["at_ns"])
+                row.setdefault("submit_ns", "")  # Earlier traces lack separate queue timings.
                 row["gpu_ns"] = gpu[frame]["gpu_ns"]
                 # Includes composition in the same submission as the capture.
                 row["capture_gpu_ns"] = row["gpu_ns"] if int(row["copy_bytes"] or 0) else ""
@@ -71,8 +72,8 @@ def stats(output):
     for view in sorted(frames.keys() | flips.keys() | inspected.keys()):
         samples = frames[view]
         metrics = {"frames": len(samples), "flips": flips[view]}
-        for key in ("layout_ns", "list_ns", "record_ns", "gpu_ns", "capture_gpu_ns", "completion_ns",
-                    "presentation_ns", "over_interval", "redraw_pixels", "scanout_copy_bytes",
+        for key in ("layout_ns", "list_ns", "record_ns", "submit_ns", "gpu_ns", "capture_gpu_ns",
+                    "completion_ns", "presentation_ns", "over_interval", "redraw_pixels", "scanout_copy_bytes",
                     "upload_bytes", "copy_bytes", "damage_rects", "redraw_rects", "draw_calls"):
             values = sorted(int(r[key]) for r in samples if r[key] != "")
             metrics[key + "_samples"] = len(values)

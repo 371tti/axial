@@ -137,7 +137,16 @@ struct Submission {
     copy: CopyBatch,
     lock: Option<ObjectId>,
     revoked: bool,
-    measure: Option<(usize, Duration, Duration, Damage)>,
+    measure: Option<ViewFrame>,
+}
+
+// Keep the source and its dimensions until the GPU finishes. A virtual
+// viewport can be resized or removed while the submission is in flight.
+struct ViewFrame {
+    viewport: usize,
+    size: [u32; 2],
+    reasons: Damage,
+    cpu: Option<(Duration, Duration)>,
 }
 
 struct Flip {
@@ -382,6 +391,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
+    rt.stats_overlay = options.stats;
     rt.shaders = options.shaders;
     rt.clients.clipboard_helpers = options.clipboard_helpers;
     rt.clients.single_seat_apps = options.single_seat_apps;
@@ -549,7 +559,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         reload,
     );
     let result = result.and_then(|()| {
-        if let Some(csv) = &mut rt.stats_csv {
+        if let Some(csv) = rt.stats_csv.take() {
             csv.finish()?;
         }
         Ok(())
@@ -593,6 +603,7 @@ pub(super) struct Runtime<W> {
     devices: Vec<UdevEvent>,
     auto_outputs: bool,
     controls: control::Controls,
+    stats_overlay: bool,
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
     scheduling: Scheduling,
@@ -643,6 +654,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             devices: Vec::new(),
             auto_outputs: false,
             controls: Default::default(),
+            stats_overlay: false,
             stats_csv: None,
             offscreens: HashMap::new(),
             scheduling: Scheduling::default(),
@@ -1021,9 +1033,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             None
         };
 
-        let viewport = self.desktop.outputs[index].viewport;
-        if let Some(stats) = &mut self.desktop.viewport_mut(viewport).stats {
-            stats.discarded += 1;
+        if !job.revoked {
+            self.desktop
+                .viewport_mut(self.desktop.outputs[index].viewport)
+                .stats
+                .discarded += 1;
         }
         self.control.finish_frame(index, None);
         screen.dirty = true;
@@ -1057,6 +1071,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.control.disconnect_output(i);
         self.controls.stop_captures(Some(i), "output disconnected");
         self.desktop.outputs[i].connected = false;
+        self.management.stop_stats(
+            |id| id == self.desktop.outputs[i].viewport,
+            "Output disconnected",
+        );
+        self.desktop
+            .viewport_mut(self.desktop.outputs[i].viewport)
+            .stats
+            .reset_display();
         screen.clock.restart();
         screen.retry = Retry::default();
     }
@@ -1067,6 +1089,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .as_mut()
             .and_then(|flip| flip.presentation.take())
         {
+            self.desktop
+                .viewport_mut(self.desktop.outputs[index].viewport)
+                .stats
+                .discarded += 1;
             self.control.cancel_flip(index);
             if let Some((_, copy)) = presentation.readback {
                 self.cancel_copy(copy);
@@ -1271,25 +1297,21 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     screens[index]
                         .clock
                         .presented(Instant::now() - stamp.saturating_sub(timestamp));
-                    if let Some(submission) = flip.timing {
-                        let id = self.desktop.outputs[index].viewport;
-                        if let Some(csv) = &mut self.stats_csv {
-                            csv.flip(
-                                id,
-                                submission.frame_id,
-                                timestamp,
-                                screens[index].mode.refresh_millihz,
-                            )?;
-                        }
-                        self.desktop
-                            .viewport_mut(id)
-                            .stats
-                            .as_mut()
-                            .expect(
-                                "output statistics are enabled when a timed submission is pending",
-                            )
-                            .flip(submission, timestamp);
+                    let id = self.desktop.outputs[index].viewport;
+                    if let Some(submission) = flip.timing
+                        && let Some(csv) = &mut self.stats_csv
+                    {
+                        csv.flip(
+                            id,
+                            submission.frame_id,
+                            timestamp,
+                            screens[index].mode.refresh_millihz,
+                        )?;
                     }
+                    self.desktop
+                        .viewport_mut(id)
+                        .stats
+                        .flip(flip.timing, timestamp);
                     self.control.covered(index, flip.lock);
                     self.control.finish_flip(index, timestamp, sequence);
                     if let Some(result) = flip.readback {
@@ -1301,18 +1323,28 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             if let Some((job, completed)) =
                 self.poll_submission(&mut gpu, now, drain_expired || sources.contains(Wake::GPU))?
             {
-                if let Some(timing) = self.renderer.timing() {
-                    if let Some(csv) = &mut self.stats_csv {
-                        csv.complete(timing.frame_id, completed.gpu_time)?;
-                    }
-                    if let Some((view, layout, draw, reasons)) = job.measure
-                        && let Some(stats) = self
-                            .desktop
-                            .views
-                            .get_mut(&view)
-                            .and_then(|v| v.stats.as_mut())
-                    {
-                        stats.complete(timing, completed.gpu_time, layout, draw, reasons);
+                let timing = self.renderer.timing();
+                if let (Some(csv), Some(time)) = (&mut self.stats_csv, timing) {
+                    csv.complete(time.frame_id, completed.gpu_time)?;
+                }
+                if let Some(frame) = &job.measure
+                    && let Some(view) = self.desktop.views.get_mut(&frame.viewport)
+                {
+                    view.stats.completed += 1;
+                    view.stats.discarded += u64::from(job.revoked);
+                    if let Some(time) = timing {
+                        let (layout, draw) = frame.cpu.expect("timed viewport");
+                        if self.stats_overlay {
+                            view.stats.complete(
+                                time,
+                                completed.gpu_time,
+                                layout,
+                                draw,
+                                frame.reasons,
+                            );
+                        }
+                        self.management
+                            .record_frame(frame, time, completed.gpu_time);
                     }
                 }
                 let submitted = completed.submitted_at;
@@ -1577,8 +1609,24 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             let margin = Duration::from_micros(self.scheduling.margin_us.get().into());
             self.collect_temporary_views();
+            let stats_deadline = self.update_stats(now);
             if gpu.is_none() {
                 self.collect_offscreens();
+                // Finish the previous submission before changing query use.
+                if !self.stats_overlay && self.stats_csv.is_none() {
+                    match (stats_deadline.is_some(), self.renderer.timing().is_some()) {
+                        (true, false) => {
+                            if let Err(e) = self.renderer.enable_timing() {
+                                if is_device_lost(e.as_ref()) {
+                                    return Err(e);
+                                }
+                                self.management.stop_stats(|_| true, &e.to_string());
+                            }
+                        }
+                        (false, true) => self.renderer.disable_timing(),
+                        _ => {}
+                    }
+                }
             }
             let animation_deadline = self.wm.expire_animations(now);
             // The one submission point. No input/DRM callback may render halfway
@@ -1680,17 +1728,17 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 };
                 let animate = list.next_frame || list.cursor_animation;
                 let view = &self.desktop.views[&viewport];
-                if !locked
-                    && self.stats_csv.is_none()
-                    && let Some(stats) = &view.stats
-                {
+                if !locked && self.stats_overlay {
                     let hz = self
                         .desktop
                         .output_for(viewport)
                         .map(|i| screens[i].mode.refresh_millihz);
                     let at = list.cursor_start.unwrap_or(list.items.len());
-                    list.items
-                        .insert(at, stats.overlay(&self.renderer, viewport, view.size, hz)?);
+                    list.items.insert(
+                        at,
+                        view.stats
+                            .overlay(&self.renderer, viewport, view.size, hz)?,
+                    );
                     if let Some(start) = &mut list.cursor_start {
                         *start += 1;
                     }
@@ -1758,7 +1806,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                                 Damage::empty()
                             };
                         }
-                        let measure = if let Some(stats) = &mut view.stats {
+                        view.stats.submitted += 1;
+                        let cpu = layout_time.zip(draw_time);
+                        if let Some(time) = self.renderer.timing() {
                             if self
                                 .control
                                 .pending_callbacks(&list.surfaces)
@@ -1768,20 +1818,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                                 reasons |= Damage::CALLBACK;
                             }
                             if let Some(csv) = &mut self.stats_csv {
-                                csv.submit(
-                                    viewport,
-                                    self.renderer.timing().expect("CSV enables timing"),
-                                    layout_time.zip(draw_time),
-                                    reasons,
-                                )?;
+                                csv.submit(viewport, time, cpu, reasons)?;
                             }
-                            stats.submitted += 1;
-                            let (layout, draw) =
-                                layout_time.zip(draw_time).expect("timed viewport");
-                            Some((viewport, layout, draw, reasons))
-                        } else {
-                            None
-                        };
+                        }
+                        let measure = Some(ViewFrame {
+                            viewport,
+                            size: view.size,
+                            reasons,
+                            cpu,
+                        });
                         if animate {
                             self.control.damage_captures(source, !list.next_frame);
                         }
@@ -1860,6 +1905,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             wake_at = [
                 animation_deadline,
+                stats_deadline,
                 gpu.as_ref().map(|job| job.deadline).or(render_wake),
                 flip_deadline,
                 drain_deadline,

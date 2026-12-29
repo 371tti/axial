@@ -61,6 +61,35 @@ pub fn complete_command(
     if command == "debug" {
         return options(0, &["damage"]);
     }
+    let viewports = |start: usize, end: usize| {
+        let prefix = args[start..cursor].trim_start();
+        std::iter::once("viewport".to_string())
+            .chain(
+                state
+                    .viewports
+                    .iter()
+                    .map(|(_, name)| format!("viewport:{name}")),
+            )
+            .filter(move |label| label.starts_with(prefix))
+            .map(move |label| Candidate {
+                range: offset + start..offset + end,
+                reference: if command == "priority" && end == args.len() {
+                    format!("{label} ")
+                } else {
+                    label.clone()
+                },
+                label,
+                id: 0,
+            })
+    };
+    if command == "info"
+        && let Some(target) = super::stats_argument(args)
+    {
+        let start = args.len() - target.len();
+        if cursor >= start {
+            return viewports(start, args.len()).collect();
+        }
+    }
     let mut target = args;
     let blur_options = |start: usize| {
         let prefix = args[start..cursor].trim_start();
@@ -132,26 +161,21 @@ pub fn complete_command(
         candidate.range.end += offset;
     }
     if command == "priority" && cursor <= target.len() {
-        let prefix = target[..cursor].trim_start();
-        let viewports = std::iter::once("viewport".to_string())
-            .chain(
-                state
-                    .viewports
-                    .iter()
-                    .map(|(_, name)| format!("viewport:{name}")),
-            )
-            .filter(|label| label.starts_with(prefix))
-            .map(|label| Candidate {
-                range: offset..offset + target.len(),
-                reference: if target.len() == args.len() {
-                    format!("{label} ")
-                } else {
-                    label.clone()
-                },
-                label,
+        candidates.splice(..0, viewports(0, target.len()));
+    }
+    if command == "info" && "stats".starts_with(args[..cursor].trim_start()) {
+        let word = args.trim_start();
+        let start = input.len() - word.len();
+        let len = word.find(char::is_whitespace).unwrap_or(word.len());
+        candidates.insert(
+            0,
+            Candidate {
+                range: start..start + len,
+                label: "stats".into(),
+                reference: "stats".into(),
                 id: 0,
-            });
-        candidates.splice(..0, viewports);
+            },
+        );
     }
     if command == "blur" && target == args {
         candidates.splice(..0, blur_options(0));

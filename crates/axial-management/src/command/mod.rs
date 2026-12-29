@@ -59,6 +59,27 @@ fn blur_mode(value: &str) -> Option<BlurMode> {
     }
 }
 
+fn viewport_target(target: &str, state: &State) -> Result<Option<usize>, String> {
+    if target == "viewport" {
+        return Ok(Some(state.viewport));
+    }
+    let Some(name) = target.strip_prefix("viewport:") else {
+        return Ok(None);
+    };
+    let &(id, _) = state
+        .viewports
+        .iter()
+        .find(|(_, view)| view == name)
+        .ok_or_else(|| format!("unknown viewport {name:?}"))?;
+    Ok(Some(id))
+}
+
+// A window reference may have whitespace between its name and #id.
+fn stats_argument(args: &str) -> Option<&str> {
+    let (word, target) = args.trim_start().split_once(char::is_whitespace)?;
+    (word == "stats" && !target.trim_start().starts_with('#')).then_some(target)
+}
+
 fn dimensions(args: &str) -> Result<[Option<Length>; 2], String> {
     let mut args = args.split_whitespace();
     let width = Length::parse(args.next().ok_or("Expected width or full")?)?;
@@ -130,20 +151,22 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
             _ => Some(value.parse::<i32>().map_err(|_| usage)?),
         };
         let target = target.trim_end();
-        PlanKind::Session(if target == "viewport" {
-            SessionCommand::ViewportPriority(state.viewport, priority)
-        } else if let Some(name) = target.strip_prefix("viewport:") {
-            let &(id, _) = state
-                .viewports
-                .iter()
-                .find(|(_, view)| view == name)
-                .ok_or_else(|| format!("unknown viewport {name:?}"))?;
+        PlanKind::Session(if let Some(id) = viewport_target(target, state)? {
             SessionCommand::ViewportPriority(id, priority)
         } else {
             SessionCommand::WindowPriority(Parser::new(target).window_target(state)?, priority)
         })
     } else if verb == "info" {
-        PlanKind::Session(SessionCommand::Info(parser.window_target(state)?))
+        let args = input[parser.i..].trim();
+        PlanKind::Session(if args == "stats" {
+            SessionCommand::Stats(state.viewport)
+        } else if let Some(target) = stats_argument(args) {
+            let id = viewport_target(target.trim_start(), state)?
+                .ok_or("Expected info stats [viewport[:name]]")?;
+            SessionCommand::Stats(id)
+        } else {
+            SessionCommand::Info(parser.window_target(state)?)
+        })
     } else if verb == "call" {
         // Round 30% of the original layout width once, even inside nested groups.
         let columns = u64::from(state.view.size()[0] / state.grid[0]);
@@ -586,9 +609,15 @@ mod tests {
     }
 
     #[test]
-    fn priority_completion_keeps_the_value_and_distinguishes_targets_from_auto() {
+    fn session_completion_keeps_other_arguments_and_distinguishes_targets_from_auto() {
         let state = state();
         for (prefix, suffix, expected) in [
+            ("info st", " viewport", "info stats viewport"),
+            (
+                "info stats　viewport:rem",
+                "",
+                "info stats　viewport:remote",
+            ),
             (
                 "priority viewport:rem",
                 " -1",
@@ -667,16 +696,33 @@ mod tests {
     #[test]
     fn inspection_resolves_a_live_target_only_in_the_local_panel() {
         let state = state();
-        let plan = resolve_execution("info #12", &state, Some(state.revision - 1))
-            .expect("read-only inspection");
-        assert_eq!(plan.kind, PlanKind::Session(SessionCommand::Info(12)));
-        assert!(plan.tiles.is_empty());
-        assert!(resolve_execution("info #12", &state, None).is_err());
-        for invalid in ["info", "info #999", "info #12 #12"] {
-            assert!(resolve(invalid, &state).is_err());
+        for (command, action) in [
+            ("info #12", SessionCommand::Info(12)),
+            ("info stats#12", SessionCommand::Info(12)),
+            ("info stats #12", SessionCommand::Info(12)),
+            ("info stats", SessionCommand::Stats(2)),
+            ("info stats viewport", SessionCommand::Stats(2)),
+            ("info stats viewport:remote", SessionCommand::Stats(7)),
+        ] {
+            let plan = resolve_execution(command, &state, Some(state.revision - 1))
+                .expect("read-only inspection");
+            assert_eq!(plan.kind, PlanKind::Session(action));
+            assert!(plan.tiles.is_empty());
+            assert!(resolve_execution(command, &state, None).is_err());
+        }
+        for invalid in [
+            "info",
+            "info #999",
+            "info #12 #12",
+            "info stats remote",
+            "info stats viewport:missing",
+            "info stats viewport:remote auto",
+        ] {
+            assert!(resolve(invalid, &state).is_err(), "{invalid}");
         }
         let items = complete_command("info ", 5, &state, &[]);
         assert!(items.iter().any(|item| item.id == 12));
+        assert!(items.iter().any(|item| item.reference == "stats"));
     }
 
     #[test]

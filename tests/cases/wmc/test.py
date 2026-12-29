@@ -59,6 +59,46 @@ def test(axial):
     assert observe()["camera"]["focused_window"] is None
     assert observer.windows()["windows"][0]["rect"] == pos
     act(key("Escape"))
+
+    # Stats belong to the local panel, even when the calling Seat has input.
+    axial.wait_until(lambda: observe()["camera"]["focused_window"] == win["id"])
+    rejected = mcp.call("wmc", observation_id=observe()["observation_id"],
+                        command="info stats", reject=True)
+    assert "local command panel" in rejected["reason"], rejected
+
+    def body():
+        # Keep the blinking caret in the command field outside the sample.
+        return mcp.call("observe", region=[240, 220, 720, 320])
+
+    def changed(ms):
+        result = mcp.call("wait", observation_id=body()["observation_id"], timeout_ms=ms)
+        assert result["camera"]["focused_window"] is None
+        return result["changed"]
+
+    def check_updates(active):
+        # Let the panel finish resizing before checking a full refresh period.
+        axial.wait_until(lambda: not changed(300))
+        assert changed(1600) == active, "unexpected stats refresh state"
+
+    open_panel()
+    act(text("info stats"), key("Enter"))
+    check_updates(True)
+    before = body()["png"]
+    act(key("Enter"))
+    axial.wait_until(lambda: body()["png"] != before, timeout=0.8)
+    axial.log.with_name("wmc-stats.png").write_bytes(mcp.call("observe")["png"])
+    act(key("Escape"))
+    check_updates(False)
+    act(key("Escape"))
+
+    open_panel()
+    act(text("info stats viewport:work"), key("Enter"))
+    check_updates(True)
+    act(key("Backspace"))
+    check_updates(False)
+    act(key("Escape"))
+    assert observer.windows()["windows"][0]["rect"] == pos
+
     # Another Seat can hide the editor while the command panel owns focus.
     open_panel()
     observer.wmc(f"minimize {target}")

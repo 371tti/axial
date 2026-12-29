@@ -358,7 +358,7 @@ pub(super) struct Surface {
 
 pub(super) struct Viewport {
     pub priority: Option<i32>,
-    pub stats: Option<Box<crate::stats::Stats>>,
+    pub stats: crate::stats::Stats,
     pub reasons: Damage,
     pub scene: crate::draw::Scene,
     pub layer_placements: Vec<(LayerSurface, [i32; 2])>,
@@ -528,7 +528,7 @@ impl Desktop {
             priority: None,
             style: ViewStyle::new(renderer, self.next_view, &name, icon, style)?,
             icon,
-            stats: renderer.timing().map(|_| Box::default()),
+            stats: Default::default(),
             reasons: Damage::OUTPUT,
             scene: Default::default(),
             name,

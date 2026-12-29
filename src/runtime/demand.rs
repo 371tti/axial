@@ -197,9 +197,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         || self.controls.pending(source)
                         || self.control.captures_cursors(source);
                     let list = self.draw_viewport(&plan.layout, id, cursor, now)?;
-                    let overlay = view.stats.is_some() && self.stats_csv.is_none();
-                    let unchanged =
-                        !list.next_frame && !list.cursor_animation && matches(&list, overlay);
+                    let unchanged = !list.next_frame
+                        && !list.cursor_animation
+                        && matches(&list, self.stats_overlay);
                     plan.draw = Some((list, start.map(|s| s.elapsed())));
                     if unchanged {
                         continue;

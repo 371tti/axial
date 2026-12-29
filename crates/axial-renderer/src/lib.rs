@@ -320,6 +320,8 @@ pub struct Renderer {
 pub struct SubmissionTime {
     pub frame_id: u64,
     pub recording: Duration,
+    /// Host elapsed time inside vkQueueSubmit2, separate from command recording.
+    pub submit: Duration,
     /// Pending damage on this target before expanding blur inputs or debug marks.
     pub missing_pixels: Option<u64>,
     pub redraw_pixels: u64,
@@ -902,10 +904,20 @@ impl Renderer {
         Ok(())
     }
 
+    pub fn disable_timing(&mut self) {
+        assert!(self.in_flight.is_none());
+        // Cached command buffers can still reference the pool.
+        self.timing = None;
+    }
+
+    fn active_timestamps(&self) -> Option<vk::QueryPool> {
+        self.timing.and(self.timestamps)
+    }
+
     pub fn poll_completion(&mut self) -> Result<Option<CompletedFrame>> {
         if self.in_flight.is_some() && self.fence_ready()? {
             let mut completed = self.complete();
-            if let Some(pool) = self.timestamps {
+            if let Some(pool) = self.active_timestamps() {
                 let mut ticks = [0u64; 2];
                 // The fence has signalled. Never wait on a diagnostic query.
                 match unsafe {

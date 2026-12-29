@@ -26,6 +26,8 @@
 - **Focused by** は WMC を開いている間も保持する各 Seat の対象 Window に基づく。**Input owner** は Wayland 接続の共有入力を担当する Seat。共有対象がキーボード、ポインター、文字入力のいずれか一つなら、その種類を示す。**Seat policy** は接続時に適用した自動判定または[個別設定](guide/settings.md#single-seat-apps)を示す。
 - PID と実行ファイルは接続元の情報。Window 数と Surface 数は同じ Wayland 接続の集計で、バッファ寸法は対象のルート Surface の値。詳細は専用パイプで要求時だけ返す。
 
+`info stats` と `info stats viewport` はパネルを開いた Viewport、`info stats viewport:<名前>` は指定した Viewport の[描画統計](frames.md#viewport-ごとの描画計測)を表示する。確定で直前の集計からの区間を集計し直す。入力の編集、取消、パネルの終了、対象の削除や切断で購読を解除する。画面をロックすると、独立 Seat からの物理画面の購読も終了する。統計の更新は配置の revision や履歴を変えない。`info stats#12` は従来どおり Window の指定になる。
+
 `settings` と端末の `axial info` は同じ Wayland ディスプレイで一つの通常ウィンドウを共有する。`settings` は既存の設定画面を復元し、編集中のページを維持する。別の設定ファイルへの切り替えはウィンドウを閉じてから行う。
 
 `blur [<target>] on|off|auto|<半径>` は全 Viewport で共有する[背景のぼかし](guide/controls.md#wmc)を変更する。半径は出力上の 1〜512 px の整数で、`6px` と `6` は同じ指定になる。設定ファイルには保存しない。

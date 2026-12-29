@@ -1,8 +1,8 @@
 //! Each UI inherits a private pair of pipes. No listening socket or global authority.
 use super::*;
 use axial_management::{
-    Execution, InputOwner, PanelRequest, Plan, PlanKind, Reply, SessionCommand, State, WindowInfo,
-    send,
+    Execution, InputOwner, PanelRequest, Plan, PlanKind, Reply, SessionCommand, State,
+    ViewportStats, WindowInfo, send,
 };
 use calloop::channel;
 use std::{
@@ -39,12 +39,102 @@ pub(crate) struct Management {
 
 struct Session {
     pid: u32,
-    replies: mpsc::SyncSender<Reply>,
+    replies: mpsc::SyncSender<Outgoing>,
     state: State,
     palette: Option<axial_management::Palette>,
+    watch: Option<Box<Watch>>,
+}
+
+// The existing writer thread owns reduction, serialization and pipe I/O.
+// Never sort GPU durations or wait for a reader on the event loop.
+enum Outgoing {
+    Message(Reply),
+    Stats {
+        report: Box<ViewportStats>,
+        sample: crate::stats::Sample,
+        elapsed: Duration,
+        periodic: bool,
+    },
+}
+
+impl Outgoing {
+    fn finish(self) -> Reply {
+        match self {
+            Self::Message(reply) => reply,
+            Self::Stats {
+                mut report,
+                sample,
+                elapsed,
+                periodic,
+            } => {
+                report.sample = (!elapsed.is_zero()).then(|| sample.finish(elapsed));
+                Reply::Stats { report, periodic }
+            }
+        }
+    }
+}
+
+// The panel owns the sampling window. Closing it also drops the accumulator.
+struct Watch {
+    viewport: usize,
+    start: Instant,
+    sample: crate::stats::Sample,
+}
+
+impl Watch {
+    fn snapshot(
+        &mut self,
+        desktop: &Desktop,
+        control: &WaylandControl,
+        now: Instant,
+        periodic: bool,
+    ) -> Result<Outgoing> {
+        let viewport = self.viewport;
+        let view = desktop.views.get(&viewport).ok_or("Viewport removed")?;
+        let output = desktop.output_for(viewport);
+        if output.is_some_and(|i| control.locked() || !desktop.outputs[i].connected) {
+            return Err("Output unavailable".into());
+        }
+        let physical = matches!(view.icon, ViewportIcon::Physical);
+        let stats = &view.stats;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.;
+        let elapsed = now.saturating_duration_since(self.start);
+        self.start = now;
+        let report = Box::new(ViewportStats {
+            viewport,
+            name: view.name.clone(),
+            size: view.size,
+            refresh_millihz: output.map(|i| control.output_refresh_millihz(i)),
+            submitted: stats.submitted,
+            completed: stats.completed,
+            discarded: stats.discarded,
+            presented: physical.then_some(stats.presented),
+            last_flip_ms: stats.interval.map(ms),
+            last_latency_ms: stats.latency.map(ms),
+            sample: None,
+        });
+        Ok(Outgoing::Stats {
+            report,
+            sample: std::mem::take(&mut self.sample),
+            elapsed,
+            periodic,
+        })
+    }
 }
 
 impl Session {
+    fn stop_stats(&mut self, reason: &str) -> bool {
+        let Some(watch) = self.watch.take() else {
+            return true;
+        };
+        self.replies
+            .try_send(Outgoing::Message(Reply::StatsStopped {
+                viewport: watch.viewport,
+                reason: reason.to_owned(),
+            }))
+            .is_ok()
+    }
+
     fn refresh(
         &mut self,
         seat: usize,
@@ -64,6 +154,7 @@ impl Session {
         state.viewports = desktop
             .views
             .iter()
+            .filter(|&(id, _)| !control.locked() || desktop.output_for(*id).is_none())
             .map(|(&id, view)| (id, view.name.clone()))
             .collect();
         self.publish(wm.palette(), state)
@@ -77,13 +168,15 @@ impl Session {
         mut state: State,
     ) -> Result<()> {
         if palette != self.palette {
-            self.replies.try_send(Reply::Palette(palette))?;
+            self.replies
+                .try_send(Outgoing::Message(Reply::Palette(palette)))?;
             self.palette = palette;
         }
         state.revision = self.state.revision;
         if self.state != state {
             state.revision += 1;
-            self.replies.try_send(Reply::State(state.clone()))?;
+            self.replies
+                .try_send(Outgoing::Message(Reply::State(state.clone())))?;
             self.state = state;
         }
         Ok(())
@@ -91,6 +184,29 @@ impl Session {
 }
 
 impl Management {
+    pub(super) fn record_frame(
+        &mut self,
+        frame: &ViewFrame,
+        time: SubmissionTime,
+        gpu: Option<Duration>,
+    ) {
+        for watch in self.sessions.values_mut().filter_map(|s| s.watch.as_mut()) {
+            if watch.viewport == frame.viewport {
+                let (layout, list) = frame.cpu.expect("timed viewport");
+                watch
+                    .sample
+                    .record(time, gpu, layout, list, frame.reasons, frame.size);
+            }
+        }
+    }
+
+    pub(super) fn stop_stats(&mut self, matches: impl Fn(usize) -> bool, reason: &str) {
+        self.sessions.retain(|_, session| {
+            !session.watch.as_ref().is_some_and(|w| matches(w.viewport))
+                || session.stop_stats(reason)
+        });
+    }
+
     pub(crate) fn active(&self, seat: usize) -> bool {
         self.sessions.contains_key(&seat)
     }
@@ -150,13 +266,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .as_ref()
             .expect("management requests are initialized before serving clients")
             .clone();
-        let (replies, rx) = mpsc::sync_channel(8);
+        let (replies, rx) = mpsc::sync_channel::<Outgoing>(8);
         thread::Builder::new()
             .name("management-replies".into())
             .spawn(move || {
                 let mut input = std::io::BufWriter::new(input);
                 for reply in rx {
-                    if send(&mut input, &reply).is_err() {
+                    if send(&mut input, &reply.finish()).is_err() {
                         break;
                     }
                 }
@@ -191,16 +307,17 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 let _ = tx.send((seat, pid, PanelRequest::Cancel));
             })?;
         let memory = self.management.memory.entry(seat).or_default();
-        replies.try_send(Reply::Context {
+        replies.try_send(Outgoing::Message(Reply::Context {
             history: memory.history.iter().map(|(s, _)| s.clone()).collect(),
             recent: memory.recent.clone(),
-        })?;
+        }))?;
         self.management.sessions.insert(
             seat,
             Session {
                 pid,
                 replies,
                 palette: None,
+                watch: None,
                 state: State {
                     viewport,
                     ..Default::default()
@@ -219,6 +336,30 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 session.refresh(seat, &self.wm, &self.desktop, &self.control)
             });
         }
+    }
+
+    pub(super) fn update_stats(&mut self, now: Instant) -> Option<Instant> {
+        const PERIOD: Duration = Duration::from_secs(1);
+        let mut next = None;
+        self.management.sessions.retain(|_, session| {
+            let Some(watch) = &mut session.watch else {
+                return true;
+            };
+            if now >= watch.start + PERIOD {
+                let reply = match watch.snapshot(&self.desktop, &self.control, now, true) {
+                    Ok(reply) => reply,
+                    Err(e) => return session.stop_stats(&e.to_string()),
+                };
+                // A stalled UI may skip a sample. Never block the compositor.
+                if let Err(mpsc::TrySendError::Disconnected(_)) = session.replies.try_send(reply) {
+                    return false;
+                }
+            }
+            let deadline = watch.start + PERIOD;
+            next = Some(next.map_or(deadline, |at: Instant| at.min(deadline)));
+            true
+        });
+        next
     }
 
     pub(super) fn execute_command(
@@ -310,14 +451,36 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(())
     }
 
-    fn panel_command(&mut self, seat: usize, state: &State, request: Execution) -> Result<Reply> {
+    fn panel_command(
+        &mut self,
+        seat: usize,
+        session: &mut Session,
+        request: Execution,
+    ) -> Result<Outgoing> {
+        let state = &session.state;
         let plan = self.execute_command(state, &request.command, Some(request.revision))?;
         let mut ids = plan.tiles.iter().filter_map(|t| t.id).collect::<Vec<_>>();
-        let mut reply = Reply::Applied;
+        let mut reply = Outgoing::Message(Reply::Applied);
         match plan.kind {
+            PlanKind::Session(SessionCommand::Stats(viewport)) => {
+                let now = Instant::now();
+                let mut watch = session
+                    .watch
+                    .take()
+                    .filter(|w| w.viewport == viewport)
+                    .unwrap_or_else(|| {
+                        Box::new(Watch {
+                            viewport,
+                            start: now,
+                            sample: Default::default(),
+                        })
+                    });
+                reply = watch.snapshot(&self.desktop, &self.control, now, false)?;
+                session.watch = Some(watch);
+            }
             PlanKind::Session(SessionCommand::Info(id)) => {
                 let window = state.window(id).expect("resolved window");
-                reply = Reply::Info(Box::new(self.window_info(window)?));
+                reply = Outgoing::Message(Reply::Info(Box::new(self.window_info(window)?)));
                 ids.push(id);
             }
             PlanKind::Session(SessionCommand::Blur(target, mode)) => {
@@ -364,12 +527,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     fn management_request(&mut self, seat: usize, pid: u32, request: PanelRequest) -> Result<()> {
-        let std::collections::hash_map::Entry::Occupied(entry) =
+        let std::collections::hash_map::Entry::Occupied(mut entry) =
             self.management.sessions.entry(seat)
         else {
             return Ok(());
         };
         if entry.get().pid != pid {
+            return Ok(());
+        }
+        if matches!(request, PanelRequest::StopStats) {
+            entry.get_mut().watch = None;
             return Ok(());
         }
         let mut session = entry.remove();
@@ -382,10 +549,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         let previous = self.control.selected_seat();
         self.control.select_seat(seat);
-        let result = self.panel_command(seat, &session.state, execution);
+        let result = self.panel_command(seat, &mut session, execution);
         self.control.select_seat(previous);
-        let reply = result.unwrap_or_else(|error| Reply::Rejected(error.to_string()));
-        let keep_open = !matches!(reply, Reply::Applied);
+        let reply =
+            result.unwrap_or_else(|error| Outgoing::Message(Reply::Rejected(error.to_string())));
+        if !matches!(reply, Outgoing::Stats { .. }) {
+            session.watch = None;
+        }
+        let keep_open = !matches!(reply, Outgoing::Message(Reply::Applied));
         if session.replies.try_send(reply).is_ok() && keep_open {
             self.management.sessions.insert(seat, session);
         }

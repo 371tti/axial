@@ -1,4 +1,4 @@
-use super::{Action, Panel, row};
+use super::{Action, Details, Panel, row};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{ColorScheme, color_scheme, components::sized_icon, icons};
 use axial_management::{Plan, PlanKind, Rect, SessionCommand, State, command::Candidate};
@@ -82,6 +82,7 @@ impl Panel {
         let target = signal(0_f32);
         let visible = animated(0_f32);
         let reserved = signal(0_f32);
+        let watching = memo(move || self.info.with(|i| matches!(i, Some(Details::Stats(_)))));
         let results = div()
             .flex()
             .flex_col()
@@ -98,7 +99,13 @@ impl Panel {
                 }
                 target.set(h);
             })
-            .child(dyn_view(move || self.results(width, height)));
+            .child(dyn_view(move || {
+                if watching.get() {
+                    self.stats(width, (height - 91.).max(48.))
+                } else {
+                    self.results(width, height)
+                }
+            }));
         effect(move || {
             let h = target.get();
             if h > reserved.get_untracked() || h == visible.get() {
@@ -152,7 +159,7 @@ impl Panel {
 
     fn results(self, width: f32, height: f32) -> Div {
         let available = (height - 91.).max(48.);
-        if let Some(info) = self.info.get() {
+        if let Some(Details::Window(info)) = self.info.get() {
             return self.details(&info, width, available);
         }
         let state = self.state.get();
@@ -242,6 +249,9 @@ impl Panel {
                 Ok(plan) if empty => {
                     let help = match plan.kind {
                         _ if !self.live => "Preview only",
+                        PlanKind::Session(SessionCommand::Stats(_)) => {
+                            "Show live rendering statistics"
+                        }
                         PlanKind::Session(SessionCommand::WindowPriority(_, None)) => {
                             "Restore focus-based window priority"
                         }
@@ -296,6 +306,7 @@ fn candidate(
             "kill" => icons::CANCEL,
             "settings" => icons::SETTINGS,
             "info" => icons::INFO,
+            "stats" => icons::BAR_CHART,
             "blur" | "on" | "off" | "auto" => icons::BLUR_ON,
             "priority" => icons::FLIP_TO_FRONT,
             "viewport" => icons::ASPECT_RATIO,
