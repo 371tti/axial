@@ -8,6 +8,8 @@
 
 Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。既定の `decorations: none` は xdg-decoration v1 に ServerSide、KDE server-decoration に None を通知する。Axial はタイトルバーを描かない。`client` はアプリ側の装飾を選ぶ。
 
+`wl_compositor` v6 で作成した `wl_surface` には、作成時に推奨倍率 1 と向き `normal` を一度通知する。同じ Surface を複数の Viewport が共有するため、ズームと回転は Viewport ごとに合成時に適用する。アプリは別の倍率や向きの Buffer も提出できる。
+
 `wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
 
 要求・イベント・エラー・オブジェクトの寿命は各 Wayland プロトコルの仕様に従う。必要な関連 Interface を含め、実装した Version の必須要件を満たす。未実装の Extension は公開しない。

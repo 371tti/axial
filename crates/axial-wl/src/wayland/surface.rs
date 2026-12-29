@@ -453,6 +453,11 @@ impl CompositorHandler for ProtocolState {
                 has_effect: Cell::new(false),
             });
         });
+        // A shared surface can appear on several Viewports. Each applies its own zoom and rotation.
+        if surface.version() >= wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
+            surface.preferred_buffer_scale(1);
+            surface.preferred_buffer_transform(wl_output::Transform::Normal);
+        }
     }
 
     fn new_subsurface(&mut self, surface: &WlSurface, parent: &WlSurface) {

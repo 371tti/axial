@@ -563,7 +563,7 @@ impl WaylandControl {
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
-        let compositor = CompositorState::new::<ProtocolState>(&handle);
+        let compositor = CompositorState::new_v6::<ProtocolState>(&handle);
         smithay::wayland::fixes::FixesState::new::<ProtocolState>(&handle);
         smithay::wayland::presentation::PresentationState::new::<ProtocolState>(
             &handle,

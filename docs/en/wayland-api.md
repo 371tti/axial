@@ -47,7 +47,7 @@ The XML version is the upper bound in the reference specification. Check `wl_reg
 
 | Global | Advertised | XML version |
 |---|---:|---:|
-| `wl_compositor` | 5 | 7 |
+| `wl_compositor` | 6 | 7 |
 | `wl_shm` | 2 | 3 |
 | `wl_data_device_manager` | 3 | 4 |
 | `wl_seat` | 9 | 11 |
@@ -67,7 +67,7 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 - [x] `wl_display` Manage the connection, synchronization requests and protocol errors.
 - [x] `wl_registry` Discover globals and bind supported versions.
 - [x] `wl_callback` Deliver a one-shot synchronization or frame notification.
-- [x] `wl_compositor` Create surfaces and regions. The test setup advertises v5.
+- [x] `wl_compositor` Create surfaces and regions. The test setup advertises v6.
 - [x] `wl_shm_pool` Allocate and grow shared memory and create buffers within it.
 - [x] `wl_shm` Create shared memory pools from file descriptors and advertise pixel formats.
 - [x] `wl_buffer` Represent a surface image and signal when it can be reused.
@@ -77,7 +77,7 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 - [x] `wl_data_device_manager` Create data sources and per-seat data devices.
 - [ ] `wl_shell` Create legacy desktop windows. Axial uses xdg-shell.
 - [ ] `wl_shell_surface` Control the position, size and title of a legacy window.
-- [x] `wl_surface` Commit images, damage and input regions together.
+- [x] `wl_surface` Commit images, damage and input regions together. Version 6 reports the preferred buffer scale and transform at creation.
 - [x] `wl_seat` Group input devices such as keyboards and pointers.
 - [x] `wl_pointer` Handle motion, buttons, scrolling and cursor images.
 - [x] `wl_keyboard` Report keymaps, focus, modifiers and key events.

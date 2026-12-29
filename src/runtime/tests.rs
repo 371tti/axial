@@ -200,6 +200,8 @@ struct Client {
     finished_modes: usize,
     workspace_outputs: Vec<bool>,
     output_geometry: Option<(wl_output::Subpixel, wl_output::Transform)>,
+    preferred_scales: Vec<(u32, i32)>,
+    preferred_transforms: Vec<(u32, wl_output::Transform)>,
     primary_outputs: Vec<String>,
     finished_heads: usize,
     heads: Vec<output_management::Head>,
@@ -310,7 +312,16 @@ delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(Client: ignore wl_surface::WlSurface);
+client_event!(wl_surface::WlSurface, |s, surface, event| {
+    let id = surface.id().protocol_id();
+    match event {
+        wl_surface::Event::PreferredBufferScale { factor } => s.preferred_scales.push((id, factor)),
+        wl_surface::Event::PreferredBufferTransform { transform } => s
+            .preferred_transforms
+            .push((id, transform.into_result().expect("valid buffer transform"))),
+        _ => {}
+    }
+});
 delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 client_event!(xdg_popup::XdgPopup, |s, _, e| {
@@ -555,6 +566,33 @@ impl Peer {
             .expect("invalid request produces a protocol error");
         Ok((error.object_id, error.code))
     }
+}
+
+#[test]
+fn buffer_preferences_are_sent_once_per_v6_surface_only() -> Result<()> {
+    let mut server = test_server("test")?;
+    let mut peer = Peer::connect(&mut server, None)?;
+    let qh = peer.queue.handle();
+    let v5: wl_compositor::WlCompositor = peer.bind(5);
+    let v6: wl_compositor::WlCompositor = peer.bind(6);
+    let old = v5.create_surface(&qh, ());
+    let surface = v6.create_surface(&qh, ());
+    let id = surface.id().protocol_id();
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.preferred_scales, [(id, 1)]);
+    assert_eq!(
+        peer.events.preferred_transforms,
+        [(id, wl_output::Transform::Normal)]
+    );
+
+    old.commit();
+    surface.set_buffer_scale(2);
+    surface.set_buffer_transform(wl_output::Transform::_90);
+    surface.commit();
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.preferred_scales.len(), 1);
+    assert_eq!(peer.events.preferred_transforms.len(), 1);
+    Ok(())
 }
 
 #[test]

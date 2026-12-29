@@ -8,6 +8,8 @@
 
 Use Smithay. Provide `wl_compositor`, `wl_shm`, `wl_subcompositor`, `wl_output`, `wl_seat`, and `xdg_wm_base`, as well as `zwlr_layer_shell_v1`, `zxdg_output_manager_v1`, and `ext_foreign_toplevel_list_v1` to the Shell. Expose `zwp_linux_dmabuf_v1` when GPU sharing requirements are met. With the default `decorations: none`, report ServerSide for xdg-decoration v1 and None for KDE server-decoration. Axial draws no title bar. Set `client` for application decorations.
 
+Axial sends each `wl_surface` created with `wl_compositor` v6 a preferred buffer scale of 1 and a `normal` transform once at creation. Several Viewports can share the same Surface, so Axial applies zoom and rotation separately when composing each Viewport. Applications can submit buffers with a different scale or transform.
+
 Handle `wp_viewporter` cropping and scaling in Surface coordinates after applying Buffer Transform and Scale. Determine rendering and input against destination dimensions, and map the crop back to Buffer coordinates when sampling. Apply DMA-BUF Y inversion last.
 
 Follow each Wayland protocol specification for request, event, error, and object lifetimes. Meet mandatory requirements for implemented Versions, including required related Interfaces. Do not expose unimplemented Extensions.
