@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -58,6 +58,7 @@ fun Viewer(
     viewOnly: Boolean,
     onSurface: (VideoSurface?) -> Unit,
     input: (Int, Double, Double) -> Unit,
+    commit: (String) -> Unit,
     disconnect: () -> Unit,
 ) {
     val send by rememberUpdatedState(input)
@@ -71,15 +72,18 @@ fun Viewer(
     var expanded by remember { mutableStateOf(true) }
     var help by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf(false) }
+    var camera by remember { mutableStateOf(false) }
 
-    fun toggleKeyboard() {
+    fun closeKeyboard() {
         remote?.clearModifiers()
-        keyboard = !keyboard
+        keyboard = false
     }
 
-    BackHandler(enabled = keyboard) { toggleKeyboard() }
+    BackHandler(enabled = keyboard || camera) {
+        if (keyboard) closeKeyboard() else camera = false
+    }
     Column(
-        Modifier.fillMaxSize().background(Color.Black)
+        Modifier.fillMaxSize().background(Color.Black).imePadding()
             .onPreviewKeyEvent { remote?.hardware(it.nativeKeyEvent) == true }
             .focusRequester(focus).focusable(),
     ) {
@@ -90,9 +94,17 @@ fun Viewer(
                         .also { display = it }
                 },
                 modifier = Modifier.fillMaxSize(),
+                update = { it.cameraMode = camera },
             )
 
-            Box(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 6.dp)) {
+            if (remote != null && !keyboard) {
+                ViewportControls(
+                    camera, { camera = !camera }, remote,
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 10.dp),
+                )
+            }
+
+            if (!keyboard) Box(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 6.dp)) {
                 if (!expanded) {
                     IconButton(onClick = { expanded = true }) {
                         Surface(shape = CircleShape, color = Color.Black.copy(alpha = .7f)) {
@@ -113,12 +125,11 @@ fun Viewer(
                                 Icon(Icons.Rounded.ExpandLess, stringResource(R.string.viewer_collapse))
                             }
                             if (remote != null) {
-                                FilledTonalIconButton(onClick = ::toggleKeyboard) {
-                                    if (keyboard) {
-                                        Icon(Icons.Rounded.KeyboardHide, stringResource(R.string.viewer_hide_keyboard))
-                                    } else {
-                                        Icon(Icons.Rounded.Keyboard, stringResource(R.string.viewer_keyboard))
-                                    }
+                                FilledTonalIconButton(onClick = {
+                                    camera = false
+                                    keyboard = true
+                                }) {
+                                    Icon(Icons.Rounded.Keyboard, stringResource(R.string.viewer_keyboard))
                                 }
                             } else {
                                 Icon(Icons.Rounded.Visibility, stringResource(R.string.viewer_view_only))
@@ -143,10 +154,10 @@ fun Viewer(
             }
         }
         if (remote != null && keyboard) {
-            ViewerKeyboard(remote, ::toggleKeyboard)
+            ViewerKeyboard(remote, commit, ::closeKeyboard)
         }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(keyboard) { if (!keyboard) focus.requestFocus() }
 
     if (help) {
         AlertDialog(
@@ -160,7 +171,10 @@ fun Viewer(
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.titleSmall,
                     )
-                    if (!viewOnly) Text(stringResource(R.string.viewer_gestures))
+                    if (!viewOnly) {
+                        Text(stringResource(R.string.viewer_camera_help))
+                        Text(stringResource(R.string.viewer_gestures))
+                    }
                     Text(stringResource(R.string.viewer_zoom))
                     if (!viewOnly) Text(stringResource(R.string.viewer_shortcuts))
                 }

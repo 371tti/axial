@@ -93,9 +93,13 @@ Linux と Windows では各端が自分の役割に必要な機能を起動時�
 
 [Android 版](guide/remote-desktop.md#android)は、Rust が QUIC 接続・断片の組み立て・制御ストリームを所有し、JNI 経由で Kotlin 側に公開鍵と映像を渡す。接続先ごとの鍵の照合、Material 3 の UI、タッチ操作の相対移動と evdev への変換はアプリが担当する。キーフレームには符号化設定に合わせた AV1 シーケンスヘッダーを付け、各フレームに時間区切りを付ける。解像度の確定後に Android が提供する MediaCodec を選ぶ。未投入の圧縮フレームは最新 1 件だけを保持し、復号出力のタイムスタンプがキーフレーム番号と一致した時点で `KeyReady` を返す。
 
+Android の Viewport 操作は、接続に割り当てた Seat の制御ソケットを使う。`Pan` はグリッド単位の移動量、`Zoom` は現在の倍率に対する係数、`Home` は原点と等倍への復帰を表す。キー割り当ては参照しない。閲覧専用接続には Seat を割り当てない。
+
+Android の IME で変換中の文字列は端末内に保持する。英語配列で表せる 48 文字以内の ASCII 入力は evdev キーで送り、それ以外の確定文字列は `Text` で送る（UTF-8 で 1～4000 バイト、NUL 不可）。接続先が文字入力を拒否したときは `TextRejected` を返し、映像と入力を継続する。制御ソケットの切断や不正な応答は接続エラーとして扱う。
+
 AV1 Main、8 bit、4:2:0、BT.709 リミテッドレンジを使う。Vulkan に STREAMING、DESKTOP、HIGH_QUALITY を指定する。GPU が公開する最大の [qualityLevel](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoEncodeQualityLevelInfoKHR.html) をセッションパラメータ作成時と初回の符号化制御時に指定する。次の取得までの間隔は FPS 上限と直前の符号量から決める。設定したビットレートによる間隔は維持し、混雑による一時的な減速で次の回復判定が 250 ms を超えて遅れないようにする。待機中も入力と再送要求を処理する。1 フレームの圧縮データは 15 MiB まで受け付ける。画面サイズは偶数で、両端が対応する単一タイルに収まるものに限る。
 
-RD の ALPN は `axial-rd/5`。両端で [AV1 の画面向けツール](https://aomediacodec.github.io/av1-spec/av1-spec.pdf) と整数画素の動きベクトルをフレームごとに選択するシーケンスを使う。エンコーダーにはパレット符号化を許可し、整数画素の移動を要求する。キーフレームではさらに同一フレーム内のブロックコピー（IntraBC）を許可する。
+RD の ALPN は `axial-rd/6`。両端で [AV1 の画面向けツール](https://aomediacodec.github.io/av1-spec/av1-spec.pdf) と整数画素の動きベクトルをフレームごとに選択するシーケンスを使う。エンコーダーにはパレット符号化を許可し、整数画素の移動を要求する。キーフレームではさらに同一フレーム内のブロックコピー（IntraBC）を許可する。
 
 [ドライバーが要求を変更できる](https://docs.vulkan.org/spec/latest/chapters/videocoding.html)ため、Vulkan と D3D11 の復号パラメーターはフレームヘッダーから決める。整数移動の場合は高精度移動のビットがなく、IntraBC が許可された場合はループフィルターのパラメーターがない。
 

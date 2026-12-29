@@ -168,6 +168,17 @@ pub struct SeatInfo {
     pub focus: Option<u64>,
 }
 
+/// The compositor processed and rejected one command. The stream remains usable.
+#[derive(Debug)]
+pub struct Rejected(String);
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Rejected {}
+
 async fn exchange(
     stream: &mut BufStream<tokio::net::UnixStream>,
     mut cmd: String,
@@ -187,9 +198,11 @@ async fn exchange(
         )
         .into());
     }
-    let body = reply
-        .strip_prefix("OK ")
-        .with_context(|| format!("seat command rejected: {}", reply.trim_end()))?;
+    ensure!(reply.ends_with('\n'), "incomplete seat reply");
+    if let Some(reason) = reply.strip_prefix("ERR ") {
+        return Err(Rejected(reason.trim_end().into()).into());
+    }
+    let body = reply.strip_prefix("OK ").context("invalid seat reply")?;
     Ok(body.trim_end().to_owned())
 }
 
@@ -241,13 +254,18 @@ impl Seat {
     }
 
     pub async fn camera(&mut self, command: CameraCommand) -> Result<SeatInfo> {
+        self.set_camera(command).await?;
+        self.info().await
+    }
+
+    pub async fn set_camera(&mut self, command: CameraCommand) -> Result<()> {
         let cmd = match command {
             CameraCommand::View([x, y]) => format!("view {x} {y}"),
             CameraCommand::Pan([x, y]) => format!("pan {x} {y}"),
             CameraCommand::Zoom(scale) => format!("zoom {scale}"),
         };
         self.command(cmd).await?;
-        self.info().await
+        Ok(())
     }
 
     pub async fn viewports(&mut self) -> Result<Vec<control::ViewportInfo>> {
@@ -266,6 +284,10 @@ impl Seat {
     }
 
     pub async fn text(&mut self, text: &str) -> Result<()> {
+        ensure!(
+            control::valid_text(text),
+            "expected 1–4000 UTF-8 bytes without NUL"
+        );
         self.command(format!("text {}", serde_json::to_string(text)?))
             .await?;
         Ok(())
@@ -281,6 +303,44 @@ impl Seat {
             Input::Scroll(x, y) => format!("scroll {x} {y}"),
         };
         self.command(cmd).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_a_complete_rejection_keeps_the_seat_usable() -> Result<()> {
+        let (client, mut server) = tokio::net::UnixStream::pair()?;
+        let mut seat = Seat {
+            name: "remote".into(),
+            stream: BufStream::new(client),
+            target: "target 2 3".into(),
+        };
+        server
+            .write_all(b"ERR no input field\nOK \nERR partial")
+            .await?;
+        server.shutdown().await?;
+
+        let rejected = seat
+            .text("日本語\ninfo")
+            .await
+            .expect_err("field should reject text");
+        assert!(rejected.is::<Rejected>());
+        seat.text("確定").await?;
+        let lost = seat
+            .text("送信中")
+            .await
+            .expect_err("truncated reply should fail");
+        assert!(!lost.is::<Rejected>());
+
+        let mut request = String::new();
+        tokio::io::BufReader::new(server)
+            .read_line(&mut request)
+            .await?;
+        assert_eq!(request, "target 2 3 text \"日本語\\ninfo\"\n");
         Ok(())
     }
 }

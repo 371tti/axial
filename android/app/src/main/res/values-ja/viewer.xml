@@ -9,11 +9,16 @@
     <string name="viewer_view_only">閲覧のみ</string>
     <string name="viewer_interactive">タッチパッド</string>
     <string name="viewer_gestures">指1本でポインターを移動。タップで左クリック、2本指のタップで右クリック、長押しして動かすとドラッグできます。通常表示では2本指でスクロールできます。</string>
-    <string name="viewer_zoom">2本指を広げて拡大し、そのまま動かすと表示範囲を移動できます。「画面に合わせる」で元に戻ります。</string>
-    <string name="viewer_shortcuts">修飾キーは次のキー入力やクリックまで有効です。Super + M でウィンドウを検索できます。上段を横にスワイプすると他のキーが現れます。表記は英語配列で、入力文字は接続先の配列に従います。</string>
-    <string name="viewer_ime">半/全</string>
-    <string name="viewer_space">空白</string>
-    <string name="viewer_enter">改行</string>
-    <string name="viewer_shift">シフト</string>
-    <string name="viewer_delete">1文字削除</string>
+    <string name="viewer_left">左へ移動</string>
+    <string name="viewer_up">上へ移動</string>
+    <string name="viewer_down">下へ移動</string>
+    <string name="viewer_right">右へ移動</string>
+    <string name="viewer_zoom_out">縮小</string>
+    <string name="viewer_zoom_in">拡大</string>
+    <string name="viewer_home">原点と等倍に戻す</string>
+    <string name="viewer_camera_help">Viewport をオンにすると、矢印でカメラを 1 マスずつ移動できます。指 1 本で画面をドラッグし、ピンチで倍率を変更できます。照準ボタンで原点と等倍に戻ります。共有中はほかの利用者にも反映されます。</string>
+    <string name="viewer_zoom">Viewport がオフのときはピンチで端末側だけを拡大できます。拡大中は指 2 本で表示範囲を移動します。</string>
+    <string name="viewer_shortcuts">Android キーボードの上に補助キーを表示します。Ctrl などをタップしてから次のキーを押します。横にスクロールすると矢印や F キーが使えます。</string>
+    <string name="viewer_invalid_text">確定文字は 4,000 バイト以内で、NUL を含めずに入力してください。</string>
+    <string name="viewer_text_rejected">文字入力を拒否されました。%1$s</string>
 </resources>

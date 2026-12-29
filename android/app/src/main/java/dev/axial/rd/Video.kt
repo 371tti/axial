@@ -10,6 +10,11 @@ import android.os.HandlerThread
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicReference
 
+private val codecs by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS) }
+
+internal fun av1Decoder(width: Int, height: Int): String? =
+    codecs.findDecoderForFormat(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AV1, width, height))
+
 // Only the codec thread owns MediaCodec and its buffer indices. A slow decoder
 // can skip predictions since the server holds each key until our acknowledgment.
 internal class Video(
@@ -30,9 +35,8 @@ internal class Video(
 
     fun attach(surface: Surface) = handler.post {
         try {
+            val name = av1Decoder(width, height) ?: error("No AV1 decoder for $width × $height")
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AV1, width, height)
-            val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
-                ?: error("No AV1 decoder for $width × $height")
             val decoder = MediaCodec.createByCodecName(name)
             codec = decoder
             val caps = decoder.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AV1)

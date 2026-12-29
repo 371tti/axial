@@ -160,10 +160,14 @@ impl Server {
                         video.try_send(msg).context("video control queue full")?;
                     }
                     input => {
-                        seat.as_mut()
-                            .context("read-only connection")?
-                            .input(desktop::input(input)?)
-                            .await?
+                        let controller = seat.as_mut().context("read-only connection")?;
+                        let text = matches!(input, Control::Text(_));
+                        match controller.apply(input).await {
+                            Err(e) if text && e.is::<axial_desktop::Rejected>() => {
+                                send(&mut tx, &Reply::TextRejected(e.to_string())).await?;
+                            }
+                            result => result?,
+                        }
                     }
                 }
             }

@@ -31,7 +31,7 @@ pub extern "system" fn Java_dev_axial_rd_Session_post(
     kind: i32,
     x: f64,
     y: f64,
-    password: JString,
+    text: JString,
 ) -> bool {
     jni.with_env(|env| -> jni::errors::Result<bool> {
         // SAFETY: the field is installed as Sender below. Kotlin holds the JVM monitor.
@@ -57,8 +57,15 @@ pub extern "system" fn Java_dev_axial_rd_Session_post(
                 y: y as i16,
             }),
             4 => Command::Input(Control::KeyReady(x as u64)),
-            5 => Command::Password(password.try_to_string(env)?),
+            5 => Command::Password(text.try_to_string(env)?),
             7 => Command::Choose(x as usize),
+            8 => Command::Input(Control::Text(text.try_to_string(env)?)),
+            9 => Command::Input(Control::Pan {
+                columns: x as i16,
+                rows: y as i16,
+            }),
+            10 => Command::Input(Control::Zoom { factor: x }),
+            11 => Command::Input(Control::Home),
             _ => return Ok(false),
         };
         Ok(sender
@@ -233,33 +240,41 @@ fn run(
         refresh.reset();
         let mut latest = 0;
         // A length-prefixed read cannot restart after select! consumes partial data.
-        let status = receive::<Reply>(&mut rx);
-        tokio::pin!(status);
-        loop {
-            tokio::select! {
-                msg = &mut status => match msg? {
-                    Reply::Error(e) => bail!("server: {e}"),
-                    other => bail!("unexpected message: {other:?}"),
-                },
-                msg = inbox.recv() => match msg {
-                    Some(Command::Input(control)) => send(&mut tx, &control).await?,
-                    None => break,
-                    _ => bail!("unexpected command during streaming"),
-                },
-                _ = refresh.tick() => send(&mut tx, &Control::Refresh(latest)).await?,
-                packet = connection.read_datagram() => {
-                    refresh.reset();
-                    if let Some((id, data)) = video.push(&packet?)? {
-                        let (key, unit) = access_unit(size, &data)?;
-                        env.with_local_frame(4, |env| -> jni::errors::Result<()> {
-                            let bytes = env.byte_array_from_slice(&unit)?;
-                            env.call_method(
-                                session, jni_str!("frame"), jni_sig!("(JZ[B)V"),
-                                &[(id as i64).into(), key.into(), JValue::Object(&bytes)],
-                            )?;
-                            Ok(())
-                        })?;
-                        latest = id;
+        'stream: loop {
+            let status = receive::<Reply>(&mut rx);
+            tokio::pin!(status);
+            loop {
+                tokio::select! {
+                    msg = &mut status => match msg? {
+                        Reply::TextRejected(reason) => {
+                            let reason = env.new_string(reason)?.auto();
+                            env.call_method(session, jni_str!("textRejected"), jni_sig!("(Ljava/lang/String;)V"),
+                                &[JValue::Object(&reason)])?;
+                            break;
+                        }
+                        Reply::Error(e) => bail!("server: {e}"),
+                        other => bail!("unexpected message: {other:?}"),
+                    },
+                    msg = inbox.recv() => match msg {
+                        Some(Command::Input(control)) => send(&mut tx, &control).await?,
+                        None => break 'stream,
+                        _ => bail!("unexpected command during streaming"),
+                    },
+                    _ = refresh.tick() => send(&mut tx, &Control::Refresh(latest)).await?,
+                    packet = connection.read_datagram() => {
+                        refresh.reset();
+                        if let Some((id, data)) = video.push(&packet?)? {
+                            let (key, unit) = access_unit(size, &data)?;
+                            env.with_local_frame(4, |env| -> jni::errors::Result<()> {
+                                let bytes = env.byte_array_from_slice(&unit)?;
+                                env.call_method(
+                                    session, jni_str!("frame"), jni_sig!("(JZ[B)V"),
+                                    &[(id as i64).into(), key.into(), JValue::Object(&bytes)],
+                                )?;
+                                Ok(())
+                            })?;
+                            latest = id;
+                        }
                     }
                 }
             }

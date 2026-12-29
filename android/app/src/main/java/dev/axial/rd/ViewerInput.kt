@@ -20,8 +20,8 @@ import kotlin.math.min
 private const val LEFT = 0x110
 private const val RIGHT = 0x111
 
-// The wire protocol carries physical evdev transitions, not characters. A
-// modifier owned by both keyboards stays down until both have released it.
+// A modifier shared by the shortcut row and a hardware keyboard stays
+// pressed until both have released it.
 internal class RemoteInput(val send: (Int, Double, Double) -> Unit) {
     private val physical = mutableSetOf<Int>()
     private val buttons = mutableSetOf<Int>()
@@ -29,6 +29,10 @@ internal class RemoteInput(val send: (Int, Double, Double) -> Unit) {
         private set
 
     private fun key(code: Int, down: Boolean) = send(2, code.toDouble(), if (down) 1.0 else 0.0)
+
+    fun pan(columns: Int, rows: Int) = send(9, columns.toDouble(), rows.toDouble())
+    fun zoom(factor: Double) = send(10, factor, 0.0)
+    fun home() = send(11, 0.0, 0.0)
 
     fun hardware(event: KeyEvent): Boolean {
         val code = event.scanCode
@@ -100,6 +104,14 @@ internal class DesktopView(
     private var offsetX = 0f
     private var offsetY = 0f
     private var scale = 1f
+
+    var cameraMode = false
+        set(value) {
+            if (field == value) return
+            releaseInput()
+            field = value
+            if (value) fit()
+        }
 
     init {
         isOpaque = false
@@ -204,7 +216,9 @@ internal class DesktopView(
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_SCROLL && remote != null) {
-            scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL), -event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+            val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (cameraMode) remote.zoom(Math.pow(1.2, vertical.toDouble()))
+            else scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL), -vertical)
             return true
         }
         return super.onGenericMotionEvent(event)
@@ -212,6 +226,7 @@ internal class DesktopView(
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || remote == null) return super.onHoverEvent(event)
+        if (cameraMode) return true
         if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) move(event.x - x, event.y - y)
         x = event.x
         y = event.y
@@ -219,7 +234,7 @@ internal class DesktopView(
     }
 
     override fun performClick(): Boolean {
-        if (remote == null) return false
+        if (remote == null || cameraMode) return false
         super.performClick()
         remote.button(LEFT, true)
         remote.button(LEFT, false)
@@ -227,6 +242,10 @@ internal class DesktopView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (cameraMode && remote != null) {
+            cameraTouch(event, remote)
+            return true
+        }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             if (remote == null) return false
             if (event.actionMasked == MotionEvent.ACTION_MOVE) move(event.x - x, event.y - y)
@@ -293,6 +312,43 @@ internal class DesktopView(
             MotionEvent.ACTION_CANCEL -> endGesture()
         }
         return true
+    }
+
+    // One finger drags the scene. World Y increases up while display Y increases down.
+    // Retain sub-cell travel so slow drags work across multiple move events.
+    private fun cameraTouch(event: MotionEvent, remote: RemoteInput) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gesture = Gesture.MOVE
+                x = event.x
+                y = event.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                gesture = if (event.pointerCount == 2) Gesture.ZOOM else Gesture.DONE
+                span = hypot(event.x - event.getX(1), event.y - event.getY(1))
+            }
+            MotionEvent.ACTION_MOVE -> when (gesture) {
+                Gesture.MOVE -> {
+                    val columns = ((x - event.x) / step).toInt()
+                    val rows = ((event.y - y) / step).toInt()
+                    if (columns != 0 || rows != 0) {
+                        remote.pan(columns, rows)
+                        x -= columns * step
+                        y += rows * step
+                    }
+                }
+                Gesture.ZOOM -> {
+                    val next = hypot(event.x - event.getX(1), event.y - event.getY(1))
+                    if (span < slop) span = next
+                    else if (next >= slop && abs(next - span) >= span * .04f) {
+                        remote.zoom((next / span).toDouble())
+                        span = next
+                    }
+                }
+                else -> Unit
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> endGesture()
+        }
     }
 
     private fun twoFingers(event: MotionEvent) {

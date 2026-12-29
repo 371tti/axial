@@ -140,7 +140,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 BackHandler { confirm = true }
-                Viewer(if (pc.viewport == null) pc.title else step.name, step.width, step.height, pc.viewOnly, active::surface, active::input) { confirm = true }
+                Viewer(
+                    if (pc.viewport == null) pc.title else step.name, step.width, step.height,
+                    pc.viewOnly, active::surface, active::input, active::commit,
+                ) { confirm = true }
                 if (confirm) Prompt(stringResource(R.string.disconnect_pc, pc.title), { confirm = false },
                     R.string.viewer_disconnect, ::disconnect) { Text(account) }
             }

@@ -4,7 +4,7 @@
 
 [Host setup](#host-setup) · [Connect](#connect-from-a-client) · [Quality and bandwidth](#image-quality-and-bandwidth) · [Diagnostics](#diagnosing-video-and-input) · [Server defaults](#server-defaults)
 
-Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. On desktop clients, press **Ctrl + Alt + Esc** to return to your local desktop and stay connected.
+Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. On desktop clients, press **Ctrl + Alt + Esc** to return to your local desktop and stay connected. The server and all clients must use the same protocol version (`axial-rd/6`).
 
 | Device | Required AV1 capability |
 |---|---|
@@ -42,11 +42,12 @@ Connections to independent Viewports continue while the [screen is locked](shari
 **Axial RD** connects Android 10 and later phones and tablets to Axial. It uses the [host setup](#host-setup) above. Microsoft RDP servers are unsupported.
 
 1. Select **Add PC** and enter the hostname or IP and RD username. **Advanced settings** lets you change the UDP port (default 4433), bitrate and frame rate limits.
-2. **New desktop** creates an independent Viewport (1280×720 by default). For **Existing desktop**, leave the Viewport name blank to choose from a list after login. **View only** sends no input.
+2. **New desktop** creates an independent Viewport (1280×720 by default). **Match this screen** offers portrait and landscape sizes based on the screen dimensions and AV1 decoder capabilities. For example, a 1080×2340 phone can offer 720×1560 in portrait and 1560×720 in landscape to reduce the decoding load. For **Existing desktop**, leave the Viewport name blank to choose from a list after login. **View only** sends no input.
 3. Save and tap the card. On first connection, compare the SHA-256 fingerprint with the PC before accepting its key and entering the RD password. The app never saves passwords. A key change blocks login. After checking the change on the PC, use ⋮ → **Forget server key** on the card and reconnect.
-4. Slide one finger to move the pointer, tap to click or hold and drag. Tap with two fingers to right-click, slide to scroll or pinch to zoom. When zoomed in, slide two fingers to pan.
-5. Open the keyboard from the top toolbar. Scroll the shortcut row sideways for more keys. Tap a modifier before a key or click to combine them. Labels use US positions. The remote layout and IME determine the characters.
-6. Use the power button to disconnect. Rotation keeps the session open. Leaving the app so it is no longer visible disconnects it.
+4. Slide one finger to move the pointer, tap to click or hold and drag. Tap with two fingers to right-click or slide to scroll. Pinch to magnify the image locally. When zoomed in, slide two fingers to pan.
+5. Check the translucent **Viewport** control at the bottom to move the remote camera independently of PC shortcuts. The arrows move one grid cell, + and − change the zoom and the crosshair returns to the origin at 1×. You can also drag with one finger or pinch. Anyone sharing that desktop sees the change. Uncheck **Viewport** to resume pointer control.
+6. Open the Android keyboard from the top toolbar. Scroll the extra row sideways for arrows and function keys. Tap a modifier such as Ctrl before a key or click to combine them. Compose Japanese text on the phone. Only committed text is sent, and the remote field must support Wayland `text-input-v3`.
+7. Use the power button to disconnect. Rotation keeps the session open. Leaving the app so it is no longer visible disconnects it.
 
 ### Build the APK
 

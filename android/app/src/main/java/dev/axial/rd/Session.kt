@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,7 +37,7 @@ internal class Session(private val context: Context, val pc: Pc) {
         host: String, port: Int, user: String, viewport: String?, width: Int, height: Int,
         viewOnly: Boolean, bitrate: Int, fps: Int,
     ): String?
-    private external fun post(kind: Int, x: Double, y: Double, password: String?): Boolean
+    private external fun post(kind: Int, x: Double, y: Double, text: String?): Boolean
 
     fun start() {
         thread(name = "Axial RD") {
@@ -72,7 +73,7 @@ internal class Session(private val context: Context, val pc: Pc) {
 
     fun login(password: String) {
         stage = Stage.Connecting
-        send(5, password = password)
+        send(5, text = password)
     }
 
     private fun views(names: Array<String>) {
@@ -103,8 +104,24 @@ internal class Session(private val context: Context, val pc: Pc) {
 
     fun input(kind: Int, x: Double, y: Double) = send(kind, x, y)
 
-    @Synchronized private fun send(kind: Int, x: Double = 0.0, y: Double = 0.0, password: String? = null) {
-        if (!closed && sender != 0L && !post(kind, x, y, password)) {
+    fun commit(text: String) {
+        if ('\u0000' in text || text.toByteArray().size !in 1..4000) {
+            notice(context.getString(R.string.viewer_invalid_text))
+            return
+        }
+        send(8, text = text)
+    }
+
+    private fun textRejected(reason: String) {
+        notice(context.getString(R.string.viewer_text_rejected, reason))
+    }
+
+    private fun notice(message: String) {
+        main.post { if (!closed) Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+    }
+
+    @Synchronized private fun send(kind: Int, x: Double = 0.0, y: Double = 0.0, text: String? = null) {
+        if (!closed && sender != 0L && !post(kind, x, y, text)) {
             fail(context.getString(R.string.queue_full))
         }
     }

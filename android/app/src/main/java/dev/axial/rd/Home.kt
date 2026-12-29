@@ -2,6 +2,7 @@ package dev.axial.rd
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +20,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,9 +116,9 @@ fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
                 },
                 navigationIcon = {
                     if (query == null) {
-                        Icon(
-                            Icons.Rounded.OpenWith, null, Modifier.padding(horizontal = 16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                        Image(
+                            painterResource(R.drawable.axial), null,
+                            Modifier.padding(horizontal = 12.dp).size(32.dp),
                         )
                     }
                 },

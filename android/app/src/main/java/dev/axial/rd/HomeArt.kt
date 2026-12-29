@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -77,6 +78,7 @@ internal fun Wallpaper(dusk: Boolean) {
 
 @Composable
 internal fun WelcomeArt() {
+    val logo = painterResource(R.drawable.axial)
     val halo = MaterialTheme.colorScheme.primaryContainer
     Canvas(Modifier.width(264.dp).aspectRatio(264f / 178f)) {
         scale(size.width / 264f, pivot = Offset.Zero) {
@@ -92,17 +94,7 @@ internal fun WelcomeArt() {
             drawRoundRect(frame, Offset(180f, 69f), Size(56f, 88f), CornerRadius(11f))
             translate(185f, 75f) { landscape(46f, 74f, false) }
             drawRoundRect(Color.White, Offset(199f, 151f), Size(18f, 2f), CornerRadius(1f))
-            // Four-way arrow from images/axial.svg.
-            translate(111f, 78f) {
-                var dir = Offset(1f, 0f)
-                repeat(4) {
-                    val cross = Offset(-dir.y, dir.x)
-                    drawLine(Color.White, Offset.Zero, dir * 22f, 3.5f)
-                    drawLine(Color.White, dir * 23f, dir * 13f + cross * 10f, 3.5f)
-                    drawLine(Color.White, dir * 23f, dir * 13f - cross * 10f, 3.5f)
-                    dir = cross
-                }
-            }
+            translate(83f, 50f) { with(logo) { draw(Size(56f, 56f)) } }
         }
     }
 }

@@ -9,11 +9,16 @@
     <string name="viewer_view_only">View only</string>
     <string name="viewer_interactive">Touchpad</string>
     <string name="viewer_gestures">Slide one finger to move the pointer. Tap to click, tap with two fingers to right-click, or hold and drag to select. Slide two fingers to scroll at normal size.</string>
-    <string name="viewer_zoom">Pinch to zoom. When zoomed in, slide two fingers to pan. Use Fit to screen to reset.</string>
-    <string name="viewer_shortcuts">Tap modifiers before a key or click. Super + M finds windows. Swipe the shortcut row for more keys. Labels use US key positions. Your remote keyboard layout determines the characters.</string>
-    <string name="viewer_ime">IME</string>
-    <string name="viewer_space">Space</string>
-    <string name="viewer_enter">Enter</string>
-    <string name="viewer_shift">Shift</string>
-    <string name="viewer_delete">Backspace</string>
+    <string name="viewer_left">Move left</string>
+    <string name="viewer_up">Move up</string>
+    <string name="viewer_down">Move down</string>
+    <string name="viewer_right">Move right</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_home">Reset position and zoom</string>
+    <string name="viewer_camera_help">Enable Viewport and tap an arrow to move one grid cell, drag the scene with one finger or pinch to zoom. The crosshair returns to the origin at 1×. Everyone sharing this desktop sees the change.</string>
+    <string name="viewer_zoom">With Viewport off, pinch to magnify only on this device. Slide two fingers to pan the magnified image.</string>
+    <string name="viewer_shortcuts">Tap Ctrl or another modifier above the Android keyboard before the next key. Swipe the extra row sideways for arrows and function keys.</string>
+    <string name="viewer_invalid_text">Enter up to 4,000 UTF-8 bytes without NUL.</string>
+    <string name="viewer_text_rejected">Text rejected. %1$s</string>
 </resources>

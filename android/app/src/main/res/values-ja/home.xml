@@ -26,6 +26,7 @@
     <string name="home_custom">カスタム</string>
     <string name="home_width">幅（px）</string>
     <string name="home_height">高さ（px）</string>
+    <string name="home_decoder_error">この端末ではこの解像度の AV1 映像を再生できません。解像度を下げてください。</string>
     <string name="home_size_error">幅と高さは偶数で指定してください。大きすぎる場合は解像度を下げてください。</string>
     <string name="home_view_only">閲覧のみ</string>
     <string name="home_advanced">詳細設定</string>
@@ -34,4 +35,6 @@
     <string name="home_fps">フレームレート上限（fps）</string>
     <string name="home_default">空欄の場合は PC 側の設定を使います。</string>
     <string name="home_range">%1$s の範囲で入力してください</string>
+    <string name="home_device_sizes">この端末の画面比率</string>
+    <string name="home_other_sizes">その他の解像度</string>
 </resources>

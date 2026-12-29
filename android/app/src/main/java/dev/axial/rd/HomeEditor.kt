@@ -14,15 +14,34 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
-private val resolutions = listOf(1280 to 720, 1920 to 1080, 2560 to 1440)
+private val standardSizes = listOf(1280 to 720, 1920 to 1080, 2560 to 1440)
 private val hostname = Regex("[A-Za-z0-9_.-]+")
 private val username = Regex("[A-Za-z0-9_-]{1,32}")
+
+// Mirror the single-tile and level 5.1 limits from axial_rd::android::validate_size.
+private fun supported(w: Int, h: Int) = w in 2..4096 && w % 2 == 0 && h in 2..4352 && h % 2 == 0 &&
+    w * h <= 8_912_896 && ((w + 63) / 64) * ((h + 63) / 64) <= 2304
+
+// Read pixels before IME insets. Keep both orientations selectable without rotating the phone.
+private fun displaySizes(screen: IntSize): List<Pair<Int, Int>> = buildList {
+    // Native, two thirds, half or one third, rounded down to even pixels.
+    for (divisor in listOf(2, 3, 4, 6)) {
+        fun dimension(px: Int) = px / divisor * 2
+        val w = dimension(screen.width)
+        val h = dimension(screen.height)
+        if (supported(w, h) && av1Decoder(w, h) != null) add(w to h)
+        if (w != h && supported(h, w) && av1Decoder(h, w) != null) add(h to w)
+        if (size >= 4) break
+    }
+}
 
 private fun bitrate(text: String): Int? {
     if (text.isEmpty()) return 0
@@ -34,6 +53,11 @@ private fun bitrate(text: String): Int? {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
+    val screen = LocalWindowInfo.current.containerSize
+    val sizes = remember(screen) { displaySizes(screen) }
+    val otherSizes = remember(sizes) {
+        standardSizes.filter { (w, h) -> (w to h) !in sizes && av1Decoder(w, h) != null }
+    }
     var address by rememberSaveable { mutableStateOf(original?.host.orEmpty()) }
     var usernameText by rememberSaveable { mutableStateOf(original?.user.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
@@ -43,9 +67,7 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
     var shared by rememberSaveable { mutableStateOf(original?.viewport != null) }
     var width by rememberSaveable { mutableStateOf((original?.width ?: 1280).toString()) }
     var height by rememberSaveable { mutableStateOf((original?.height ?: 720).toString()) }
-    var custom by rememberSaveable {
-        mutableStateOf(original != null && (original.width to original.height) !in resolutions)
-    }
+    var editingSize by rememberSaveable { mutableStateOf(false) }
     var rateText by rememberSaveable {
         mutableStateOf(original?.bitrate?.takeIf { it > 0 }?.toBigDecimal()?.movePointLeft(6)
             ?.stripTrailingZeros()?.toPlainString().orEmpty())
@@ -62,10 +84,15 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
     val fps = if (fpsText.isEmpty()) 0 else fpsText.toIntOrNull()?.takeIf { it in 1..240 }
     val w = width.toIntOrNull() ?: 0
     val h = height.toIntOrNull() ?: 0
-    // Mirror the single-tile and level 5.1 limits from axial_rd::android::validate_size.
-    val sizeValid = w in 2..4096 && w % 2 == 0 && h in 2..4352 && h % 2 == 0 &&
-        w * h <= 8_912_896 && ((w + 63) / 64) * ((h + 63) / 64) <= 2304
-    val displayValid = shared || sizeValid
+    val custom = editingSize || ((w to h) !in sizes && (w to h) !in otherSizes)
+    val sizeError = remember(w, h) {
+        when {
+            !supported(w, h) -> R.string.home_size_error
+            av1Decoder(w, h) == null -> R.string.home_decoder_error
+            else -> null
+        }
+    }
+    val displayValid = shared || sizeError == null
     val optionsValid = port != null && rate != null && fps != null
 
     BackHandler(onBack = close)
@@ -129,16 +156,31 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
                     Field(R.string.home_viewport, viewport, { viewport = it }, placeholder = "DP-5-Viewport")
                     Text(stringResource(R.string.choose_later), style = MaterialTheme.typography.bodySmall)
                 } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        resolutions.forEach { (x, y) ->
-                            FilterChip(
-                                selected = !custom && w == x && h == y,
-                                onClick = { custom = false; width = x.toString(); height = y.toString() },
-                                label = { Text("$x × $y") },
-                            )
-                        }
+                    @Composable
+                    fun ResolutionOption(x: Int, y: Int, device: Boolean) {
                         FilterChip(
-                            selected = custom, onClick = { custom = true },
+                            selected = !custom && w == x && h == y,
+                            onClick = { editingSize = false; width = x.toString(); height = y.toString() },
+                            label = { Text("$x × $y") },
+                            leadingIcon = if (device) {{
+                                Icon(
+                                    if (x > y) Icons.Rounded.StayCurrentLandscape else Icons.Rounded.StayCurrentPortrait,
+                                    null, Modifier.size(18.dp),
+                                )
+                            }} else null,
+                        )
+                    }
+                    if (sizes.isNotEmpty()) {
+                        Text(stringResource(R.string.home_device_sizes), style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sizes.forEach { (x, y) -> ResolutionOption(x, y, true) }
+                        }
+                    }
+                    Text(stringResource(R.string.home_other_sizes), style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        otherSizes.forEach { (x, y) -> ResolutionOption(x, y, false) }
+                        FilterChip(
+                            selected = custom, onClick = { editingSize = true },
                             label = { Text(stringResource(R.string.home_custom)) },
                         )
                     }
@@ -147,9 +189,9 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
                             Field(R.string.home_width, width, { width = it }, Modifier.weight(1f), KeyboardType.Number)
                             Field(R.string.home_height, height, { height = it }, Modifier.weight(1f), KeyboardType.Number)
                         }
-                        if (!sizeValid) {
+                        if (sizeError != null) {
                             Text(
-                                stringResource(R.string.home_size_error), color = MaterialTheme.colorScheme.error,
+                                stringResource(sizeError), color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
