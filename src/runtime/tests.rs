@@ -224,6 +224,9 @@ struct Client {
     key_devices: Vec<u32>,
     key_events: Vec<(u32, &'static str)>,
     button_states: Vec<bool>,
+    button_serial: u32,
+    drag_target: Option<wl_surface::WlSurface>,
+    drag_ends: Vec<&'static str>,
     axis_times: Vec<u32>,
     pointer_enter: Option<u32>,
     holds: Vec<hold::Event>,
@@ -298,6 +301,8 @@ client_event!(layer_surface::ZwlrLayerSurfaceV1, |_, layer, event| {
         layer.ack_configure(serial);
     }
 });
+mod drag;
+delegate_noop!(Client: ignore wayland_client::protocol::wl_fixes::WlFixes);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_region::WlRegion);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -327,10 +332,13 @@ client_event!(wl_pointer::WlPointer, |s, _, e| {
     match e {
         wl_pointer::Event::Enter { serial, .. } => s.pointer_enter = Some(serial),
         wl_pointer::Event::Leave { .. } => s.pointer_enter = None,
-        wl_pointer::Event::Button { state, .. } => s.button_states.push(
-            state.into_result().expect("valid pointer button state")
-                == wl_pointer::ButtonState::Pressed,
-        ),
+        wl_pointer::Event::Button { serial, state, .. } => {
+            s.button_serial = serial;
+            s.button_states.push(
+                state.into_result().expect("valid pointer button state")
+                    == wl_pointer::ButtonState::Pressed,
+            );
+        }
         wl_pointer::Event::Frame => s.pointer_frames += 1,
         wl_pointer::Event::Axis { time, .. } => s.axis_times.push(time),
         _ => {}
@@ -526,6 +534,11 @@ impl Peer {
     }
 
     fn expect_error(&self, server: &mut WaylandControl, object: u32, code: u32) -> Result<()> {
+        assert_eq!(self.protocol_error(server)?, (object, code));
+        Ok(())
+    }
+
+    fn protocol_error(&self, server: &mut WaylandControl) -> Result<(u32, u32)> {
         self.conn.flush()?;
         server.dispatch()?;
         server.flush()?;
@@ -540,9 +553,27 @@ impl Peer {
             .conn
             .protocol_error()
             .expect("invalid request produces a protocol error");
-        assert_eq!((error.object_id, error.code), (object, code));
-        Ok(())
+        Ok((error.object_id, error.code))
     }
+}
+
+#[test]
+fn destroying_a_registry_stops_only_its_global_announcements() -> Result<()> {
+    use wayland_client::protocol::wl_fixes::WlFixes;
+    let mut server = test_server("test")?;
+    let mut peer = Peer::connect(&mut server, None)?;
+    let fixes: WlFixes = peer.bind(1);
+    let second = peer.conn.display().get_registry(&peer.queue.handle(), ());
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.seats.len(), 2);
+    fixes.destroy_registry(&second);
+    fixes.destroy();
+    peer.sync(&mut server)?;
+    peer.events.seats.clear();
+    server.add_seat("other", &Default::default())?;
+    peer.sync(&mut server)?;
+    assert_eq!(peer.events.seats.len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -1611,7 +1642,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let edge = [8., 7.];
     let hit = server
         .desktop
-        .hit_on(&layout, None, edge, 0, 0)?
+        .hit_on(&layout, None, None, edge, 0, 0)?
         .expect("test pointer position intersects a window");
     let w = placement(&mut layout.items);
     w.outline = Some(Outline {
@@ -1622,7 +1653,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
     let frame = render(&mut server.renderer, FIRST, &framed.items)?;
     assert_eq!(at(&frame, 8, 7), [255; 4]);
     assert_eq!(at(&frame, 6, 7), at(&pixels, 6, 7));
-    assert!(server.desktop.hit_on(&layout, None, edge, 0, 0)? == Some(hit.clone()));
+    assert!(server.desktop.hit_on(&layout, None, None, edge, 0, 0)? == Some(hit.clone()));
     let w = placement(&mut layout.items);
     // The child and root share one frame. Only the top left is rounded.
     w.size = [12., 12.];

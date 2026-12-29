@@ -139,6 +139,16 @@ Output Position
 - Distinguish handling of decorations, Popups, Subsurfaces, Input Regions, and Cursors.
 - WM operation decisions do not override Protocol Grab or Serial rules.
 
+### Detaching and reattaching tabs
+
+Applications using [`xdg-toplevel-drag-v1`](wayland-api.md#xdg-toplevel-drag-v1) reserve an unused data source before `wl_data_device.start_drag`. They can attach an existing window before starting the drag or attach a new window for a detached tab during the drag.
+
+- The [Wayland adapter](../../crates/axial-wl/src/wayland/drag.rs) checks the Seat, press serial and origin Surface. Smithay handles the data transfer and determines whether the target accepts the drop.
+- When forwarding input to a connection with a single pointer, the source Seat still owns the grab and moves the window. The drop target receives events on the `wl_data_device` that matches its pointer.
+- Once the window is mapped, the WM aligns the point specified relative to the top left of its geometry with the pointer, accounting for Viewport scale and grid spacing. Only the initiating Seat skips the moving window and its child Surfaces when looking for a drop target.
+- Unmapping or destroying the window detaches it. Call `attach` again to detach another tab during the same drag.
+- Releasing the button over the desktop or another location with no data recipient still completes the window move. Axial sends `dnd_drop_performed` followed by `cancelled` for the rejected data transfer. If the operation itself is interrupted, for example by a Seat reset, Axial sends only `cancelled` and the application restores the tab.
+
 ## Session and Shell
 
 - Give applications and Shell the same Wayland destination and IME settings. Do not inherit the parent's X11 connection, fixed Wayland FD, launch token, or CLI connection to another Window. Use the user's home directory, application settings, and authentication state. Do not move or delete an existing separate profile.

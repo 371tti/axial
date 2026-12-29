@@ -41,6 +41,7 @@ mod decoration;
 pub use axial_management::{Decorations, KeyboardConfig};
 mod damage;
 mod dmabuf;
+mod drag;
 mod foreign;
 mod forward;
 mod gestures;
@@ -119,7 +120,7 @@ use smithay::{
         },
         output::OutputHandler,
         selection::{
-            data_device::{DataDeviceState, WaylandDndGrabHandler, set_data_device_focus},
+            data_device::{DataDeviceState, set_data_device_focus},
             ext_data_control,
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
@@ -304,6 +305,7 @@ struct ProtocolState {
     dmabuf_global: Option<DmabufGlobal>,
     dmabuf_leases: dmabuf::DmabufLeases,
     data_device: DataDeviceState,
+    drags: drag::Drags,
     primary_selection: PrimarySelectionState,
     ext_control: ext_data_control::DataControlState,
     wlr_control: wlr_data_control::DataControlState,
@@ -444,44 +446,6 @@ impl PrimarySelectionHandler for ProtocolState {
     }
 }
 
-impl smithay::input::dnd::DndGrabHandler for ProtocolState {}
-impl WaylandDndGrabHandler for ProtocolState {
-    fn dnd_requested<S: smithay::input::dnd::Source>(
-        &mut self,
-        source: S,
-        _: Option<WlSurface>,
-        seat: Seat<Self>,
-        serial: Serial,
-        kind: smithay::input::dnd::GrabType,
-    ) {
-        use smithay::input::{
-            dnd::{DnDGrab, GrabType},
-            pointer::Focus,
-        };
-        match kind {
-            GrabType::Pointer => {
-                let pointer = seat.get_pointer().expect("validated pointer grab");
-                let start = pointer.grab_start_data().expect("validated pointer press");
-                pointer.set_grab(
-                    self,
-                    DnDGrab::new_pointer(&self.display, start, source, seat),
-                    serial,
-                    Focus::Clear,
-                );
-            }
-            GrabType::Touch => {
-                let touch = seat.get_touch().expect("validated touch grab");
-                let start = touch.grab_start_data().expect("validated touch press");
-                touch.set_grab(
-                    self,
-                    DnDGrab::new_touch(&self.display, start, source, seat),
-                    serial,
-                );
-            }
-        }
-    }
-}
-
 impl DmabufHandler for ProtocolState {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
         &mut self.dmabuf
@@ -590,6 +554,7 @@ impl WaylandControl {
         screencopy::desktop_outputs(&handle);
         workspace::register(&handle);
         foreign::register(&handle);
+        drag::register(&handle);
         idle::register(&handle);
         text::register(&handle);
         keystate::register(&handle);
@@ -599,6 +564,7 @@ impl WaylandControl {
         let global = output.create_global::<ProtocolState>(&handle);
 
         let compositor = CompositorState::new::<ProtocolState>(&handle);
+        smithay::wayland::fixes::FixesState::new::<ProtocolState>(&handle);
         smithay::wayland::presentation::PresentationState::new::<ProtocolState>(
             &handle,
             libc::CLOCK_MONOTONIC as u32,
@@ -674,6 +640,7 @@ impl WaylandControl {
             compositor,
             shell,
             icons: Default::default(),
+            drags: Default::default(),
             last_bell: None,
             activation: smithay::wayland::xdg_activation::XdgActivationState::new::<ProtocolState>(
                 &handle,

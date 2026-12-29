@@ -149,6 +149,16 @@ Output Position
 - 装飾・Popup・Subsurface・Input Region・Cursor の扱いを区別する。
 - WM の操作判断は Protocol 上の Grab や Serial の規則を無効化しない。
 
+### タブの切り離しと再結合
+
+[`xdg-toplevel-drag-v1`](wayland-api.md#xdg-toplevel-drag-v1) に対応したアプリは、`wl_data_device.start_drag` の前に未使用のデータソースを予約する。既存のウィンドウは開始前に、切り離したタブの新しいウィンドウは開始後に `attach` できる。
+
+- [Wayland 側](../../crates/axial-wl/src/wayland/drag.rs) は押下した Seat、シリアル、操作元の Surface を照合する。データ転送とドロップの成立判定は Smithay が受け持つ。
+- ポインターを一つだけ使う接続に入力を転送している間も、ドラッグ開始の検証とウィンドウ移動は入力元の Seat で行う。ドロップ先には、その接続のポインターに対応する `wl_data_device` で通知する。
+- ウィンドウが表示されると、WM はウィンドウの左上から指定された位置を、Viewport の倍率とグリッドに合わせてポインターに寄せる。ドロップ先を探すときは、この Seat に限って移動中のウィンドウとその子 Surface を通過する。
+- ウィンドウをアンマップまたは破棄すると関連付けが外れる。同じドラッグ中に再び切り離す場合は `attach` を呼び直す。
+- 背景など、データの受け取り先がない位置でボタンを離した場合も、ウィンドウの移動は完了する。`dnd_drop_performed` の後に `cancelled` でデータ転送の中止を伝える。Seat のリセットなどで操作自体を中断した場合は `cancelled` だけを送り、アプリがタブを元に戻す。
+
 ## セッションとシェル
 
 - アプリとシェルに同じ Wayland 接続先と IME 設定を渡す。親の X11、固定の Wayland FD、起動トークン、別ウィンドウの CLI 接続は継承しない。ホーム、アプリ設定、認証状態は利用者のものを使う。既存の別プロファイルは移動・削除しない。

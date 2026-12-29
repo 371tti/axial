@@ -34,6 +34,12 @@ pub enum Event {
         /// None moves the window. Resize edges point along the World axes.
         edges: Option<[i8; 2]>,
     },
+    /// Align a window-local point with a screen position during an external grab.
+    WindowMoveTo {
+        window: WindowId,
+        position: [f64; 2],
+        offset: [i32; 2],
+    },
     PointerMotion {
         /// Proposed screen position, clamped to the output.
         position: [f64; 2],

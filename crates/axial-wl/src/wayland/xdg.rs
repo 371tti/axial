@@ -97,6 +97,9 @@ impl WaylandControl {
     /// Maximize and fullscreen carry no wl_seat. Among seats focused on this
     /// toplevel, prefer the most recent input actually delivered to its tree.
     pub fn toplevel_seat(&self, root: &WlSurface) -> Option<&str> {
+        if let Some(seat) = self.drag_seat(root) {
+            return Some(seat);
+        }
         self.inputs
             .iter()
             .enumerate()

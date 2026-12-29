@@ -16,7 +16,7 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 | Task | Protocols |
 |---|---|
-| Windows and panels | [xdg-shell](#xdg-shell) · [Activation](#xdg-activation-v1) · [Window management](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| Windows and panels | [xdg-shell](#xdg-shell) · [Detachable tabs](#xdg-toplevel-drag-v1) · [Activation](#xdg-activation-v1) · [Window management](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
 | X11 and shortcuts | [Xwayland only](#xwayland-shell-v1) · [Shortcut inhibition](#keyboard-shortcuts-inhibit-unstable-v1) · [Key recording](#axial-settings-v1) · [App registration](guide/settings.md#global-shortcuts-for-applications) |
 | Pointer | [Shape](#cursor-shape-v1) · [Relative motion](#relative-pointer-unstable-v1) · [Constraints](#pointer-constraints-unstable-v1) |
 | Text and clipboard | [Text input](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
@@ -25,13 +25,13 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **131 of 277 distinct interfaces** across 108 external XML files. The table counts each interface once per XML file. [Axial’s private settings protocol](#axial-settings-v1) is listed separately.
+Axial implements **134 of 277 distinct interfaces** across 108 external XML files. The table counts each interface once per XML file. [Axial’s private settings protocol](#axial-settings-v1) is listed separately.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
-| [Core](#core) | 1 | 19 / 23 |
+| [Core](#core) | 1 | 20 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 43 / 76 |
+| [Staging](#staging) | 31 | 45 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -51,6 +51,7 @@ The XML version is the upper bound in the reference specification. Check `wl_reg
 | `wl_shm` | 2 | 3 |
 | `wl_data_device_manager` | 3 | 4 |
 | `wl_seat` | 9 | 11 |
+| `wl_fixes` | 1 | 2 |
 | `wp_presentation` | 2 | 3 |
 | `zwp_text_input_manager_v3` | 1 | 2 |
 | `zxdg_decoration_manager_v1` | 1 | 2 |
@@ -85,7 +86,7 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 - [x] `wl_region` Build input and opaque regions by adding and subtracting rectangles.
 - [x] `wl_subcompositor` Make a surface a child of another surface.
 - [x] `wl_subsurface` Control a child’s position, stacking and synchronization with its parent.
-- [ ] `wl_fixes` Extend core objects with operations such as explicit registry destruction.
+- [x] `wl_fixes` Version 1 releases the specified registry and stops its notifications with `destroy_registry`. Version 2’s `ack_global_remove` is unavailable.
 
 <details>
 <summary>Requests and events</summary>
@@ -690,8 +691,10 @@ Exposed when `/usr/bin/canberra-gtk-play` is installed at startup. Playback is l
 
 ### xdg-toplevel-drag-v1
 
-- [ ] `xdg_toplevel_drag_manager_v1` Provides drag-move functionality for toplevel windows.
-- [ ] `xdg_toplevel_drag_v1` Represents a toplevel move during a drag operation.
+- [x] `xdg_toplevel_drag_manager_v1` Reserve an unused `wl_data_source` for a window move before starting a drag.
+- [x] `xdg_toplevel_drag_v1` Move an existing window or a newly detached tab with the pointer.
+
+The initiating Seat skips the moving window when looking for a drop target. See [detaching and reattaching tabs](wayland.md#detaching-and-reattaching-tabs).
 
 <details>
 <summary>Requests and events</summary>

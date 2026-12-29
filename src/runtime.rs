@@ -2035,6 +2035,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.control.select_seat(0);
             }
         }
+        while let Some(name) = self
+            .control
+            .take_drag_placement(|root| self.desktop.mapped(root))
+        {
+            if let Some(seat) = self.assigned_seat(&name) {
+                self.control.select_seat(seat);
+                self.place_dragged_window()?;
+                self.control.select_seat(0);
+            }
+        }
         // Resolve launch seat, layer reservations and client size hints before
         // the first configure, so the client can allocate the right buffer.
         for top in initial {

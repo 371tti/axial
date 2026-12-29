@@ -43,6 +43,7 @@ impl ProtocolState {
     }
 
     pub(super) fn unmap_toplevel(&mut self, surface: &WlSurface) {
+        self.drags.detach(surface);
         if let Some(handle) = self.foreign_toplevel_handles.remove(&surface.id()) {
             if let Some(&id) = handle.list.user_data().get::<u64>() {
                 self.stop_source(super::CaptureSource::Window(id));

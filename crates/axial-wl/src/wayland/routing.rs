@@ -174,6 +174,17 @@ impl DataDeviceHandler for ProtocolState {
         &mut self.data_device
     }
 
+    #[cfg(axial_smithay)]
+    fn drag_seat(&self, client: &Client, wire: Input) -> Input {
+        if let Some(route) = self.routes.get(&client.id())
+            && route.wire == wire
+            && route.projects(Project::Pointer)
+        {
+            return route.source.clone();
+        }
+        wire
+    }
+
     // GTK 3 can send the right input serial on the first Seat's data device.
     // Only redirect a write backed by this client's own, still focused input.
     #[cfg(axial_smithay)]
@@ -898,7 +909,8 @@ impl DndFocus<ProtocolState> for Target {
         location: Point<f64, Logical>,
         serial: &Serial,
     ) -> Option<Self::OfferData<S>> {
-        DndFocus::enter(&self.0, state, display, source, seat, location, serial)
+        let wire = state.resolve(&self.0, seat, Project::Pointer)?;
+        DndFocus::enter(&self.0, state, display, source, &wire, location, serial)
     }
     fn motion<S: Source>(
         &self,
@@ -908,7 +920,9 @@ impl DndFocus<ProtocolState> for Target {
         location: Point<f64, Logical>,
         time: u32,
     ) {
-        DndFocus::motion::<S>(&self.0, state, offer, seat, location, time)
+        if let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) {
+            DndFocus::motion::<S>(&self.0, state, offer, &wire, location, time)
+        }
     }
     fn leave<S: Source>(
         &self,
@@ -916,7 +930,9 @@ impl DndFocus<ProtocolState> for Target {
         offer: Option<&mut Self::OfferData<S>>,
         seat: &Input,
     ) {
-        DndFocus::leave::<S>(&self.0, state, offer, seat)
+        if let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) {
+            DndFocus::leave::<S>(&self.0, state, offer, &wire)
+        }
     }
     fn drop<S: Source>(
         &self,
@@ -924,6 +940,8 @@ impl DndFocus<ProtocolState> for Target {
         offer: Option<&mut Self::OfferData<S>>,
         seat: &Input,
     ) {
-        DndFocus::drop::<S>(&self.0, state, offer, seat)
+        if let Some(wire) = state.resolve(&self.0, seat, Project::Pointer) {
+            DndFocus::drop::<S>(&self.0, state, offer, &wire)
+        }
     }
 }

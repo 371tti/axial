@@ -864,13 +864,14 @@ impl Desktop {
     }
 
     pub fn hit(&self, layout: &Layout, grab: Option<&WlSurface>) -> Result<Option<Hit>> {
-        self.hit_on(layout, grab, self.pointer, self.active, 0)
+        self.hit_on(layout, grab, None, self.pointer, self.active, 0)
     }
 
     pub fn hit_on(
         &self,
         layout: &Layout,
         grab: Option<&WlSurface>,
+        exclude: Option<WindowId>,
         pointer: [f64; 2],
         id: usize,
         seat: usize,
@@ -887,7 +888,7 @@ impl Desktop {
             }
             let (window, layer, surface, anchor, state) = match element.source {
                 Source::Surface(w, surface, _, anchor, state)
-                    if w.accepts_input || grab.is_some() =>
+                    if Some(w.window) != exclude && (w.accepts_input || grab.is_some()) =>
                 {
                     (Some(w.window), None, surface, anchor, state)
                 }
@@ -934,7 +935,7 @@ impl Desktop {
         grab: Option<&WlSurface>,
         pointer: [f64; 2],
     ) -> Result<Option<Hit>> {
-        self.hit_on(layout, grab, pointer, 0, 0)
+        self.hit_on(layout, grab, None, pointer, 0, 0)
     }
 
     #[cfg(test)]

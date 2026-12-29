@@ -16,7 +16,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 | 用途 | プロトコル |
 |---|---|
-| ウィンドウとパネル | [xdg-shell](#xdg-shell) · [起動とフォーカス](#xdg-activation-v1) · [一覧と操作](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| ウィンドウとパネル | [xdg-shell](#xdg-shell) · [タブの切り離し](#xdg-toplevel-drag-v1) · [起動とフォーカス](#xdg-activation-v1) · [一覧と操作](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
 | X11 とキー操作 | [Xwayland 専用](#xwayland-shell-v1) · [ショートカットの抑止](#keyboard-shortcuts-inhibit-unstable-v1) · [キー記録](#axial-settings-v1) · [アプリの登録](guide/settings.md#アプリのグローバルショートカット) |
 | ポインター | [形状](#cursor-shape-v1) · [相対移動](#relative-pointer-unstable-v1) · [移動制限](#pointer-constraints-unstable-v1) |
 | 文字入力とクリップボード | [テキスト入力](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
@@ -25,13 +25,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-外部プロトコルの XML 108 ファイルを集計すると、重複を除いて **131 / 277 種類**のインターフェースに対応している。下表は同じ識別子を XML ごとに数える。[Axial の設定用プロトコル](#axial-settings-v1) は別枠で扱う。
+外部プロトコルの XML 108 ファイルを集計すると、重複を除いて **134 / 277 種類**のインターフェースに対応している。下表は同じ識別子を XML ごとに数える。[Axial の設定用プロトコル](#axial-settings-v1) は別枠で扱う。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
-| [Core](#core) | 1 | 19 / 23 |
+| [Core](#core) | 1 | 20 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 43 / 76 |
+| [Staging](#staging) | 31 | 45 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -51,6 +51,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | `wl_shm` | 2 | 3 |
 | `wl_data_device_manager` | 3 | 4 |
 | `wl_seat` | 9 | 11 |
+| `wl_fixes` | 1 | 2 |
 | `wp_presentation` | 2 | 3 |
 | `zwp_text_input_manager_v3` | 1 | 2 |
 | `zxdg_decoration_manager_v1` | 1 | 2 |
@@ -85,7 +86,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 - [x] `wl_region` 矩形の追加と除去で入力領域や不透明領域を定義する。
 - [x] `wl_subcompositor` 描画面を別の描画面の子にする。
 - [x] `wl_subsurface` 子の位置、重なり順、親との更新同期を設定する。
-- [ ] `wl_fixes` レジストリを明示的に破棄するなど、コア仕様を補う。
+- [x] `wl_fixes` v1 の `destroy_registry` で指定したレジストリの通知を止めて解放する。v2 の `ack_global_remove` は未対応。
 
 <details>
 <summary>要求とイベント</summary>
@@ -690,8 +691,10 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-toplevel-drag-v1
 
-- [ ] `xdg_toplevel_drag_manager_v1` トップレベルウィンドウのドラッグ移動機能を提供する。
-- [ ] `xdg_toplevel_drag_v1` ドラッグ操作中のトップレベル移動を表す。
+- [x] `xdg_toplevel_drag_manager_v1` ドラッグ開始前に、未使用の `wl_data_source` にウィンドウの移動を関連付ける。
+- [x] `xdg_toplevel_drag_v1` 既存のウィンドウやドラッグ中に切り離したタブをポインターに追従させる。
+
+操作中の Seat では移動するウィンドウをドロップ先から除外する。[タブの切り離しと再結合](wayland.md#タブの切り離しと再結合)も参照。
 
 <details>
 <summary>要求とイベント</summary>

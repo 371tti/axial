@@ -488,6 +488,25 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 pointer,
                 edges,
             } => self.start_drag(desktop, window, button, pointer, edges, out),
+            Event::WindowMoveTo {
+                window,
+                position,
+                offset,
+            } => {
+                let w = self.window(window);
+                if !w.minimized {
+                    let top_left = [w.rect.origin()[0], w.rect.end()[1]];
+                    let [x, y] = view.camera().screen_position(top_left, [0.; 2]);
+                    let world = [
+                        (position[0] - x) / view.scale - f64::from(offset[0]),
+                        (y - position[1]) / view.scale + f64::from(offset[1]),
+                    ];
+                    let movement = GridMotion::default().advance(world, self.grid);
+                    if movement != [0; 2] {
+                        self.move_window(window, movement, out);
+                    }
+                }
+            }
             Event::KeyboardKey {
                 repeat,
                 key,

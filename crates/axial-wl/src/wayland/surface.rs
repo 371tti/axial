@@ -573,6 +573,7 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.drags.detach(surface);
         self.pending_callbacks.remove(surface);
         self.grants.remove(surface);
         self.forget_x11(surface);

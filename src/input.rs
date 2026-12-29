@@ -535,7 +535,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .layout(&self.desktop.view_for(&self.control, id), Instant::now());
         let Some(hit) = self
             .desktop
-            .hit_on(&layout, grab.as_ref(), previous, id, seat)?
+            .hit_on(&layout, grab.as_ref(), None, previous, id, seat)?
             .filter(|hit| hit.surface == surface)
         else {
             return Ok(());
@@ -547,7 +547,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         // Even an implicit grab must not bypass the input region or warp
         // through another surface. A warp is not physical input or WM motion.
-        if let Some(target) = self.desktop.hit_on(&layout, None, position, id, seat)?
+        if let Some(target) = self
+            .desktop
+            .hit_on(&layout, None, None, position, id, seat)?
             && target.surface == surface
         {
             self.set_pointer(position);
@@ -555,6 +557,25 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 .now()
                 .as_millis();
             self.point(Some(target), time);
+        }
+        Ok(())
+    }
+
+    fn drag_motion(&self, position: [f64; 2]) -> Option<Event> {
+        let (root, offset) = self.control.dragged_toplevel()?;
+        self.desktop.mapped(root).then_some(Event::WindowMoveTo {
+            window: self.desktop.id(root)?,
+            position,
+            offset,
+        })
+    }
+
+    pub(super) fn place_dragged_window(&mut self) -> Result<()> {
+        if !self.input_locked()
+            && let Some(event) = self.drag_motion(self.input_target().1)
+        {
+            self.update(event)?;
+            self.repoint(self.inputs[self.control.selected_seat()].time)?;
         }
         Ok(())
     }
@@ -607,11 +628,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.control.pointer_motion(position, target, time, None);
             return Ok(());
         }
-        let disposition = self.update(Event::PointerMotion {
-            position,
-            delta,
-            grabbed: grabbed || self.management.active(self.control.selected_seat()),
-        })?;
+        let disposition =
+            self.update(self.drag_motion(position).unwrap_or(Event::PointerMotion {
+                position,
+                delta,
+                grabbed: grabbed || self.management.active(self.control.selected_seat()),
+            }))?;
         if !grabbed && disposition == InputDisposition::Consume {
             return Ok(());
         }
@@ -697,6 +719,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.desktop.hit_on(
             layout,
             self.control.implicit_grab_surface().as_ref(),
+            self.control
+                .dragged_toplevel()
+                .and_then(|(root, _)| self.desktop.id(root)),
             pointer,
             id,
             self.control.selected_seat(),
