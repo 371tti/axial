@@ -116,6 +116,9 @@ fn toplevel_drag_rejects_source_reuse_and_invalid_lifetimes() -> Result<()> {
 
 #[test]
 fn toplevel_drag_is_bound_to_the_press_and_ends_on_seat_reset_or_disconnect() -> Result<()> {
+    use nix::sys::socket::{Shutdown, shutdown};
+    use std::os::fd::AsRawFd;
+
     let mut server = test_server("test")?;
     server.add_seat("other", &Default::default())?;
     let mut peer = Peer::connect(&mut server, None)?;
@@ -157,6 +160,8 @@ fn toplevel_drag_is_bound_to_the_press_and_ends_on_seat_reset_or_disconnect() ->
         device.start_drag(Some(&source), &origin, None, other.events.button_serial);
         other.sync(&mut server)?;
         assert_eq!(server.dragged_toplevel().map(|(_, p)| p), Some([7, 8]));
+        // A concurrent fork can keep a copy of the socket open until exec.
+        shutdown(other.conn.as_fd().as_raw_fd(), Shutdown::Both)?;
     }
     server.dispatch()?;
     assert!(!server.pointer_is_grabbed());
