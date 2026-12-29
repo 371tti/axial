@@ -543,29 +543,15 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
     ) {
         body = body.child(row().child(restart_badge()));
     }
+    let recording = signal(false);
     if item.has_shortcut() {
-        body = body.child(
-            wrap(12.)
-                .child(
-                    text_field(
-                        key,
-                        TextFieldStyle::new()
-                            .label("Shortcut")
-                            .placeholder("Mod+E, F13 or BTN_SIDE"),
-                    )
-                    .flex_1()
-                    .min_w(196.),
-                )
-                .child(input::record_button(
-                    move || Some(draft.get().shortcuts.modifier.clone()),
-                    error,
-                    move |v| {
-                        key.set(v);
-                        error.set(String::new());
-                        Ok(())
-                    },
-                )),
-        );
+        body = body.child(input::shortcut_field(
+            key,
+            "Mod+E, F13 or BTN_SIDE",
+            move || draft.get().shortcuts.modifier.clone(),
+            recording,
+            error,
+        ));
     }
     if matches!(item, Item::Command(_)) {
         body = body.child(group(
@@ -667,7 +653,13 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
         actions
             .child(div().flex_1())
             .child(text_button("Cancel").on_click(move |_| selected.set(None)))
-            .child(styled_button("Apply", ButtonStyle::filled()).on_click(move |_| finish(false))),
+            .child(
+                styled_button(
+                    "Apply",
+                    ButtonStyle::filled().disabled_when(move || recording.get()),
+                )
+                .on_click(move |_| finish(false)),
+            ),
     )
 }
 

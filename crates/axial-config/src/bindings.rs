@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 
 use crate::keys::{ALT, CTRL, MOD, ModKey, keycode};
 use axial_management::WindowAction;
@@ -179,6 +179,28 @@ pub struct Chord {
     pub key: u32,
 }
 
+impl Command {
+    fn label(&self) -> &'static str {
+        match self {
+            Command::Terminal => "the terminal",
+            Command::NextSeat => "switching seats",
+            Command::Screenshot(_) => "screenshots",
+            Command::Custom(KeyAction::Launch(_)) => "an application launcher",
+            Command::Custom(KeyAction::Media(_)) => "a media control",
+            Command::Management(_) => "the command palette",
+            Command::ResizeFull => "filling the viewport",
+            Command::ForceClose { .. } | Command::Window(WindowAction::Close(_)) => {
+                "closing a window"
+            }
+            Command::Window(WindowAction::Minimize) => "minimizing a window",
+            Command::Window(WindowAction::Restore) => "restoring a window",
+            Command::ResetView => "resetting the viewport",
+            Command::Zoom(_) => "zooming",
+            _ => "a window or viewport action",
+        }
+    }
+}
+
 pub struct Keymap {
     pub main: ModKey,
     pub global: Vec<(Chord, GlobalShortcut)>,
@@ -197,13 +219,7 @@ impl Keymap {
         let mut bind = |chord: Chord, command: Command, value: &str| {
             check_reserved(chord, value)?;
             if let Some(previous) = commands.insert(chord, command) {
-                let owner = match previous {
-                    Command::Terminal => "the terminal",
-                    Command::Screenshot(_) => "screenshots",
-                    Command::Custom(_) => "a launch or media shortcut",
-                    Command::Management(_) => "the command palette",
-                    _ => "a window or viewport action",
-                };
+                let owner = previous.label();
                 return Err(format!("{value} is already assigned to {owner}."));
             }
             Ok(())
@@ -391,12 +407,36 @@ impl Keymap {
                 return Err("a shortcut prefix is already bound to a command".into());
             }
         }
-        let mut global = Vec::with_capacity(s.global.len());
-        let mut assigned = HashSet::new();
+        let mut map = Self {
+            main,
+            global: Vec::new(),
+            commands,
+            hardware,
+            buttons,
+            modes,
+            zoom: parse_mode(&s.zoom, main)?,
+        };
+        let chords = map
+            .global_chords(&s.global)
+            .collect::<Result<Vec<_>, _>>()?;
+        map.global = chords.into_iter().zip(s.global).collect();
+        Ok(map)
+    }
+
+    /// Check a complete set of grants in order. The settings editor can
+    /// show each conflict on its own row, using the same rules as a reload.
+    pub fn global_chords(
+        &self,
+        grants: &[GlobalShortcut],
+    ) -> impl Iterator<Item = Result<Chord, String>> {
+        let mut assigned = HashMap::new();
         let mut actions = HashSet::new();
-        for grant in s.global {
+        grants.iter().map(move |grant| {
             let key = &grant.trigger;
-            let chord = parse_chord(key, main)?;
+            if key.trim().is_empty() {
+                return Err("Record or type a shortcut.".into());
+            }
+            let chord = parse_chord(key, self.main)?;
             if grant.app.trim().is_empty()
                 || grant.id.trim().is_empty()
                 || grant.seats.is_empty()
@@ -410,9 +450,17 @@ impl Keymap {
                 return Err(format!("{key} must use modifiers and one key."));
             }
             check_reserved(chord, key)?;
-            if commands.contains_key(&chord)
-                || hardware.contains_key(&chord.key)
-                || commands
+            if let Some(action) = self.commands.get(&chord) {
+                return Err(format!(
+                    "{key} is assigned to both {} in Axial and {} · {}.",
+                    action.label(),
+                    grant.app,
+                    grant.id
+                ));
+            }
+            if self.hardware.contains_key(&chord.key)
+                || self
+                    .commands
                     .keys()
                     .any(|c| c.modifiers == chord.modifiers && c.prefix == Some(chord.key))
             {
@@ -424,29 +472,27 @@ impl Keymap {
                 ) {
                     return Err(format!("Invalid global shortcut seat {seat:?}."));
                 }
-                if !assigned.insert((seat.clone(), chord)) {
-                    return Err(format!("{key} is already assigned on {seat}."));
+                match assigned.entry((seat, chord)) {
+                    Entry::Occupied(entry) => {
+                        let (app, id) = entry.get();
+                        return Err(format!("{key} is already used by {app} · {id} on {seat}."));
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert((&grant.app, &grant.id));
+                    }
                 }
             }
-            if !actions.insert((grant.app.clone(), grant.id.clone())) {
+            if !actions.insert((&grant.app, &grant.id)) {
                 return Err(format!(
                     "{} already has an assignment for {}.",
                     grant.app, grant.id
                 ));
             }
-            global.push((chord, grant));
-        }
-        Ok(Self {
-            main,
-            global,
-            commands,
-            hardware,
-            buttons,
-            modes,
-            zoom: parse_mode(&s.zoom, main)?,
+            Ok(chord)
         })
     }
 }
+
 fn check_reserved(chord: Chord, name: &str) -> Result<(), String> {
     if chord.modifiers & (CTRL | ALT) == CTRL | ALT {
         if chord.key == 9 {

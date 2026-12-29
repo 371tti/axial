@@ -115,14 +115,21 @@ impl State {
     }
 }
 
-pub(in super::super) fn record() -> Result<Vec<u32>, Error> {
+pub(in super::super) fn record(progress: impl Fn(Instant, Vec<u32>)) -> Result<Vec<u32>, Error> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
-    let editor: Editor = globals.bind(&queue.handle(), 2..=2, ())?;
+    let editor: Editor = globals
+        .bind(&queue.handle(), 3..=3, ())
+        .map_err(|_| "Restart Axial with key recording support to record a shortcut.")?;
     editor.record_shortcut();
     let mut state = State::default();
     while state.outcome.is_none() {
         queue.blocking_dispatch(&mut state)?;
+        if state.outcome.is_none()
+            && let Some(until) = state.started
+        {
+            progress(until, state.recorded.clone());
+        }
     }
     state.outcome.expect("recording finished")?;
     Ok(state.recorded)
@@ -232,6 +239,7 @@ impl Dispatch<Editor, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
+            Event::RecordingKey { code } => s.recorded.push(code),
             Event::Recorded { keys } => {
                 let (codes, remainder) = keys.as_chunks::<4>();
                 if remainder.is_empty() {

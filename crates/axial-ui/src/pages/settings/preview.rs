@@ -7,6 +7,23 @@ use wayland_client::Connection;
 mod protocol;
 pub(super) use protocol::{read, record};
 
+pub(super) fn countdown(deadline: impl Fn() -> Option<Instant> + 'static) -> Signal<u64> {
+    let seconds = signal(0);
+    let tick = signal(());
+    effect(move || {
+        if let Some(until) = deadline() {
+            tick.get();
+            let remaining = until.saturating_duration_since(Instant::now());
+            let n = remaining.as_millis().div_ceil(1000) as u64;
+            seconds.set_if_changed(n);
+            if n > 0 {
+                set_timeout(remaining - Duration::from_secs(n - 1), move || tick.set(()));
+            }
+        }
+    });
+    seconds
+}
+
 #[derive(Clone)]
 pub(super) struct Session {
     pub capture: bool,
@@ -101,21 +118,7 @@ impl Preview {
             move || self.active.with(Option::is_some),
             revert,
             move || {
-                let seconds = signal(0);
-                let tick = signal(());
-                effect(move || {
-                    if let Some(until) = self.active.with(|c| c.as_ref().map(|c| c.until)) {
-                        tick.get();
-                        let remaining = until.saturating_duration_since(Instant::now());
-                        let n = remaining.as_millis().div_ceil(1000) as u64;
-                        seconds.set_if_changed(n);
-                        if n > 0 {
-                            set_timeout(remaining - Duration::from_secs(n - 1), move || {
-                                tick.set(())
-                            });
-                        }
-                    }
-                });
+                let seconds = countdown(move || self.active.with(|c| c.as_ref().map(|c| c.until)));
                 dialog_body(height)
                     .child(div().text_size(22_f32).child(title))
                     .child(text(move || {

@@ -85,7 +85,9 @@ Desktop Surface Texture ┘                                              └─ 
 
 専用 D-Bus の `xdg-desktop-portal` がアプリを識別する。Runtime は [GlobalShortcuts バックエンド](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.impl.portal.GlobalShortcuts.html) として、ポータルの現在の所有者からだけ要求を受け取る。許可画面は一件ずつ開く。`axial-config` が既存のキー割り当てと合わせて検証し、設定の反映後に登録結果を返す。
 
-Runtime は許可された操作とアプリのセッション、現在の Seat 名から配送表を作る。RD・MCP の枠を貸し出すときと返却するときにも更新する。押下時に配送先を確定し、同じ操作を複数の Seat が押している間は最後の解放だけを通知する。キー記録は `axial_settings_v1` を使い、設定画面のプロセスと直前の操作、キーボードフォーカスが一致した Seat で一組だけを記録する。
+Runtime は許可された操作とアプリのセッション、現在の Seat 名から配送表を作る。RD・MCP の枠を貸し出すときと返却するときにも更新する。押下時に配送先を確定し、同じ操作を複数の Seat が押している間は最後の解放だけを通知する。
+
+キー記録は `axial_settings_v1` を使い、設定画面のプロセスと直前の操作、キーボードフォーカスが一致した Seat で一組だけを記録する。バージョン 3 では、記録を開始した接続にだけ `started` で制限時間、`recording_key` で押下を通知する。設定画面はこれを表示に使い、`recorded` で確定した組み合わせだけを編集に使う。中止時は元の値を維持する。許可画面の行ごとの競合表示と設定読み込み時の検証は `axial-config` の同じ判定を使う。
 
 ### 設定画面からの試用
 

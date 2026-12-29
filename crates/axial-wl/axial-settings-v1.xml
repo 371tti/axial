@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="axial_settings_v1">
-  <interface name="axial_settings_v1" version="2">
+  <interface name="axial_settings_v1" version="3">
     <description summary="temporary settings owned by this binding">
       A preview exists only until its deadline, explicit cancellation or
       disconnection. Only the original binding may confirm it.
@@ -48,10 +48,15 @@
       <description summary="record one chord on the seat that activated the focused editor">
         The first key release ends recording. Losing focus, clicking elsewhere,
         or waiting ten seconds cancels it. This never changes a binding.
+        From version 3, started announces the timeout and recording_key
+        previews each press until recorded completes the request.
       </description>
     </request>
     <event name="recorded" since="2">
       <arg name="keys" type="array" summary="native u32 evdev codes in press order, empty on cancellation"/>
+    </event>
+    <event name="recording_key" since="3">
+      <arg name="code" type="uint" summary="evdev key pressed during this recording"/>
     </event>
   </interface>
 </protocol>

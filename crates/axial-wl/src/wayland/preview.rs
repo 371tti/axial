@@ -29,6 +29,7 @@ pub(super) use wire::axial_settings_v1::AxialSettingsV1 as Editor;
 use wire::axial_settings_v1::Request;
 
 const PREVIEW: Duration = Duration::from_secs(15);
+const RECORDING: Duration = Duration::from_secs(10);
 type Seat = smithay::input::Seat<ProtocolState>;
 
 struct Recording {
@@ -154,7 +155,7 @@ impl WaylandControl {
         self.state.preview.capture = capture;
         self.state
             .display
-            .create_global::<ProtocolState, Editor, _>(2, ());
+            .create_global::<ProtocolState, Editor, _>(3, ());
     }
 
     pub fn set_virtual_seats(&mut self, names: Vec<String>) {
@@ -211,6 +212,9 @@ impl WaylandControl {
         };
         if pressed {
             recording.keys.push(code);
+            if recording.owner.version() >= 3 {
+                recording.owner.recording_key(code);
+            }
         } else if recording.keys.contains(&code) {
             recording.owner.recorded(
                 recording
@@ -293,11 +297,14 @@ impl Dispatch<Editor, ()> for ProtocolState {
                     .max_by_key(|(_, p)| p.at);
                 if let Some((seat, _)) = source {
                     preview.cancel_recording(seat);
+                    if owner.version() >= 3 {
+                        owner.started(RECORDING.as_secs() as u32);
+                    }
                     preview.recordings.insert(
                         seat.clone(),
                         Recording {
                             owner: owner.clone(),
-                            until: Instant::now() + Duration::from_secs(10),
+                            until: Instant::now() + RECORDING,
                             keys: Vec::new(),
                         },
                     );

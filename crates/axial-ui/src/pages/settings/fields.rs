@@ -15,39 +15,55 @@ fn field(
     read: impl Fn(&Preferences) -> String + Copy + 'static,
     set: impl Fn(&mut Preferences, String) + Copy + 'static,
 ) -> Div {
-    let placeholder = matches!(field, Field::Shader).then_some("Built-in");
-    let input = entry(draft, placeholder, read, move |text| {
-        draft.change(|p| set(p, text.into()));
-        Ok(())
-    });
     let name = if hint.is_empty() {
         div().flex_1().min_w(164.).child(label)
     } else {
         description(label, hint)
     };
-    let mut controls = wrap(12.)
-        .child(reset(
-            draft,
-            move |p, d| read(p) != read(d),
-            move |p, d| set(p, read(d)),
-        ))
-        .child(input.w(FIELD_WIDTH));
-    if !matches!(field, Field::Shader) {
-        controls = controls.child(input::record_button(
-            move || {
-                matches!(field, Field::Shortcut).then(|| draft.get().shortcuts.modifier.clone())
-            },
-            draft.message,
-            move |value| {
-                let mut next = (*draft.get()).clone();
-                set(&mut next, value);
-                next.shortcuts.validate()?;
-                draft.change(|p| p.shortcuts = next.shortcuts);
-                Ok(())
-            },
-        ));
+    let reset = reset(
+        draft,
+        move |p, d| read(p) != read(d),
+        move |p, d| set(p, read(d)),
+    );
+    let controls = wrap(12.).max_w(pct(100.)).child(reset);
+    let row = field_row().child(name);
+    if matches!(field, Field::Shader) {
+        let input = entry(draft, Some("Built-in"), read, move |text| {
+            draft.change(|p| set(p, text.into()));
+            Ok(())
+        });
+        return row.child(controls.child(input.w(FIELD_WIDTH)));
     }
-    field_row().child(name).child(controls)
+    let error = signal(String::new());
+    let apply = move |value: String| {
+        let mut next = (*draft.get()).clone();
+        set(&mut next, value);
+        next.shortcuts.validate()?;
+        error.set_if_changed(String::new());
+        draft.change(|p| p.shortcuts = next.shortcuts);
+        Ok(())
+    };
+    let read = move || read(&draft.get());
+    let recording = signal(false);
+    effect(move || {
+        draft.values.with(|_| ());
+        error.set_if_changed(String::new());
+    });
+    let input = input::shortcut(
+        read,
+        move || bound_entry(error, None, read, move |text| apply(text.into())),
+        move || matches!(field, Field::Shortcut).then(|| draft.get().shortcuts.modifier.clone()),
+        recording,
+        error,
+        apply,
+    );
+    row.child(controls.child(input)).child(dyn_view(move || {
+        if recording.get() {
+            div().hidden()
+        } else {
+            input::feedback(error.get()).w_full()
+        }
+    }))
 }
 
 pub(super) fn section(draft: Draft, page: Page, height: Signal<f32>) -> Div {
