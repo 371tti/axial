@@ -17,6 +17,7 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 | Task | Protocols |
 |---|---|
 | Windows and panels | [xdg-shell](#xdg-shell) · [Activation](#xdg-activation-v1) · [Window management](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| X11 and shortcuts | [Xwayland only](#xwayland-shell-v1) · [Shortcut inhibition](#keyboard-shortcuts-inhibit-unstable-v1) · [Key recording](#axial-settings-v1) · [App registration](guide/settings.md#global-shortcuts-for-applications) |
 | Pointer | [Shape](#cursor-shape-v1) · [Relative motion](#relative-pointer-unstable-v1) · [Constraints](#pointer-constraints-unstable-v1) |
 | Text and clipboard | [Text input](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
 | Displays and synchronization | [Output layout](#wlr-output-management-unstable-v1) · [DMA-BUF](#linux-dmabuf-v1) · [Explicit sync](#linux-drm-syncobj-v1) · [Presentation](#presentation-time) |
@@ -24,13 +25,13 @@ Expand “Requests and events” for all messages defined in the XML. Clients se
 
 ## Index
 
-Axial implements **129 of 277 distinct interfaces**. The XML-based counts below include duplicates across protocol versions.
+Axial implements **131 of 277 distinct interfaces** across 108 external XML files. The table counts each interface once per XML file. [Axial’s private settings protocol](#axial-settings-v1) is listed separately.
 
 | Category | XML files | Supported / total rows |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 41 / 76 |
+| [Staging](#staging) | 31 | 43 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -42,9 +43,21 @@ Axial implements **129 of 277 distinct interfaces**. The XML-based counts below 
 
 Covers [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0 and all stable, staging and unstable XML files in [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) 1.50. Also includes the [wayland-rs](https://github.com/Smithay/wayland-rs) wlr, misc and plasma crates at 0.3.12, experimental 20250721.0.1 and the development system’s XML files in `/usr/share/wayland-eglstream`. Other private extensions, language bindings and Axial control sockets are excluded.
 
-Interfaces that occur in multiple XML files appear under each specification. The XML version is an upper bound. Check `wl_registry.global` for the version advertised to a given client.
+The XML version is the upper bound in the reference specification. Check `wl_registry.global` for the version available to a given client. On a regular headless connection, `wayland-info` reported the following globals below their reference versions.
 
-See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [decoration negotiation](../../crates/axial-wl/src/wayland/decoration.rs), [SHM](../../crates/axial-wl/src/wayland/shm.rs), [IME](../../crates/axial-wl/src/wayland/ime.rs), [capture and outputs](../../crates/axial-wl/src/wayland/screencopy.rs) and [window management](../../crates/axial-wl/src/wayland/toplevel_list.rs). Fractional scaling and the legacy synchronization protocol are [out of scope](architecture.md#unsupported-and-excluded-features). [DRM syncobj](#linux-drm-syncobj-v1) is available on supported GPUs. Physical [presentation timestamps](frames.md#presentation-feedback) come from page flips.
+| Global | Advertised | XML version |
+|---|---:|---:|
+| `wl_compositor` | 5 | 7 |
+| `wl_shm` | 2 | 3 |
+| `wl_data_device_manager` | 3 | 4 |
+| `wl_seat` | 9 | 11 |
+| `wp_presentation` | 2 | 3 |
+| `zwp_text_input_manager_v3` | 1 | 2 |
+| `zxdg_decoration_manager_v1` | 1 | 2 |
+
+See the [Shell](#wlr-foreign-toplevel-management-unstable-v1), [IME](#input-method-unstable-v2), [capture](#ext-image-capture-source-v1) and [Xwayland](#xwayland-shell-v1) sections for connection-specific access. Headless sessions do not expose [physical output management](#wlr-output-management-unstable-v1).
+
+See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [decoration negotiation](../../crates/axial-wl/src/wayland/decoration.rs), [SHM](../../crates/axial-wl/src/wayland/shm.rs), [IME](../../crates/axial-wl/src/wayland/ime.rs), [capture and outputs](../../crates/axial-wl/src/wayland/screencopy.rs) and [window management](../../crates/axial-wl/src/wayland/toplevel_list.rs). Fractional scaling, FIFO, commit timing and the legacy synchronization protocol are [out of scope](architecture.md#unsupported-and-excluded-features). [DRM syncobj](#linux-drm-syncobj-v1) is available on supported GPUs. Physical [presentation timestamps](frames.md#presentation-feedback) come from page flips.
 
 ## Core
 
@@ -187,7 +200,7 @@ Available when DMA-BUF is enabled and the GPU and shared formats support it.
 
 ### xdg-shell
 
-- [x] `xdg_wm_base` Create windows and popups. The test setup advertises v6.
+- [x] `xdg_wm_base` Create windows and popups. A regular headless connection advertises v7.
 - [x] `xdg_positioner` Position popups relative to a parent and adjust at screen edges.
 - [x] `xdg_surface` Set window geometry and acknowledge configuration changes.
 - [x] `xdg_toplevel` Manage titles, sizes, states and move requests for windows.
@@ -356,7 +369,7 @@ Available headless and on physical outputs supporting GPU copies of the render t
 
 ### ext-data-control-v1
 
-Available to the authorized Shell and [clipboard_helpers](guide/settings.md). Handles clipboard and primary selection per Seat.
+Available to the authorized Shell and [clipboard_helpers](guide/settings.md). Handles clipboard and primary selection per seat. DMS 2.2.1 retains old primary selection offers. The [standard build](../../crates/axial-wl/src/wayland.rs) disables primary selection on this protocol only for connections whose executable is named `dms`.
 
 - [x] `ext_data_control_manager_v1` Create data device controls.
 - [x] `ext_data_control_device_v1` Manage the data device for a seat.
@@ -376,6 +389,8 @@ Available to the authorized Shell and [clipboard_helpers](guide/settings.md). Ha
 </details>
 
 ### ext-foreign-toplevel-list-v1
+
+Regular applications can also list windows. Window management uses a [separate Shell protocol](#wlr-foreign-toplevel-management-unstable-v1).
 
 - [x] `ext_foreign_toplevel_list_v1` List mapped toplevel windows.
 - [x] `ext_foreign_toplevel_handle_v1` Identify one toplevel window.
@@ -426,12 +441,12 @@ An authorized portal may select a viewport or toplevel. Connections scoped to a 
 
 ### ext-image-copy-capture-v1
 
-Available during sharing only. Transfers XRGB8888 into shared memory. Including a cursor in frames and providing a separate cursor stream are independent capabilities.
+Available to the authorized portal and to [viewport capture connections](#ext-image-capture-source-v1). Axial accepts XRGB8888 SHM buffers. When the GPU supports capture modifiers, it also accepts XRGB8888 DMA-BUFs matching the source dimensions and an advertised modifier. Set `paint_cursors` to include cursors in the frames.
 
 - [x] `ext_image_copy_capture_manager_v1` Start an image copy capture.
 - [x] `ext_image_copy_capture_session_v1` Manage a capture session.
 - [x] `ext_image_copy_capture_frame_v1` Acquire a frame and report its status.
-- [ ] `ext_image_copy_capture_cursor_session_v1` Capture the cursor separately. Axial replies with stopped.
+- [ ] `ext_image_copy_capture_cursor_session_v1` Separate cursor streams are unavailable. The session created by `get_capture_session` immediately receives `stopped`.
 
 <details>
 <summary>Requests and events</summary>
@@ -446,6 +461,8 @@ Available during sharing only. Transfers XRGB8888 into shared memory. Including 
 </details>
 
 ### ext-session-lock-v1
+
+Regular application connections can request a lock. Capture connections and private connections bound to a specific seat cannot. See [screen lock behavior](wayland.md#screen-lock).
 
 - [x] `ext_session_lock_manager_v1` Create a session lock.
 - [x] `ext_session_lock_v1` Manage the lock and create lock surfaces.
@@ -720,8 +737,10 @@ Stores tags and a description. Placement rules based on tags are not implemented
 
 ### xwayland-shell-v1
 
-- [ ] `xwayland_shell_v1` Provides a context for integration with Xwayland windows.
-- [ ] `xwayland_surface_v1` Associates an Xwayland window with a Wayland surface.
+With `xwayland: true`, Axial advertises v1 only to the Xwayland instance it starts. Regular applications cannot see it in the registry. The [XWM](../../crates/axial-wl/src/wayland/xwm.rs) receives the resulting window and surface associations.
+
+- [x] `xwayland_shell_v1` Create an Xwayland surface with `get_xwayland_surface`.
+- [x] `xwayland_surface_v1` Associate an X11 window with its `wl_surface` using the serial supplied by `set_serial`.
 
 <details>
 <summary>Requests and events</summary>
@@ -803,7 +822,7 @@ Only visible Surfaces inhibit. Determine occlusion using XRGB and opaque regions
 
 ### keyboard-shortcuts-inhibit-unstable-v1
 
-Apply to the focused Surface for each Seat, except for [operations retained by the compositor](wayland.md#input).
+Inhibition applies to the focused surface on each seat and covers global app shortcuts. [Operations retained by the compositor](wayland.md#input) remain available. Apps register shortcuts and receive activation events through the [GlobalShortcuts D-Bus portal](guide/settings.md#global-shortcuts-for-applications).
 
 - [x] `zwp_keyboard_shortcuts_inhibit_manager_v1` Provides functionality to inhibit compositor keyboard shortcuts.
 - [x] `zwp_keyboard_shortcuts_inhibitor_v1` Controls shortcut inhibition while a surface has focus.
@@ -1226,7 +1245,7 @@ Exposes v1 only to [authorized Shell connections](wayland.md#session-and-shell).
 
 ### wlr-layer-shell-unstable-v1
 
-Publishes v4 in the validation environment. Verified with Noctalia’s panel and launcher. A headless Dux Modular Shell 2.1.2 session also created its bar, stayed connected after layer teardown and accepted launcher requests.
+A regular headless connection advertises v5. Verified with Noctalia’s panel and launcher. A headless Dux Modular Shell 2.1.2 session also created its bar, stayed connected after layer teardown and accepted launcher requests.
 
 - [x] `zwlr_layer_shell_v1` Creates a surface to display as a desktop layer.
 - [x] `zwlr_layer_surface_v1` Sets the layer surface position, size, and related properties.
@@ -1917,5 +1936,24 @@ Version 4, only for [authorized Shell connections](wayland.md#session-and-shell)
 |---|---:|---|---|
 | `wl_eglstream` | 1 | — | — |
 | `wl_eglstream_display` | 1 | `create_stream`, `swap_interval` | `caps`, `swapinterval_override` |
+
+</details>
+
+## axial-settings-v1
+
+Axial advertises this [private protocol](../../crates/axial-wl/axial-settings-v1.xml) only to the verified `axial-ui` executable in sessions started with a configuration file. [Previews and recording](../../crates/axial-wl/src/wayland/preview.rs) belong to the initiating connection.
+
+| Version | Added features |
+|---|---|
+| 1 | Inspect settings, [preview display layout, rotation and scheduling for 15 seconds](architecture.md#settings-previews), keep or revert changes |
+| 2 | List connected virtual seats and [record keys](architecture.md#application-shortcuts-and-key-recording) on the seat that activated the editor |
+| 3 | For key recording, `started` announces the ten-second timeout and `recording_key` previews each press. Only the final `recorded` result can change the binding |
+
+<details>
+<summary>Requests and events</summary>
+
+| API | XML version | Requests | Events |
+|---|---:|---|---|
+| `axial_settings_v1` | 3 | `preview_layout`, `inspect`, `preview_schedule`, `keep`, `revert`, `destroy`, `record_shortcut` | `current`, `connector`, `started`, `kept`, `reverted`, `failed`, `virtual_seat`, `recorded`, `recording_key` |
 
 </details>

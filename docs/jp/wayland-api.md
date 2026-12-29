@@ -17,6 +17,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 | 用途 | プロトコル |
 |---|---|
 | ウィンドウとパネル | [xdg-shell](#xdg-shell) · [起動とフォーカス](#xdg-activation-v1) · [一覧と操作](#wlr-foreign-toplevel-management-unstable-v1) · [Layer Shell](#wlr-layer-shell-unstable-v1) |
+| X11 とキー操作 | [Xwayland 専用](#xwayland-shell-v1) · [ショートカットの抑止](#keyboard-shortcuts-inhibit-unstable-v1) · [キー記録](#axial-settings-v1) · [アプリの登録](guide/settings.md#アプリのグローバルショートカット) |
 | ポインター | [形状](#cursor-shape-v1) · [相対移動](#relative-pointer-unstable-v1) · [移動制限](#pointer-constraints-unstable-v1) |
 | 文字入力とクリップボード | [テキスト入力](#text-input-unstable-v3) · [IME](#input-method-unstable-v2) · [ext-data-control](#ext-data-control-v1) · [wlr-data-control](#wlr-data-control-unstable-v1) |
 | 表示と同期 | [出力配置](#wlr-output-management-unstable-v1) · [DMA-BUF](#linux-dmabuf-v1) · [Explicit Sync](#linux-drm-syncobj-v1) · [表示時刻](#presentation-time) |
@@ -24,13 +25,13 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 ## 索引
 
-**129 / 277 種類**のインターフェースに実装があります。下表は XML ごとの集計なので、旧仕様と重なる行を含みます。
+外部プロトコルの XML 108 ファイルを集計すると、重複を除いて **131 / 277 種類**のインターフェースに対応している。下表は同じ識別子を XML ごとに数える。[Axial の設定用プロトコル](#axial-settings-v1) は別枠で扱う。
 
 | 分類 | XML 数 | 対応行 / 全行 |
 |---|---:|---:|
 | [Core](#core) | 1 | 19 / 23 |
 | [Stable](#stable) | 5 | 12 / 21 |
-| [Staging](#staging) | 31 | 41 / 76 |
+| [Staging](#staging) | 31 | 43 / 76 |
 | [Unstable](#unstable) | 22 | 30 / 69 |
 | [wlroots](#wlroots) | 10 | 15 / 25 |
 | [Misc](#misc) | 4 | 8 / 12 |
@@ -42,9 +43,21 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0 と [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) 1.50 の stable・staging・unstable を全件収録。追加で [wayland-rs](https://github.com/Smithay/wayland-rs) の wlr・misc・plasma 各 0.3.12、experimental 20250721.0.1、開発環境の `/usr/share/wayland-eglstream` の XML を収録した。上記以外の独自拡張、言語別のライブラリ関数、Axial の制御ソケットは対象外。
 
-同名の API が複数の XML にある場合は仕様ごとに掲載。重複を除いた識別子は 277 件。XML 版は参照仕様の上限で、実行時の公開版はクライアントごとの `wl_registry.global` で確認する。
+各表の「XML 版」は参照仕様の上限。接続ごとの公開版は `wl_registry.global` で確認する。Headless の通常接続で `wayland-info` を実行したとき、公開版が参照仕様より低かったグローバルは次のとおり。
 
-実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率と旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は対応 GPU で公開。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
+| グローバル | 公開版 | XML 版 |
+|---|---:|---:|
+| `wl_compositor` | 5 | 7 |
+| `wl_shm` | 2 | 3 |
+| `wl_data_device_manager` | 3 | 4 |
+| `wl_seat` | 9 | 11 |
+| `wp_presentation` | 2 | 3 |
+| `zwp_text_input_manager_v3` | 1 | 2 |
+| `zxdg_decoration_manager_v1` | 1 | 2 |
+
+[Shell](#wlr-foreign-toplevel-management-unstable-v1)、[IME](#input-method-unstable-v2)、[画面取得](#ext-image-capture-source-v1)、[Xwayland](#xwayland-shell-v1) など、接続先を限定した機能は各節に公開条件を記す。[実画面の出力管理](#wlr-output-management-unstable-v1) は Headless では公開しない。
+
+実装箇所は [初期化・委譲](../../crates/axial-wl/src/wayland.rs)、[装飾の交渉](../../crates/axial-wl/src/wayland/decoration.rs)、[SHM](../../crates/axial-wl/src/wayland/shm.rs)、[IME](../../crates/axial-wl/src/wayland/ime.rs)、[画面共有と出力](../../crates/axial-wl/src/wayland/screencopy.rs)、[ウィンドウ管理](../../crates/axial-wl/src/wayland/toplevel_list.rs)。小数倍率、FIFO、Commit Timing、旧同期プロトコルは[対象外](architecture.md#非対応非導入事項)。[DRM syncobj](#linux-drm-syncobj-v1) は対応 GPU で公開。[表示時刻通知](frames.md#presentation-feedback)は物理出力では PageFlip 時刻を使う。
 
 ## Core
 
@@ -187,7 +200,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### xdg-shell
 
-- [x] `xdg_wm_base` 通常のウィンドウやポップアップを作る起点。検証環境では v6 を公開。
+- [x] `xdg_wm_base` 通常のウィンドウやポップアップを作る起点。Headless の通常接続で v7 を確認。
 - [x] `xdg_positioner` 親を基準にポップアップを配置し、画面端での調整方法を指定する。
 - [x] `xdg_surface` ウィンドウの表示領域を指定し、構成変更を確認する。
 - [x] `xdg_toplevel` 通常のウィンドウのタイトル、サイズ、状態、移動要求を扱う。
@@ -356,7 +369,7 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-data-control-v1
 
-認可した Shell と [clipboard_helpers](guide/settings.md) に公開。Seat ごとの通常選択と主選択を扱う。
+認可した Shell と [clipboard_helpers](guide/settings.md) に公開。Seat ごとの通常選択と主選択を扱う。標準ビルドは [DMS の古い Offer が残る問題](wayland.md#dms-のクリップボード履歴) を避けるため、実行ファイル名が `dms` の接続に限り、このプロトコルの主選択を無効にする。
 
 - [x] `ext_data_control_manager_v1` データデバイスを制御する機能を提供する。
 - [x] `ext_data_control_device_v1` Seatのデータデバイスを管理する。
@@ -376,6 +389,8 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 </details>
 
 ### ext-foreign-toplevel-list-v1
+
+通常のアプリも一覧を取得できる。ウィンドウの操作には [Shell 用の別プロトコル](#wlr-foreign-toplevel-management-unstable-v1) を使う。
 
 - [x] `ext_foreign_toplevel_list_v1` マッピング済みトップレベルウィンドウの一覧を提供する。
 - [x] `ext_foreign_toplevel_handle_v1` 個別のトップレベルウィンドウを表す。
@@ -426,12 +441,12 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 
 ### ext-image-copy-capture-v1
 
-画面共有時のみ。XRGB8888 の SHM に転送。カーソルの映像への合成と単独配信は別機能。
+[取得元](#ext-image-capture-source-v1) へのアクセスを認めた Portal と Viewport 専用接続に公開。XRGB8888 の SHM に加え、GPU が対応する場合は XRGB8888 の DMA-BUF にも転送できる。取得元と同じ寸法と、Axial が通知した modifier を指定する。`paint_cursors` でカーソルを映像に含められる。
 
 - [x] `ext_image_copy_capture_manager_v1` 画像コピー方式のキャプチャを開始する機能を提供する。
 - [x] `ext_image_copy_capture_session_v1` 画像キャプチャセッションを管理する。
 - [x] `ext_image_copy_capture_frame_v1` キャプチャした1フレームの取得と状態を扱う。
-- [ ] `ext_image_copy_capture_cursor_session_v1` カーソルだけを別に取得する。Axial は取得要求に stopped を返す。
+- [ ] `ext_image_copy_capture_cursor_session_v1` カーソル単独の配信は未対応。`get_capture_session` で作成したセッションに直ちに `stopped` を返す。
 
 <details>
 <summary>要求とイベント</summary>
@@ -446,6 +461,8 @@ GPU と共有形式が対応し、DMA-BUF を有効化した場合に公開。
 </details>
 
 ### ext-session-lock-v1
+
+通常のアプリ接続に公開する。画面取得用と特定の Seat に結びつけた専用接続には公開しない。[画面ロック時の入力と出力](wayland.md#画面ロック) を参照。
 
 - [x] `ext_session_lock_manager_v1` セッションロック機能を提供する。
 - [x] `ext_session_lock_v1` ロック状態を管理し、ロック画面サーフェスを作成する。
@@ -720,8 +737,10 @@ Axial はアイコンの指定と解除を Surface の commit 時に反映する
 
 ### xwayland-shell-v1
 
-- [ ] `xwayland_shell_v1` Xwaylandウィンドウ連携のコンテキストを提供する。
-- [ ] `xwayland_surface_v1` XwaylandウィンドウとWaylandサーフェスを関連付ける。
+`xwayland: true` のとき、Axial が起動した Xwayland にだけ v1 を公開する。通常のアプリのレジストリには現れない。[XWM](../../crates/axial-wl/src/wayland/xwm.rs) がウィンドウと Surface の対応を受け取る。
+
+- [x] `xwayland_shell_v1` `get_xwayland_surface` で Xwayland 用の Surface を作る。
+- [x] `xwayland_surface_v1` `set_serial` で渡したシリアルを使い、X11 ウィンドウと `wl_surface` を関連付ける。
 
 <details>
 <summary>要求とイベント</summary>
@@ -803,7 +822,7 @@ Axial はアイコンの指定と解除を Surface の commit 時に反映する
 
 ### keyboard-shortcuts-inhibit-unstable-v1
 
-Seat ごとにフォーカス中の Surface に適用する。[手元に残す操作](wayland.md#input)を除く。
+Seat ごとにフォーカス中の Surface に適用し、アプリのグローバルショートカットも抑止する。[手元に残す操作](wayland.md#input) を除く。登録と発火通知には D-Bus の [GlobalShortcuts ポータル](guide/settings.md#アプリのグローバルショートカット) を使う。
 
 - [x] `zwp_keyboard_shortcuts_inhibit_manager_v1` コンポジターのキーボードショートカット抑止機能を提供する。
 - [x] `zwp_keyboard_shortcuts_inhibitor_v1` サーフェスがフォーカス中のショートカット抑止状態を制御する。
@@ -1226,7 +1245,7 @@ IME 接続の有無にかかわらずアプリへ公開。文字の確定には�
 
 ### wlr-layer-shell-unstable-v1
 
-検証環境では v4 を公開。Noctalia のパネルとランチャーで確認。Dux Modular Shell 2.1.2 ではヘッドレスでバーの生成、レイヤー破棄後の接続維持とランチャーへの操作要求を確認。
+Headless の通常接続では v5 を公開。Noctalia のパネルとランチャーで動作を確認。Dux Modular Shell 2.1.2 ではヘッドレスでバーの生成、レイヤー破棄後の接続維持とランチャーへの操作要求を確認。
 
 - [x] `zwlr_layer_shell_v1` デスクトップのレイヤーとして表示するサーフェスを作成する。
 - [x] `zwlr_layer_surface_v1` レイヤーサーフェスの配置やサイズなどを設定する。
@@ -1917,5 +1936,24 @@ v4。[認可した Shell 接続](wayland.md#セッションとシェル) にだ�
 |---|---:|---|---|
 | `wl_eglstream` | 1 | — | — |
 | `wl_eglstream_display` | 1 | `create_stream`、`swap_interval` | `caps`、`swapinterval_override` |
+
+</details>
+
+## axial-settings-v1
+
+[Axial 専用の XML](../../crates/axial-wl/axial-settings-v1.xml)。設定ファイルを指定して起動したセッションで、Axial が確認した `axial-ui` にだけ公開する。[プレビューと記録の処理](../../crates/axial-wl/src/wayland/preview.rs) は接続ごとに管理する。
+
+| 版 | 追加した機能 |
+|---|---|
+| 1 | 設定の照会、[画面配置・回転とスケジューラーの 15 秒間の試用](architecture.md#設定画面からの試用)、確定と復元 |
+| 2 | 接続中の仮想 Seat の通知、操作した Seat の[キー記録](architecture.md#アプリのショートカットとキー記録) |
+| 3 | 記録時に `started` で 10 秒の制限時間、`recording_key` で押下を通知。入力欄の更新には記録終了時の `recorded` を使う |
+
+<details>
+<summary>要求とイベント</summary>
+
+| API | XML 版 | 要求 | イベント |
+|---|---:|---|---|
+| `axial_settings_v1` | 3 | `preview_layout`、`inspect`、`preview_schedule`、`keep`、`revert`、`destroy`、`record_shortcut` | `current`、`connector`、`started`、`kept`、`reverted`、`failed`、`virtual_seat`、`recorded`、`recording_key` |
 
 </details>
