@@ -4,6 +4,21 @@ const EV_KEY: c_int = 1;
 #[link(name = "evdev")]
 unsafe extern "C" {
     fn libevdev_event_code_from_name(event_type: c_int, name: *const c_char) -> c_int;
+    fn libevdev_event_code_get_name(event_type: c_int, code: c_int) -> *const c_char;
+}
+
+pub fn key_name(code: u32) -> Option<&'static str> {
+    // SAFETY: libevdev returns a static, NUL-terminated name or NULL.
+    unsafe {
+        let name = libevdev_event_code_get_name(EV_KEY, code.try_into().ok()?);
+        if name.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(name)
+            .to_str()
+            .ok()?
+            .strip_prefix("KEY_")
+    }
 }
 
 /// Convert a named keyboard key to its Linux evdev code.

@@ -5,12 +5,13 @@ use axial_config::Scheduling;
 use wayland_client::Connection;
 
 mod protocol;
-pub(super) use protocol::read;
+pub(super) use protocol::{read, record};
 
 #[derive(Clone)]
 pub(super) struct Session {
     pub capture: bool,
     pub connectors: Vec<String>,
+    pub virtual_seats: Vec<String>,
 }
 
 pub(super) fn inspect(live: Draft) -> Signal<Option<Result<Option<Session>, String>>> {

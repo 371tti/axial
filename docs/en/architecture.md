@@ -80,6 +80,12 @@ When existing structure makes correctness difficult to verify, redesign around r
 
 Use inotify to detect saved `config.yaml` replacement in the same directory. SIGHUP reloads the same file. Core coalesces events and applies configuration when all keys and buttons on all Seats are released. Preserve startup overrides from CLI and environment variables.
 
+### Application shortcuts and key recording
+
+On the private D-Bus, `xdg-desktop-portal` identifies the application. The runtime implements the [GlobalShortcuts backend](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.impl.portal.GlobalShortcuts.html) and accepts requests only from the current owner of the desktop portal name. It opens one permission dialog at a time. `axial-config` validates grants alongside existing bindings. The runtime reports success after the keymap takes effect.
+
+The runtime builds a dispatch table from approved actions, open app sessions and current seat names. Assigning or releasing an RD or MCP slot also refreshes the table. A press fixes the recipients. When several seats hold the same action, only the final release deactivates it. The private `axial_settings_v1` interface records one combination on the seat whose recent interaction and keyboard focus both match the settings process.
+
 ### Settings previews
 
 Expose the private Wayland interface `axial_settings_v1` only to the `axial-ui` executable identified alongside Axial at startup. When the edited file matches the running session, report whether capture started enabled and which connectors take their timing from that file.

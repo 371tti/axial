@@ -46,6 +46,18 @@ impl ModKey {
             _ => None,
         }
     }
+
+    /// Canonical spelling for a recorded Linux key, including a remapped Mod.
+    pub fn recorded_key(self, code: u32) -> Option<&'static str> {
+        match self.modifier(code + XKB_OFFSET) {
+            MOD => Some("Mod"),
+            CTRL => Some("Ctrl"),
+            ALT => Some("Alt"),
+            SHIFT => Some("Shift"),
+            SUPER => Some("Super"),
+            _ => axial_management::keys::key_name(code),
+        }
+    }
 }
 
 fn evdev(code: u32) -> Result<u32, String> {

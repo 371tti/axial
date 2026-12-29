@@ -4,6 +4,53 @@ use anti_webui_md3e::{components::TextFieldStyle, typography::TextStyle};
 
 const CORNER: f32 = 12.;
 
+pub(super) fn record_button(
+    modifier: impl Fn() -> Option<String> + 'static,
+    message: Signal<String>,
+    apply: impl Fn(String) -> Result<(), String> + 'static,
+) -> Div {
+    let busy = signal(false);
+    let received = ui_channel(move |result: Result<Vec<u32>, String>| {
+        busy.set(false);
+        let update = result.and_then(|keys| {
+            // An empty recording or Escape cancels without changing the field.
+            if keys.is_empty() || keys == [1] {
+                return Ok(());
+            }
+            let main = modifier()
+                .as_deref()
+                .map(axial_config::keys::ModKey::parse)
+                .transpose()?;
+            let mut parts = vec![];
+            for key in keys {
+                let name = match main {
+                    Some(m) => m.recorded_key(key),
+                    None => axial_management::keys::key_name(key),
+                }
+                .ok_or("Unknown key")?;
+                if !parts.contains(&name) {
+                    parts.push(name);
+                }
+            }
+            apply(parts.join("+"))
+        });
+        if let Err(error) = update {
+            message.set(error);
+        }
+    });
+    div().flex_none().child(dyn_view(move || {
+        if busy.get() {
+            return div().child(caption("Press keys · Esc cancels"));
+        }
+        let sender = received.clone();
+        styled_button("Record", ButtonStyle::tonal().icon(icons::KEYBOARD)).on_click(move |_| {
+            busy.set(true);
+            let sender = sender.clone();
+            std::thread::spawn(move || sender.send(preview::record().map_err(|e| e.to_string())));
+        })
+    }))
+}
+
 // Dialogs use MD3E's floating labels, leading icons and submit handling.
 pub(super) fn text_field(value: Signal<String>, style: TextFieldStyle) -> Div {
     anti_webui_md3e::components::text_field(value, style)

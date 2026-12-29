@@ -65,6 +65,7 @@ Pass one or more names, for example `./test.sh case explicit-sync shm-damage`. E
 | `mcp-text` | Unicode and newline delivery to a seat with an enabled `text-input-v3` field |
 | `mcp-gtk` | First click and drag while zoomed out in GTK 4, continuous motion at normal zoom, camera adjustment after release |
 | `live-config` | Deferral while Mod is held, reporting settings requiring a restart, and preserving the displayed grid after a shader compilation failure |
+| `global-shortcuts` | Caller identity, simultaneous holds, seat pool reuse, live revocation and dialog cancellation with a real portal on a private bus. Requires D-Bus, PyGObject and `xdg-desktop-portal` with host registration |
 | `seat-isolation` | Independent pointers and focus recovery on a shared viewport, adding and removing physical seats, and keeping an active connection when the reserve is full |
 | `xwayland` | Clicks and keys on two Seats, size hints, fullscreen, minimize and remap, submenus, large PNG transfers and isolation from another Seat, Japanese text and PRIMARY transfers with Wayland, and Wayland input after Xwayland exits. Requires Xwayland, GTK 3 and PyGObject |
 | `owned-layer` | Only the launching Seat can type into and dismiss WMC when two Seats share a Viewport |

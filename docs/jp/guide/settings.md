@@ -204,6 +204,8 @@ xwayland: true
 
 ## ショートカット
 
+**Shortcuts** と **Applications** のキー欄では、直接入力するか **Record** を押します。組み合わせを押し、最初のキーを離すと記録が終わります。修飾キーだけの項目では、そのキーだけを押して離します。**Esc** 単独、別の場所のクリック、フォーカス移動、10 秒の経過で中止します。記録するのは設定画面を操作した Seat の一組だけです。
+
 変更する項目だけを書けます。例えば、端末を開くキーを **Mod + Shift + Enter**、方向キーを **J / L / I / K** に変更できます。
 
 ```yaml
@@ -258,6 +260,26 @@ shortcuts:
 ```
 
 組み込み操作は `volume_up`、`volume_down`、`mute`、`mic_mute`、`play_pause`、`play`、`pause`、`stop`、`previous`、`next` です。独自 HID レポートや `REL_DIAL` のみを送るデバイスは対象外です。
+
+### アプリのグローバルショートカット
+
+`xdg-desktop-portal` を導入し、`./run.sh` または `axial-session` で起動します。Axial 内から [GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) 対応アプリを起動し、アプリ側で登録を要求します。アプリにはポータルが識別できるアプリ ID が必要です。`AXIAL_PORTAL=0` では利用できません。
+
+1. 許可画面でアプリ ID と操作を確認し、提案されたキーを確認するか **Record** で変更します。修飾キーと通常キー一つを組み合わせられます。Axial の操作や同じ Seat のほかの許可と重なるキーは使えません。
+2. **Allow on** で操作ごとに Seat を選びます。複数選択でき、未選択の操作は許可しません。**Virtual** は接続中の仮想 Seat です。RD は接続ごとに新しい名前を使います。MCP では同じ入力名で再接続すると許可も再利用します。
+3. **Save choices** で保存します。キーとボタンがすべて離れて設定が反映されると、別のウィンドウにフォーカスがあってもアプリに通知が届きます。画面ロック中や、フォーカス先がショートカットを抑止している間は発火しません。
+
+変更や取り消しは **Shortcuts → Global shortcuts → Edit** で行います。**Revoke** はアプリの終了後も使えます。保存先は `shortcuts.global` です。例えば次の設定では `seat0` と MCP の `writer` が同じ操作を使えます。
+
+```yaml
+shortcuts:
+  global:
+    - app: org.example.Keys
+      id: talk
+      description: Push to talk
+      trigger: Ctrl+Shift+F8
+      seats: [seat0, "virtual:writer"]
+```
 
 ## ウィンドウの外観
 

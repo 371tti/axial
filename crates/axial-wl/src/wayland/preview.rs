@@ -8,6 +8,7 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
 };
 use std::{
+    collections::HashMap,
     os::fd::OwnedFd,
     path::PathBuf,
     sync::Mutex,
@@ -28,6 +29,13 @@ pub(super) use wire::axial_settings_v1::AxialSettingsV1 as Editor;
 use wire::axial_settings_v1::Request;
 
 const PREVIEW: Duration = Duration::from_secs(15);
+type Seat = smithay::input::Seat<ProtocolState>;
+
+struct Recording {
+    owner: Editor,
+    until: Instant,
+    keys: Vec<u32>,
+}
 
 struct Trial {
     owner: Editor,
@@ -51,9 +59,23 @@ pub(super) struct Preview {
     config: Option<PathBuf>,
     capture: bool,
     connectors: Vec<String>,
+    virtual_seats: Vec<String>,
+    recordings: HashMap<Seat, Recording>,
 }
 
 impl Preview {
+    pub(super) fn cancel_recordings(&mut self) {
+        for (_, recording) in self.recordings.drain() {
+            recording.owner.recorded(Vec::new());
+        }
+    }
+
+    pub(super) fn cancel_recording(&mut self, seat: &Seat) {
+        if let Some(r) = self.recordings.remove(seat) {
+            r.owner.recorded(Vec::new());
+        }
+    }
+
     pub(super) fn blocks_layout(&self, trial: bool) -> bool {
         if trial {
             self.busy()
@@ -132,17 +154,76 @@ impl WaylandControl {
         self.state.preview.capture = capture;
         self.state
             .display
-            .create_global::<ProtocolState, Editor, _>(1, ());
+            .create_global::<ProtocolState, Editor, _>(2, ());
+    }
+
+    pub fn set_virtual_seats(&mut self, names: Vec<String>) {
+        self.state.preview.virtual_seats = names;
     }
 
     pub fn preview_deadline(&self) -> Option<Instant> {
-        self.state.preview.trial.as_ref().map(|t| t.until)
+        let preview = &self.state.preview;
+        preview
+            .trial
+            .iter()
+            .map(|t| t.until)
+            .chain(preview.recordings.values().map(|r| r.until))
+            .min()
     }
 
     pub fn expire_preview(&mut self, now: Instant) {
-        if self.preview_deadline().is_some_and(|until| now >= until) {
+        self.state.preview.recordings.retain(|_, r| {
+            if now < r.until {
+                return true;
+            }
+            r.owner.recorded(Vec::new());
+            false
+        });
+        if self
+            .state
+            .preview
+            .trial
+            .as_ref()
+            .is_some_and(|t| now >= t.until)
+        {
             self.state.cancel_preview();
         }
+    }
+
+    pub fn recording_shortcut(&self) -> bool {
+        self.state
+            .preview
+            .recordings
+            .contains_key(&self.inputs[self.selected])
+    }
+
+    pub fn cancel_recording(&mut self) {
+        self.state
+            .preview
+            .cancel_recording(&self.inputs[self.selected]);
+    }
+
+    pub fn record_key(&mut self, code: u32, pressed: bool) -> bool {
+        let seat = &self.inputs[self.selected];
+        let preview = &mut self.state.preview;
+        let Some(recording) = preview.recordings.get_mut(seat) else {
+            return false;
+        };
+        if pressed {
+            recording.keys.push(code);
+        } else if recording.keys.contains(&code) {
+            recording.owner.recorded(
+                recording
+                    .keys
+                    .iter()
+                    .flat_map(|k| k.to_ne_bytes())
+                    .collect(),
+            );
+            preview.recordings.remove(seat);
+        } else {
+            return false;
+        }
+        true
     }
 
     pub fn testing_schedule(&self) -> bool {
@@ -180,7 +261,7 @@ bind_global!(Editor, |client| client
 impl Dispatch<Editor, ()> for ProtocolState {
     fn request(
         state: &mut Self,
-        _: &Client,
+        client: &Client,
         owner: &Editor,
         request: Request,
         _: &(),
@@ -189,6 +270,41 @@ impl Dispatch<Editor, ()> for ProtocolState {
     ) {
         let preview = &mut state.preview;
         match request {
+            Request::RecordShortcut => {
+                // The settings protocol uses a second connection. Require a recent
+                // click or keystroke in this very process, still holding keyboard focus.
+                let pid = client.get_credentials(&state.display).ok().map(|c| c.pid);
+                let source = state
+                    .last_press
+                    .iter()
+                    .filter(|(seat, press)| {
+                        state.lock.is_none()
+                            && press.at.elapsed() < Duration::from_secs(2)
+                            && press
+                                .focus
+                                .client()
+                                .and_then(|c| c.get_credentials(&state.display).ok())
+                                .is_some_and(|c| Some(c.pid) == pid)
+                            && seat
+                                .get_keyboard()
+                                .and_then(|k| k.current_focus())
+                                .is_some_and(|t| t.0 == press.focus)
+                    })
+                    .max_by_key(|(_, p)| p.at);
+                if let Some((seat, _)) = source {
+                    preview.cancel_recording(seat);
+                    preview.recordings.insert(
+                        seat.clone(),
+                        Recording {
+                            owner: owner.clone(),
+                            until: Instant::now() + Duration::from_secs(10),
+                            keys: Vec::new(),
+                        },
+                    );
+                } else {
+                    owner.failed("Click Record in the focused settings window.".into());
+                }
+            }
             Request::Inspect { path } => {
                 if preview
                     .config
@@ -198,6 +314,11 @@ impl Dispatch<Editor, ()> for ProtocolState {
                     owner.current(preview.capture.into());
                     for name in &preview.connectors {
                         owner.connector(name.clone());
+                    }
+                    if owner.version() >= 2 {
+                        for name in &preview.virtual_seats {
+                            owner.virtual_seat(name.clone());
+                        }
                     }
                 }
             }
@@ -249,6 +370,7 @@ impl Dispatch<Editor, ()> for ProtocolState {
     }
 
     fn destroyed(state: &mut Self, _: ClientId, owner: &Editor, _: &()) {
+        state.preview.recordings.retain(|_, r| &r.owner != owner);
         state.end_preview(owner);
     }
 }

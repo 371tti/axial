@@ -1,13 +1,21 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum Field {
+    Mod,
+    Shortcut,
+    Shader,
+}
+
 fn field(
     draft: Draft,
     label: &'static str,
     hint: &'static str,
-    placeholder: Option<&'static str>,
+    field: Field,
     read: impl Fn(&Preferences) -> String + Copy + 'static,
     set: impl Fn(&mut Preferences, String) + Copy + 'static,
 ) -> Div {
+    let placeholder = matches!(field, Field::Shader).then_some("Built-in");
     let input = entry(draft, placeholder, read, move |text| {
         draft.change(|p| set(p, text.into()));
         Ok(())
@@ -17,25 +25,39 @@ fn field(
     } else {
         description(label, hint)
     };
-    let controls = row()
-        .gap(12_f32)
+    let mut controls = wrap(12.)
         .child(reset(
             draft,
             move |p, d| read(p) != read(d),
             move |p, d| set(p, read(d)),
         ))
         .child(input.w(FIELD_WIDTH));
+    if !matches!(field, Field::Shader) {
+        controls = controls.child(input::record_button(
+            move || {
+                matches!(field, Field::Shortcut).then(|| draft.get().shortcuts.modifier.clone())
+            },
+            draft.message,
+            move |value| {
+                let mut next = (*draft.get()).clone();
+                set(&mut next, value);
+                next.shortcuts.validate()?;
+                draft.change(|p| p.shortcuts = next.shortcuts);
+                Ok(())
+            },
+        ));
+    }
     field_row().child(name).child(controls)
 }
 
-pub(super) fn section(draft: Draft, page: Page) -> Div {
+pub(super) fn section(draft: Draft, page: Page, height: Signal<f32>) -> Div {
     macro_rules! key {
         ($key:ident, $label:literal, $hint:literal) => {
             field(
                 draft,
                 $label,
                 $hint,
-                None,
+                Field::Shortcut,
                 |p| p.shortcuts.$key.clone(),
                 |p, v| p.shortcuts.$key = v,
             )
@@ -47,7 +69,7 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 draft,
                 $label,
                 $hint,
-                Some("Built-in"),
+                Field::Shader,
                 |p| {
                     p.shaders
                         .$key
@@ -68,8 +90,10 @@ pub(super) fn section(draft: Draft, page: Page) -> Div {
                 shader!(grid, "Grid", "Shown while you hold Mod"),
             ])),
         Page::Shortcuts => column(24.)
+            .child(super::global::section(draft, height))
             .child(super::section("General", rows().children([
-                key!(modifier, "Mod", "Main modifier for window and viewport controls"),
+                field(draft, "Mod", "Main modifier for window and viewport controls", Field::Mod,
+                    |p| p.shortcuts.modifier.clone(), |p, v| p.shortcuts.modifier = v),
                 key!(terminal, "Open terminal", "Launch the terminal set in Applications"),
                 key!(next_seat, "Next seat", "Switch a shared keyboard to its next seat"),
             ])))

@@ -182,6 +182,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     pub(super) fn cancel_input(&mut self, seat: usize, time: u32) -> Result<()> {
+        self.control.cancel_recording();
         self.control.release_grabs(time);
         let input = &mut self.inputs[seat];
         input.prefix = None;
@@ -193,6 +194,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let keys = std::mem::take(&mut input.keys);
         let buttons = std::mem::take(&mut input.buttons);
         for (code, sent) in keys {
+            if let Some(portal) = &mut self.portal {
+                portal.release(seat, code, time);
+            }
             if sent {
                 self.control
                     .keyboard_input(code.into(), KeyState::Released, time);
@@ -259,7 +263,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 // Only physical devices may switch the host VT, even during a grab.
                 if let Some(vt) = vt_number(code) {
                     let input = &self.inputs[index];
-                    if state == KeyState::Pressed && input.ctrl_alt() {
+                    if state == KeyState::Pressed
+                        && input.ctrl_alt()
+                        && !self.control.recording_shortcut()
+                    {
                         self.pending_vt = Some(vt);
                         return Ok(());
                     }
@@ -396,12 +403,22 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
+        if !pressed && let Some(portal) = &mut self.portal {
+            portal.release(index, code, time);
+        }
         // Only an uninterrupted chord can escalate. Repeat events must never
         // restart a hold or issue close requests against a new focus.
         if pressed && self.inputs[index].keys.get(&code) == Some(&false) {
             return Ok(());
         }
         self.inputs[index].close_hold = None;
+        if !self.control.locked()
+            && (!pressed || !self.inputs[index].keys.contains_key(&code))
+            && self.control.record_key(code - 8, pressed)
+        {
+            forward(&mut self.inputs[index].keys, code, pressed, false);
+            return Ok(());
+        }
         if self.input_locked() {
             if self.control.any_keyboard_grab() {
                 self.control.release_grabs(time);
@@ -463,11 +480,19 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.inputs[index].prefix = Some((key, time, self.control.keyboard_focus()));
             return Ok(());
         }
+        let activated = pressed
+            && !self.control.locked()
+            && !grabbed
+            && disposition == InputDisposition::Forward
+            && !self.inputs[index].keys.contains_key(&code)
+            && self.portal.as_mut().is_some_and(|portal| {
+                portal.press(index, self.wm.shortcut_modifiers(index), code, time)
+            });
         let send = forward(
             &mut self.inputs[index].keys,
             code,
             pressed,
-            disposition == InputDisposition::Forward,
+            disposition == InputDisposition::Forward && !activated,
         );
         // Smithay updates XKB even for intercepted keys. A focus change during
         // Mod+C would give the panel a held Super without its matching release.
@@ -604,6 +629,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
 
     pub(super) fn button(&mut self, button: u32, pressed: bool, time: u32) -> Result<()> {
         self.control.input_activity();
+        if pressed {
+            self.control.cancel_recording();
+        }
         let index = self.control.selected_seat();
         if self.input_locked() {
             if forward(&mut self.inputs[index].buttons, button, pressed, true) {

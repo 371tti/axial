@@ -95,6 +95,14 @@ def run_session(kind, path, output, energy=(), loops=1):
         env.update(HOME=tmp, XDG_RUNTIME_DIR=tmp, XDG_CONFIG_HOME=tmp + "/config",
                    XDG_STATE_HOME=tmp + "/state", XDG_CACHE_HOME=tmp + "/cache",
                    XDG_DATA_HOME=tmp + "/data", DBUS_SESSION_BUS_ADDRESS="unix:path=" + tmp + "/bus")
+        if "AXIAL_PRIVATE_BUS" in extra:
+            if not shutil.which("dbus-run-session") or not shutil.which("dbus-update-activation-environment"):
+                (output / "run.log").write_text("D-Bus session tools required\n")
+                return "SKIP"
+            session = Path("session").resolve()
+            env.update(XDG_CURRENT_DESKTOP="Axial", XDG_SESSION_TYPE="wayland",
+                       XDG_CONFIG_DIRS=f"{session}:/etc/xdg", XDG_DATA_DIRS=f"{session}:/usr/share")
+            cmd = ["dbus-run-session", "--", *cmd]
         return run_process(cmd, output / "run.log", timeout * loops, env)
 
 

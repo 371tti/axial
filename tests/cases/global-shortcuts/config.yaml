@@ -1,0 +1,13 @@
+ime: inherit
+keyboard: {layout: us, model: pc105}
+grid: [4, 4]
+initial_size: [100vw, 100vh]
+animation: {duration_ms: 0}
+preallocated_seats: 1
+shortcuts:
+  global:
+    - app: org.example.Keys
+      id: talk
+      description: Push to talk
+      trigger: Ctrl+Shift+F8
+      seats: [seat0, "virtual:Alice"]

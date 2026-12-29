@@ -18,6 +18,8 @@ enum Operation {
         config: Option<PathBuf>,
     },
     #[command(hide = true)]
+    GlobalShortcuts { config: PathBuf },
+    #[command(hide = true)]
     Panel {
         #[arg(long, allow_hyphen_values = true)]
         initial: String,
@@ -39,6 +41,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (page, path) = match Operation::parse() {
         Operation::Info { config } => (Page::Info, config),
         Operation::Settings { config } => (Page::Appearance, config),
+        Operation::GlobalShortcuts { config } => {
+            let prompt = serde_json::from_reader(std::io::stdin().lock())?;
+            let original = edit::update(validate, &config, None)?;
+            if !pages::global_shortcuts(prompt, original, move |change| {
+                edit::update(validate, &config, change).map_err(|e| e.to_string())
+            })? {
+                std::process::exit(2);
+            }
+            return Ok(());
+        }
         Operation::Panel { initial, output } => return axial_ui::run(initial, output),
     };
     let path = path.or_else(user_path).ok_or("Cannot locate config.yaml")?;

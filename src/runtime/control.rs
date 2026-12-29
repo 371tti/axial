@@ -655,6 +655,28 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
     }
 
+    // Pool slots are reused. Only the current claim may activate a virtual binding.
+    pub(super) fn shortcut_seats(&self) -> Vec<(usize, String)> {
+        self.controls
+            .seats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, seat)| {
+                if self.physical_seats.contains(&i) {
+                    Some((i, self.seat_label(i)))
+                } else if self.controls.pool_start.is_some_and(|start| i >= start) {
+                    seat.owner
+                        .as_ref()
+                        .map(|name| (i, format!("virtual:{name}")))
+                } else if i >= self.controls.local_count {
+                    Some((i, format!("virtual:{}", seat.name)))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn seat_label(&self, index: usize) -> String {
         let seat = &self.controls.seats[index];
         match &seat.owner {
@@ -927,7 +949,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.connect_input_method(index);
             let seat = &mut self.controls.seats[index];
             seat.owner = Some(name);
-            return respond(answer, Ok(Reply::Claimed(seat.name.clone())));
+            let claimed = seat.name.clone();
+            self.refresh_shortcut_seats();
+            return respond(answer, Ok(Reply::Claimed(claimed)));
         }
         if let Action::Capture(name) = command.action {
             let id = match name {
@@ -1008,6 +1032,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             seat.pointer = self.desktop.pointer;
             seat.cursor = CursorImageStatus::default_named();
             self.assign_viewport(index, None)?;
+            self.refresh_shortcut_seats();
         }
         Ok(())
     }

@@ -80,6 +80,7 @@ struct State {
     sizes: HashMap<Mode, [i32; 2]>,
     started: Option<Instant>,
     outcome: Option<Result<bool, String>>,
+    recorded: Vec<u32>,
     session: Option<Session>,
 }
 
@@ -114,10 +115,23 @@ impl State {
     }
 }
 
+pub(in super::super) fn record() -> Result<Vec<u32>, Error> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
+    let editor: Editor = globals.bind(&queue.handle(), 2..=2, ())?;
+    editor.record_shortcut();
+    let mut state = State::default();
+    while state.outcome.is_none() {
+        queue.blocking_dispatch(&mut state)?;
+    }
+    state.outcome.expect("recording finished")?;
+    Ok(state.recorded)
+}
+
 pub(super) fn inspect(path: &Path) -> Result<Option<Session>, Error> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
-    let editor: Editor = globals.bind(&queue.handle(), 1..=1, ())?;
+    let editor: Editor = globals.bind(&queue.handle(), 1..=2, ())?;
     let resolved = path.canonicalize();
     editor.inspect(
         resolved
@@ -218,11 +232,26 @@ impl Dispatch<Editor, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
+            Event::Recorded { keys } => {
+                let (codes, remainder) = keys.as_chunks::<4>();
+                if remainder.is_empty() {
+                    s.recorded = codes.iter().copied().map(u32::from_ne_bytes).collect();
+                    s.outcome = Some(Ok(true));
+                } else {
+                    s.outcome = Some(Err("Invalid key sequence from Axial.".into()));
+                }
+            }
             Event::Current { capture } => {
                 s.session = Some(Session {
                     capture: capture != 0,
                     connectors: Vec::new(),
+                    virtual_seats: Vec::new(),
                 })
+            }
+            Event::VirtualSeat { name } => {
+                if let Some(session) = &mut s.session {
+                    session.virtual_seats.push(name);
+                }
             }
             Event::Connector { name } => {
                 if let Some(session) = &mut s.session {

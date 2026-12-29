@@ -402,6 +402,10 @@ mod tests {
             "rd_server: localhost",
             "capture: false\nrd_server: 127.0.0.1",
             "shortcuts: {terminal: Mod+Q}",
+            "shortcuts: {global: [{app: a, id: x, description: X, seats: [seat0], trigger: Super+Q}]}",
+            "shortcuts: {global: [{app: a, id: x, description: X, seats: [seat0], trigger: Home}]}",
+            "shortcuts: {global: [{app: a, id: x, description: X, seats: [seat0], trigger: Ctrl+Alt+F1}]}",
+            "shortcuts: {global: [{app: a, id: x, description: X, seats: [seat0], trigger: Ctrl+F8}, {app: b, id: y, description: Y, seats: [seat0], trigger: Control+F8}]}",
         ] {
             if let Ok(config) = serde_saphyr::from_str::<Config>(text) {
                 let mut options = Options::default();

@@ -51,6 +51,7 @@ use demand::Next;
 mod management;
 mod media;
 mod notifications;
+mod portal;
 mod schedule;
 #[cfg(test)]
 mod tests;
@@ -462,6 +463,11 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
                 format!("updating D-Bus activation environment failed with {status}").into(),
             );
         }
+        if let Some(path) = config_path
+            && let Err(error) = rt.start_portal(&event_loop, path)
+        {
+            eprintln!("axial: global shortcuts unavailable: {error}");
+        }
     }
     rt.connect_input_methods();
     rt.clients.set_rd(options.rd_server, &mut rt.notifications);
@@ -476,7 +482,11 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         rt.wake |= Wake::SYSTEM;
         match event.signal() {
             Signal::SIGCHLD => rt.process(|rt| {
-                rt.stop |= rt.clients.reap(&mut rt.notifications)?;
+                rt.stop |= rt.clients.reap(&mut rt.notifications, |pid, status| {
+                    rt.portal
+                        .as_mut()
+                        .is_some_and(|portal| portal.exited(pid, status, &mut rt.reload))
+                })?;
                 Ok(())
             }),
             Signal::SIGHUP => rt.reload = true,
@@ -565,6 +575,7 @@ pub(super) struct Runtime<W> {
     pub(super) physical_seats: Vec<usize>,
     pub(super) routes: crate::input::DeviceRoutes,
     clients: Clients,
+    pub(super) portal: Option<portal::Portal>,
     media: media::MediaControls,
     notifications: notifications::Notifications,
     window_seats: HashMap<WindowId, usize>,
@@ -614,6 +625,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             physical_seats: vec![0],
             routes: Default::default(),
             clients,
+            portal: None,
             media: Default::default(),
             notifications: Default::default(),
             window_seats: Default::default(),
@@ -1489,7 +1501,21 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         Damage::WM
                     };
                 }
-                self.notifications.report(result);
+                // inotify may have already applied and reported the dialog's
+                // changes before SIGCHLD asks us to confirm the saved keymap.
+                let confirming = self.refresh_shortcuts(result.is_ok());
+                if !confirming
+                    || !result.as_ref().is_ok_and(|update| {
+                        update.changed.is_empty()
+                            && update.restart.is_empty()
+                            && update.warning.is_none()
+                    })
+                {
+                    self.notifications.report(result);
+                }
+            }
+            if let Some(portal) = &mut self.portal {
+                portal.show_next(&mut self.clients);
             }
             if !self.control.testing_schedule()
                 && let Some(original) = original_schedule.take()
@@ -1821,6 +1847,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             match event {
                 WlEvent::SystemBell => self.clients.ring(),
                 WlEvent::LockChanged => {
+                    if self.control.locked()
+                        && let Some(portal) = &mut self.portal
+                    {
+                        portal.lock(&mut self.clients);
+                    }
                     self.lock_changed()?;
                     layers_changed = true;
                 }

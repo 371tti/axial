@@ -338,6 +338,19 @@ fn resizing(active: bool) -> ConfigureRequest {
 }
 
 impl<S: Clone> WindowManager<S> for AxialWm<S> {
+    fn global_shortcuts(
+        &self,
+    ) -> &[(
+        axial_config::bindings::Chord,
+        axial_config::bindings::GlobalShortcut,
+    )] {
+        &self.seats[0].bindings.map.global
+    }
+
+    fn shortcut_modifiers(&self, seat: usize) -> u8 {
+        self.seats[seat].bindings.modifiers()
+    }
+
     fn follows_appearance(&self) -> bool {
         self.relative
     }

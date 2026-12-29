@@ -41,6 +41,10 @@ esac
 if [[ ! -x /usr/lib/xdg-desktop-portal-wlr ]]; then
     echo 'Axial: install xdg-desktop-portal-wlr for screen sharing' >&2
     if [[ ${AXIAL_PORTAL:-auto} == 1 ]]; then exit 1; fi
+fi
+if [[ ! -x /usr/lib/xdg-desktop-portal ]]; then
+    echo 'Axial: install xdg-desktop-portal for global shortcuts and sharing' >&2
+    if [[ ${AXIAL_PORTAL:-auto} == 1 ]]; then exit 1; fi
     exec "${launch[@]}" "$@"
 fi
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET

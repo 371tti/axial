@@ -81,6 +81,12 @@ Desktop Surface Texture ┘                                              └─ 
 
 `config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Runtime がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。
 
+### アプリのショートカットとキー記録
+
+専用 D-Bus の `xdg-desktop-portal` がアプリを識別する。Runtime は [GlobalShortcuts バックエンド](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.impl.portal.GlobalShortcuts.html) として、ポータルの現在の所有者からだけ要求を受け取る。許可画面は一件ずつ開く。`axial-config` が既存のキー割り当てと合わせて検証し、設定の反映後に登録結果を返す。
+
+Runtime は許可された操作とアプリのセッション、現在の Seat 名から配送表を作る。RD・MCP の枠を貸し出すときと返却するときにも更新する。押下時に配送先を確定し、同じ操作を複数の Seat が押している間は最後の解放だけを通知する。キー記録は `axial_settings_v1` を使い、設定画面のプロセスと直前の操作、キーボードフォーカスが一致した Seat で一組だけを記録する。
+
 ### 設定画面からの試用
 
 起動時に本体と同じディレクトリで確認した `axial-ui` にだけ、非公開の Wayland インターフェイス `axial_settings_v1` を提供する。編集対象がセッションの設定ファイルと一致するとき、起動時の画面取得の有効状態と、ファイルから同期設定を受け取る端子名を返す。

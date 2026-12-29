@@ -93,6 +93,17 @@ pub enum LayoutItem<S> {
 }
 
 pub trait WindowManager<S> {
+    fn global_shortcuts(
+        &self,
+    ) -> &[(
+        axial_config::bindings::Chord,
+        axial_config::bindings::GlobalShortcut,
+    )] {
+        &[]
+    }
+    fn shortcut_modifiers(&self, _seat: usize) -> u8 {
+        0
+    }
     fn grid(&self) -> [u32; 2];
     /// Back-to-front placements with the minimized flag.
     fn placements(&self) -> impl Iterator<Item = (WindowId, Rect, bool)>;

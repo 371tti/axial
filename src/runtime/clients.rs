@@ -74,6 +74,34 @@ impl Clients {
         self.spawn(self.command(argv)?)
     }
 
+    pub fn shortcut_dialog(
+        &mut self,
+        config: &std::path::Path,
+        prompt: &axial_config::bindings::ShortcutPrompt,
+    ) -> Result<u32> {
+        use nix::sys::memfd::{MFdFlags, memfd_create};
+        use std::io::Seek;
+        // A pipe full of application-provided descriptions must not stall the compositor.
+        let mut input = fs::File::from(memfd_create("axial-shortcuts", MFdFlags::MFD_CLOEXEC)?);
+        serde_json::to_writer(&input, prompt)?;
+        input.rewind()?;
+        let mut cmd = self.command(&[
+            std::env::current_exe()?.with_file_name("axial-ui").into(),
+            "global-shortcuts".into(),
+            config.into(),
+        ])?;
+        cmd.stdin(input);
+        self.spawn_service(cmd)
+    }
+
+    pub fn dismiss_dialog(&mut self, pid: u32) {
+        if let Some(child) = self.running.iter_mut().find(|child| child.id() == pid)
+            && let Err(e) = child.kill()
+        {
+            eprintln!("axial: cannot close shortcut dialog: {e}");
+        }
+    }
+
     pub fn launch_for(&mut self, argv: &[OsString], control: &mut WaylandControl) -> Result<()> {
         self.spawn_for(self.command(argv)?, control)
     }
@@ -380,11 +408,18 @@ impl Clients {
     }
 
     /// One SIGCHLD can represent the exit of more than one child.
-    pub fn reap(&mut self, notifications: &mut Notifications) -> Result<bool> {
+    pub fn reap(
+        &mut self,
+        notifications: &mut Notifications,
+        mut dialog: impl FnMut(u32, std::process::ExitStatus) -> bool,
+    ) -> Result<bool> {
         let mut stop = false;
         for i in (0..self.running.len()).rev() {
             if let Some(status) = self.running[i].try_wait()? {
                 let pid = self.running.swap_remove(i).id();
+                if dialog(pid, status) {
+                    continue;
+                }
                 match self.rd {
                     RemoteDesktop::Stopping(id, next) if id == pid => {
                         self.rd = RemoteDesktop::Off;
@@ -473,12 +508,12 @@ mod tests {
         for child in &mut clients.running {
             assert!(child.wait()?.success());
         }
-        assert!(!clients.reap(&mut Notifications::default())?);
+        assert!(!clients.reap(&mut Notifications::default(), |_, _| false)?);
         assert!(clients.running.is_empty());
 
         clients.startup = Some(clients.launch(&command)?);
         clients.running[0].wait()?;
-        assert!(clients.reap(&mut Notifications::default())?);
+        assert!(clients.reap(&mut Notifications::default(), |_, _| false)?);
         Ok(())
     }
 }

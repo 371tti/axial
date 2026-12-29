@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use super::live::Draft;
 mod colors;
 mod fields;
+pub(super) mod global;
 mod graphics;
 mod input;
 mod layout;
@@ -41,7 +42,7 @@ pub(super) fn editor(
         Page::Layout => layout::section(dialog_height),
         Page::Startup => graphics::startup(prefs),
         Page::Scheduling => return scheduling::section(prefs, dialog_height),
-        Page::Shortcuts | Page::Shaders => fields::section(prefs, section),
+        Page::Shortcuts | Page::Shaders => fields::section(prefs, section, dialog_height),
         Page::Info => unreachable!("Info has no editor"),
     };
     scroll(controls)

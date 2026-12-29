@@ -200,6 +200,8 @@ In this prototype X11 apps share one fixed display and one controlling Seat. For
 
 ## Shortcuts
 
+In **Shortcuts** and **Applications**, type a binding or click **Record**. Hold the combination and release a key to finish recording. For a modifier-only action, press and release just the modifiers. Press **Esc** alone, click elsewhere, move focus or wait ten seconds to cancel. Axial records one combination on the seat that activated the settings window.
+
 You only need to include settings you want to change. This example binds the terminal to **Mod + Shift + Enter** and uses **J / L / I / K** for movement.
 
 ```yaml
@@ -254,6 +256,26 @@ shortcuts:
 ```
 
 Built-in operations are `volume_up`, `volume_down`, `mute`, `mic_mute`, `play_pause`, `play`, `pause`, `stop`, `previous`, and `next`. Devices that send only custom HID reports or `REL_DIAL` are not supported.
+
+### Global shortcuts for applications
+
+Install `xdg-desktop-portal` and start Axial with `./run.sh` or `axial-session`. Launch an app that supports [GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) inside Axial and request shortcuts from the app. The portal needs to recognize its app ID. Setting `AXIAL_PORTAL=0` disables this feature.
+
+1. Check the app ID and actions. Review the suggested shortcuts or use **Record**. Use one ordinary key with optional modifiers. Axial checks for conflicts with its own bindings and other grants on the same seat.
+2. Choose one or more seats under **Allow on** for each action. Leave all seats off to deny that action. **Virtual** identifies virtual input seats. RD uses a new name on each connection. MCP reuses the grant when it reconnects with the same input name.
+3. Click **Save choices**. Once all keys and buttons are released and Axial loads the settings, the app can receive notifications while another window has focus. Shortcuts do not fire while the screen is locked or the focused client inhibits them.
+
+Use **Shortcuts → Global shortcuts → Edit** to change a binding or **Revoke** it, even after the app exits. Axial saves grants under `shortcuts.global`. This example lets `seat0` and the MCP seat `writer` use the same action.
+
+```yaml
+shortcuts:
+  global:
+    - app: org.example.Keys
+      id: talk
+      description: Push to talk
+      trigger: Ctrl+Shift+F8
+      seats: [seat0, "virtual:writer"]
+```
 
 ## Window appearance
 

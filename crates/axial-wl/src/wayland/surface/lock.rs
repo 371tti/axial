@@ -65,6 +65,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
             state.routes.remove(&client.id());
         }
         state.cancel_preview();
+        state.preview.cancel_recordings();
         state.lock = Some(Session {
             owner,
             confirmed: false,

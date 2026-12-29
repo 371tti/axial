@@ -395,6 +395,7 @@ impl SeatHandler for ProtocolState {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Target>) {
         self.last_press.remove(seat);
+        self.preview.cancel_recording(seat);
         let client = focused
             .filter(|t| self.destination(&t.0, seat).is_some())
             .and_then(|t| t.0.client());

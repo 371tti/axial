@@ -16,6 +16,7 @@ use axial_management::{Length, Palette};
 mod instance;
 mod live;
 mod settings;
+pub use settings::global::global_shortcuts;
 use std::{path::PathBuf, process::Command, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,6 +128,7 @@ impl Page {
         let (name, hint, _) = self.details();
         let terms = match self {
             Self::Scheduling => "immediate spread batch hybrid priority",
+            Self::Shortcuts => "global shortcuts portal permissions RD MCP",
             Self::Viewport => "position size placement fps thumbnails",
             Self::Keyboard => {
                 "variant model xkb input method fcitx5 ibus share input state shareinputstate=no"
@@ -177,7 +179,7 @@ impl Page {
             Keyboard => ("Keyboard", "Layout, repeat and IME", icons::KEYBOARD),
             Shortcuts => (
                 "Shortcuts",
-                "Window and viewport controls",
+                "Global and window shortcuts",
                 icons::KEYBOARD_ALT,
             ),
             Seats => ("Input seats", "Keyboards and pointers", icons::MOUSE),

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="axial_settings_v1">
-  <interface name="axial_settings_v1" version="1">
+  <interface name="axial_settings_v1" version="2">
     <description summary="temporary settings owned by this binding">
       A preview exists only until its deadline, explicit cancellation or
       disconnection. Only the original binding may confirm it.
@@ -40,6 +40,18 @@
     <event name="reverted"/>
     <event name="failed">
       <arg name="message" type="string"/>
+    </event>
+    <event name="virtual_seat" since="2">
+      <arg name="name" type="string" summary="current virtual input owner for shortcut assignment"/>
+    </event>
+    <request name="record_shortcut" since="2">
+      <description summary="record one chord on the seat that activated the focused editor">
+        The first key release ends recording. Losing focus, clicking elsewhere,
+        or waiting ten seconds cancels it. This never changes a binding.
+      </description>
+    </request>
+    <event name="recorded" since="2">
+      <arg name="keys" type="array" summary="native u32 evdev codes in press order, empty on cancellation"/>
     </event>
   </interface>
 </protocol>

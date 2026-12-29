@@ -1,0 +1,4 @@
+headless: 920x700
+seats: [seat0, other]
+env:
+  AXIAL_PRIVATE_BUS: "1"

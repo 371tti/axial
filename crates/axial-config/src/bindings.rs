@@ -26,6 +26,32 @@ pub enum KeyAction {
     Launch(Vec<String>),
 }
 
+/// A user-approved portal action. The application supplies neither the Seat
+/// nor the final key combination.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalShortcut {
+    pub app: String,
+    pub id: String,
+    pub description: String,
+    pub seats: Vec<String>,
+    pub trigger: String,
+}
+
+#[derive(serde::Serialize, Deserialize)]
+pub struct ShortcutPrompt {
+    pub app: String,
+    pub seats: Vec<String>,
+    pub actions: Vec<ShortcutAction>,
+}
+
+#[derive(serde::Serialize, Deserialize, Clone)]
+pub struct ShortcutAction {
+    pub id: String,
+    pub description: String,
+    pub preferred: Option<String>,
+}
+
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shortcuts {
@@ -35,6 +61,7 @@ pub struct Shortcuts {
     pub next_seat: String,
     pub screenshot_editor: Vec<String>,
     pub commands: BTreeMap<String, Option<KeyAction>>,
+    pub global: Vec<GlobalShortcut>,
     pub resize_full: String,
     pub close: String,
     pub force_close: String,
@@ -73,6 +100,7 @@ impl Default for Shortcuts {
             terminal: "Home+Enter".into(),
             next_seat: "Mod+F6".into(),
             screenshot_editor: Vec::new(),
+            global: Vec::new(),
             commands: BTreeMap::from([(
                 "Mod+Enter".into(),
                 Some(KeyAction::Launch(vec!["alacritty".into()])),
@@ -144,7 +172,7 @@ pub enum Command {
     Step(Step, usize, i8),
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Chord {
     pub modifiers: u8,
     pub prefix: Option<u32>,
@@ -153,6 +181,7 @@ pub struct Chord {
 
 pub struct Keymap {
     pub main: ModKey,
+    pub global: Vec<(Chord, GlobalShortcut)>,
     pub commands: HashMap<Chord, Command>,
     pub hardware: HashMap<u32, Media>,
     pub buttons: HashMap<(u8, u32), KeyAction>,
@@ -166,14 +195,7 @@ impl Keymap {
         let mut commands = HashMap::new();
         let mut modes = HashMap::new();
         let mut bind = |chord: Chord, command: Command, value: &str| {
-            if chord.modifiers & (CTRL | ALT) == CTRL | ALT {
-                if chord.key == 9 {
-                    return Err("Ctrl+Alt+Esc is reserved to exit Axial".to_string());
-                }
-                if axial_management::keys::vt_number(chord.key).is_some() {
-                    return Err(format!("{value} is reserved for VT switching"));
-                }
-            }
+            check_reserved(chord, value)?;
             if let Some(previous) = commands.insert(chord, command) {
                 let owner = match previous {
                     Command::Terminal => "the terminal",
@@ -369,8 +391,54 @@ impl Keymap {
                 return Err("a shortcut prefix is already bound to a command".into());
             }
         }
+        let mut global = Vec::with_capacity(s.global.len());
+        let mut assigned = HashSet::new();
+        let mut actions = HashSet::new();
+        for grant in s.global {
+            let key = &grant.trigger;
+            let chord = parse_chord(key, main)?;
+            if grant.app.trim().is_empty()
+                || grant.id.trim().is_empty()
+                || grant.seats.is_empty()
+                || [&grant.app, &grant.id, &grant.description]
+                    .iter()
+                    .any(|s| s.contains(char::is_control))
+            {
+                return Err("A global shortcut needs an app ID, action ID and seat name.".into());
+            }
+            if chord.prefix.is_some() {
+                return Err(format!("{key} must use modifiers and one key."));
+            }
+            check_reserved(chord, key)?;
+            if commands.contains_key(&chord)
+                || hardware.contains_key(&chord.key)
+                || commands
+                    .keys()
+                    .any(|c| c.modifiers == chord.modifiers && c.prefix == Some(chord.key))
+            {
+                return Err(format!("{key} is already used by Axial."));
+            }
+            for seat in &grant.seats {
+                if !axial_management::control::valid_name(
+                    seat.strip_prefix("virtual:").unwrap_or(seat),
+                ) {
+                    return Err(format!("Invalid global shortcut seat {seat:?}."));
+                }
+                if !assigned.insert((seat.clone(), chord)) {
+                    return Err(format!("{key} is already assigned on {seat}."));
+                }
+            }
+            if !actions.insert((grant.app.clone(), grant.id.clone())) {
+                return Err(format!(
+                    "{} already has an assignment for {}.",
+                    grant.app, grant.id
+                ));
+            }
+            global.push((chord, grant));
+        }
         Ok(Self {
             main,
+            global,
             commands,
             hardware,
             buttons,
@@ -379,6 +447,18 @@ impl Keymap {
         })
     }
 }
+fn check_reserved(chord: Chord, name: &str) -> Result<(), String> {
+    if chord.modifiers & (CTRL | ALT) == CTRL | ALT {
+        if chord.key == 9 {
+            return Err("Ctrl+Alt+Esc is reserved to exit Axial".to_string());
+        }
+        if axial_management::keys::vt_number(chord.key).is_some() {
+            return Err(format!("{name} is reserved for VT switching"));
+        }
+    }
+    Ok(())
+}
+
 fn trigger(name: &str, main: ModKey) -> Result<u32, String> {
     let key = keycode(name.trim())?;
     if main.modifier(key) != 0 {

@@ -20,7 +20,7 @@ pub fn repeat(command: &Command) -> Option<InputDisposition> {
 
 #[derive(Clone)]
 pub(super) struct Bindings {
-    map: std::rc::Rc<Keymap>,
+    pub(super) map: std::rc::Rc<Keymap>,
     held: HashSet<u32>,
     prefix: Option<u32>,
 }
@@ -33,7 +33,7 @@ impl Bindings {
             prefix: None,
         })
     }
-    fn modifiers(&self) -> u8 {
+    pub(super) fn modifiers(&self) -> u8 {
         self.held
             .iter()
             .fold(0, |flags, &key| flags | self.map.main.modifier(key))

@@ -545,13 +545,26 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
     }
     if item.has_shortcut() {
         body = body.child(
-            text_field(
-                key,
-                TextFieldStyle::new()
-                    .label("Shortcut")
-                    .placeholder("Mod+E, F13 or BTN_SIDE"),
-            )
-            .w_full(),
+            wrap(12.)
+                .child(
+                    text_field(
+                        key,
+                        TextFieldStyle::new()
+                            .label("Shortcut")
+                            .placeholder("Mod+E, F13 or BTN_SIDE"),
+                    )
+                    .flex_1()
+                    .min_w(196.),
+                )
+                .child(input::record_button(
+                    move || Some(draft.get().shortcuts.modifier.clone()),
+                    error,
+                    move |v| {
+                        key.set(v);
+                        error.set(String::new());
+                        Ok(())
+                    },
+                )),
         );
     }
     if matches!(item, Item::Command(_)) {
