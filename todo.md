@@ -41,7 +41,7 @@
 - [ ] **#115 P1 重複した処理と維持費に見合わない機能を整理**
   - [x] キー・WMC・Shell・MCP からの移動と復元で、フォーカス先と復元の判断を共有する。表示中の Window に対する不要な最小化解除を省く。
   - [x] 物理画面・RD・MCP で[表示用の合成結果を使える条件と読み戻し枠の判定](docs/jp/outputs.md#viewport-取得の内部インターフェイス)を共通化。カーソルの有無と DMA-BUF の直接転送を維持する。
-  - [x] 局所的な無駄はその場で削る。[ボタン解放](crates/axial-core/src/input.rs)で転送しないときの操作前の hit 判定、[WMC 補完](crates/axial-management/src/command/search.rs)で空検索時の小文字化・絞り込みだけに使う文字列の複製・完全一致後の探索を省く。
+  - [x] 局所的な無駄はその場で削る。[ボタン解放](src/input.rs)で転送しないときの操作前の hit 判定、[WMC 補完](crates/axial-management/src/command/search.rs)で空検索時の小文字化・絞り込みだけに使う文字列の複製・完全一致後の探索を省く。
   - [ ] Smithay の固定バージョンを更新する際、上流に取り込まれた InputOnly・XSettings・選択通知・Seat 判定のパッチを順次外す。すべて外れたら[ビルド時のパッチ処理](packaging/cargo.py)も削除する。
   - [ ] 性能専用の分岐は外した版と #84 で比較する。廃止する機能は本体・設定例・UI・文書からまとめて除き、残す操作を共通経路で確認する。
 
@@ -67,7 +67,7 @@
   - [ ] **実機**　Edge を Axial Settings で覆い、Presentation Feedback の有無、GPU 提出と PageFlip、再露出、複数画面、Explicit Sync を確認する。提出数の計測中は `debug damage` をオフにする。
   - [ ] 実機で #84・#94 と同じ条件で静止時の平均 W と操作再開時の初回表示遅延を比較する。入力・取得・アニメーションの再開を落とさない。
 
-- [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](src/runtime.rs)・[同期条件](docs/jp/buffers.md)
+- [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](src/runtime.rs)・[同期条件](docs/jp/buffers.md)・[3 方式の提出と待機の比較](docs/jp/gpu-api.md)
   - [x] 提出後だけ専用スレッドで Fence を待ち、完了時にイベントループを起こす。出力別の Flip 待ちと分離済み。
   - [ ] 提出 → GPU 完了通知 → KMS 提出 → PageFlip のどこで待つかを切り分け、重複した待機や起床があれば除く。タイムアウトだけでバッファを解放しない。
   - [ ] 実機で軽負荷・低クロック・異なる Hz の同時出力の起床数と提出から表示までの p95 を比較。VT 切替・終了・完了遅延で通知欠落や早期解放がないことを確認する。
@@ -86,7 +86,7 @@
 
 - [ ] **#132 P2 背景 Blur の低解像度化**　[参考にした ShojiWM の方式](https://bea4dev.github.io/ShojiWM/docs/configuration/effects/)をもとに `opt/blur-resolution` で比較。
   - [x] WMC の半径は 1〜512 px、既定は 32 px。等倍の線形補間と背景だけの段階的な縮小を実装し、[4K の GPU 時間](docs/jp/damage-benchmarks.md#blur-resolution)を比較。文字・角丸・最終出力は等倍に保つ。
-  - [x] [差分更新](crates/axial-renderer/src/damage.rs)・遮蔽判定・背景コピーの参照範囲を統一。端・奇数座標・重なる Blur・回転で部分更新と全面合成を照合。
+  - [x] [差分更新](crates/axial-core/src/damage.rs)・遮蔽判定・背景コピーの参照範囲を統一。端・奇数座標・重なる Blur・回転で部分更新と全面合成を照合。
   - [ ] **実機**　#84・#93 と合わせ、DMS の小さなパネルと大きな半透明 Window の移動を比較。iGPU の 4K/120 Hz を含め、背景コピー・縮小・再合成込みの GPU 時間 p95、期限超過率、電力量と細線のちらつきで採否を決める。
 
 - [ ] **#118 P2 不透明な Window に隠れた描画を省く（Occlusion Culling）**

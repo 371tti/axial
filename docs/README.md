@@ -36,6 +36,7 @@
 |---|---|
 | [比較手順](jp/guide/testing.md#性能を比較する) · [最適化の判断基準](jp/rendering-optimization.md) | [Run benchmarks](en/guide/testing.md#comparing-performance) · [Optimization criteria](en/rendering-optimization.md) |
 | [描画・画面取得](jp/damage-benchmarks.md) · [RD の通信と画質](jp/rd-performance.md) | [Rendering and capture](en/damage-benchmarks.md) · [RD throughput and quality](en/rd-performance.md) |
+| [4K 合成の OpenGL・Vulkan・独自 API 比較](jp/gpu-api.md) | [4K composition with OpenGL, Vulkan and a custom API](en/gpu-api.md) |
 
 ## 更新手順
 
