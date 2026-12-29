@@ -1,0 +1,12 @@
+<!-- Android vector equivalent of images/axial.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:pathData="M32 1 63 32 32 63 1 32Z"
+        android:fillColor="#20242b" android:strokeColor="#626b78" android:strokeWidth="1.25"/>
+    <path android:pathData="M8 32H56 M32 8V56
+            M18 22L8 32L18 42
+            M46 22L56 32L46 42
+            M22 18L32 8L42 18
+            M22 46L32 56L42 46"
+        android:strokeColor="#f5f6f8" android:strokeWidth="4"/>
+</vector>

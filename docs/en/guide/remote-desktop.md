@@ -4,13 +4,14 @@
 
 [Host setup](#host-setup) · [Connect](#connect-from-a-client) · [Quality and bandwidth](#image-quality-and-bandwidth) · [Diagnostics](#diagnosing-video-and-input) · [Server defaults](#server-defaults)
 
-Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. Press **Ctrl + Alt + Esc** to return to your local desktop and stay connected.
+Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. On desktop clients, press **Ctrl + Alt + Esc** to return to your local desktop and stay connected. The server and all clients must use the same protocol version (`axial-rd/6`).
 
-| Device | Required AV1 hardware capability |
+| Device | Required AV1 capability |
 |---|---|
 | Host running Axial | Vulkan Video encoding |
 | Linux client | Vulkan Video decoding |
 | Windows client | D3D11 Video decoding |
+| [Android](#android) (arm64-v8a / x86_64) | MediaCodec decoding at the selected resolution |
 
 [Both Axial installers](../guide.md) include the server and client. On another PC, you can download just the client from [Releases](https://github.com/371tti/axial/releases/latest).
 
@@ -35,6 +36,29 @@ Replace `192.168.1.10` with the host’s IP address. `127.0.0.1` listens on the 
 A server started automatically exits when Axial exits.
 
 Connections to independent Viewports continue while the [screen is locked](sharing.md#screen-locking).
+
+## Android
+
+**Axial RD** connects Android 10 and later phones and tablets to Axial. It uses the [host setup](#host-setup) above. Microsoft RDP servers are unsupported.
+
+1. Select **Add PC** and enter the hostname or IP and RD username. **Advanced settings** lets you change the UDP port (default 4433), bitrate and frame rate limits.
+2. **New desktop** creates an independent Viewport (1280×720 by default). **Match this screen** offers portrait and landscape sizes based on the screen dimensions and AV1 decoder capabilities. For example, a 1080×2340 phone can offer 720×1560 in portrait and 1560×720 in landscape to reduce the decoding load. For **Existing desktop**, leave the Viewport name blank to choose from a list after login. **View only** sends no input.
+3. Save and tap the card. On first connection, compare the SHA-256 fingerprint with the PC before accepting its key and entering the RD password. The app never saves passwords. A key change blocks login. After checking the change on the PC, use ⋮ → **Forget server key** on the card and reconnect.
+4. Slide one finger to move the pointer, tap to click or hold and drag. Tap with two fingers to right-click or slide to scroll. Pinch to magnify the image locally. When zoomed in, slide two fingers to pan.
+5. Check the translucent **Viewport** control at the bottom to move the remote camera independently of PC shortcuts. The arrows move one grid cell, + and − change the zoom and the crosshair returns to the origin at 1×. You can also drag with one finger or pinch. Anyone sharing that desktop sees the change. Uncheck **Viewport** to resume pointer control.
+6. Open the Android keyboard from the top toolbar. Scroll the extra row sideways for arrows and function keys. Tap a modifier such as Ctrl before a key or click to combine them. Compose Japanese text on the phone. Only committed text is sent, and the remote field must support Wayland `text-input-v3`.
+7. Use the power button to disconnect. Rotation keeps the session open. Leaving the app so it is no longer visible disconnects it.
+
+### Build the APK
+
+On x86_64 Linux, install JDK 17 or 21, stable Rust, CMake and the Android SDK (Platform 35, Build Tools 35.0.0, NDK 27.3.13750724). Point `ANDROID_HOME` to the SDK and start at the repository root.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cd android
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
 ## Connect from a Client
 

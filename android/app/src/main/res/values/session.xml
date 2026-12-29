@@ -1,0 +1,20 @@
+<resources>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="check_key">Verify this PC</string>
+    <string name="fingerprint">Compare the SHA-256 fingerprint below with the one on your PC. Continue only if they match.</string>
+    <string name="trust">Trust this key</string>
+    <string name="key_changed">The key for %1$s has changed. Login was blocked. Check the new fingerprint on your PC before forgetting the saved key.\n\n%2$s</string>
+    <string name="forget_prompt">Remove the saved key for %1$s from this device? All profiles using this host and port will require verification again.</string>
+    <string name="no_key">No key saved for %1$s.</string>
+    <string name="sign_in">Sign in to %1$s</string>
+    <string name="password">RD password</string>
+    <string name="failed">Connection failed</string>
+    <string name="retry">Try again</string>
+    <string name="disconnect_pc">Disconnect from %1$s?</string>
+    <string name="surface_lost">The display is no longer available. Reconnect to resume.</string>
+    <string name="queue_full">Unable to send input. The connection was closed.</string>
+    <string name="choose_later">Leave blank to choose a desktop after signing in.</string>
+    <string name="choose_view">Choose a desktop</string>
+    <string name="no_view">No desktops are available to share. Try a new desktop instead.</string>
+</resources>

@@ -573,6 +573,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "axial-rd-android"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "axial-rd",
+ "jni",
+ "tokio",
+]
+
+[[package]]
 name = "axial-rd-client"
 version = "0.2.3"
 dependencies = [
@@ -582,7 +592,6 @@ dependencies = [
  "dirs",
  "quinn",
  "rpassword",
- "rustls",
  "tokio",
  "wayland-client",
  "wayland-protocols",

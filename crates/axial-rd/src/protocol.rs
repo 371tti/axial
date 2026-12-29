@@ -1,4 +1,5 @@
 //! One ordered control stream per connection. Video never uses this stream.
+pub mod client;
 pub mod video;
 use anyhow::{Result, ensure};
 use quinn::{RecvStream, SendStream, TransportConfig};
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
-pub const ALPN: &[u8] = b"axial-rd/5";
+pub const ALPN: &[u8] = b"axial-rd/6";
 pub const PORT: u16 = 4433;
 pub const TLS_NAME: &str = "axial.invalid";
 
@@ -60,6 +61,7 @@ pub enum Reply {
     },
     Pong(u64),
     Error(String),
+    TextRejected(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -72,6 +74,10 @@ pub enum Control {
     Refresh(u64),
     KeyReady(u64),
     Close,
+    Text(String),
+    Pan { columns: i16, rows: i16 },
+    Zoom { factor: f64 },
+    Home,
 }
 
 pub async fn send<T: Serialize>(stream: &mut SendStream, value: &T) -> Result<()> {

@@ -1,0 +1,16 @@
+[package]
+name = "axial-rd-android"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+anyhow.workspace = true
+axial-rd.workspace = true
+jni = "0.22"
+tokio = { workspace = true, features = ["rt", "sync", "macros"] }
+
+[lints]
+workspace = true

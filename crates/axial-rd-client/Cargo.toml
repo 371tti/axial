@@ -10,7 +10,6 @@ clap.workspace = true
 dirs.workspace = true
 quinn.workspace = true
 rpassword.workspace = true
-rustls.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 

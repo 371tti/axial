@@ -1,0 +1,20 @@
+<resources>
+    <string name="connect">接続</string>
+    <string name="connecting">接続中…</string>
+    <string name="check_key">接続先の確認</string>
+    <string name="fingerprint">下の SHA-256 フィンガープリントが PC 側の表示と一致することを確認してください。</string>
+    <string name="trust">この鍵を信頼</string>
+    <string name="key_changed">%1$s の公開鍵が変わったため、ログインを中止しました。保存済みの鍵を削除する前に、新しいフィンガープリントを PC 側で確認してください。\n\n%2$s</string>
+    <string name="forget_prompt">%1$s の公開鍵を端末から削除しますか？ 同じホストとポートを使うすべての接続で、次回は鍵の確認が必要です。</string>
+    <string name="no_key">%1$s の公開鍵は保存されていません。</string>
+    <string name="sign_in">%1$s にログイン</string>
+    <string name="password">RD パスワード</string>
+    <string name="failed">接続できませんでした</string>
+    <string name="retry">再試行</string>
+    <string name="disconnect_pc">%1$s との接続を切断しますか？</string>
+    <string name="surface_lost">画面を表示できなくなりました。再接続してください。</string>
+    <string name="queue_full">入力を送信できなかったため、接続を終了しました。</string>
+    <string name="choose_later">空欄にするとログイン後に一覧から選べます。</string>
+    <string name="choose_view">共有する画面を選択</string>
+    <string name="no_view">共有できる画面がありません。新しい画面で接続してください。</string>
+</resources>
