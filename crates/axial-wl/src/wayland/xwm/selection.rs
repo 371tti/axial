@@ -19,6 +19,30 @@ use smithay::{
 use std::{collections::HashMap, os::fd::OwnedFd};
 type Input = Seat<ProtocolState>;
 
+const UTF8: &str = "text/plain;charset=utf-8";
+const PLAIN: &str = "text/plain";
+
+#[derive(Clone, Copy)]
+pub(in crate::wayland) enum Announce {
+    All,
+    #[cfg(axial_smithay)]
+    FocusOnly,
+    DataControlOnly,
+}
+
+fn plain_text(types: &[String]) -> bool {
+    let (mut utf8, mut plain) = (false, false);
+    for mime in types {
+        match mime.as_str() {
+            UTF8 => utf8 = true,
+            PLAIN => plain = true,
+            "MULTIPLE" | "SAVE_TARGETS" | "STRING" | "COMPOUND_TEXT" => (),
+            _ => return false,
+        }
+    }
+    utf8 && plain
+}
+
 // XFixes and TARGETS may both arrive after focus leaves X11. Use the X
 // server's order for ownership changes. A newer local copy resets both.
 #[derive(Default)]
@@ -43,7 +67,7 @@ fn current(seat: &Input, target: SelectionTarget) -> Option<u64> {
         Clipboard => current_data_device_selection_userdata(seat),
         Primary => current_primary_selection_userdata(seat),
     }
-    .map(|value| *value)
+    .map(|value| value.0)
 }
 
 impl Server {
@@ -69,6 +93,32 @@ impl Server {
             } else {
                 interval.end = sequence;
             }
+        }
+    }
+
+    fn next_offer(&mut self, seat: &Input, target: SelectionTarget) -> u64 {
+        if let Some(offers) = self.selections.offers.get_mut(seat) {
+            offers[target as usize] = None;
+        }
+        self.selections.serial += 1;
+        self.selections.serial
+    }
+
+    // XConvertSelection can request text without first asking for TARGETS.
+    // Only expose this path if focus actually leaves X11 during the query.
+    #[cfg(axial_smithay)]
+    fn offer_pending_text(&mut self, display: &DisplayHandle, seat: &Input) {
+        if !self.selections.focused
+            && self.selections.incoming[Clipboard as usize].pending
+            && current(seat, Clipboard).is_none()
+        {
+            let serial = self.next_offer(seat, Clipboard);
+            set_data_device_selection(
+                display,
+                seat,
+                vec![UTF8.into(), PLAIN.into()],
+                (serial, Announce::FocusOnly),
+            );
         }
     }
 
@@ -152,13 +202,26 @@ impl Server {
             }
         }
         #[cfg(axial_smithay)]
-        self.mark_selection_focus(&[Clipboard, Primary]);
+        {
+            self.mark_selection_focus(&[Clipboard, Primary]);
+            self.offer_pending_text(display, seat);
+        }
     }
 }
 
 impl SelectionHandler for ProtocolState {
     // A request for an obsolete offer must never read a replacement's contents.
-    type SelectionUserData = u64;
+    type SelectionUserData = (u64, Announce);
+
+    #[cfg(axial_smithay)]
+    fn announce_clipboard((_, notice): &Self::SelectionUserData, control: bool) -> bool {
+        match notice {
+            Announce::All => true,
+            Announce::FocusOnly => !control,
+            Announce::DataControlOnly => control,
+        }
+    }
+
     fn new_selection(
         &mut self,
         target: SelectionTarget,
@@ -185,7 +248,7 @@ impl SelectionHandler for ProtocolState {
         mime: String,
         fd: OwnedFd,
         seat: Input,
-        serial: &u64,
+        (serial, _): &Self::SelectionUserData,
     ) {
         if self.selection_owner() == Some(&seat)
             && current(&seat, target) == Some(*serial)
@@ -209,11 +272,15 @@ impl ProtocolState {
 
     #[cfg(axial_smithay)]
     pub(super) fn pending_x11_selection(&mut self, target: SelectionTarget, sequence: u64) {
-        let active = self.selection_owner().is_some();
+        let seat = self.selection_owner().cloned();
         if let Some(server) = &mut self.x11 {
             server.clear_offer(&self.display, target);
             let incoming = &mut server.selections.incoming[target as usize];
-            incoming.pending = active && incoming.accepted.contains(&sequence);
+            let Some(seat) = seat else { return };
+            incoming.pending = incoming.accepted.contains(&sequence);
+            if target == Clipboard {
+                server.offer_pending_text(&self.display, &seat);
+            }
         }
     }
 
@@ -229,12 +296,20 @@ impl ProtocolState {
         if !allowed {
             return;
         }
-        server.selections.offers.entry(seat.clone()).or_default()[target as usize] = None;
-        server.selections.serial += 1;
-        let serial = server.selections.serial;
+        // GTK cancels a pending read when its offer is replaced. If TARGETS
+        // adds only legacy X11 text aliases, keep the offer until focus changes.
+        let notice = if cfg!(axial_smithay)
+            && target == Clipboard
+            && let Some(serial) = current(&seat, target)
+            && plain_text(&types)
+        {
+            (serial, Announce::DataControlOnly)
+        } else {
+            (server.next_offer(&seat, target), Announce::All)
+        };
         match target {
-            Clipboard => set_data_device_selection(&self.display, &seat, types, serial),
-            Primary => set_primary_selection(&self.display, &seat, types, serial),
+            Clipboard => set_data_device_selection(&self.display, &seat, types, notice),
+            Primary => set_primary_selection(&self.display, &seat, types, notice),
         }
     }
 

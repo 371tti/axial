@@ -1,8 +1,8 @@
 # Xwayland の直接統合
 
-[English](../en/xwayland.md) · [設計の目次](architecture.md) · [現行の X11 設定](guide/settings.md#x11-アプリを使う) · [#136](../../todo.md#調査と修正)
+[English](../en/xwayland.md) · [設計の目次](architecture.md) · [現行の X11 設定](guide/settings.md#x11-アプリを使う)
 
-**試作中 · `feat/native-xwm`**　システムの Xwayland を起動し、[Smithay 経由で X11 のウィンドウ管理を行う](../../crates/axial-wl/src/wayland/xwm.rs)。実機で Satellite 版と比較して採否を決める。
+**試作中**　`xwayland: true` でシステムの Xwayland を起動し、[Smithay 経由で X11 のウィンドウ管理を行う](../../crates/axial-wl/src/wayland/xwm.rs)。実機で Satellite 版と比較して採否を決める。
 
 ## 初版の範囲
 
@@ -82,18 +82,19 @@ X11 の root は有限で左上原点。World は負の座標も持つ [上向�
 
 ### クリップボードと主選択
 
-[既存の Seat ごとの選択](../../crates/axial-wl/src/wayland.rs)と Smithay の XWM を接続する。`CLIPBOARD` と `PRIMARY` は別々に扱う。前者は日本語を含む UTF-8 テキストと PNG 画像、後者は選択テキストを最低限とする。
+[Seat ごとの選択と XWM の連携](../../crates/axial-wl/src/wayland/xwm/selection.rs)では、通常のコピー（`CLIPBOARD`）と中クリックで貼る主選択（`PRIMARY`）を独立に扱う。貼り付け時に要求された形式だけを FD 経由で転送する。履歴は Shell が管理する。
 
-- X11 でコピーしたら操作元 Seat に形式を提示する。逆方向はその Seat が X11 にフォーカスした時と選択を更新した時に形式を通知する。貼り付け要求時に選んだ形式だけを FD 経由で転送する。元の系統へ通知を送り返さない。履歴は引き続き Shell が管理する。
-- X11 が選択を取得した時点で操作元の Seat を決める。形式一覧（`TARGETS`）の応答前に同じ Seat が Wayland に移っても、コピー元が有効なら貼り付けられる。新しい選択や操作権の交代で古い応答を無効にする。X11 から Wayland の選択を読むには、操作元 Seat に X11 フォーカスと読み取り権限が必要。
-- X11 フォーカスの開始と終了を XWM 接続の通番で記録する。所有権の通知（XFixes）が遅れて届いても、その操作元がフォーカスを持っていた区間の通知だけを受け付ける。Wayland で新しくコピーしたときは対象の選択だけを更新し、古い通知と形式一覧の応答を失効させる。形式一覧の到着前に貼り付けると、内容をまだ取得できない場合がある。
+- **X11 から Wayland へ**　XWM 接続の通番で各 Seat が X11 にフォーカスしていた区間を記録する。所有者変更の通知（XFixes）が遅れても、その区間の通知だけを操作元 Seat に対応付ける。Wayland で新しくコピーすると、対象の選択について古い通知と形式一覧（`TARGETS`）の応答が失効する。
+- **形式一覧の到着前**　所有者変更を受け付けた後、同じ Seat が Wayland に移ると、貼り付け先に限り `CLIPBOARD` の `text/plain;charset=utf-8` と `text/plain` を仮に提示する。要求はその所有者の時刻を指定して X11 に送り、ほかの入力は待たせない。所有者変更の通知前には新しい内容を取得できる保証はない。
+- **形式の確定**　上記の両形式が揃い、ほかに X11 の制御用ターゲットや従来のテキスト形式しかなければ、GTK 3 が受信中の転送を取り消さないよう、貼り付け先の提示を維持する。PNG など別の形式がある場合は一覧を更新し、照会を拒否されたら仮の提示を取り下げる。`PRIMARY` と履歴管理クライアントには確定した形式だけを提示する。
+- **Wayland から X11 へ**　操作元 Seat が X11 にフォーカスした時と、その間に選択が変わった時に形式を伝える。読み出しにはその Seat の X11 フォーカスと読み取り権限が必要。X11 由来の選択を X11 に送り返さない。
 - 別 Seat への引き継ぎ、操作元のロック・切断、Xwayland 終了時は、XWM が提示した選択を取り下げる。古い要求を新しい Seat に転送しない。Wayland アプリが所有する選択は消さない。同じ X サーバー内のアプリ同士は隔離されない。
 
 **コピー元の Seat**　Wayland アプリが別の Seat の `wl_data_device` にコピーを要求しても、直近の入力シリアルが操作元を示す場合だけ、書き込み先を補正する。操作元の Seat をアプリが取得済みで、入力先・キーボードフォーカス・ロックの条件を満たす必要がある。貼り付けの権限は変わらない。操作元の Seat が見えないアプリでは主 Seat に書き込まない。[GTK 3 での回避策](guide/workarounds.md#gtk-clipboard)も参照。
 
 GTK 3 の画像転送（INCR）では InputOnly Window のプロパティ削除を監視する。配色の変更時は XSettings の `Net/ThemeName` を更新し、次の X11 操作を待たずに送信する。
 
-`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)、[Seat 判定の追加](../../packaging/patches/smithay-selection.patch)、[カーソルの配送](../../packaging/patches/smithay-cursor.patch)、[同期した子 Surface の修正](../../packaging/patches/smithay-subsurface.patch)を適用する。Cargo の共有キャッシュは変更しない。
+`run.sh`、テスト、Linux のパッケージビルドは [ビルドスクリプト](../../packaging/cargo.py) で、固定した Smithay のコピーに[XWM の修正](../../packaging/patches/smithay-xwm.patch)、[Seat 判定と選択通知の制御](../../packaging/patches/smithay-selection.patch)、[カーソルの配送](../../packaging/patches/smithay-cursor.patch)、[同期した子 Surface の修正](../../packaging/patches/smithay-subsurface.patch)を適用する。Cargo の共有キャッシュは変更しない。
 
 直接ビルドする場合も次のコマンドを使う。`cargo build` 単独では修正が入らず、Wayland から GTK 3 の X11 アプリへ 64 KiB 以上の画像を貼ると止まる場合がある。
 
@@ -118,7 +119,9 @@ python3 packaging/cargo.py build --locked -p axial -p axial-ui
 
 ## 初版の合格条件
 
-`./test.sh case xwayland` で X11 Window 二つを World 上で離し、別々の Seat から最初のクリック位置とキー入力、全画面化と復元後の実寸を確認する。Xwayland だけを終了し、残った Wayland アプリへの入力も確認する。
+`./test.sh case xwayland` の [GTK 3 ケース](../../tests/cases/xwayland/test.py)は、別々の Seat からの最初のクリック位置とキー入力、全画面化と復元後の実寸、Xwayland 終了後の Wayland アプリへの入力を確認する。
+
+クリップボードの検証では X11 の `TARGETS` 応答を止め、Wayland 側で貼り付けと別のキー入力を行う。応答を再開すると最初の貼り付けで新しい日本語を受け取れること、双方向の PNG が元の画素と一致すること、別 Seat の画像が残ること、主選択を更新しても通常のコピーが変わらないことを確認する。
 
 実機では両アプリが X11 経由で動いていることを確認し、[終了時クラッシュの修正](https://github.com/Supreeeme/xwayland-satellite/pull/560)を適用した Satellite 版と同じ操作で比較する。
 

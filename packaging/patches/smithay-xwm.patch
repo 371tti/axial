@@ -16,6 +16,11 @@
 +    }
 +
      /// Notify Xwayland of a new selection.
+@@ -1359,3 +1369,3 @@
+             self.atoms._WL_SELECTION,
+-            x11rb::CURRENT_TIME,
++            selection.timestamp,
+         )?;
 @@ -1521,3 +1531,3 @@
      xwm_id: XwmId,
 -    event: Event,
@@ -31,22 +36,30 @@
 +                )?;
 +                conn.flush()?;
                  return Ok(());
-@@ -1929,4 +1946,4 @@
+@@ -1929,4 +1946,5 @@
              selection.owner = n.owner;
 +            selection.timestamp = n.timestamp;
++            selection.pending_transfers.lock().unwrap().clear();
              if selection.owner == *selection.window {
 -                selection.timestamp = n.timestamp;
                  return Ok(());
-@@ -1950,2 +1967,5 @@
+@@ -1950,2 +1968,5 @@
              )?;
 +            let target = selection.type_().expect("clipboard or primary");
 +            drop(_guard);
 +            state.selection_pending(xwm_id, target, sequence);
          }
-@@ -1961,2 +1981,5 @@
+@@ -1961,2 +1982,12 @@
                  x if x == xwm.atoms.TARGETS => {
-+                    if selection.type_().is_some() && n.time != selection.timestamp {
-+                        return Ok(());
++                    if let Some(target) = selection.type_() {
++                        if n.time != selection.timestamp || n.requestor != *selection.window {
++                            return Ok(());
++                        }
++                        if n.property != xwm.atoms._WL_SELECTION {
++                            drop(_guard);
++                            state.cleared_selection(xwm_id, target);
++                            return Ok(());
++                        }
 +                    }
                      if let Some(prop) = conn
 --- a/src/xwayland/xwm/settings.rs

@@ -1,8 +1,8 @@
 # Direct Xwayland integration
 
-[日本語](../jp/xwayland.md) · [Architecture](architecture.md) · [Current X11 settings](guide/settings.md#run-x11-applications) · [#136](../../todo.md#調査と修正)
+[日本語](../jp/xwayland.md) · [Architecture](architecture.md) · [Current X11 settings](guide/settings.md#run-x11-applications)
 
-**Prototype · `feat/native-xwm`**. Axial runs the system Xwayland server and [manages X11 windows through Smithay](../../crates/axial-wl/src/wayland/xwm.rs). Adoption depends on comparison with Satellite on hardware.
+**Prototype** — With `xwayland: true`, Axial runs the system Xwayland server and [manages X11 windows through Smithay](../../crates/axial-wl/src/wayland/xwm.rs). Adoption depends on comparison with Satellite on hardware.
 
 ## First milestone
 
@@ -36,7 +36,7 @@ Wayland app ── xdg + wl_surface ───┤
 | `axial-core` | Session-wide WindowId, launching Seat, mapped Surfaces and Textures, integration with existing rendering and input |
 | `axial-wm` | Target Rect in the World, stacking order, focus policy, size constraints, maximization, fullscreen and restore |
 
-The [Desktop window table](../../crates/axial-core/src/desktop.rs) stores both XDG and X11 windows as `Toplevel`. The X11 variant retains its `WlSurface` for cleanup after disassociation. Rendering, hit-testing, WMC, Shell, RD and MCP share placement and buffers.
+The [Desktop window table](../../src/desktop.rs) stores both XDG and X11 windows as `Toplevel`. The X11 variant retains its `WlSurface` for cleanup after disassociation. Rendering, hit-testing, WMC, Shell, RD and MCP share placement and buffers.
 
 ## The display exposed to X11
 
@@ -82,18 +82,19 @@ One Seat at a time controls each X server. This restriction spans different X11 
 
 ### Clipboard and primary selection
 
-Connect [Axial’s per-Seat selections](../../crates/axial-wl/src/wayland.rs) to Smithay’s XWM. Keep `CLIPBOARD` and `PRIMARY` independent. Require UTF-8 text including Japanese and PNG images for the clipboard, and selected text for the primary selection.
+[Axial’s XWM integration](../../crates/axial-wl/src/wayland/xwm/selection.rs) keeps the clipboard (`CLIPBOARD`) and the middle-click selection (`PRIMARY`) independent for each Seat. A paste transfers only the requested format through a file descriptor. The Shell manages history.
 
-- When an X11 app copies, offer its formats to the controlling Seat. In the reverse direction, announce available formats when that Seat focuses X11 or changes its selection. Transfer only the requested format through a file descriptor on paste. Suppress echoes to the source. The Shell continues to manage history.
-- Axial records the controlling Seat when X11 takes ownership. If the same Seat switches to Wayland before the formats (`TARGETS`) arrive, the selection remains available while its source is valid. A new selection or a Seat handoff invalidates the old reply. An X11 request to read a Wayland selection requires X11 focus and read access on the controlling Seat.
-- Use XWM request sequence numbers to mark when X11 gains and loses focus. Accept delayed XFixes ownership notifications only from that Seat’s focus interval. A new Wayland copy invalidates older notifications and format replies for that selection only. A paste before the formats arrive can still return no content.
+- **From X11 to Wayland** — XWM request sequence numbers mark each Seat’s X11 focus interval. Even if an XFixes ownership notification arrives late, Axial accepts it only for the Seat that held focus during that interval. A new Wayland copy invalidates older notifications and format replies (`TARGETS`) for that selection.
+- **Before the list of formats arrives** — Once Axial accepts an ownership change, switching the same Seat to Wayland lets the destination app request `text/plain;charset=utf-8` or `text/plain` from `CLIPBOARD` provisionally. Axial sends the request to X11 with that owner’s timestamp and continues processing other input. The new contents may be unavailable before the ownership notification arrives.
+- **When formats are confirmed** — If both formats are present and the only other targets are X11 control targets or legacy text formats, Axial keeps the destination’s offer so GTK 3 can finish a pending read. It updates the offer for other formats such as PNG and withdraws a provisional offer if the owner refuses the query. Only confirmed formats are advertised for `PRIMARY` and to clipboard history clients.
+- **From Wayland to X11** — Axial announces formats when the controlling Seat focuses X11 and when its selection changes while focused. A read requires X11 focus and read access on that Seat. Axial does not send X11 selections back to X11.
 - On handoff, lock or disconnection of the controlling Seat, or Xwayland exit, withdraw the offers published by the XWM. Never redirect old requests to a new Seat. Preserve selections owned by Wayland apps. Applications on a shared X server are not isolated from each other.
 
 **Clipboard source Seat**. If a Wayland app sends a copy request on another Seat’s `wl_data_device`, Axial redirects the write only when a recent input serial identifies the originating Seat. The app must have bound that Seat and still meet the input routing, keyboard focus and lock checks. Paste permissions stay the same. If the app cannot see the originating Seat, Axial does not write to the primary Seat. See the [GTK 3 workaround](guide/workarounds.md#gtk-clipboard).
 
 Incremental image transfers (INCR) monitor property deletion on the InputOnly window used by GTK 3. Color changes update `Net/ThemeName` in XSettings and flush the change without waiting for another X11 request.
 
-`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [XWM fixes](../../packaging/patches/smithay-xwm.patch), [Seat selection](../../packaging/patches/smithay-selection.patch), [cursor routing](../../packaging/patches/smithay-cursor.patch) and [synchronized subsurface fixes](../../packaging/patches/smithay-subsurface.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
+`run.sh`, tests and Linux package builds use the [build script](../../packaging/cargo.py) to apply [XWM fixes](../../packaging/patches/smithay-xwm.patch), [Seat selection and clipboard notifications](../../packaging/patches/smithay-selection.patch), [cursor routing](../../packaging/patches/smithay-cursor.patch) and [synchronized subsurface fixes](../../packaging/patches/smithay-subsurface.patch) to a copy of the pinned Smithay source. The shared Cargo cache stays unchanged.
 
 Use the same script for direct builds. Plain `cargo build` omits these fixes and can stall when pasting images of 64 KiB or more from Wayland into a GTK 3 X11 application.
 
@@ -103,7 +104,7 @@ python3 packaging/cargo.py build --locked -p axial -p axial-ui
 
 ### Japanese input
 
-Reuse the [application launcher’s IME settings](../../crates/axial-core/src/runtime/clients.rs). Preserve [per-Seat IME handling](wayland.md#ime-seat) for Wayland apps. Provide X11 apps with the environment for GTK and Qt input modules and XIM.
+Reuse the [application launcher’s IME settings](../../src/runtime/clients.rs). Preserve [per-Seat IME handling](wayland.md#ime-seat) for Wayland apps. Provide X11 apps with the environment for GTK and Qt input modules and XIM.
 
 - For `ime: fcitx5`, set `XMODIFIERS=@im=fcitx`. On a private D-Bus, Fcitx inherits DISPLAY at activation. On a shared bus, call [OpenX11Connection](https://github.com/fcitx/fcitx5/blob/master/src/modules/dbus/dbusmodule.cpp) once the XWM is ready and keep other sessions connected.
 - For `ime: ibus`, set `XMODIFIERS=@im=ibus`. For `ime: inherit`, preserve inherited input settings. Use the same DISPLAY and IME settings for direct launches and private D-Bus activation.
@@ -113,12 +114,14 @@ Reuse the [application launcher’s IME settings](../../crates/axial-core/src/ru
 
 - With `xwayland: false`, start nothing. Otherwise [XWayland::spawn](https://github.com/Smithay/smithay/blob/d54371145b17a8408d28ba9948af90f2887a9e36/src/xwayland/xserver.rs) reserves the listeners. Pass DISPLAY to apps and private D-Bus activation at startup and keep dispatching Wayland while waiting for Ready.
 - [WaylandControl](../../crates/axial-wl/src/wayland.rs) registers the returned Client in its dispatch queue. Use the compositor state in Smithay’s `XWaylandClientData` and keep Axial’s per-connection limits and routing information in user data. Resolve both client types at a common access point. Restrict XWayland Shell to the private connection.
-- On Ready, call `X11Wm::start_wm`. The Core `EventLoop<Runtime<W>>` watches the FD of the WL `EventLoop<ProtocolState>`. Dispatch on the same thread with zero timeout only when ready.
+- On Ready, call `X11Wm::start_wm`. The Runtime’s `EventLoop<Runtime<W>>` watches the FD of the WL `EventLoop<ProtocolState>`. Dispatch on the same thread with zero timeout only when ready.
 - Report startup failure and continue Wayland startup. If Xwayland exits, remove only this XWM’s event sources, input routes and Windows. Restarting Xwayland requires a new login.
 
 ## Acceptance criteria
 
-Run `./test.sh case xwayland` to place two X11 windows apart in the World, check the first click and key delivery from different Seats and the client sizes after entering and leaving fullscreen, then stop Xwayland and verify input to the surviving Wayland app.
+Run `./test.sh case xwayland` for the [GTK 3 case](../../tests/cases/xwayland/test.py). It checks first-click coordinates and key delivery from different Seats, client sizes after entering and leaving fullscreen, and input to Wayland apps after Xwayland exits.
+
+The clipboard check holds back the X11 `TARGETS` reply while the Wayland app receives a paste request and another key. Once the owner responds, the first paste must return the new Japanese text. The case also compares PNG pixels in both directions, checks that the other Seat keeps its image and verifies that changing the primary selection leaves the clipboard intact.
 
 On hardware, verify that both applications use X11. Compare the same actions against Satellite with the [exit crash fix](https://github.com/Supreeeme/xwayland-satellite/pull/560) applied.
 

@@ -13,6 +13,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, GLibUnix, Gtk
 
 name = sys.argv[1]
+wayland = os.environ["GDK_BACKEND"] == "wayland"
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
 events = open(runtime / name, "w", buffering=1)
 
@@ -46,11 +47,11 @@ def key(window, event):
         style = Gtk.CssProvider()
         style.load_from_data(b"window {background: #00ff00;}")
         child.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    elif key == "i":
-        # Force multiple 64 KiB INCR chunks.
-        pixels = random.Random(42).randbytes(320 * 240 * 4)
+    elif key in ("i", "g"):
+        # Distinct images in each direction, both large enough for INCR.
+        pixels = random.Random(key).randbytes(320 * 240 * 4)
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        if name == "native":
+        if key == ("i" if wayland else "g"):
             clipboard.set_image(GdkPixbuf.Pixbuf.new_from_bytes(
                 GLib.Bytes.new(pixels), GdkPixbuf.Colorspace.RGB, True, 8, 320, 240, 320 * 4
             ))
@@ -61,20 +62,21 @@ def key(window, event):
                 return record("image OK" if image.get_pixels() == pixels else "image corrupt")
 
             clipboard.request_image(received, None)
-    elif key in ("t", "p"):
+    elif key in ("t", "p", "d"):
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY if key == "p" else Gdk.SELECTION_CLIPBOARD)
-        if name == "native":
+        if wayland:
             clipboard.request_text(lambda _, text, data: record(text), None)
         else:
-            clipboard.set_text("選択" if key == "p" else "日本語", -1)
-            if key == "p":
-                # Defer answering X11 TARGETS until focus has moved to Wayland.
-                window.get_display().sync()
-                record(key)
-                sys.stdin.buffer.read(1)
-                return True
+            text = {"p": "選択", "t": "日本語", "d": "日本語の続き"}[key]
+            clipboard.set_text(text, -1)
     elif key == "h":
         window.hide()
+    # Publish ownership, then block GTK before it can reply to TARGETS.
+    if not wayland and key in ("p", "d", "g"):
+        window.get_display().sync()
+        record(key)
+        sys.stdin.buffer.read(1)
+        return True
     return record(key)
 
 
@@ -85,6 +87,9 @@ def allocated(_, size):
 if name == "native":
     primary = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
     primary.connect("owner-change", lambda cb, _: record("primary ready") if cb.wait_is_text_available() else None)
+elif name == "reader":
+    cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    cb.connect("owner-change", lambda cb, _: record("image ready") if cb.wait_is_image_available() else None)
 
 window = Gtk.Window(title=name)
 window.set_decorated(False)

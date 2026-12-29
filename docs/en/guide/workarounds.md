@@ -85,7 +85,11 @@ On hardware, both the local and RD Seats could operate the same Chromium window.
 <a id="gtk-clipboard"></a>
 ## Paste fails after switching Seats in GTK 3
 
-After copying an image in a Wayland GTK 3 app, pasting text copied on another Seat into that app can still refer to the previous image. Run a separate instance of the destination app for each Seat and focus the corresponding window before pasting. Opening another window in the same process may leave the issue in place.
+**Run the destination app in a separate process for each Seat.** After you copy an image in a Wayland GTK 3 app, windows in that process may keep referring to the image when you paste text copied on another Seat. A separate process lets you paste the text while keeping the image on the original Seat.
+
+GTK 3.24.52 tracks [one clipboard owner per display](https://github.com/GNOME/gtk/blob/3.24.52/gdk/wayland/gdkselection-wayland.c#L1399-L1412). While the app owns the clipboard, [GTK reads the data internally](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkselection.c#L1157-L1204). Axial receives no paste request. Cancelling the source would discard the original Seat’s image, so Axial leaves it in place when you switch Seats.
+
+When you paste from X11 to Wayland on the same Seat, Axial can start transferring plain text as soon as X11 reports a new owner, even before the list of formats arrives. Images and other formats are available once the list arrives.
 
 [Single Seat mode](settings.md#single-seat-apps) exposes only the primary Seat. Copies from another Seat are not redirected to the primary Seat.
 

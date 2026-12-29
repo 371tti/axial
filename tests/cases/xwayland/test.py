@@ -33,11 +33,15 @@ def test(axial):
         return {w["title"]: w for w in bob.windows()["windows"]}
 
     clients = {}
-    for name, x in [("left", 0), ("right", 1280), ("native", 640), ("video", 3840)]:
-        env = dict(os.environ, DISPLAY=display, GDK_BACKEND="wayland" if name == "native" else "x11")
+    for name, x in [("left", 0), ("right", 1280), ("native", 1920), ("reader", 640), ("video", 3840)]:
+        env = dict(os.environ, DISPLAY=display, GDK_BACKEND="wayland" if name in ("native", "reader") else "x11")
         clients[name] = axial.launch(sys.executable, client, name, env=env, stdin=PIPE if name == "left" else None)
         window = axial.wait_until(lambda: windows().get(name))
         bob.wmc(f"place #{window['id']} {x} 0")
+
+    def resume_owner():
+        clients["left"].stdin.write(b".")
+        clients["left"].stdin.flush()
 
     def click(seat, x, y):
         seat.command(f"move {x} {y}")
@@ -71,14 +75,39 @@ def test(axial):
 
     # GTK 3 may set the selection on the first wl_data_device even for Bob's
     # key serial. Only Bob should see the image, including through Xwayland.
+    bob.command("view 1280 0")
     click_and_type(bob, "native", 23, "i")
+    bob.command("view 0 0")
     click_and_type(local, "left", 23, "no image")
+
+    # GTK 3 owns one clipboard per display. Use another process for seat0.
+    # Hold TARGETS until both paste and an unrelated key reach the reader.
+    click_and_type(local, "left", 20, "t")
+    click_and_type(local, "reader", 20, "日本語")
+    click_and_type(local, "left", 32, "d")
+    reader = axial.runtime / "reader"
+    start = len(reader.read_text().splitlines())
+    click_and_type(local, "reader", 20, "t")
+    tap(local, 30)
+    axial.wait_until(lambda: "a" in reader.read_text().splitlines()[start:])
+    resume_owner()
+    axial.wait_until(lambda: "日本語の続き" in reader.read_text().splitlines()[start:])
+
+    # When the source offers only an image, publish the full offer on TARGETS.
+    click_and_type(local, "left", 34, "g")
+    click_and_type(local, "reader", 30, "a")
+    resume_owner()
+    axial.wait_until(lambda: "image ready" in reader.read_text().splitlines())
+    click_and_type(local, "reader", 34, "image OK")
+
+    # Copying from seat0 must preserve Bob's distinct image.
     click_and_type(bob, "left", 23, "image OK")
     click_and_type(bob, "left", 20, "t")
     tap(bob, 25)  # PRIMARY must leave CLIPBOARD intact.
     axial.wait_until(lambda: "p" in (axial.runtime / "left").read_text().splitlines())
     native = windows()["native"]
-    click(bob, native["rect"][0][0] + 142, 250)
+    bob.command("view 1280 0")
+    click(bob, native["rect"][0][0] - bob.info().origin[0] + 142, 250)
     axial.wait_until(lambda: bob.info().focus == native["id"])
     clients["left"].stdin.close()
     axial.wait_until(lambda: "primary ready" in (axial.runtime / "native").read_text())
@@ -96,7 +125,6 @@ def test(axial):
     axial.wait_until(lambda: "left" not in windows())
     clients["left"].send_signal(signal.SIGUSR1)
     assert axial.wait_until(lambda: windows().get("left"))["id"] == left
-    bob.command("view 1280 0")
     click_and_type(bob, "right", 48, "b")
 
     # Only terminate the server that belongs to this disposable session.
@@ -107,5 +135,5 @@ def test(axial):
                == [b"Xwayland", display.encode()]]
     assert len(servers) == 1, servers
     os.kill(servers[0], signal.SIGKILL)
-    axial.wait_until(lambda: set(windows()) == {"native"})
+    axial.wait_until(lambda: set(windows()) == {"native", "reader"})
     click_and_type(local, "native", 46, "c")

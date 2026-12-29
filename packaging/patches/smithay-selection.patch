@@ -68,6 +68,30 @@
 +                                .expect("registered data control device").primary)
 +                }
              })
+@@ -182,2 +187,13 @@
+                 (Some(selection), _) => {
++                    if update_data_control && ty == SelectionTarget::Clipboard
++                        && let OfferReplySource::Compositor(s) = selection
++                    {
++                        let control = !matches!(device, SelectionDevice::DataDevice(_));
++                        if !D::announce_clipboard(&s.user_data, control) {
++                            if control {
++                                device.unset_selection();
++                            }
++                            continue;
++                        }
++                    }
+                     // DataControl devices is the client itself, however other devices use
+--- a/src/wayland/selection/mod.rs
++++ b/src/wayland/selection/mod.rs
+@@ -33,2 +33,7 @@
+     type SelectionUserData: Clone + Send + Sync + 'static;
++
++    /// Filter clipboard updates separately from the offer sent on keyboard focus.
++    fn announce_clipboard(_data: &Self::SelectionUserData, _data_control: bool) -> bool {
++        true
++    }
+
 --- a/src/input/dnd/grab.rs
 +++ b/src/input/dnd/grab.rs
 @@ -192,2 +192,7 @@
