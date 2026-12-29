@@ -8,7 +8,11 @@
 
 Use Smithay. Provide `wl_compositor`, `wl_shm`, `wl_subcompositor`, `wl_output`, `wl_seat`, and `xdg_wm_base`, as well as `zwlr_layer_shell_v1`, `zxdg_output_manager_v1`, and `ext_foreign_toplevel_list_v1` to the Shell. Expose `zwp_linux_dmabuf_v1` when GPU sharing requirements are met. With the default `decorations: none`, report ServerSide for xdg-decoration v1 and None for KDE server-decoration. Axial draws no title bar. Set `client` for application decorations.
 
-Axial sends each `wl_surface` created with `wl_compositor` v6 a preferred buffer scale of 1 and a `normal` transform once at creation. Several Viewports can share the same Surface, so Axial applies zoom and rotation separately when composing each Viewport. Applications can submit buffers with a different scale or transform.
+For the [standard build](../../packaging/cargo.py), `packaging/cargo.py` patches copies of the pinned Smithay and wayland-backend sources to enable `wl_compositor` v7 and `wl_fixes` v2. Running `cargo build` directly without the patches gives v6 and v1 respectively.
+
+Axial sends each `wl_surface` created with `wl_compositor` v6 or later a preferred buffer scale of 1 and a `normal` transform once at creation. Several Viewports can share the same Surface, so Axial applies zoom and rotation separately when composing each Viewport. Applications can submit buffers with a different scale or transform.
+
+In v7, existing surfaces and regions remain usable after `wl_compositor.release`. Each `wl_surface.get_release` request applies to the last buffer attached for the next commit. Axial sends `wl_callback.done(0)` once per request when that use ends. A commit with no new attachment or a final NULL attachment raises `wl_surface.error.no_buffer` if a release was requested. See [per-commit buffer release](buffers.md#per-commit-buffer-release) for synchronized subsurfaces, DMA-BUFs and the relationship to `wl_buffer.release`.
 
 Handle `wp_viewporter` cropping and scaling in Surface coordinates after applying Buffer Transform and Scale. Determine rendering and input against destination dimensions, and map the crop back to Buffer coordinates when sampling. Apply DMA-BUF Y inversion last.
 
@@ -22,15 +26,26 @@ For initial Popup placement and repositioning, calculate constraints in the View
 
 Support basic Toplevels, Popups, Subsurfaces, and Cursors. Composite Cursors through the normal rendering path.
 
-The resource-limit log identifies Xwayland connections separately. Their peer PID and executable can identify Axial itself because Axial creates the socket pair.
+### Per-connection resource limits
+
+After processing a batch of requests, Axial disconnects a client if it holds more than 4,096 live objects or more than 64 `wl_callback` objects. The total includes server-created objects such as clipboard offers created between requests. Pending `wl_surface.frame` and `wl_surface.get_release` callbacks share the same limit. Completed `wl_display.sync` callbacks no longer count.
+
+In the standard build, the Wayland backend updates counts as it allocates and releases IDs. The unpatched build counts all objects at each check. Axial computes a breakdown by type only when a client exceeds a limit. It logs the connection ID, PID, executable name if available and whether the connection belongs to Xwayland. The PID and executable can identify Axial itself because Axial creates the Xwayland socket pair. The client receives the affected category, count and limit in `wl_display.error`.
 
 ### Shell and World
 
 `ext-workspace-v1` places all desktop outputs in one group and reports the shared World as one active, read-only workspace. Adding a Seat or Viewport preserves this workspace. Clients also receive membership for outputs they bind later. KDE output order lists connected physical outputs in registration order, then published virtual outputs in ID order. The first is primary. Capture-only connections cannot enumerate these globals.
 
-When withdrawing an output, keep accepting binds for five seconds to cover requests already in flight when `global_remove` is sent. Runtime wakes at the earliest deadline and removes all expired globals even if Wayland clients remain idle.
-
 KDE idle shares per-Seat idle monitoring. Simulated activity resets only the requesting timer. KDE keystate has no Seat argument, so only authorized Shell connections receive the primary Seat’s lock indicators.
+
+### Global removal
+
+When withdrawing an output, the standard build sends `wl_registry.global_remove` only to live registries that could see the output. Axial accepts `bind` requests already in flight. It removes the global and frees the name for reuse once all notified registries have finished with it.
+
+- A client with a `wl_fixes` v2 binding must reply once to each notification with `ack_global_remove(registry, name)`, even if it never bound the output. Unexpected or duplicate replies raise `wl_fixes.error.invalid_ack_remove`.
+- Only clients without a v2 binding get a five-second grace period from withdrawal. Axial continues waiting for v2 replies after that deadline. `destroy_registry` clears pending notifications for that registry. Disconnecting clears all pending notifications for the client. The unpatched build applies the five-second grace period to all clients.
+
+The standard build tracks at most 4,096 pending `(registry, name)` pairs per connection, separately from the live object limit. This includes both outstanding acknowledgements and notifications in their grace period. On overflow Axial sends `wl_display.error` with `no_memory` and disconnects only that client.
 
 ## Committing Surface State
 

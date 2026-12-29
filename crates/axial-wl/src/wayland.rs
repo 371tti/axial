@@ -42,6 +42,8 @@ pub use axial_management::{Decorations, KeyboardConfig};
 mod damage;
 mod dmabuf;
 mod drag;
+#[cfg(axial_smithay)]
+mod fixes;
 mod foreign;
 mod forward;
 mod gestures;
@@ -286,6 +288,9 @@ struct ProtocolState {
     preview: preview::Preview,
     outputs: Vec<Output>,
     output_globals: Vec<Option<GlobalId>>,
+    #[cfg(axial_smithay)]
+    retired_outputs: fixes::Removals,
+    #[cfg(not(axial_smithay))]
     retired_outputs: VecDeque<(std::time::Instant, GlobalId)>,
     desktop: workspace::Desktop,
     viewport_outputs: std::collections::BTreeMap<usize, (Output, GlobalId)>,
@@ -486,6 +491,12 @@ pub struct WaylandControl {
 }
 
 impl ProtocolState {
+    #[cfg(axial_smithay)]
+    fn retire_output(&mut self, global: GlobalId) {
+        self.retired_outputs.retire(&self.display, global);
+    }
+
+    #[cfg(not(axial_smithay))]
     fn retire_output(&mut self, global: GlobalId) {
         // A client may have already sent wl_registry.bind before receiving
         // global_remove. Keep that bind valid while the notification travels.
@@ -563,7 +574,13 @@ impl WaylandControl {
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
         let global = output.create_global::<ProtocolState>(&handle);
 
+        #[cfg(axial_smithay)]
+        let compositor = CompositorState::new_with_version::<ProtocolState>(&handle, 7);
+        #[cfg(not(axial_smithay))]
         let compositor = CompositorState::new_v6::<ProtocolState>(&handle);
+        #[cfg(axial_smithay)]
+        handle.create_global::<ProtocolState, smithay::reexports::wayland_server::protocol::wl_fixes::WlFixes, _>(2, ());
+        #[cfg(not(axial_smithay))]
         smithay::wayland::fixes::FixesState::new::<ProtocolState>(&handle);
         smithay::wayland::presentation::PresentationState::new::<ProtocolState>(
             &handle,
@@ -632,7 +649,7 @@ impl WaylandControl {
             preview: Default::default(),
             outputs: vec![output],
             output_globals: vec![Some(global)],
-            retired_outputs: VecDeque::new(),
+            retired_outputs: Default::default(),
             desktop: Default::default(),
             viewport_outputs: Default::default(),
             copies: Default::default(),
@@ -996,6 +1013,24 @@ impl WaylandControl {
     }
 
     /// Release retired globals even if no Wayland client sends another request.
+    #[cfg(axial_smithay)]
+    pub fn expire_outputs(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        // Retiring a global can disconnect a client outside request dispatch.
+        // Run the destructors even when no more socket events are forthcoming.
+        if !self.state.retired_outputs.dead.is_empty() {
+            let dead = std::mem::take(&mut self.state.retired_outputs.dead);
+            self.clients.retain(|client| !dead.contains(client));
+            for client in dead {
+                self.finish_disconnect(client);
+            }
+            if !self.state.events.is_empty() {
+                return Some(now);
+            }
+        }
+        self.state.retired_outputs.expire(&self.state.display, now)
+    }
+
+    #[cfg(not(axial_smithay))]
     pub fn expire_outputs(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
         while let Some((_, global)) = self
             .state
@@ -1027,7 +1062,7 @@ impl WaylandControl {
                         self.refresh_route(&client);
                     }
                     let Ok((objects, callbacks)) = self.object_counts(client.clone()) else {
-                        self.state.routes.remove(&client);
+                        self.forget_client(&client);
                         continue;
                     };
                     if objects > MAX_PROTOCOL_OBJECTS_PER_CLIENT
@@ -1054,7 +1089,7 @@ impl WaylandControl {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => idle += 1,
                 // The backend closes and cleans up a disconnected or invalid client.
                 Err(_) => {
-                    self.state.routes.remove(&client);
+                    self.forget_client(&client);
                     continue;
                 }
             }
@@ -1183,6 +1218,14 @@ impl WaylandControl {
         self.finish_disconnect(client);
     }
 
+    fn forget_client(&mut self, client: &ClientId) {
+        self.state.routes.remove(client);
+        #[cfg(axial_smithay)]
+        self.state
+            .retired_outputs
+            .disconnected(&self.state.display, client);
+    }
+
     fn finish_disconnect(&mut self, client: ClientId) {
         // Outside request dispatch, the backend only marks the connection dead.
         // Run the backend destructors now, even if the peer never writes again.
@@ -1190,7 +1233,7 @@ impl WaylandControl {
             .display
             .backend()
             .dispatch_single_client(&mut self.state, client.clone());
-        self.state.routes.remove(&client);
+        self.forget_client(&client);
     }
 
     pub fn take_metadata_change(&mut self) -> bool {
@@ -1408,13 +1451,18 @@ fn outputs_expire_without_client_traffic() -> Result<(), Box<dyn Error>> {
     let handle = wl.display_handle().backend_handle();
     let before = std::time::Instant::now();
     wl.unpublish_viewport(1);
-    let deadline = wl.expire_outputs(before).expect("bind grace period");
-    assert!(deadline >= before + std::time::Duration::from_secs(5));
-    assert!(handle.global_info(output.clone())?.disabled);
-    assert_eq!(
-        wl.expire_outputs(deadline + std::time::Duration::from_secs(1)),
-        None
-    );
+    #[cfg(axial_smithay)]
+    assert_eq!(wl.expire_outputs(before), None);
+    #[cfg(not(axial_smithay))]
+    {
+        let deadline = wl.expire_outputs(before).expect("bind grace period");
+        assert!(deadline >= before + std::time::Duration::from_secs(5));
+        assert!(handle.global_info(output.clone())?.disabled);
+        assert_eq!(
+            wl.expire_outputs(deadline + std::time::Duration::from_secs(1)),
+            None
+        );
+    }
     assert!(handle.global_info(output).is_err());
     Ok(())
 }

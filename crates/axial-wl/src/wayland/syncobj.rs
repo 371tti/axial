@@ -188,7 +188,7 @@ impl Sync {
         if Arc::ptr_eq(&acquire.0, &release.0) && acquire.1 >= release.1 {
             return error(sync::Error::ConflictingPoints);
         }
-        *content = content.explicit(release);
+        content.release = Some(release);
         let fd = match acquire.watch(&self.poll) {
             Ok(None) => return Ok(None),
             Ok(Some(fd)) => fd,

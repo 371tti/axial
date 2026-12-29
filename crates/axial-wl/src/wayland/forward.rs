@@ -109,5 +109,6 @@ forward!(
     wlr::layer_shell::v1::server::zwlr_layer_shell_v1::ZwlrLayerShellV1,
     wlr::layer_shell::v1::server::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     wl::wl_data_device_manager::WlDataDeviceManager,
-    wl::wl_fixes::WlFixes,
 );
+#[cfg(not(axial_smithay))]
+impl<U> Forward<U> for wl::wl_fixes::WlFixes {}

@@ -7,7 +7,7 @@ use std::{
         unix::fs::MetadataExt,
     },
 };
-use wayland_client::{EventQueue, globals::GlobalList};
+use wayland_client::{EventQueue, globals::GlobalList, protocol::wl_callback};
 use wayland_protocols::wp::{
     linux_dmabuf::zv1::client::{
         zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_feedback_v1 as feedback,
@@ -24,6 +24,23 @@ delegate_noop!(Client: ignore params::ZwpLinuxBufferParamsV1);
 delegate_noop!(Client: ignore Manager);
 delegate_noop!(Client: ignore Timeline);
 delegate_noop!(Client: ignore SyncSurface);
+impl Dispatch<wl_callback::WlCallback, usize> for Client {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        assert!(matches!(
+            event,
+            wl_callback::Event::Done { callback_data: 0 }
+        ));
+        assert!(std::mem::take(&mut state.busy[*index]));
+    }
+}
+
 impl Dispatch<feedback::ZwpLinuxDmabufFeedbackV1, ()> for Client {
     fn event(
         state: &mut Self,
@@ -128,16 +145,20 @@ pub fn exercise(
         sync.set_acquire_point(&a, 0, point);
         sync.set_release_point(&import(*handle)?, 0, 1);
         surface.attach(Some(&green), 0, 0);
+        client.busy.push(true);
+        surface.get_release(&qh, idx);
         surface.damage_buffer(0, 0, W, H);
         surface.commit();
         queue.roundtrip(client)?;
         if idx == 2 {
             // Leave a third commit blocked at teardown.
             assert_eq!(released()?, [1, 0, 0]);
+            assert_eq!(client.busy, [false, true, true]);
             break;
         }
         checkpoint("waiting")?;
         assert_eq!(released()?, [0, 0, 0]);
+        assert!(client.busy.iter().all(|busy| *busy));
         gpu.syncobj_timeline_signal(&[acquire], &[point.into()])?;
         if idx == 1 {
             gpu.syncobj_timeline_wait(&releases[..1], &[1], i64::MAX, true, true, false)?;
@@ -145,16 +166,22 @@ pub fn exercise(
         checkpoint("ready")?;
         assert_eq!(released()?, [idx as u64, 0, 0]);
     }
-    if let Some((shell, top)) = destroy {
+    let queue = if let Some((shell, top)) = destroy {
         top.destroy();
         shell.destroy();
         surface.destroy();
         queue.roundtrip(client)?;
+        Some(queue)
     } else {
         drop(queue);
-    }
+        None
+    };
     checkpoint("destroyed")?;
     gpu.syncobj_timeline_wait(&releases, &[1; 3], i64::MAX, true, true, false)?;
+    if let Some(mut queue) = queue {
+        queue.roundtrip(client)?;
+        assert_eq!(client.busy, [false; 3]);
+    }
     eprintln!("released at teardown: {:?}", released()?);
     Ok(())
 }

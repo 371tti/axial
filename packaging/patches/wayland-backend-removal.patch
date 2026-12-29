@@ -1,0 +1,60 @@
+--- a/src/rs/server_impl/handle.rs
++++ b/src/rs/server_impl/handle.rs
+@@ -114,4 +114,23 @@
+ }
+
++impl crate::rs::server::Handle {
++    /// Return notified registries and report any clients requiring cleanup.
++    pub fn retire_global<D: 'static>(
++        &self, id: GlobalId, dead: &mut std::collections::HashSet<ClientId>,
++    ) -> (u32, Vec<(ClientId, ObjectId)>) {
++        let mut state = self.handle.state.lock().unwrap();
++        let state = (&mut *state as &mut dyn ErasedState).downcast_mut::<State<D>>().unwrap();
++        let name = id.id.id;
++        let mut notified = Vec::new();
++        state.registry.retire_global(id.id, &mut state.clients, |c, r| {
++            match r {
++                Some(r) => notified.push((c, r)),
++                None => { dead.insert(c); }
++            }
++        });
++        (name, notified)
++    }
++}
++
+ impl InnerHandle {
+     pub fn downgrade(&self) -> WeakInnerHandle {
+--- a/src/rs/server_impl/registry.rs
++++ b/src/rs/server_impl/registry.rs
+@@ -143,4 +143,13 @@
+
+     pub(crate) fn disable_global(&mut self, id: InnerGlobalId, clients: &mut ClientStore<D>) {
++        self.retire_global(id, clients, |_, _| {});
++    }
++
++    pub(crate) fn retire_global(
++        &mut self,
++        id: InnerGlobalId,
++        clients: &mut ClientStore<D>,
++        mut sent: impl FnMut(ClientId, Option<ObjectId>),
++    ) {
+         let global = match self.globals.get_mut(id.id as usize - 1) {
+             Some(&mut Some(ref mut g)) if g.id == id => g,
+@@ -154,6 +163,15 @@
+             for registry in self.known_registries.iter().cloned() {
+                 if let Ok(client) = clients.get_client_mut(registry.client_id.clone()) {
+-                    let _ =
+-                        send_global_remove_to(client, global, ObjectId { id: registry.clone() });
++                    let cid = ClientId { id: client.id.clone() };
++                    let registry = ObjectId { id: registry };
++                    if !client.killed
++                        && global.handler.can_view(cid.clone(), &client.data, GlobalId { id: global.id.clone() })
++                        && send_global_remove_to(client, global, registry.clone()).is_ok()
++                        && !client.killed
++                    {
++                        sent(cid, Some(registry));
++                    } else if client.killed {
++                        sent(cid, None);
++                    }
+                 }
+             }

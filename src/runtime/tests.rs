@@ -207,10 +207,12 @@ struct Client {
     heads: Vec<output_management::Head>,
     output_serial: u32,
     globals: HashMap<String, u32>,
+    removed_globals: Vec<u32>,
     configured: bool,
     popup_position: Option<[i32; 2]>,
     decoration: Option<deco::Mode>,
     releases: usize,
+    release_callbacks: Vec<u32>,
     copies: Vec<bool>,
     frames: Vec<u32>,
     feedback: Vec<(u32, Option<(u32, u32)>)>,
@@ -303,6 +305,7 @@ client_event!(layer_surface::ZwlrLayerSurfaceV1, |_, layer, event| {
         layer.ack_configure(serial);
     }
 });
+mod buffer_release;
 mod drag;
 delegate_noop!(Client: ignore wayland_client::protocol::wl_fixes::WlFixes);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
@@ -389,6 +392,8 @@ client_event!(wl_registry::WlRegistry, |s, _, e| {
             s.seats.push(name);
         }
         s.globals.insert(interface, name);
+    } else if let wl_registry::Event::GlobalRemove { name } = e {
+        s.removed_globals.push(name);
     }
 });
 
@@ -553,18 +558,29 @@ impl Peer {
         self.conn.flush()?;
         server.dispatch()?;
         server.flush()?;
-        assert!(
-            self.conn
-                .prepare_read()
-                .expect("no pending client events")
-                .read()
-                .is_err()
-        );
+        self.read_error()
+    }
+
+    fn read_error(&self) -> Result<(u32, u32)> {
+        use wayland_client::protocol::wl_display::Error;
         let error = self
             .conn
-            .protocol_error()
-            .expect("invalid request produces a protocol error");
-        Ok((error.object_id, error.code))
+            .prepare_read()
+            .expect("no pending client events")
+            .read()
+            .expect_err("invalid request must fail");
+        // libwayland translates these wl_display errors into errno. The
+        // Rust client backend preserves the wire object and code.
+        match error {
+            WaylandError::Protocol(e) => Ok((e.object_id, e.code)),
+            WaylandError::Io(e) if e.kind() == io::ErrorKind::InvalidInput => {
+                Ok((1, Error::InvalidObject as u32))
+            }
+            WaylandError::Io(e) if e.kind() == io::ErrorKind::OutOfMemory => {
+                Ok((1, Error::NoMemory as u32))
+            }
+            other => Err(other.into()),
+        }
     }
 }
 
@@ -592,6 +608,106 @@ fn buffer_preferences_are_sent_once_per_v6_surface_only() -> Result<()> {
     peer.sync(&mut server)?;
     assert_eq!(peer.events.preferred_scales.len(), 1);
     assert_eq!(peer.events.preferred_transforms.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn global_removal_waits_for_each_notified_registry_and_only_times_out_legacy_peers() -> Result<()> {
+    use wayland_client::protocol::wl_fixes::{self, WlFixes};
+    let mut server = test_server("test")?;
+    let mut peer = Peer::connect(&mut server, None)?;
+    let mut legacy = Peer::connect(&mut server, None)?;
+    let fixes: WlFixes = peer.bind(2);
+    let second = peer.conn.display().get_registry(&peer.queue.handle(), ());
+    peer.sync(&mut server)?;
+    server.publish_viewport(2, "temporary", [320, 200]);
+    peer.sync(&mut server)?;
+    let name = peer.events.globals["wl_output"];
+    server.unpublish_viewport(2);
+    let now = Instant::now();
+    let grace = server.expire_outputs(now).expect("legacy client in flight");
+    legacy.sync(&mut server)?;
+    fixes.ack_global_remove(&peer.registry, name);
+    peer.sync(&mut server)?;
+    assert_eq!(server.expire_outputs(grace), None);
+    // The second registry can still have a bind in flight after the legacy grace period.
+    let _: wl_output::WlOutput = second.bind(name, 4, &peer.queue.handle(), ());
+    fixes.destroy_registry(&second);
+    peer.sync(&mut server)?;
+    fixes.ack_global_remove(&peer.registry, name);
+    peer.expect_error(
+        &mut server,
+        fixes.id().protocol_id(),
+        wl_fixes::Error::InvalidAckRemove as u32,
+    )
+}
+
+#[test]
+fn global_removal_respects_private_outputs_and_v2_binding_lifetimes() -> Result<()> {
+    use wayland_client::protocol::{wl_display, wl_fixes::WlFixes};
+    let mut server = test_server("test")?;
+    server.enable_screencopy(false, &[], None);
+    let mut peer = Peer::connect(&mut server, None)?;
+    let first: WlFixes = peer.bind(2);
+    let second: WlFixes = peer.bind(2);
+    server.publish_viewport(2, "private", [320, 200]);
+    peer.sync(&mut server)?;
+    let desktop = peer.events.globals["wl_output"];
+    let (fd, _) = server.viewport_socket(CaptureSource::Virtual(2))?;
+    let mut viewer = Peer::from_socket(&mut server, fd.into())?;
+    let private = viewer.events.globals["wl_output"];
+    assert_ne!(desktop, private);
+    let fixes: WlFixes = viewer.bind(2);
+    viewer.sync(&mut server)?;
+    server.unpublish_viewport(2);
+    assert_eq!(server.expire_outputs(Instant::now()), None);
+    peer.sync(&mut server)?;
+    viewer.sync(&mut server)?;
+    assert_eq!(peer.events.removed_globals, [desktop]);
+    assert_eq!(viewer.events.removed_globals, [private]);
+    fixes.ack_global_remove(&viewer.registry, private);
+    viewer.sync(&mut server)?;
+
+    first.destroy();
+    peer.sync(&mut server)?;
+    assert_eq!(server.expire_outputs(Instant::now()), None);
+    second.destroy();
+    peer.sync(&mut server)?;
+    let grace = server.expire_outputs(Instant::now()).expect("legacy grace");
+    let rebound: WlFixes = peer.bind(2);
+    peer.sync(&mut server)?;
+    assert_eq!(server.expire_outputs(Instant::now()), None);
+    assert_eq!(server.expire_outputs(grace), None);
+    rebound.ack_global_remove(&peer.registry, desktop);
+    peer.sync(&mut server)?;
+    // A successful stale bind would show that the last ack leaked the global.
+    let _: wl_output::WlOutput = peer.registry.bind(desktop, 4, &peer.queue.handle(), ());
+    peer.expect_error(&mut server, 1, wl_display::Error::InvalidObject as u32)
+}
+
+#[test]
+fn global_removal_limit_disconnects_without_further_client_input() -> Result<()> {
+    use wayland_client::protocol::{wl_display, wl_fixes::WlFixes};
+    let mut server = test_server("test")?;
+    let mut peer = Peer::connect(&mut server, None)?;
+    let _: WlFixes = peer.bind(2);
+    let (_window, surface) = peer.commit_surface(&mut server)?;
+    for _ in 1..16 {
+        peer.conn.display().get_registry(&peer.queue.handle(), ());
+        peer.sync(&mut server)?;
+    }
+    // Sixteen live registries reach the 4096 pending-removal limit together.
+    for _ in 0..256 {
+        server.publish_viewport(2, "temporary", [320, 200]);
+        server.unpublish_viewport(2);
+        peer.sync(&mut server)?;
+    }
+    assert!(surface.is_alive());
+    server.publish_viewport(2, "temporary", [320, 200]);
+    server.unpublish_viewport(2);
+    server.expire_outputs(Instant::now());
+    assert!(!surface.is_alive());
+    assert_eq!(peer.read_error()?, (1, wl_display::Error::NoMemory as u32));
     Ok(())
 }
 

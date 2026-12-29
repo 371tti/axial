@@ -43,15 +43,15 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0 と [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) 1.50 の stable・staging・unstable を全件収録。追加で [wayland-rs](https://github.com/Smithay/wayland-rs) の wlr・misc・plasma 各 0.3.12、experimental 20250721.0.1、開発環境の `/usr/share/wayland-eglstream` の XML を収録した。上記以外の独自拡張、言語別のライブラリ関数、Axial の制御ソケットは対象外。
 
-各表の「XML 版」は参照仕様の上限。接続ごとの公開版は `wl_registry.global` で確認する。Headless の通常接続で `wayland-info` を実行したとき、公開版が参照仕様より低かったグローバルは次のとおり。
+対応表は [通常のビルド](../../packaging/cargo.py) を対象とする。`packaging/cargo.py` でビルドすると `wl_compositor` v7 と `wl_fixes` v2 を公開する。パッチを適用せずに `cargo build` を直接実行した場合はそれぞれ v6 と v1 になる。
+
+各表の「XML 版」は参照仕様の上限。接続ごとの公開版は `wl_registry.global` や `wayland-info` で確認できる。通常のビルドで Headless の一般接続に公開するグローバルのうち、参照仕様より版が低いものを下表に示す。
 
 | グローバル | 公開版 | XML 版 |
 |---|---:|---:|
-| `wl_compositor` | 6 | 7 |
 | `wl_shm` | 2 | 3 |
 | `wl_data_device_manager` | 3 | 4 |
 | `wl_seat` | 9 | 11 |
-| `wl_fixes` | 1 | 2 |
 | `wp_presentation` | 2 | 3 |
 | `zwp_text_input_manager_v3` | 1 | 2 |
 | `zxdg_decoration_manager_v1` | 1 | 2 |
@@ -66,8 +66,8 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 
 - [x] `wl_display` 接続の起点。同期要求やプロトコルエラーを扱う。
 - [x] `wl_registry` 利用できるグローバルを列挙し、必要なバージョンで接続する。
-- [x] `wl_callback` 同期や次の描画タイミングを一度だけ通知する。
-- [x] `wl_compositor` 描画面と領域を作る。検証環境では v6 を公開。
+- [x] `wl_callback` 同期の完了、次の描画タイミング、バッファの利用終了を要求ごとに一度通知する。
+- [x] `wl_compositor` 描画面と領域を作る。v7 の `release` 後も作成済みの描画面と領域を使える。
 - [x] `wl_shm_pool` 共有メモリの領域を確保・拡張し、複数のバッファを切り出す。
 - [x] `wl_shm` ファイル記述子から共有メモリプールを作り、対応画素形式を通知する。
 - [x] `wl_buffer` 描画面に渡す画像を表し、再利用可能になったことを通知する。
@@ -77,7 +77,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 - [x] `wl_data_device_manager` データ転送の送信元と Seat ごとの受信窓口を作る。
 - [ ] `wl_shell` 旧式のデスクトップウィンドウを作る。現在は xdg-shell を使用。
 - [ ] `wl_shell_surface` 旧式ウィンドウの移動、サイズ、タイトルを管理する。
-- [x] `wl_surface` 画像や変更領域、入力領域を設定し、まとめて反映する。v6 では作成時に推奨倍率と向きを通知する。
+- [x] `wl_surface` 画像や変更領域、入力領域を設定し、まとめて反映する。v6 以降では作成時に推奨倍率と向きを通知する。v7 の `get_release` で [Commit ごとの解放通知](buffers.md#commit-ごとの解放通知) を要求できる。
 - [x] `wl_seat` キーボードやポインターなどを入力単位にまとめる。
 - [x] `wl_pointer` ポインターの移動、ボタン、スクロール、カーソルを扱う。
 - [x] `wl_keyboard` キーマップ、フォーカス、修飾キー、キー入力を通知する。
@@ -86,7 +86,7 @@ Axial が扱う Wayland の通信インターフェースを、仕様の XML ご
 - [x] `wl_region` 矩形の追加と除去で入力領域や不透明領域を定義する。
 - [x] `wl_subcompositor` 描画面を別の描画面の子にする。
 - [x] `wl_subsurface` 子の位置、重なり順、親との更新同期を設定する。
-- [x] `wl_fixes` v1 の `destroy_registry` で指定したレジストリの通知を止めて解放する。v2 の `ack_global_remove` は未対応。
+- [x] `wl_fixes` v1 の `destroy_registry` でレジストリを解放する。v2 では [グローバルの削除](wayland.md#グローバルの削除) を通知されたレジストリごとに `ack_global_remove` を返す。
 
 <details>
 <summary>要求とイベント</summary>

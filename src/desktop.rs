@@ -770,12 +770,12 @@ impl Desktop {
                     shm.copy_to(area, dest)
                 })?
             }
-            BufferUpdate::Dmabuf(content) => {
-                let explicit = content.explicit_sync();
+            BufferUpdate::Dmabuf(attachment) => {
+                let explicit = attachment.explicit_sync();
                 self.imports
-                    .get(&content.dmabuf.weak())
+                    .get(&attachment.content.dmabuf.weak())
                     .ok_or("DMA-BUF import was rejected")?
-                    .attach(content, explicit, previous)
+                    .attach(attachment.into_lease(), explicit, previous)
             }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
             BufferUpdate::Detached => unreachable!("detached buffers have no size"),

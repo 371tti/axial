@@ -43,15 +43,15 @@ Axial implements **134 of 277 distinct interfaces** across 108 external XML file
 
 Covers [Wayland Core](https://wayland.freedesktop.org/docs/html/apa.html) 1.26.0 and all stable, staging and unstable XML files in [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) 1.50. Also includes the [wayland-rs](https://github.com/Smithay/wayland-rs) wlr, misc and plasma crates at 0.3.12, experimental 20250721.0.1 and the development system’s XML files in `/usr/share/wayland-eglstream`. Other private extensions, language bindings and Axial control sockets are excluded.
 
-The XML version is the upper bound in the reference specification. Check `wl_registry.global` for the version available to a given client. On a regular headless connection, `wayland-info` reported the following globals below their reference versions.
+This checklist covers the [standard build](../../packaging/cargo.py). Building with `packaging/cargo.py` enables `wl_compositor` v7 and `wl_fixes` v2. Running `cargo build` directly without the patches gives v6 and v1 respectively.
+
+The XML version is the upper bound in the reference specification. Check `wl_registry.global` or `wayland-info` for the version available to a given client. The standard build advertises the following globals below their reference versions on a regular headless connection.
 
 | Global | Advertised | XML version |
 |---|---:|---:|
-| `wl_compositor` | 6 | 7 |
 | `wl_shm` | 2 | 3 |
 | `wl_data_device_manager` | 3 | 4 |
 | `wl_seat` | 9 | 11 |
-| `wl_fixes` | 1 | 2 |
 | `wp_presentation` | 2 | 3 |
 | `zwp_text_input_manager_v3` | 1 | 2 |
 | `zxdg_decoration_manager_v1` | 1 | 2 |
@@ -66,8 +66,8 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 
 - [x] `wl_display` Manage the connection, synchronization requests and protocol errors.
 - [x] `wl_registry` Discover globals and bind supported versions.
-- [x] `wl_callback` Deliver a one-shot synchronization or frame notification.
-- [x] `wl_compositor` Create surfaces and regions. The test setup advertises v6.
+- [x] `wl_callback` Deliver a one-shot synchronization, frame or buffer release notification.
+- [x] `wl_compositor` Create surfaces and regions. Existing surfaces and regions remain usable after v7’s `release`.
 - [x] `wl_shm_pool` Allocate and grow shared memory and create buffers within it.
 - [x] `wl_shm` Create shared memory pools from file descriptors and advertise pixel formats.
 - [x] `wl_buffer` Represent a surface image and signal when it can be reused.
@@ -77,7 +77,7 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 - [x] `wl_data_device_manager` Create data sources and per-seat data devices.
 - [ ] `wl_shell` Create legacy desktop windows. Axial uses xdg-shell.
 - [ ] `wl_shell_surface` Control the position, size and title of a legacy window.
-- [x] `wl_surface` Commit images, damage and input regions together. Version 6 reports the preferred buffer scale and transform at creation.
+- [x] `wl_surface` Commit images, damage and input regions together. Versions 6 and later report the preferred buffer scale and transform at creation. Version 7 adds `get_release` for [per-commit buffer release](buffers.md#per-commit-buffer-release).
 - [x] `wl_seat` Group input devices such as keyboards and pointers.
 - [x] `wl_pointer` Handle motion, buttons, scrolling and cursor images.
 - [x] `wl_keyboard` Report keymaps, focus, modifiers and key events.
@@ -86,7 +86,7 @@ See [initialization and delegation](../../crates/axial-wl/src/wayland.rs), [deco
 - [x] `wl_region` Build input and opaque regions by adding and subtracting rectangles.
 - [x] `wl_subcompositor` Make a surface a child of another surface.
 - [x] `wl_subsurface` Control a child’s position, stacking and synchronization with its parent.
-- [x] `wl_fixes` Version 1 releases the specified registry and stops its notifications with `destroy_registry`. Version 2’s `ack_global_remove` is unavailable.
+- [x] `wl_fixes` Version 1 releases a registry with `destroy_registry`. In version 2, clients acknowledge [global removal](wayland.md#global-removal) with `ack_global_remove` for each notified registry.
 
 <details>
 <summary>Requests and events</summary>

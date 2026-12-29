@@ -8,7 +8,11 @@
 
 Smithay を利用する。`wl_compositor`、`wl_shm`、`wl_subcompositor`、`wl_output`、`wl_seat`、`xdg_wm_base` に加え、シェルに `zwlr_layer_shell_v1`、`zxdg_output_manager_v1`、`ext_foreign_toplevel_list_v1` を提供する。GPU 共有の条件を満たす場合は `zwp_linux_dmabuf_v1` を公開する。既定の `decorations: none` は xdg-decoration v1 に ServerSide、KDE server-decoration に None を通知する。Axial はタイトルバーを描かない。`client` はアプリ側の装飾を選ぶ。
 
-`wl_compositor` v6 で作成した `wl_surface` には、作成時に推奨倍率 1 と向き `normal` を一度通知する。同じ Surface を複数の Viewport が共有するため、ズームと回転は Viewport ごとに合成時に適用する。アプリは別の倍率や向きの Buffer も提出できる。
+[通常のビルド](../../packaging/cargo.py) では `packaging/cargo.py` が固定版の Smithay と wayland-backend のコピーにパッチを適用し、`wl_compositor` v7 と `wl_fixes` v2 を公開する。パッチを適用せずに `cargo build` を直接実行した場合はそれぞれ v6 と v1 になる。
+
+`wl_compositor` v6 以降で作成した `wl_surface` には、作成時に推奨倍率 1 と向き `normal` を一度通知する。同じ Surface を複数の Viewport が共有するため、ズームと回転は Viewport ごとに合成時に適用する。アプリは別の倍率や向きの Buffer も提出できる。
+
+v7 の `wl_compositor.release` 後も作成済みの Surface と Region を使える。`wl_surface.get_release` は次の Commit で最後に Attach したバッファを対象とし、その利用が終わると要求ごとに `wl_callback.done(0)` を一度送る。解放通知を要求したのに新しい Attach がない場合や最後の Attach が NULL の場合は Commit 時に `wl_surface.error.no_buffer` となる。同期した子 Surface や DMA-BUF の扱い、`wl_buffer.release` との関係は [Commit ごとの解放通知](buffers.md#commit-ごとの解放通知) を参照。
 
 `wp_viewporter` の切り抜きと拡縮は Buffer Transform と Scale を適用した Surface 座標で扱う。出力先の寸法で描画と入力を判定し、サンプリング時には切り抜き範囲を Buffer 座標へ戻す。DMA-BUF の Y 反転は最後に適用する。
 
@@ -24,9 +28,9 @@ Window の Popup は Grab を取得した Seat、または親 Window を操作�
 
 ### 接続ごとのリソース上限
 
-1 接続の要求をまとめて処理した直後に、生存中のオブジェクトが合計 4,096 個、またはそのうち `wl_callback` が 64 個を超えていたら、その接続だけを切断する。クライアントの要求がない間にサーバーが作ったクリップボードの Offer なども合計に含める。処理中に完了した `wl_display.sync` の Callback は残らない。
+1 接続の要求をまとめて処理した直後に、生存中のオブジェクトが合計 4,096 個、またはそのうち `wl_callback` が 64 個を超えていたら、その接続だけを切断する。クライアントの要求がない間にサーバーが作ったクリップボードの Offer なども合計に含める。`wl_surface.frame` と `wl_surface.get_release` の未完了の Callback は同じ上限に数える。処理中に完了した `wl_display.sync` の Callback は残らない。
 
-通常のビルド（`packaging/cargo.py`）では Wayland バックエンドが ID の登録・解放時に件数を更新する。上限を超えたときだけ種類別に集計し、接続 ID、PID、取得できた実行ファイル名、Xwayland 接続かどうかをログに残す。Xwayland の接続は Axial が作成するため、PID と実行ファイル名が Axial 自身を指すことがある。クライアントには `wl_display.error` で超過した種類、実数、上限を伝える。
+通常のビルドでは Wayland バックエンドが ID の登録・解放時に件数を更新する。パッチなしのビルドでは確認のたびに全オブジェクトを数える。上限を超えたときだけ種類別に集計し、接続 ID、PID、取得できた実行ファイル名、Xwayland 接続かどうかをログに残す。Xwayland の接続は Axial が作成するため、PID と実行ファイル名が Axial 自身を指すことがある。クライアントには `wl_display.error` で超過した種類、実数、上限を伝える。
 
 ### DMS のクリップボード履歴
 
@@ -38,9 +42,16 @@ DMS 2.2.1 は `ext-data-control-v1` の主選択（PRIMARY）が変わっても�
 
 `ext-workspace-v1` では、すべてのデスクトップ出力を一つのグループにまとめ、共有 World を常時アクティブな読み取り専用 Workspace として通知する。Seat や Viewport の追加で Workspace は増えない。出力を後から bind した場合にも所属を通知する。KDE の出力順は接続中の実画面の登録順、続いて公開中の仮想出力の ID 順とし、先頭を主画面とする。取得専用の接続にはこれらの一覧を公開しない。
 
-出力の公開を停止するときは、`global_remove` と行き違いで届く `bind` を 5 秒間受け付ける。Runtime は次に猶予が切れる時刻に起床し、Wayland からの受信がなくても期限を過ぎた登録をまとめて削除する。
-
 KDE idle は Seat ごとの無操作監視を共有する。疑似操作は要求元タイマーだけを更新する。Seat を指定できない KDE keystate は認可した Shell 接続に限定し、主 Seat のロックキーの状態を返す。
+
+### グローバルの削除
+
+通常のビルドで出力の公開を停止するときは、その出力を公開していた有効なレジストリにだけ `wl_registry.global_remove` を送る。通知と行き違いで届く `bind` を受け付け、通知先すべての待機が終わってから登録を削除し、名前を再利用できるようにする。
+
+- `wl_fixes` v2 をバインドしている接続は、出力をバインドしていなくても通知ごとに `ack_global_remove(registry, name)` を一度返す。待機中の組と一致しない応答や重複は `wl_fixes.error.invalid_ack_remove` となる。
+- v2 をバインドしていない接続に限り、公開停止から 5 秒の猶予を設ける。この期限を過ぎても v2 の応答は待ち続ける。`destroy_registry` で該当レジストリの待機を、切断でその接続の待機をすべて解除する。パッチなしのビルドでは全接続に 5 秒の猶予を適用する。
+
+通常のビルドでは、生存中のオブジェクト数とは別に、応答待ちと猶予中の `(registry, name)` を合わせて 1 接続あたり 4,096 組まで保持する。超過すると `wl_display.error` で `no_memory` を通知し、その接続だけを切断する。
 
 ## Surface の状態確定
 

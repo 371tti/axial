@@ -6,6 +6,16 @@
 
 ## Buffer Import
 
+### Per-commit buffer release
+
+The [standard build](../../packaging/patches/smithay-compositor.patch) advertises `wl_compositor` v7. Calling `wl_compositor.release` leaves existing surfaces and regions alive.
+
+`wl_surface.get_release` applies to the last buffer attached for the next commit. A client can request several callbacks before or after attaching the buffer. A commit that keeps the previous buffer without a new attachment, or whose final attachment is NULL, raises `wl_surface.error.no_buffer`.
+
+- Each request receives one `wl_callback.done(0)` when the SHM or single-pixel copy finishes, or when the last surface or rendering operation releases that commit’s DMA-BUF texture. An explicit sync release point follows the same lifetime.
+- A committed update on a synchronized subsurface also gets its notification if it is superseded before being applied. Destroying the surface discards uncommitted requests silently. Destroying a `wl_buffer` or surface while its image is in use leaves the callback pending until that use ends.
+- `wl_buffer.release` tracks the shared buffer under implicit synchronization. When several commits refer to the same storage, clients must wait for every use to end before overwriting it.
+
 ### Linux DMA-BUF
 
 Advertise only Fourcc and DRM Modifier pairs that can be imported as Vulkan Sampled Images. Validate dimensions, Planes, Offsets, and Strides received from clients, and duplicate the FDs for import. Do not transfer DMA-BUF contents through the CPU. Distinguish synchronization for waiting on rendering completion from transfer of external ownership.

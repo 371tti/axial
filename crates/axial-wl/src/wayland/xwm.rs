@@ -247,10 +247,8 @@ impl WaylandControl {
         if let Some(mut x) = self.state.x11.take() {
             x.withdraw(&self.state.display);
             self.x11_loop = None;
-            self.state.display.remove_global::<ProtocolState>(x.global);
-            self.state
-                .display
-                .remove_global::<ProtocolState>(x.shell.global());
+            self.state.retire_output(x.global);
+            self.state.retire_output(x.shell.global());
             for (root, window) in x.windows {
                 self.state.remove_x11(root, &window);
             }

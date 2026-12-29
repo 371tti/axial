@@ -46,8 +46,8 @@ use smithay::{
 };
 
 use super::{
-    CaptureSource, ClientState, DmabufContent, ProtocolState, ShmContent, WaylandControl, WlEvent,
-    reject,
+    CaptureSource, ClientState, ProtocolState, ShmContent, WaylandControl, WlEvent,
+    dmabuf::DmabufAttachment, reject,
 };
 mod children;
 use super::damage;
@@ -83,7 +83,7 @@ pub enum BufferUpdate {
     Unchanged,
     Detached,
     Content(ShmContent),
-    Dmabuf(Arc<DmabufContent>),
+    Dmabuf(DmabufAttachment),
 }
 
 bitflags::bitflags! {
@@ -171,16 +171,35 @@ pub(super) fn track_shell_buffer(surface: &WlSurface) {
     }
 }
 
-struct FrameCallback(WlCallback);
+struct Callback(WlCallback);
 
-impl Drop for FrameCallback {
+impl Drop for Callback {
     fn drop(&mut self) {
-        // done destroys the protocol object. Discarded state must retire it
-        // without reporting a frame that was never presented.
+        // done destroys the protocol object. Also retire discarded frame
+        // requests and release requests that were never committed.
         if self.0.is_alive()
             && let Some(handle) = self.0.handle().upgrade()
         {
             let _ = handle.destroy_object::<ProtocolState>(&self.0.id());
+        }
+    }
+}
+
+// A release belongs to one committed use, including when Smithay discards
+// that update before it ever reaches the renderer.
+#[derive(Default)]
+pub(super) struct Releases(Vec<Callback>);
+
+impl Releases {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Drop for Releases {
+    fn drop(&mut self) {
+        for callback in &self.0 {
+            callback.0.done(0);
         }
     }
 }
@@ -201,7 +220,8 @@ struct Changes {
     buffer: BufferUpdate,
     damage: damage::Damage,
     delta: Option<Point<i32, Logical>>,
-    callbacks: Vec<FrameCallback>,
+    callbacks: Vec<Callback>,
+    releases: Vec<Callback>,
     children: Vec<(ChildUpdate, Arc<()>)>,
     input: Option<Option<RegionAttributes>>,
     opaque: Option<Option<RegionAttributes>>,
@@ -235,7 +255,9 @@ impl Changes {
         if states.data_map.get::<ShellBufferCheck>().is_some() {
             attrs.buffer = match &self.buffer {
                 BufferUpdate::Content(b) => Some(BufferAssignment::NewBuffer(b.buffer().clone())),
-                BufferUpdate::Dmabuf(b) => Some(BufferAssignment::NewBuffer(b.buffer.clone())),
+                BufferUpdate::Dmabuf(b) => {
+                    Some(BufferAssignment::NewBuffer(b.content.buffer.clone()))
+                }
                 BufferUpdate::Detached => Some(BufferAssignment::Removed),
                 BufferUpdate::Unchanged => None,
             };
@@ -306,9 +328,10 @@ impl Cacheable for Changes {
         if self.explicit.is_none() {
             return Self::default();
         }
-        match &self.buffer {
-            BufferUpdate::Content(shm) => shm.committed(),
-            BufferUpdate::Dmabuf(dmabuf) => dmabuf.committed(),
+        let releases = Releases(mem::take(&mut self.releases));
+        match &mut self.buffer {
+            BufferUpdate::Content(shm) => shm.committed(releases),
+            BufferUpdate::Dmabuf(dmabuf) => dmabuf.committed(releases),
             BufferUpdate::Unchanged | BufferUpdate::Detached => {}
         }
         mem::take(self)
@@ -359,9 +382,9 @@ impl BufferUpdate {
                 opaque: matches!(b.format, super::ShmFormat::Xrgb8888),
             }),
             Self::Dmabuf(b) => Some(BufferInfo {
-                size: b.size(),
-                inverted: b.dmabuf.y_inverted(),
-                opaque: b.dmabuf.format().code == Fourcc::Xrgb8888,
+                size: b.content.size(),
+                inverted: b.content.dmabuf.y_inverted(),
+                opaque: b.content.dmabuf.format().code == Fourcc::Xrgb8888,
             }),
         }
     }
@@ -685,9 +708,9 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 let buffer = match buffer {
                     None => BufferUpdate::Detached,
                     Some(buffer) => match smithay::wayland::dmabuf::get_dmabuf(&buffer).cloned() {
-                        Ok(dmabuf) => {
-                            BufferUpdate::Dmabuf(state.dmabuf_leases.attach(buffer, dmabuf))
-                        }
+                        Ok(dmabuf) => BufferUpdate::Dmabuf(DmabufAttachment::new(
+                            state.dmabuf_leases.attach(buffer, dmabuf),
+                        )),
                         Err(_) => match state.shm_leases.attach(buffer) {
                             Ok(content) => BufferUpdate::Content(content),
                             Err(error) => return reject(surface, &error.to_string()),
@@ -704,7 +727,11 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
             }
             Request::Frame { callback } => {
                 let callback = init.init(callback, smithay::wayland::GlobalData);
-                return with_pending(surface, |c, _| c.callbacks.push(FrameCallback(callback)));
+                return with_pending(surface, |c, _| c.callbacks.push(Callback(callback)));
+            }
+            Request::GetRelease { callback } => {
+                let callback = init.init(callback, smithay::wayland::GlobalData);
+                return with_pending(surface, |c, _| c.releases.push(Callback(callback)));
             }
             Request::Offset { x, y } => {
                 return with_pending(surface, |c, states| {
@@ -744,17 +771,7 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                 let Some(slot) = pending_slot(surface) else {
                     return;
                 };
-                if let Some(sync) = &mut state.sync {
-                    let Ok(barrier) =
-                        with_pending(surface, |c, _| sync.commit(surface, &mut c.buffer))
-                    else {
-                        return;
-                    };
-                    if let Some(barrier) = barrier {
-                        smithay::wayland::compositor::add_blocker(surface, barrier);
-                    }
-                }
-                with_states(surface, |states| {
+                let Ok(barrier) = with_states(surface, |states| {
                     let mut cache = states.cached_state.get::<Changes>();
                     let sent = cache.current().last_done;
                     let changes = cache.pending();
@@ -763,7 +780,17 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                         BufferUpdate::Content(_) | BufferUpdate::Dmabuf(_)
                     ) {
                         changes.after_callback = sent;
+                    } else if !changes.releases.is_empty() {
+                        surface.post_error(
+                            wl_surface::Error::NoBuffer,
+                            "get_release requires a non-null buffer in the same commit",
+                        );
+                        return Err(());
                     }
+                    let barrier = match &mut state.sync {
+                        Some(sync) => sync.commit(surface, &mut changes.buffer)?,
+                        None => None,
+                    };
                     // Smithay 0.7 keeps its size check after layer.destroy resets
                     // the anchors. Let the remaining wl_surface commits through
                     // (e.g. Qt detaching the buffer) without validating a dead role.
@@ -777,7 +804,13 @@ impl Dispatch<WlSurface, SurfaceUserData, ProtocolState> for ProtocolState {
                             .anchor = Anchor::all();
                     }
                     changes.prepare(states, slot);
-                });
+                    Ok(barrier)
+                }) else {
+                    return;
+                };
+                if let Some(barrier) = barrier {
+                    smithay::wayland::compositor::add_blocker(surface, barrier);
+                }
             }
             _ => {}
         }

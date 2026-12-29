@@ -137,14 +137,18 @@ fn main() -> Result<()> {
     let (globals, mut queue) = registry_queue_init::<Client>(&conn)?;
     let qh = queue.handle();
     let mut client = Client::default();
-    let comp: WlCompositor = globals.bind(&qh, 4..=4, ())?;
+    let mode = std::env::args().nth(1).ok_or("expected a scenario")?;
+    let version = match mode.as_str() {
+        "sync" | "disconnect" => 7,
+        _ => 4,
+    };
+    let comp: WlCompositor = globals.bind(&qh, version..=version, ())?;
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=1, ())?;
     let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
     let surface = comp.create_surface(&qh, ());
     let shell = wm.get_xdg_surface(&surface, &qh, ());
     let top = shell.get_toplevel(&qh, ());
     top.set_title("Wayland check".into());
-    let mode = std::env::args().nth(1).ok_or("expected a scenario")?;
     if mode == "text" {
         let manager: TextManager = globals.bind(&qh, 1..=1, ())?;
         for g in globals

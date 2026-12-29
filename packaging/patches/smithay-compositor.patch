@@ -1,0 +1,22 @@
+--- a/src/wayland/compositor/mod.rs
++++ b/src/wayland/compositor/mod.rs
+@@ -714,7 +714,8 @@
+         Self::new_with_version::<D>(display, 6)
+     }
+
+-    fn new_with_version<D>(display: &DisplayHandle, version: u32) -> Self
++    /// Version 7 requires the caller to handle wl_surface.get_release.
++    pub fn new_with_version<D>(display: &DisplayHandle, version: u32) -> Self
+     where
+         D: GlobalDispatch<WlCompositor, GlobalData> + GlobalDispatch<WlSubcompositor, GlobalData> + 'static,
+     {
+--- a/src/wayland/compositor/handlers.rs
++++ b/src/wayland/compositor/handlers.rs
+@@ -100,6 +100,7 @@
+                     },
+                 );
+             }
++            wl_compositor::Request::Release => {}
+             _ => unreachable!(),
+         }
+     }

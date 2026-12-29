@@ -12,34 +12,63 @@ use smithay::{
     reexports::wayland_server::{Resource, backend::ObjectId, protocol::wl_buffer::WlBuffer},
 };
 
+use super::{surface::Releases, syncobj::Point};
+
+// Multiple surfaces (and capture destinations) can reference the same wl_buffer.
 pub struct DmabufContent {
     pub dmabuf: Dmabuf,
     pub(super) buffer: WlBuffer,
     committed: AtomicBool,
-    release: Option<super::syncobj::Point>,
 }
 
 impl DmabufContent {
-    pub fn explicit_sync(&self) -> bool {
-        self.release.is_some()
-    }
-
-    pub(super) fn explicit(&self, release: super::syncobj::Point) -> Arc<Self> {
-        Arc::new(Self {
-            dmabuf: self.dmabuf.clone(),
-            buffer: self.buffer.clone(),
-            committed: AtomicBool::new(false),
-            release: Some(release),
-        })
-    }
-
     pub(super) fn size(&self) -> [u32; 2] {
         let size = self.dmabuf.size();
         [size.w as u32, size.h as u32]
     }
+}
 
-    pub(super) fn committed(&self) {
-        self.committed.store(true, Ordering::Relaxed);
+impl Drop for DmabufContent {
+    fn drop(&mut self) {
+        if *self.committed.get_mut() && self.buffer.is_alive() {
+            self.buffer.release();
+        }
+    }
+}
+
+// Per-commit notifications must not wait for other uses of the same buffer.
+pub struct DmabufAttachment {
+    pub content: Arc<DmabufContent>,
+    pub(super) release: Option<Point>,
+    callbacks: Releases,
+}
+
+impl DmabufAttachment {
+    pub(super) fn new(content: Arc<DmabufContent>) -> Self {
+        Self {
+            content,
+            release: None,
+            callbacks: Releases::default(),
+        }
+    }
+
+    pub(super) fn committed(&mut self, callbacks: Releases) {
+        if self.release.is_none() {
+            self.content.committed.store(true, Ordering::Relaxed);
+        }
+        self.callbacks = callbacks;
+    }
+
+    pub fn explicit_sync(&self) -> bool {
+        self.release.is_some()
+    }
+
+    pub fn into_lease(self) -> Arc<dyn AsFd> {
+        if self.release.is_some() || !self.callbacks.is_empty() {
+            Arc::new(self)
+        } else {
+            self.content.clone()
+        }
     }
 }
 
@@ -52,15 +81,19 @@ impl AsFd for DmabufContent {
     }
 }
 
-impl Drop for DmabufContent {
+impl AsFd for DmabufAttachment {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.content.as_fd()
+    }
+}
+
+impl Drop for DmabufAttachment {
     fn drop(&mut self) {
-        if let Some(release) = &self.release {
-            if let Err(e) = release.signal() {
-                super::reject(&self.buffer, &format!("DRM release failed: {e}"));
-                eprintln!("axial: DRM release failed: {e}");
-            }
-        } else if *self.committed.get_mut() && self.buffer.is_alive() {
-            self.buffer.release();
+        if let Some(release) = &self.release
+            && let Err(e) = release.signal()
+        {
+            super::reject(&self.content.buffer, &format!("DRM release failed: {e}"));
+            eprintln!("axial: DRM release failed: {e}");
         }
     }
 }
@@ -84,7 +117,6 @@ impl DmabufLeases {
             dmabuf,
             buffer,
             committed: AtomicBool::new(false),
-            release: None,
         });
         *slot = Arc::downgrade(&lease);
         lease

@@ -6,6 +6,16 @@
 
 ## バッファの取り込み
 
+### Commit ごとの解放通知
+
+[通常のビルド](../../packaging/patches/smithay-compositor.patch)では `wl_compositor` v7 を公開する。`wl_compositor.release` で作成済みの Surface や Region の寿命は変わらない。
+
+`wl_surface.get_release` は次の Commit で最後に Attach したバッファに結び付く。Attach の前後どちらでも、同じ更新に複数回要求できる。前回のバッファを維持するだけの Commit や、最後の Attach が NULL の場合は `wl_surface.error.no_buffer` となる。
+
+- SHM と単色バッファはコピーの終了時、DMA-BUF はその Commit の Texture を参照する Surface や描画処理がなくなった時点で、要求ごとに `wl_callback.done(0)` を一度送る。Explicit Sync の Release 同期点も同じ利用終了に合わせる。
+- 同期した子 Surface で、確定済みの更新が適用前に差し替えられた場合も通知する。Commit 前に Surface を破棄した場合、その未確定の要求には通知しない。`wl_buffer` や Surface を破棄しても、利用中の画像の通知は利用終了まで待つ。
+- `wl_buffer.release` は暗黙同期で共有するバッファ単位の通知。同じメモリを複数の Commit で使った場合、クライアントはすべての利用終了を確認してから上書きする。
+
 ### Linux DMA-BUF
 
 Vulkan で Sampled Image として取り込める FourCC と DRM modifier の組だけを通知する。クライアントから受け取った寸法、Plane、Offset、Stride を検証し、FD を複製して取り込む。DMA-BUF の内容を CPU で転送しない。レンダリング完了を待つための同期と、外部所有権の移譲を区別する。

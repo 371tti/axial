@@ -24,7 +24,7 @@ use smithay::{
     },
 };
 
-use super::{ProtocolState, forward::Forward};
+use super::{ProtocolState, forward::Forward, surface::Releases};
 
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PENDING_SHM_BYTES: usize = 128 * 1024 * 1024;
@@ -41,6 +41,7 @@ pub struct ShmContent {
     pub format: ShmFormat,
     pixel: Option<[u8; 4]>,
     lease: Arc<Lease>,
+    releases: Releases,
 }
 
 // A buffer may be attached to multiple surfaces, including synchronized children.
@@ -127,6 +128,7 @@ impl ShmLeases {
             format,
             pixel,
             lease,
+            releases: Releases::default(),
         })
     }
 }
@@ -136,8 +138,9 @@ impl ShmContent {
         &self.lease.buffer
     }
 
-    pub(super) fn committed(&self) {
+    pub(super) fn committed(&mut self, releases: Releases) {
         self.lease.committed.store(true, Ordering::Relaxed);
+        self.releases = releases;
     }
 
     /// Copy each row directly into tightly packed renderer staging. No client
