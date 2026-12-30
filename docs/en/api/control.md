@@ -4,6 +4,8 @@
 
 The sections before [Experimental](#experimental) are **Stable**. Connect over a local Unix stream socket. All connections access the same user's World. Even a separate viewport can operate existing windows.
 
+This API describes normal user sessions. The [login screen](../guide/greeter.md) exposes no public Control API. Enabling RD grants a limited set of operations only to the RD server started by Axial.
+
 ## Connecting
 
 Run this example inside Axial to inspect the current display over a read-only connection.

@@ -78,6 +78,12 @@ Desktop Surface Texture ┘                                              └─ 
 3. クライアントのバッファ、GPU の処理、画面表示はそれぞれ利用終了を確認する。使用中のリソースは変更・破棄・再利用しない。
 4. Wayland と Vulkan の契約を守る。実際の要件がないコピー、待機、中間表現、汎用機構を追加しない。
 
+## ログインセッション
+
+[greetd](https://man.archlinux.org/man/greetd.5.en) が認証とユーザー切り替えを管理する。[ログイン画面](guide/greeter.md)は専用 UID の Axial が起動し、UI が直接 greetd と通信する。Runtime は UI が終了するとログイン用 RD を回収し、KMS を解放して終了する。greetd が利用者のセッションを別プロセスで起動する。World、Seat、接続、設定は引き継がない。
+
+ログイン用 RD では Runtime が入力元の交代を管理する。最初の物理キー・ボタンを渡す前に配信を止め、操作した RD が切断されたらその UI を終了する。RD サーバーが閲覧を含む 1 配信の上限を管理し、Runtime は接続元の PID と対象 Viewport の世代を検証する。
+
 ## 設定の再読み込み
 
 `config.yaml` の保存と同じディレクトリ内へのファイル置換を inotify で検出する。SIGHUP でも同じファイルを読み直す。Runtime がイベントをまとめ、全 Seat のキーとボタンが離れた時点で設定を適用する。CLI と環境変数による起動時の上書きは維持する。

@@ -223,6 +223,23 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             InputEvent::GestureHoldEnd { event } => (event.device(), Some((Press::Gesture, false))),
             _ => return Ok(()),
         };
+        // Keep tracking device hotplug but never mix a physical key release
+        // with a press owned by the remote login connection.
+        if self.is_greeter() {
+            let escape = change == Some((Press::Key(9), true));
+            if self.greeter_remote_input() {
+                // A local Escape can reclaim a terminal left under remote control.
+                self.stop |= escape;
+                return Ok(());
+            }
+            if escape && self.inputs[0].ctrl_alt() {
+                self.stop = true;
+                return Ok(());
+            }
+            if matches!(change, Some((Press::Key(_) | Press::Button(_), true))) {
+                self.claim_local_greeter()?;
+            }
+        }
         if let Some(index) = self.routes.route(device.sysname(), change) {
             self.with_seat(index, |rt| rt.input_event(input))?;
             self.drain_wayland()?;

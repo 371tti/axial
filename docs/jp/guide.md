@@ -55,6 +55,8 @@ ChatGPT / Codex への登録は **Enter** で見送れます。許可すると [
 4. 端末を見失ったら **Super + M** → `alac` → **Tab** → **Enter** で端末の場所へ戻れます。
 5. **Super + /** でコマンドパレットを開き、`settings` → **Enter** で[設定画面](guide/settings.md#設定画面)を開きます。
 
+ログイン前から Axial で画面表示や RD を使う場合は、[greetd と DMS Greeter](guide/greeter.md) を別途設定します。
+
 **ログアウト**　作業を保存して、手元で **Ctrl + Alt + Esc** を押します。[DMS からログアウトしてログイン画面に戻れない場合](guide/workarounds.md#logout)も、このキーを使ってください。
 
 ## できること

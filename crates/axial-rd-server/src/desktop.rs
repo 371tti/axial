@@ -1,12 +1,31 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use axial_desktop::{CameraCommand, Input, Seat};
 pub use axial_desktop::{View, list};
 use axial_rd::protocol::{Control, Open, Selection};
 use rand_core::{OsRng, RngCore};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub struct Controller {
     seat: Seat,
     grid: Option<[u32; 2]>,
+}
+
+// The stream owns the reservation, including when it has no input seat.
+pub fn reserve_greeter<'a>(
+    greeter: Option<&'a Semaphore>,
+    target: &Selection,
+) -> Result<Option<SemaphorePermit<'a>>> {
+    let Some(greeter) = greeter else {
+        return Ok(None);
+    };
+    ensure!(
+        matches!(target, Selection::Share(_)),
+        "select an existing viewport to access the login screen"
+    );
+    greeter
+        .try_acquire()
+        .map(Some)
+        .context("login screen already in use")
 }
 
 pub async fn open(request: Open) -> Result<(View, Option<Controller>)> {
@@ -71,4 +90,21 @@ impl Controller {
         };
         seat.input(input).await
     }
+}
+
+#[test]
+fn login_screen_reservation_covers_all_outputs_until_disconnect() -> Result<()> {
+    let greeter = Semaphore::new(1);
+    let first = Selection::Share("DP-1".into());
+    let second = Selection::Share("DP-2".into());
+    let create = Selection::Create {
+        width: 1280,
+        height: 720,
+    };
+    assert!(reserve_greeter(Some(&greeter), &create).is_err());
+    let viewer = reserve_greeter(Some(&greeter), &first)?;
+    assert!(reserve_greeter(Some(&greeter), &second).is_err());
+    drop(viewer);
+    let _next = reserve_greeter(Some(&greeter), &second)?;
+    Ok(())
 }

@@ -30,6 +30,7 @@ pkgbase = axial-git
 	optdepends = alacritty: default Super+Enter terminal
 	optdepends = ananicy-cpp: apply the system LowLatency_RT profile to Axial
 	optdepends = dux-shell: optional desktop panel, launcher and clipboard history
+	optdepends = greetd: run Axial before login with a Wayland greeter
 	optdepends = konsole: default Home+Enter terminal
 	optdepends = fcitx5: default input method
 	optdepends = grim: Print Screen and portal screenshots

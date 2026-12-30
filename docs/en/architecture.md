@@ -78,6 +78,12 @@ When existing structure makes correctness difficult to verify, redesign around r
 3. Confirm the end of use separately for client buffers, GPU work, and display. Do not modify, destroy, or reuse a resource while it is in use.
 4. Honor Wayland and Vulkan contracts. Do not add copies, waits, intermediate representations, or generic mechanisms without a real requirement.
 
+## Login sessions
+
+[greetd](https://man.archlinux.org/man/greetd.5.en) owns authentication and user switching. Axial under a dedicated UID launches the [login UI](guide/greeter.md), which talks directly to greetd. When the UI exits, Runtime reaps its RD server, releases KMS and exits. The user session starts in a separate process with its own World, seats, connections and settings.
+
+Runtime ends streaming before delivering the first physical key or button press. When an RD client that sent input disconnects, Runtime ends that UI instance. The RD server limits streaming to one connection including viewers. Runtime checks the peer PID and the target viewport generation.
+
 ## Configuration Reload
 
 Use inotify to detect saved `config.yaml` replacement in the same directory. SIGHUP reloads the same file. Core coalesces events and applies configuration when all keys and buttons on all Seats are released. Preserve startup overrides from CLI and environment variables.

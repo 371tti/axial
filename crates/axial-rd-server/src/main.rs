@@ -89,6 +89,7 @@ impl Config {
 struct Server {
     dir: PathBuf,
     auth: Arc<Semaphore>,
+    greeter: Option<Semaphore>,
     config: Config,
 }
 
@@ -130,10 +131,11 @@ impl Server {
         };
         let open = async {
             let config = self.config.session(&request)?;
+            let greeter = desktop::reserve_greeter(self.greeter.as_ref(), &request.target)?;
             let (view, seat) = desktop::open(request).await?;
-            Ok::<_, anyhow::Error>((config, view, seat))
+            Ok::<_, anyhow::Error>((greeter, config, view, seat))
         };
-        let (config, view, mut seat) = match open.await {
+        let (greeter, config, view, mut seat) = match open.await {
             Ok(session) => session,
             Err(e) => return reject(&mut tx, e.to_string()).await,
         };
@@ -159,6 +161,8 @@ impl Server {
                     msg @ (Control::Refresh(_) | Control::KeyReady(_)) => {
                         video.try_send(msg).context("video control queue full")?;
                     }
+                    Control::Pan { .. } | Control::Zoom { .. } | Control::Home
+                        if greeter.is_some() => {}
                     input => {
                         let controller = seat.as_mut().context("read-only connection")?;
                         let text = matches!(input, Control::Text(_));
@@ -295,6 +299,9 @@ struct Args {
     /// Listen address (default: 127.0.0.1). Use 0.0.0.0 for all IPv4 interfaces
     #[arg(value_name = "IP", conflicts_with = "check_config")]
     address: Option<IpAddr>,
+    /// Share the login screen with one authenticated viewer at a time
+    #[arg(long, conflicts_with = "check_config")]
+    greeter: bool,
     /// Override rd.yaml without moving credentials or keys
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
@@ -344,6 +351,7 @@ async fn main() -> Result<()> {
     let server = Arc::new(Server {
         dir,
         auth: Arc::new(Semaphore::new(2)),
+        greeter: args.greeter.then(|| Semaphore::new(1)),
         config,
     });
     while let Some(incoming) = endpoint.accept().await {

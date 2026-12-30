@@ -1,6 +1,7 @@
 mod config;
 mod desktop;
 mod draw;
+mod greeter;
 mod input;
 mod output;
 mod runtime;
@@ -121,6 +122,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Operation {
+    /// Host a foreground login screen as greetd's unprivileged default session
+    Greeter(greeter::Greeter),
     /// About Axial and the project
     Info {
         #[arg(long, value_name = "FILE")]
@@ -159,6 +162,7 @@ fn main() -> ExitCode {
 fn start() -> Result<()> {
     let args = Args::parse();
     match args.operation {
+        Some(Operation::Greeter(greeter)) => return greeter.run(),
         Some(Operation::Info { .. } | Operation::Settings { .. }) => {
             use std::os::unix::process::CommandExt;
             let ui = env::current_exe()?.with_file_name("axial-ui");

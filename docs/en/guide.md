@@ -55,6 +55,8 @@ Press **Enter** to skip registration with ChatGPT or Codex. If you allow registr
 4. If you lose sight of the terminal, press **Super + M** → type `alac` → **Tab** → **Enter** to return to it.
 5. Press **Super + /** to open the command palette, type `settings` and press **Enter** to open [Settings](guide/settings.md#settings-window).
 
+For display and RD access before login, set up [greetd and DMS Greeter](guide/greeter.md) separately.
+
 **Log out** by saving your work and pressing **Ctrl + Alt + Esc** on the local keyboard. Use this shortcut if [logging out through DMS leaves a blank screen](guide/workarounds.md#logout).
 
 ## What you can do

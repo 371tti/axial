@@ -1,0 +1,21 @@
+# Example only. Keep the VT and service conflict settings from your distribution.
+[terminal]
+vt = 1
+
+# Use a dedicated, unprivileged account with a private runtime directory.
+# Create /var/lib/axial-greeter owned by that account (0700) before starting.
+# DMS Greeter 2.2.2. Keep the UI in the foreground.
+# To opt in to RD, configure a separate RD account and port first, then
+# insert --rd HOST_IP between "greeter" and "--" below.
+[default_session]
+user = "greeter"
+command = """
+/usr/bin/env HOME=/var/lib/axial-greeter \
+    XDG_CONFIG_HOME=/var/lib/axial-greeter/.config \
+    XDG_STATE_HOME=/var/lib/axial-greeter/.local/state \
+    XDG_DATA_HOME=/var/lib/axial-greeter/.local/share \
+    XDG_CACHE_HOME=/var/lib/axial-greeter/.cache \
+    DMS_GREET_CFG_DIR=/var/lib/axial-greeter \
+    DMS_GREETER_BIN=/usr/bin/dms-greeter DMS_RUN_GREETER=1 \
+    QT_NO_XDG_DESKTOP_PORTAL=1 EGL_PLATFORM=gbm \
+    /usr/bin/dbus-run-session -- /usr/bin/axial greeter -- /usr/bin/dms-greeter run"""

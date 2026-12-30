@@ -6,6 +6,8 @@
 
 Remote desktop (RD) gives you a separate camera and input on the same desktop. You can also view an existing screen without controlling it. On desktop clients, press **Ctrl + Alt + Esc** to return to your local desktop and stay connected. The server and all clients must use the same protocol version (`axial-rd/6`).
 
+For access before login, set up [RD for the login screen](greeter.md) with its own endpoint and key.
+
 | Device | Required AV1 capability |
 |---|---|
 | Host running Axial | Vulkan Video encoding |

@@ -14,6 +14,7 @@ optdepends=(
   'alacritty: default Super+Enter terminal'
   'ananicy-cpp: apply the system LowLatency_RT profile to Axial'
   'dux-shell: optional desktop panel, launcher and clipboard history'
+  'greetd: run Axial before login with a Wayland greeter'
   'konsole: default Home+Enter terminal'
   'fcitx5: default input method'
   'grim: Print Screen and portal screenshots'
@@ -78,6 +79,6 @@ package() {
   install -Dm644 session/xdg-desktop-portal/axial-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
   install -Dm644 session/xdg-desktop-portal/portals/axial.portal -t "$pkgdir/usr/share/axial/xdg-desktop-portal/portals"
   install -Dm644 session/dbus-1/services/*.service -t "$pkgdir/usr/share/axial/dbus-1/services"
-  install -Dm644 config.yaml rd.yaml wmc.yaml examples/dms.yaml -t "$pkgdir/usr/share/doc/axial/examples"
+  install -Dm644 config.yaml rd.yaml wmc.yaml examples/dms.yaml examples/greetd.toml -t "$pkgdir/usr/share/doc/axial/examples"
   install -Dm644 examples/shaders/*.slang -t "$pkgdir/usr/share/doc/axial/examples/shaders"
 }

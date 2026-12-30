@@ -9,7 +9,7 @@
 | 安定性 | 対象 | 更新時の扱い |
 |---|---|---|
 | **Stable** | [Control v1](api/control.md) の接続、Seat・Viewport 管理、一覧、入力、カメラ、静止画取得 | 同じ API 番号で文書化した要求・応答と意味を維持 |
-| **Experimental** | [Control の拡張](api/control.md#experimental)、[MCP のツール](axial-mcp.md)、[カスタムシェーダーの入出力](guide/settings.md#枠とグリッドのシェーダー) | 公開しているが 0.x の更新で変更・削除できる。対象バージョンの仕様を確認 |
+| **Experimental** | [axial greeter](guide/greeter.md)、[Control の拡張](api/control.md#experimental)、[MCP のツール](axial-mcp.md)、[カスタムシェーダーの入出力](guide/settings.md#枠とグリッドのシェーダー) | 公開しているが 0.x の更新で変更・削除できる。対象バージョンの仕様を確認 |
 | **Internal** | パネルの IPC、MCP の許可 FD、[RD の通信形式](remote-desktop.md)、Rust の各 crate、[テスト用 Python API](guide/testing.md#ケースを追加する) | 同じリビジョンで利用する。外部からの互換性は保証しない |
 
 [WMC の構文](wmc.md)や [CLI・設定](guide/settings.md)は利用者向けのリファレンスに従います。`wmc` 経由で実行できるコマンドは Control の拡張です。Wayland の対応バージョンは接続ごとの `wl_registry`、MCP のツールは `tools/list` で確認します。RD の ALPN は専用クライアントとサーバーの通信形式を識別します。

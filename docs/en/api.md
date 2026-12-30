@@ -9,7 +9,7 @@ Use [Control](api/control.md) for local scripts, [MCP](axial-mcp.md) for AI agen
 | Stability | Scope | Compatibility |
 |---|---|---|
 | **Stable** | [Control v1](api/control.md) connections, Seat and Viewport management, queries, input, camera and snapshots | Documented requests, responses and semantics stay compatible within the same API version |
-| **Experimental** | [Control extensions](api/control.md#experimental), [MCP tools](axial-mcp.md), [custom shader inputs and outputs](guide/settings.md#border-and-grid-shaders) | Public interfaces that may change or disappear during 0.x. Check the documentation for the version you run |
+| **Experimental** | [axial greeter](guide/greeter.md), [Control extensions](api/control.md#experimental), [MCP tools](axial-mcp.md), [custom shader inputs and outputs](guide/settings.md#border-and-grid-shaders) | Public interfaces that may change or disappear during 0.x. Check the documentation for the version you run |
 | **Internal** | Panel IPC, MCP permission descriptor, [RD wire format](remote-desktop.md), Rust crates and the [Python test API](guide/testing.md#adding-a-case) | Use components from the same revision. No external compatibility guarantee |
 
 See the user reference for [WMC syntax](wmc.md) and [CLI and configuration](guide/settings.md). Executing `wmc` through Control is an extension. Check `wl_registry` on each Wayland connection for supported protocol versions and `tools/list` for MCP tools. RD uses ALPN to identify the wire format between its own client and server.

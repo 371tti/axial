@@ -202,12 +202,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.control
                     .keyboard_input(code.into(), KeyState::Released, time);
             }
-            self.update(Event::KeyboardKey {
-                key: code,
-                pressed: false,
-                repeat: false,
-                grabbed: true,
-            })?;
+            if !self.is_greeter() {
+                self.update(Event::KeyboardKey {
+                    key: code,
+                    pressed: false,
+                    repeat: false,
+                    grabbed: true,
+                })?;
+            }
         }
         if !buttons.is_empty() {
             for (button, sent) in buttons {
@@ -402,6 +404,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let index = self.control.selected_seat();
         let code = key.raw();
         let pressed = state == KeyState::Pressed;
+        // The login UI owns the keyboard. No WM bindings, repeats, portals
+        // or compositor exit chord may consume keys before authentication.
+        if self.is_greeter() {
+            if forward(&mut self.inputs[index].keys, code, pressed, true) {
+                self.control.keyboard_input(key, state, time);
+            }
+            return Ok(());
+        }
         if !pressed && let Some(portal) = &mut self.portal {
             portal.release(index, code, time);
         }
@@ -600,6 +610,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let mut position = constrained.unwrap_or(position);
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
         if self.physical_seats.contains(&index)
+            && !self.greeter_remote_input()
             && constrained.is_none()
             && !grabbed
             && delta.is_some()

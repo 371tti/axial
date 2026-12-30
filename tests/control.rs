@@ -3,7 +3,10 @@
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
@@ -85,6 +88,67 @@ impl Client {
         self.0.read_exact(&mut pixels)?;
         Ok(pixels)
     }
+}
+
+#[test]
+#[ignore = "requires a working Vulkan device"]
+fn greeter_owns_an_isolated_session_until_it_exits() -> io::Result<()> {
+    for (exit, expected) in [("0", 0), ("7", 1)] {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let home = dir.path();
+        fs::create_dir(home.join("axial"))?;
+        fs::write(home.join("axial/config.yaml"), "shell: [")?;
+        let socket = home.join("greetd.sock");
+        let _greetd = UnixListener::bind(&socket)?;
+        let child = Command::new(env!("CARGO_BIN_EXE_axial"))
+            .args(["greeter", "--headless", "320x240", "--", "/bin/sh", "-ec"])
+            .arg(
+                r#"
+                test "$GREETD_SOCK" = "$XDG_RUNTIME_DIR/greetd.sock"
+                test -S "$GREETD_SOCK"
+                test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+                test -z "${DISPLAY+x}${WAYLAND_SOCKET+x}${QT_IM_MODULE+x}"
+                for socket in "$XDG_RUNTIME_DIR"/axial-*.sock; do
+                    test ! -S "$socket"
+                done
+                echo "$1" > "$XDG_RUNTIME_DIR/ready"
+                exit "$1"
+            "#,
+            )
+            .args(["greeter", exit])
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("GREETD_SOCK", socket)
+            .env("DISPLAY", ":999")
+            .env("WAYLAND_SOCKET", "999")
+            .env("QT_IM_MODULE", "fcitx")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("AXIAL_PRIVATE_BUS")
+            .spawn()?;
+        let mut session = Session(child, dir);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = session.0.try_wait()? {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "Axial outlived its greeter");
+            thread::sleep(Duration::from_millis(10));
+        };
+        // An unrelated startup failure must not count as the greeter's failed exit.
+        assert_eq!(
+            fs::read_to_string(session.1.path().join("ready"))?.trim(),
+            exit
+        );
+        assert_eq!(
+            status.code(),
+            Some(expected),
+            "greeter exit {exit}: {status}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
