@@ -88,6 +88,7 @@ smithay.workspace = true
 
 [dev-dependencies]
 axial-config = { workspace = true, features = ["edit"] }
+nix = { workspace = true, features = ["poll"] }
 serde-saphyr.workspace = true
 tempfile.workspace = true
 wayland-client.workspace = true

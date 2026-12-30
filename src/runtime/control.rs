@@ -1245,11 +1245,6 @@ fn check_transition(held: bool, pressed: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Controls, PhysicalSeat};
-    use nix::{
-        errno::Errno,
-        fcntl::{FcntlArg, OFlag, fcntl},
-        unistd::read,
-    };
 
     #[test]
     #[ignore = "requires Vulkan 1.3, no active display required"]
@@ -1411,19 +1406,29 @@ mod tests {
 
     #[test]
     fn disabling_mcp_revokes_idle_hosts_even_after_reenable() -> crate::Result<()> {
+        use nix::poll::{PollFd, PollFlags, poll};
+        use std::os::fd::{AsFd, OwnedFd};
+
+        let ready = |fd: &OwnedFd, timeout: u16| {
+            poll(&mut [PollFd::new(fd.as_fd(), PollFlags::POLLIN)], timeout)
+        };
         let mut controls = Controls::default();
         controls.set_mcp(true);
         let first = controls.mcp_session()?;
         let second = controls.mcp_session()?;
-        fcntl(&first, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
         controls.set_mcp(true);
-        assert_eq!(read(&first, &mut [0]), Err(Errno::EAGAIN));
+        assert_eq!(ready(&first, 0)?, 0);
         controls.set_mcp(false);
         assert!(controls.mcp_session().is_err());
         controls.set_mcp(true);
-        let _new = controls.mcp_session()?;
-        assert_eq!(read(&first, &mut [0]), Ok(0));
-        assert_eq!(read(&second, &mut [0]), Ok(0));
+        let new = controls.mcp_session()?;
+        // A concurrent fork holds the CLOEXEC writer until exec. Wait for EOF
+        // as the host does, but fail if an old session stays open.
+        for old in [first, second] {
+            assert_eq!(ready(&old, 1000)?, 1);
+            assert_eq!(nix::unistd::read(old, &mut [0])?, 0);
+        }
+        assert_eq!(ready(&new, 0)?, 0);
         Ok(())
     }
 }
