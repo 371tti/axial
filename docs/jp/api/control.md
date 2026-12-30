@@ -1,19 +1,14 @@
 # Control API v1
 
-[English](../../en/api/control.md) · [API と安定性](../api.md) · [Viewport と Seat](../guide/viewport.md)
+[English](../../en/api/control.md) · [目次](../index.md)
 
-[Experimental](#experimental) より前の節は **Stable** です。ローカルの Unix ストリームソケットに接続します。すべて同じユーザーの同じ World にアクセスします。独立した Viewport からも既存の Window を操作できます。
-
-ここで説明するのは通常のユーザーセッションです。[ログイン画面](../guide/greeter.md) では公開 Control API は使えません。RD を有効にしたときだけ、Axial が起動した RD サーバーに限って専用の操作を許可します。
-
-## 接続
-
-読み取り専用の接続で現在の画面を調べる例です。Axial 内で実行してください。
+次の例は Axial 内で手元の画面情報を読みます。`capture: true` が必要です。[ログイン画面](../integrations/greeter.md)では公開ソケットを利用できません。
 
 ```python
-import os, socket
+import os
+import socket
 
-with socket.socket(socket.AF_UNIX) as sock:
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     sock.settimeout(5)
     sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "axial-seat0.sock"))
     with sock.makefile("rb") as replies:
@@ -21,48 +16,64 @@ with socket.socket(socket.AF_UNIX) as sock:
         if replies.readline() != b"OK 1\n":
             raise RuntimeError("Axial Control v1 required")
         sock.sendall(b"info\n")
-        print(replies.readline().decode().strip())
+        line = replies.readline()
+        if not line.endswith(b"\n") or not line.startswith(b"OK "):
+            raise RuntimeError(line or "disconnected")
+        print(line.decode().split()[1:])
 ```
 
-| `$XDG_RUNTIME_DIR/` 内の接続先 | 利用条件と権限 |
+## 接続と応答
+
+[Experimental](#experimental) より前の要求は [Stable](overview.md) です。ソケットは本人所有で他のユーザーがアクセスできない `$XDG_RUNTIME_DIR` にあります。
+
+| ソケット | 条件と操作 |
 |---|---|
-| `axial-seat0.sock` | `capture: true` で有効。手元のアクティブな画面の `info` と `capture` のみ。ヘッドレスの `--agent seat0` は入力も可能 |
-| `axial-NAME.sock` | `--agent NAME` で作った追加 Seat。同名の Viewport に割り当て済み |
-| `axial-pool.sock` | `preallocated_seats` が 1 以上のとき予備 Seat を借用。`claim NAME` の成功後は未割り当ての追加 Seat |
-| `axial-views.sock` | `capture: true` で有効。Seat を借りずに `list` と[取得用の拡張](#experimental)を利用 |
+| `axial-seat0.sock` | `capture: true` で手元のアクティブ画面の `info` と `capture`。`--headless` と `--agent seat0` を併用すると入力、`list`、名前指定の取得も可能 |
+| `axial-NAME.sock` | `--agent NAME` の追加 Seat。初期状態で同名の仮想 Viewport に割り当て済み |
+| `axial-pool.sock` | `preallocated_seats` が正なら予備 Seat を接続時に確保。`claim` 後は未割り当ての追加 Seat |
+| `axial-views.sock` | `capture: true` で Seat なしの `list` と取得用の拡張 |
 
-- どの接続も `api` に `OK 1` と応答します。`claim` の前でも確認できます。製品バージョンとは独立です。
-- UTF-8 で 1 行 1 要求、末尾の LF 込みで最大 24128 バイトです。1 件ずつ応答を読み切ってください。不正な UTF-8 や上限超過で切断されます。
-- 通常は `OK` と任意の値、失敗時は `ERR` と理由を空白で区切り、LF で終えます。行末の余分な空白は無視してください。エラー文は診断用です。応答前に切れた場合、入力などを自動再送しないでください。
-- 1 Seat につき 1 接続です。空きがなければ切断されます。入力可能な接続を切断すると押下を解除し、借りた Seat は返却します。読み取り専用の接続を閉じても、手元の押下状態、フォーカス、ドラッグは維持されます。物理画面のロック中は該当する画面の取得・入力・割り当てを拒否し、一覧から除きます。
-- 新しい名前は ASCII の英数字・`_`・`-` で 1〜32 文字。割り当て済みの名前と ID はセッション内の識別に使い、次の起動に持ち越さないでください。
+すべての接続で `api` に `OK 1` を返します。番号が合わない場合は操作を中止してください。Seat ごとに同時接続は一つです。空きがないと切断されます。入力接続の切断で押下を解除し、借用した Seat は返却します。閲覧接続の切断では手元の操作を維持します。
 
-## Seat と Viewport
+- 要求は UTF-8 の 1 行で、終端の LF を含めて最大 24,128 バイト。不正な UTF-8、上限超過で切断されます。
+- 1 件ずつ送信し、応答を読み切ります。通常は `OK` と任意の値、失敗は `ERR 理由` の 1 行です。区切りは空白、行末の空白は無視できます。途中で切れた場合は送った操作を自動再送せず、状態を確認してください。
+- ソケットにイベント通知はありません。変更は再照会します。継続取得には下記の Wayland 接続が使えます。[物理画面のロック](../integrations/sharing.md)中は対象を一覧から除外し、割り当て・入力・取得を拒否します。
 
-`claim alice` → `create work` → `attach work` → `info` → `detach` → `destroy work` をプールの同じ接続で実行できます。複数 Seat でカメラを共有すると、カメラの変更が全員に反映されます。
+## 追加 Seat と画面の管理
 
-| 要求 | 結果 |
+新しい名前は ASCII 英数字・`-`・`_` で 1〜32 文字です。`--agent` には取得有効時の `views`、プール有効時の `pool` と `reserved-` で始まる名前を使えません。プールの同じ接続で以下を上から順に送り、各行で成功を確認します。
+
+```text
+claim Writer
+create work
+attach work
+info
+detach
+destroy work
+```
+
+| 要求 | 成功時の結果と制約 |
 |---|---|
-| `claim NAME` | プール専用。既存 Seat 名や利用中の名前と重複しない名前を選択。成功時は `OK reserved-1` など。失敗時は別名で再試行可能 |
-| `list` | 空白区切りの Viewport 名。追加 Seat は割り当て前でも利用可能 |
-| `create NAME` | 主画面と同じ解像度の仮想 Viewport を作成し ID を返す。入力先は変わらない。切断後も残る |
-| `attach NAME` / `detach` | 追加 Seat の入力先を選択・解除。押下中や Grab 中は失敗 |
-| `destroy NAME` | Seat・取得処理が使っていない仮想 Viewport を削除。Window は残る |
-| `capture` / `capture NAME` | カーソル込みの合成画像。名前を指定すると割り当てなしでも取得でき、入力先は変わらない。読み取り専用の seat0 は名前指定不可 |
+| `claim NAME` | プール専用。実際の Seat 名（例 `reserved-1`）を返す。既存名・使用中の利用名と重複したら別名で再試行 |
+| `list` | Viewport 名を空白区切りで返す。割り当て前も可 |
+| `create NAME` | 主画面と同じ寸法で仮想画面を作り ID を返す。切断しても残り、入力先は変わらない |
+| `attach NAME` / `detach` | 入力先を指定・解除。キーやボタンの押下中、Grab 中は不可 |
+| `destroy NAME` | Seat や画面取得が使っていない仮想画面を削除。Window は残る |
+| `capture` / `capture NAME` | カーソル込みの合成画像を取得。名前を指定すると未割り当てでも取得でき、入力先は変わらない |
 
-`capture` の成功応答は `BGRA8 WIDTH HEIGHT FRAME_ID\n` に続く `幅 × 高さ × 4` バイトです。左上から右へ、上の行から順に BGRA 各 8 ビット、行末のパディングなし。画像の後に改行はありません。Frame ID は物理画面での表示完了を示しません。
+`capture` の成功時だけ `BGRA8 WIDTH HEIGHT FRAME_ID\n` の直後に `WIDTH × HEIGHT × 4` バイトを読みます。左上から右へ、行は上から下へ BGRA 各 8 ビット。行末の余白も画像末尾の改行もありません。Frame ID は出力への表示完了を保証しません。
 
-## 状態と座標
+## 状態
 
-割り当て済みの Seat で使います。`viewports` と `windows` は追加 Seat 用です。World は右・上が正で負の座標も使えます。矩形は `[[左,下],[幅,高さ]]`。ポインターは倍率適用後の画像の左上から右・下が正です。
+割り当て済みの Seat で使います。[座標系](overview.md)を参照してください。
 
-| 要求 | `OK` の後に続く値 |
+| 要求 | `OK` に続くデータ |
 |---|---|
-| `info` | `幅 高さ ポインターX ポインターY World左 World下 倍率 フォーカス中のWindowID`。左下は等倍時の位置。フォーカスなしは 0 |
-| `viewports` | JSON 配列。各要素に `name`、物理出力かを示す `physical`、画像寸法 `size`、等倍時の左下 `origin`、倍率 `zoom`、倍率適用後の World 矩形 `visible` |
-| `windows` | JSON オブジェクト。等倍の World 矩形 `view`、グリッド寸法 `grid`、最小化を含む背面から前面順の `windows`。各 Window の `min` と `max` はピクセル寸法。タイトルなどはアプリ由来の文字列 |
+| `info` | `幅 高さ ポインターX ポインターY World左 World下 倍率 フォーカス中のWindowID`。位置は等倍基準、フォーカスなしは 0 |
+| `viewports` | 追加 Seat 専用の JSON 配列。各要素に `name`、物理出力かを示す `physical`、画像寸法 `size`、`origin`、倍率 `zoom`、表示矩形 `visible` |
+| `windows` | 追加 Seat 専用。等倍矩形 `view`、グリッド寸法 `grid`、最小化を含む背面から前面順の `windows`。`rect` はアニメーションの到達点、`min` と `max` はピクセル寸法 |
 
-`windows` の応答例です。位置はアニメーションの到達点です。
+`windows` の JSON の例です。
 
 ```json
 {"view":[[0,0],[1280,720]],"grid":[16,16],"windows":[
@@ -72,25 +83,27 @@ with socket.socket(socket.AF_UNIX) as sock:
 
 ## カメラと入力
 
-カメラ操作は割り当て済みの追加 Seat で行います。`move` はポインターを移動します。ウィンドウにフォーカスする操作は `wmc move #12` です。
+カメラ操作は追加 Seat 専用です。同じ画面を見る全員に反映されます。
 
-| 要求 | 動作 |
+| 要求 | 引数と効果 |
 |---|---|
-| `view X Y` / `pan DX DY` | 等倍矩形の左下を整数の World 座標または差分で指定。グリッドに丸めた結果は `info` で確認 |
-| `zoom SCALE` | 画面中央を基準に 0.05〜20 倍。1 で等倍 |
-| `move X Y` / `motion DX DY` | 画像内の絶対位置または相対移動量。小数可。絶対位置は右端・下端を含まない |
-| `button CODE down` / `button CODE up` | evdev の 272〜287。左 272、右 273 |
-| `key CODE down` / `key CODE up` | evdev の 1〜767。A は 30。キー・ボタンとも押下と解放は対で送る |
-| `scroll DX DY` | 水平・垂直のホイール刻み数。各軸 −1000〜1000 の整数、右・下が正 |
+| `view X Y` / `pan DX DY` | 等倍矩形の左下を World の整数座標または差分で指定。グリッドに丸めた結果は `info` で確認 |
+| `zoom SCALE` | 中央を保って 0.05〜20 倍。1 で等倍 |
+| `move X Y` / `motion DX DY` | ポインターの画像内絶対位置または相対移動量。小数可。右端・下端は範囲外。差分は各軸の絶対値が 2147483647 以下 |
+| `key CODE STATE` | evdev の 1〜767（A は 30）。`STATE` は `down` と `up` を対で送る |
+| `button CODE STATE` | 同じ押下・解放指定。evdev の 272〜287（左 272、右 273） |
+| `scroll DX DY` | 各軸 −1000〜1000 の整数の刻み。右・下が正 |
 
 ## Experimental
 
-- `wmc COMMAND` は割り当て済みの追加 Seat で [WMC](../wmc.md) を実行します。ローカルパネル専用のセッション操作は拒否します。応答の JSON に移動先の World 矩形 `destination`（該当しない場合は `null`）と配置結果 `tiles`（`id` と `rect` の配列、空き領域の `id` は `null`）を返します。
-- `axial-views.sock` の `current` は手元のアクティブな画面、`open NAME` は指定画面を開きます。`create NAME WIDTHxHEIGHT` は GPU の上限内で一時 Viewport を作ります。末尾の `mcp` / `rd` は作成元のアイコン用で、入力権限を付与しません。
-- 成功時は `recvmsg` で先頭の 1 バイト `F` と `SCM_RIGHTS` の Wayland 接続 FD を受け取り、続けて `ID wl_output名 WIDTHxHEIGHT GENERATION NAME` の 1 行を読みます。この接続には対象出力だけが見えます。`ext-image-copy-capture-v1` で取得し、利用後は接続を閉じます。一時 Viewport は最後の取得・Seat 利用が終わると消えます。
-- 画像と入力先を対応させるには別途追加 Seat で `target ID GENERATION attach NAME` を送り、以降の `info`、`windows`、`viewports`、`wmc`、カメラ・入力要求にも同じ接頭辞を付けます。対象や世代が変わると拒否されます。名前だけで再接続しないでください。
-- `target ID GENERATION text JSON_STRING` は対象 Seat の有効な text-input-v3 入力欄に文字列を確定します。NUL を含まない UTF-8 で 1〜4000 バイトです。
+割り当て済みの追加 Seat から `wmc move #12` を送ると Window 12 にフォーカスします。`wmc COMMAND` は [WMC](../reference/wmc.md) 1 行を実行し、`OK` に続けて JSON を返します。`destination` は移動先の World 矩形または `null`、`tiles` は `id` と `rect` の配列です。空き領域の `id` は `null`。ローカルパネル専用操作は拒否されます。
 
-## 旧形式からの移行
+取得対象と入力先を一致させるには次の順で接続します。
 
-`api` 導入前に `windows` の WM 内部状態や `wmc` の配置計画を読んでいたクライアントは、上記の JSON に切り替えてください。`revision`・`initial_position`・`kind` などの内部フィールドは返しません。Axial 本体と MCP・RD は一緒に更新してください。
+1. `axial-views.sock` に `current`（手元のアクティブ画面）、`open NAME`、または `create NAME WIDTHxHEIGHT` を送ります。作成は GPU の上限内で一時的です。末尾に付けられる `mcp` / `rd` は作成元の表示用で、入力権限は付きません。
+2. `recvmsg` で先頭 1 バイトを受けます。`E` なら残りを読んで `ERR` として処理します。成功時は `F` と `SCM_RIGHTS` の Wayland 接続 FD、続けて `ID OUTPUT WIDTHxHEIGHT GENERATION NAME` の 1 行です。FD から見える対象の `wl_output` で [ext-image-copy-capture-v1](wayland.md) を使います。
+3. 別の追加 Seat 接続で `target ID GENERATION attach NAME` を送り、`info`、`viewports`、`windows`、`wmc`、カメラ・入力にも同じ接頭辞を付けます。ID または世代が変わると拒否されます。
+4. 文字の確定には `target ID GENERATION text "日本語"` のように JSON 文字列を一つ送ります。復号後で NUL なしの UTF-8 1〜4000 バイト。フォーカス先に有効な `text-input-v3` がない場合や IME 変換中などは失敗します。
+5. Seat を外して取得接続を閉じます。一時画面は最後の利用が終わると消えます。
+
+`api` 導入前のクライアントは `windows` と `wmc` を上記の JSON に更新してください。`revision`、`initial_position`、`kind` などの内部状態は返しません。

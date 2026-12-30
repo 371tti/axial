@@ -1,44 +1,45 @@
-# Axial ドキュメント公開計画（#133）
+# ドキュメントの編集と公開（#133）
 
-## 原稿と公開先
+[日本語](../docs/jp/index.md)と[英語](../docs/en/index.md)の Markdown が GitHub と GitHub Pages の共通原稿。日本語を先に書き、同じ変更で対訳と双方の目次を更新する。[旧版](https://github.com/371tti/axial/tree/2adacf8cf14c78ef2dd526835073623b599e1083/docs)は移行前のコミットから参照できる。
 
-- GitHub でそのまま読める Markdown を唯一の原稿にする。[更新手順](../docs/README.md#更新手順)に従い、`docs/jp/` を先に書き、同じ変更で `docs/en/` の同じパスを更新する。画像・動画は `docs/assets/` で共有する。
-- 本文には通常の見出し、相対リンク、表、コード、画像を使う。MDX、Vue コンポーネント、サイト固有の記法を執筆の前提にしない。ナビゲーション、検索、配色、動画の再生はサイト側で扱う。
-- Home から導入、操作、設定、API へ案内する。公開 URL は `/axial/jp/controls/swap/` のように言語・分野・主題で決め、英語版は `jp` を `en` に替える。章番号や設定画面での並び順は含めない。
-- [設定アプリ](../crates/axial-ui/src/pages.rs)は GitHub 上の `docs/{jp,en}/guide/settings.md#…` を直接開く。両言語のファイルと見出し ID を残し、分割した節には新しい本文へのリンクを置く。Pages 側の転送だけでは既存アプリに届かない。
+## どこに書くか
 
-## 章構成
+読者が次にすることを見出しにする。操作には結果が分かれる条件と戻し方、API には権限・引数・結果・失敗時の扱い、設計には判断の理由を書く。同じ事実は一か所に置き、他の章から該当箇所に直接リンクする。
 
-| 章 | 主な内容 |
+| 読者の目的 | 参照先 |
 |---|---|
-| Getting Started | 特徴、動作要件、インストール、初回ログイン、更新と削除 |
-| Concepts | World・Viewport・Window・Grid・Seat・Output の関係を図で説明 |
-| Controls | 修飾キー、移動とズーム、Window の移動・リサイズ・フォーカス・Swap、最大化・全画面・最小化と復元、WMC、複数 Seat |
-| Configuration | 設定画面と YAML、再読み込み、外観、モーション、配置、入力、キー割り当て、GPU と出力、アプリ、サービス、シェーダー |
-| Integrations | DMS、XWayland、IME、クリップボード、画面取得と共有、RD の接続と画質、AI と MCP の導入 |
-| Reference | CLI、WMC の構文・対象指定・配置式、設定キーの型・単位・既定値・範囲・反映時期、既定キー、環境変数、ファイル配置 |
-| API | 外部プログラム向けの接続、操作、データ形式、制約、実例。詳細は下記 |
-| Troubleshooting | ログの取り方、起動・描画・入力・アプリ・RD の症状別診断、既知の問題と回避策、不具合報告 |
-| Development | ビルドと貢献、内部設計、仕様、テスト API と検証、性能測定、最適化の記録、リリース |
+| 起動して最初の窓を開く | [はじめに](../docs/jp/getting-started/install.md) |
+| 何が共有されるか知る | [基本概念](../docs/jp/concepts/world.md) |
+| 名前で窓を呼ぶ | [操作](../docs/jp/controls/wmc.md) |
+| 設定を試して保存する | [設定](../docs/jp/configuration/settings.md) |
+| ほかのアプリや端末を接続する | [連携](../docs/jp/integrations/desktop.md) |
+| WMC の文法、キー、設定値を引く | [早見表](../docs/jp/reference/wmc.md) |
+| 外部から窓を動かす | [外部 API](../docs/jp/api/overview.md) |
+| 症状から原因を絞る | [困ったとき](../docs/jp/troubleshooting/problems.md) |
+| 実装を変えて検証する | [開発](../docs/jp/development/contributing.md) |
 
-一つの事実は一か所で定義する。たとえば WMC は Controls に実際の操作、Reference にコマンド構文、API に外部から送る要求と応答を載せる。シェーダーは Configuration に有効化手順、API に入出力、Development に描画実装を置く。ほかの章からは該当する節を参照する。
+## リンクと動画
 
-## API の粒度
+- GitHub で読める相対リンクを使う。[VitePress の設定](../docs/.vitepress/config.mjs)が `jp/controls/swap.md` を `/axial/jp/controls/swap/` に、リポジトリ内のソースを GitHub の `master` へのリンクに変換する。サイドバーの表示名は各ページの先頭の H1、順番は各言語の目次に従う。
+- [設定アプリ](../crates/axial-ui/src/pages.rs)が開く [日本語](../docs/jp/guide/settings.md)・[英語](../docs/en/guide/settings.md)の旧見出し ID を保持する。節を動かす場合はリンク先を更新する。
+- [Swap](../docs/jp/controls/swap.md) のように図から無音の MP4（1 操作 3〜6 秒）へリンクする。サイトでは図の下でループ再生し、動きを減らす設定では停止して開く。日英で同じ素材を使う。
 
-| 分野 | 記載する契約 |
-|---|---|
-| Overview | 用途別の選び方、座標系、ID と寿命、権限、バージョンと公開範囲 |
-| Control | 制御ソケット、Window・Viewport・Seat、入力と画面取得、イベント、エラー |
-| MCP | ツールごとのスキーマ、エージェント向けの使い方、操作と閲覧の違い |
-| Shader | Slang の入出力、適用箇所、座標・単位、パラメーター、アニメーション、最小例 |
-| Wayland | プロトコル対応表、個別の動作、複数 Seat、バッファ共有と同期 |
-| Remote Desktop | 接続・認証、セッション、映像と入力。内部仕様と外部に保証する範囲を明記 |
+## ビルドと検査
 
-各項目に利用条件、呼び出し形式、引数、戻り値、状態変化、失敗時の対応、実行例を載せる。実装済みと検討中を区別する。必要に応じて Rust・Python・Shell の例や通信順の図を添える。
+Node.js 24 と npm を使う。リポジトリのルートで実行する。
 
-## 試作と移行
+```sh
+cd docs
+npm ci --ignore-scripts
+npm run build
+npm run check
+npm run preview -- --port 4197
+```
 
-1. 実装開始時に `dev` から作業ブランチを切る。[VitePress](https://vuejs.github.io/vitepress/v1/guide/routing) を第一候補に、日英で Swap・設定・制御 API を試す。原稿の二重管理や独自変換の量を選定基準にする。
-2. 操作ページは目的、キーとマウス、操作前後、例外、関連項目の順にする。既存 SVG や静止画を動画にリンクし、サイトでは 1 操作 3〜6 秒程度の無音クリップを GIF のように見せる。キー表示は簡潔にし、停止操作と動きを減らす設定に対応する。
-3. GitHub と公開プレビューの両方で相対リンク・見出し・画像・動画を確認する。リポジトリ内のソースへのリンクは公開先でも GitHub を指すようにする。日英の同じページへの切り替えと日本語の部分語検索を試す。
-4. 章ごとに日英を一緒に移行する。CI で生成とリンクを検査し、[既存の同期処理](../.github/workflows/dev.yml)で `master` へ反映したコミットから GitHub Pages に公開する。生成物は原稿と別に管理する。
+検査対象は原稿の相対リンクと見出し、対訳、設定アプリのリンク、生成 HTML の参照先。更新したページは [プレビュー](http://localhost:4197/axial/) で開き、検索、言語切り替え、狭い画面での操作も確かめる。生成先 `docs/.vitepress/dist/` はコミットしない。
+
+## 公開
+
+[文書 CI](../.github/workflows/docs.yml) は `dev` への push とプルリクエストで生成・検査する。[本体 CI](../.github/workflows/dev.yml) の同期とは独立している。
+
+初回は GitHub の **Settings → Pages → Source** を **GitHub Actions** にする。同期後、**Actions → Axial documentation → Run workflow** で `master` を選ぶ。手動実行した `master` の生成・検査が成功した場合だけ Pages に公開する。

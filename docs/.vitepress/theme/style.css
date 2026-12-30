@@ -1,0 +1,40 @@
+:root {
+  --vp-c-brand-1: #1263a6;
+  --vp-c-brand-2: #0c4d84;
+  --vp-font-family-base: system-ui, sans-serif;
+}
+
+.dark {
+  --vp-c-brand-1: #86c7ff;
+  --vp-c-brand-2: #badaff;
+}
+
+.vp-doc :is(h1, h2, h3) {
+  text-wrap: balance;
+}
+
+.vp-doc :is(p, li, td) {
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+
+.vp-doc video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-block: 1rem;
+  border-radius: 10px;
+  background: #15181d;
+}
+
+.vp-doc :is(th, td) {
+  min-width: 7rem;
+}
+
+.vp-doc th {
+  text-align: start;
+}
+
+.vp-doc :is(th, td) code {
+  white-space: normal;
+}
