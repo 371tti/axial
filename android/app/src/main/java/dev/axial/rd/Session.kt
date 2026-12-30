@@ -37,7 +37,7 @@ internal class Session(private val context: Context, val pc: Pc) {
         host: String, port: Int, user: String, viewport: String?, width: Int, height: Int,
         viewOnly: Boolean, bitrate: Int, fps: Int,
     ): String?
-    private external fun post(kind: Int, x: Double, y: Double, text: String?): Boolean
+    private external fun post(kind: Int, x: Double, y: Double, factor: Double, text: String?): Boolean
 
     fun start() {
         thread(name = "Axial RD") {
@@ -102,7 +102,7 @@ internal class Session(private val context: Context, val pc: Pc) {
         else if (!closed) fail(context.getString(R.string.surface_lost))
     }
 
-    fun input(kind: Int, x: Double, y: Double) = send(kind, x, y)
+    fun input(kind: Int, x: Double, y: Double, factor: Double) = send(kind, x, y, factor)
 
     fun commit(text: String) {
         if ('\u0000' in text || text.toByteArray().size !in 1..4000) {
@@ -116,12 +116,18 @@ internal class Session(private val context: Context, val pc: Pc) {
         notice(context.getString(R.string.viewer_text_rejected, reason))
     }
 
+    private fun gestureRejected(reason: String) {
+        notice(context.getString(R.string.viewer_gesture_rejected, reason))
+    }
+
     private fun notice(message: String) {
         main.post { if (!closed) Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
     }
 
-    @Synchronized private fun send(kind: Int, x: Double = 0.0, y: Double = 0.0, text: String? = null) {
-        if (!closed && sender != 0L && !post(kind, x, y, text)) {
+    @Synchronized private fun send(
+        kind: Int, x: Double = 0.0, y: Double = 0.0, factor: Double = 1.0, text: String? = null,
+    ) {
+        if (!closed && sender != 0L && !post(kind, x, y, factor, text)) {
             fail(context.getString(R.string.queue_full))
         }
     }
@@ -138,7 +144,7 @@ internal class Session(private val context: Context, val pc: Pc) {
     @Synchronized fun close() {
         if (closed) return
         closed = true
-        if (sender != 0L) post(6, 0.0, 0.0, null)
+        if (sender != 0L) post(6, 0.0, 0.0, 1.0, null)
         video?.close()
         video = null
     }

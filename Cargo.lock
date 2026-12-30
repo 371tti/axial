@@ -607,6 +607,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "axial-desktop",
+ "axial-management",
  "axial-rd",
  "clap",
  "dirs",

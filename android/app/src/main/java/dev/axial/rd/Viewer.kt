@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FitScreen
@@ -57,14 +58,14 @@ fun Viewer(
     height: Int,
     viewOnly: Boolean,
     onSurface: (VideoSurface?) -> Unit,
-    input: (Int, Double, Double) -> Unit,
+    input: (Int, Double, Double, Double) -> Unit,
     commit: (String) -> Unit,
     disconnect: () -> Unit,
 ) {
     val send by rememberUpdatedState(input)
     val surface by rememberUpdatedState(onSurface)
     val remote = remember(viewOnly) {
-        if (viewOnly) null else RemoteInput { type, a, b -> send(type, a, b) }
+        if (viewOnly) null else RemoteInput { type, a, b, factor -> send(type, a, b, factor) }
     }
     val focus = remember { FocusRequester() }
     var display by remember { mutableStateOf<DesktopView?>(null) }
@@ -72,15 +73,15 @@ fun Viewer(
     var expanded by remember { mutableStateOf(true) }
     var help by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf(false) }
-    var camera by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(InputMode.TOUCHPAD) }
 
     fun closeKeyboard() {
         remote?.clearModifiers()
         keyboard = false
     }
 
-    BackHandler(enabled = keyboard || camera) {
-        if (keyboard) closeKeyboard() else camera = false
+    BackHandler(enabled = keyboard || mode != InputMode.TOUCHPAD) {
+        if (keyboard) closeKeyboard() else mode = InputMode.TOUCHPAD
     }
     Column(
         Modifier.fillMaxSize().background(Color.Black).imePadding()
@@ -94,12 +95,12 @@ fun Viewer(
                         .also { display = it }
                 },
                 modifier = Modifier.fillMaxSize(),
-                update = { it.cameraMode = camera },
+                update = { it.mode = mode },
             )
 
             if (remote != null && !keyboard) {
-                ViewportControls(
-                    camera, { camera = !camera }, remote,
+                ModeControls(
+                    mode, { mode = it },
                     Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 10.dp),
                 )
             }
@@ -126,13 +127,18 @@ fun Viewer(
                             }
                             if (remote != null) {
                                 FilledTonalIconButton(onClick = {
-                                    camera = false
+                                    mode = InputMode.TOUCHPAD
                                     keyboard = true
                                 }) {
                                     Icon(Icons.Rounded.Keyboard, stringResource(R.string.viewer_keyboard))
                                 }
                             } else {
                                 Icon(Icons.Rounded.Visibility, stringResource(R.string.viewer_view_only))
+                            }
+                            if (mode == InputMode.VIEWPORT && remote != null) {
+                                IconButton(onClick = { display?.home() }) {
+                                    Icon(Icons.Rounded.CenterFocusStrong, stringResource(R.string.viewer_home))
+                                }
                             }
                             if (zoomed) {
                                 IconButton(onClick = { display?.fit() }) {
@@ -165,14 +171,20 @@ fun Viewer(
             title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                    val mode = if (viewOnly) R.string.viewer_view_only else R.string.viewer_interactive
+                    val modeLabel = when {
+                        viewOnly -> stringResource(R.string.viewer_view_only)
+                        mode == InputMode.VIEWPORT -> "Viewport"
+                        mode == InputMode.WINDOW -> "Window"
+                        else -> stringResource(R.string.viewer_interactive)
+                    }
                     Text(
-                        "${width} × ${height}  ·  AV1  ·  ${stringResource(mode)}",
+                        "${width} × ${height}  ·  AV1  ·  $modeLabel",
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.titleSmall,
                     )
                     if (!viewOnly) {
                         Text(stringResource(R.string.viewer_camera_help))
+                        Text(stringResource(R.string.viewer_window_help))
                         Text(stringResource(R.string.viewer_gestures))
                     }
                     Text(stringResource(R.string.viewer_zoom))

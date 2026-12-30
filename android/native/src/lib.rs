@@ -31,6 +31,7 @@ pub extern "system" fn Java_dev_axial_rd_Session_post(
     kind: i32,
     x: f64,
     y: f64,
+    factor: f64,
     text: JString,
 ) -> bool {
     jni.with_env(|env| -> jni::errors::Result<bool> {
@@ -60,12 +61,15 @@ pub extern "system" fn Java_dev_axial_rd_Session_post(
             5 => Command::Password(text.try_to_string(env)?),
             7 => Command::Choose(x as usize),
             8 => Command::Input(Control::Text(text.try_to_string(env)?)),
-            9 => Command::Input(Control::Pan {
-                columns: x as i16,
-                rows: y as i16,
-            }),
-            10 => Command::Input(Control::Zoom { factor: x }),
+            9 => Command::Input(Control::BeginViewport { at: [x, y] }),
+            10 => Command::Input(Control::BeginWindow { at: [x, y] }),
             11 => Command::Input(Control::Home),
+            12 => Command::Input(Control::Transform {
+                delta: [x, y],
+                factor,
+            }),
+            13 => Command::Input(Control::ResizeWindow { delta: [x, y] }),
+            14 => Command::Input(Control::EndGesture),
             _ => return Ok(false),
         };
         Ok(sender
@@ -249,6 +253,12 @@ fn run(
                         Reply::TextRejected(reason) => {
                             let reason = env.new_string(reason)?.auto();
                             env.call_method(session, jni_str!("textRejected"), jni_sig!("(Ljava/lang/String;)V"),
+                                &[JValue::Object(&reason)])?;
+                            break;
+                        }
+                        Reply::GestureRejected(reason) => {
+                            let reason = env.new_string(reason)?.auto();
+                            env.call_method(session, jni_str!("gestureRejected"), jni_sig!("(Ljava/lang/String;)V"),
                                 &[JValue::Object(&reason)])?;
                             break;
                         }
