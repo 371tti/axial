@@ -10,13 +10,11 @@ import tarfile
 import tomllib
 from pathlib import Path
 
+WORKSPACE = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
-
-
-def package_version():
-    return tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 
 
 def number(version):
@@ -26,7 +24,7 @@ def number(version):
 
 
 def release_version():
-    version = package_version()
+    version = WORKSPACE["package"]["version"]
     current = number(version)
     releases = subprocess.check_output(
         ["gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100",
@@ -48,7 +46,8 @@ def stage(version, out, *, local=False):
     archive = out / f"axial-{version}.tar.gz"
     inputs = ["Cargo.toml", "Cargo.lock", "LICENSE", "src",
               "packaging/cargo.py", "packaging/patches",
-              "crates", "session", "images", "third_party", "THIRD_PARTY.md", "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
+              *WORKSPACE["members"], "session", "images", "third_party", "THIRD_PARTY.md",
+              "config.yaml", "rd.yaml", "wmc.yaml", "examples"]
     if local:
         # Include local edits without requiring a Git checkout or a published tag.
         with tarfile.open(archive, "w:gz") as tar:
@@ -82,7 +81,7 @@ if __name__ == "__main__":
         if version := release_version():
             print(f"version={version}")
     elif sys.argv[1:2] == ["local"]:
-        version = package_version()
+        version = WORKSPACE["package"]["version"]
         number(version)
         stage(version, Path(sys.argv[2]), local=True)
     else:

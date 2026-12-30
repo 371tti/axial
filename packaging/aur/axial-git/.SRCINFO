@@ -38,6 +38,7 @@ pkgbase = axial-git
 	optdepends = slurp: interactive region selection in the screenshot portal
 	optdepends = wireplumber: volume keys via wpctl
 	optdepends = xorg-xwayland: X11 application support
+	optdepends = xdg-desktop-portal: application global shortcuts
 	optdepends = xdg-desktop-portal-gtk: desktop portals
 	optdepends = xdg-desktop-portal-wlr: screen sharing and screenshots
 	optdepends = xdg-utils: open the project link from Axial Info

@@ -28,6 +28,9 @@ jobs:
             pacman -Syu --needed --noconfirm base-devel "${depends[@]}" "${makedepends[@]}"
             export CARGO_TARGET_DIR=/tmp/target CARGO_PROFILE_DEV_DEBUG=0
             python3 packaging/cargo.py build --locked --workspace --bins
+            python3 packaging/release.py local /tmp/dist
+            tar -xzf /tmp/dist/axial-*.tar.gz -C /tmp/dist
+            (cd /tmp/dist/axial && cargo metadata --locked --no-deps --format-version 1 >/dev/null)
             python3 packaging/cargo.py test --locked --workspace
             "$CARGO_TARGET_DIR/debug/axial" --check-config --config config.yaml
             "$CARGO_TARGET_DIR/debug/axial-ui" --help >/dev/null
