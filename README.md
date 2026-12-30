@@ -4,17 +4,30 @@
   <img src="images/axial-description.svg" width="720" alt="A Wayland compositor for Linux with an infinite desktop you can pan and zoom.">
 </p>
 
-[日本語の目次](docs/jp/index.md) · [English documentation](docs/en/index.md) · [操作動画 / Controls (47 s)](docs/assets/axial-controls.mp4)
+> [!NOTE]
+> 複数の GPU を使う構成は実機未確認です。
 
-Axial は Linux 向けの Vulkan ベースの Wayland コンポジターです。一枚の平面にウィンドウを並べ、カメラを動かして作業場所を切り替えます。[複数のカメラと入力](docs/jp/concepts/world.md)を使えば、手元の画面を動かさずに [別の端末](docs/jp/integrations/rd.md)や [AI](docs/jp/integrations/mcp.md) から同じデスクトップを操作できます。
+二次元のgrid空間に自由にウィンドウを並べて、カメラを動かして使う Linux 向けの Vulkan ベースの Wayland コンポジタです。
 
-## 始める
+remote desktop、headless, computer use MCP, vulkan renderer, custom shader を提供し、viewport と seat を土台にしたスケーラブルで美しい設計です。(たぶん)
 
-[インストールと初回ログイン](docs/jp/getting-started/install.md) → [移動とズーム](docs/jp/controls/windows.md) → [設定](docs/jp/configuration/settings.md) · [キー早見表](docs/jp/reference/keys.md)
+Quickshell ベースの **Dux Modular Shell（DMS）** と一緒にインストールできます。
 
-Arch Linux / CachyOS では [リリース版](https://github.com/371tti/axial/releases/latest)のインストーラーで [DMS](docs/jp/integrations/desktop.md) も選べます。複数 GPU からの同時出力は実機未確認です。
+**[AUR](https://aur.archlinux.org/packages/axial-git)**（@akku1139 さんが登録してくれました！PKGBUILDの更新がされていない場合はreleaseのスクリプトを利用してください。）
 
-[AUR の axial-git](https://aur.archlinux.org/packages/axial-git) は `paru -S axial-git` で導入できます。登録は [@akku1139](https://github.com/akku1139) さん。PKGBUILD の更新が追いついていない場合はリリース版を使ってください。
+```sh
+paru -S axial-git
+```
+
+先に `rustup install stable` の実行が必要かもしれません。
+
+<br>
+
+<p align="center">
+  <a href="docs/README.md">ドキュメント / Documentation</a>
+  ·
+  <a href="docs/assets/axial-controls.mp4">操作ガイド / Window controls (47s)</a>
+</p>
 
 [![Axial の操作デモ。Swap、ズーム、グリッド移動、WMC の move と call（18秒）](docs/assets/axial-demo.gif)](docs/assets/axial-demo.mp4)
 
