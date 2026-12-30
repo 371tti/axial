@@ -4,7 +4,7 @@
 
 To swap browser A on the left with terminal B on the right, left-click A and press **Mod + Ctrl + Shift + →**. Mod defaults to Super. If there’s a gap, the first press closes it. Press again when the edges touch.
 
-[▶ Swap two adjacent windows](../../assets/swap.mp4)
+[Swap two adjacent windows](../../assets/swap.mp4)
 
 ![Approach, swap with one or two neighbors, align edges or meet at a corner](../../assets/window-swap.svg)
 

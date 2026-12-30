@@ -2,7 +2,11 @@
 
 [インストール](getting-started/install.md) → [ウィンドウ操作](controls/windows.md) → [設定画面](configuration/settings.md)
 
-既定の Mod キーは Super です。ウィンドウが見つからない場合は [Mod + M](controls/wmc.md) で検索できます。画面が映らない場合は[トラブルシューティング](troubleshooting/problems.md)をご覧ください。
+既定の Mod キーは Super です。**Mod + Ctrl + Alt + 矢印** で隣の窓を選ぶと、画面外の窓までカメラが移動します。名前で探すには [Mod + M](controls/wmc.md) を使います。
+
+[画面外の窓への移動と配置（18 秒）](../assets/axial-demo.mp4)
+
+画面が映らない場合は[トラブルシューティング](troubleshooting/problems.md)をご覧ください。
 
 ## 基本概念と操作
 

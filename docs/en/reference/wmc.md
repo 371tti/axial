@@ -21,6 +21,8 @@ Text matches ignore case and rank exact matches first, then prefixes, substrings
 
 `call` keeps the camera still, restores selected windows to normal, raises them in written order and focuses the last. You can move each independently afterward.
 
+![Move, call and horizontal or vertical splits](../../assets/window-wmc.svg)
+
 ```text
 call #12
 call #12 | #24

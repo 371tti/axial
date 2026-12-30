@@ -31,10 +31,12 @@ bash ./install.sh
 
 1. ログイン画面で **Axial** を選びます。**Super + Enter** で端末を開きます。Super は通常 Windows ロゴのキーです。
 2. **Super** だけを押してマウスを動かします。薄い枠が次に映る範囲です。離すとその位置に戻って等倍になります。
-3. 端末を見失ったら **Super + M** → `alac` → **Tab** → **Enter** の順に入力すると、端末のある場所に移ります。
+3. **Super + Ctrl + Alt + 矢印** で隣の窓を選びます。画面外ならカメラが追いかけます。端末を見失ったら **Super + M** → `alac` → **Tab** → **Enter** の順に入力すると、端末のある場所に移ります。
 4. **Super + /** → `settings` → **Enter** で[設定](../configuration/settings.md)を開きます。キーボードの既定は日本語配列です。
 
-[操作動画（47秒）](../../assets/axial-controls.mp4) · [カメラとウィンドウ](../controls/windows.md) · [ログイン前から RD を使う](../integrations/greeter.md)
+[カメラの移動とウィンドウの操作（47 秒）](../../assets/axial-controls.mp4)
+
+[操作別の手順](../controls/windows.md) · [ログイン前から RD を使う](../integrations/greeter.md)
 
 ## 更新と削除
 

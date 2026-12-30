@@ -1,31 +1,31 @@
 # Window search and layout with WMC
 
-[Contents](../index.md) · [Commands](../reference/wmc.md) · [Editing keys](../reference/keys.md)
+[Contents](../index.md) · [Commands](../reference/wmc.md) · [Editing keys](../reference/keys.md#in-the-palette)
 
-| Keys (Mod defaults to Super) | Initial text | Action |
-|---|---|---|
-| Mod + M | `move` | [▶ Move the camera to a window](../../assets/move.mp4) |
-| Mod + C | `call` | [▶ Bring a window here](../../assets/call.mp4) |
-| Mod + / | Empty | Choose a command |
+**Mod + /** opens an empty command field. Mod defaults to Super.
 
 ## Search and confirmation
 
-Press **Mod + M** → `ala` → **Tab** → **Enter** to go to Alacritty. Start with **Mod + C** to bring Alacritty here instead. Use [`title:` or `pid:`](../reference/wmc.md#find-a-target) to distinguish similar names.
+- Press **Mod + M** → `ala` → **Tab** → **Enter** to move the camera just far enough to see Alacritty (`move`).
+- Start with **Mod + C** to keep the camera in place and bring Alacritty here, filling the view (`call`).
 
-- **Tab / Shift + Tab** cycle forward and backward. With **↑ ↓**, press **Enter** once to insert the selection and again to execute. Clicking a candidate also inserts it.
-- **Esc** clears the selection or closes the palette without applying. During IME composition **Enter** commits only the text.
+[Go to a window](../../assets/move.mp4) [Bring a window here](../../assets/call.mp4)
 
-![Move, call and horizontal or vertical splits](../../assets/window-wmc.svg)
+**Tab / Shift + Tab** cycle forward and backward through matches. Use [`title:` or `pid:`](../reference/wmc.md#find-a-target) to distinguish windows with the same name. If you select with **↑ ↓**, press **Enter** once to insert the selection and again to run the command. Clicking a match also inserts it.
+
+Typing `(` or `"` inserts a pair or wraps selected text. **Esc** clears the selection or closes the palette without running the command. During IME composition, **Enter** commits only the text.
 
 ## Horizontal and vertical splits
 
-[▶ Side by side](../../assets/split.mp4) Open Chromium and Alacritty. Press **Mod + C** → `chr` → **Tab** → `|` → `ala` → **Tab**. Press **Enter** when Chromium appears on the left and Alacritty on the right. Review the preview again if the layout changes.
+Open Chromium and Alacritty. Press **Mod + C** → `chr` → **Tab** → `|` → `ala` → **Tab**. Press **Enter** when Chromium appears on the left and Alacritty on the right. Replace `|` with `/` for Chromium below Alacritty.
 
-![Side-by-side preview with column and row counts](../../assets/screenshots/layout-preview.png)
+[Arrange side by side](../../assets/split.mp4) [Stack vertically](../../assets/vertical.mp4)
 
-[▶ Stacked](../../assets/vertical.mp4) Replace `|` with `/` for Chromium below Alacritty. [Layout expressions](../reference/wmc.md#layout-expressions) also support gaps and overlaps.
+The preview shows column and row counts. Review it again if the layout changes before you confirm. [Layout expressions](../reference/wmc.md#layout-expressions) also support gaps and overlaps.
 
 ## History and inspection
 
-- [▶ Recall a command](../../assets/history.mp4) Press **Mod + /** → **↑** to edit the last command. History belongs to each seat. Closing a window removes entries that reference it. Typing `(` or `"` inserts a pair or surrounds selected text.
-- [▶ Window details](../../assets/info.mp4) Open **Mod + /**. Use `info chr` → **Tab** → **Enter** to inspect Chromium, or `info stats` → **Enter** for [frame statistics](../development/performance.md). **Enter** refreshes the values. **Esc** returns to editing.
+- Press **Mod + /** → **↑** to edit the last command. History belongs to each seat. Closing a window removes entries that reference it.
+- Open **Mod + /**. Use `info chr` → **Tab** → **Enter** to inspect Chromium, or `info stats` → **Enter** for [frame statistics](../development/performance.md). **Enter** refreshes the values. **Esc** returns to editing.
+
+[Recall the last command](../../assets/history.mp4) [Inspect a window](../../assets/info.mp4)

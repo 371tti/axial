@@ -31,10 +31,12 @@ Run the script as a regular user. The release installer looks for the matching p
 
 1. Choose **Axial** at login. Press **Super + Enter** to open a terminal. Super usually carries a Windows logo.
 2. Hold **Super** and move the mouse without pressing a button. The pale frame marks the next view. Release to return to 1:1 there.
-3. Lost the terminal? Press **Super + M**, type `alac`, then **Tab** and **Enter** to go to it.
+3. Use **Super + Ctrl + Alt + Arrow** to select the next window. The camera follows if it is offscreen. Lost the terminal? Press **Super + M**, type `alac`, then **Tab** and **Enter** to go to it.
 4. Press **Super + /**, type `settings` and press **Enter** to open [Settings](../configuration/settings.md). The default keyboard layout is Japanese.
 
-[Watch the controls (47 s)](../../assets/axial-controls.mp4) · [Camera and windows](../controls/windows.md) · [RD before login](../integrations/greeter.md)
+[Move the camera and manage windows (47 s)](../../assets/axial-controls.mp4)
+
+[Step-by-step controls](../controls/windows.md) · [RD before login](../integrations/greeter.md)
 
 ## Update or remove
 

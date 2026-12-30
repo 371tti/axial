@@ -51,6 +51,31 @@ function tableLabels(md) {
   })
 }
 
+// A paragraph of video links remains usable in GitHub's Markdown viewer.
+function videoRows(md) {
+  md.core.ruler.after('axial-paths', 'axial-videos', ({ tokens }) => {
+    for (const [i, block] of tokens.entries()) {
+      if (block.type !== 'inline' || tokens[i - 1]?.type !== 'paragraph_open') continue
+      if (!block.children[0]?.attrGet('href')?.endsWith('.mp4')) continue
+
+      const clips = []
+      const parts = block.children.filter(t => t.type !== 'softbreak' && !(t.type === 'text' && !t.content.trim()))
+      for (let j = 0; j < parts.length; j += 3) {
+        const name = parts[j].attrGet('href')?.match(/^\/([\w-]+)\.mp4$/)?.[1]
+        if (!name || parts[j + 1]?.type !== 'text' || parts[j + 2]?.type !== 'link_close')
+          throw new Error('Expected only labeled video links in: ' + block.content)
+        const label = md.utils.escapeHtml(parts[j + 1].content)
+        clips.push(`<figure><figcaption>${label}</figcaption>` +
+          `<video controls muted playsinline preload="none" aria-label="${label}" ` +
+          `poster="/posters/${name}.webp" src="/${name}.mp4"></video></figure>`)
+      }
+      tokens[i - 1].hidden = tokens[i + 1].hidden = true
+      block.type = 'html_block'
+      block.content = `<div class="video-row">${clips.join('')}</div>`
+    }
+  })
+}
+
 // Resolve each source link before VitePress adds the extra directory for its clean URL.
 function links(md) {
   tableLabels(md)
@@ -75,6 +100,7 @@ function links(md) {
       }
     }
   })
+  videoRows(md)
 }
 
 export default defineConfig({

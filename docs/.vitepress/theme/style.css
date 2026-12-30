@@ -18,53 +18,70 @@
   overflow-wrap: anywhere;
 }
 
-.vp-doc a[href$=".mp4"][aria-expanded] {
-  display: inline-block;
-  min-height: 28px;
-  padding-inline: 0.3em;
-  border-radius: 5px;
-  font-size: 0.9em;
-  font-weight: 600;
-  text-decoration: none;
+.video-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 16px;
+  margin-block: 1rem 1.5rem;
+  align-items: end;
 }
 
-.vp-doc a[href$=".mp4"][aria-expanded="true"],
-.vp-doc a[href$=".mp4"][aria-expanded]:hover {
-  background: var(--vp-c-brand-soft);
-}
-
-.operation-player {
-  display: block;
+.video-row figure {
+  --controls: 72px;
+  --frame: min(56.25cqi, 60svh);
+  position: relative;
   container-type: inline-size;
-  margin-block: 0.6rem;
-  scroll-margin-block: calc(var(--vp-nav-height) + 3rem) 1rem;
-  text-align: end;
+  margin: 0;
 }
 
-.operation-player button {
-  min-height: 40px;
-  padding-inline: 0.8rem;
-  color: var(--vp-c-brand-1);
+.video-row figcaption {
+  margin-bottom: 6px;
+  font-size: 0.9rem;
   font-weight: 600;
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 
-.vp-doc a[href$=".mp4"][aria-expanded]:focus-visible,
-.operation-player :focus-visible {
+.video-row button {
+  position: absolute;
+  inset: auto 0 var(--controls);
+  width: 100%;
+  height: var(--frame);
+  border-radius: 10px 10px 0 0;
+  cursor: pointer;
+}
+
+.video-row button::before {
+  content: '';
+  display: block;
+  margin: auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #eff6ffed url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23103857' d='M7 4v16l13-8z'/%3E%3C/svg%3E") center / 28px no-repeat;
+  box-shadow: 0 1px 12px #0005;
+}
+
+.video-row button:is(:hover, :focus-visible)::before {
+  background-color: white;
+}
+
+.video-row :focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
 
-.operation-player video {
+.video-row video {
   display: block;
   width: 100%;
   /* Leave the lower-right key legend clear of the native playback controls. */
-  height: calc(min(56.25cqi, 60svh) + 72px);
+  height: calc(var(--frame) + var(--controls));
   object-position: top center;
   border-radius: 10px;
   background: #15181d;
 }
 
-.operation-player video:fullscreen {
+.video-row video:fullscreen {
   height: 100%;
   object-position: center;
 }

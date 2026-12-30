@@ -2,9 +2,9 @@
 # Run from the repository root. All user state belongs to this take.
 set -euo pipefail
 case "$3" in
-    all|keys|visible|mouse|state|wmc|demo) hz=60 ;;
-    # Read back at 60 fps even when the two MCP clients request frames between ticks.
-    mcp|live) hz=120 ;;
+    all|keys|visible|mouse|state|wmc) hz=60 ;;
+    # Allow a second refresh between 60 fps captures during the multi-app demos.
+    demo|mcp|live) hz=120 ;;
     *) echo "Unknown scene: $3" >&2; exit 2 ;;
 esac
 bin=$(realpath "$1")

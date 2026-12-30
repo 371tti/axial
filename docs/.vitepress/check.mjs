@@ -78,7 +78,8 @@ for (const [file, text] of html) {
     if (!text.split('<main', 1)[0].includes(`href="${other}"`))
       errors.add(`${file}: missing language menu link to ${other}`)
   }
-  for (const [, href] of text.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+  if (/\shref="[^"]+\.mp4"/.test(text)) errors.add(`${file}: video link must be in its own paragraph`)
+  for (const [, href] of text.matchAll(/\s(?:href|src|poster)="([^"]+)"/g)) {
     const url = new URL(href, current)
     const hash = decodeURIComponent(url.hash.slice(1))
     const repo = url.href.match(/^https:\/\/github\.com\/371tti\/axial\/(blob|tree)\/master\/([^?#]+)/)

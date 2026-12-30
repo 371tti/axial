@@ -1,6 +1,8 @@
 # Axial
 
-[日本語の目次](jp/index.md) · [English contents](en/index.md) · [操作動画 / Watch the controls (47 s)](assets/axial-controls.mp4)
+[日本語の目次](jp/index.md) · [English contents](en/index.md)
+
+[ウィンドウ操作 / Window controls (47 s)](assets/axial-controls.mp4)
 
 | 日本語 | English |
 |---|---|

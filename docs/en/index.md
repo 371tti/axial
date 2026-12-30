@@ -2,7 +2,11 @@
 
 [Install](getting-started/install.md) → [Window controls](controls/windows.md) → [Settings](configuration/settings.md)
 
-Mod defaults to Super. Press [Mod + M](controls/wmc.md) to find a window. For a blank screen, see [troubleshooting](troubleshooting/problems.md).
+Mod defaults to Super. **Mod + Ctrl + Alt + Arrow** focuses the next window. If it is offscreen, the camera follows. Press [Mod + M](controls/wmc.md) to search by name.
+
+[Moving to an offscreen window and arranging windows (18 s)](../assets/axial-demo.mp4)
+
+For a blank screen, see [troubleshooting](troubleshooting/problems.md).
 
 ## Concepts and controls
 

@@ -16,7 +16,7 @@ Left-click the [window to control](../controls/windows.md). Modifiers must match
 | Mod + Ctrl + Shift | Approach, [swap](../controls/swap.md) or align corners | — |
 | Mod + Alt | Resize to the next grid line | Resize in cells |
 | Mod + Alt + Shift | Resize to the next boundary | — |
-| Mod + Ctrl + Alt | Focus in that direction | Carry and resize the window |
+| Mod + Ctrl + Alt | Focus the next window and [follow it if it is offscreen](../controls/windows.md) | Carry and resize the window |
 | Mod + Ctrl + Alt + Shift | Skip fully hidden windows when focusing | — |
 
 - Hold **Mod** to zoom out to 90% by default. Use the vertical wheel to zoom with any of the four combinations that omit Shift. **Mod + PageUp / Mod + PageDown** zooms in or out around the center. **Mod + 0** resets position only. Zoom returns to 1:1 when the last seat holding Mod on that Viewport releases it.

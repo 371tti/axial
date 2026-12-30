@@ -3,6 +3,7 @@
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+from subprocess import run
 from threading import Thread
 from time import sleep
 
@@ -15,7 +16,7 @@ KEY = {c: n for first, row in [(16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcv
 KEY.update({" ": 57, "/": 53, "0": 11})
 
 
-def desktop(a, desk, launch, terminal, editor, mosaic):
+def desktop(a, desk, launch, terminal, editor, demo):
     projects = Path.home() / "Projects"
     server = a.resources.enter_context(HTTPServer(
         ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=projects)))
@@ -31,7 +32,7 @@ def desktop(a, desk, launch, terminal, editor, mosaic):
     for name in ["Design", "Documents", "Downloads", "Pictures", "Music", "Videos", "Sources"]:
         (Path.home() / name).mkdir()
     launch("nautilus", "--new-window", str(Path.home()))
-    if mosaic:
+    if demo:
         launch("axial-ui", "settings", "--config", a.config)
         (projects / "btop.conf").write_text(
             'shown_boxes = "cpu mem"\nshow_disks = false\nclock_format = ""\ntheme_background = false\n')
@@ -40,11 +41,15 @@ def desktop(a, desk, launch, terminal, editor, mosaic):
         launch(*terminal, "--class", "Source", "-T", "Vim", "-o", "font.size=13",
                "-e", *editor, "axial_socket.py", cwd=projects)
         launch(*browser, "--new-window", base + "social-preview.png")
-        for n, x, y, w, h in [(4, 10, 10, 12, 8), (5, -4, 10, 12, 6),
-                               (6, 7, -9, 13, 7), (7, 18, 0, 16, 8)]:
-            desk.wmc(f"resize #{n} {w} {h}")
-            desk.wmc(f"place #{n} {x * 120} {y * 135}")
-    desk.wmc("place #3 -1200 0" if mosaic else "place #3 1920 0")
+        for n, x, width in [(5, -24, 12), (6, -12, 12), (4, 24, 10), (7, 34, 16)]:
+            desk.wmc(f"resize #{n} {width} 8")
+            desk.wmc(f"place #{n} {x * 120} 0")
+        (a.runtime / "dim.css").write_text("svg { opacity: 0.26; }")
+        wallpaper = a.runtime / "background.png"
+        run(["rsvg-convert", "-w", "1920", "-h", "1080", "-b", "#090e1c",
+             "-s", a.runtime / "dim.css", "-o", wallpaper, projects / "dawn.svg"], check=True)
+        a.launch("swaybg", "-i", wallpaper, "-m", "fill")
+    desk.wmc("place #3 1920 0")
     desk.wmc("call #1 | #2")
     desk.command("view -9600 0")
     print(desk.windows())
@@ -123,16 +128,17 @@ def hero(seat):
     t.hold(.54, 6.65)
     t.at(1.05, t.tap, CTRL, SHIFT, RIGHT)
     t.label(.27, 2.09, "Swap", "Super + Ctrl + Shift + →")
-    for i in range(6):
-        t.at(2.36 + i * .17, seat.command, "scroll 0 1")
-    t.label(2.12, 3.89, "Zoom out", "Super + Wheel ↓")
-    for i in range(18):
-        t.at(4.08 + i * .112, t.tap, RIGHT)
-    t.label(3.92, 6.79, "Pan", "Super + →")
-    t.at(7.3, check_view, seat, 2160, 1)
+    for i in range(8):
+        t.at(2.29 + i * .13, seat.command, "scroll 0 1")
+    t.label(2.12, 3.65, "Zoom out", "Super + Wheel ↓")
+    t.label(3.69, 6.82, "Focus", "Super + Ctrl + Alt + →  × 3")
+    for when, x, window in [(4.04, 960, 3), (4.85, 2160, 4), (5.66, 4080, 7)]:
+        t.at(when, t.tap, CTRL, ALT, RIGHT)
+        t.at(when + .58, check_view, seat, x, window)
+    t.at(7.25, check_view, seat, 4080, 7)
     t.palette(7.80, "move", "conf", 2.50)
     t.at(11.1, check_view, seat, 0, 2)
-    t.palette(11.79, "call", "chr |conf", 4.32)
+    t.palette(11.79, "call", "dawn |conf", 4.32)
     t.shoot("axial-demo", 18)
 
 
@@ -176,7 +182,17 @@ def guides(seat, desk, scene):
         keyboard("pan", "Pan")
         keyboard("carry", "Carry", CTRL)
         keyboard("resize", "Resize", ALT)
-        keyboard("focus", "Focus", CTRL, ALT)
+
+        reset()
+        t = Take(seat)
+        t.hold(.55, 3.14, CTRL, ALT)
+        t.label(.28, 3.51, "Focus", "Super + Ctrl + Alt + →  × 2")
+        t.at(1.12, t.tap, RIGHT)
+        t.at(1.82, check_view, seat, 0, 2)
+        t.at(2.17, t.tap, RIGHT)
+        t.shoot("focus", 4)
+        check_view(seat, 960, 3)
+
         keyboard("edge", "Pan to edge", SHIFT)
         keyboard("resize-edge", "Resize to edge", ALT, SHIFT)
 
