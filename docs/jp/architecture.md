@@ -80,9 +80,9 @@ Desktop Surface Texture ┘                                              └─ 
 
 ## ログインセッション
 
-[greetd](https://man.archlinux.org/man/greetd.5.en) が認証とユーザー切り替えを管理する。[ログイン画面](guide/greeter.md)は専用 UID の Axial が起動し、UI が直接 greetd と通信する。Runtime は UI が終了するとログイン用 RD を回収し、KMS を解放して終了する。greetd が利用者のセッションを別プロセスで起動する。World、Seat、接続、設定は引き継がない。
+[greetd](https://man.archlinux.org/man/greetd.5.en) が認証とユーザー切り替えを管理する。[ログイン画面](guide/greeter.md)は専用 UID の Axial が起動し、UI が直接 greetd と通信する。[ログインセッション](../../src/runtime/greeter.rs)が UI と RD の子プロセスを直接所有する。通常のアプリの起動管理と設定の再読み込みはデスクトップでのみ行う。UI が異常終了した場合も、Runtime は提出済みの描画の完了を待ってから RD を回収し、KMS を解放する。greetd が利用者のセッションを別プロセスで起動する。World、Seat、接続、設定は引き継がない。
 
-ログイン用 RD では Runtime が入力元の交代を管理する。最初の物理キー・ボタンを渡す前に配信を止め、操作した RD が切断されたらその UI を終了する。RD サーバーが閲覧を含む 1 配信の上限を管理し、Runtime は接続元の PID と対象 Viewport の世代を検証する。
+ログイン用 RD では Runtime が入力元の交代を管理する。最初の物理キー・ボタンを渡す前に配信を止め、操作した RD が切断されたらその UI を終了する。RD サーバーが閲覧を含む 1 配信の上限を管理し、Runtime は接続元の PID と対象 Viewport の世代を検証する。VT 休止時には RD を止め、キューに残った入力の権限も失効させる。
 
 ## 設定の再読み込み
 

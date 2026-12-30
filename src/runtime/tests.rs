@@ -80,7 +80,7 @@ use axial_core::{
 };
 
 #[derive(Default)]
-struct FixedLayout {
+pub(super) struct FixedLayout {
     closed: Option<crate::WindowSnapshot>,
     activations: usize,
     relative_motion: Option<[f64; 2]>,
@@ -602,7 +602,7 @@ fn virtual_keyboard(
     Ok((peer.conn, manager.create_virtual_keyboard(&seat, &qh, ())))
 }
 
-fn physical_runtime() -> Result<Runtime<FixedLayout>> {
+pub(super) fn physical_runtime() -> Result<Runtime<FixedLayout>> {
     let size = [MODE.width, MODE.height];
     Runtime::new(
         FixedLayout::default(),

@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[derive(Args)]
-pub(super) struct Greeter {
+pub(super) struct GreeterArgs {
     /// Listen for authenticated RD connections to the login screen (disabled by default)
     #[arg(long, value_name = "IP")]
     rd: Option<IpAddr>,
@@ -42,7 +42,7 @@ pub(super) struct Greeter {
     command: Vec<OsString>,
 }
 
-impl Greeter {
+impl GreeterArgs {
     pub fn run(self) -> Result<()> {
         let uid = nix::unistd::geteuid();
         if uid.is_root() {
@@ -79,7 +79,6 @@ impl Greeter {
             ..Default::default()
         };
         let mut options = Options {
-            greeter: true,
             command: self.command,
             output: self.output.map(OutputConfig::new),
             headless: self.headless,
@@ -88,8 +87,6 @@ impl Greeter {
         let candidate = config::apply(config, &mut options)?;
         crate::check_keymap(&options.keyboard)?;
         options.shaders = candidate.shaders;
-        runtime::run(candidate.wm, options, None, |_, _| {
-            unreachable!("greeter configuration is fixed")
-        })
+        runtime::run(candidate.wm, options, runtime::Startup::Greeter { socket })
     }
 }

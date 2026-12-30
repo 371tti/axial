@@ -34,7 +34,7 @@ with socket.socket(socket.AF_UNIX) as sock:
 - Every endpoint answers `api` with `OK 1`, even before `claim`. The API version is independent of the product version.
 - Send one UTF-8 request per line, up to 24128 bytes including the final LF. Read the full response before the next request. Invalid UTF-8 or an overlong line closes the connection.
 - Ordinary responses start with `OK` and an optional value or `ERR` and a reason, separated by a space and terminated by LF. Ignore trailing whitespace. Error messages are for diagnostics. If disconnected before a reply, avoid replaying actions automatically.
-- Each seat accepts one connection at a time. A full endpoint closes the connection. Disconnecting releases held inputs and returns borrowed seats. A session lock blocks capture, input and attachment for physical displays and hides them from lists.
+- Each seat accepts one connection at a time. A full endpoint closes the connection. Disconnecting an input controller releases held inputs and returns borrowed seats. Closing a read-only connection preserves physical key and button state, focus and active drags. A session lock blocks capture, input and attachment for physical displays and hides them from lists.
 - New names consist of 1–32 ASCII letters, digits, hyphens or underscores. Use assigned names and IDs within the current session only.
 
 ## Seats and viewports

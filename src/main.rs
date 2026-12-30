@@ -123,7 +123,7 @@ struct Args {
 #[derive(Subcommand)]
 enum Operation {
     /// Host a foreground login screen as greetd's unprivileged default session
-    Greeter(greeter::Greeter),
+    Greeter(greeter::GreeterArgs),
     /// About Axial and the project
     Info {
         #[arg(long, value_name = "FILE")]
@@ -268,34 +268,41 @@ fn start() -> Result<()> {
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
     options.shaders = shaders;
-    runtime::run(wm, options, path.as_deref(), |wm, live| {
-        let (next, _) = load(explicit)?;
-        let (mut effective, candidate, mut report) =
-            config::prepare(&config, next, live.shaders, use_saved_outputs)?;
-        if effective.physical_seats != config.physical_seats
-            && !live.plan_physical_seats(&effective.physical_seats)?
-        {
-            effective.physical_seats.clone_from(&config.physical_seats);
-            report.changed.retain(|&key| key != "physical_seats");
-            report.restart.push("physical_seats");
-        }
-        if !report.changed.is_empty() {
-            live.install(&config.keyboard, &effective.keyboard, candidate.shaders)?;
-            wm.reconfigure(candidate.wm);
-            config = effective;
-        }
-        report.warning = match wmc::Config::load(None).map(|c| c.style) {
-            Ok(style) => {
-                if style != wm.ui_style {
-                    report.changed.push("wmc.yaml (labels)");
-                    wm.ui_style = style;
+    runtime::run(
+        wm,
+        options,
+        runtime::Startup::Desktop {
+            path: path.as_deref(),
+            reload: &mut |wm, live| {
+                let (next, _) = load(explicit)?;
+                let (mut effective, candidate, mut report) =
+                    config::prepare(&config, next, live.shaders, use_saved_outputs)?;
+                if effective.physical_seats != config.physical_seats
+                    && !live.plan_physical_seats(&effective.physical_seats)?
+                {
+                    effective.physical_seats.clone_from(&config.physical_seats);
+                    report.changed.retain(|&key| key != "physical_seats");
+                    report.restart.push("physical_seats");
                 }
-                None
-            }
-            Err(e) => Some(format!("Keeping current label style: {e}")),
-        };
-        Ok(report)
-    })
+                if !report.changed.is_empty() {
+                    live.install(&config.keyboard, &effective.keyboard, candidate.shaders)?;
+                    wm.reconfigure(candidate.wm);
+                    config = effective;
+                }
+                report.warning = match wmc::Config::load(None).map(|c| c.style) {
+                    Ok(style) => {
+                        if style != wm.ui_style {
+                            report.changed.push("wmc.yaml (labels)");
+                            wm.ui_style = style;
+                        }
+                        None
+                    }
+                    Err(e) => Some(format!("Keeping current label style: {e}")),
+                };
+                Ok(report)
+            },
+        },
+    )
 }
 
 fn environment(name: &str) -> Result<Option<String>, String> {

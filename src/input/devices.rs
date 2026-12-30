@@ -225,22 +225,22 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         };
         // Keep tracking device hotplug but never mix a physical key release
         // with a press owned by the remote login connection.
-        if self.is_greeter() {
-            let escape = change == Some((Press::Key(9), true));
-            if self.greeter_remote_input() {
-                // A local Escape can reclaim a terminal left under remote control.
-                self.stop |= escape;
-                return Ok(());
-            }
-            if escape && self.inputs[0].ctrl_alt() {
-                self.stop = true;
-                return Ok(());
-            }
-            if matches!(change, Some((Press::Key(_) | Press::Button(_), true))) {
-                self.claim_local_greeter()?;
-            }
+        if let Some(login) = &self.greeter
+            && login.remote_input()
+        {
+            self.stop |= change == Some((Press::Key(9), true));
+            return Ok(());
         }
         if let Some(index) = self.routes.route(device.sysname(), change) {
+            if let Some(login) = &mut self.greeter
+                && let Some((press @ (Press::Key(_) | Press::Button(_)), true)) = change
+            {
+                if press == Press::Key(9) && self.inputs[index].ctrl_alt() {
+                    self.stop = true;
+                    return Ok(());
+                }
+                login.take_local()?;
+            }
             self.with_seat(index, |rt| rt.input_event(input))?;
             self.drain_wayland()?;
         }

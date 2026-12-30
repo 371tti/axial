@@ -46,6 +46,7 @@ mod clients;
 mod close;
 mod control;
 mod demand;
+mod greeter;
 mod live;
 mod management;
 mod media;
@@ -62,6 +63,7 @@ mod wayland;
 use clients::Clients;
 pub(crate) use close::CloseHold;
 use demand::Next;
+use greeter::Greeter;
 pub use live::{LiveSettings, Reload};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -83,7 +85,6 @@ pub struct Options {
     pub hz: Option<u32>,
     pub duration: Option<Duration>,
     pub command: Vec<OsString>,
-    pub greeter: bool,
     pub shell: Vec<OsString>,
     pub shell_helpers: Vec<std::fs::Metadata>,
     pub clipboard_helpers: Vec<std::fs::Metadata>,
@@ -217,12 +218,32 @@ impl Frames<'_> {
     }
 }
 
+type ReloadFn<'a, W> = dyn FnMut(&mut W, &mut LiveSettings) -> Result<Reload> + 'a;
+
+pub enum Startup<'a, W> {
+    Desktop {
+        path: Option<&'a std::path::Path>,
+        reload: &'a mut ReloadFn<'a, W>,
+    },
+    Greeter {
+        socket: OsString,
+    },
+}
+
+// Always attempt cleanup, preserving both errors if the session also failed.
+fn finish(run: Result<()>, cleanup: Result<()>, service: &str) -> Result<()> {
+    match (run, cleanup) {
+        (Err(e), Err(other)) => Err(format!("{e}, {service} shutdown also failed: {other}").into()),
+        (run, cleanup) => run.and(cleanup),
+    }
+}
+
 pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
     wm: W,
     options: Options,
-    config_path: Option<&std::path::Path>,
-    reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
+    startup: Startup<'_, W>,
 ) -> Result<()> {
+    let desktop = matches!(startup, Startup::Desktop { .. });
     // Block before Vulkan creates threads, and restore the caller's mask in the client.
     let mask = SigSet::thread_get_mask()?;
     let signals = Signals::new(&[
@@ -272,13 +293,12 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         screens.push(Screen::new(mode, targets));
         let backend = axial_wl::input_backend(&session)?;
         let mut input = backend.context().clone();
-        let greeter_rd = options.greeter.then_some(options.rd_server).flatten();
         handle.insert_source(notifier, move |event, _, rt| {
             rt.wake |= Wake::SYSTEM;
             rt.process(|rt| match event {
                 SessionEvent::PauseSession => {
-                    if greeter_rd.is_some() {
-                        rt.clients.stop_greeter_rd()?;
+                    if let Some(login) = &mut rt.greeter {
+                        rt.stop |= login.suspend()?;
                     }
                     rt.pending_vt = None;
                     rt.control.suspend_outputs();
@@ -293,11 +313,9 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
                 SessionEvent::ActivateSession => {
                     input.resume().map_err(|_| "cannot resume libinput")?;
                     rt.resumed = true;
-                    if rt.is_greeter() {
+                    if let Some(login) = &mut rt.greeter {
+                        login.resume(&rt.clients)?;
                         rt.refresh_all_focus();
-                        if !rt.greeter_local() {
-                            rt.clients.set_rd(greeter_rd, &mut rt.notifications);
-                        }
                     }
                     Ok(())
                 }
@@ -326,7 +344,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         options.decorations,
         &options.physical_seats[0].name,
     )?;
-    let size = if output.is_some() && !options.greeter {
+    let size = if output.is_some() && desktop {
         let state = dirs::state_dir().ok_or("no state directory for physical output positions")?;
         let defaults = options
             .rotations
@@ -341,7 +359,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
     } else {
         [mode.width, mode.height]
     };
-    if !options.greeter && std::path::Path::new(Clients::BELL_PLAYER).is_file() {
+    if desktop && std::path::Path::new(Clients::BELL_PLAYER).is_file() {
         control.enable_system_bell();
     }
     if renderer.supports_backdrop() {
@@ -379,7 +397,6 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         input,
         Clients::new(socket, mask, options.im_module),
     )?;
-    rt.clients.greeter = options.greeter;
     rt.stats_overlay = options.stats;
     rt.shaders = options.shaders;
     rt.clients.clipboard_helpers = options.clipboard_helpers;
@@ -402,37 +419,6 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
     rt.register_wayland(&event_loop, clients)?;
 
     rt.register_physical(&options.physical_seats, &options.keyboard)?;
-    rt.controls.set_mcp(options.mcp);
-    rt.register_controls(
-        &event_loop,
-        &options.keyboard,
-        &options.agents,
-        options.preallocated_seats,
-        options.capture,
-        output.is_none(),
-    )?;
-    if options.xwayland {
-        match rt.control.start_xwayland() {
-            Ok((display, fd)) => {
-                eprintln!("Axial X11 display {display}");
-                rt.clients.x11 = Some(display);
-                handle.insert_source(
-                    Generic::new(fd, Interest::READ, Mode::Level),
-                    |_, _, rt| {
-                        rt.wake |= Wake::WAYLAND;
-                        let running = rt.control.dispatch_x11();
-                        rt.process(|rt| rt.drain_wayland());
-                        Ok(if running {
-                            PostAction::Continue
-                        } else {
-                            PostAction::Remove
-                        })
-                    },
-                )?;
-            }
-            Err(e) => rt.notifications.show("X11 disabled", e.to_string()),
-        }
-    }
     let mut drm_tokens = Vec::new();
     if let Some(kms) = &output {
         for (card, fd) in kms.event_fds().enumerate() {
@@ -447,35 +433,14 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         }
     }
 
-    let display = rt.clients.display.to_string_lossy();
-    if options.greeter {
-        eprintln!("Axial greeter listening on {display}");
-    } else {
-        eprintln!("Axial listening on {display}. Ctrl+Alt+Esc to exit.");
-    }
-    // run.sh starts a private bus before bind_auto chooses the Wayland socket.
-    // Publish it before the shell or IME can activate the portal backend.
-    if !options.greeter && std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
-        let mut update = std::process::Command::new("dbus-update-activation-environment");
-        rt.clients.session_environment(&mut update);
-        let names: Vec<_> = update.get_envs().map(|(key, _)| key.to_owned()).collect();
-        update.args(names);
-        let status = update.status()?;
-        if !status.success() {
-            return Err(
-                format!("updating D-Bus activation environment failed with {status}").into(),
-            );
-        }
-        if let Some(path) = config_path
-            && let Err(error) = rt.start_portal(&event_loop, path)
-        {
-            eprintln!("axial: global shortcuts unavailable: {error}");
-        }
-    }
     handle.insert_source(signals, |event, _, rt| {
         rt.wake |= Wake::SYSTEM;
         match event.signal() {
             Signal::SIGCHLD => rt.process(|rt| {
+                if let Some(login) = &mut rt.greeter {
+                    rt.stop |= login.exited()?;
+                    return Ok(());
+                }
                 rt.stop |= rt.clients.reap(&mut rt.notifications, |pid, status| {
                     rt.portal
                         .as_mut()
@@ -483,72 +448,56 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
                 })?;
                 Ok(())
             }),
-            Signal::SIGHUP => rt.reload = !rt.is_greeter(),
+            Signal::SIGHUP => rt.reload = rt.greeter.is_none(),
             _ => rt.stop = true,
         }
     })?;
-    if let Some(path) = config_path {
-        // Watch the directory so editors can replace the file by rename.
-        use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
-        let path = std::path::absolute(path)?;
-        rt.control.enable_settings(
-            path.clone(),
-            rt.scheduling
-                .outputs
-                .iter()
-                .map(|o| o.connector.clone())
-                .collect(),
-            options.capture,
-        );
-        rt.management.config_path = Some(path.clone());
-        let watch = || -> Result<Inotify> {
-            let dir = path
-                .parent()
-                .ok_or("configuration path has no parent directory")?;
-            // Start watching before Settings creates config.yaml for the first time.
-            std::fs::create_dir_all(dir)?;
-            let fd = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-            fd.add_watch(dir, Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO)?;
-            Ok(fd)
-        };
-        match watch() {
-            Ok(watch) => {
-                handle.insert_source(
-                    Generic::new(watch, Interest::READ, Mode::Level),
-                    move |_, fd, rt| {
-                        rt.wake |= Wake::SYSTEM;
-                        rt.reload |= fd.read_events()?.iter().any(|e| {
-                            e.name.as_deref() == path.file_name()
-                                || e.name.as_deref() == Some(std::ffi::OsStr::new("wmc.yaml"))
-                                || e.mask.contains(Watch::IN_Q_OVERFLOW)
-                        });
-                        Ok(PostAction::Continue)
-                    },
-                )?;
-            }
-            Err(e) => eprintln!(
-                "axial: cannot watch {}: {e} (use SIGHUP to reload)",
-                path.display()
-            ),
-        }
-    }
-
-    // greetd starts the user's compositor only after this process exits.
-    // Keep both greeter startup failures and normal exit on the KMS cleanup path.
     let result = (|| {
-        if options.greeter {
-            rt.clients.start_greeter(&options.command)?;
-        } else {
-            rt.connect_input_methods();
-            if !options.shell.is_empty() {
-                rt.clients
-                    .start_shell(&options.shell, options.shell_helpers)?;
+        let display = rt.clients.display.to_string_lossy();
+        let reload = match startup {
+            Startup::Greeter { socket } => {
+                eprintln!("Axial greeter listening on {display}");
+                if options.rd_server.is_some() {
+                    rt.register_greeter_controls(&event_loop)?;
+                }
+                let login = rt.greeter.insert(Greeter::start(
+                    &rt.clients,
+                    &options.command,
+                    socket,
+                    options.rd_server,
+                    output.is_none(),
+                )?);
+                login.resume(&rt.clients)?;
+                None
             }
-            if !options.command.is_empty() {
-                rt.clients.startup = Some(rt.clients.launch(&options.command)?);
+            Startup::Desktop { path, reload } => {
+                eprintln!("Axial listening on {display}. Ctrl+Alt+Esc to exit.");
+                rt.register_management(&event_loop)?;
+                rt.controls.set_mcp(options.mcp);
+                rt.register_controls(
+                    &event_loop,
+                    &options.keyboard,
+                    &options.agents,
+                    options.preallocated_seats,
+                    options.capture,
+                    output.is_none(),
+                )?;
+                if options.xwayland {
+                    rt.start_xwayland(&event_loop)?;
+                }
+                rt.setup_config(&event_loop, path, options.capture)?;
+                rt.connect_input_methods();
+                if !options.shell.is_empty() {
+                    rt.clients
+                        .start_shell(&options.shell, options.shell_helpers)?;
+                }
+                if !options.command.is_empty() {
+                    rt.clients.startup = Some(rt.clients.launch(&options.command)?);
+                }
+                rt.clients.set_rd(options.rd_server, &mut rt.notifications);
+                Some(reload)
             }
-        }
-        rt.clients.set_rd(options.rd_server, &mut rt.notifications);
+        };
         rt.drive(
             &mut event_loop,
             output.as_mut(),
@@ -557,11 +506,10 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
             reload,
         )
     })();
-    let result = match (result, rt.clients.stop_greeter()) {
-        (Err(e), Err(cleanup)) => {
-            Err(format!("{e}, greeter cleanup also failed: {cleanup}").into())
-        }
-        (run, close) => run.and(close),
+    let result = if let Some(mut login) = rt.greeter.take() {
+        finish(result, login.shutdown(), "greeter")
+    } else {
+        result
     };
     let result = result.and_then(|()| {
         if let Some(csv) = rt.stats_csv.take() {
@@ -577,11 +525,7 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
     for token in drm_tokens {
         handle.remove(token);
     }
-    let shutdown = output.shutdown();
-    match (result, shutdown) {
-        (Err(e), Err(cleanup)) => Err(format!("{e}, KMS shutdown also failed: {cleanup}").into()),
-        (run, close) => run.and(close),
-    }
+    finish(result, output.shutdown(), "KMS")
 }
 
 pub(super) struct Runtime<W> {
@@ -592,6 +536,7 @@ pub(super) struct Runtime<W> {
     pub(super) physical_seats: Vec<usize>,
     pub(super) routes: crate::input::DeviceRoutes,
     clients: Clients,
+    pub(crate) greeter: Option<Greeter>,
     pub(super) portal: Option<portal::Portal>,
     media: media::MediaControls,
     notifications: notifications::Notifications,
@@ -643,6 +588,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             physical_seats: vec![0],
             routes: Default::default(),
             clients,
+            greeter: None,
             portal: None,
             media: Default::default(),
             notifications: Default::default(),
@@ -669,19 +615,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         })
     }
 
-    pub(crate) fn is_greeter(&self) -> bool {
-        self.clients.greeter
-    }
-
     fn register_wayland(
         &mut self,
         event_loop: &EventLoop<'_, Self>,
         clients: ListeningSocket,
     ) -> Result<()> {
         let handle = event_loop.handle();
-        if !self.is_greeter() {
-            self.register_management(event_loop)?;
-        }
         if let Some(sync) = self.control.sync_fd()? {
             handle.insert_source(
                 Generic::new(sync, Interest::READ, Mode::Level),
@@ -709,7 +648,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             Generic::new(clients, Interest::READ, Mode::Level),
             |_, socket, rt| {
                 rt.wake |= Wake::WAYLAND;
-                rt.process(|rt| Ok(rt.control.accept(socket, |pid| rt.clients.role(pid))?));
+                rt.process(|rt| {
+                    Ok(rt.control.accept(socket, |pid| {
+                        if rt.greeter.is_some() {
+                            None
+                        } else {
+                            rt.clients.role(pid)
+                        }
+                    })?)
+                });
                 Ok(PostAction::Continue)
             },
         )?;
@@ -728,7 +675,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         output: Option<&mut KmsOutput>,
         duration: Option<Duration>,
         screens: Vec<Screen>,
-        mut reload: impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
+        mut reload: Option<&mut ReloadFn<'_, W>>,
     ) -> Result<()> {
         let start = Instant::now();
         let end = duration
@@ -750,7 +697,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let mut watching_appearance = false;
         let mut wake_at = Some(start);
         loop {
-            if !watching_appearance && (x11 || self.wm.follows_appearance()) {
+            if reload.is_some() && !watching_appearance && (x11 || self.wm.follows_appearance()) {
                 appearance::subscribe(event_loop, x11)?;
                 watching_appearance = true;
             }
@@ -782,8 +729,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             // revoke publication, but cannot release an owned buffer.
             self.retire_frames(&mut frames, now, session, sources)?;
             let active = self.update_outputs(&mut frames, now, session)?;
-            if !self.is_greeter() {
-                self.apply_settings(&mut frames, &mut reload)?;
+            if let Some(reload) = reload.as_deref_mut() {
+                self.apply_settings(&mut frames, reload)?;
             }
             self.collect_temporary_views();
             let stats_deadline = self.update_stats(now);

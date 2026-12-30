@@ -1,5 +1,7 @@
 //! Control v1 framing and grammar. Only typed operations cross into the event loop.
-use super::{Action, Answer, Command, Reply, Request, ViewRequest, ViewportIcon};
+use super::{
+    Access, Action, Answer, Command, Reply, Request, SeatInput, ViewRequest, ViewportIcon,
+};
 use crate::Result;
 use axial_management::control::{self, CameraCommand, valid_name};
 use calloop::channel;
@@ -77,7 +79,7 @@ fn seat(line: &str) -> Result<Command> {
             if !control::valid_text(&text) {
                 return Err("expected 1–4000 UTF-8 bytes without NUL".into());
             }
-            Action::Text(text)
+            Action::Input(SeatInput::Text(text))
         }
         _ => match (op, fields.collect::<Vec<_>>().as_slice()) {
             ("attach", [value]) => Action::Assign(Some((*value).into())),
@@ -99,12 +101,12 @@ fn seat(line: &str) -> Result<Command> {
                     if !xy.iter().all(|n| n.abs() <= i32::MAX as f64) {
                         return Err("invalid pointer delta".into());
                     }
-                    Action::Motion(xy)
+                    Action::Input(SeatInput::Motion(xy))
                 } else {
                     if !xy.iter().all(|n| n.is_finite()) {
                         return Err("invalid pointer position".into());
                     }
-                    Action::Move(xy)
+                    Action::Input(SeatInput::Move(xy))
                 }
             }
             ("key", [code, state]) => {
@@ -112,21 +114,21 @@ fn seat(line: &str) -> Result<Command> {
                 if !(1..=767).contains(&code) {
                     return Err("expected an evdev key".into());
                 }
-                Action::Key(code + 8, pressed(state)?)
+                Action::Input(SeatInput::Key(code + 8, pressed(state)?))
             }
             ("button", [code, state]) => {
                 let code: u32 = code.parse()?;
                 if !(0x110..=0x11f).contains(&code) {
                     return Err("expected an evdev mouse button".into());
                 }
-                Action::Button(code, pressed(state)?)
+                Action::Input(SeatInput::Button(code, pressed(state)?))
             }
             ("scroll", [x, y]) => {
                 let delta = [x.parse()?, y.parse()?];
                 if !delta.iter().all(|d| (-1000..=1000).contains(d)) {
                     return Err("scroll exceeds 1000 steps".into());
                 }
-                Action::Scroll(delta)
+                Action::Input(SeatInput::Scroll(delta))
             }
             _ if target.is_some() => return Err("expected attach or input".into()),
             ("claim", [value]) => Action::Claim(name(value)?),
@@ -208,7 +210,7 @@ fn write_reply(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 pub(super) fn serve(
     stream: UnixStream,
     index: Option<usize>,
-    readonly: bool,
+    access: Access,
     tx: &channel::Sender<Request>,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -232,7 +234,7 @@ pub(super) fn serve(
             writeln!(stream.get_mut(), "OK {}", control::VERSION)?;
             continue;
         }
-        if line.is_empty() || (readonly && !matches!(line, "capture" | "info")) {
+        if line.is_empty() || (access == Access::Observe && !matches!(line, "capture" | "info")) {
             writeln!(stream.get_mut(), "ERR command unavailable")?;
             continue;
         }
@@ -271,7 +273,9 @@ mod tests {
         let json = serde_json::to_string(message)?;
         let command = seat(&format!("target 1 4 text {json}"))?;
         assert_eq!(command.target, Some((1, 4)));
-        assert!(matches!(command.action, Action::Text(value) if value == message));
+        assert!(
+            matches!(command.action, Action::Input(SeatInput::Text(value)) if value == message)
+        );
         Ok(())
     }
 }

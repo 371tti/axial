@@ -80,9 +80,9 @@ When existing structure makes correctness difficult to verify, redesign around r
 
 ## Login sessions
 
-[greetd](https://man.archlinux.org/man/greetd.5.en) owns authentication and user switching. Axial under a dedicated UID launches the [login UI](guide/greeter.md), which talks directly to greetd. When the UI exits, Runtime reaps its RD server, releases KMS and exits. The user session starts in a separate process with its own World, seats, connections and settings.
+[greetd](https://man.archlinux.org/man/greetd.5.en) owns authentication and user switching. Axial under a dedicated UID launches the [login UI](guide/greeter.md), which talks directly to greetd. The [login session](../../src/runtime/greeter.rs) owns the UI and RD child processes directly. Only desktop sessions manage application launches and reload settings. Even on UI failure, Runtime drains submitted frames before reaping the RD server and releasing KMS. The user session starts in a separate process with its own World, seats, connections and settings.
 
-Runtime ends streaming before delivering the first physical key or button press. When an RD client that sent input disconnects, Runtime ends that UI instance. The RD server limits streaming to one connection including viewers. Runtime checks the peer PID and the target viewport generation.
+Runtime ends streaming before delivering the first physical key or button press. When an RD client that sent input disconnects, Runtime ends that UI instance. The RD server limits streaming to one connection including viewers. Runtime checks the peer PID and the target viewport generation. Suspending the VT stops RD and revokes permission for queued input.
 
 ## Configuration Reload
 

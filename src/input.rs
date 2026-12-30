@@ -202,7 +202,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.control
                     .keyboard_input(code.into(), KeyState::Released, time);
             }
-            if !self.is_greeter() {
+            if self.greeter.is_none() {
                 self.update(Event::KeyboardKey {
                     key: code,
                     pressed: false,
@@ -406,10 +406,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let pressed = state == KeyState::Pressed;
         // The login UI owns the keyboard. No WM bindings, repeats, portals
         // or compositor exit chord may consume keys before authentication.
-        if self.is_greeter() {
-            if forward(&mut self.inputs[index].keys, code, pressed, true) {
-                self.control.keyboard_input(key, state, time);
-            }
+        if self.greeter.is_some() {
+            self.forward_key(key, state, time, true);
             return Ok(());
         }
         if !pressed && let Some(portal) = &mut self.portal {
@@ -434,9 +432,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.control.reset_activation();
                 self.lock_focus();
             }
-            if forward(&mut self.inputs[index].keys, code, pressed, true) {
-                self.control.keyboard_input(key, state, time);
-            }
+            self.forward_key(key, state, time, true);
             return Ok(());
         }
         // Inhibited presses bypass all WM bindings, including media keys.
@@ -453,9 +449,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             return Ok(());
         }
         if inhibited {
-            if forward(&mut self.inputs[index].keys, code, true, true) {
-                self.control.keyboard_input(key, state, time);
-            }
+            self.forward_key(key, state, time, true);
             return Ok(());
         }
         let grabbed = self.control.keyboard_is_grabbed()
@@ -497,18 +491,22 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             && self.portal.as_mut().is_some_and(|portal| {
                 portal.press(index, self.wm.shortcut_modifiers(index), code, time)
             });
-        let send = forward(
-            &mut self.inputs[index].keys,
-            code,
-            pressed,
+        self.forward_key(
+            key,
+            state,
+            time,
             disposition == InputDisposition::Forward && !activated,
         );
+        Ok(())
+    }
+
+    fn forward_key(&mut self, key: Keycode, state: KeyState, time: u32, deliver: bool) {
+        let keys = &mut self.inputs[self.control.selected_seat()].keys;
         // Smithay updates XKB even for intercepted keys. A focus change during
         // Mod+C would give the panel a held Super without its matching release.
-        if send {
+        if forward(keys, key.raw(), state == KeyState::Pressed, deliver) {
             self.control.keyboard_input(key, state, time);
         }
-        Ok(())
     }
 
     pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
@@ -610,7 +608,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let mut position = constrained.unwrap_or(position);
         let delta = relative.as_ref().map(|e| [e.delta.x, e.delta.y]);
         if self.physical_seats.contains(&index)
-            && !self.greeter_remote_input()
+            && !self.greeter.as_ref().is_some_and(|g| g.remote_input())
             && constrained.is_none()
             && !grabbed
             && delta.is_some()

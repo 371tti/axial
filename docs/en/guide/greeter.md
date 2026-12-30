@@ -51,4 +51,6 @@ Only the active display can be shared, with one stream at a time including view-
 | Send remote input, then disconnect before signing in | The login UI exits to discard any partial credentials. |
 | Press a physical key or button without remote control | RD, including viewing, stops before input reaches the UI. Press **Ctrl + Alt + Esc** locally to start a fresh login screen with RD available again. |
 
-For headless testing, combine `--headless 1280x720` with `--rd`. The virtual display ends at login. The usual `axial-session` expects a physical display. If RD fails to start, check the greetd log for account, file ownership, port and AV1 errors.
+For headless testing, combine `--headless 1280x720` with `--rd`. The virtual display ends at login. The usual `axial-session` expects a physical display.
+
+If the RD server fails to start or exits unexpectedly, the physical login screen remains usable. With both `--headless` and `--rd`, Axial exits with an error because the login screen has lost its only input path. Check the greetd log for account, file ownership, port and AV1 errors.

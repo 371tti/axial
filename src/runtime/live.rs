@@ -50,6 +50,80 @@ pub struct Reload {
 }
 
 impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
+    pub(super) fn setup_config(
+        &mut self,
+        event_loop: &EventLoop<'_, Self>,
+        config_path: Option<&std::path::Path>,
+        capture: bool,
+    ) -> Result<()> {
+        // run.sh starts a private bus before bind_auto chooses the Wayland socket.
+        // Publish it before the shell or IME can activate the portal backend.
+        if std::env::var_os("AXIAL_PRIVATE_BUS").is_some() {
+            let mut update = std::process::Command::new("dbus-update-activation-environment");
+            self.clients.session_environment(&mut update);
+            let names: Vec<_> = update.get_envs().map(|(key, _)| key.to_owned()).collect();
+            update.args(names);
+            let status = update.status()?;
+            if !status.success() {
+                return Err(
+                    format!("updating D-Bus activation environment failed with {status}").into(),
+                );
+            }
+            if let Some(path) = config_path
+                && let Err(error) = self.start_portal(event_loop, path)
+            {
+                eprintln!("axial: global shortcuts unavailable: {error}");
+            }
+        }
+        if let Some(path) = config_path {
+            // Watch the directory so editors can replace the file by rename.
+            use nix::sys::inotify::{AddWatchFlags as Watch, InitFlags, Inotify};
+            let path = std::path::absolute(path)?;
+            self.control.enable_settings(
+                path.clone(),
+                self.scheduling
+                    .outputs
+                    .iter()
+                    .map(|o| o.connector.clone())
+                    .collect(),
+                capture,
+            );
+            self.management.config_path = Some(path.clone());
+            let watch = || -> Result<Inotify> {
+                let dir = path
+                    .parent()
+                    .ok_or("configuration path has no parent directory")?;
+                // Start watching before Settings creates config.yaml for the first time.
+                std::fs::create_dir_all(dir)?;
+                let fd = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+                fd.add_watch(dir, Watch::IN_CLOSE_WRITE | Watch::IN_MOVED_TO)?;
+                Ok(fd)
+            };
+            match watch() {
+                Ok(watch) => {
+                    event_loop.handle().insert_source(
+                        Generic::new(watch, Interest::READ, Mode::Level),
+                        move |_, fd, rt| {
+                            rt.wake |= Wake::SYSTEM;
+                            rt.reload |= fd.read_events()?.iter().any(|e| {
+                                e.name.as_deref() == path.file_name()
+                                    || e.name.as_deref() == Some(std::ffi::OsStr::new("wmc.yaml"))
+                                    || e.mask.contains(Watch::IN_Q_OVERFLOW)
+                            });
+                            Ok(PostAction::Continue)
+                        },
+                    )?;
+                }
+                Err(e) => eprintln!(
+                    "axial: cannot watch {}: {e} (use SIGHUP to reload)",
+                    path.display()
+                ),
+            }
+        }
+
+        Ok(())
+    }
+
     fn set_scheduling(&mut self, screens: &mut [Screen], next: Scheduling) -> Scheduling {
         if self.scheduling.outputs != next.outputs || self.scheduling.clients != next.clients {
             self.notified.clear();
@@ -67,7 +141,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     pub(super) fn apply_settings(
         &mut self,
         frames: &mut Frames<'_>,
-        reload: &mut impl FnMut(&mut W, &mut LiveSettings) -> Result<Reload>,
+        reload: &mut ReloadFn<'_, W>,
     ) -> Result<()> {
         let screens = &mut frames.screens;
         // A completed submission no longer references the old shader set.

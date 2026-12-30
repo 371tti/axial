@@ -22,7 +22,6 @@ enum RemoteDesktop {
 /// The startup command owns the session lifetime. Clients launched from
 /// shortcuts can come and go independently.
 pub(super) struct Clients {
-    pub(super) greeter: bool,
     rd: RemoteDesktop,
     bell: Option<u32>,
     pub display: OsString,
@@ -52,7 +51,6 @@ fn parent_pid(pid: u32) -> Option<u32> {
 impl Clients {
     pub fn new(display: OsString, mask: SigSet, im_module: Option<OsString>) -> Self {
         Self {
-            greeter: false,
             display,
             x11: None,
             mask,
@@ -76,58 +74,6 @@ impl Clients {
         self.spawn(self.command(argv)?)
     }
 
-    pub(super) fn is_rd(&self, pid: u32) -> bool {
-        matches!(self.rd, RemoteDesktop::Running(id) if id == pid)
-    }
-
-    pub(super) fn start_greeter(&mut self, argv: &[OsString]) -> Result<()> {
-        let mut cmd = self.command(argv)?;
-        cmd.env(
-            "GREETD_SOCK",
-            std::env::var_os("GREETD_SOCK").expect("validated greetd socket"),
-        );
-        self.startup = Some(self.spawn_service(cmd)?);
-        Ok(())
-    }
-
-    fn terminate(&mut self, pid: u32) -> Result<()> {
-        let i = self
-            .running
-            .iter()
-            .position(|c| c.id() == pid)
-            .expect("tracked service");
-        self.running[i].kill()?;
-        self.running.swap_remove(i).wait()?;
-        Ok(())
-    }
-
-    // No local key may reach the UI while an RD viewer can still read frames.
-    pub(super) fn stop_greeter_rd(&mut self) -> Result<()> {
-        if let RemoteDesktop::Running(pid) | RemoteDesktop::Stopping(pid, _) =
-            std::mem::take(&mut self.rd)
-        {
-            self.terminate(pid)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn stop_greeter(&mut self) -> Result<()> {
-        if !self.greeter {
-            return Ok(());
-        }
-        let rd = self.stop_greeter_rd();
-        let ui = self
-            .startup
-            .take()
-            .map_or(Ok(()), |pid| self.terminate(pid));
-        match (rd, ui) {
-            (Err(rd), Err(ui)) => {
-                Err(format!("stopping greeter RD: {rd}, stopping UI: {ui}").into())
-            }
-            (rd, ui) => rd.and(ui),
-        }
-    }
-
     pub fn shortcut_dialog(
         &mut self,
         config: &std::path::Path,
@@ -145,7 +91,7 @@ impl Clients {
             config.into(),
         ])?;
         cmd.stdin(input);
-        self.spawn_service(cmd)
+        self.track_service(cmd)
     }
 
     pub fn dismiss_dialog(&mut self, pid: u32) {
@@ -194,9 +140,6 @@ impl Clients {
     }
 
     pub fn role(&self, pid: u32) -> Option<ClientRole> {
-        if self.greeter {
-            return None;
-        }
         if self.shell == Some(pid) {
             return Some(ClientRole::Shell);
         }
@@ -240,7 +183,9 @@ impl Clients {
         let result = match self.rd {
             RemoteDesktop::Off => {
                 let Some(bind) = next else { return };
-                self.start_rd(bind).map(RemoteDesktop::Running)
+                self.rd_command(bind)
+                    .and_then(|cmd| self.track_service(cmd))
+                    .map(RemoteDesktop::Running)
             }
             RemoteDesktop::Running(pid) => {
                 use nix::{
@@ -255,18 +200,13 @@ impl Clients {
         };
         match result {
             Ok(state) => self.rd = state,
-            Err(error) if self.greeter => eprintln!("axial: greeter remote desktop: {error}"),
             Err(error) => notifications.show("Remote desktop update failed", error.to_string()),
         }
     }
 
-    fn start_rd(&mut self, bind: std::net::IpAddr) -> Result<u32> {
+    pub(super) fn rd_command(&self, bind: std::net::IpAddr) -> Result<Command> {
         let server = std::env::current_exe()?.with_file_name("axial-rd-server");
-        let mut cmd = self.command(&[server.into(), bind.to_string().into()])?;
-        if self.greeter {
-            cmd.arg("--greeter");
-        }
-        self.spawn_service(cmd)
+        self.command(&[server.into(), bind.to_string().into()])
     }
 
     fn fcitx(method: &str) -> Command {
@@ -303,22 +243,12 @@ impl Clients {
     pub fn session_environment(&self, cmd: &mut Command) {
         cmd.env("WAYLAND_DISPLAY", &self.display)
             .env("XDG_SESSION_TYPE", "wayland")
-            .env("XDG_CURRENT_DESKTOP", "Axial");
-        if self.greeter {
-            cmd.env_remove("GREETD_SOCK")
-                .env("QT_QPA_PLATFORM", "wayland")
-                .env_remove("QT_QPA_PLATFORMTHEME")
-                .env_remove("XAUTHORITY")
-                .env_remove("XMODIFIERS")
-                .env_remove("GTK_IM_MODULE")
-                .env_remove("QT_IM_MODULE")
-                .env_remove("QT_IM_MODULES");
-            return;
-        }
-        cmd.env(
-            "QT_QPA_PLATFORMTHEME",
-            std::env::var_os("QT_QPA_PLATFORMTHEME").unwrap_or_else(|| "xdgdesktopportal".into()),
-        );
+            .env("XDG_CURRENT_DESKTOP", "Axial")
+            .env(
+                "QT_QPA_PLATFORMTHEME",
+                std::env::var_os("QT_QPA_PLATFORMTHEME")
+                    .unwrap_or_else(|| "xdgdesktopportal".into()),
+            );
         if let Some(x11) = &self.x11 {
             cmd.env("DISPLAY", x11);
             if let Some(module) = &self.im_module {
@@ -340,7 +270,12 @@ impl Clients {
         }
     }
 
-    fn spawn_service(&mut self, mut cmd: Command) -> Result<u32> {
+    fn track_service(&mut self, cmd: Command) -> Result<u32> {
+        let child = self.spawn_service(cmd)?;
+        Ok(self.track(child))
+    }
+
+    pub(super) fn spawn_service(&self, mut cmd: Command) -> Result<Child> {
         let parent = nix::unistd::getpid();
         // SAFETY: only prctl and getppid run here. Check for parent exit
         // between fork and installing the death signal.
@@ -353,10 +288,10 @@ impl Clients {
                 Ok(())
             });
         }
-        self.spawn(cmd)
+        self.spawn_child(cmd)
     }
 
-    fn command(&self, argv: &[OsString]) -> Result<Command> {
+    pub(super) fn command(&self, argv: &[OsString]) -> Result<Command> {
         let (program, args) = argv.split_first().ok_or("missing client command")?;
         let mut cmd = Command::new(program);
         cmd.args(args)
@@ -399,19 +334,10 @@ impl Clients {
             });
         }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let pid = self.spawn(cmd)?;
-        let child = self
-            .running
-            .last_mut()
-            .expect("spawned panel process is retained by the client manager");
-        Ok((
-            pid,
-            child.stdin.take().expect("panel child stdin must be piped"),
-            child
-                .stdout
-                .take()
-                .expect("panel child stdout must be piped"),
-        ))
+        let mut child = self.spawn_child(cmd)?;
+        let input = child.stdin.take().expect("piped panel stdin");
+        let output = child.stdout.take().expect("piped panel stdout");
+        Ok((self.track(child), input, output))
     }
 
     pub fn screenshot(
@@ -456,7 +382,18 @@ impl Clients {
         Ok(())
     }
 
-    fn spawn(&mut self, mut cmd: Command) -> Result<u32> {
+    fn spawn(&mut self, cmd: Command) -> Result<u32> {
+        let child = self.spawn_child(cmd)?;
+        Ok(self.track(child))
+    }
+
+    fn track(&mut self, child: Child) -> u32 {
+        let pid = child.id();
+        self.running.push(child);
+        pid
+    }
+
+    fn spawn_child(&self, mut cmd: Command) -> Result<Child> {
         let mask = self.mask;
         // SAFETY: only Linux priority syscalls and signal mask restoration after fork.
         unsafe {
@@ -470,12 +407,8 @@ impl Clients {
                 mask.thread_set_mask().map_err(io::Error::from)
             });
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("launching {:?}: {e}", cmd.get_program()))?;
-        let pid = child.id();
-        self.running.push(child);
-        Ok(pid)
+        cmd.spawn()
+            .map_err(|e| format!("launching {:?}: {e}", cmd.get_program()).into())
     }
 
     /// One SIGCHLD can represent the exit of more than one child.
@@ -499,11 +432,7 @@ impl Clients {
                     }
                     RemoteDesktop::Running(id) if id == pid => {
                         self.rd = RemoteDesktop::Off;
-                        if self.greeter {
-                            eprintln!("axial: greeter remote desktop exited with {status}");
-                        } else {
-                            notifications.show("Remote desktop stopped", format!("Server exited with {status}. Check the account, address and session log."));
-                        }
+                        notifications.show("Remote desktop stopped", format!("Server exited with {status}. Check the account, address and session log."));
                         continue;
                     }
                     _ => {}
@@ -533,35 +462,6 @@ impl Clients {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn greeter_shutdown_reaps_only_the_greeter_and_its_rd_server() -> Result<()> {
-        use nix::sys::wait::{WaitPidFlag, waitpid};
-        let mut clients = Clients::new(OsString::new(), SigSet::thread_get_mask()?, None);
-        clients.greeter = true;
-        let sleep = ["/bin/sleep".into(), "10".into()];
-        let greeter = clients.launch(&sleep)?;
-        clients.startup = Some(greeter);
-        let rd = clients.launch(&sleep)?;
-        clients.rd = RemoteDesktop::Running(rd);
-        let other = clients.launch(&["/bin/true".into()])?;
-        clients.stop_greeter()?;
-        clients.stop_greeter()?;
-        for pid in [greeter, rd] {
-            assert_eq!(
-                waitpid(
-                    nix::unistd::Pid::from_raw(pid as i32),
-                    Some(WaitPidFlag::WNOHANG)
-                ),
-                Err(nix::errno::Errno::ECHILD),
-            );
-        }
-        assert!(!clients.is_rd(rd));
-        assert_eq!(clients.running.len(), 1);
-        assert_eq!(clients.running[0].id(), other);
-        assert!(clients.running[0].wait()?.success());
-        Ok(())
-    }
 
     #[test]
     fn shell_helper_requires_both_the_executable_and_direct_parent() -> Result<()> {

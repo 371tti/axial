@@ -1,6 +1,30 @@
 use super::*;
 
 impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
+    pub(super) fn start_xwayland(&mut self, event_loop: &EventLoop<'_, Self>) -> Result<()> {
+        match self.control.start_xwayland() {
+            Ok((display, fd)) => {
+                eprintln!("Axial X11 display {display}");
+                self.clients.x11 = Some(display);
+                event_loop.handle().insert_source(
+                    Generic::new(fd, Interest::READ, Mode::Level),
+                    |_, _, rt| {
+                        rt.wake |= Wake::WAYLAND;
+                        let running = rt.control.dispatch_x11();
+                        rt.process(|rt| rt.drain_wayland());
+                        Ok(if running {
+                            PostAction::Continue
+                        } else {
+                            PostAction::Remove
+                        })
+                    },
+                )?;
+            }
+            Err(e) => self.notifications.show("X11 disabled", e.to_string()),
+        }
+        Ok(())
+    }
+
     fn window_seat(&self, id: WindowId) -> usize {
         let top = &self.desktop.windows()[&id];
         let focused = |surface: &WlSurface| {
