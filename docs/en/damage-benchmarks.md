@@ -35,7 +35,7 @@ For each change record the workload, baseline, conditions, differences and varia
 
 ## 2. Merging before intersection tests
 
-In [Region::new](../../crates/axial-renderer/src/damage.rs) at `2854a9b`, grow a single bounding box in input order. Pass it to the existing `include` when a merge fails and flush the last box at the end. No sorting or all-pairs search. Both SHM copies and texture history change.
+In [Region::new](../../crates/axial-core/src/damage/region.rs) at `2854a9b`, grow a single bounding box in input order. Pass it to the existing `include` when a merge fails and flush the last box at the end. No sorting or all-pairs search. Both SHM copies and texture history change.
 
 For 8 rows of 8 rectangles of 24×24 px with 4 px gaps on both axes, the first trial merged aligned rows or columns across gaps of at most 4 px. The 63 neighbor checks reduced existing intersection tests from 1,608 to 28. Permuting the input as `(13 × i) mod 64` gave 1,493 tests in both versions.
 
@@ -212,7 +212,7 @@ Raising the backmost of ten non-overlapping windows changed every index in the l
 
 ### Matching the lists
 
-1. In [Layer::update](../../crates/axial-renderer/src/damage.rs), skip the unchanged suffix and prefix, then pair items with matching rectangles at both ends of the remaining lists. A rectangle identifies a candidate for comparison. For each pair, check for unchanged content, try a partial update from texture history, then invalidate both old and new bounds if needed.
+1. In [Layer::update](../../crates/axial-core/src/damage/layer.rs), skip the unchanged suffix and prefix, then pair items with matching rectangles at both ends of the remaining lists. A rectangle identifies a candidate for comparison. For each pair, check for unchanged content, try a partial update from texture history, then invalidate both old and new bounds if needed.
 2. If the remaining lists have equal lengths, try one split at the first occurrence of the new leading rectangle in the old list. Given old blocks `X Y`, compare the corresponding contents in `Y X` order only if every rectangle matches the new list. Keep the actual paint order intact.
 3. Order within each block is unchanged, so only overlaps between blocks can be affected by the swap. Round bounds outwards to whole pixels within the output. Take the bounding box of the block with fewer items and add its intersections with each rectangle in the other block to the damage. This can include gaps inside the box.
 4. If the swap fails to match or either remaining block contains Blur or Transition, use the existing positional comparison and insertion/removal handling. Keep time-dependent invalidation, blur dependency expansion and independent cursor history.

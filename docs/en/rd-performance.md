@@ -6,7 +6,7 @@
 
 ## When a 100 Mbps path delivers 5 Mbps
 
-The [server](../../crates/axial-rd-server/src/main.rs) returns a ceiling for the video target at connection time. It defaults to 5 Mbps. The [sender](../../crates/axial-rd-protocol/src/video.rs) adjusts the target from local queue occupancy before sending each frame. It does not directly measure available bandwidth. If QUIC congestion control slows transmission, that queue can grow and lower the encoder target.
+The [server](../../crates/axial-rd-server/src/main.rs) returns a ceiling for the video target at connection time. It defaults to 5 Mbps. The [sender](../../crates/axial-rd/src/protocol/video.rs) adjusts the target from local queue occupancy before sending each frame. It does not directly measure available bandwidth. If QUIC congestion control slows transmission, that queue can grow and lower the encoder target.
 
 With an 80 Mbps ceiling, downstream loss alone reduced completed video to **5.26 Mbps** in one experiment. Rates below are in Mbps. UDP covers the entire connection at the receiver. Video counts fully assembled frames.
 
@@ -33,7 +33,7 @@ The same 1080p text scrolled by 8 px per frame. Raising the 5 Mbps ceiling reduc
 | 50 | 34.48 | 0.39 | 49.60 | 28.89 |
 | 80 | 15.00 | 0.18 | 64.54 | 28.99 |
 
-- Linux, RTX 4070 SUPER, NVIDIA 620.85.02, Release, 30 fps, maximum Q of 200. We [encoded](../../crates/axial-rd-video/src/encode.rs) and decoded synthetic grayscale NV12 text and a moving rectangle. The table uses the median of three run means, discarding the first 12 of 120 frames in each run. Pixel error measures absolute differences between decoded blue and expected gray at every 31st pixel. Colored text and readability require separate checks.
+- Linux, RTX 4070 SUPER, NVIDIA 620.85.02, Release, 30 fps, maximum Q of 200. We [encoded](../../crates/axial-rd/src/encode.rs) and decoded synthetic grayscale NV12 text and a moving rectangle. The table uses the median of three run means, discarding the first 12 of 120 frames in each run. Pixel error measures absolute differences between decoded blue and expected gray at every 31st pixel. Colored text and readability require separate checks.
 - A separate transport run replayed the remaining 108 frame sizes from the first run. No sends were skipped and QUIC detected no loss. Completed fps excludes decoding and display. Static or easily compressed scenes may leave bandwidth unused.
 - Next, compare UDP, AV1, incomplete frames, average Q and RTT with `--stats` during the same scrolling action on the real connection. If UDP itself is low, check the server's `target`, `lost` and `queue` as well.
 

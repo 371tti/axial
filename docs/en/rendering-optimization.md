@@ -22,17 +22,17 @@ Share the representation of what changed and which generation each consumer has 
 
 | Owner | Decision and work saved | Invariant |
 |---|---|---|
-| [Core demand](../../crates/axial-core/src/runtime/demand.rs) | Distinguish drawing, capture and notification needs per Viewport. Reuse Layout and DrawList within the dispatch batch | Callbacks alone need no GPU work. Keep old bounds, newly exposed content and the final animation state |
+| [Runtime demand](../../src/runtime/demand.rs) | Distinguish drawing, capture and notification needs per Viewport. Reuse Layout and DrawList within the dispatch batch | Callbacks alone need no GPU work. Keep old bounds, newly exposed content and the final animation state |
 | [WL commit](../../crates/axial-wl/src/wayland/damage.rs) | Bound pending requests per coordinate space. Transform and clip to image coordinates using the committed UVs | Cover every change even at capacity. Refresh in full when an intermediate synchronized subsurface attachment was superseded |
 | [Texture import](../../crates/axial-renderer/src/lib.rs) | Patch reusable SHM images only. Pack the rectangles into one staging buffer and issue one copy command | Read SHM at commit and upload on first use. Fully initialize new images. Preserve each DMA-BUF commit's lease |
-| [Composition history](../../crates/axial-renderer/src/damage.rs) | Project each rectangle for standard draws with unchanged geometry and UVs. Include both positions on moves | Track texture and composition revisions independently, likewise Content and Cursors. Refresh in full when history is insufficient or the source changes |
+| [Composition history](../../crates/axial-core/src/damage.rs) | Project each rectangle for standard draws with unchanged geometry and UVs. Include both positions on moves | Track texture and composition revisions independently, likewise Content and Cursors. Refresh in full when history is insufficient or the source changes |
 | [Command recording](../../crates/axial-renderer/src/commands.rs) | Compute damage since the target's revision. Prepare only intersecting draws and sampled images | Blend each pixel once per item. Expand to cover inputs of blurs newly reached by merging. Advance the target revision at GPU completion |
 | [Capture](../../crates/axial-wl/src/wayland/screencopy.rs) | Combine source changes since the last successful frame with damage declared for the destination. Use the composition merge rules and one multi-region command. [Capture results](damage-benchmarks.md#capture) | Distinguish reported source damage from the copy footprint. Advance capture history only on successful `ready`. Preserve required copies and synchronization even with no redraw |
 
 ### Smallest useful changes
 
 - Pass a list of half-open rectangles `[left, top, right, bottom]` between WL and Renderer through Core. Distinguish unknown damage on a new attachment, no attachment and no changes since the same revision.
-- The [renderer’s `Region`](../../crates/axial-renderer/src/damage.rs) stores one rectangle inline. `include` merges overlapping rectangles and those that combine without increasing area. At capacity it merges with the rectangle that adds the fewest pixels, then checks the enlarged region for overlaps again. Input order affects the result.
+- The [core’s `Region`](../../crates/axial-core/src/damage/region.rs) stores one rectangle inline. `include` merges overlapping rectangles and those that combine without increasing area. At capacity it merges with the rectangle that adds the fewest pixels, then checks the enlarged region for overlaps again. Input order affects the result.
 - Textures and composition layers use the same `History`. Project individual rectangles in generation order. Keep images and client references out of history.
 - Keep extra work introduced by an upload or draw local to that operation. Never write those enlarged bounds back into shared history. Visible changes to blur output do belong in history.
 
