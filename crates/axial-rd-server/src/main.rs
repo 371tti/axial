@@ -1,6 +1,7 @@
 mod account;
 mod capture;
 mod desktop;
+mod gesture;
 
 use anyhow::{Context, Result, ensure};
 use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, receive, send};
@@ -161,12 +162,8 @@ impl Server {
                     }
                     input => {
                         let controller = seat.as_mut().context("read-only connection")?;
-                        let text = matches!(input, Control::Text(_));
-                        match controller.apply(input).await {
-                            Err(e) if text && e.is::<axial_desktop::Rejected>() => {
-                                send(&mut tx, &Reply::TextRejected(e.to_string())).await?;
-                            }
-                            result => result?,
+                        if let Some(reply) = controller.apply(input).await? {
+                            send(&mut tx, &reply).await?;
                         }
                     }
                 }

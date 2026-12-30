@@ -1,12 +1,15 @@
-use anyhow::{Result, bail, ensure};
+use crate::gesture::{Camera, Gesture, Window};
+use anyhow::{Context, Result, bail, ensure};
 use axial_desktop::{CameraCommand, Input, Seat};
 pub use axial_desktop::{View, list};
-use axial_rd::protocol::{Control, Open, Selection};
+use axial_rd::protocol::{Control, Open, Reply, Selection};
 use rand_core::{OsRng, RngCore};
 
 pub struct Controller {
     seat: Seat,
+    extent: [u32; 2],
     grid: Option<[u32; 2]>,
+    gesture: Option<Gesture>,
 }
 
 pub async fn open(request: Open) -> Result<(View, Option<Controller>)> {
@@ -29,39 +32,86 @@ pub async fn open(request: Open) -> Result<(View, Option<Controller>)> {
     } else {
         Some(Controller {
             seat: Seat::claim(&owner, &view).await?,
+            extent: view.extent,
             grid: None,
+            gesture: None,
         })
     };
     Ok((view, seat))
 }
 
 impl Controller {
-    pub async fn apply(&mut self, event: Control) -> Result<()> {
+    pub async fn apply(&mut self, event: Control) -> Result<Option<Reply>> {
         let seat = &mut self.seat;
         let input = match event {
-            Control::Text(text) => return seat.text(&text).await,
-            Control::Pan { columns, rows } => {
-                // Pan in whole grid cells: the WM snaps each individual displacement.
-                // The local windows query includes metadata, so read it only on first use.
-                let [width, height] = match self.grid {
-                    Some(grid) => grid,
-                    None => *self.grid.insert(seat.windows().await?.grid),
+            Control::Text(text) => {
+                return match seat.text(&text).await {
+                    Err(e) if e.is::<axial_desktop::Rejected>() => {
+                        Ok(Some(Reply::TextRejected(e.to_string())))
+                    }
+                    result => result.map(|_| None),
                 };
-                return seat
-                    .set_camera(CameraCommand::Pan([
-                        i64::from(columns) * i64::from(width),
-                        i64::from(rows) * i64::from(height),
-                    ]))
-                    .await;
             }
-            Control::Zoom { factor } => {
-                ensure!(factor.is_finite() && factor > 0., "invalid zoom factor");
-                let scale = (seat.info().await?.scale * factor).clamp(0.05, 20.);
-                return seat.set_camera(CameraCommand::Zoom(scale)).await;
+            Control::BeginViewport { at } | Control::BeginWindow { at } => {
+                ensure!(self.gesture.is_none(), "gesture already active");
+                ensure!(
+                    (0..2).all(|i| (0. ..f64::from(self.extent[i])).contains(&at[i])),
+                    "touch outside viewport"
+                );
+                let scale = seat.info().await?.scale;
+                self.gesture = Some(if matches!(event, Control::BeginWindow { .. }) {
+                    let scene = seat.windows().await?;
+                    self.grid = Some(scene.grid);
+                    Window::pick(scene, at, scale).map_or(Gesture::Ignored, Gesture::Window)
+                } else {
+                    let grid = match self.grid {
+                        Some(grid) => grid,
+                        None => *self.grid.insert(seat.windows().await?.grid),
+                    };
+                    Gesture::Viewport(Camera::new(at, self.extent, grid, scale))
+                });
+                return Ok(None);
+            }
+            Control::Transform { delta, .. } | Control::ResizeWindow { delta } => {
+                ensure!(
+                    delta.iter().all(|v| v.abs() <= f64::from(i32::MAX)),
+                    "invalid gesture displacement"
+                );
+                if let Control::Transform { factor, .. } = event {
+                    ensure!(factor.is_finite() && factor > 0., "invalid zoom factor");
+                }
+                let gesture = self.gesture.as_mut().context("no active gesture")?;
+                let command = match (gesture, event) {
+                    (Gesture::Ignored, _) => None,
+                    (Gesture::Viewport(camera), Control::Transform { factor, .. }) => {
+                        camera.transform(seat, delta, factor).await?;
+                        None
+                    }
+                    (Gesture::Window(window), Control::Transform { factor: 1., .. }) => {
+                        window.place(delta)?
+                    }
+                    (Gesture::Window(window), Control::ResizeWindow { .. }) => window.resize(delta),
+                    _ => bail!("invalid gesture update"),
+                };
+                if let Some(cmd) = command
+                    && let Err(e) = seat.wmc(&cmd).await
+                {
+                    if !e.is::<axial_desktop::Rejected>() {
+                        return Err(e);
+                    }
+                    self.gesture = Some(Gesture::Ignored);
+                    return Ok(Some(Reply::GestureRejected(e.to_string())));
+                }
+                return Ok(None);
+            }
+            Control::EndGesture => {
+                self.gesture.take().context("no active gesture")?;
+                return Ok(None);
             }
             Control::Home => {
                 seat.set_camera(CameraCommand::View([0, 0])).await?;
-                return seat.set_camera(CameraCommand::Zoom(1.)).await;
+                seat.set_camera(CameraCommand::Zoom(1.)).await?;
+                return Ok(None);
             }
             Control::Motion { dx, dy } => Input::Motion(dx, dy),
             Control::Button { code, pressed } => Input::Button(code, pressed),
@@ -69,6 +119,7 @@ impl Controller {
             Control::Wheel { x, y } => Input::Scroll(x, y),
             _ => bail!("invalid input"),
         };
-        seat.input(input).await
+        seat.input(input).await?;
+        Ok(None)
     }
 }

@@ -119,8 +119,8 @@
 ### RD・MCP の入力と共有
 
 - [ ] **#153 P1 [Android 版 RD](docs/jp/guide/remote-desktop.md#android)**
-  - [x] Material 3 の接続先管理、鍵確認、ログイン、端末に合わせた解像度候補、AV1 再生、タッチパッド、Viewport 操作、Android IME と補助キー。
-  - [ ] ARM64 実機で Wi-Fi 接続し、端末の AV1 デコーダー、Viewport のドラッグとピンチ、物理キーボードと日本語 IME での変換、回転・画面ロック・回線断後の再接続を確認する。
+  - [x] Material 3 の接続先管理、鍵確認、ログイン、端末に合わせた解像度候補、AV1 再生、タッチパッド、Viewport と Window のジェスチャー操作、Android IME と補助キー。
+  - [ ] ARM64 実機で Wi-Fi 接続し、端末の AV1 デコーダー、Viewport のドラッグとピンチ、Window の移動とリサイズ、物理キーボードと日本語 IME での変換、回転・画面ロック・回線断後の再接続を確認する。
 - [ ] **#146 P2 [RD の AV1 読み戻し](docs/jp/damage-benchmarks.md#avoided-work)**
   - [x] GPU の出力長で再試行を決め、送信する結果だけを読み戻す。Vulkan Video の拡張関数を初期化時に取得する。
   - [ ] 実際の配信で静止画面から動画へ切り替え、通常時と再試行時のコピー量・符号化時間を比較する。次のキーフレームを待たずに受信側の映像が更新されることを確認する。

@@ -22,7 +22,7 @@ private const val RIGHT = 0x111
 
 // A modifier shared by the shortcut row and a hardware keyboard stays
 // pressed until both have released it.
-internal class RemoteInput(val send: (Int, Double, Double) -> Unit) {
+internal class RemoteInput(private val input: (Int, Double, Double, Double) -> Unit) {
     private val physical = mutableSetOf<Int>()
     private val buttons = mutableSetOf<Int>()
     var latched by mutableStateOf(emptySet<Int>())
@@ -30,9 +30,7 @@ internal class RemoteInput(val send: (Int, Double, Double) -> Unit) {
 
     private fun key(code: Int, down: Boolean) = send(2, code.toDouble(), if (down) 1.0 else 0.0)
 
-    fun pan(columns: Int, rows: Int) = send(9, columns.toDouble(), rows.toDouble())
-    fun zoom(factor: Double) = send(10, factor, 0.0)
-    fun home() = send(11, 0.0, 0.0)
+    fun send(type: Int, x: Double, y: Double, factor: Double = 1.0) = input(type, x, y, factor)
 
     fun hardware(event: KeyEvent): Boolean {
         val code = event.scanCode
@@ -73,9 +71,15 @@ internal class RemoteInput(val send: (Int, Double, Double) -> Unit) {
         if (!down && changed) clearModifiers()
     }
 
-    fun release() {
+    fun releaseButtons() {
+        if (buttons.isEmpty()) return
         for (code in buttons) send(1, code.toDouble(), 0.0)
         buttons.clear()
+        clearModifiers()
+    }
+
+    fun release() {
+        releaseButtons()
         for (code in physical + latched) key(code, false)
         physical.clear()
         latched = emptySet()
@@ -105,12 +109,12 @@ internal class DesktopView(
     private var offsetY = 0f
     private var scale = 1f
 
-    var cameraMode = false
+    var mode = InputMode.TOUCHPAD
         set(value) {
             if (field == value) return
             releaseInput()
             field = value
-            if (value) fit()
+            if (value != InputMode.TOUCHPAD) fit()
         }
 
     init {
@@ -133,13 +137,20 @@ internal class DesktopView(
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
 
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        releaseInput()
         onSurface(null)
         output?.release()
         output = null
         return true
     }
 
+    fun home() {
+        endGesture()
+        remote?.send(11, 0.0, 0.0)
+    }
+
     fun fit() {
+        endGesture()
         zoom = 1f
         offsetX = 0f
         offsetY = 0f
@@ -163,7 +174,10 @@ internal class DesktopView(
         onZoom(zoom > 1f)
     }
 
-    private enum class Gesture { TAP, MOVE, DRAG, TWO, SCROLL, ZOOM, DONE }
+    private enum class Gesture {
+        TAP, MOVE, DRAG, TWO, SCROLL, ZOOM, MOUSE,
+        VIEWPORT, PAUSED, WINDOW, RESIZE, DONE,
+    }
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val step = 24 * resources.displayMetrics.density
     private var gesture = Gesture.DONE
@@ -181,7 +195,12 @@ internal class DesktopView(
 
     private fun endGesture() {
         removeCallbacks(hold)
-        if (gesture == Gesture.DRAG) remote?.button(LEFT, false)
+        when (gesture) {
+            Gesture.DRAG -> remote?.button(LEFT, false)
+            Gesture.MOUSE -> remote?.releaseButtons()
+            Gesture.VIEWPORT, Gesture.WINDOW, Gesture.RESIZE -> remote?.send(14, 0.0, 0.0)
+            else -> Unit
+        }
         gesture = Gesture.DONE
     }
 
@@ -201,7 +220,7 @@ internal class DesktopView(
     }
 
     private fun move(dx: Float, dy: Float) {
-        remote?.send?.invoke(0, (dx / scale).toDouble(), (dy / scale).toDouble())
+        remote?.send(0, (dx / scale).toDouble(), (dy / scale).toDouble())
     }
 
     private fun scroll(dx: Float, dy: Float) {
@@ -209,7 +228,7 @@ internal class DesktopView(
         wheelY += dy
         val sx = wheelX.toInt().coerceIn(-1000, 1000)
         val sy = wheelY.toInt().coerceIn(-1000, 1000)
-        if (sx != 0 || sy != 0) remote?.send?.invoke(3, sx.toDouble(), sy.toDouble())
+        if (sx != 0 || sy != 0) remote?.send(3, sx.toDouble(), sy.toDouble())
         wheelX -= sx
         wheelY -= sy
     }
@@ -217,8 +236,15 @@ internal class DesktopView(
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_SCROLL && remote != null) {
             val vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-            if (cameraMode) remote.zoom(Math.pow(1.2, vertical.toDouble()))
-            else scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL), -vertical)
+            when (mode) {
+                InputMode.TOUCHPAD -> scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL), -vertical)
+                InputMode.VIEWPORT -> if (vertical != 0f && gesture == Gesture.DONE) {
+                    beginViewport(remote, event.x, event.y)
+                    remote.send(12, 0.0, 0.0, Math.pow(1.2, vertical.toDouble()))
+                    endGesture()
+                }
+                InputMode.WINDOW -> Unit
+            }
             return true
         }
         return super.onGenericMotionEvent(event)
@@ -226,7 +252,7 @@ internal class DesktopView(
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || remote == null) return super.onHoverEvent(event)
-        if (cameraMode) return true
+        if (mode != InputMode.TOUCHPAD || gesture != Gesture.DONE) return true
         if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) move(event.x - x, event.y - y)
         x = event.x
         y = event.y
@@ -234,7 +260,7 @@ internal class DesktopView(
     }
 
     override fun performClick(): Boolean {
-        if (remote == null || cameraMode) return false
+        if (remote == null || mode != InputMode.TOUCHPAD) return false
         super.performClick()
         remote.button(LEFT, true)
         remote.button(LEFT, false)
@@ -242,17 +268,31 @@ internal class DesktopView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (cameraMode && remote != null) {
-            cameraTouch(event, remote)
+        // After cancellation (including a mode or size change) only a new
+        // down may start another gesture. A remaining finger is not a click.
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> endGesture()
+            MotionEvent.ACTION_CANCEL -> {
+                endGesture()
+                return true
+            }
+            else -> if (gesture == Gesture.DONE) return true
+        }
+        if (mode != InputMode.TOUCHPAD && remote != null) {
+            directTouch(event, remote)
             return true
         }
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             if (remote == null) return false
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                endGesture()
+                return true
+            }
+            gesture = Gesture.MOUSE
             if (event.actionMasked == MotionEvent.ACTION_MOVE) move(event.x - x, event.y - y)
             x = event.x
             y = event.y
-            val state = if (event.actionMasked == MotionEvent.ACTION_CANCEL) 0 else event.buttonState
-            for (bit in 0..4) remote.button(LEFT + bit, state and (1 shl bit) != 0)
+            for (bit in 0..4) remote.button(LEFT + bit, event.buttonState and (1 shl bit) != 0)
             return true
         }
         when (event.actionMasked) {
@@ -275,7 +315,6 @@ internal class DesktopView(
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (gesture == Gesture.DONE) return true
                 if (event.pointerCount == 2) {
                     twoFingers(event)
                 } else {
@@ -309,45 +348,90 @@ internal class DesktopView(
                 }
                 endGesture()
             }
-            MotionEvent.ACTION_CANCEL -> endGesture()
         }
         return true
     }
 
-    // One finger drags the scene. World Y increases up while display Y increases down.
-    // Retain sub-cell travel so slow drags work across multiple move events.
-    private fun cameraTouch(event: MotionEvent, remote: RemoteInput) {
+    // Invert exactly the same letterbox and scale used by the video matrix.
+    // Clamp only the anchor, never the drag distance through a margin.
+    private fun videoX(px: Float) = ((px - (width - videoWidth * scale) / 2 - offsetX) / scale).toDouble()
+    private fun videoY(py: Float) = ((py - (height - videoHeight * scale) / 2 - offsetY) / scale).toDouble()
+
+    private fun beginViewport(remote: RemoteInput, cx: Float, cy: Float, distance: Float = 0f) {
+        gesture = Gesture.VIEWPORT
+        x = cx
+        y = cy
+        span = distance
+        remote.send(9, videoX(cx).coerceIn(0.0, videoWidth - 1.0), videoY(cy).coerceIn(0.0, videoHeight - 1.0))
+    }
+
+    // POINTER_UP still includes the lifted finger. Rebase on the remaining
+    // contacts so changing between pan and pinch never moves the scene.
+    private fun rebaseViewport(event: MotionEvent, remote: RemoteInput) {
+        endGesture()
+        val lifted = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+        val count = if (lifted < 0) event.pointerCount else event.pointerCount - 1
+        val a = if (lifted == 0) 1 else 0
+        when (count) {
+            1 -> beginViewport(remote, event.getX(a), event.getY(a))
+            2 -> {
+                val b = if (lifted == 0 || lifted == 1) 2 else 1
+                val ax = event.getX(a)
+                val ay = event.getY(a)
+                val bx = event.getX(b)
+                val by = event.getY(b)
+                beginViewport(remote, (ax + bx) / 2, (ay + by) / 2, hypot(ax - bx, ay - by))
+            }
+            else -> gesture = Gesture.PAUSED
+        }
+    }
+
+    private fun directTouch(event: MotionEvent, remote: RemoteInput) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                gesture = Gesture.MOVE
-                x = event.x
-                y = event.y
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                gesture = if (event.pointerCount == 2) Gesture.ZOOM else Gesture.DONE
-                span = hypot(event.x - event.getX(1), event.y - event.getY(1))
-            }
-            MotionEvent.ACTION_MOVE -> when (gesture) {
-                Gesture.MOVE -> {
-                    val columns = ((x - event.x) / step).toInt()
-                    val rows = ((event.y - y) / step).toInt()
-                    if (columns != 0 || rows != 0) {
-                        remote.pan(columns, rows)
-                        x -= columns * step
-                        y += rows * step
-                    }
+                if (mode == InputMode.VIEWPORT) {
+                    beginViewport(remote, event.x, event.y)
+                } else {
+                    val atX = videoX(event.x)
+                    val atY = videoY(event.y)
+                    if (atX < 0 || atY < 0 || atX >= videoWidth || atY >= videoHeight) return
+                    gesture = Gesture.WINDOW
+                    x = event.x
+                    y = event.y
+                    remote.send(10, atX, atY)
                 }
-                Gesture.ZOOM -> {
-                    val next = hypot(event.x - event.getX(1), event.y - event.getY(1))
-                    if (span < slop) span = next
-                    else if (next >= slop && abs(next - span) >= span * .04f) {
-                        remote.zoom((next / span).toDouble())
-                        span = next
-                    }
-                }
-                else -> Unit
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> endGesture()
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                if (mode == InputMode.VIEWPORT) {
+                    rebaseViewport(event, remote)
+                } else if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
+                    // Preserve the window picked by the first finger. Only
+                    // the two independent size baselines change here.
+                    gesture = Gesture.RESIZE
+                    x = abs(event.x - event.getX(1))
+                    y = abs(event.y - event.getY(1))
+                } else endGesture()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (gesture == Gesture.PAUSED) return
+                var dx = event.x
+                var dy = event.y
+                var factor = 1.0
+                if (gesture == Gesture.RESIZE) {
+                    dx = abs(dx - event.getX(1))
+                    dy = abs(dy - event.getY(1))
+                } else if (event.pointerCount == 2) {
+                    val bx = event.getX(1)
+                    val by = event.getY(1)
+                    val next = hypot(dx - bx, dy - by)
+                    factor = (next.coerceAtLeast(1f) / span.coerceAtLeast(1f)).toDouble()
+                    dx = (dx + bx) / 2
+                    dy = (dy + by) / 2
+                }
+                val kind = if (gesture == Gesture.RESIZE) 13 else 12
+                remote.send(kind, ((dx - x) / scale).toDouble(), ((dy - y) / scale).toDouble(), factor)
+            }
+            MotionEvent.ACTION_UP -> endGesture()
         }
     }
 

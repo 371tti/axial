@@ -89,7 +89,10 @@ Linux uses Vulkan Video through `ash`. Windows uses D3D11 Video (DXVA). Select t
 
 On [Android](guide/remote-desktop.md#android), Rust owns QUIC, reassembly and the control stream. JNI delivers the peer fingerprint and compressed frames to Kotlin. The app handles per-endpoint key checks, Material 3 screens and translation of gestures into relative motion and evdev events. Rust adds a temporal delimiter to every frame and a matching AV1 sequence header to keyframes. The app selects a MediaCodec decoder after learning the resolution. It keeps only the newest pending compressed frame and sends `KeyReady` when the decoded output timestamp matches the keyframe ID.
 
-Android controls the Viewport through the assigned Seat’s control socket. `Pan` moves in grid cells, `Zoom` multiplies the current scale and `Home` restores the origin at 1×. These commands bypass key bindings. View-only connections have no Seat.
+Android converts screen coordinates to decoded video pixels, accounting for letterboxing. The server uses the existing [Control API](api/control.md) on the connection’s assigned Seat. View-only connections have no Seat.
+
+- `BeginViewport` records the anchor and starting scale. The server uses the total displacement and scale in `Transform` to apply `pan` and `zoom` around the fingers’ midpoint. It rounds cumulative movement to the World grid and sends only the difference from the previous position. Changing the number of fingers resets the baseline. `Home` restores the origin at 1×.
+- `BeginWindow` uses `info` and `windows` to select the topmost non-minimized window under the first finger. Its ID stays fixed until `EndGesture`. The server builds `wmc place` from `Transform` and `wmc resize` from the changes in finger spacing in `ResizeWindow`. Clients cannot submit arbitrary WMC strings. Touching empty space selects nothing. A WMC rejection sends `GestureRejected` and suppresses the remainder of that gesture.
 
 The Android IME keeps unfinished composition on the device. ASCII commits up to 48 characters that map to US keys use evdev events. Other commits use `Text` (1–4000 UTF-8 bytes without NUL). If the remote field rejects the text, the server sends `TextRejected` and continues streaming video and input. A broken control socket or malformed response ends the connection.
 
@@ -99,7 +102,7 @@ On Linux and Windows each endpoint checks at startup for the capabilities requir
 
 Use AV1 Main, 8-bit, 4:2:0, BT.709 limited range. Set STREAMING, DESKTOP, and HIGH_QUALITY for Vulkan. Specify the largest [qualityLevel](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoEncodeQualityLevelInfoKHR.html) exposed by the GPU when creating session parameters and during the first encoding control operation. Determine the interval until the next capture from the FPS limit and preceding encoded size. Preserve the interval implied by the configured bitrate and ensure transient congestion does not delay the next recovery check by more than 250 ms. Continue processing input and retransmission requests while waiting. Accept compressed frames up to 15 MiB. Require even dimensions and a size that both endpoints can fit in a supported single tile.
 
-RD uses ALPN `axial-rd/6`. Both peers use an [AV1 sequence](https://aomediacodec.github.io/av1-spec/av1-spec.pdf) with per-frame selection of screen content tools and integer motion vectors. The encoder requests palette permission and integer motion. Keyframes also permit intra block copy (IntraBC).
+RD uses ALPN `axial-rd/7`. Both peers use an [AV1 sequence](https://aomediacodec.github.io/av1-spec/av1-spec.pdf) with per-frame selection of screen content tools and integer motion vectors. The encoder requests palette permission and integer motion. Keyframes also permit intra block copy (IntraBC).
 
 Since [drivers may override requests](https://docs.vulkan.org/spec/latest/chapters/videocoding.html), Vulkan and D3D11 derive decoder settings from the frame header. Integer motion omits the high-precision motion bit. IntraBC omits loop filter parameters.
 
