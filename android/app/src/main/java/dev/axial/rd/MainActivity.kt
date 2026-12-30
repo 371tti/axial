@@ -12,8 +12,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -22,6 +26,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -37,7 +42,8 @@ class MainActivity : ComponentActivity() {
             AxialTheme {
                 val active = session
                 var forget by remember { mutableStateOf<Pc?>(null) }
-                if (active?.stage !is Stage.Desktop) Home(::connect) { forget = it }
+                var editor by rememberSaveable { mutableStateOf<String?>(null) }
+                if (active?.stage !is Stage.Desktop) Home(editor, { editor = it }, ::connect) { forget = it }
                 forget?.let { pc ->
                     val keys = Session.keys(this)
                     val exists = keys.contains(pc.endpoint)
@@ -52,7 +58,12 @@ class MainActivity : ComponentActivity() {
                         Text(stringResource(if (exists) R.string.forget_prompt else R.string.no_key, pc.endpoint))
                     }
                 }
-                if (active != null) key(active) { Connection(active) }
+                if (active != null) key(active) {
+                    Connection(active) {
+                        disconnect()
+                        editor = active.pc.id
+                    }
+                }
             }
         }
     }
@@ -78,7 +89,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Connection(active: Session) {
+    private fun Connection(active: Session, edit: () -> Unit) {
         val pc = active.pc
         val account = "${pc.user}@${pc.endpoint}"
         when (val step = active.stage) {
@@ -94,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
             }
             Stage.Password -> {
+                var reveal by remember { mutableStateOf(false) }
                 var password by remember { mutableStateOf("") }
                 val focus = remember { FocusRequester() }
                 fun submit() {
@@ -109,7 +121,13 @@ class MainActivity : ComponentActivity() {
                         value = password, onValueChange = { password = it },
                         label = { Text(stringResource(R.string.password)) },
                         modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { reveal = !reveal }) {
+                                Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    stringResource(if (reveal) R.string.hide_password else R.string.show_password))
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { submit() }),
                     )
@@ -120,9 +138,13 @@ class MainActivity : ComponentActivity() {
                 R.string.retry, { connect(pc) }) {
                 Text(account)
                 Text(step.reason)
+                TextButton(onClick = edit) { Text(stringResource(R.string.home_edit)) }
             }
             is Stage.Choose -> Prompt(stringResource(R.string.choose_view), ::disconnect) {
-                if (step.names.isEmpty()) Text(stringResource(R.string.no_view))
+                if (step.names.isEmpty()) {
+                    Text(stringResource(R.string.no_view))
+                    FilledTonalButton(onClick = edit) { Text(stringResource(R.string.home_edit)) }
+                }
                 step.names.forEachIndexed { index, name ->
                     FilledTonalButton({ active.choose(index) }, Modifier.fillMaxWidth()) { Text(name) }
                 }
@@ -141,7 +163,7 @@ class MainActivity : ComponentActivity() {
                 }
                 BackHandler { confirm = true }
                 Viewer(
-                    if (pc.viewport == null) pc.title else step.name, step.width, step.height,
+                    if (pc.viewport == null) pc.title else "${pc.title} · ${step.name}", step.width, step.height,
                     pc.viewOnly, active::surface, active::input, active::commit,
                 ) { confirm = true }
                 if (confirm) Prompt(stringResource(R.string.disconnect_pc, pc.title), { confirm = false },

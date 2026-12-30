@@ -1,7 +1,12 @@
 <resources>
-    <string name="viewer_expand">操作バーを表示</string>
-    <string name="viewer_collapse">操作バーを折りたたむ</string>
-    <string name="viewer_help">セッションの操作</string>
+    <string name="viewer_collapse">操作バーを折りたたむ。ドラッグで移動</string>
+    <string name="viewer_expand">操作バーを開く。ドラッグで移動</string>
+    <string name="viewer_menu">セッションメニュー</string>
+    <string name="viewer_reset_bar">操作バーを初期配置に戻す</string>
+    <string name="viewer_drag">つまみをドラッグすると移動、タップすると折りたたみ</string>
+    <string name="viewer_help">ジェスチャーとキー操作</string>
+    <string name="viewer_camera_help">Viewport ではドラッグで移動し、ピンチで指の間を中心に拡大縮小します。メニューから原点と等倍に戻せます。共有中はほかの利用者にも反映されます。</string>
+    <string name="viewer_zoom">タッチパッドと閲覧のみのときは、ピンチで端末側だけを拡大し、指2本で表示範囲を移動できます。メニューから画面全体の表示に戻せます。</string>
     <string name="viewer_disconnect">切断</string>
     <string name="viewer_fit">画面に合わせる</string>
     <string name="viewer_keyboard">キーボードを表示</string>
@@ -10,13 +15,11 @@
     <string name="viewer_interactive">タッチパッド</string>
     <string name="viewer_gestures">指1本でポインターを移動。タップで左クリック、2本指のタップで右クリック、長押しして動かすとドラッグできます。通常表示では2本指でスクロールできます。</string>
     <string name="viewer_home">原点と等倍に戻す</string>
-    <string name="viewer_camera_hint">ドラッグで移動・ピンチで拡大縮小</string>
-    <string name="viewer_window_hint">ウィンドウを1本指で移動・2本指でリサイズ</string>
-    <string name="viewer_camera_help">Viewport では画面をドラッグして移動し、ピンチで指の間を中心に拡大縮小します。上部の照準ボタンで原点と等倍に戻ります。共有中はほかの利用者にも反映されます。</string>
     <string name="viewer_window_help">Window では動かしたいウィンドウに触れ、指1本でドラッグします。2本の指の間隔を横・縦に変えると、左上を固定したまま幅・高さが変わります。</string>
-    <string name="viewer_zoom">チェックを外すとタッチパッドに戻ります。タッチパッドと閲覧のみのときは、ピンチで端末側だけを拡大し、指2本で表示範囲を移動できます。</string>
     <string name="viewer_gesture_rejected">ウィンドウを操作できません。%1$s</string>
-    <string name="viewer_shortcuts">Android キーボードの上に補助キーを表示します。Ctrl などをタップしてから次のキーを押します。横にスクロールすると矢印や F キーが使えます。</string>
+    <string name="viewer_shortcuts">Android キーボードの上に補助キーを表示します。Ctrl などをタップしてから次のキーを押します。横にスクロールすると矢印などが使えます。Fn で F1〜F12 に切り替えます。</string>
     <string name="viewer_invalid_text">確定文字は 4,000 バイト以内で、NUL を含めずに入力してください。</string>
     <string name="viewer_text_rejected">文字入力を拒否されました。%1$s</string>
+    <string name="viewer_horizontal">操作バーを横向きにする</string>
+    <string name="viewer_vertical">操作バーを縦向きにする</string>
 </resources>

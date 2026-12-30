@@ -9,7 +9,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -77,21 +78,23 @@ private class Profiles(context: Context) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
+fun Home(
+    editor: String?, edit: (String?) -> Unit, onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit,
+) {
     val context = LocalContext.current
     val profiles = remember { Profiles(context) }
-    var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var help by rememberSaveable { mutableStateOf(false) }
     var removal by remember { mutableStateOf<Pc?>(null) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     if (editor != null) {
         PcEditor(
             original = profiles.list.find { it.id == editor },
-            close = { editor = null },
-            save = {
-                profiles.save(it)
-                editor = null
+            close = { edit(null) },
+            save = { pc, connect ->
+                profiles.save(pc)
+                edit(null)
                 query = null
+                if (connect) onConnect(pc)
             },
         )
         return
@@ -129,7 +132,7 @@ fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
                             else Icon(Icons.Rounded.Close, stringResource(R.string.home_close))
                         }
                     }
-                    if (query == null) {
+                    if (query == null && profiles.list.isNotEmpty()) {
                         IconButton(onClick = { help = true }) {
                             Icon(Icons.AutoMirrored.Rounded.HelpOutline, stringResource(R.string.home_help))
                         }
@@ -138,10 +141,10 @@ fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
             )
         },
         floatingActionButton = {
-            if (profiles.list.isNotEmpty()) {
+            if (profiles.list.isNotEmpty() && query == null) {
                 ExtendedFloatingActionButton(
                     modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-                    onClick = { editor = "" },
+                    onClick = { edit("") },
                     icon = { Icon(Icons.Rounded.Add, null) },
                     text = { Text(stringResource(R.string.home_add)) },
                 )
@@ -166,7 +169,7 @@ fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
                     Modifier.widthIn(max = 336.dp).padding(top = 10.dp, bottom = 24.dp),
                     textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = { editor = "" }, Modifier.heightIn(min = 48.dp)) {
+                Button(onClick = { edit("") }, Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Add, null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.home_add))
@@ -179,18 +182,18 @@ fun Home(onConnect: (Pc) -> Unit, onForgetKey: (Pc) -> Unit) {
                 it.title.contains(search, true) || it.host.contains(search, true) || it.user.contains(search, true)
             }
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(252.dp), modifier = body.imePadding(),
+                columns = GridCells.Adaptive(300.dp), modifier = body.imePadding(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 108.dp, top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(stringResource(R.string.home_pcs), style = MaterialTheme.typography.headlineMedium)
+                    Text(stringResource(R.string.home_pcs), style = MaterialTheme.typography.headlineSmall)
                 }
                 if (visible.isEmpty()) item { Text(stringResource(R.string.home_no_results)) }
                 items(visible, key = { it.id }) { pc ->
                     PcCard(
-                        pc, connect = { onConnect(pc) }, edit = { editor = pc.id },
+                        pc, connect = { onConnect(pc) }, edit = { edit(pc.id) },
                         forget = { onForgetKey(pc) }, remove = { removal = pc },
                     )
                 }
@@ -230,35 +233,19 @@ private fun PcCard(pc: Pc, connect: () -> Unit, edit: () -> Unit, forget: () -> 
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(1.dp),
     ) {
-        Box {
-            Wallpaper(dusk = pc.viewport != null)
+        val colors = MaterialTheme.colorScheme
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
-                color = Color(0xb313233a), contentColor = Color.White, shape = RoundedCornerShape(16.dp),
+                color = if (pc.viewport == null) colors.primaryContainer else colors.secondaryContainer,
+                shape = RoundedCornerShape(15.dp),
             ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(16.dp))
-                    Text(
-                        pc.viewport?.ifBlank { stringResource(R.string.home_share) } ?: "${pc.width} × ${pc.height}",
-                        Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (pc.viewOnly) Icon(Icons.Rounded.Visibility, stringResource(R.string.home_view_only), Modifier.size(16.dp))
-                }
+                Icon(if (pc.viewport == null) Icons.Rounded.DesktopWindows else Icons.AutoMirrored.Rounded.ScreenShare,
+                    null, Modifier.padding(12.dp))
             }
-        }
-        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 14.dp)) {
+            Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(pc.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val host = if (':' in pc.host) "[${pc.host}]" else pc.host
-                val port = if (pc.port == 4433) "" else ":${pc.port}"
-                Text(
-                    "${pc.user}@$host$port", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                Text("${pc.user}@${pc.endpoint}", style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
             Box {
                 IconButton(onClick = { menu = true }) {
@@ -279,6 +266,23 @@ private fun PcCard(pc: Pc, connect: () -> Unit, edit: () -> Unit, forget: () -> 
                     )
                 }
             }
+        }
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (pc.viewport == null) "${stringResource(R.string.home_new)}  ·  ${pc.width} × ${pc.height}"
+                else pc.viewport.ifBlank { stringResource(R.string.home_share) },
+                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (pc.viewOnly) {
+                Icon(Icons.Rounded.Visibility, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                Text(stringResource(R.string.home_view_only), style = MaterialTheme.typography.labelMedium)
+            }
+            Text(stringResource(R.string.connect), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = colors.primary)
         }
     }
 }

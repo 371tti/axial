@@ -1,7 +1,12 @@
 <resources>
-    <string name="viewer_expand">Show session controls</string>
-    <string name="viewer_collapse">Hide session controls</string>
-    <string name="viewer_help">Session controls</string>
+    <string name="viewer_collapse">Collapse controls. Drag to move.</string>
+    <string name="viewer_expand">Expand controls. Drag to move.</string>
+    <string name="viewer_menu">Session menu</string>
+    <string name="viewer_reset_bar">Reset toolbar layout</string>
+    <string name="viewer_drag">Drag the handle to move. Tap to collapse.</string>
+    <string name="viewer_help">Gestures and keys</string>
+    <string name="viewer_camera_help">In Viewport mode, drag to pan or pinch to zoom around your fingertips. Reset the camera from the menu. Everyone sharing this desktop sees these changes.</string>
+    <string name="viewer_zoom">In touchpad or view-only mode, pinch to zoom locally and slide two fingers to pan. Choose Fit to screen from the menu to see the whole desktop.</string>
     <string name="viewer_disconnect">Disconnect</string>
     <string name="viewer_fit">Fit to screen</string>
     <string name="viewer_keyboard">Show keyboard</string>
@@ -10,13 +15,11 @@
     <string name="viewer_interactive">Touchpad</string>
     <string name="viewer_gestures">Slide one finger to move the pointer. Tap to click, tap with two fingers to right-click, or hold and drag to select. Slide two fingers to scroll at normal size.</string>
     <string name="viewer_home">Reset position and zoom</string>
-    <string name="viewer_camera_hint">Drag to pan · Pinch to zoom</string>
-    <string name="viewer_window_hint">Drag a window with one finger · Resize with two</string>
-    <string name="viewer_camera_help">In Viewport mode, drag the scene or pinch to zoom around the midpoint of your fingers. The crosshair at the top returns to the origin at 1×. Everyone sharing this desktop sees the change.</string>
     <string name="viewer_window_help">In Window mode, touch a window and drag it with one finger. Change the horizontal or vertical distance between two fingers to adjust the width or height. The top left stays fixed.</string>
-    <string name="viewer_zoom">Clear the checkbox to resume touchpad control. In touchpad or view-only mode, pinch to magnify the image locally and slide two fingers to pan.</string>
     <string name="viewer_gesture_rejected">Cannot adjust this window. %1$s</string>
-    <string name="viewer_shortcuts">Tap Ctrl or another modifier above the Android keyboard before the next key. Swipe the extra row sideways for arrows and function keys.</string>
+    <string name="viewer_shortcuts">Tap Ctrl or another modifier above the Android keyboard before the next key. Swipe the row for arrows and navigation. Tap Fn for F1–F12.</string>
     <string name="viewer_invalid_text">Enter up to 4,000 UTF-8 bytes without NUL.</string>
     <string name="viewer_text_rejected">Text rejected. %1$s</string>
+    <string name="viewer_horizontal">Use a horizontal toolbar</string>
+    <string name="viewer_vertical">Use a vertical toolbar</string>
 </resources>

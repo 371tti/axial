@@ -108,6 +108,10 @@ internal class DesktopView(
     private var offsetX = 0f
     private var offsetY = 0f
     private var scale = 1f
+    // Remember the desired centre in video pixels, even when rotation or
+    // an IME animation temporarily makes the whole frame fit on one axis.
+    private var panX = 0f
+    private var panY = 0f
 
     var mode = InputMode.TOUCHPAD
         set(value) {
@@ -131,7 +135,8 @@ internal class DesktopView(
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) {
         texture.setDefaultBufferSize(videoWidth, videoHeight)
-        fit()
+        endGesture()
+        transform()
     }
 
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
@@ -152,8 +157,8 @@ internal class DesktopView(
     fun fit() {
         endGesture()
         zoom = 1f
-        offsetX = 0f
-        offsetY = 0f
+        panX = 0f
+        panY = 0f
         transform()
     }
 
@@ -165,8 +170,8 @@ internal class DesktopView(
         val h = scale * videoHeight
         val limitX = ((w - width) / 2).coerceAtLeast(0f)
         val limitY = ((h - height) / 2).coerceAtLeast(0f)
-        offsetX = offsetX.coerceIn(-limitX, limitX)
-        offsetY = offsetY.coerceIn(-limitY, limitY)
+        offsetX = (panX * scale).coerceIn(-limitX, limitX)
+        offsetY = (panY * scale).coerceIn(-limitY, limitY)
         setTransform(Matrix().apply {
             setScale(w / width, h / height)
             postTranslate((width - w) / 2 + offsetX, (height - h) / 2 + offsetY)
@@ -175,7 +180,7 @@ internal class DesktopView(
     }
 
     private enum class Gesture {
-        TAP, MOVE, DRAG, TWO, SCROLL, ZOOM, MOUSE,
+        TAP, MOVE, DRAG, TWO_TAP, TWO, SCROLL, ZOOM, MOUSE,
         VIEWPORT, PAUSED, WINDOW, RESIZE, DONE,
     }
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -184,6 +189,7 @@ internal class DesktopView(
     private var x = 0f
     private var y = 0f
     private var span = 0f
+    private var adjusting = false
     private var lastMotion = 0L
     private var wheelX = 0f
     private var wheelY = 0f
@@ -202,6 +208,7 @@ internal class DesktopView(
             else -> Unit
         }
         gesture = Gesture.DONE
+        adjusting = false
     }
 
     private fun releaseInput() {
@@ -304,9 +311,10 @@ internal class DesktopView(
                 if (remote != null) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                val tap = gesture == Gesture.TAP
                 endGesture()
                 if (event.pointerCount == 2) {
-                    gesture = Gesture.TWO
+                    gesture = if (tap) Gesture.TWO_TAP else Gesture.TWO
                     x = (event.x + event.getX(1)) / 2
                     y = (event.y + event.getY(1)) / 2
                     span = hypot(event.x - event.getX(1), event.y - event.getY(1))
@@ -341,8 +349,9 @@ internal class DesktopView(
                 }
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
-                if (gesture == Gesture.TAP) performClick()
-                if (gesture == Gesture.TWO) {
+                if (gesture == Gesture.TAP && hypot(event.x - x, event.y - y) <= slop) performClick()
+                if (gesture == Gesture.TWO_TAP) twoFingers(event)
+                if (gesture == Gesture.TWO_TAP) {
                     remote?.button(RIGHT, true)
                     remote?.button(RIGHT, false)
                 }
@@ -408,6 +417,7 @@ internal class DesktopView(
                     // Preserve the window picked by the first finger. Only
                     // the two independent size baselines change here.
                     gesture = Gesture.RESIZE
+                    adjusting = false
                     x = abs(event.x - event.getX(1))
                     y = abs(event.y - event.getY(1))
                 } else endGesture()
@@ -424,10 +434,14 @@ internal class DesktopView(
                     val bx = event.getX(1)
                     val by = event.getY(1)
                     val next = hypot(dx - bx, dy - by)
+                    if (abs(next - span) >= slop) adjusting = true
                     factor = (next.coerceAtLeast(1f) / span.coerceAtLeast(1f)).toDouble()
                     dx = (dx + bx) / 2
                     dy = (dy + by) / 2
                 }
+                // At a distant camera zoom, even a tiny wobble can cross a grid cell.
+                if (!adjusting && hypot(dx - x, dy - y) < slop) return
+                adjusting = true
                 val kind = if (gesture == Gesture.RESIZE) 13 else 12
                 remote.send(kind, ((dx - x) / scale).toDouble(), ((dy - y) / scale).toDouble(), factor)
             }
@@ -439,7 +453,7 @@ internal class DesktopView(
         val nextX = (event.x + event.getX(1)) / 2
         val nextY = (event.y + event.getY(1)) / 2
         val nextSpan = hypot(event.x - event.getX(1), event.y - event.getY(1))
-        if (gesture == Gesture.TWO) {
+        if (gesture == Gesture.TWO || gesture == Gesture.TWO_TAP) {
             val pinch = abs(nextSpan - span) >= slop
             if (!pinch && hypot(nextX - x, nextY - y) < slop) return
             gesture = if (pinch || zoom > 1f || remote == null) Gesture.ZOOM else Gesture.SCROLL
@@ -450,9 +464,11 @@ internal class DesktopView(
             val oldZoom = zoom
             zoom = (zoom * nextSpan / span.coerceAtLeast(1f)).coerceIn(1f, 5f)
             val ratio = zoom / oldZoom
-            offsetX = nextX - width / 2f - (x - width / 2f - offsetX) * ratio
-            offsetY = nextY - height / 2f - (y - height / 2f - offsetY) * ratio
+            panX = (nextX - width / 2f - (x - width / 2f - offsetX) * ratio) / (scale * ratio)
+            panY = (nextY - height / 2f - (y - height / 2f - offsetY) * ratio) / (scale * ratio)
             transform()
+            panX = offsetX / scale
+            panY = offsetY / scale
         }
         span = nextSpan
         x = nextX

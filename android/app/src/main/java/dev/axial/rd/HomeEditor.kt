@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,7 @@ private fun bitrate(text: String): Int? {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
+internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc, Boolean) -> Unit) {
     val screen = LocalWindowInfo.current.containerSize
     val sizes = remember(screen) { displaySizes(screen) }
     val otherSizes = remember(sizes) {
@@ -95,6 +96,20 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
     val displayValid = shared || sizeError == null
     val optionsValid = port != null && rate != null && fps != null
 
+    val valid = hostValid && userValid && displayValid && optionsValid
+    fun submit(connect: Boolean) {
+        save(
+            Pc(
+                name.trim(), host, requireNotNull(port), user,
+                if (shared) 1280 else w, if (shared) 720 else h,
+                if (shared) viewport.trim() else null, viewOnly,
+                requireNotNull(rate), requireNotNull(fps),
+                original?.id ?: UUID.randomUUID().toString(),
+            ),
+            connect,
+        )
+    }
+
     BackHandler(onBack = close)
     Scaffold(
         topBar = {
@@ -108,18 +123,7 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
                 actions = {
                     Button(
                         modifier = Modifier.padding(end = 12.dp),
-                        enabled = hostValid && userValid && displayValid && optionsValid,
-                        onClick = {
-                            save(
-                                Pc(
-                                    name.trim(), host, requireNotNull(port), user,
-                                    if (shared) 1280 else w, if (shared) 720 else h,
-                                    if (shared) viewport.trim() else null, viewOnly,
-                                    requireNotNull(rate), requireNotNull(fps),
-                                    original?.id ?: UUID.randomUUID().toString(),
-                                )
-                            )
-                        },
+                        enabled = valid, onClick = { submit(false) },
                     ) { Text(stringResource(R.string.home_save)) }
                 },
             )
@@ -128,21 +132,20 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
         Box(Modifier.fillMaxSize().padding(insets).imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 580.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Field(
                     R.string.home_host, address, { address = it },
-                    type = KeyboardType.Uri, placeholder = "192.168.1.10",
+                    type = KeyboardType.Uri, next = true, placeholder = "192.168.1.10",
                     error = if (address.isNotBlank() && !hostValid) stringResource(R.string.home_host_error) else null,
                 )
                 Field(
                     R.string.home_user, usernameText, { usernameText = it },
-                    type = KeyboardType.Ascii, placeholder = "alice",
+                    type = KeyboardType.Ascii, next = true, placeholder = "alice",
                     error = if (usernameText.isNotBlank() && !userValid) stringResource(R.string.home_user_error) else null,
                 )
                 Field(R.string.home_name, name, { name = it })
-                Spacer(Modifier.height(2.dp))
                 Text(stringResource(R.string.home_screen), style = MaterialTheme.typography.titleMedium)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(R.string.home_new, R.string.home_share).forEachIndexed { index, label ->
@@ -229,7 +232,10 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
                         error = if (fps == null) stringResource(R.string.home_range, "1–240") else null,
                     )
                 }
-                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = { submit(true) }, enabled = valid,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.home_save_connect)) }
             }
         }
     }
@@ -239,7 +245,7 @@ internal fun PcEditor(original: Pc?, close: () -> Unit, save: (Pc) -> Unit) {
 private fun Field(
     label: Int, value: String, change: (String) -> Unit,
     modifier: Modifier = Modifier, type: KeyboardType = KeyboardType.Text,
-    placeholder: String? = null, error: String? = null,
+    placeholder: String? = null, error: String? = null, next: Boolean = false,
 ) {
     OutlinedTextField(
         value, change, modifier.fillMaxWidth(), singleLine = true,
@@ -247,7 +253,7 @@ private fun Field(
         placeholder = if (placeholder != null) {{ Text(placeholder) }} else null,
         isError = error != null,
         supportingText = if (error != null) {{ Text(error) }} else null,
-        keyboardOptions = KeyboardOptions(keyboardType = type),
+        keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = if (next) ImeAction.Next else ImeAction.Done),
         shape = MaterialTheme.shapes.medium,
     )
 }

@@ -17,4 +17,6 @@
     <string name="choose_later">Leave blank to choose a desktop after signing in.</string>
     <string name="choose_view">Choose a desktop</string>
     <string name="no_view">No desktops are available to share. Try a new desktop instead.</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
 </resources>

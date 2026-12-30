@@ -4,47 +4,20 @@ import android.view.Surface as VideoSurface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,13 +43,15 @@ fun Viewer(
     val focus = remember { FocusRequester() }
     var display by remember { mutableStateOf<DesktopView?>(null) }
     var zoomed by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(true) }
-    var help by remember { mutableStateOf(false) }
+    var preedit by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(InputMode.TOUCHPAD) }
+    val dock = rememberDock(width, height)
 
     fun closeKeyboard() {
         remote?.clearModifiers()
+        preedit = ""
         keyboard = false
     }
 
@@ -95,105 +70,129 @@ fun Viewer(
                         .also { display = it }
                 },
                 modifier = Modifier.fillMaxSize(),
-                update = { it.mode = mode },
+                update = { it.mode = if (keyboard) InputMode.TOUCHPAD else mode },
             )
-
-            if (remote != null && !keyboard) {
+            if (!keyboard) {
                 ModeControls(
-                    mode, { mode = it },
-                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 10.dp),
+                    dock, viewOnly, mode, select = { mode = it },
+                    keyboard = { keyboard = true }, menu = { menu = true },
                 )
-            }
-
-            if (!keyboard) Box(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 6.dp)) {
-                if (!expanded) {
-                    IconButton(onClick = { expanded = true }) {
-                        Surface(shape = CircleShape, color = Color.Black.copy(alpha = .7f)) {
-                            Icon(
-                                Icons.Rounded.DragHandle, stringResource(R.string.viewer_expand),
-                                Modifier.size(44.dp, 26.dp), tint = Color.White,
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .96f),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shape = CircleShape, shadowElevation = 4.dp,
-                    ) {
-                        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { expanded = false }) {
-                                Icon(Icons.Rounded.ExpandLess, stringResource(R.string.viewer_collapse))
-                            }
-                            if (remote != null) {
-                                FilledTonalIconButton(onClick = {
-                                    mode = InputMode.TOUCHPAD
-                                    keyboard = true
-                                }) {
-                                    Icon(Icons.Rounded.Keyboard, stringResource(R.string.viewer_keyboard))
-                                }
-                            } else {
-                                Icon(Icons.Rounded.Visibility, stringResource(R.string.viewer_view_only))
-                            }
-                            if (mode == InputMode.VIEWPORT && remote != null) {
-                                IconButton(onClick = { display?.home() }) {
-                                    Icon(Icons.Rounded.CenterFocusStrong, stringResource(R.string.viewer_home))
-                                }
-                            }
-                            if (zoomed) {
-                                IconButton(onClick = { display?.fit() }) {
-                                    Icon(Icons.Rounded.FitScreen, stringResource(R.string.viewer_fit))
-                                }
-                            }
-                            IconButton(onClick = { help = true }) {
-                                Icon(Icons.AutoMirrored.Rounded.HelpOutline, stringResource(R.string.viewer_help))
-                            }
-                            IconButton(onClick = disconnect) {
-                                Icon(
-                                    Icons.Rounded.PowerSettingsNew, stringResource(R.string.viewer_disconnect),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
+            } else if (preedit.isNotEmpty()) {
+                Surface(
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(6.dp),
+                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.ime_preedit), color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium)
+                        Text(preedit, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                     }
                 }
             }
         }
-        if (remote != null && keyboard) {
-            ViewerKeyboard(remote, commit, ::closeKeyboard)
-        }
+        if (remote != null && keyboard) ViewerKeyboard(remote, commit, { preedit = it }, ::closeKeyboard)
     }
     LaunchedEffect(keyboard) { if (!keyboard) focus.requestFocus() }
 
-    if (help) {
-        AlertDialog(
-            onDismissRequest = { help = false },
-            title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                    val modeLabel = when {
-                        viewOnly -> stringResource(R.string.viewer_view_only)
-                        mode == InputMode.VIEWPORT -> "Viewport"
-                        mode == InputMode.WINDOW -> "Window"
-                        else -> stringResource(R.string.viewer_interactive)
-                    }
-                    Text(
-                        "${width} × ${height}  ·  AV1  ·  $modeLabel",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    if (!viewOnly) {
-                        Text(stringResource(R.string.viewer_camera_help))
-                        Text(stringResource(R.string.viewer_window_help))
-                        Text(stringResource(R.string.viewer_gestures))
-                    }
-                    Text(stringResource(R.string.viewer_zoom))
-                    if (!viewOnly) Text(stringResource(R.string.viewer_shortcuts))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { help = false }) { Text(stringResource(android.R.string.ok)) }
-            },
+    if (menu) {
+        SessionMenu(
+            name, width, height, viewOnly, mode, zoomed,
+            fit = { display?.fit() }, home = { display?.home() }, dock = dock,
+            disconnect = disconnect, dismiss = { menu = false },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionMenu(
+    name: String, width: Int, height: Int, viewOnly: Boolean, mode: InputMode, zoomed: Boolean,
+    fit: () -> Unit, home: () -> Unit, dock: Dock, disconnect: () -> Unit, dismiss: () -> Unit,
+) {
+    var help by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val modeLabel = when {
+        viewOnly -> stringResource(R.string.viewer_view_only)
+        mode == InputMode.TOUCHPAD -> stringResource(R.string.viewer_interactive)
+        else -> mode.label
+    }
+    ModalBottomSheet(
+        onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            Row(Modifier.padding(start = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$width × $height  ·  AV1  ·  $modeLabel",
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                IconButton(onClick = dismiss) { Icon(Icons.Rounded.Close, stringResource(R.string.home_close)) }
+            }
+            Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer) {
+                Column {
+                    if (zoomed) {
+                        MenuAction(Icons.Rounded.FitScreen, R.string.viewer_fit) { dismiss(); fit() }
+                    }
+                    if (mode == InputMode.VIEWPORT) {
+                        MenuAction(Icons.Rounded.CenterFocusStrong, R.string.viewer_home) { dismiss(); home() }
+                    }
+                    if (dock.canTurn) {
+                        MenuAction(Icons.Rounded.ScreenRotation,
+                            if (dock.vertical) R.string.viewer_horizontal else R.string.viewer_vertical) {
+                            dismiss()
+                            dock.turn()
+                        }
+                    }
+                    MenuAction(Icons.Rounded.DragIndicator, R.string.viewer_reset_bar, R.string.viewer_drag) {
+                        dismiss()
+                        dock.reset()
+                    }
+                    MenuAction(Icons.AutoMirrored.Rounded.HelpOutline, R.string.viewer_help, expanded = help) {
+                        help = !help
+                    }
+                    if (help) {
+                        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!viewOnly) {
+                                Text(stringResource(R.string.viewer_gestures))
+                                Text(stringResource(R.string.viewer_camera_help))
+                                Text(stringResource(R.string.viewer_window_help))
+                                Text(stringResource(R.string.viewer_shortcuts))
+                            }
+                            Text(stringResource(R.string.viewer_zoom))
+                        }
+                    }
+                }
+            }
+            TextButton(
+                onClick = { dismiss(); disconnect() },
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.viewer_disconnect))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuAction(
+    icon: ImageVector, label: Int, detail: Int? = null, expanded: Boolean? = null, action: () -> Unit,
+) {
+    Surface(onClick = action, color = Color.Transparent) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+                if (detail != null) Text(stringResource(detail), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded != null) Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+        }
     }
 }

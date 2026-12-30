@@ -15,14 +15,14 @@
     <string name="home_confirm_remove">「%1$s」を一覧から削除しますか？ 保存済みのサーバーの鍵は残ります。</string>
     <string name="home_save">保存</string>
     <string name="home_host">ホスト名または IP アドレス</string>
-    <string name="home_host_error">ポート番号を含めずに入力してください</string>
+    <string name="home_host_error">ポート番号は詳細設定で指定してください</string>
     <string name="home_user">RD ユーザー名</string>
     <string name="home_user_error">半角英数字・ハイフン・下線で 32 文字以内</string>
     <string name="home_name">表示名（任意）</string>
     <string name="home_screen">画面</string>
     <string name="home_new">新しい画面</string>
     <string name="home_share">既存の画面</string>
-    <string name="home_viewport">共有する Viewport 名</string>
+    <string name="home_viewport">Viewport 名（任意）</string>
     <string name="home_custom">カスタム</string>
     <string name="home_width">幅（px）</string>
     <string name="home_height">高さ（px）</string>
@@ -37,4 +37,5 @@
     <string name="home_range">%1$s の範囲で入力してください</string>
     <string name="home_device_sizes">この端末の画面比率</string>
     <string name="home_other_sizes">その他の解像度</string>
+    <string name="home_save_connect">保存して接続</string>
 </resources>

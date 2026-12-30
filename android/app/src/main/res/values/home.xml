@@ -15,14 +15,14 @@
     <string name="home_confirm_remove">Remove “%1$s” from your list? The saved server key will stay on this device.</string>
     <string name="home_save">Save</string>
     <string name="home_host">Hostname or IP address</string>
-    <string name="home_host_error">Enter the address without a port number</string>
+    <string name="home_host_error">Enter the port separately under Advanced settings</string>
     <string name="home_user">RD username</string>
     <string name="home_user_error">Use up to 32 letters (A–Z), digits, hyphens or underscores</string>
     <string name="home_name">Display name (optional)</string>
     <string name="home_screen">Display</string>
     <string name="home_new">New desktop</string>
     <string name="home_share">Existing desktop</string>
-    <string name="home_viewport">Viewport name to share</string>
+    <string name="home_viewport">Viewport name (optional)</string>
     <string name="home_custom">Custom</string>
     <string name="home_width">Width (px)</string>
     <string name="home_height">Height (px)</string>
@@ -37,4 +37,5 @@
     <string name="home_range">Enter a value in the range %1$s</string>
     <string name="home_device_sizes">Match this screen</string>
     <string name="home_other_sizes">Other resolutions</string>
+    <string name="home_save_connect">Save and connect</string>
 </resources>

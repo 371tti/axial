@@ -52,11 +52,13 @@ This example favors quality on a fast LAN. `--bitrate` accepts 500K–500M bps, 
 
 ## Android
 
-1. Choose **Axial RD → Add PC** and enter the host and RD name. Advanced settings include UDP port, bandwidth and FPS. A new display defaults to 1280×720 with portrait and landscape options matching the device. Leave an existing display name blank to pick after login.
-2. Tap the card, verify the key and enter the password. Passwords are never saved. After verifying a key rotation, remove the saved server key using the card's ⋮ menu.
-3. Move with one finger, tap for left click and long-press to drag. Tap with two fingers for right click or slide to scroll. Pinch for local magnification and pan with two fingers while enlarged.
-4. **Viewport** lets you drag and pinch the shared camera. The crosshair restores the origin at 1×. In **Window**, drag with one finger to move or adjust two-finger spacing to resize from a fixed top left. Clear the selection to return to touchpad mode.
-5. The keyboard button also provides modifiers and arrows. Text composed on the device needs a `text-input-v3` field. Rotation preserves the session. Use the power button or hide the app to disconnect.
+1. Open **Axial RD → Add PC** and enter the host and RD username. For a new desktop, use the 1280×720 default or choose a portrait or landscape resolution matching your screen. For an existing desktop, leave the name blank to choose after sign-in. Advanced settings include UDP port, bitrate and FPS.
+2. Choose **Save and connect** or tap a saved card. Verify the key on first use and enter the password. The app does not store passwords. After verifying a key rotation, use **Forget server key** in the card’s ⋮ menu. If the connection fails, choose **Edit PC** to correct its settings.
+3. Drag the dotted **toolbar** handle to move the controls together. Tap it to collapse the toolbar to one movable button. Tap again to expand. Use ⋮ to switch between vertical and horizontal layouts or reset the toolbar. The app remembers the layout separately for portrait and landscape.
+4. In **touchpad** mode, slide one finger to move the pointer, tap to click or hold and drag. Tap with two fingers to right-click or slide to scroll. Pinch to zoom locally and pan with two fingers while zoomed in. Choose ⋮ → **Fit to screen** to see the entire desktop.
+5. Check **Viewport** to drag and pinch the shared camera. Choose ⋮ → **Reset position and zoom** to return to the origin at 1×. In **Window**, drag with one finger to move or change the distance between two fingers to resize from a fixed top left. Clear the selection or press Android Back to resume touchpad control.
+6. The **keyboard** button opens the Android keyboard with an extra row. Ctrl and Alt stay in place. Swipe the row for arrows and navigation keys, or tap Fn for F1–F12. Text composed on the device needs a `text-input-v3` field. Closing the keyboard restores the previous control mode.
+7. Rotation keeps the session connected. Choose ⋮ → **Disconnect** and confirm to end it. Hiding the app also disconnects.
 
 ## Diagnose video and input
 

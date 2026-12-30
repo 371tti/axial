@@ -50,10 +50,9 @@ fun AxialTheme(content: @Composable () -> Unit) {
 }
 
 // A shared landscape runs across both displays in the welcome illustration.
-private fun DrawScope.landscape(w: Float, h: Float, dusk: Boolean) {
+private fun DrawScope.landscape(w: Float, h: Float) {
     clipRect(0f, 0f, w, h) {
-        val sky = if (dusk) listOf(Color(0xff503ca4), Color(0xffea96ac))
-                  else listOf(Color(0xff0061b3), Color(0xff56dedb))
+        val sky = listOf(Color(0xff0061b3), Color(0xff56dedb))
         drawRect(Brush.linearGradient(sky, Offset.Zero, Offset(w, h)), size = Size(w, h))
         drawCircle(Color(0xffffdfa0), h * 0.18f, Offset(w * 0.71f, h * 0.39f))
         val back = Path().apply {
@@ -61,19 +60,14 @@ private fun DrawScope.landscape(w: Float, h: Float, dusk: Boolean) {
             cubicTo(w * 0.28f, h * 0.04f, w * 0.4f, h * 0.94f, w, h * 0.4f)
             lineTo(w, h); lineTo(0f, h); close()
         }
-        drawPath(back, if (dusk) Color(0xff854694) else Color(0xff1476b7))
+        drawPath(back, Color(0xff1476b7))
         val front = Path().apply {
             moveTo(0f, h * 0.9f)
             cubicTo(w * 0.4f, h * 1.15f, w * 0.6f, h * 0.28f, w, h * 0.6f)
             lineTo(w, h); lineTo(0f, h); close()
         }
-        drawPath(front, if (dusk) Color(0xff392977) else Color(0xff093d84))
+        drawPath(front, Color(0xff093d84))
     }
-}
-
-@Composable
-internal fun Wallpaper(dusk: Boolean) {
-    Canvas(Modifier.fillMaxWidth().height(124.dp)) { landscape(size.width, size.height, dusk) }
 }
 
 @Composable
@@ -89,10 +83,10 @@ internal fun WelcomeArt() {
             drawRoundRect(frame, Offset(108f, 120f), Size(30f, 28f))
             drawRoundRect(frame, Offset(84f, 145f), Size(78f, 6f), CornerRadius(3f))
             drawRoundRect(frame, Offset(32f, 24f), Size(182f, 108f), CornerRadius(11f))
-            translate(39f, 31f) { landscape(168f, 94f, false) }
+            translate(39f, 31f) { landscape(168f, 94f) }
             drawRoundRect(halo, Offset(176f, 65f), Size(64f, 96f), CornerRadius(14f))
             drawRoundRect(frame, Offset(180f, 69f), Size(56f, 88f), CornerRadius(11f))
-            translate(185f, 75f) { landscape(46f, 74f, false) }
+            translate(185f, 75f) { landscape(46f, 74f) }
             drawRoundRect(Color.White, Offset(199f, 151f), Size(18f, 2f), CornerRadius(1f))
             translate(83f, 50f) { with(logo) { draw(Size(56f, 56f)) } }
         }

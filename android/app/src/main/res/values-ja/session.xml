@@ -17,4 +17,6 @@
     <string name="choose_later">空欄にするとログイン後に一覧から選べます。</string>
     <string name="choose_view">共有する画面を選択</string>
     <string name="no_view">共有できる画面がありません。新しい画面で接続してください。</string>
+    <string name="show_password">パスワードを表示</string>
+    <string name="hide_password">パスワードを隠す</string>
 </resources>
