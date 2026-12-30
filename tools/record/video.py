@@ -19,25 +19,28 @@ OUT = Path(os.environ["OUT"])
 W, H, FPS = 1920, 1080, 60
 
 
-def badge(title, keys, color="#91def7"):
-    image = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, 80)
+def badge(title, keys, color="#91def7", *, height):
+    image = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, height)
     ctx = cairo.Context(image)
+    scale = height / 80
+    ctx.translate(W * (1 - scale), 0)
+    ctx.scale(scale, scale)
     text = PangoCairo.create_layout(ctx)
     text.set_font_description(Pango.FontDescription("Adwaita Sans 24"))
     text.set_markup(f'<span weight="bold" foreground="{color}">{escape(title)}</span>   {escape(keys)}', -1)
-    width, height = text.get_pixel_size()
+    width, text_height = text.get_pixel_size()
     ctx.set_source_rgb(.247, .247, .255)
     ctx.arc(W - 40, 40, 40, -pi / 2, pi / 2)
     ctx.arc(W - width - 24, 40, 40, pi / 2, 3 * pi / 2)
     ctx.fill()
     ctx.set_source_rgb(.98, .98, .99)
-    ctx.move_to(W - width - 32, (80 - height) / 2)
+    ctx.move_to(W - width - 32, (80 - text_height) / 2)
     PangoCairo.show_layout(ctx, text)
     return image
 
 
-def record(seat, name, duration, labels, events=(), start=None, *, bottom=44):
-    overlays = [(t, end, right, badge(*text)) for t, end, right, *text in labels]
+def record(seat, name, duration, labels, events=(), start=None, *, bottom=44, badge_height=80):
+    overlays = [(t, end, right, badge(*text, height=badge_height)) for t, end, right, *text in labels]
     pending = deque(sorted(events, key=lambda event: event[0]))
     raw = Path(os.environ["XDG_RUNTIME_DIR"]) / "take.bgra"
     seat.capture()
@@ -59,7 +62,7 @@ def record(seat, name, duration, labels, events=(), start=None, *, bottom=44):
             ctx = cairo.Context(surface)
             for begin, end, right, image in overlays:
                 if begin <= t < end:
-                    ctx.set_source_surface(image, right - W, H - 80 - bottom)
+                    ctx.set_source_surface(image, right - W, H - badge_height - bottom)
                     ctx.paint_with_alpha(min(1, (t - begin) / .10, (end - t) / .10))
             surface.flush()
             # A slow capture must never stretch gestures or desynchronise the two seats.

@@ -2,7 +2,7 @@
 
 [日本語の目次](jp/index.md) · [English contents](en/index.md)
 
-[ウィンドウ操作 / Window controls (47 s)](assets/axial-controls.mp4)
+[ウィンドウの移動と配置 / Moving and arranging windows (43 s)](assets/axial-demo.mp4)
 
 | 日本語 | English |
 |---|---|

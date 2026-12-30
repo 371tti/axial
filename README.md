@@ -29,6 +29,6 @@ paru -S axial-git
   <a href="docs/assets/axial-controls.mp4">操作ガイド / Window controls (47s)</a>
 </p>
 
-[![Axial の操作デモ。Swap、ズーム、Mod + Ctrl + Alt + 矢印で画面外の窓へ移動、WMC の move と call（18秒）](docs/assets/axial-demo.gif)](docs/assets/axial-demo.mp4)
+[![Axial の操作デモ。マウスでの移動、Swap、Mod + Ctrl + Alt + 矢印で上下左右の窓を選択、WMC の履歴から別の場所に配置を復元（43秒）](docs/assets/axial-demo.webp)](https://371tti.github.io/axial/)
 
 [![Axial MCP のデモ。Iris が設定を変更し、Atlas が端末で確認する（12秒）](docs/assets/axial-mcp.gif)](docs/assets/axial-mcp.mp4)

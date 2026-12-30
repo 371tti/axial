@@ -7,13 +7,12 @@ printf "file 'file:%s.mp4'\n" "${montage[@]}" |
     ffmpeg -v error -y -protocol_whitelist file,pipe -f concat -safe 0 -i pipe:0 \
         -c copy -movflags +faststart axial-controls.mp4
 
-for scene in axial-demo axial-mcp; do
-    width=800
-    if [[ $scene == axial-mcp ]]; then width=960; fi
-    ffmpeg -v error -y -i "$scene.mp4" -filter_complex \
-        "fps=15,scale=$width:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" \
-        -loop 0 "$scene.gif"
-done
+# Use full color for the desktop tour, which spans several smooth zooms.
+ffmpeg -v error -y -i axial-demo.mp4 -vf "fps=20,scale=896:-2:flags=lanczos" \
+    -c:v libwebp_anim -quality 83 -loop 0 axial-demo.webp
+ffmpeg -v error -y -i axial-mcp.mp4 -filter_complex \
+    "fps=15,scale=960:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" \
+    -loop 0 axial-mcp.gif
 
 mkdir -p screenshots
 ffmpeg -v error -y -ss 5.1 -i axial-mcp.mp4 -frames:v 1 screenshots/mcp-cursors.png
@@ -22,7 +21,7 @@ ffmpeg -v error -y -ss 5.1 -i axial-mcp.mp4 -frames:v 1 screenshots/mcp-cursors.
 mkdir -p posters
 for video in *.mp4; do
     case "$video" in
-        axial-demo.mp4) at=4.6 ;;
+        axial-demo.mp4) at=35.22 ;;
         axial-controls.mp4|focus.mp4) at=2.9 ;;
         axial-mcp.mp4) at=5.1 ;;
         focus-visible.mp4|move.mp4|call.mp4) at=3.5 ;;

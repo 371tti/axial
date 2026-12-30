@@ -2,9 +2,11 @@
 
 [Install](getting-started/install.md) → [Window controls](controls/windows.md) → [Settings](configuration/settings.md)
 
-Mod defaults to Super. **Mod + Ctrl + Alt + Arrow** focuses the next window. If it is offscreen, the camera follows. Press [Mod + M](controls/wmc.md) to search by name.
+Hold **Mod** (**Super** by default) and move the mouse to pan across the desktop. **Mod + Ctrl + Alt + Arrow** focuses the next window. If it is offscreen, the camera follows. Use [Mod + M](controls/wmc.md) to search by name.
 
-[Moving to an offscreen window and arranging windows (18 s)](../assets/axial-demo.mp4)
+[Pan, swap, focus and restore a layout from WMC history (43 s)](../assets/axial-demo.mp4)
+
+The last part of the video shows how to arrange three windows with [WMC](controls/wmc.md), move elsewhere and press **Mod + /** → **↑** → **Enter** to bring back the same layout.
 
 For a blank screen, see [troubleshooting](troubleshooting/problems.md).
 

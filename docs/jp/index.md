@@ -2,9 +2,11 @@
 
 [インストール](getting-started/install.md) → [ウィンドウ操作](controls/windows.md) → [設定画面](configuration/settings.md)
 
-既定の Mod キーは Super です。**Mod + Ctrl + Alt + 矢印** で隣の窓を選ぶと、画面外の窓までカメラが移動します。名前で探すには [Mod + M](controls/wmc.md) を使います。
+**Mod**（既定は **Super**）を押したままマウスを動かすと、デスクトップを自由に見渡せます。**Mod + Ctrl + Alt + 矢印** で隣の窓を選ぶと、画面外の窓までカメラが移動します。名前で探すには [Mod + M](controls/wmc.md) を使います。
 
-[画面外の窓への移動と配置（18 秒）](../assets/axial-demo.mp4)
+[マウス移動・Swap・窓の選択・WMC の履歴から配置を復元（43 秒）](../assets/axial-demo.mp4)
+
+動画の最後では、[WMC](controls/wmc.md) で 3 枚の窓を並べた後、別の場所で **Mod + /** → **↑** → **Enter** を押して同じ配置を呼び戻します。
 
 画面が映らない場合は[トラブルシューティング](troubleshooting/problems.md)をご覧ください。
 
