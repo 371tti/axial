@@ -26,7 +26,7 @@ Seat B → Viewport B → RD
 
 World X increases rightwards and Y upwards. Both can be negative. A default cell is 120 × 135 px, so 1920 × 1080 fits 16 columns by 8 rows. Leftover pixels are divided between opposite edges.
 
-![Design and Editor frames with Iris and Atlas pointers](../../assets/screenshots/mcp-cursors.png)
+![Iris editing in Vim on the left while Atlas uses the terminal on the right](../../assets/screenshots/mcp-cursors.png)
 
 Hold **Mod** to see other Viewports by name and outline. Cursor labels identify seats. **Mod + F6** routes a shared keyboard to its next seat. For single-seat applications, check the input owner in [WMC `info`](../controls/wmc.md).
 

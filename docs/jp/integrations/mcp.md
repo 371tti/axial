@@ -4,7 +4,7 @@
 
 **`--input` を許可すると既存の Window も操作できます。** 作業画面は同じ [World](../concepts/world.md) に別のカメラを追加します。閲覧だけなら `--share-current` で始めてください。
 
-[2 接続のデモ（12 秒）](../../assets/axial-mcp.mp4)では、Iris が Vim で `window_corner_radius` を 10 から 24 に変更し、Atlas が別の Seat の端末で保存結果を確認します。
+[MCP の同時操作（12 秒）](../../assets/axial-mcp.mp4)では、Iris が Vim で角の半径とアニメーション時間を編集する間に、Atlas が別の端末で確認コマンドを入力します。両方の Seat のカーソルが 1 つの画面に映ります。
 
 ## ホストに登録する
 

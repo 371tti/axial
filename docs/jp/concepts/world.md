@@ -26,7 +26,7 @@ Seat B → Viewport B → RD
 
 World の原点から右が +X、上が +Y です。左や下にも置けます。既定の 1 マスは 120 × 135 px です。1920 × 1080 の画面なら 16 列 × 8 行です。割り切れない余りは両側に分けます。
 
-![Design と Editor の枠、Iris と Atlas のポインター](../../assets/screenshots/mcp-cursors.png)
+![Iris が左の Vim、Atlas が右の端末を操作している画面](../../assets/screenshots/mcp-cursors.png)
 
 **Mod** を押すと他の Viewport の名前と枠が見えます。カーソル名は操作中の Seat です。共有キーボードの行き先は **Mod + F6** で切り替えます。アプリが一人分しか入力を受け取れない場合は [WMC の `info`](../controls/wmc.md) で入力の所有者を確認できます。
 

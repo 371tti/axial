@@ -4,7 +4,7 @@
 
 **`--input` allows control of existing windows.** A work viewport adds another camera to the same [World](../concepts/world.md). For viewing alone, start with `--share-current`.
 
-In the [two-connection demo (12 s)](../../assets/axial-mcp.mp4), Iris changes `window_corner_radius` from 10 to 24 in Vim. Atlas verifies the saved value from a terminal on another seat.
+In the [concurrent MCP demo (12 s)](../../assets/axial-mcp.mp4), Iris edits the corner radius and animation duration in Vim while Atlas types a command in another terminal to check the saved values. Both seats’ pointers appear on the same screen.
 
 ## Register with a host
 

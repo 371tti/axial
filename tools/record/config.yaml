@@ -1,0 +1,19 @@
+# Axial
+# Appearance
+window_corner_radius: 10
+theme: fixed
+accent: [0.43, 0.84, 0.98]
+
+# Desktop
+grid: [120, 135]
+initial_position: avoid
+initial_size: [50vw, 100vh]
+
+# Input
+ime: inherit
+keyboard: { layout: us, model: pc105 }
+
+animation:
+  duration_ms: 230
+  mod_zoom: 0.72
+  grid_opacity: 0.11

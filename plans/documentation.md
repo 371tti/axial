@@ -22,7 +22,7 @@
 
 - GitHub で読める相対リンクを使う。[VitePress の設定](../docs/.vitepress/config.mjs)が `jp/controls/swap.md` を `/axial/jp/controls/swap/` に、リポジトリ内のソースを GitHub の `master` へのリンクに変換する。サイドバーの表示名は各ページの先頭の H1、順番は各言語の目次に従う。
 - [設定アプリ](../crates/axial-ui/src/pages.rs)が開く [日本語](../docs/jp/guide/settings.md)・[英語](../docs/en/guide/settings.md)の旧見出し ID を保持する。節を動かす場合はリンク先を更新する。
-- [Swap](../docs/jp/controls/swap.md) のように図から無音の MP4（1 操作 3〜6 秒）へリンクする。サイトでは図の下でループ再生し、動きを減らす設定では停止して開く。日英で同じ素材を使う。
+- [Swap](../docs/jp/controls/swap.md) のように操作ごとに無音の MP4 へリンクする。サイトでは選んだ 1 本をその場で再生し、動きを減らす設定では停止して開く。日英で同じ素材を使う。[収録手順](../tools/record/README.md)を参照する。
 
 ## ビルドと検査
 
