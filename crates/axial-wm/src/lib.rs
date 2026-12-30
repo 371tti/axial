@@ -27,25 +27,60 @@ use placement::{Activation, Window};
 
 const LEFT: u32 = 0x110;
 
-/// Only client-initiated XDG moves/resizes depend on a button grab.
-#[derive(Clone, Copy)]
-struct ClientDrag {
-    button: u32,
-    last: [f64; 2],
+enum ClientDrag {
+    Move(GridMotion),
+    Resize(Resize),
 }
 
-#[derive(Default)]
-struct Gesture {
-    drag: Option<ClientDrag>,
-    motion: GridMotion,
-    target: Option<WindowId>,
-    resize: Option<Resize>,
+// Only XDG drags own a button grab. Modifier gestures can pan and resize at
+// the same time, with independent sub-cell motion on each operation.
+enum Gesture {
+    Modifier {
+        pan: GridMotion,
+        resize: Option<(WindowId, Resize)>,
+    },
+    Client {
+        window: WindowId,
+        button: u32,
+        last: [f64; 2],
+        drag: ClientDrag,
+    },
+}
+
+impl Default for Gesture {
+    fn default() -> Self {
+        Self::Modifier {
+            pan: GridMotion::default(),
+            resize: None,
+        }
+    }
 }
 
 impl Gesture {
+    fn dragging(&self) -> bool {
+        matches!(self, Self::Client { .. })
+    }
+
+    fn target(&self) -> Option<WindowId> {
+        match self {
+            Self::Client { window, .. } => Some(*window),
+            Self::Modifier { resize, .. } => resize.as_ref().map(|(id, _)| *id),
+        }
+    }
+
     fn resizing(&self) -> Option<WindowId> {
-        let resize = self.resize.as_ref()?;
-        (self.drag.is_some() || resize.active).then_some(self.target?)
+        match self {
+            Self::Client {
+                window,
+                drag: ClientDrag::Resize(_),
+                ..
+            } => Some(*window),
+            Self::Modifier {
+                resize: Some((id, resize)),
+                ..
+            } if resize.active => Some(*id),
+            _ => None,
+        }
     }
 }
 
@@ -97,7 +132,7 @@ impl Interaction {
     }
     fn forget_window(&mut self, id: WindowId) {
         self.key_edges.remove(&id);
-        if self.gesture.target == Some(id) {
+        if self.gesture.target() == Some(id) {
             self.gesture = Gesture::default();
         }
         if self.pending_reveal == Some(id) {
@@ -108,7 +143,7 @@ impl Interaction {
 
 impl<S: Clone> AxialWm<S> {
     fn zoom_by(&mut self, desktop: &impl DesktopView, steps: f64, out: &mut WmResponse) {
-        if self.seats[desktop.seat()].gesture.drag.is_some() || steps == 0. {
+        if self.seats[desktop.seat()].gesture.dragging() || steps == 0. {
             return;
         }
         let current = self.views[&desktop.viewport()].scale;
@@ -237,7 +272,7 @@ impl<S: Clone> AxialWm<S> {
         edges: Option<[i8; 2]>,
         out: &mut WmResponse,
     ) {
-        if self.seats[desktop.seat()].gesture.drag.is_some() {
+        if self.seats[desktop.seat()].gesture.dragging() {
             return;
         }
         let window = self.window(id);
@@ -245,16 +280,18 @@ impl<S: Clone> AxialWm<S> {
             return;
         }
         self.finish(desktop, out);
-        let gesture = &mut self.seats[desktop.seat()].gesture;
-        gesture.target = Some(id);
-        gesture.drag = Some(ClientDrag {
+        let drag = if let Some(edges) = edges {
+            out.actions.push(self.window(id).configure(resizing(true)));
+            ClientDrag::Resize(Resize::new(edges))
+        } else {
+            ClientDrag::Move(GridMotion::default())
+        };
+        self.seats[desktop.seat()].gesture = Gesture::Client {
+            window: id,
             button,
             last: pointer,
-        });
-        gesture.resize = edges.map(Resize::new);
-        if edges.is_some() {
-            out.actions.push(self.window(id).configure(resizing(true)));
-        }
+            drag,
+        };
         self.activate(id, desktop, Activation::Pointer, out);
     }
 
@@ -268,7 +305,7 @@ impl<S: Clone> AxialWm<S> {
         }
     }
 
-    fn resize_motion(
+    fn window_motion(
         &mut self,
         desktop: &impl DesktopView,
         id: WindowId,
@@ -277,55 +314,87 @@ impl<S: Clone> AxialWm<S> {
     ) {
         let index = self.window_index(id);
         let window = &mut self.windows[index];
-        if !window.normal() {
-            return;
-        }
-        let rect = window.rect;
-        let gesture = &mut self.seats[desktop.seat()].gesture;
-        gesture.target = Some(id);
-        let state = gesture.resize.get_or_insert_default();
+        let (state, choose_edges) = match &mut self.seats[desktop.seat()].gesture {
+            Gesture::Client {
+                drag: ClientDrag::Move(motion),
+                ..
+            } => {
+                let movement = motion.advance(delta, self.grid);
+                window.translate(movement, self.animation, out);
+                return;
+            }
+            _ if !window.normal() => return,
+            Gesture::Client {
+                drag: ClientDrag::Resize(state),
+                ..
+            } => (state, false),
+            Gesture::Modifier { resize, .. } => {
+                let (_, state) = resize.get_or_insert_with(|| (id, Resize::default()));
+                (state, true)
+            }
+        };
         let next = state.motion(
-            rect,
+            window.rect,
             delta,
             self.grid,
             desktop
                 .size_limits(id)
                 .expect("resize target belongs to the desktop"),
-            gesture.drag.is_none(),
+            choose_edges,
         );
-        if next != rect {
+        if next != window.rect {
             window.place(next, self.animation, resizing(true), out);
         }
     }
 
-    fn relative_motion(
+    fn pointer_motion(
         &mut self,
-        mode: Mode,
         desktop: &impl DesktopView,
-        delta: [f64; 2],
+        position: [f64; 2],
+        delta: Option<[f64; 2]>,
+        grabbed: bool,
         out: &mut WmResponse,
     ) {
-        if delta == [0.; 2] {
-            return;
-        }
-        let delta = [delta[0], -delta[1]].map(|d| d / self.views[&desktop.viewport()].scale);
-        let focused = desktop.focused_window();
-        if mode != Mode::Resize {
-            let movement = self.seats[desktop.seat()]
-                .gesture
-                .motion
-                .advance(delta, self.grid);
-            self.move_view(
-                desktop,
-                movement,
-                focused.filter(|_| matches!(mode, Mode::Carry | Mode::CarryResize)),
-                out,
-            );
-        }
-        if matches!(mode, Mode::Resize | Mode::CarryResize)
-            && let Some(id) = focused
-        {
-            self.resize_motion(desktop, id, delta, out);
+        let seat = &mut self.seats[desktop.seat()];
+        let scale = self.views[&desktop.viewport()].scale;
+        let world_delta = |[x, y]: [f64; 2]| [x / scale, -y / scale];
+        match &mut seat.gesture {
+            Gesture::Client { window, last, .. } => {
+                if !grabbed {
+                    return self.finish(desktop, out);
+                }
+                out.input = InputDisposition::Consume;
+                let last = std::mem::replace(last, position);
+                let delta = world_delta([position[0] - last[0], position[1] - last[1]]);
+                let id = *window;
+                self.window_motion(desktop, id, delta, out);
+            }
+            Gesture::Modifier { pan, .. } if !grabbed => {
+                let Some(mode) = seat.bindings.mode() else {
+                    return;
+                };
+                out.input = InputDisposition::Consume;
+                let Some(delta) = delta.filter(|d| *d != [0.; 2]) else {
+                    return;
+                };
+                let delta = world_delta(delta);
+                let focused = desktop.focused_window();
+                if mode != Mode::Resize {
+                    let movement = pan.advance(delta, self.grid);
+                    self.move_view(
+                        desktop,
+                        movement,
+                        focused.filter(|_| matches!(mode, Mode::Carry | Mode::CarryResize)),
+                        out,
+                    );
+                }
+                if matches!(mode, Mode::Resize | Mode::CarryResize)
+                    && let Some(id) = focused
+                {
+                    self.window_motion(desktop, id, delta, out);
+                }
+            }
+            Gesture::Modifier { .. } => {}
         }
     }
 }
@@ -457,15 +526,17 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
     }
 
     fn can_switch_viewport(&self, seat: usize) -> bool {
-        !self.seats[seat].bindings.mod_held() && self.seats[seat].gesture.drag.is_none()
+        !self.seats[seat].bindings.mod_held() && !self.seats[seat].gesture.dragging()
     }
 
     fn update(&mut self, desktop: &impl DesktopView<Snapshot = S>, event: Event) -> WmResponse {
         let mut response = WmResponse::default();
         let out = &mut response;
-        if self.seats[desktop.seat()].gesture.drag.is_none()
-            && self.seats[desktop.seat()].gesture.target.is_some()
-            && self.seats[desktop.seat()].gesture.target != desktop.focused_window()
+        if let Gesture::Modifier {
+            resize: Some((id, _)),
+            ..
+        } = &self.seats[desktop.seat()].gesture
+            && Some(*id) != desktop.focused_window()
         {
             self.finish(desktop, out);
         }
@@ -493,6 +564,8 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 position,
                 offset,
             } => {
+                let grid = self.grid;
+                let animation = self.animation;
                 let w = self.window(window);
                 if !w.minimized {
                     let top_left = [w.rect.origin()[0], w.rect.end()[1]];
@@ -501,10 +574,8 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                         (position[0] - x) / view.scale - f64::from(offset[0]),
                         (y - position[1]) / view.scale + f64::from(offset[1]),
                     ];
-                    let movement = GridMotion::default().advance(world, self.grid);
-                    if movement != [0; 2] {
-                        self.move_window(window, movement, out);
-                    }
+                    let movement = GridMotion::default().advance(world, grid);
+                    w.translate(movement, animation, out);
                 }
             }
             Event::KeyboardKey {
@@ -546,7 +617,7 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 // A modifier change ends the current grid gesture. Keeping a
                 // resize accumulator alive while the same keys switch to pan
                 // can otherwise resume it against a later focus/size.
-                if self.seats[desktop.seat()].gesture.drag.is_none() && before != after {
+                if !self.seats[desktop.seat()].gesture.dragging() && before != after {
                     self.finish(desktop, out);
                 }
                 match command {
@@ -616,33 +687,7 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 delta,
                 grabbed,
             } => {
-                let gesture = &mut self.seats[desktop.seat()].gesture;
-                if let Some(drag) = &mut gesture.drag {
-                    if !grabbed {
-                        self.finish(desktop, out);
-                        return response;
-                    }
-                    let last = std::mem::replace(&mut drag.last, position);
-                    let world = [
-                        (position[0] - last[0]) / view.scale,
-                        (last[1] - position[1]) / view.scale,
-                    ];
-                    let id = gesture.target.expect("active drag has a target window");
-                    if gesture.resize.is_some() {
-                        self.resize_motion(desktop, id, world, out);
-                    } else {
-                        let movement = gesture.motion.advance(world, self.grid);
-                        if movement != [0; 2] {
-                            self.move_window(id, movement, out);
-                        }
-                    }
-                    out.input = InputDisposition::Consume;
-                } else if !grabbed && let Some(mode) = self.seats[desktop.seat()].bindings.mode() {
-                    if let Some(delta) = delta {
-                        self.relative_motion(mode, desktop, delta, out);
-                    }
-                    out.input = InputDisposition::Consume;
-                }
+                self.pointer_motion(desktop, position, delta, grabbed, out);
             }
             Event::PointerButtonPress {
                 button,
@@ -661,10 +706,8 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 }
             }
             Event::PointerButtonRelease { button, last } => {
-                if self.seats[desktop.seat()]
-                    .gesture
-                    .drag
-                    .is_some_and(|d| d.button == button)
+                if matches!(self.seats[desktop.seat()].gesture,
+                    Gesture::Client { button: held, .. } if held == button)
                 {
                     self.finish(desktop, out);
                 }
@@ -678,7 +721,7 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
             }
             Event::PointerCancel => {
                 self.seats[desktop.seat()].pending_reveal = None;
-                if self.seats[desktop.seat()].gesture.drag.is_some() {
+                if self.seats[desktop.seat()].gesture.dragging() {
                     self.finish(desktop, out);
                 }
             }
@@ -745,23 +788,24 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                 shader: self.shaders.window_border,
             })
         };
+        let mut append = |window: &Window, snapshot: Option<&WindowSnapshot<S>>| {
+            if let Some((placement, active)) =
+                window.layout(desktop, camera, self, outline(window), now, snapshot)
+            {
+                next_frame |= active;
+                items.push(match snapshot {
+                    Some(snapshot) => LayoutItem::Snapshot(placement, snapshot.clone()),
+                    None => LayoutItem::Window(placement),
+                });
+            }
+        };
         let mut closing = self.closing.iter().peekable();
         for index in 0..=self.windows.len() {
             while let Some(c) = closing.next_if(|c| c.index == index) {
-                if let Some((placement, active)) =
-                    c.window
-                        .layout(desktop, camera, self, None, now, Some(&c.snapshot))
-                {
-                    items.push(LayoutItem::Snapshot(placement, c.snapshot.clone()));
-                    next_frame |= active;
-                }
+                append(&c.window, Some(&c.snapshot));
             }
-            if let Some(window) = self.windows.get(index)
-                && let Some((placement, active)) =
-                    window.layout(desktop, camera, self, outline(window), now, None)
-            {
-                items.push(LayoutItem::Window(placement));
-                next_frame |= active;
+            if let Some(window) = self.windows.get(index) {
+                append(window, None);
             }
         }
         if guides.amount > 0. {

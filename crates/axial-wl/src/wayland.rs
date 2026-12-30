@@ -52,6 +52,9 @@ mod ime;
 mod keystate;
 mod layer;
 mod layout;
+mod output;
+pub use output::OutputMode;
+use output::PhysicalOutput;
 mod preview;
 mod routing;
 pub use routing::{ClientInfo, Project as SharedDevices, RouteChange};
@@ -96,7 +99,7 @@ use smithay::{
             RelativeMotionEvent,
         },
     },
-    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
@@ -137,25 +140,6 @@ use smithay::{
         shm::ShmState,
     },
 };
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct OutputMode {
-    pub width: u32,
-    pub height: u32,
-    pub refresh_millihz: u32,
-    pub subpixel: Subpixel,
-}
-
-impl OutputMode {
-    pub const fn new(width: u32, height: u32, refresh_millihz: u32) -> Self {
-        Self {
-            width,
-            height,
-            refresh_millihz,
-            subpixel: Subpixel::Unknown,
-        }
-    }
-}
 
 fn xkb(config: &KeyboardConfig) -> Result<XkbConfig<'_>, Box<dyn Error>> {
     if config.repeat_rate < 0 || config.repeat_delay_ms < 0 {
@@ -286,8 +270,7 @@ struct ProtocolState {
     shortcuts: KeyboardShortcutsInhibitState,
     layout: layout::Layout,
     preview: preview::Preview,
-    outputs: Vec<Output>,
-    output_globals: Vec<Option<GlobalId>>,
+    outputs: Vec<PhysicalOutput>,
     #[cfg(axial_smithay)]
     retired_outputs: fixes::Removals,
     #[cfg(not(axial_smithay))]
@@ -486,26 +469,7 @@ pub struct WaylandControl {
     selected: usize,
     keyboard: KeyboardHandle<ProtocolState>,
     pointer: PointerHandle<ProtocolState>,
-    frames: Vec<surface::Frames>,
     visible: HashMap<CaptureSource, FrameSurfaces>,
-}
-
-impl ProtocolState {
-    #[cfg(axial_smithay)]
-    fn retire_output(&mut self, global: GlobalId) {
-        self.retired_outputs.retire(&self.display, global);
-    }
-
-    #[cfg(not(axial_smithay))]
-    fn retire_output(&mut self, global: GlobalId) {
-        // A client may have already sent wl_registry.bind before receiving
-        // global_remove. Keep that bind valid while the notification travels.
-        self.display.disable_global::<Self>(global.clone());
-        self.retired_outputs.push_back((
-            std::time::Instant::now() + std::time::Duration::from_secs(5),
-            global,
-        ));
-    }
 }
 
 impl WaylandControl {
@@ -561,7 +525,7 @@ impl WaylandControl {
     ) -> Result<Self, Box<dyn Error>> {
         let display = Display::<ProtocolState>::new()?;
         let handle = display.handle();
-        let output = Self::make_output(name, mode, (0, 0))?;
+        let output = mode.create(name, name, (0, 0), Default::default())?;
         screencopy::desktop_outputs(&handle);
         workspace::register(&handle);
         foreign::register(&handle);
@@ -572,7 +536,7 @@ impl WaylandControl {
         warp::register(&handle);
         smithay::wayland::pointer_gestures::PointerGesturesState::new::<ProtocolState>(&handle);
         handle.create_global::<ProtocolState, toplevel_list::Manager, _>(1, ());
-        let global = output.create_global::<ProtocolState>(&handle);
+        let primary = PhysicalOutput::new(&handle, output);
 
         #[cfg(axial_smithay)]
         let compositor = CompositorState::new_with_version::<ProtocolState>(&handle, 7);
@@ -647,8 +611,7 @@ impl WaylandControl {
             shortcuts: KeyboardShortcutsInhibitState::new::<ProtocolState>(&handle),
             layout: Default::default(),
             preview: Default::default(),
-            outputs: vec![output],
-            output_globals: vec![Some(global)],
+            outputs: vec![primary],
             retired_outputs: Default::default(),
             desktop: Default::default(),
             viewport_outputs: Default::default(),
@@ -709,127 +672,8 @@ impl WaylandControl {
             selected: 0,
             keyboard,
             pointer,
-            frames: vec![Default::default()],
             visible: HashMap::new(),
         })
-    }
-
-    fn make_output(
-        name: &str,
-        mode: OutputMode,
-        position: (i32, i32),
-    ) -> Result<Output, Box<dyn Error>> {
-        let width: i32 = mode.width.try_into()?;
-        let height: i32 = mode.height.try_into()?;
-        let refresh: i32 = mode.refresh_millihz.try_into()?;
-        if width <= 0 || height <= 0 || refresh <= 0 {
-            return Err("Wayland output mode must be positive".into());
-        }
-        let output = Output::new(
-            name.to_owned(),
-            PhysicalProperties {
-                serial_number: String::new(),
-                size: (0, 0).into(),
-                subpixel: mode.subpixel,
-                make: "Axial".into(),
-                model: name.to_owned(),
-            },
-        );
-        let output_mode = Mode {
-            size: (width, height).into(),
-            refresh,
-        };
-        output.set_preferred(output_mode);
-        output.change_current_state(
-            Some(output_mode),
-            Some(smithay::utils::Transform::Normal),
-            Some(Scale::Integer(1)),
-            Some(position.into()),
-        );
-        Ok(output)
-    }
-
-    pub fn primary_output_name(&self) -> String {
-        self.state.outputs[0].name()
-    }
-
-    pub fn add_output(&mut self, name: &str, mode: OutputMode) -> Result<usize, Box<dyn Error>> {
-        self.state.cancel_preview();
-        let index = self.state.outputs.len();
-        let position = if let Some(pos) = self.state.layout.position(name) {
-            pos
-        } else {
-            let x = self
-                .state
-                .outputs
-                .iter()
-                .zip(&self.state.output_globals)
-                .filter(|(_, g)| g.is_some())
-                .map(|(o, _)| {
-                    i64::from(o.current_location().x) + i64::from(layout::logical_size(o).w)
-                })
-                .max()
-                .unwrap_or(0);
-            (x.try_into()?, 0)
-        };
-        let output = Self::make_output(name, mode, position)?;
-        output.change_current_state(None, Some(self.initial_transform(name)), None, None);
-        let global = output.create_global::<ProtocolState>(&self.state.display);
-        self.state
-            .copies
-            .publish(&self.state.display, CaptureSource::Physical(index), &output);
-        self.state.output_globals.push(Some(global));
-        self.state.outputs.push(output);
-        self.state.layout_changed(index);
-        self.frames.push(Default::default());
-        Ok(index)
-    }
-
-    pub fn disconnect_output(&mut self, index: usize) {
-        self.state.cancel_preview();
-        if let Some(lock) = &mut self.state.lock {
-            lock.disconnect(index);
-        }
-        self.leave_output(
-            CaptureSource::Physical(index),
-            &self.state.outputs[index].clone(),
-        );
-        let state = &mut self.state;
-        state.stop_source(CaptureSource::Physical(index));
-        state.workspace_leave_output(&state.outputs[index]);
-        let global = state.output_globals[index]
-            .take()
-            .expect("output global is registered before removal");
-        state.retire_output(global);
-        state.close_layers(&state.outputs[index].clone());
-        state.layout_changed(index);
-    }
-
-    pub fn reconnect_output(
-        &mut self,
-        index: usize,
-        mode: OutputMode,
-    ) -> Result<(), Box<dyn Error>> {
-        self.state.cancel_preview();
-        let state = &mut self.state;
-        let output = Self::make_output(
-            &state.outputs[index].name(),
-            mode,
-            state.outputs[index].current_location().into(),
-        )?;
-        output.change_current_state(
-            None,
-            Some(state.outputs[index].current_transform()),
-            None,
-            None,
-        );
-        state.output_globals[index] = Some(output.create_global::<ProtocolState>(&state.display));
-        state
-            .copies
-            .publish(&state.display, CaptureSource::Physical(index), &output);
-        state.outputs[index] = output;
-        state.layout_changed(index);
-        Ok(())
     }
 
     pub fn add_seat(
@@ -842,55 +686,6 @@ impl WaylandControl {
         seat.add_pointer();
         self.inputs.push(seat);
         Ok(self.inputs.len() - 1)
-    }
-
-    pub fn publish_viewport(&mut self, index: usize, name: &str, [w, h]: [u32; 2]) {
-        let refresh = self.state.outputs[0]
-            .current_mode()
-            .expect("output has a current mode")
-            .refresh;
-        let size = (
-            i32::try_from(w).expect("viewport width fits the output coordinate range"),
-            i32::try_from(h).expect("viewport height fits the output coordinate range"),
-        );
-        let output = Output::new(
-            format!("Axial-view-{name}"),
-            PhysicalProperties {
-                serial_number: String::new(),
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Axial".into(),
-                model: format!("Viewport {name}"),
-            },
-        );
-        let mode = Mode {
-            size: size.into(),
-            refresh,
-        };
-        output.set_preferred(mode);
-        output.change_current_state(
-            Some(mode),
-            Some(smithay::utils::Transform::Normal),
-            Some(Scale::Integer(1)),
-            Some((0, 0).into()),
-        );
-        let global = output.create_global::<ProtocolState>(&self.state.display);
-        self.state
-            .copies
-            .publish(&self.state.display, CaptureSource::Virtual(index), &output);
-        self.state.viewport_outputs.insert(index, (output, global));
-        self.state.desktop_changed();
-    }
-
-    pub fn unpublish_viewport(&mut self, index: usize) {
-        if let Some((output, global)) = self.state.viewport_outputs.remove(&index) {
-            self.leave_output(CaptureSource::Virtual(index), &output);
-            self.state.workspace_leave_output(&output);
-            self.state.close_layers(&output);
-            self.state.retire_output(global);
-            self.state.desktop_changed();
-        }
-        self.state.stop_source(CaptureSource::Virtual(index));
     }
 
     pub fn update_keyboards(
@@ -1010,36 +805,6 @@ impl WaylandControl {
             }
         }
         Ok(())
-    }
-
-    /// Release retired globals even if no Wayland client sends another request.
-    #[cfg(axial_smithay)]
-    pub fn expire_outputs(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        // Retiring a global can disconnect a client outside request dispatch.
-        // Run the destructors even when no more socket events are forthcoming.
-        if !self.state.retired_outputs.dead.is_empty() {
-            let dead = std::mem::take(&mut self.state.retired_outputs.dead);
-            self.clients.retain(|client| !dead.contains(client));
-            for client in dead {
-                self.finish_disconnect(client);
-            }
-            if !self.state.events.is_empty() {
-                return Some(now);
-            }
-        }
-        self.state.retired_outputs.expire(&self.state.display, now)
-    }
-
-    #[cfg(not(axial_smithay))]
-    pub fn expire_outputs(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        while let Some((_, global)) = self
-            .state
-            .retired_outputs
-            .pop_front_if(|(deadline, _)| *deadline <= now)
-        {
-            self.state.display.remove_global::<ProtocolState>(global);
-        }
-        self.state.retired_outputs.front().map(|&(at, _)| at)
     }
 
     pub fn dispatch(&mut self) -> io::Result<()> {
@@ -1441,30 +1206,6 @@ impl WaylandControl {
             "seat0",
         )
     }
-}
-
-#[test]
-fn outputs_expire_without_client_traffic() -> Result<(), Box<dyn Error>> {
-    let mut wl = WaylandControl::for_test()?;
-    wl.publish_viewport(1, "scratch", [100, 80]);
-    let output = wl.state.viewport_outputs[&1].1.clone();
-    let handle = wl.display_handle().backend_handle();
-    let before = std::time::Instant::now();
-    wl.unpublish_viewport(1);
-    #[cfg(axial_smithay)]
-    assert_eq!(wl.expire_outputs(before), None);
-    #[cfg(not(axial_smithay))]
-    {
-        let deadline = wl.expire_outputs(before).expect("bind grace period");
-        assert!(deadline >= before + std::time::Duration::from_secs(5));
-        assert!(handle.global_info(output.clone())?.disabled);
-        assert_eq!(
-            wl.expire_outputs(deadline + std::time::Duration::from_secs(1)),
-            None
-        );
-    }
-    assert!(handle.global_info(output).is_err());
-    Ok(())
 }
 
 #[test]

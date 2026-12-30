@@ -80,6 +80,19 @@ impl Window {
         !self.minimized && self.fill.is_none()
     }
 
+    pub(super) fn translate(
+        &mut self,
+        delta: [i64; 2],
+        animation: AnimationConfig,
+        out: &mut WmResponse,
+    ) -> bool {
+        delta == [0; 2]
+            || self
+                .rect
+                .translated(delta)
+                .is_some_and(|rect| self.reposition(rect, animation, Instant::now(), out))
+    }
+
     pub(super) fn reposition(
         &mut self,
         rect: Rect,
@@ -439,7 +452,7 @@ impl<S: Clone> AxialWm<S> {
                 ..Default::default()
             },
         };
-        if self.seats[desktop.seat()].gesture.target == Some(id) {
+        if self.seats[desktop.seat()].gesture.target() == Some(id) {
             self.finish(desktop, out);
         }
         let view = self.viewport(desktop.viewport());
@@ -460,19 +473,6 @@ impl<S: Clone> AxialWm<S> {
         window.place(target, animation, request, out);
     }
 
-    pub(super) fn move_window(
-        &mut self,
-        id: WindowId,
-        delta: [i64; 2],
-        out: &mut WmResponse,
-    ) -> bool {
-        let animation = self.animation;
-        let w = self.window(id);
-        w.rect
-            .translated(delta)
-            .is_some_and(|rect| w.reposition(rect, animation, Instant::now(), out))
-    }
-
     pub(super) fn move_view(
         &mut self,
         desktop: &impl DesktopView,
@@ -486,8 +486,9 @@ impl<S: Clone> AxialWm<S> {
         let Some(rect) = self.viewport(desktop.viewport()).translated(delta) else {
             return;
         };
+        let animation = self.animation;
         if let Some(id) = carry
-            && !self.move_window(id, delta, out)
+            && !self.window(id).translate(delta, animation, out)
         {
             return;
         }

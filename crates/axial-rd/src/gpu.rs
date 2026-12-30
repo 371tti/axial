@@ -4,7 +4,28 @@ use ash::{Entry, ext, khr, vk};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::{ffi::CStr, ops::Deref};
 
-pub type Window = (RawDisplayHandle, RawWindowHandle);
+type Window = (RawDisplayHandle, RawWindowHandle);
+
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Encode(Option<(i64, i64)>),
+    Decode(Option<Window>),
+    Probe,
+}
+
+pub fn image_2d<'a>(size: vk::Extent2D, format: vk::Format) -> vk::ImageCreateInfo<'a> {
+    vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(format)
+        .extent(vk::Extent3D {
+            width: size.width,
+            height: size.height,
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+}
 
 pub struct Instance {
     pub _entry: Entry,
@@ -94,7 +115,12 @@ impl Deref for Gpu {
 }
 
 impl Gpu {
-    pub fn new(encode: bool, window: Option<Window>, drm: Option<(i64, i64)>) -> Result<Self> {
+    pub fn new(mode: Mode) -> Result<Self> {
+        let (encode, window, drm) = match mode {
+            Mode::Encode(node) => (true, None, node),
+            Mode::Decode(window) => (false, window, None),
+            Mode::Probe => (false, None, None),
+        };
         let instance = Instance::new(window)?;
         let api = &instance.api;
         let mut extensions = vec![khr::video_queue::NAME];
@@ -357,6 +383,33 @@ impl Gpu {
         }
         Ok(q.cmd)
     }
+    pub fn transition(
+        &self,
+        cmd: vk::CommandBuffer,
+        image: vk::Image,
+        old: vk::ImageLayout,
+        new: vk::ImageLayout,
+        [from, to]: [u32; 2],
+    ) {
+        let b = vk::ImageMemoryBarrier2::default()
+            .image(image)
+            .old_layout(old)
+            .new_layout(new)
+            .subresource_range(COLOR)
+            .src_queue_family_index(from)
+            .dst_queue_family_index(to)
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
+            .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE);
+        unsafe {
+            self.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().image_memory_barriers(&[b]),
+            );
+        }
+    }
+
     pub fn work_barrier(&self, src: vk::AccessFlags2, dst: vk::AccessFlags2) {
         let stages =
             vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::ALL_TRANSFER;
@@ -415,7 +468,8 @@ impl Gpu {
         Ok(())
     }
 }
-pub const COLOR: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
+pub const KEEP_OWNER: [u32; 2] = [vk::QUEUE_FAMILY_IGNORED; 2];
+const COLOR: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     aspect_mask: vk::ImageAspectFlags::COLOR,
     base_mip_level: 0,
     level_count: 1,

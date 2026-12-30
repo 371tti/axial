@@ -4,6 +4,18 @@ use axial_config::AnimationConfig;
 use std::time::{Duration, Instant};
 
 use super::live::Draft;
+// Use the same fields for the dirty indicator and for restoring defaults.
+// Some controls (e.g. the terminal command and its shortcut) edit a pair.
+macro_rules! reset_fields {
+    ($draft:expr, $($($field:ident).+),+) => {
+        reset(
+            $draft,
+            |p, d| $(p.$($field).+ != d.$($field).+)||+,
+            |p, d| { $(p.$($field).+.clone_from(&d.$($field).+);)+ },
+        )
+    };
+}
+
 mod colors;
 mod fields;
 pub(super) mod global;
@@ -65,6 +77,39 @@ fn dialog_body(height: Signal<f32>) -> Div {
         .dyn_style(move |s| s.max_h(height.get()))
         .overflow_y_scroll()
         .p(24_f32)
+}
+
+fn editor_actions(
+    draft: Draft,
+    error: Signal<String>,
+    submit: Div,
+    can_remove: bool,
+    close: impl Fn() + Copy + 'static,
+    edit: impl Fn(&mut Preferences, bool) -> Result<(), String> + 'static,
+) -> [Div; 2] {
+    let finish = Rc::new(move |remove| match draft.try_change(|p| edit(p, remove)) {
+        Ok(()) => close(),
+        Err(e) => error.set(e),
+    });
+    let mut actions = row().gap(8_f32);
+    if can_remove {
+        let finish = finish.clone();
+        actions = actions.child(
+            text_button("Remove")
+                .dyn_style(|s| s.text_color(color_scheme().error))
+                .on_click(move |_| finish(true)),
+        );
+    }
+    [
+        div()
+            .text_size(13_f32)
+            .dyn_style(|s| s.text_color(color_scheme().error))
+            .child(text(move || error.get())),
+        actions
+            .child(div().flex_1())
+            .child(text_button("Cancel").on_click(move |_| close()))
+            .child(submit.on_click(move |_| finish(false))),
+    ]
 }
 
 fn heading(title: &'static str) -> Div {
@@ -320,7 +365,7 @@ fn slider(
                 n.to_string()
             }
         },
-        move |text| {
+        move |p, text| {
             let n = text
                 .parse::<f64>()
                 .map_err(|_| format!("{label} needs a number."))?;
@@ -336,7 +381,7 @@ fn slider(
             if !curve && !matches!(scale, Scale::Percent(_)) && n.fract() != 0. {
                 return Err(format!("{label} needs a whole number."));
             }
-            draft.change(|p| write(p, n));
+            write(p, n);
             Ok(())
         },
     );
@@ -415,11 +460,7 @@ fn easing(draft: Draft) -> Div {
                 .fill_none(),
             )
     });
-    let reset = reset(
-        draft,
-        |p, d| p.animation.easing != d.animation.easing,
-        |p, d| p.animation.easing = d.animation.easing,
-    );
+    let reset = reset_fields!(draft, animation.easing);
     let duration = slider(
         draft,
         "Duration",
@@ -507,9 +548,8 @@ fn viewport(draft: Draft) -> Div {
             draft,
             None,
             move |p| p.initial_size[axis].to_string(),
-            move |text| {
-                let n = Length::parse(text)?;
-                draft.change(|p| p.initial_size[axis] = n);
+            move |p, text| {
+                p.initial_size[axis] = Length::parse(text)?;
                 Ok(())
             },
         )
@@ -521,7 +561,7 @@ fn viewport(draft: Draft) -> Div {
             p.thumbnail_fps
                 .map_or_else(|| "Normal".into(), |n| n.to_string())
         },
-        move |text| {
+        move |p, text| {
             let n = if text.eq_ignore_ascii_case("normal") {
                 None
             } else {
@@ -530,7 +570,7 @@ fn viewport(draft: Draft) -> Div {
                         .map_err(|_| "Use Normal or a frame rate of 0–255.")?,
                 )
             };
-            draft.change(|p| p.thumbnail_fps = n);
+            p.thumbnail_fps = n;
             Ok(())
         },
     );
@@ -539,13 +579,13 @@ fn viewport(draft: Draft) -> Div {
             draft,
             None,
             move |p| p.grid[axis].to_string(),
-            move |text| {
+            move |p, text| {
                 let size = text
                     .parse::<i32>()
                     .ok()
                     .filter(|n| *n > 0)
                     .ok_or("Enter a positive grid size in pixels.")?;
-                draft.change(|p| p.grid[axis] = size as u32);
+                p.grid[axis] = size as u32;
                 Ok(())
             },
         )
@@ -562,11 +602,7 @@ fn viewport(draft: Draft) -> Div {
                         .child("Grid cell (px)")
                         .child(restart_badge()),
                 )
-                .child(reset(
-                    draft,
-                    |p, d| p.grid != d.grid,
-                    |p, d| p.grid = d.grid,
-                ))
+                .child(reset_fields!(draft, grid))
                 .child(dimensions(cell(0), cell(1))),
         )
         .child(card().rounded(5_f32).child(slider(
@@ -597,11 +633,7 @@ fn viewport(draft: Draft) -> Div {
                         .child(
                             row()
                                 .gap(12_f32)
-                                .child(reset(
-                                    draft,
-                                    |p, d| p.initial_size != d.initial_size,
-                                    |p, d| p.initial_size = d.initial_size,
-                                ))
+                                .child(reset_fields!(draft, initial_size))
                                 .child(dimensions(size(0), size(1))),
                         ),
                 )
@@ -615,11 +647,7 @@ fn viewport(draft: Draft) -> Div {
                 ))
                 .child(
                     wrap(12.)
-                        .child(reset(
-                            draft,
-                            |p, d| p.initial_position != d.initial_position,
-                            |p, d| p.initial_position = d.initial_position,
-                        ))
+                        .child(reset_fields!(draft, initial_position))
                         .child(position),
                 ),
         );
@@ -634,11 +662,7 @@ fn viewport(draft: Draft) -> Div {
                 .child(
                     row()
                         .gap(12_f32)
-                        .child(reset(
-                            draft,
-                            |p, d| p.thumbnail_fps != d.thumbnail_fps,
-                            |p, d| p.thumbnail_fps = d.thumbnail_fps,
-                        ))
+                        .child(reset_fields!(draft, thumbnail_fps))
                         .child(rate),
                 ),
         )
@@ -686,7 +710,7 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
             ))
             .child(
                 wrap(12.)
-                    .child(reset(draft, |p, d| p.ime != d.ime, |p, d| p.ime = d.ime))
+                    .child(reset_fields!(draft, ime))
                     .child(group(
                         [
                             (Ime::Fcitx5, fcitx),

@@ -119,9 +119,8 @@ fn controls(draft: Draft, dialog_height: Signal<f32>, active: Option<Vec<String>
         draft,
         None,
         |p| p.frame_margin_us.to_string(),
-        move |s| {
-            let us = microseconds(s)?;
-            draft.change(|p| p.frame_margin_us = us);
+        move |p, s| {
+            p.frame_margin_us = microseconds(s)?;
             Ok(())
         },
     );
@@ -134,11 +133,7 @@ fn controls(draft: Draft, dialog_height: Signal<f32>, active: Option<Vec<String>
             .child(
                 row()
                     .gap(12_f32)
-                    .child(reset(
-                        draft,
-                        |p, d| p.frame_margin_us != d.frame_margin_us,
-                        |p, d| p.frame_margin_us = d.frame_margin_us,
-                    ))
+                    .child(reset_fields!(draft, frame_margin_us))
                     .child(margin),
             ),
     );
@@ -176,11 +171,7 @@ fn callback_timing(draft: Draft) -> Div {
                         .flex_1()
                         .min_w(230.)
                         .child("Frame callback timing")
-                        .child(reset(
-                            draft,
-                            |p, d| p.client_scheduling != d.client_scheduling,
-                            |p, d| p.client_scheduling = d.client_scheduling,
-                        )),
+                        .child(reset_fields!(draft, client_scheduling)),
                 )
                 .child(choices),
         )
@@ -334,9 +325,8 @@ fn displays(draft: Draft, active: Option<Vec<String>>) -> Div {
                         .map(|us| us.to_string())
                         .unwrap_or_default()
                 },
-                move |s| {
-                    let us = period(s)?;
-                    draft.change(|p| p.outputs[index].sync_period_us = us);
+                move |p, s| {
+                    p.outputs[index].sync_period_us = period(s)?;
                     Ok(())
                 },
             );
@@ -348,10 +338,10 @@ fn displays(draft: Draft, active: Option<Vec<String>>) -> Div {
                         .map(|o| o.sync_priority.to_string())
                         .unwrap_or_default()
                 },
-                move |s| {
+                move |p, s| {
                     let n = s.parse()
                         .map_err(|_| "Enter a whole number from -2,147,483,648 to 2,147,483,647.")?;
-                    draft.change(|p| p.outputs[index].sync_priority = n);
+                    p.outputs[index].sync_priority = n;
                     Ok(())
                 },
             );
@@ -404,7 +394,7 @@ fn applications(draft: Draft, dialog_height: Signal<f32>) -> Div {
 }
 
 fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
-    let original = draft.values.get_untracked().expect("loaded settings");
+    let original = draft.snapshot();
     let (previous, rule) = match selected.get_untracked() {
         AppDialog::New => (None, ClientSync::default()),
         AppDialog::Edit(name) => (Some(name.clone()), original.client_sync[&name]),
@@ -417,56 +407,6 @@ fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
             .map(|us| us.to_string())
             .unwrap_or_default(),
     );
-    let error = signal(String::new());
-    let mut actions = row().gap(8_f32);
-    let editing = previous.is_some();
-    let finish = Rc::new(move |remove: bool| {
-        if draft.get().client_sync != original.client_sync {
-            error.set("App settings changed. Cancel and reopen this entry.".into());
-            return;
-        }
-        let change = if remove {
-            None
-        } else {
-            let app = id.get();
-            if app.trim().is_empty() {
-                error.set("Enter a Wayland app ID or X11 class.".into());
-                return;
-            }
-            if previous.as_ref() != Some(&app) && original.client_sync.contains_key(&app) {
-                error.set("This app is already listed. Edit its row instead.".into());
-                return;
-            }
-            let sync_period_us = match period(interval.get().trim()) {
-                Ok(value) => value,
-                Err(e) => return error.set(e),
-            };
-            Some((
-                app,
-                ClientSync {
-                    sync: sync.get(),
-                    sync_period_us,
-                },
-            ))
-        };
-        draft.change(|p| {
-            if let Some(old) = &previous {
-                p.client_sync.remove(old);
-            }
-            if let Some((app, rule)) = change {
-                p.client_sync.insert(app, rule);
-            }
-        });
-        selected.set(AppDialog::Closed);
-    });
-    if editing {
-        let finish = finish.clone();
-        actions = actions.child(
-            text_button("Remove")
-                .dyn_style(|s| s.text_color(color_scheme().error))
-                .on_click(move |_| finish(true)),
-        );
-    }
     body.child(div().text_size(22_f32).child("App timing"))
         .child(
             text_field(
@@ -495,18 +435,38 @@ fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
         .child(caption(
             "Only used with sync on. Leave blank for display timing.",
         ))
-        .child(
-            div()
-                .text_size(13_f32)
-                .dyn_style(|s| s.text_color(color_scheme().error))
-                .child(text(move || error.get())),
-        )
-        .child(
-            actions
-                .child(div().flex_1())
-                .child(text_button("Cancel").on_click(move |_| selected.set(AppDialog::Closed)))
-                .child(
-                    styled_button("Done", ButtonStyle::filled()).on_click(move |_| finish(false)),
-                ),
-        )
+        .children(editor_actions(
+            draft,
+            signal(String::new()),
+            styled_button("Done", ButtonStyle::filled()),
+            previous.is_some(),
+            move || selected.set(AppDialog::Closed),
+            move |p, remove| {
+                let rules = &mut p.client_sync;
+                if *rules != original.client_sync {
+                    return Err("App settings changed. Cancel and reopen this entry.".into());
+                }
+                if let Some(old) = &previous {
+                    rules.remove(old);
+                }
+                if remove {
+                    return Ok(());
+                }
+                let app = id.get();
+                if app.trim().is_empty() {
+                    return Err("Enter a Wayland app ID or X11 class.".into());
+                }
+                if rules.contains_key(&app) {
+                    return Err("This app is already listed. Edit its row instead.".into());
+                }
+                rules.insert(
+                    app,
+                    ClientSync {
+                        sync: sync.get(),
+                        sync_period_us: period(interval.get().trim())?,
+                    },
+                );
+                Ok(())
+            },
+        ))
 }

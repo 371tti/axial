@@ -30,14 +30,6 @@ pub(super) struct Desktop {
 }
 
 impl ProtocolState {
-    fn desktop_outputs(&self) -> impl Iterator<Item = &Output> {
-        self.outputs
-            .iter()
-            .zip(&self.output_globals)
-            .filter_map(|(output, global)| global.as_ref().map(|_| output))
-            .chain(self.viewport_outputs.values().map(|(output, _)| output))
-    }
-
     fn send_order(&self, order: &Order) {
         for output in self.desktop_outputs() {
             order.output(output.name());

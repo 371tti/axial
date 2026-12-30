@@ -1,6 +1,6 @@
 use crate::{
-    codec::{CAPACITY, Codec, Mode, transition},
-    gpu::Gpu,
+    codec::{CAPACITY, Codec},
+    gpu::{KEEP_OWNER, Mode, image_2d},
 };
 use anyhow::{Result, ensure};
 use ash::{
@@ -10,7 +10,6 @@ use ash::{
 
 pub struct Encoder {
     api: khr::video_encode_queue::Device,
-    gpu: Gpu,
     video: Codec,
     q: u32,
     source: vk::Image,
@@ -26,8 +25,8 @@ impl Encoder {
         modifier: u64,
     ) -> Result<Self> {
         use std::os::fd::{AsRawFd, IntoRawFd};
-        let mut g = Gpu::new(true, None, Some(node))?;
-        let video = Codec::new(&mut g, Mode::Encode, size)?;
+        let mut video = Codec::new(Mode::Encode(Some(node)), size)?;
+        let g = &mut video.gpu;
         let dma = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
         let planes = [vk::SubresourceLayout::default()
             .row_pitch(stride.into())
@@ -39,17 +38,7 @@ impl Encoder {
         let format = vk::Format::B8G8R8A8_UNORM;
         let usage = vk::ImageUsageFlags::SAMPLED;
         let source = g.image(
-            &vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .extent(vk::Extent3D {
-                    width: size[0],
-                    height: size[1],
-                    depth: 1,
-                })
-                .format(format)
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
+            &image_2d(video.size, format)
                 .usage(usage)
                 .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
                 .push(&mut layout)
@@ -57,7 +46,7 @@ impl Encoder {
         )?;
         let mut req = unsafe { g.get_image_memory_requirements(source) };
         let mut props = vk::MemoryFdPropertiesKHR::default();
-        let api = khr::external_memory_fd::Device::load(&g.instance.api, &g);
+        let api = khr::external_memory_fd::Device::load(&g.instance.api, g);
         unsafe {
             api.get_memory_fd_properties(dma, fd.as_raw_fd(), &mut props)?;
         }
@@ -83,14 +72,14 @@ impl Encoder {
             &[view],
             include_bytes!(concat!(env!("OUT_DIR"), "/encode.spv")),
         )?;
-        Ok(Self::with_source(g, video, source))
+        Ok(Self::with_source(video, source))
     }
 
-    fn with_source(gpu: Gpu, video: Codec, source: vk::Image) -> Self {
-        let api = khr::video_encode_queue::Device::load(&gpu.instance.api, &gpu);
+    fn with_source(video: Codec, source: vk::Image) -> Self {
+        let gpu = &video.gpu;
+        let api = khr::video_encode_queue::Device::load(&gpu.instance.api, gpu);
         Self {
             api,
-            gpu,
             video,
             source,
             q: 1,
@@ -104,20 +93,14 @@ impl Encoder {
         fps: u32,
         max_q_index: u32,
     ) -> Result<Vec<u8>> {
-        let g = &self.gpu;
+        let g = &self.video.gpu;
         let cmd = g.begin(g.work)?;
         let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let general = vk::ImageLayout::GENERAL;
         let external = vk::QUEUE_FAMILY_FOREIGN_EXT;
+        let local = g.work.family;
         let size = self.video.size;
-        transition(
-            g,
-            cmd,
-            self.source,
-            vk::ImageLayout::GENERAL,
-            sampled,
-            external,
-            g.work.family,
-        );
+        g.transition(cmd, self.source, general, sampled, [external, local]);
         g.convert(
             size,
             vk::Extent2D {
@@ -125,15 +108,7 @@ impl Encoder {
                 height: size.height / 2,
             },
         );
-        transition(
-            g,
-            cmd,
-            self.source,
-            sampled,
-            vk::ImageLayout::GENERAL,
-            g.work.family,
-            external,
-        );
+        g.transition(cmd, self.source, sampled, general, [local, external]);
         self.encode_to_budget(key, bitrate, fps, max_q_index)
     }
 
@@ -162,14 +137,14 @@ impl Encoder {
         // link for several frames. Reuse the converted NV12 buffer.
         if len as f32 > 3. * budget && self.q < limit {
             self.q = (self.q + 48).min(limit);
-            self.gpu.begin(self.gpu.work)?;
+            self.video.gpu.begin(self.video.gpu.work)?;
             [offset, len] = self.encode(key)?;
         }
         let ratio = len as f32 / budget;
         self.q = (self.q as f32 + (ratio.log2() * 16.).clamp(-6., 36.))
             .round()
             .clamp((seed / 2).max(1) as f32, limit as f32) as u32;
-        let g = &self.gpu;
+        let g = &self.video.gpu;
         unsafe {
             let ptr = g.map_memory(self.video.memory, 0, CAPACITY, vk::MemoryMapFlags::empty())?;
             let data =
@@ -180,40 +155,28 @@ impl Encoder {
         }
     }
     pub fn check() -> Result<()> {
-        let mut g = Gpu::new(true, None, None)?;
-        Codec::new(&mut g, Mode::Encode, [640, 480])?;
+        Codec::new(Mode::Encode(None), [640, 480])?;
         Ok(())
     }
     fn encode(&mut self, key: bool) -> Result<[u32; 2]> {
-        let g = &self.gpu;
         let v = &mut self.video;
+        let g = &v.gpu;
         let cmd = g.work.cmd;
         g.work_barrier(
             vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
             vk::AccessFlags2::TRANSFER_READ,
         );
-        let family = vk::QUEUE_FAMILY_IGNORED;
         let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-        transition(
-            g,
-            cmd,
-            v.image,
-            vk::ImageLayout::UNDEFINED,
-            dst,
-            family,
-            family,
-        );
+        g.transition(cmd, v.image, vk::ImageLayout::UNDEFINED, dst, KEEP_OWNER);
         unsafe {
             g.cmd_copy_buffer_to_image(cmd, v.packed, v.image, dst, &v.planes());
         }
-        transition(
-            g,
+        g.transition(
             cmd,
             v.image,
             dst,
             vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
-            family,
-            family,
+            KEEP_OWNER,
         );
         let cmd = g.begin(g.codec)?;
         unsafe {
@@ -221,17 +184,15 @@ impl Encoder {
         }
         let target = usize::from(!key);
         let layout = vk::ImageLayout::VIDEO_ENCODE_DPB_KHR;
-        transition(
-            g,
+        g.transition(
             cmd,
             v.dpb_images[target],
             vk::ImageLayout::UNDEFINED,
             layout,
-            family,
-            family,
+            KEEP_OWNER,
         );
         if !key {
-            transition(g, cmd, v.dpb_images[0], layout, layout, family, family);
+            g.transition(cmd, v.dpb_images[0], layout, layout, KEEP_OWNER);
         }
         let mut reconstructed: StdVideoEncodeAV1ReferenceInfo = unsafe { std::mem::zeroed() };
         reconstructed.frame_type = target as u32;
@@ -349,20 +310,18 @@ fn reference_q(pixels: u32, bitrate: u32) -> u32 {
 #[test]
 #[ignore]
 fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<()> {
-    let mut gpu = Gpu::new(true, None, None)?;
-    let video = Codec::new(&mut gpu, Mode::Encode, [640, 480])?;
-    let mut enc = Encoder::with_source(gpu, video, vk::Image::null());
-    let mut gpu = Gpu::new(false, None, None)?;
-    let video = Codec::new(&mut gpu, Mode::Decode, [640, 480])?;
-    let mut dec = crate::Decoder::new(gpu, video);
-    let (readback, memory) = dec.gpu.buffer(
+    let video = Codec::new(Mode::Encode(None), [640, 480])?;
+    let mut enc = Encoder::with_source(video, vk::Image::null());
+    let video = Codec::new(Mode::Decode(None), [640, 480])?;
+    let mut dec = crate::Decoder::new(video);
+    let (readback, memory) = dec.video.gpu.buffer(
         vk::BufferCreateInfo::default()
             .size(640 * 480 * 4)
             .usage(vk::BufferUsageFlags::TRANSFER_DST),
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
     for (i, gray) in [64u8, 104, 172, 64, 172, 172].into_iter().enumerate() {
-        let g = &enc.gpu;
+        let g = &enc.video.gpu;
         let cmd = g.begin(g.work)?;
         let key = i == 0 || i == 4;
         // A small edit over a detailed static image catches stale prediction data
@@ -403,7 +362,7 @@ fn hardware_predictions_survive_a_dropped_frame_and_key_replacement() -> Result<
         }
         let (cmd, decoded_key) = dec.decode(&data)?;
         ensure!(decoded_key == key, "unexpected coded frame type");
-        let g = &dec.gpu;
+        let g = &dec.video.gpu;
 
         g.work_barrier(
             vk::AccessFlags2::SHADER_WRITE,

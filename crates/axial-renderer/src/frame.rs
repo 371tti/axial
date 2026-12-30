@@ -104,19 +104,21 @@ impl Frame<'_> {
         front: Option<&RenderTarget>,
         screenshot: bool,
     ) -> (Region, Vec<DrawItem>, Option<u64>) {
-        let mut areas = self.changes.damage(target.revision);
+        let mut areas = self.changes.damage(target.revision());
         let missing = self.started.map(|_| areas.iter().map(Area::pixels).sum());
         self.changes.expand_blur(&mut areas);
         // Freeze the ordinary redraw before adding the cost of clearing old
         // marks. Screenshots reuse the displayed quads, not the copy's damage.
         let marks = match front {
-            Some(front) if !screenshot => Self::marks(self.changes.damage(front.revision), &areas),
-            Some(front) if front.revision.is_some() => front.marks.clone(),
+            Some(front) if !screenshot => {
+                Self::marks(self.changes.damage(front.revision()), &areas)
+            }
+            Some(front) => front.marks().to_vec(),
             _ => Vec::new(),
         };
-        if !marks.is_empty() || !target.marks.is_empty() {
+        if !marks.is_empty() || !target.marks().is_empty() {
             // Rebuild the scene under old and new marks before blending.
-            for item in marks.iter().chain(&target.marks) {
+            for item in marks.iter().chain(target.marks()) {
                 if let Some(area) = bounds(target.logical_extent(), item.rect) {
                     areas.include(area);
                 }

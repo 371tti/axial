@@ -313,11 +313,11 @@ fn origin(draft: Draft, index: usize) -> Div {
                     .map(|xy| xy[axis].to_string())
                     .unwrap_or_default()
             },
-            move |s| {
+            move |p, s| {
                 let n = s
                     .parse::<i64>()
                     .map_err(|_| "Enter a whole number of pixels")?;
-                draft.change(|p| p.outputs[index].origin.get_or_insert([0, 0])[axis] = n);
+                p.outputs[index].origin.get_or_insert([0, 0])[axis] = n;
                 Ok(())
             },
         ));

@@ -19,7 +19,7 @@ use resource::{Buffer, Image, Upload};
 use smallvec::SmallVec;
 use std::{
     borrow::Cow,
-    cell::{Cell, RefCell},
+    cell::{Cell, Ref, RefCell},
     collections::HashMap,
     error::Error,
     mem::MaybeUninit,
@@ -48,11 +48,17 @@ pub enum TextureFormat {
 pub struct Texture {
     image: Rc<Image>,
     format: TextureFormat,
-    staging: RefCell<Option<Upload>>,
     history: damage::History,
-    // Holds the client's buffer lease until the last GPU submission retires.
-    dmabuf: Option<Arc<dyn AsFd>>,
-    explicit_sync: bool,
+    source: TextureSource,
+}
+
+enum TextureSource {
+    Shm(RefCell<Option<Upload>>),
+    // Each attach holds its own lease even when the underlying image is shared.
+    Dmabuf {
+        lease: Arc<dyn AsFd>,
+        explicit_sync: bool,
+    },
 }
 
 pub struct ImportedTexture {
@@ -70,15 +76,16 @@ impl ImportedTexture {
         Rc::new(Texture {
             image: self.image.clone(),
             format: self.format,
-            staging: RefCell::new(None),
             history: previous
                 .filter(|(old, _)| {
                     old.image.extent == self.image.extent && old.format == self.format
                 })
                 .map(|(old, rects)| old.history.next(damage::Region::new(rects)))
                 .unwrap_or_default(),
-            dmabuf: Some(lease),
-            explicit_sync,
+            source: TextureSource::Dmabuf {
+                lease,
+                explicit_sync,
+            },
         })
     }
 }
@@ -167,21 +174,32 @@ struct PushConstants {
 }
 
 enum CopyTo {
-    Host(Buffer, Region),
+    Host(Readback),
     Dmabuf(TextureRef, Region),
+}
+
+// A diagnostic overlay belongs to the same image and revision as the scene below it.
+struct TargetContent {
+    revision: Revision,
+    marks: Vec<DrawItem>,
+}
+
+#[derive(Default)]
+struct Samples {
+    textures: Vec<TextureRef>,
+    slots: HashMap<vk::ImageView, usize>,
+    aliases: Vec<TextureRef>,
 }
 
 struct Submission {
     submitted_at: std::time::Instant,
-    revision: Option<Revision>,
-    marks: Vec<DrawItem>,
+    content: Option<TargetContent>,
     target: RenderTargetId,
     // Keep even the target alive if a stuck submission has to be abandoned at shutdown.
     _image: Rc<Image>,
     _scanout_copy: Option<Rc<Image>>,
-    textures: Vec<TextureRef>,
-    slots: HashMap<vk::ImageView, usize>,
-    readback: Option<Readback>,
+    samples: Samples,
+    copy: Option<CopyTo>,
     _sync: commands::SubmissionSync,
 }
 
@@ -232,10 +250,17 @@ impl RenderTarget {
             transparent: false,
             readable,
             rotation: Rotation::Normal,
-            revision: None,
-            marks: Vec::new(),
+            content: None,
             layout: vk::ImageLayout::UNDEFINED,
         })
+    }
+
+    fn revision(&self) -> Option<Revision> {
+        self.content.as_ref().map(|c| c.revision)
+    }
+
+    fn marks(&self) -> &[DrawItem] {
+        self.content.as_ref().map_or(&[], |c| &c.marks)
     }
 
     fn logical_extent(&self) -> [u32; 2] {
@@ -249,9 +274,7 @@ impl RenderTarget {
 
 struct RenderTarget {
     transparent: bool,
-    revision: Option<Revision>,
-    // Only this image needs to erase its previous diagnostic overlay.
-    marks: Vec<DrawItem>,
+    content: Option<TargetContent>,
     rotation: Rotation,
     image: Rc<Image>,
     // This display buffer always has the same revision as its private attachment.
@@ -367,23 +390,34 @@ fn byte_len(width: u32, height: u32) -> Result<usize> {
 }
 
 impl Texture {
-    /// Bytes read from the client on the last commit, not the accumulated GPU transfer.
-    pub fn upload_pending(&self) -> bool {
-        self.staging.borrow().is_some()
+    fn upload(&self) -> Option<Ref<'_, Upload>> {
+        let TextureSource::Shm(staging) = &self.source else {
+            return None;
+        };
+        Ref::filter_map(staging.borrow(), Option::as_ref).ok()
     }
 
+    fn implicit_read(&self) -> Option<&dyn AsFd> {
+        match &self.source {
+            TextureSource::Dmabuf {
+                lease,
+                explicit_sync: false,
+            } => Some(lease.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn upload_pending(&self) -> bool {
+        self.upload().is_some()
+    }
+
+    /// Bytes read from the client on the last commit, not the accumulated GPU transfer.
     pub fn copied_bytes(&self) -> u64 {
-        self.staging
-            .borrow()
-            .as_ref()
-            .map_or(0, |u| u.written as u64)
+        self.upload().map_or(0, |u| u.written as u64)
     }
 
     fn staged_bytes(&self) -> u64 {
-        self.staging
-            .borrow()
-            .as_ref()
-            .map_or(0, |u| u.buffer.len as u64)
+        self.upload().map_or(0, |u| u.buffer.len as u64)
     }
 
     pub fn size(&self) -> [u32; 2] {
@@ -416,10 +450,8 @@ impl Texture {
         Ok(Rc::new(Self {
             image: Rc::new(image),
             format,
-            staging: RefCell::new(Some(upload)),
             history,
-            dmabuf: None,
-            explicit_sync: false,
+            source: TextureSource::Shm(RefCell::new(Some(upload))),
         }))
     }
 }
@@ -500,9 +532,9 @@ impl Renderer {
         }) {
             let damage = Region::checked(rects, [width, height])?;
             if let Some(texture) = Rc::get_mut(old)
-                && texture.dmabuf.is_none()
+                && let TextureSource::Shm(staging) = &mut texture.source
             {
-                self.stage_damage(texture.staging.get_mut(), &damage, fill)?;
+                self.stage_damage(staging.get_mut(), &damage, fill)?;
                 texture.history.advance(damage);
                 return Ok(old.clone());
             }
@@ -789,17 +821,19 @@ impl Renderer {
     /// Invalidate composition history without changing image ownership or layout.
     pub fn invalidate(&mut self, id: RenderTargetId) {
         if let Some(job) = self.in_flight.as_mut().filter(|s| s.target == id) {
-            job.revision = None;
+            job.content = None;
         }
         self.targets
             .get_mut(&id)
             .expect("registered target")
-            .revision = None;
+            .content = None;
     }
 
     pub fn displays(&self, target: RenderTargetId, revision: Revision) -> bool {
-        let image = &self.targets[&target];
-        image.revision == Some(revision) && image.marks.is_empty()
+        self.targets[&target]
+            .content
+            .as_ref()
+            .is_some_and(|c| c.revision == revision && c.marks.is_empty())
     }
 
     pub fn render(&mut self, frame: Frame<'_>, time: f32) -> Result<()> {
@@ -845,7 +879,14 @@ impl Renderer {
             Some(buffer) => buffer,
             None => Buffer::new(&self.vulkan, len, vk::BufferUsageFlags::TRANSFER_DST)?,
         };
-        self.submit(frame, time, Some(CopyTo::Host(buffer, regions)))
+        let readback = Readback {
+            transparent: target.transparent,
+            rotation: target.rotation,
+            regions,
+            frame_id: self.next_frame_id,
+            buffer,
+        };
+        self.submit(frame, time, Some(CopyTo::Host(readback)))
     }
 
     /// Synchronous offscreen verification. Pixels are tightly packed sRGB BGRA8.
@@ -873,7 +914,7 @@ impl Renderer {
     /// The descriptor map contains only images actually used by this submission.
     pub fn uploading(&self, texture: &TextureRef) -> bool {
         self.in_flight.as_ref().is_some_and(|job| {
-            texture.upload_pending() && job.slots.contains_key(&texture.image.view)
+            texture.upload_pending() && job.samples.slots.contains_key(&texture.image.view)
         })
     }
 
@@ -964,16 +1005,20 @@ impl Renderer {
             .targets
             .get_mut(&submission.target)
             .expect("pending target");
-        target.revision = submission.revision;
-        target.marks = submission.marks;
-        for texture in &submission.textures {
-            self.recycle_upload(texture.staging.take());
+        target.content = submission.content;
+        for texture in &submission.samples.textures {
+            if let TextureSource::Shm(staging) = &texture.source {
+                self.recycle_upload(staging.take());
+            }
         }
         CompletedFrame {
             submitted_at: submission.submitted_at,
             gpu_time: None,
             target: submission.target,
-            readback: submission.readback,
+            readback: match submission.copy {
+                Some(CopyTo::Host(readback)) => Some(readback),
+                _ => None,
+            },
         }
     }
 

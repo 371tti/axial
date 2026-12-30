@@ -444,7 +444,7 @@ fn edit_grant(
     virtual_seats: Vec<String>,
     warning: String,
 ) -> Div {
-    let p = draft.values.get_untracked().expect("loaded settings");
+    let p = draft.snapshot();
     let mut seats: Vec<_> = p.physical_seats.iter().map(|s| s.name.clone()).collect();
     seats.extend(virtual_seats);
     let editor = Assignment::new(grant.clone());
@@ -459,22 +459,23 @@ fn edit_grant(
         let editor = editor.clone();
         let grant = grant.clone();
         move |revoke| {
-            let mut next = draft.get().shortcuts.clone();
-            let Some(index) = next.global.iter().position(|g| g == &grant) else {
-                message.set("This shortcut changed. Reopen the editor.".into());
-                return;
-            };
-            if revoke {
-                next.global.remove(index);
-            } else {
-                next.global[index] = editor.read();
+            let result = draft.try_change(|p| {
+                let grants = &mut p.shortcuts.global;
+                let index = grants
+                    .iter()
+                    .position(|g| g == &grant)
+                    .ok_or("This shortcut changed. Reopen the editor.")?;
+                if revoke {
+                    grants.remove(index);
+                } else {
+                    grants[index] = editor.read();
+                }
+                p.shortcuts.validate()
+            });
+            match result {
+                Ok(()) => selected.set(None),
+                Err(e) => message.set(e),
             }
-            if let Err(e) = next.validate() {
-                message.set(e);
-                return;
-            }
-            draft.change(|p| p.shortcuts = next);
-            selected.set(None);
         }
     });
     div().child(dyn_view(move || {

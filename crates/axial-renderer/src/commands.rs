@@ -4,7 +4,6 @@ use super::frame::{DrawMode, scissor};
 use axial_core::damage::Unbounded;
 
 use std::{
-    collections::HashMap,
     os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
     rc::Rc,
     slice,
@@ -16,8 +15,9 @@ use nix::poll::{PollFd, PollFlags, poll};
 use smallvec::SmallVec;
 
 use super::{
-    Buffer, Content, CopyTo, DrawItem, Frame, MAX_DRAW_ITEMS, PushConstants, Readback,
-    RenderTarget, Renderer, Result, Submission, Texture, TextureRef, resource::COLOR_RANGE,
+    Content, CopyTo, DrawItem, Frame, MAX_DRAW_ITEMS, PushConstants, RenderTarget, Renderer,
+    Result, Samples, Submission, TargetContent, Texture, TextureRef, TextureSource,
+    resource::COLOR_RANGE,
 };
 
 fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
@@ -139,6 +139,26 @@ fn descriptor(view: vk::ImageView) -> vk::DescriptorImageInfo {
         .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
 }
 
+impl Samples {
+    // One descriptor and one pair of FOREIGN transitions per image. An implicit
+    // reader must wait even if another attach of that image used explicit sync.
+    fn slot(&mut self, texture: &TextureRef) -> usize {
+        let index = *self.slots.entry(texture.image.view).or_insert_with(|| {
+            self.textures.push(texture.clone());
+            self.textures.len() - 1
+        });
+        let first = &mut self.textures[index];
+        if !Rc::ptr_eq(first, texture) {
+            let mut alias = texture.clone();
+            if first.implicit_read().is_none() && alias.implicit_read().is_some() {
+                std::mem::swap(first, &mut alias);
+            }
+            self.aliases.push(alias);
+        }
+        index
+    }
+}
+
 impl Renderer {
     pub(super) fn submit(
         &mut self,
@@ -194,11 +214,14 @@ impl Renderer {
             .filter(|_| !redraw.rects().is_empty())
             .cloned();
         let copying = copy.is_some() || scanout_copy.is_some();
-        let mut textures = Vec::new();
+        let last_use = if copying {
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+        } else {
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+        };
+        let mut samples = Samples::default();
         let mut draws = Vec::with_capacity(items.len() + marks.len());
-        let mut slots = HashMap::new();
         let mut max_radius = 0;
-        let mut aliases = Vec::new();
         let scene = items.iter().zip(masks);
         let debug = marks.iter().map(|mark| {
             let mut mask = 0;
@@ -222,44 +245,28 @@ impl Renderer {
             if mask == 0 {
                 continue;
             }
-            if let Content::Blur(_, radius) = item.content {
+            let slot = if let Content::Blur(_, radius) = item.content {
                 max_radius = max_radius.max(radius);
-                draws.push(Draw {
-                    item,
-                    slot: 0,
-                    mask,
-                });
-                continue;
-            }
-            let index = slots.entry(texture.image.view).or_insert_with(|| {
-                textures.push(Rc::clone(texture));
-                textures.len() - 1
-            });
-            // Share descriptors and FOREIGN transitions, never the per-commit release.
-            let first = &mut textures[*index];
-            if !Rc::ptr_eq(first, texture) {
-                if first.explicit_sync && !texture.explicit_sync {
-                    aliases.push(std::mem::replace(first, texture.clone()));
-                } else {
-                    aliases.push(texture.clone());
-                }
-            }
-            draws.push(Draw {
-                item,
-                slot: *index,
-                mask,
-            });
+                0
+            } else {
+                samples.slot(texture)
+            };
+            draws.push(Draw { item, slot, mask });
         }
 
         let scratch = blur::prepare(&mut self.backdrop, &self.vulkan, target, max_radius)?;
-        if let Some(CopyTo::Dmabuf(dst, _)) = &copy {
+        let write = if let Some(CopyTo::Dmabuf(dst, _)) = &copy {
             if dst.image.extent != target.image.extent || !dst.image.belongs_to(&self.vulkan) {
                 return Err("invalid DMA-BUF capture destination".into());
             }
-            if dst.dmabuf.is_none() {
+            let TextureSource::Dmabuf { lease, .. } = &dst.source else {
                 return Err("capture destination has no DMA-BUF".into());
-            }
-        }
+            };
+            Some(lease.as_ref())
+        } else {
+            None
+        };
+        let textures = &samples.textures;
         let key = if copying || scratch != 0 || textures.iter().any(|t| t.upload_pending()) {
             None
         } else {
@@ -300,14 +307,17 @@ impl Renderer {
                     device.cmd_reset_query_pool(cmd, pool, 0, 2);
                     device.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, pool, 0);
                 }
-                for texture in &textures {
-                    if texture.dmabuf.is_some() {
-                        self.acquire_texture(texture);
-                    } else {
-                        self.record_upload(texture);
+                for texture in textures {
+                    match &texture.source {
+                        TextureSource::Dmabuf { .. } => self.acquire_texture(texture),
+                        TextureSource::Shm(staging) => {
+                            if let Some(upload) = staging.borrow().as_ref() {
+                                self.record_upload(texture, upload);
+                            }
+                        }
                     }
                 }
-                self.acquire(target, foreign);
+                self.acquire(target, target.layout);
                 draw_calls =
                     self.draw(target, &draws, sets.split_at(textures.len()), time, &redraw);
                 if copying {
@@ -322,9 +332,7 @@ impl Renderer {
                     );
                 }
                 match &copy {
-                    Some(CopyTo::Host(buffer, region)) => {
-                        self.copy_readback(target, buffer, region)
-                    }
+                    Some(CopyTo::Host(readback)) => self.copy_readback(target, readback),
                     Some(CopyTo::Dmabuf(dst, area)) => self.copy_dmabuf(
                         target,
                         dst.image.handle,
@@ -334,10 +342,10 @@ impl Renderer {
                     None => {}
                 }
                 if foreign {
-                    self.release(target, copying);
+                    self.release(target, last_use);
                 }
-                for texture in &textures {
-                    if texture.dmabuf.is_some() {
+                for texture in textures {
+                    if matches!(texture.source, TextureSource::Dmabuf { .. }) {
                         self.release_texture(texture);
                     }
                 }
@@ -369,7 +377,7 @@ impl Renderer {
                 draw_calls,
                 replayed,
                 full_redraw: (redraw_pixels == pixels).then(|| {
-                    nonlocal.unwrap_or(if target.revision.is_none() {
+                    nonlocal.unwrap_or(if target.content.is_none() {
                         "invalidated"
                     } else {
                         "damage"
@@ -380,41 +388,19 @@ impl Renderer {
                     .as_ref()
                     .map_or(0, |_| redraw.byte_len() as u64),
                 copy_bytes: match &copy {
-                    Some(CopyTo::Host(buffer, _)) => buffer.len as u64,
+                    Some(CopyTo::Host(readback)) => readback.buffer.len as u64,
                     Some(CopyTo::Dmabuf(_, areas)) => areas.byte_len() as u64,
                     None => 0,
                 },
                 submitted: Default::default(),
             }
         });
-        let layout = if foreign {
-            vk::ImageLayout::GENERAL
-        } else if copying {
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
-        } else {
-            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
-        };
-        let (readback, destination) = match copy {
-            Some(CopyTo::Host(buffer, regions)) => (
-                Some(Readback {
-                    transparent: target.transparent,
-                    buffer,
-                    regions,
-                    rotation: target.rotation,
-                    frame_id: self.next_frame_id,
-                }),
-                None,
-            ),
-            Some(CopyTo::Dmabuf(dst, _)) => (None, Some(dst)),
-            None => (None, None),
-        };
         unsafe { device.reset_fences(&[self.fence])? };
         let mut sync = SubmissionSync {
             gpu: self.vulkan.clone(),
             waits: Vec::new(),
         };
-        let write = destination.as_ref().and_then(|dst| dst.dmabuf.as_deref());
-        sync.prepare_waits(&textures, write)?;
+        sync.prepare_waits(textures, write)?;
         let command = vk::CommandBufferSubmitInfo::default().command_buffer(self.commands.buffer());
         let submit = vk::SubmitInfo2::default()
             .command_buffer_infos(slice::from_ref(&command))
@@ -429,20 +415,23 @@ impl Renderer {
         }
         // Device loss on submit must be treated as pending for resource lifetime.
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            self.targets.get_mut(&id).expect("submitted target").layout = layout;
+            self.targets.get_mut(&id).expect("submitted target").layout = if foreign {
+                vk::ImageLayout::GENERAL
+            } else {
+                last_use
+            };
             self.next_frame_id = self.next_frame_id.wrapping_add(1);
-            textures.extend(aliases);
-            textures.extend(destination);
             self.in_flight = Some(Submission {
                 submitted_at,
                 target: id,
-                revision: Some(frame.changes.revision()),
-                marks,
+                content: Some(TargetContent {
+                    revision: frame.changes.revision(),
+                    marks,
+                }),
                 _image: target_image,
                 _scanout_copy: scanout_copy,
-                textures,
-                slots,
-                readback,
+                samples,
+                copy,
                 _sync: sync,
             });
         }
@@ -523,60 +512,44 @@ impl Renderer {
         }
     }
 
-    fn acquire(&self, target: &RenderTarget, foreign: bool) {
-        // New images have no external owner. Reuse after a completed KMS flip requires
-        // acquiring back from the foreign display engine before reusing its contents.
-        let mut barrier = image_barrier(target.image.handle)
-            .old_layout(target.layout)
-            .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-            .dst_access_mask(
-                vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-            );
-        if target.layout == vk::ImageLayout::UNDEFINED {
-            barrier = barrier
-                .src_stage_mask(vk::PipelineStageFlags2::NONE)
-                .src_access_mask(vk::AccessFlags2::NONE);
-        } else if foreign {
-            barrier = barrier
-                .old_layout(vk::ImageLayout::GENERAL)
+    // Render targets have a single last access for each layout. Only direct
+    // scanout leaves the image in GENERAL, owned by the display engine.
+    fn target_barrier(
+        &self,
+        target: &RenderTarget,
+        previous: vk::ImageLayout,
+    ) -> vk::ImageMemoryBarrier2<'static> {
+        let barrier = image_barrier(target.image.handle).old_layout(previous);
+        match previous {
+            vk::ImageLayout::UNDEFINED => barrier,
+            vk::ImageLayout::GENERAL => barrier
                 .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
-                .dst_queue_family_index(self.vulkan.queue_family);
-        } else {
-            let (stage, access) = match target.layout {
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL => (
-                    vk::PipelineStageFlags2::COPY,
-                    vk::AccessFlags2::TRANSFER_READ,
-                ),
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL => (
-                    vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                    vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                ),
-                _ => unreachable!("renderer tracks every offscreen target layout"),
-            };
-            barrier = barrier.src_stage_mask(stage).src_access_mask(access);
+                .dst_queue_family_index(self.vulkan.queue_family),
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL => barrier
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE),
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL => barrier
+                .src_stage_mask(vk::PipelineStageFlags2::COPY)
+                .src_access_mask(vk::AccessFlags2::TRANSFER_READ),
+            _ => unreachable!("renderer tracks every target layout"),
         }
-        self.barrier(barrier);
     }
 
-    fn release(&self, target: &RenderTarget, readback: bool) {
+    fn acquire(&self, target: &RenderTarget, previous: vk::ImageLayout) {
         self.barrier(
-            image_barrier(target.image.handle)
-                .src_stage_mask(if readback {
-                    vk::PipelineStageFlags2::COPY
-                } else {
-                    vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
-                })
-                .src_access_mask(if readback {
-                    vk::AccessFlags2::TRANSFER_READ
-                } else {
-                    vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
-                })
-                .old_layout(if readback {
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL
-                } else {
-                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
-                })
+            self.target_barrier(target, previous)
+                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                .dst_access_mask(
+                    vk::AccessFlags2::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                ),
+        );
+    }
+
+    fn release(&self, target: &RenderTarget, last_use: vk::ImageLayout) {
+        self.barrier(
+            self.target_barrier(target, last_use)
                 .new_layout(vk::ImageLayout::GENERAL)
                 .src_queue_family_index(self.vulkan.queue_family)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT),
@@ -585,12 +558,9 @@ impl Renderer {
 
     fn prepare_copy(&self, target: &RenderTarget) {
         self.barrier(
-            image_barrier(target.image.handle)
-                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+            self.target_barrier(target, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .dst_stage_mask(vk::PipelineStageFlags2::COPY)
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
-                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         );
     }
@@ -656,18 +626,7 @@ impl Renderer {
                 .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
         );
-        self.barrier(
-            image_barrier(target.image.handle)
-                .src_stage_mask(copy)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
-                .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                .dst_access_mask(
-                    vk::AccessFlags2::COLOR_ATTACHMENT_READ
-                        | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                )
-                .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
-        );
+        self.acquire(target, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
     }
 
     fn copy_dmabuf(
@@ -704,8 +663,9 @@ impl Renderer {
         );
     }
 
-    fn copy_readback(&self, target: &RenderTarget, buffer: &Buffer, regions: &Region) {
-        let copies = packed_copies(regions.iter().map(|area| target.rotate(area)));
+    fn copy_readback(&self, target: &RenderTarget, readback: &super::Readback) {
+        let buffer = &readback.buffer;
+        let copies = packed_copies(readback.regions.iter().map(|area| target.rotate(area)));
         let release = vk::BufferMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -884,17 +844,9 @@ impl Renderer {
         }
     }
 
-    fn record_upload(&self, texture: &Texture) {
-        let staging = texture.staging.borrow();
-        let Some(super::Upload {
-            buffer: staging,
-            areas,
-            ..
-        }) = staging.as_ref()
-        else {
-            return;
-        };
-        let regions = packed_copies(areas.iter());
+    fn record_upload(&self, texture: &Texture, upload: &super::Upload) {
+        let staging = &upload.buffer;
+        let regions = packed_copies(upload.areas.iter());
         let (layout, stage) =
             if regions.len() == 1 && regions[0].image_extent == texture.image.extent {
                 (vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags2::NONE)
@@ -1000,13 +952,8 @@ impl SubmissionSync {
     ) -> Result<()> {
         let reads = textures
             .iter()
-            .filter(|texture| !texture.explicit_sync)
-            .filter_map(|texture| {
-                texture
-                    .dmabuf
-                    .as_deref()
-                    .map(|fd| (fd, 1, PollFlags::POLLIN))
-            });
+            .filter_map(|texture| texture.implicit_read())
+            .map(|fd| (fd, 1, PollFlags::POLLIN));
         let write = destination.map(|fd| (fd, 2, PollFlags::POLLOUT));
         for (fd, flags, access) in reads.chain(write) {
             // Linux DMA-BUF poll and EXPORT_SYNC_FILE observe the same fences.

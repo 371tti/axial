@@ -72,13 +72,13 @@ fn mcp_defaults(draft: Draft) -> Div {
         draft,
         None,
         |p| p.mcp_defaults.idle_timeout_secs.to_string(),
-        move |s| {
+        move |p, s| {
             let secs = s
                 .parse::<u32>()
                 .ok()
                 .filter(|&n| n > 0)
                 .ok_or("Enter at least 1 second.")?;
-            draft.change(|p| p.mcp_defaults.idle_timeout_secs = secs);
+            p.mcp_defaults.idle_timeout_secs = secs;
             Ok(())
         },
     );
@@ -90,11 +90,7 @@ fn mcp_defaults(draft: Draft) -> Div {
     let timeout = wrap(16.)
         .child(value_label(
             "Idle timeout (s)",
-            reset(
-                draft,
-                |p, d| p.mcp_defaults.idle_timeout_secs != d.mcp_defaults.idle_timeout_secs,
-                |p, d| p.mcp_defaults.idle_timeout_secs = d.mcp_defaults.idle_timeout_secs,
-            ),
+            reset_fields!(draft, mcp_defaults.idle_timeout_secs),
         ))
         .child(
             row()
@@ -158,11 +154,7 @@ fn rd(draft: Draft, enabled: Memo<bool>) -> Div {
                     };
                     description("Remote desktop", hint)
                 }))
-                .child(reset(
-                    draft,
-                    |p, d| p.rd_server != d.rd_server,
-                    |p, d| p.rd_server = d.rd_server,
-                ))
+                .child(reset_fields!(draft, rd_server))
                 .child(toggle),
         )
         .child(dyn_view(move || {
@@ -173,11 +165,11 @@ fn rd(draft: Draft, enabled: Memo<bool>) -> Div {
                 draft,
                 Some("127.0.0.1"),
                 |p| p.rd_server.map(|ip| ip.to_string()).unwrap_or_default(),
-                move |value| {
+                move |p, value| {
                     let ip = value
                         .parse()
                         .map_err(|_| "Enter a valid IPv4 or IPv6 address.".to_string())?;
-                    draft.change(|p| p.rd_server = Some(ip));
+                    p.rd_server = Some(ip);
                     Ok(())
                 },
             );

@@ -184,18 +184,10 @@ impl Session {
 }
 
 impl Management {
-    pub(super) fn record_frame(
-        &mut self,
-        frame: &ViewFrame,
-        time: SubmissionTime,
-        gpu: Option<Duration>,
-    ) {
+    pub(super) fn record_frame(&mut self, viewport: usize, frame: &crate::stats::Frame) {
         for watch in self.sessions.values_mut().filter_map(|s| s.watch.as_mut()) {
-            if watch.viewport == frame.viewport {
-                let (layout, list) = frame.cpu.expect("timed viewport");
-                watch
-                    .sample
-                    .record(time, gpu, layout, list, frame.reasons, frame.size);
+            if watch.viewport == viewport {
+                watch.sample.record(frame);
             }
         }
     }
@@ -547,10 +539,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         if !session.refresh(seat, &self.wm, &self.desktop, &self.control) {
             return Ok(());
         }
-        let previous = self.control.selected_seat();
-        self.control.select_seat(seat);
-        let result = self.panel_command(seat, &mut session, execution);
-        self.control.select_seat(previous);
+        let result = self.with_seat(seat, |rt| rt.panel_command(seat, &mut session, execution));
         let reply =
             result.unwrap_or_else(|error| Outgoing::Message(Reply::Rejected(error.to_string())));
         if !matches!(reply, Outgoing::Stats { .. }) {

@@ -1,4 +1,7 @@
-use super::{ProtocolState, WaylandControl, preview::Editor, screencopy::access};
+use super::{
+    PhysicalOutput, ProtocolState, WaylandControl, output::connected, preview::Editor,
+    screencopy::access,
+};
 use smithay::{
     output::Output,
     reexports::{
@@ -97,13 +100,13 @@ impl Layout {
 
     pub(super) fn save(
         &mut self,
-        outputs: &[Output],
+        outputs: &[PhysicalOutput],
         heads: &[(usize, Placement)],
     ) -> io::Result<()> {
         // Keep disconnected connectors and persist all changes atomically.
         let mut next = self.placements.clone();
         for &(index, placement) in heads {
-            next.insert(outputs[index].name(), placement);
+            next.insert(outputs[index].monitor.name(), placement);
         }
         if next == self.placements {
             return Ok(());
@@ -165,7 +168,7 @@ impl ProtocolState {
     pub(super) fn apply_layout(&mut self, heads: &[(usize, Placement)]) {
         let mut changed = false;
         for &(i, p) in heads {
-            let output = self.outputs[i].clone();
+            let output = self.outputs[i].monitor.clone();
             let position = (output.current_location() != (p.x, p.y).into()).then_some((p.x, p.y));
             let transform = (p.transform != output.current_transform()).then_some(p.transform);
             if position.is_none() && transform.is_none() {
@@ -177,7 +180,7 @@ impl ProtocolState {
                 self.events.push_back(super::WlEvent::LayersChanged);
                 let source = super::CaptureSource::Physical(i);
                 self.stop_source(source);
-                self.copies.publish(&self.display, source, &output);
+                self.publish_capture(source);
             }
             for b in &self.layout.clients {
                 let head = &b.heads[&i].0;
@@ -203,8 +206,8 @@ impl ProtocolState {
         self.desktop_changed();
         self.layout.serial = self.layout.serial.wrapping_add(1);
         for binding in &mut self.layout.clients {
-            if self.output_globals[i].is_some() {
-                binding.add(&self.display, i, &self.outputs[i]);
+            if let Some(monitor) = self.outputs[i].connected() {
+                binding.add(&self.display, i, monitor);
             } else if let Some((head, mode)) = binding.heads.remove(&i) {
                 // v3 clients may release either resource before removal.
                 if mode.is_alive() {
@@ -229,13 +232,14 @@ impl ProtocolState {
 impl WaylandControl {
     pub fn output_refresh_millihz(&self, i: usize) -> u32 {
         self.state.outputs[i]
+            .monitor
             .current_mode()
             .expect("configured output")
             .refresh as u32
     }
 
     pub fn output_transform(&self, i: usize) -> Orientation {
-        self.state.outputs[i].current_transform()
+        self.state.outputs[i].monitor.current_transform()
     }
 
     pub fn initial_transform(&self, name: &str) -> Orientation {
@@ -255,7 +259,8 @@ impl WaylandControl {
         }
         layout.path = Some(path);
         layout.defaults = defaults;
-        for output in &self.state.outputs {
+        for connector in &self.state.outputs {
+            let output = &connector.monitor;
             let name = output.name();
             output.change_current_state(
                 None,
@@ -277,7 +282,7 @@ impl WaylandControl {
         mut end: [f64; 2],
     ) -> (usize, [f64; 2]) {
         let bounds = |i: usize| {
-            let o = &self.state.outputs[i];
+            let o = &self.state.outputs[i].monitor;
             let p = o.current_location();
             let s = logical_size(o);
             (
@@ -306,18 +311,11 @@ impl WaylandControl {
             let forward = end[a] >= size[a];
             let edge = origin[a] + if forward { size[a] } else { 0. };
             let cross = origin[b] + start[b] + t * (end[b] - start[b]);
-            let Some((next, offset)) =
-                self.state
-                    .output_globals
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, g)| {
-                        g.as_ref()?;
-                        let (p, s) = bounds(i);
-                        let other = p[a] + if forward { 0. } else { s[a] };
-                        (edge == other && p[b] <= cross && cross < p[b] + s[b]).then_some((i, p))
-                    })
-            else {
+            let Some((next, offset)) = connected(&self.state.outputs).find_map(|(i, _)| {
+                let (p, s) = bounds(i);
+                let other = p[a] + if forward { 0. } else { s[a] };
+                (edge == other && p[b] <= cross && cross < p[b] + s[b]).then_some((i, p))
+            }) else {
                 break;
             };
             start[a] = edge - offset[a];
@@ -345,10 +343,8 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
             manager: init.init(id, ()),
             heads: HashMap::new(),
         };
-        for (i, global) in state.output_globals.iter().enumerate() {
-            if global.is_some() {
-                binding.add(display, i, &state.outputs[i]);
-            }
+        for (i, monitor) in connected(&state.outputs) {
+            binding.add(display, i, monitor);
         }
         binding.manager.done(state.layout.serial);
         state.layout.clients.push(binding);
@@ -460,12 +456,12 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
             Apply | Test => {
                 p.used = true;
                 if p.serial != state.layout.serial
-                    || p.heads.iter().any(|(&i, h)| {
-                        state.output_globals[i].is_none() || state.outputs[i] != h.output
-                    })
+                    || p.heads
+                        .iter()
+                        .any(|(&i, h)| state.outputs[i].connected() != Some(&h.output))
                 {
                     config.cancelled();
-                } else if p.heads.len() != state.output_globals.iter().flatten().count() {
+                } else if p.heads.len() != connected(&state.outputs).count() {
                     config.post_error(config::Error::UnconfiguredHead, "missing head");
                 } else if state.lock.is_some() {
                     config.failed();
@@ -502,7 +498,7 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                         }
                         let before = after
                             .iter()
-                            .map(|&(i, _)| (i, Placement::current(&state.outputs[i])))
+                            .map(|&(i, _)| (i, Placement::current(&state.outputs[i].monitor)))
                             .collect();
                         state.apply_layout(&after);
                         state.preview.start_layout(owner, before, after);
@@ -622,7 +618,9 @@ mod tests {
         .expect("test Wayland control initializes");
         wl.add_output("DP-6-Viewport", mode)
             .expect("test Wayland control initializes");
-        wl.state.outputs[1].change_current_state(None, None, None, Some((-50, -80).into()));
+        wl.state.outputs[1]
+            .monitor
+            .change_current_state(None, None, None, Some((-50, -80).into()));
         let above = |wl: &WaylandControl| wl.pointer_output(0, [10., 1.], [10., -5.]);
         assert_eq!(above(&wl), (1, [60., 75.]));
         assert_eq!(wl.pointer_output(0, [90., 1.], [90., -5.]).0, 0);

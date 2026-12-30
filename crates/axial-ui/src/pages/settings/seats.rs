@@ -9,11 +9,7 @@ pub(super) fn section(draft: Draft) -> Div {
         .pr(INSET)
         .gap(12_f32)
         .child(heading("Physical seats").flex_1())
-        .child(reset(
-            draft,
-            |p, d| p.physical_seats != d.physical_seats,
-            |p, d| p.physical_seats.clone_from(&d.physical_seats),
-        ))
+        .child(reset_fields!(draft, physical_seats))
         .child(
             styled_button("Add seat", ButtonStyle::tonal().icon(icons::ADD))
                 .w(ACTION_WIDTH)
@@ -33,16 +29,13 @@ pub(super) fn section(draft: Draft) -> Div {
     let names = dyn_view(move || {
         let mut list = card();
         for (i, seat) in seats.get().into_iter().enumerate() {
-            let field = bound_entry(
-                draft.message,
+            let field = entry(
+                draft,
                 Some("Seat name"),
-                move || seat.name.clone(),
-                move |name| {
-                    let mut next = seats.get();
-                    next[i].name = name.into();
-                    validate_physical_seats(&next)?;
-                    draft.change(|p| p.physical_seats = next);
-                    Ok(())
+                move |_| seat.name.clone(),
+                move |p, name| {
+                    p.physical_seats[i].name = name.into();
+                    validate_physical_seats(&p.physical_seats)
                 },
             )
             .flex_1()
@@ -162,11 +155,7 @@ fn spares(draft: Draft) -> Div {
     let controls = row()
         .gap(12_f32)
         .max_w(pct(100.))
-        .child(reset(
-            draft,
-            |p, d| p.preallocated_seats != d.preallocated_seats,
-            |p, d| p.preallocated_seats = d.preallocated_seats,
-        ))
+        .child(reset_fields!(draft, preallocated_seats))
         .child(group(
             seats.map(|n| (n, n.to_string())),
             move |count| draft.get().preallocated_seats == count,
@@ -176,11 +165,11 @@ fn spares(draft: Draft) -> Div {
             draft,
             None,
             |p| p.preallocated_seats.to_string(),
-            move |s| {
+            move |p, s| {
                 let n = s
                     .parse::<u8>()
                     .map_err(|_| "Enter a seat count from 0 to 255.")?;
-                draft.change(|p| p.preallocated_seats = n.into());
+                p.preallocated_seats = n.into();
                 Ok(())
             },
         ));

@@ -1,4 +1,4 @@
-use crate::gpu::{COLOR, Gpu};
+use crate::gpu::{Gpu, Mode, image_2d};
 use anyhow::{Context, Result, ensure};
 use ash::{
     khr,
@@ -7,12 +7,9 @@ use ash::{
 
 const NV12: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
 pub const CAPACITY: u64 = 16 << 20;
-pub enum Mode {
-    Encode,
-    Decode,
-    Probe,
-}
 pub struct Codec {
+    // The device owns the session and every image and buffer referenced below.
+    pub gpu: Gpu,
     pub size: vk::Extent2D,
     pub dpb: [vk::VideoPictureResourceInfoKHR<'static>; 2],
     pub dpb_images: [vk::Image; 2],
@@ -30,9 +27,10 @@ pub struct Codec {
 }
 
 impl Codec {
-    pub fn new(g: &mut Gpu, mode: Mode, [width, height]: [u32; 2]) -> Result<Self> {
+    pub fn new(mode: Mode, [width, height]: [u32; 2]) -> Result<Self> {
+        let mut g = Gpu::new(mode)?;
         crate::av1::validate_extent([width, height])?;
-        let encode = matches!(mode, Mode::Encode);
+        let encode = matches!(mode, Mode::Encode(_));
         let api = khr::video_queue::Instance::load(&g.instance._entry, &g.instance.api);
         let profile = vk::VideoProfileInfoKHR::default()
             .chroma_subsampling(vk::VideoChromaSubsamplingFlagsKHR::TYPE_420)
@@ -189,7 +187,7 @@ impl Codec {
         unsafe {
             g.video.bind_video_session_memory(g.session, &bindings)?;
         }
-        Self::parameters(g, size, encode.then_some(quality_level))?;
+        Self::parameters(&mut g, size, encode.then_some(quality_level))?;
 
         let mut list =
             vk::VideoProfileListInfoKHR::default().profiles(std::slice::from_ref(&profile));
@@ -211,17 +209,7 @@ impl Codec {
             vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR | vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR
         };
         let families = [g.work.family, g.codec.family];
-        let base = vk::ImageCreateInfo::default()
-            .image_type(vk::ImageType::TYPE_2D)
-            .format(NV12)
-            .extent(vk::Extent3D {
-                width,
-                height,
-                depth: 1,
-            })
-            .mip_levels(1)
-            .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1);
+        let base = image_2d(size, NV12);
         let sampled = vk::ImageUsageFlags::SAMPLED;
         let mutable = vk::ImageCreateFlags::MUTABLE_FORMAT;
         let mut info = base.push(&mut list).usage(picture_use);
@@ -344,6 +332,7 @@ impl Codec {
             )?;
         }
         Ok(Self {
+            gpu: g,
             size,
             dpb,
             dpb_images,
@@ -434,33 +423,6 @@ impl Codec {
             plane(vk::ImageAspectFlags::PLANE_0, 1, 0),
             plane(vk::ImageAspectFlags::PLANE_1, 2, (pitch * height) as u64),
         ]
-    }
-}
-pub fn transition(
-    g: &Gpu,
-    cmd: vk::CommandBuffer,
-    image: vk::Image,
-    old: vk::ImageLayout,
-    new: vk::ImageLayout,
-    from: u32,
-    to: u32,
-) {
-    let b = vk::ImageMemoryBarrier2::default()
-        .image(image)
-        .old_layout(old)
-        .new_layout(new)
-        .subresource_range(COLOR)
-        .src_queue_family_index(from)
-        .dst_queue_family_index(to)
-        .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-        .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
-        .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE);
-    unsafe {
-        g.cmd_pipeline_barrier2(
-            cmd,
-            &vk::DependencyInfo::default().image_memory_barriers(&[b]),
-        );
     }
 }
 

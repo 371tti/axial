@@ -97,7 +97,17 @@ pub(super) struct Cursor<'a> {
 pub(super) struct Scene {
     pub composition: axial_renderer::Composition,
     pub debug_damage: bool,
-    pub camera: Option<Camera>,
+    camera: Option<Camera>,
+}
+
+impl Scene {
+    // A lock image has no desktop camera and cannot inherit desktop pixels.
+    pub fn select_camera(&mut self, camera: Option<Camera>) {
+        if camera.is_none() || self.camera != camera {
+            self.composition = Default::default();
+            self.camera = camera;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -111,6 +121,18 @@ pub(super) struct DrawList {
 }
 
 impl DrawList {
+    pub fn animated(&self) -> bool {
+        self.next_frame || self.cursor_animation
+    }
+
+    pub fn insert_overlay(&mut self, item: DrawItem) {
+        let at = self.cursor_start.unwrap_or(self.items.len());
+        self.items.insert(at, item);
+        if let Some(start) = &mut self.cursor_start {
+            *start += 1;
+        }
+    }
+
     fn surface(&mut self, surface: &WlSurface, content: &Surface, rect: [f32; 4]) {
         self.surfaces.normal.insert(surface.clone());
         self.items.push(DrawItem {

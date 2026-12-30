@@ -67,11 +67,7 @@ pub(super) fn colors(draft: Draft) -> Div {
         .child(
             row()
                 .gap(12_f32)
-                .child(reset(
-                    draft,
-                    |p, d| p.theme != d.theme,
-                    |p, d| p.theme = d.theme,
-                ))
+                .child(reset_fields!(draft, theme))
                 .child(modes),
         );
     let window = rows()
@@ -234,7 +230,7 @@ fn picker(draft: Draft, target: Target) -> Div {
         target,
         edit: signal(None),
     };
-    let original = target.get(&draft.values.get_untracked().expect("loaded settings"));
+    let original = target.get(&draft.snapshot());
     let format = signal(Rgb);
     let switch = group(
         [
@@ -292,9 +288,9 @@ fn picker(draft: Draft, target: Target) -> Div {
                 draft,
                 None,
                 move |p| hex(target.rgb(p)),
-                move |text| {
+                move |p, text| {
                     let rgb = parse_hex(text)?;
-                    draft.change(|p| target.set(p, Some(rgb)));
+                    target.set(p, Some(rgb));
                     Ok(())
                 },
             )
@@ -304,10 +300,10 @@ fn picker(draft: Draft, target: Target) -> Div {
                 .child(field);
         }
         for (i, (label, max)) in mode.channels().into_iter().enumerate() {
-            let input = entry(
-                draft,
+            let input = bound_entry(
+                draft.message,
                 None,
-                move |_| mode.display(picker.read(mode)[i]),
+                move || mode.display(picker.read(mode)[i]),
                 move |text| {
                     let value = text
                         .parse::<f64>()

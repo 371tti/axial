@@ -1,4 +1,5 @@
 use crate::*;
+use WindowAction::Close;
 use std::{
     collections::{HashMap, hash_map::Entry},
     ops::Range,
@@ -7,33 +8,49 @@ use std::{
 mod search;
 pub use search::{complete, complete_command, complete_ranked};
 
-const WINDOW_COMMANDS: [(&str, WindowAction); 7] = [
-    ("maximize", WindowAction::Maximize),
-    ("fullscreen", WindowAction::Fullscreen),
-    ("minimize", WindowAction::Minimize),
-    ("restore", WindowAction::Restore),
-    ("close", WindowAction::Close(CloseMode::Request)),
-    ("disconnect", WindowAction::Close(CloseMode::Disconnect)),
-    ("kill", WindowAction::Close(CloseMode::Kill)),
-];
-const NO_ARG_COMMANDS: [(&str, SessionCommand); 2] = [
-    ("settings", SessionCommand::Settings),
-    ("reload", SessionCommand::Reload),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    Call,
+    Move,
+    Place,
+    Resize,
+    Window(WindowAction),
+    Info,
+    Blur,
+    Priority,
+    Debug,
+    NoArgs(SessionCommand),
+}
+
+// Completion order, accepted spellings and the action of each verb.
+const VERBS: &[(&str, Verb)] = &[
+    ("call", Verb::Call),
+    ("move", Verb::Move),
+    ("place", Verb::Place),
+    ("resize", Verb::Resize),
+    ("maximize", Verb::Window(WindowAction::Maximize)),
+    ("fullscreen", Verb::Window(WindowAction::Fullscreen)),
+    ("minimize", Verb::Window(WindowAction::Minimize)),
+    ("restore", Verb::Window(WindowAction::Restore)),
+    ("close", Verb::Window(Close(CloseMode::Request))),
+    ("disconnect", Verb::Window(Close(CloseMode::Disconnect))),
+    ("kill", Verb::Window(Close(CloseMode::Kill))),
+    ("info", Verb::Info),
+    ("blur", Verb::Blur),
+    ("priority", Verb::Priority),
+    ("debug", Verb::Debug),
+    ("settings", Verb::NoArgs(SessionCommand::Settings)),
+    ("reload", Verb::NoArgs(SessionCommand::Reload)),
 ];
 
-fn no_arg_command(name: &str) -> Option<SessionCommand> {
-    NO_ARG_COMMANDS
+fn verb(name: &str) -> Option<Verb> {
+    VERBS
         .iter()
-        .find(|(verb, _)| *verb == name)
-        .map(|(_, action)| *action)
+        .find_map(|&(word, verb)| (word == name).then_some(verb))
 }
 
 pub fn commands() -> impl Iterator<Item = &'static str> {
-    ["call", "move", "place", "resize"]
-        .into_iter()
-        .chain(WINDOW_COMMANDS.map(|(name, _)| name))
-        .chain(["info", "blur", "priority", "debug"])
-        .chain(NO_ARG_COMMANDS.map(|(name, _)| name))
+    VERBS.iter().map(|&(name, _)| name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,101 +134,118 @@ pub fn resolve(input: &str, state: &State) -> Result<Plan, String> {
     }
     let mut parser = Parser::new(input);
     parser.ws();
-    let verb = parser.take_while(|c| c.is_ascii_alphabetic());
-    let mut tiles = Vec::new();
-    let kind = if let Some(action) = no_arg_command(verb) {
-        parser.end()?;
-        PlanKind::Session(action)
-    } else if verb == "debug" {
-        if input[parser.i..].trim() != "damage" {
-            return Err("Expected debug damage".into());
+    let name = parser.take_while(|c| c.is_ascii_alphabetic());
+    let args = &input[parser.i..];
+    let session = |command| (PlanKind::Session(command), Vec::new());
+    let single = |kind, id, rect| (kind, vec![Tile { id: Some(id), rect }]);
+    let Some(verb) = verb(name) else {
+        return Err(format!(
+            "expected one of {}",
+            commands().collect::<Vec<_>>().join(", ")
+        ));
+    };
+    let (kind, tiles) = match verb {
+        Verb::NoArgs(action) => {
+            parser.end()?;
+            session(action)
         }
-        PlanKind::Session(SessionCommand::DebugDamage)
-    } else if verb == "blur" {
-        let usage = "Expected blur [<window>] on|off|auto|1px–512px";
-        let (target, value) = input[parser.i..]
-            .trim_end()
-            .rsplit_once(char::is_whitespace)
-            .ok_or(usage)?;
-        let mode = blur_mode(value).ok_or(usage)?;
-        let target = if target.trim().is_empty() {
-            None
-        } else {
-            Some(Parser::new(target).window_target(state)?)
-        };
-        PlanKind::Session(SessionCommand::Blur(target, mode))
-    } else if verb == "priority" {
-        let usage = "Expected priority <window>|viewport[:name] <integer>|auto";
-        let (target, value) = input[parser.i..]
-            .trim()
-            .rsplit_once(char::is_whitespace)
-            .ok_or(usage)?;
-        let priority = match value {
-            "auto" => None,
-            _ => Some(value.parse::<i32>().map_err(|_| usage)?),
-        };
-        let target = target.trim_end();
-        PlanKind::Session(if let Some(id) = viewport_target(target, state)? {
-            SessionCommand::ViewportPriority(id, priority)
-        } else {
-            SessionCommand::WindowPriority(Parser::new(target).window_target(state)?, priority)
-        })
-    } else if verb == "info" {
-        let args = input[parser.i..].trim();
-        PlanKind::Session(if args == "stats" {
-            SessionCommand::Stats(state.viewport)
-        } else if let Some(target) = stats_argument(args) {
-            let id = viewport_target(target.trim_start(), state)?
-                .ok_or("Expected info stats [viewport[:name]]")?;
-            SessionCommand::Stats(id)
-        } else {
-            SessionCommand::Info(parser.window_target(state)?)
-        })
-    } else if verb == "call" {
-        // Round 30% of the original layout width once, even inside nested groups.
-        let columns = u64::from(state.view.size()[0] / state.grid[0]);
-        let width = ((columns * 3 + 5) / 10) as u32;
-        let mut limits = HashMap::new();
-        let mut minimum = |id| {
-            let constraints = match limits.entry(id) {
-                Entry::Occupied(e) => *e.get(),
-                Entry::Vacant(e) => {
-                    let constraints = *e.insert(window(state, id)?.limits);
-                    // Bound linear scans without indexing every window for small layouts.
-                    // Reverse insertion keeps the first match, like State::window.
-                    if limits.len() == 16 {
-                        limits.extend(state.windows.iter().rev().map(|w| (w.id, w.limits)));
-                    }
-                    constraints
-                }
-            };
-            let mut min = constraints.minimum_cells(state.grid);
-            min[0] = min[0].max(width);
-            Ok(min)
-        };
-        let layout = parser.layout(&mut minimum, 0)?;
-        parser.end()?;
-        let area = state
-            .view
-            .grid_area(state.grid, layout.min)
-            .ok_or("Layout coordinate overflow")?;
-        layout.emit(state.grid, area, &mut tiles);
-        if limits.is_empty() {
-            return Err("Select a window".into());
-        }
-        // Each resolved ID can be consumed only once.
-        for tile in &tiles {
-            let Some(id) = tile.id else { continue };
-            let constraints = limits.remove(&id).ok_or("Duplicate window")?;
-            if !constraints.accepts(tile.rect) {
-                return Err("Window size outside client constraints".into());
+        Verb::Debug => {
+            if args.trim() != "damage" {
+                return Err("Expected debug damage".into());
             }
+            session(SessionCommand::DebugDamage)
         }
-        PlanKind::Layout
-    } else {
-        let (kind, tile) = parser.single(verb, state)?;
-        tiles.push(tile);
-        kind
+        Verb::Blur => {
+            let usage = "Expected blur [<window>] on|off|auto|1px–512px";
+            let (target, value) = args
+                .trim_end()
+                .rsplit_once(char::is_whitespace)
+                .ok_or(usage)?;
+            let mode = blur_mode(value).ok_or(usage)?;
+            let target = if target.trim().is_empty() {
+                None
+            } else {
+                Some(Parser::new(target).window_target(state)?)
+            };
+            session(SessionCommand::Blur(target, mode))
+        }
+        Verb::Priority => {
+            let usage = "Expected priority <window>|viewport[:name] <integer>|auto";
+            let (target, value) = args.trim().rsplit_once(char::is_whitespace).ok_or(usage)?;
+            let priority = match value {
+                "auto" => None,
+                _ => Some(value.parse::<i32>().map_err(|_| usage)?),
+            };
+            let target = target.trim_end();
+            session(if let Some(id) = viewport_target(target, state)? {
+                SessionCommand::ViewportPriority(id, priority)
+            } else {
+                SessionCommand::WindowPriority(Parser::new(target).window_target(state)?, priority)
+            })
+        }
+        Verb::Info => {
+            let args = args.trim();
+            session(if args == "stats" {
+                SessionCommand::Stats(state.viewport)
+            } else if let Some(target) = stats_argument(args) {
+                let id = viewport_target(target.trim_start(), state)?
+                    .ok_or("Expected info stats [viewport[:name]]")?;
+                SessionCommand::Stats(id)
+            } else {
+                SessionCommand::Info(parser.window_target(state)?)
+            })
+        }
+        Verb::Call => (PlanKind::Layout, parser.tiles(state)?),
+        Verb::Resize => {
+            let w = parser.target(state)?;
+            let lengths = dimensions(parser.arguments()?)?;
+            let rect = w.limits.resize(w.rect, state.view, state.grid, lengths)?;
+            single(PlanKind::Layout, w.id, rect)
+        }
+        Verb::Place => {
+            let w = parser.target(state)?;
+            let mut coords = parser.arguments()?.split_whitespace();
+            let (Some(x), Some(y), None) = (coords.next(), coords.next(), coords.next()) else {
+                return parser.fail("expected place #id x y");
+            };
+            let parse = |s: &str| s.parse().map_err(|_| "expected a signed World coordinate");
+            let size = w
+                .limits
+                .resize(w.rect, state.view, state.grid, [None; 2])?
+                .size();
+            let target = Rect::new([parse(x)?, parse(y)?], size).ok_or("World overflow")?;
+            let rect = target.centered_on(target, state.grid);
+            if let Some(fill) = w.fill
+                && (size != w.rect.size() || fill.moved(w.rect, rect).is_none())
+            {
+                return Err("Invalid move of a maximized or fullscreen window".into());
+            }
+            single(PlanKind::Place, w.id, rect)
+        }
+        Verb::Move => {
+            let w = parser.target(state)?;
+            parser.end()?;
+            let (_, focus) = activation_group(
+                w.id,
+                state.windows.iter().filter_map(|w| {
+                    let (parent, modal) = w.parent?;
+                    (!w.minimized).then_some((parent, w.id, modal))
+                }),
+            );
+            let camera = state
+                .view
+                .revealing(window(state, focus)?.rect, state.grid, None);
+            single(PlanKind::Move(camera), w.id, w.rect)
+        }
+        Verb::Window(action) => {
+            let w = parser.target(state)?;
+            parser.end()?;
+            single(
+                PlanKind::Window(action),
+                w.id,
+                state.action_rect(w, action)?,
+            )
+        }
     };
     Ok(Plan {
         revision: state.revision,
@@ -263,62 +297,60 @@ impl<'a> Parser<'a> {
     fn fail<T>(&self, msg: &str) -> Result<T, String> {
         Err(format!("{msg} at byte {}", self.i))
     }
-    fn single(mut self, verb: &str, state: &State) -> Result<(PlanKind, Tile), String> {
-        let action = WINDOW_COMMANDS
-            .iter()
-            .find_map(|&(name, action)| (name == verb).then_some(action));
-        if action.is_none() && !matches!(verb, "move" | "resize" | "place") {
-            return Err(format!(
-                "expected one of {}",
-                commands().collect::<Vec<_>>().join(", ")
-            ));
-        }
-        let id = self.window()?;
-        let w = window(state, id)?;
+    fn target<'s>(&mut self, state: &'s State) -> Result<&'s Window, String> {
+        window(state, self.window()?)
+    }
+
+    fn arguments(&self) -> Result<&'a str, String> {
         let args = &self.s[self.i..];
-        if matches!(verb, "resize" | "place") && !args.starts_with(char::is_whitespace) {
+        if !args.starts_with(char::is_whitespace) {
             return self.fail("expected command arguments");
         }
-        let resize = |lengths| w.limits.resize(w.rect, state.view, state.grid, lengths);
-        let (kind, rect) = match verb {
-            "resize" => (PlanKind::Layout, resize(dimensions(args)?)?),
-            "place" => {
-                let mut coords = args.split_whitespace();
-                let (Some(x), Some(y), None) = (coords.next(), coords.next(), coords.next()) else {
-                    return self.fail("expected place #id x y");
-                };
-                let parse = |s: &str| s.parse().map_err(|_| "expected a signed World coordinate");
-                let size = resize([None; 2])?.size();
-                let target = Rect::new([parse(x)?, parse(y)?], size).ok_or("World overflow")?;
-                let rect = target.centered_on(target, state.grid);
-                if let Some(fill) = w.fill
-                    && (size != w.rect.size() || fill.moved(w.rect, rect).is_none())
-                {
-                    return Err("Invalid move of a maximized or fullscreen window".into());
+        Ok(args)
+    }
+
+    fn tiles(mut self, state: &State) -> Result<Vec<Tile>, String> {
+        // Round 30% of the original layout width once, even inside nested groups.
+        let columns = u64::from(state.view.size()[0] / state.grid[0]);
+        let width = ((columns * 3 + 5) / 10) as u32;
+        let mut limits = HashMap::new();
+        let mut minimum = |id| {
+            let constraints = match limits.entry(id) {
+                Entry::Occupied(e) => *e.get(),
+                Entry::Vacant(e) => {
+                    let constraints = *e.insert(window(state, id)?.limits);
+                    // Bound linear scans without indexing every window for small layouts.
+                    // Reverse insertion keeps the first match, like State::window.
+                    if limits.len() == 16 {
+                        limits.extend(state.windows.iter().rev().map(|w| (w.id, w.limits)));
+                    }
+                    constraints
                 }
-                (PlanKind::Place, rect)
-            }
-            "move" => {
-                self.end()?;
-                let (_, focus) = activation_group(
-                    id,
-                    state.windows.iter().filter_map(|w| {
-                        let (parent, modal) = w.parent?;
-                        (!w.minimized).then_some((parent, w.id, modal))
-                    }),
-                );
-                let camera = state
-                    .view
-                    .revealing(window(state, focus)?.rect, state.grid, None);
-                (PlanKind::Move(camera), w.rect)
-            }
-            _ => {
-                self.end()?;
-                let action = action.expect("validated window action");
-                (PlanKind::Window(action), state.action_rect(w, action)?)
-            }
+            };
+            let mut min = constraints.minimum_cells(state.grid);
+            min[0] = min[0].max(width);
+            Ok(min)
         };
-        Ok((kind, Tile { id: Some(id), rect }))
+        let layout = self.layout(&mut minimum, 0)?;
+        self.end()?;
+        let area = state
+            .view
+            .grid_area(state.grid, layout.min)
+            .ok_or("Layout coordinate overflow")?;
+        let mut tiles = Vec::new();
+        layout.emit(state.grid, area, &mut tiles);
+        if limits.is_empty() {
+            return Err("Select a window".into());
+        }
+        // Each resolved ID can be consumed only once.
+        for tile in &tiles {
+            let Some(id) = tile.id else { continue };
+            let constraints = limits.remove(&id).ok_or("Duplicate window")?;
+            if !constraints.accepts(tile.rect) {
+                return Err("Window size outside client constraints".into());
+            }
+        }
+        Ok(tiles)
     }
 
     fn layout(
@@ -554,7 +586,10 @@ mod tests {
     #[test]
     fn settings_and_reload_take_no_targets() {
         let state = state();
-        for (verb, action) in NO_ARG_COMMANDS {
+        for (verb, action) in [
+            ("settings", SessionCommand::Settings),
+            ("reload", SessionCommand::Reload),
+        ] {
             let plan = resolve(verb, &state).expect("session command");
             assert_eq!(plan.kind, PlanKind::Session(action));
             assert!(plan.tiles.is_empty());

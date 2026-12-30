@@ -158,17 +158,14 @@ impl WaylandControl {
     }
 
     pub fn start_xwayland(&mut self) -> Result<(String, OwnedFd)> {
-        let primary = &self.state.outputs[0];
+        let primary = &self.state.outputs[0].monitor;
         let size = layout::logical_size(primary);
-        let output = Self::make_output(
-            "X11",
-            OutputMode::new(
-                size.w as u32,
-                size.h as u32,
-                primary.current_mode().ok_or("no primary mode")?.refresh as u32,
-            ),
-            (0, 0),
-        )?;
+        let output = OutputMode::new(
+            size.w as u32,
+            size.h as u32,
+            primary.current_mode().ok_or("no primary mode")?.refresh as u32,
+        )
+        .create("X11", "X11", (0, 0), Default::default())?;
         let events = EventLoop::<ProtocolState>::try_new()?;
         let fd = events.as_fd().try_clone_to_owned()?;
         let dh = &self.state.display;

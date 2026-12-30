@@ -200,8 +200,8 @@ pub(super) fn section(draft: Draft, dialog_height: Signal<f32>) -> Div {
             draft,
             Some(placeholder),
             move |p| field.value(&p.keyboard).to_owned(),
-            move |value| {
-                draft.change(|p| field.set(&mut p.keyboard, value.into()));
+            move |p, value| {
+                field.set(&mut p.keyboard, value.into());
                 Ok(())
             },
         );
@@ -269,10 +269,7 @@ fn picker(body: Div, draft: Draft, field: Field, title: &'static str, open: Sign
 }
 
 fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div {
-    let current = draft
-        .values
-        .get_untracked()
-        .expect("loaded keyboard settings");
+    let current = draft.snapshot();
     let layout = current
         .keyboard
         .layout

@@ -1,7 +1,4 @@
-use crate::{
-    Call, Host,
-    actions::{self, Act},
-};
+use crate::{Call, Host, actions};
 use anyhow::{Context, Result, ensure};
 use axial_desktop::{CameraCommand, Seat, SeatInfo, View, capture::Capture};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -168,12 +165,6 @@ pub fn error(reason: impl ToString) -> Reply {
     Reply::structured_error(json!({"reason":reason.to_string()}))
 }
 
-pub fn action_error(completed: usize, failed_index: usize, reason: impl ToString) -> Reply {
-    Reply::structured_error(
-        json!({"completed":completed,"failed_index":failed_index,"reason":reason.to_string()}),
-    )
-}
-
 impl Desktop {
     // Tool discovery must not create outputs or reserve input devices.
     pub async fn serve(mut host: Host, mut calls: mpsc::Receiver<Call>) -> Result<()> {
@@ -303,7 +294,7 @@ impl Desktop {
     ) -> Result<()> {
         let mut first = Some(first);
         let mut held = Vec::new();
-        'calls: loop {
+        loop {
             let (request, mut reply) = if let Some(call) = first.take() {
                 call
             } else {
@@ -384,62 +375,25 @@ impl Desktop {
                 continue;
             }
             if request.name == "act" {
-                let mut failed_index = 0;
-                let plan = (|| {
-                    let act: Act = from_value(args)?;
-                    let (id, plan) = act.plan(
-                        self.work.as_ref().context("no work viewport")?.size,
-                        host.timing.cursor_duration_ms,
-                        &held,
-                        &mut failed_index,
-                    )?;
-                    failed_index = 0;
-                    Ok::<_, anyhow::Error>((self.take_input(&id)?, plan))
-                })();
-                let (seat, plan) = match plan {
-                    Ok(plan) => plan,
-                    Err(e) => {
-                        let _ = reply.send(action_error(0, failed_index, e));
+                let batch = actions::plan(
+                    args,
+                    self.work.as_ref().map(|work| work.size),
+                    host.timing.cursor_duration_ms,
+                    &held,
+                )
+                .and_then(|(id, steps)| {
+                    self.take_input(&id)
+                        .map(|seat| (seat, steps))
+                        .map_err(|e| (0, e))
+                });
+                let (seat, steps) = match batch {
+                    Ok(batch) => batch,
+                    Err((index, e)) => {
+                        let _ = reply.send(actions::error(0, index, e));
                         continue;
                     }
                 };
-                let count = plan.len();
-                for (i, events) in plan.into_iter().enumerate() {
-                    if reply.is_closed() {
-                        break;
-                    }
-                    let text = matches!(events, actions::Step::Text(_));
-                    let hold = match &events {
-                        actions::Step::Input(_, hold) => *hold,
-                        _ => Duration::ZERO,
-                    };
-                    let outcome = timeout(
-                        Duration::from_secs(3) + hold,
-                        actions::send(seat, events, &mut held, &mut reply),
-                    )
-                    .await;
-                    match outcome {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => {
-                            let rejected = text && !e.is::<std::io::Error>();
-                            let _ = reply.send(action_error(i, i, e));
-                            if rejected && held.is_empty() {
-                                continue 'calls;
-                            }
-                            return Ok(());
-                        }
-                        Err(_) => {
-                            let _ = reply.send(action_error(i, i, "input timed out"));
-                            return Ok(());
-                        }
-                    }
-                }
-                if reply
-                    .send(Reply::structured(json!({"completed":count})))
-                    .is_err()
-                    && !held.is_empty()
-                {
-                    // A cancelled caller may never send the matching key-up.
+                if actions::run(seat, steps, &mut held, reply).await.is_break() {
                     return Ok(());
                 }
                 continue;

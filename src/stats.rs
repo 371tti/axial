@@ -16,6 +16,17 @@ use crate::{
     desktop::{Damage, label},
 };
 
+// One completed viewport image. All consumers use the geometry and damage
+// from submission, even if a resize arrived while the GPU was busy.
+pub(crate) struct Frame {
+    pub submission: SubmissionTime,
+    pub gpu: Option<Duration>,
+    pub layout: Duration,
+    pub list: Duration,
+    pub reasons: Damage,
+    pub size: [u32; 2],
+}
+
 #[derive(Default)]
 pub(crate) struct Stats {
     pub submitted: u64,
@@ -35,18 +46,11 @@ pub(crate) struct Stats {
 }
 
 impl Stats {
-    pub fn complete(
-        &mut self,
-        time: SubmissionTime,
-        gpu: Option<Duration>,
-        layout: Duration,
-        draw: Duration,
-        reasons: Damage,
-    ) {
-        self.frame_id = Some(time.frame_id);
-        self.cpu = [layout, draw, time.recording];
-        self.gpu = gpu;
-        self.reasons = reasons;
+    pub fn complete(&mut self, frame: &Frame) {
+        self.frame_id = Some(frame.submission.frame_id);
+        self.cpu = [frame.layout, frame.list, frame.submission.recording];
+        self.gpu = frame.gpu;
+        self.reasons = frame.reasons;
         let now = Instant::now();
         let (start, count) = self.sample.get_or_insert((now, self.completed));
         let elapsed = now.duration_since(*start);

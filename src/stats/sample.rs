@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use super::Frame;
 use axial_management::{FrameStats, StatsSample};
-use axial_renderer::SubmissionTime;
 
 use crate::desktop::Damage;
 
@@ -22,15 +22,15 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
-    pub fn record(
-        &mut self,
-        time: SubmissionTime,
-        gpu: Option<Duration>,
-        layout: Duration,
-        list: Duration,
-        reasons: Damage,
-        [width, height]: [u32; 2],
-    ) {
+    pub fn record(&mut self, frame: &Frame) {
+        let Frame {
+            submission: time,
+            gpu,
+            layout,
+            list,
+            reasons,
+            size: [width, height],
+        } = *frame;
         self.frames += 1;
         self.layout += layout;
         self.list += list;
@@ -87,20 +87,21 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axial_renderer::SubmissionTime;
 
     #[test]
     fn missing_gpu_queries_do_not_dilute_the_mean_or_shift_the_rank() {
         let mut sample = Sample::default();
         let ms = Duration::from_millis;
         for i in (0..=20).rev() {
-            sample.record(
-                SubmissionTime::default(),
-                (i != 0).then(|| ms(i)),
-                ms(i),
-                ms(0),
-                Damage::SURFACE,
-                [8, 8],
-            );
+            sample.record(&Frame {
+                submission: SubmissionTime::default(),
+                gpu: (i != 0).then(|| ms(i)),
+                layout: ms(i),
+                list: ms(0),
+                reasons: Damage::SURFACE,
+                size: [8, 8],
+            });
         }
         let interval = std::mem::take(&mut sample).finish(ms(1250));
         assert_eq!((interval.seconds, interval.frames), (1.25, 21));
@@ -111,14 +112,14 @@ mod tests {
         let idle = std::mem::take(&mut sample).finish(ms(1000));
         assert_eq!(idle.frames, 0);
         assert!(idle.timing.is_none());
-        sample.record(
-            SubmissionTime::default(),
-            None,
-            ms(0),
-            ms(0),
-            Damage::WM,
-            [8, 8],
-        );
+        sample.record(&Frame {
+            submission: SubmissionTime::default(),
+            gpu: None,
+            layout: ms(0),
+            list: ms(0),
+            reasons: Damage::WM,
+            size: [8, 8],
+        });
         let next = sample.finish(ms(1000)).timing.expect("one frame");
         assert_eq!((next.gpu_ms, next.gpu_p95_ms), (None, None));
         assert_eq!(next.reasons, ["WM"]);
@@ -141,9 +142,19 @@ mod tests {
             scanout_copy_bytes: 64,
             ..Default::default()
         };
-        let zero = Duration::ZERO;
-        sample.record(first, None, zero, zero, Damage::WM, [8, 8]);
-        sample.record(second, None, zero, zero, Damage::CAPTURE, [16, 8]);
+        let mut frame = Frame {
+            submission: first,
+            gpu: None,
+            layout: Duration::ZERO,
+            list: Duration::ZERO,
+            reasons: Damage::WM,
+            size: [8, 8],
+        };
+        sample.record(&frame);
+        frame.submission = second;
+        frame.reasons = Damage::CAPTURE;
+        frame.size = [16, 8];
+        sample.record(&frame);
         let t = sample
             .finish(Duration::from_secs(1))
             .timing

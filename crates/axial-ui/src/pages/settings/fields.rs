@@ -28,25 +28,25 @@ fn field(
     let controls = wrap(12.).max_w(pct(100.)).child(reset);
     let row = field_row().child(name);
     if matches!(field, Field::Shader) {
-        let input = entry(draft, Some("Built-in"), read, move |text| {
-            draft.change(|p| set(p, text.into()));
+        let input = entry(draft, Some("Built-in"), read, move |p, text| {
+            set(p, text.into());
             Ok(())
         });
         return row.child(controls.child(input.w(FIELD_WIDTH)));
     }
     let error = signal(String::new());
     let apply = move |value: String| {
-        let mut next = (*draft.get()).clone();
-        set(&mut next, value);
-        next.shortcuts.validate()?;
+        draft.try_change(|p| {
+            set(p, value);
+            p.shortcuts.validate()
+        })?;
         error.set_if_changed(String::new());
-        draft.change(|p| p.shortcuts = next.shortcuts);
         Ok(())
     };
     let read = move || read(&draft.get());
     let recording = signal(false);
     effect(move || {
-        draft.values.with(|_| ());
+        draft.get();
         error.set_if_changed(String::new());
     });
     let input = input::shortcut(

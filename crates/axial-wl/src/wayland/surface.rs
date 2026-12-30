@@ -896,18 +896,25 @@ impl WaylandControl {
     pub fn begin_frame(&mut self, source: CaptureSource, surfaces: FrameSurfaces) {
         let output = source.output();
         assert!(
-            self.frames[output].submitted.is_empty(),
+            self.state.outputs[output].frames.submitted.is_empty(),
             "only one submission is supported"
         );
+        // A copy can confirm the image but cannot claim a monitor's feedback.
+        if matches!(source, CaptureSource::Window(_) | CaptureSource::Cursor(_)) {
+            self.unchanged(&surfaces);
+            return;
+        }
+        let monitor = self.state.monitor(source).cloned();
+        if matches!(source, CaptureSource::Virtual(_)) {
+            self.state.outputs[output].frames.virtual_output = monitor.clone();
+        }
         for surface in surfaces.iter() {
             with_current(surface, |current| {
                 self.state.confirm(surface, current);
-                // A copy can confirm the image but cannot claim a monitor's feedback.
                 if !current.feedback.callbacks.is_empty()
-                    && !matches!(source, CaptureSource::Window(_) | CaptureSource::Cursor(_))
                     && (source.physical().is_some() || !self.visible_on_output(surface))
                 {
-                    self.frames[output].submitted.push(Submitted {
+                    self.state.outputs[output].frames.submitted.push(Submitted {
                         surface: surface.clone(),
                         revision: current.revision,
                         feedback: mem::take(&mut current.feedback),
@@ -916,17 +923,6 @@ impl WaylandControl {
             });
         }
 
-        let monitor = match source {
-            CaptureSource::Window(_) | CaptureSource::Cursor(_) => return,
-            CaptureSource::Physical(i) => self.state.output_globals[i]
-                .as_ref()
-                .map(|_| self.state.outputs[i].clone()),
-            CaptureSource::Virtual(id) => {
-                let frames = &mut self.frames[output];
-                frames.virtual_output = Some(self.state.viewport_outputs[&id].0.clone());
-                frames.virtual_output.clone()
-            }
-        };
         let frame = self.visible.entry(source).or_default();
         let previous = mem::replace(frame, surfaces);
         if let Some(monitor) = monitor {
@@ -1008,15 +1004,16 @@ impl WaylandControl {
     }
 
     pub fn queue_flip(&mut self, output: usize) {
-        let frames = &mut self.frames[output];
+        let frames = &mut self.state.outputs[output].frames;
         debug_assert!(frames.flipping.is_empty());
         mem::swap(&mut frames.flipping, &mut frames.submitted);
     }
 
     pub fn cancel_flip(&mut self, output: usize) {
+        let connector = &mut self.state.outputs[output];
         Self::resolve(
-            &mut self.frames[output].flipping,
-            &self.state.outputs[output],
+            &mut connector.frames.flipping,
+            &connector.monitor,
             None,
             Refresh::Unknown,
             0,
@@ -1025,11 +1022,11 @@ impl WaylandControl {
     }
 
     pub fn finish_flip(&mut self, output: usize, time: Duration, sequence: u32) {
-        let monitor = &self.state.outputs[output];
-        let refresh = Refresh::fixed(Self::mode_period(monitor));
+        let connector = &mut self.state.outputs[output];
+        let refresh = Refresh::fixed(Self::mode_period(&connector.monitor));
         Self::resolve(
-            &mut self.frames[output].flipping,
-            monitor,
+            &mut connector.frames.flipping,
+            &connector.monitor,
             Some(time),
             refresh,
             sequence as u64,
@@ -1046,9 +1043,10 @@ impl WaylandControl {
     }
 
     pub fn finish_frame(&mut self, output: usize, time: Option<Duration>) {
-        let frames = &mut self.frames[output];
+        let connector = &mut self.state.outputs[output];
+        let frames = &mut connector.frames;
         let capture = frames.virtual_output.take();
-        let monitor = capture.as_ref().unwrap_or(&self.state.outputs[output]);
+        let monitor = capture.as_ref().unwrap_or(&connector.monitor);
         // A headless display has a maximum cadence. A capture has no clock.
         let refresh = if capture.is_none() && time.is_some() {
             Refresh::variable(Self::mode_period(monitor))

@@ -31,7 +31,7 @@ fn slow_copy_and_scanout_keep_independent_baselines() {
         [0., 0., 64., 64.],
         Content::Texture(History::default(), 1.),
     )];
-    let first = observe(&mut scene, &items, None).revision;
+    let first = observe(&mut scene, &items, None).revision();
     let mut last = first;
     for i in 0..9 {
         let Content::Texture(image, _) = &mut items[0].content else {
@@ -44,7 +44,7 @@ fn slow_copy_and_scanout_keep_independent_baselines() {
         if i == 7 {
             assert_eq!(change.damage(Some(first)).byte_len(), 8 * 3 * 3 * 4);
         }
-        last = change.revision;
+        last = change.revision();
     }
     let change = observe(&mut scene, &items, None);
     assert!(change.damage(Some(last)).rects().is_empty());
@@ -55,10 +55,10 @@ fn slow_copy_and_scanout_keep_independent_baselines() {
 fn cursor_history_expires_only_for_consumers_that_show_it() {
     let mut scene = Composition::default();
     let mut cursor = [solid([0., 3., 2., 2.], 1.)];
-    let display = observe(&mut scene, &cursor, Some(0)).revision;
+    let display = observe(&mut scene, &cursor, Some(0)).revision();
     let clean = observe(&mut scene, &[], None);
     assert_eq!(clean.damage(Some(display)).rects(), &[[0, 3, 2, 5]]);
-    let copy = clean.revision;
+    let copy = clean.revision();
 
     for x in 1..=9 {
         cursor[0].rect[0] = x as f32;
@@ -70,7 +70,7 @@ fn cursor_history_expires_only_for_consumers_that_show_it() {
         } else {
             assert_eq!(trail.rects(), &[[0, 0, 64, 64]]);
         }
-        assert_eq!(observe(&mut scene, &[], None).revision, copy);
+        assert_eq!(observe(&mut scene, &[], None).revision(), copy);
     }
 }
 
@@ -82,9 +82,9 @@ fn reordering_repaints_only_the_overlap_and_draws_its_visible_layers() {
         solid([2., 1., 5., 4.], 0.5),
         solid([0., 0., 4., 4.], 0.75),
     ];
-    let first = observe(&mut scene, &items, None).revision;
+    let first = observe(&mut scene, &items, None).revision();
     items[0] = solid(items[0].rect, 1.);
-    assert_eq!(observe(&mut scene, &items, None).revision, first);
+    assert_eq!(observe(&mut scene, &items, None).revision(), first);
 
     items.swap(1, 2);
     let raised = observe(&mut scene, &items, None);
@@ -92,7 +92,7 @@ fn reordering_repaints_only_the_overlap_and_draws_its_visible_layers() {
     assert_eq!(overlap.rects(), &[[2, 1, 4, 4]]);
     assert_eq!(&*raised.draw_masks(&overlap), &[0, 0, 1]);
 
-    let previous = raised.revision;
+    let previous = raised.revision();
     items.remove(1);
     let revealed = observe(&mut scene, &items, None);
     let damage = revealed.damage(Some(previous));
@@ -129,14 +129,14 @@ fn disjoint_hidden_edits_do_not_wake_the_output() {
 fn moving_behind_a_cover_repaints_only_exposed_pixels() {
     let mut scene = Composition::default();
     let mut items = [solid([2., 0., 8., 4.], 0.25), solid([0., 0., 16., 4.], 1.)];
-    let first = observe(&mut scene, &items, None).revision;
+    let first = observe(&mut scene, &items, None).revision();
     items[0].rect[0] = 6.;
-    assert_eq!(observe(&mut scene, &items, None).revision, first);
+    assert_eq!(observe(&mut scene, &items, None).revision(), first);
 
     items[0].rect[0] = 12.;
     let exposed = observe(&mut scene, &items, None);
     assert_eq!(exposed.damage(Some(first)).rects(), &[[16, 0, 20, 4]]);
-    let previous = exposed.revision;
+    let previous = exposed.revision();
     let revealed = observe(&mut scene, &items[..1], None);
     assert_eq!(revealed.damage(Some(first)).rects(), &[[0, 0, 20, 4]]);
     let damage = revealed.damage(Some(previous));

@@ -1,13 +1,15 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use axial_desktop::Input::{self, Button, Key, Move, Scroll};
 use axial_desktop::Seat;
 use axial_management::keys::named_key;
-use rmcp::model::CallToolResult;
+use rmcp::model::CallToolResult as Reply;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::{Value, json};
+use std::ops::ControlFlow::{self, Break, Continue};
 use tokio::{
     sync::oneshot,
-    time::{Duration, Instant, sleep_until},
+    time::{Duration, Instant, sleep_until, timeout},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -16,7 +18,7 @@ pub struct Act {
     pub observation_id: String,
     // Decode separately so a malformed action can be reported by index.
     #[schemars(with = "Vec<Action>", length(min = 1, max = 16))]
-    actions: Vec<serde_json::Value>,
+    actions: Vec<Value>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -97,19 +99,14 @@ pub enum Step {
     MoveTo([u32; 2], Duration),
 }
 
-fn compile(
-    value: serde_json::Value,
-    [w, h]: [u32; 2],
-    cursor_duration: u16,
-    held: &mut Vec<u32>,
-) -> Result<Step> {
+fn compile(value: Value, [w, h]: [u32; 2], cursor_duration: u16, held: &[u32]) -> Result<Step> {
     let position = |x, y| {
         ensure!(x < w && y < h, "point outside viewport");
         Ok::<_, anyhow::Error>(Move(x, y))
     };
     let mut events = Vec::new();
     let mut hold = 0;
-    match serde_json::from_value::<Action>(value).map_err(|_| anyhow::anyhow!("invalid action"))? {
+    match serde_json::from_value::<Action>(value).map_err(|_| anyhow!("invalid action"))? {
         Action::Text { text } => {
             ensure!(
                 axial_management::control::valid_text(&text),
@@ -183,8 +180,7 @@ fn compile(
                     "shift" => 42,
                     "super" => 125,
                     _ => {
-                        let code =
-                            named_key(&key).map_err(|_| anyhow::anyhow!("unknown Axial key"))?;
+                        let code = named_key(&key).map_err(|_| anyhow!("unknown Axial key"))?;
                         if code >= 767
                             || matches!(code, 29 | 97 | 56 | 100 | 42 | 54 | 125 | 126)
                             || ordinary
@@ -204,13 +200,11 @@ fn compile(
             );
             if state == KeyState::Up {
                 ensure!(codes.iter().all(|k| held.contains(k)), "key is not held");
-                held.retain(|k| !codes.contains(k));
                 codes.reverse();
                 return Ok(Step::SetKeys(codes, false));
             }
             ensure!(codes.iter().all(|k| !held.contains(k)), "key already held");
             if state == KeyState::Down {
-                held.extend(&codes);
                 return Ok(Step::SetKeys(codes, true));
             }
             events.extend(codes.into_iter().map(|k| Key(k, true)));
@@ -220,55 +214,100 @@ fn compile(
     Ok(Step::Input(events, Duration::from_millis(hold.into())))
 }
 
-impl Act {
-    pub fn plan(
-        self,
-        size: [u32; 2],
-        cursor_duration: u16,
-        held: &[u32],
-        failed_index: &mut usize,
-    ) -> Result<(String, Vec<Step>)> {
-        ensure!(
-            (1..=16).contains(&self.actions.len()),
-            "expected 1 to 16 actions"
-        );
-        let mut held = held.to_vec();
-        let events = self
-            .actions
-            .into_iter()
-            .enumerate()
-            .map(|(i, action)| {
-                *failed_index = i;
-                compile(action, size, cursor_duration, &mut held)
-            })
-            .collect::<Result<_>>()?;
-        Ok((self.observation_id, events))
+// Simulate the same transitions that are committed after successful sends.
+// A rejected batch changes neither the Seat nor its persistent pressed keys.
+impl Step {
+    fn update_keys(&self, held: &mut Vec<u32>) {
+        match self {
+            Self::SetKeys(keys, true) => held.extend(keys),
+            Self::SetKeys(keys, false) => held.retain(|k| !keys.contains(k)),
+            _ => {}
+        }
     }
+}
+
+pub fn plan(
+    args: Value,
+    size: Option<[u32; 2]>,
+    cursor_duration: u16,
+    held: &[u32],
+) -> Result<(String, Vec<Step>), (usize, anyhow::Error)> {
+    let Act {
+        observation_id,
+        actions,
+    } = serde_json::from_value(args).map_err(|e| (0, anyhow::Error::from(e)))?;
+    let size = size.ok_or_else(|| (0, anyhow!("no work viewport")))?;
+    if !(1..=16).contains(&actions.len()) {
+        return Err((0, anyhow!("expected 1 to 16 actions")));
+    }
+    let mut held = held.to_vec();
+    let mut steps = Vec::new();
+    for (i, action) in actions.into_iter().enumerate() {
+        let step = compile(action, size, cursor_duration, &held).map_err(|e| (i, e))?;
+        step.update_keys(&mut held);
+        steps.push(step);
+    }
+    Ok((observation_id, steps))
+}
+
+pub fn error(completed: usize, failed_index: usize, reason: impl ToString) -> Reply {
+    Reply::structured_error(
+        json!({"completed":completed,"failed_index":failed_index,"reason":reason.to_string()}),
+    )
+}
+
+pub async fn run(
+    seat: &mut Seat,
+    steps: Vec<Step>,
+    held: &mut Vec<u32>,
+    mut reply: oneshot::Sender<Reply>,
+) -> ControlFlow<()> {
+    for (i, step) in steps.iter().enumerate() {
+        if reply.is_closed() {
+            break;
+        }
+        let hold = match step {
+            Step::Input(_, hold) => *hold,
+            _ => Duration::ZERO,
+        };
+        match timeout(Duration::from_secs(3) + hold, send(seat, step, &mut reply)).await {
+            Ok(Ok(())) => step.update_keys(held),
+            Ok(Err(e)) => {
+                let rejected = matches!(step, Step::Text(_)) && !e.is::<std::io::Error>();
+                let _ = reply.send(error(i, i, e));
+                if rejected && held.is_empty() {
+                    return Continue(());
+                }
+                return Break(());
+            }
+            Err(_) => {
+                let _ = reply.send(error(i, i, "input timed out"));
+                return Break(());
+            }
+        }
+    }
+    let result = Reply::structured(json!({"completed":steps.len()}));
+    if reply.send(result).is_err() && !held.is_empty() {
+        // A cancelled caller may never send the matching key-up.
+        return Break(());
+    }
+    Continue(())
 }
 
 // Finish an action and a cancellation through the same release path.
 // On any I/O failure the owner closes the Seat, letting Core release it.
-pub async fn send(
-    seat: &mut Seat,
-    step: Step,
-    held: &mut Vec<u32>,
-    reply: &mut oneshot::Sender<CallToolResult>,
-) -> Result<()> {
+async fn send(seat: &mut Seat, step: &Step, reply: &mut oneshot::Sender<Reply>) -> Result<()> {
     let (events, hold) = match step {
-        Step::Input(events, hold) => (events, hold),
+        Step::Input(events, hold) => (events, *hold),
         Step::SetKeys(codes, down) => {
-            for code in codes {
-                seat.input(Key(code, down)).await?;
-                if down {
-                    held.push(code);
-                } else {
-                    held.retain(|&k| k != code);
-                }
+            for &code in codes {
+                seat.input(Key(code, *down)).await?;
             }
             return Ok(());
         }
-        Step::Text(text) => return seat.text(&text).await,
+        Step::Text(text) => return seat.text(text).await,
         Step::MoveTo(to, duration) => {
+            let (to, duration) = (*to, *duration);
             let from = seat.info().await?.pointer;
             let start = Instant::now();
             let interval = Duration::from_secs_f64(1. / 60.);
@@ -301,7 +340,7 @@ pub async fn send(
         }
     };
     let mut releases = Vec::new();
-    for event in events {
+    for &event in events {
         if reply.is_closed() {
             break;
         }
@@ -330,25 +369,34 @@ pub async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn move_duration_overrides_apply_to_one_action_only() {
-        let batch = Act {
-            observation_id: "1".into(),
-            actions: vec![
-                json!({"op":"move","x":1,"y":1,"duration_ms":0}),
-                json!({"op":"move","x":2,"y":2,"duration_ms":300}),
-                json!({"op":"move","x":3,"y":3}),
+        let batch = json!({
+            "observation_id": "1",
+            "actions": [
+                {"op":"move","x":1,"y":1,"duration_ms":0},
+                {"op":"move","x":2,"y":2,"duration_ms":300},
+                {"op":"move","x":3,"y":3},
             ],
-        };
-        let (_, steps) = batch.plan([20, 10], 200, &[], &mut 0).expect("valid moves");
+        });
+        let (_, steps) = plan(batch, Some([20, 10]), 200, &[]).expect("valid moves");
         assert!(matches!(
             steps.as_slice(),
             [Step::Input(events, _), Step::MoveTo(_, explicit), Step::MoveTo(_, default)]
                 if matches!(events.as_slice(), [Move(1, 1)])
                     && explicit.as_millis() == 300 && default.as_millis() == 200
         ));
+    }
+
+    #[test]
+    fn validates_persistent_keys_in_batch_order() {
+        let chord = |state| json!({"op":"key", "keys":["Ctrl"], "state":state});
+        let batch = json!({
+            "observation_id": "1",
+            "actions": [chord("up"), chord("down"), chord("down")],
+        });
+        assert!(matches!(plan(batch, Some([20, 10]), 0, &[29]), Err((2, _))));
     }
 
     #[test]
@@ -368,13 +416,11 @@ mod tests {
             json!({"op":"move","x":0,"y":0,"command":"detach"}),
             json!({"op":"scroll","x":0,"y":0,"dx":-32768,"dy":0}),
         ] {
-            let batch = Act {
-                observation_id: "1".into(),
-                actions: vec![json!({"op":"click","x":19,"y":9}), bad],
-            };
-            let mut at = 0;
-            assert!(batch.plan([20, 10], 0, &[], &mut at).is_err());
-            assert_eq!(at, 1);
+            let batch = json!({
+                "observation_id": "1",
+                "actions": [{"op":"click","x":19,"y":9}, bad],
+            });
+            assert!(matches!(plan(batch, Some([20, 10]), 0, &[]), Err((1, _))));
         }
     }
 }

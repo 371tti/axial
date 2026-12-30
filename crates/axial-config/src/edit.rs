@@ -1,5 +1,7 @@
-use crate::Config;
+use crate::{ClientSync, Config, OutputConfig};
+use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     io::{self, Write},
@@ -14,12 +16,84 @@ fn read(path: &Path) -> io::Result<String> {
     }
 }
 
-// Update only changed leaves. A complete read-back below verifies that the
-// lossless YAML edit preserved every other setting, including hand-written ones.
-fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), Box<dyn Error>> {
+// App IDs are literal keys (often dotted). Keep comments on untouched rules.
+fn write_clients(
+    doc: &Document,
+    current: &BTreeMap<String, ClientSync>,
+    next: &BTreeMap<String, ClientSync>,
+) {
+    const KEY: &str = "client_sync";
+    if next.is_empty() {
+        doc.remove(KEY);
+        return;
+    }
+    let existing = doc.get_mapping(KEY);
+    let create = existing.is_none();
+    let rules = existing.unwrap_or_default();
+    for (id, policy) in next {
+        if current.get(id) == Some(policy) {
+            continue;
+        }
+        let rule = Mapping::new_flow();
+        if !policy.sync || policy.sync_period_us.is_none() {
+            rule.set("sync", policy.sync);
+        }
+        if let Some(us) = policy.sync_period_us {
+            rule.set("sync_period_us", us.get());
+        }
+        rules.set(id.as_str(), rule);
+    }
+    for id in current.keys() {
+        if !next.contains_key(id) {
+            rules.remove(id.as_str());
+        }
+    }
+    if create {
+        doc.set(KEY, rules);
+    }
+}
+
+fn output_list(outputs: &[OutputConfig]) -> Sequence {
+    if outputs.is_empty() {
+        return Sequence::new_flow();
+    }
+    let list = Sequence::new();
+    for output in outputs {
+        let row = Mapping::new_flow();
+        row.set("connector", output.connector.as_str());
+        if let Some(hz) = output.hz {
+            row.set("hz", hz.get());
+        }
+        if let Some([x, y]) = output.origin {
+            let xy = Sequence::new_flow();
+            xy.push(x);
+            xy.push(y);
+            row.set("origin", xy);
+        }
+        if !output.sync {
+            row.set("sync", false);
+        }
+        if output.sync_priority != 0 {
+            row.set("sync_priority", output.sync_priority);
+        }
+        if let Some(period) = output.sync_period_us {
+            row.set("sync_period_us", period.get());
+        }
+        list.push(row);
+    }
+    list
+}
+
+// Update changed leaves and check the entire result before handing it to the file writer.
+fn edited_yaml(source: &str, current: &Config, next: &Config) -> Result<String, Box<dyn Error>> {
+    let doc = if source.is_empty() {
+        Document::new_mapping()
+    } else {
+        source.parse()?
+    };
     let old = serde_json::to_value(current)?;
     let new = serde_json::to_value(next)?;
-    let write = |key: &str, value: &serde_json::Value| -> Result<(), Box<dyn Error>> {
+    let write = |key: &str, value: &Value| -> Result<(), Box<dyn Error>> {
         let item: Document = format!("value: {value}\n").parse()?;
         doc.try_set_path(key, item.get("value").ok_or("Invalid YAML value")?)?;
         Ok(())
@@ -28,48 +102,21 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
         if old[key] == *value {
             continue;
         }
-        if value.is_null() && matches!(key.as_str(), "gpu" | "accent") {
-            doc.remove(key);
-        } else if key == "client_sync" {
-            // App IDs are literal keys (often dotted), not dotted YAML paths.
-            if next.client_sync.is_empty() {
+        match (key.as_str(), value) {
+            ("gpu" | "accent", Value::Null) => {
                 doc.remove(key);
-                continue;
             }
-            let existing = doc.get_mapping(key);
-            let rules = existing.clone().unwrap_or_default();
-            for (id, policy) in &next.client_sync {
-                if current.client_sync.get(id) == Some(policy) {
-                    continue;
-                }
-                let rule = Mapping::new_flow();
-                if !policy.sync || policy.sync_period_us.is_none() {
-                    rule.set("sync", policy.sync);
-                }
-                if let Some(us) = policy.sync_period_us {
-                    rule.set("sync_period_us", us.get());
-                }
-                rules.set(id.as_str(), rule);
-            }
-            for id in current.client_sync.keys() {
-                if !next.client_sync.contains_key(id) {
-                    rules.remove(id.as_str());
+            ("client_sync", _) => write_clients(&doc, &current.client_sync, &next.client_sync),
+            // Connector names are also literal keys. Replace each map as a whole.
+            ("rotations" | "subpixel", _) => write(key, value)?,
+            (_, Value::Object(section)) => {
+                for (field, leaf) in section {
+                    if old[key][field] != *leaf {
+                        write(&format!("{key}.{field}"), leaf)?;
+                    }
                 }
             }
-            if existing.is_none() {
-                doc.set(key, rules);
-            }
-        } else if let Some(section) = value
-            .as_object()
-            .filter(|_| !matches!(key.as_str(), "rotations" | "subpixel"))
-        {
-            for (field, leaf) in section {
-                if old[key][field] != *leaf {
-                    write(&format!("{key}.{field}"), leaf)?;
-                }
-            }
-        } else {
-            write(key, value)?;
+            _ => write(key, value)?,
         }
     }
     if current.initial_size != next.initial_size {
@@ -80,37 +127,13 @@ fn write_changes(doc: &Document, current: &Config, next: &Config) -> Result<(), 
         doc.set("initial_size", size);
     }
     if current.outputs != next.outputs {
-        let outputs = if next.outputs.is_empty() {
-            Sequence::new_flow()
-        } else {
-            Sequence::new()
-        };
-        for output in &next.outputs {
-            let row = Mapping::new_flow();
-            row.set("connector", output.connector.as_str());
-            if let Some(hz) = output.hz {
-                row.set("hz", hz.get());
-            }
-            if let Some([x, y]) = output.origin {
-                let xy = Sequence::new_flow();
-                xy.push(x);
-                xy.push(y);
-                row.set("origin", xy);
-            }
-            if !output.sync {
-                row.set("sync", false);
-            }
-            if output.sync_priority != 0 {
-                row.set("sync_priority", output.sync_priority);
-            }
-            if let Some(period) = output.sync_period_us {
-                row.set("sync_period_us", period.get());
-            }
-            outputs.push(row);
-        }
-        doc.set("outputs", outputs);
+        doc.set("outputs", output_list(&next.outputs));
     }
-    Ok(())
+    let output = doc.to_string();
+    if serde_saphyr::from_str::<Config>(&output)? != *next {
+        return Err("Cannot safely update this YAML layout. Edit config.yaml directly.".into());
+    }
+    Ok(output)
 }
 
 pub fn update(
@@ -138,17 +161,7 @@ pub fn update(
     if current == next {
         return Ok(current);
     }
-    let doc = if source.is_empty() {
-        Document::new_mapping()
-    } else {
-        source.parse()?
-    };
-    write_changes(&doc, &current, &next)?;
-    let output = doc.to_string();
-    // Never replace a hand-written file if the lossless edit changed other settings.
-    if serde_saphyr::from_str::<Config>(&output)? != next {
-        return Err("Cannot safely update this YAML layout. Edit config.yaml directly.".into());
-    }
+    let output = edited_yaml(&source, &current, &next)?;
     let path = if path.is_symlink() {
         path.canonicalize()?
     } else {
@@ -159,6 +172,8 @@ pub fn update(
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(output.as_bytes())?;
     validate(temp.path())?;
+    // Validation can run another process. Even a comment-only edit during that
+    // time invalidates the source used to prepare the temporary file.
     if read(&path)? != source {
         return Err("Configuration changed on disk. Reload before saving.".into());
     }
@@ -180,12 +195,35 @@ fn client_sync_preserves_literal_app_ids_and_removes_stale_entries() -> Result<(
             "org.example.Player".into(),
             serde_saphyr::from_str("{sync_period_us: 33333}")?,
         );
-        let doc: Document = text.parse()?;
-        write_changes(&doc, &old, &next)?;
-        assert_eq!(serde_saphyr::from_str::<Config>(&doc.to_string())?, next);
+        let output = edited_yaml(text, &old, &next)?;
+        assert_eq!(serde_saphyr::from_str::<Config>(&output)?, next);
         if text.contains("# saved rule") {
-            assert!(doc.to_string().contains("# saved rule"));
+            assert!(output.contains("# saved rule"));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn edits_during_validation_preserve_new_comments() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.yaml");
+    fs::write(&path, "mcp: true\n")?;
+    let current = Config::default();
+    let next = Config {
+        mcp: false,
+        ..current.clone()
+    };
+    let external = "mcp: true # added during validation\n";
+    let result = update(
+        |_| {
+            fs::write(&path, external)?;
+            Ok(())
+        },
+        &path,
+        Some((current, next)),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&path)?, external);
     Ok(())
 }

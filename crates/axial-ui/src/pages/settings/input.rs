@@ -239,13 +239,13 @@ pub(super) fn entry(
     draft: Draft,
     placeholder: Option<&'static str>,
     read: impl Fn(&Preferences) -> String + 'static,
-    commit: impl Fn(&str) -> Result<(), String> + 'static,
+    edit: impl Fn(&mut Preferences, &str) -> Result<(), String> + 'static,
 ) -> Div {
     bound_entry(
         draft.message,
         placeholder,
         move || read(&draft.get()),
-        commit,
+        move |text| draft.try_change(|p| edit(p, text)),
     )
 }
 

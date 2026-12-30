@@ -162,7 +162,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             InputEvent::DeviceRemoved { device } => {
                 if let Some(state) = self.routes.devices.remove(device.sysname()) {
-                    self.on_physical_seat(state.seat, |rt| {
+                    self.with_seat(state.seat, |rt| -> Result<()> {
                         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
                             .now()
                             .as_millis();
@@ -224,7 +224,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             _ => return Ok(()),
         };
         if let Some(index) = self.routes.route(device.sysname(), change) {
-            self.on_physical_seat(index, |rt| rt.input_event(input))?;
+            self.with_seat(index, |rt| rt.input_event(input))?;
             self.drain_wayland()?;
         }
         Ok(())

@@ -1,14 +1,13 @@
 use crate::{
     Decoder,
-    codec::{Codec, Mode, transition},
-    gpu::Gpu,
+    codec::Codec,
+    gpu::{KEEP_OWNER, Mode, image_2d},
 };
 use anyhow::{Context, Result, ensure};
 use ash::{khr, vk};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 const BGRA: vk::Format = vk::Format::B8G8R8A8_UNORM;
-const IGNORED: u32 = vk::QUEUE_FAMILY_IGNORED;
 
 pub struct Presenter<W> {
     decoder: Decoder,
@@ -24,21 +23,18 @@ pub struct Presenter<W> {
 }
 impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
     pub fn new(window: W, size: [u32; 2], stats: bool) -> Result<Self> {
-        let mut g = Gpu::new(
-            false,
-            Some((
-                window
-                    .display_handle()
-                    .context("get display handle")?
-                    .as_raw(),
-                window
-                    .window_handle()
-                    .context("get window handle")?
-                    .as_raw(),
-            )),
-            None,
-        )?;
-        let video = Codec::new(&mut g, Mode::Decode, size)?;
+        let handles = (
+            window
+                .display_handle()
+                .context("get display handle")?
+                .as_raw(),
+            window
+                .window_handle()
+                .context("get window handle")?
+                .as_raw(),
+        );
+        let mut video = Codec::new(Mode::Decode(Some(handles)), size)?;
+        let g = &mut video.gpu;
         if stats {
             let props = unsafe { g.instance.api.get_physical_device_properties(g.physical) };
             eprintln!(
@@ -60,23 +56,13 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             "window needs BGRA8 UNORM sRGB"
         );
         let image = g.local_image(
-            &vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .extent(vk::Extent3D {
-                    width: size[0],
-                    height: size[1],
-                    depth: 1,
-                })
-                .format(BGRA)
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
+            &image_2d(video.size, BGRA)
                 .usage(vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST),
         )?;
-        let api = khr::swapchain::Device::load(&g.instance.api, &g);
+        let api = khr::swapchain::Device::load(&g.instance.api, g);
         let acquire = unsafe { g.create_semaphore(&Default::default(), None)? };
         Ok(Self {
-            decoder: Decoder::new(g, video),
+            decoder: Decoder::new(video),
             api,
             chain: Default::default(),
             images: vec![],
@@ -89,7 +75,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
     }
 
     fn resize(&mut self, desired: vk::Extent2D) -> Result<()> {
-        let g = &self.decoder.gpu;
+        let g = &self.decoder.video.gpu;
         unsafe {
             let surface = g.instance.surface;
             let caps = g
@@ -168,7 +154,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             Err(e) => return Err(e).context("acquire video surface"),
         };
         let (cmd, key) = self.decoder.decode(frame)?;
-        let g = &self.decoder.gpu;
+        let g = &self.decoder.video.gpu;
         let size = self.decoder.video.size;
 
         let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
@@ -177,7 +163,6 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .layer_count(1);
         let swap = self.images[i as usize];
-        let barrier = |image, old, new| transition(g, cmd, image, old, new, IGNORED, IGNORED);
         let bounds = |e: vk::Extent2D| {
             [
                 vk::Offset3D::default(),
@@ -193,7 +178,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                 vk::AccessFlags2::SHADER_WRITE,
                 vk::AccessFlags2::TRANSFER_READ,
             );
-            barrier(self.image, vk::ImageLayout::UNDEFINED, dst);
+            g.transition(cmd, self.image, vk::ImageLayout::UNDEFINED, dst, KEEP_OWNER);
             let copy = vk::BufferImageCopy::default()
                 .image_subresource(sub)
                 .image_extent(vk::Extent3D {
@@ -202,15 +187,15 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
                     depth: 1,
                 });
             g.cmd_copy_buffer_to_image(cmd, self.decoder.video.packed, self.image, dst, &[copy]);
-            barrier(self.image, dst, src);
-            barrier(swap, vk::ImageLayout::UNDEFINED, dst);
+            g.transition(cmd, self.image, dst, src, KEEP_OWNER);
+            g.transition(cmd, swap, vk::ImageLayout::UNDEFINED, dst, KEEP_OWNER);
             let blit = vk::ImageBlit::default()
                 .src_subresource(sub)
                 .src_offsets(bounds(size))
                 .dst_subresource(sub)
                 .dst_offsets(bounds(self.extent));
             g.cmd_blit_image(cmd, self.image, src, swap, dst, &[blit], vk::Filter::LINEAR);
-            barrier(swap, dst, vk::ImageLayout::PRESENT_SRC_KHR);
+            g.transition(cmd, swap, dst, vk::ImageLayout::PRESENT_SRC_KHR, KEEP_OWNER);
             let done = self.finished[i as usize];
             g.execute(g.codec, g.work, Some(self.acquire), Some(done))?;
             let result = self.api.queue_present(
@@ -233,7 +218,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
 }
 impl<W> Drop for Presenter<W> {
     fn drop(&mut self) {
-        let g = &self.decoder.gpu;
+        let g = &self.decoder.video.gpu;
         unsafe {
             let _ = g.device_wait_idle();
             g.destroy_semaphore(self.acquire, None);

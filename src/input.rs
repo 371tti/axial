@@ -173,15 +173,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
             .now()
             .as_millis();
-        self.control.select_seat(seat);
-        self.cancel_input(seat, time)?;
-        self.control.reset_activation();
-        self.control.release_routes(axial_wl::RouteChange::Reset);
-        self.control.select_seat(0);
-        Ok(())
+        self.with_seat(seat, |rt| {
+            rt.cancel_input(time)?;
+            rt.control.reset_activation();
+            rt.control.release_routes(axial_wl::RouteChange::Reset);
+            Ok(())
+        })
     }
 
-    pub(super) fn cancel_input(&mut self, seat: usize, time: u32) -> Result<()> {
+    pub(super) fn cancel_input(&mut self, time: u32) -> Result<()> {
+        let seat = self.control.selected_seat();
         self.control.cancel_recording();
         self.control.release_grabs(time);
         let input = &mut self.inputs[seat];
@@ -239,18 +240,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
     }
 
-    // Outside local input dispatch, the event loop operates on the primary seat.
-    pub(super) fn on_physical_seat(
-        &mut self,
-        index: usize,
-        action: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        if index == 0 {
+    // Input processing can itself trigger a focus change on another seat.
+    // Always restore the caller's seat, including when the action returns an error.
+    pub(super) fn with_seat<T>(&mut self, index: usize, action: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.control.selected_seat();
+        if previous == index {
             return action(self);
         }
         self.control.select_seat(index);
         let result = action(self);
-        self.control.select_seat(0);
+        self.control.select_seat(previous);
         result
     }
 
@@ -505,15 +504,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     pub(super) fn repeat_key(&mut self, now: Instant) -> Result<()> {
         for index in 0..self.inputs.len() {
             for key in self.inputs[index].due(now).into_iter().flatten() {
-                self.control.select_seat(index);
-                let result = self.update(Event::KeyboardKey {
-                    repeat: true,
-                    key: key.raw(),
-                    pressed: true,
-                    grabbed: self.control.keyboard_is_grabbed() || self.management.active(index),
-                });
-                self.control.select_seat(0);
-                result?;
+                self.with_seat(index, |rt| {
+                    rt.update(Event::KeyboardKey {
+                        repeat: true,
+                        key: key.raw(),
+                        pressed: true,
+                        grabbed: rt.control.keyboard_is_grabbed() || rt.management.active(index),
+                    })
+                })?;
             }
         }
         Ok(())

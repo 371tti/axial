@@ -416,7 +416,7 @@ pub fn view(
     let menu = signal(false);
     let open_error = shared_signal(String::new());
     let navigation = sidebar(page, menu, path, open_error.clone());
-    let ready = memo(move || edits.values.get().is_some());
+    let ready = memo(move || edits.loaded());
     let panel = move |(section, ready): (Page, bool)| {
         let title = section.details().0;
         let dialog_height = signal(0_f32);

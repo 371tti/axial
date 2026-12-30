@@ -60,7 +60,6 @@ pub(super) struct Copies {
     enabled: bool,
     cursors: HashMap<CaptureSource, pointer::Stream>,
     refresh_cursors: bool,
-    outputs_locked: bool,
     pub portal: bool,
     trace: bool,
     pending: Vec<CopyRequest>,
@@ -81,7 +80,7 @@ pub struct CopyBatch {
 #[derive(Default)]
 struct CaptureTarget {
     generation: u64,
-    output: Option<(super::GlobalId, smithay::output::Output)>,
+    global: Option<super::GlobalId>,
     size: [u32; 2],
     viewers: Arc<()>,
     // Stop SHM recipients immediately. DMA-BUF must wait for the GPU fence.
@@ -126,36 +125,6 @@ impl Copies {
             if req.frame.is_alive() {
                 req.frame.failed(frame::FailureReason::BufferConstraints);
             }
-        }
-    }
-
-    pub fn publish(
-        &mut self,
-        display: &DisplayHandle,
-        source: CaptureSource,
-        output: &smithay::output::Output,
-    ) {
-        if self.enabled && !(self.outputs_locked && matches!(source, CaptureSource::Physical(_))) {
-            let viewers = Arc::new(());
-            let view = Viewport {
-                binding: Some((source, Arc::downgrade(&viewers))),
-                output: output.clone(),
-            };
-            let global = display.create_global::<ProtocolState, WlOutput, _>(4, view);
-            self.next_generation += 1;
-            self.targets.insert(
-                source,
-                CaptureTarget {
-                    generation: self.next_generation,
-                    output: Some((global, output.clone())),
-                    size: {
-                        let size = super::layout::logical_size(output);
-                        [size.w as u32, size.h as u32]
-                    },
-                    viewers,
-                    ..Default::default()
-                },
-            );
         }
     }
 
@@ -206,7 +175,7 @@ impl ProtocolState {
         let Some(target) = self.copies.targets.remove(&source) else {
             return;
         };
-        if let Some((global, _)) = target.output {
+        if let Some(global) = target.global {
             self.retire_output(global);
         }
         if let Some(sessions) = self.copies.sessions.remove(&source) {
@@ -226,16 +195,39 @@ impl ProtocolState {
         }
     }
 
-    pub(super) fn lock_outputs(&mut self, locked: bool) {
-        self.copies.outputs_locked = locked;
+    pub(super) fn publish_physical_captures(&mut self) {
         for i in 0..self.outputs.len() {
-            let source = CaptureSource::Physical(i);
-            if locked {
-                self.stop_source(source);
-            } else if self.output_globals[i].is_some() {
-                self.copies.publish(&self.display, source, &self.outputs[i]);
-            }
+            self.publish_capture(CaptureSource::Physical(i));
         }
+    }
+
+    pub(super) fn publish_capture(&mut self, source: CaptureSource) {
+        if !self.copies.enabled || (self.lock.is_some() && source.physical().is_some()) {
+            return;
+        }
+        let Some(output) = self.monitor(source) else {
+            return;
+        };
+        let size = super::layout::logical_size(output);
+        let viewers = Arc::new(());
+        let view = Viewport {
+            binding: Some((source, Arc::downgrade(&viewers))),
+            output: output.clone(),
+        };
+        let global = self
+            .display
+            .create_global::<ProtocolState, WlOutput, _>(4, view);
+        self.copies.next_generation += 1;
+        self.copies.targets.insert(
+            source,
+            CaptureTarget {
+                generation: self.copies.next_generation,
+                global: Some(global),
+                size: [size.w as u32, size.h as u32],
+                viewers,
+                ..Default::default()
+            },
+        );
     }
 
     fn bind_source(&self, id: CaptureSource) -> SourceBinding {
@@ -757,11 +749,7 @@ impl WaylandControl {
                 .create_global::<ProtocolState, Windows, _>(1, ());
         }
         self.state.copies.enabled = true;
-        for (i, output) in self.state.outputs.iter().enumerate() {
-            self.state
-                .copies
-                .publish(&self.state.display, CaptureSource::Physical(i), output);
-        }
+        self.state.publish_physical_captures();
         self.state.copies.trace =
             std::env::var_os("AXIAL_CAPTURE_TRACE").as_deref() == Some("1".as_ref());
         self.state
@@ -814,9 +802,9 @@ impl WaylandControl {
             .targets
             .get(&source)
             .ok_or_else(|| std::io::Error::other("viewport unavailable or capture disabled"))?;
-        let (_, output) = target
-            .output
-            .as_ref()
+        let output = self
+            .state
+            .monitor(source)
             .ok_or_else(|| std::io::Error::other("not a viewport"))?;
         let name = output.name();
         let access = Access::View(target.viewers.clone());

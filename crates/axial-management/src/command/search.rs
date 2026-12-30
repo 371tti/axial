@@ -1,4 +1,4 @@
-use super::Candidate;
+use super::{Candidate, Parser, VERBS, Verb, blur_mode, stats_argument};
 use crate::{State, Window};
 use std::{borrow::Cow, ops::Range};
 
@@ -24,45 +24,69 @@ pub fn complete_command(
     let offset = input.len() - args.len();
     if cursor <= start + command.len() {
         let prefix = input[start..cursor.max(start)].to_ascii_lowercase();
-        return super::commands()
-            .filter(|name| name.starts_with(&prefix))
-            .map(|name| Candidate {
-                range: start..offset,
-                label: name.into(),
-                reference: if super::no_arg_command(name).is_some() {
-                    name.into()
-                } else {
-                    format!("{name} ")
-                },
-                id: 0,
-            })
+        return VERBS
+            .iter()
+            .filter(|(name, _)| name.starts_with(&prefix))
+            .map(|&(name, verb)| keyword(start..offset, name, !matches!(verb, Verb::NoArgs(_))))
             .collect();
     }
-    if super::no_arg_command(command).is_some() {
-        return Vec::new();
+    let mut candidates = complete_args(super::verb(command), args, cursor - offset, state, recent);
+    for candidate in &mut candidates {
+        candidate.range.start += offset;
+        candidate.range.end += offset;
     }
-    let cursor = cursor - offset;
+    candidates
+}
+
+fn keyword(range: Range<usize>, word: impl Into<String>, space: bool) -> Candidate {
+    let label = word.into();
+    let mut reference = label.clone();
+    if space {
+        reference.push(' ');
+    }
+    Candidate {
+        range,
+        label,
+        reference,
+        id: 0,
+    }
+}
+
+// All replacement ranges here are relative to the start of the arguments.
+fn complete_args(
+    verb: Option<Verb>,
+    args: &str,
+    cursor: usize,
+    state: &State,
+    recent: &[u64],
+) -> Vec<Candidate> {
+    let Some(verb) = verb else {
+        return complete_ranked(args, cursor, &state.windows, recent);
+    };
     let options = |start: usize, values: &[&str]| {
+        let prefix = args[start..cursor].trim_start();
         values
             .iter()
-            .filter(|value| value.starts_with(args[start..cursor].trim_start()))
-            .map(|&value| Candidate {
-                range: offset + start..input.len(),
-                label: if command == "priority" {
-                    "auto · restore default priority".into()
-                } else {
-                    value.into()
-                },
-                reference: value.into(),
-                id: 0,
+            .filter(|value| value.starts_with(prefix))
+            .map(|&value| {
+                let mut option = keyword(start..args.len(), value, false);
+                if verb == Verb::Priority {
+                    option.label = "auto · restore default priority".into();
+                }
+                option
             })
             .collect::<Vec<_>>()
     };
-    if command == "debug" {
-        return options(0, &["damage"]);
-    }
-    let viewports = |start: usize, end: usize| {
+    let blur_options = |start: usize| {
         let prefix = args[start..cursor].trim_start();
+        match blur_mode(prefix.strip_suffix('p').unwrap_or(prefix)) {
+            Some(super::BlurMode::Radius(px)) => options(start, &[&format!("{px}px")]),
+            _ => options(start, &["on", "off", "auto"]),
+        }
+    };
+    let viewports = |range: Range<usize>| {
+        let prefix = args[range.start..cursor].trim_start();
+        let space = verb == Verb::Priority && range.end == args.len();
         std::iter::once("viewport".to_string())
             .chain(
                 state
@@ -71,116 +95,100 @@ pub fn complete_command(
                     .map(|(_, name)| format!("viewport:{name}")),
             )
             .filter(move |label| label.starts_with(prefix))
-            .map(move |label| Candidate {
-                range: offset + start..offset + end,
-                reference: if command == "priority" && end == args.len() {
-                    format!("{label} ")
-                } else {
-                    label.clone()
-                },
-                label,
-                id: 0,
-            })
+            .map(move |label| keyword(range.clone(), label, space))
     };
-    if command == "info"
-        && let Some(target) = super::stats_argument(args)
-    {
-        let start = args.len() - target.len();
-        if cursor >= start {
-            return viewports(start, args.len()).collect();
+    let mut target = args;
+    let mut candidates = Vec::new();
+    match verb {
+        Verb::NoArgs(_) => return candidates,
+        Verb::Debug => return options(0, &["damage"]),
+        Verb::Info => {
+            if let Some(rest) = stats_argument(args) {
+                let start = args.len() - rest.len();
+                if cursor >= start {
+                    return viewports(start..args.len()).collect();
+                }
+            }
+            if "stats".starts_with(args[..cursor].trim_start()) {
+                let word = args.trim_start();
+                let start = args.len() - word.len();
+                let len = word.find(char::is_whitespace).unwrap_or(word.len());
+                candidates.push(keyword(start..start + len, "stats", false));
+            }
         }
+        Verb::Resize | Verb::Place | Verb::Blur | Verb::Priority => {
+            let (search, value) = target_and_value(verb, args);
+            target = search;
+            if let Some(start) = value
+                && cursor > target.len()
+            {
+                if start == target.len() {
+                    return candidates;
+                }
+                return match verb {
+                    Verb::Blur => blur_options(start.min(cursor)),
+                    Verb::Priority => options(start.min(cursor), &["auto"]),
+                    _ => candidates,
+                };
+            }
+            if verb == Verb::Priority {
+                if cursor <= target.len() {
+                    candidates.extend(viewports(0..target.len()));
+                }
+                if target.trim_start().starts_with("viewport:") {
+                    return candidates;
+                }
+            }
+            if verb == Verb::Blur && target == args {
+                candidates = blur_options(0);
+            }
+        }
+        _ => {}
+    }
+    candidates.extend(complete_ranked(target, cursor, &state.windows, recent));
+    candidates
+}
+
+// Only a complete target can start value completion. A partial search
+// still preserves valid trailing arguments when replacing its target.
+fn target_and_value(verb: Verb, args: &str) -> (&str, Option<usize>) {
+    let mut parser = Parser::new(args);
+    let viewport = verb == Verb::Priority
+        && args
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word == "viewport" || word.starts_with("viewport:"));
+    if viewport {
+        parser.ws();
+        parser.take_while(|c| !c.is_whitespace());
+    }
+    if viewport || parser.window().is_ok() {
+        let target = &args[..parser.i];
+        parser.ws();
+        return (target, Some(parser.i));
     }
     let mut target = args;
-    let blur_options = |start: usize| {
-        let prefix = args[start..cursor].trim_start();
-        if let Some(super::BlurMode::Radius(px)) =
-            super::blur_mode(prefix.strip_suffix('p').unwrap_or(prefix))
-        {
-            options(start, &[&format!("{px}px")])
-        } else {
-            options(start, &["on", "off", "auto"])
-        }
-    };
-    if matches!(command, "resize" | "place" | "blur" | "priority") {
-        let mut parser = super::Parser::new(args);
-        let viewport = command == "priority"
-            && args
-                .split_whitespace()
-                .next()
-                .is_some_and(|word| word == "viewport" || word.starts_with("viewport:"));
-        if viewport {
-            parser.ws();
-            parser.take_while(|c| !c.is_whitespace());
-        }
-        if viewport || parser.window().is_ok() {
-            target = &args[..parser.i];
-            if cursor > parser.i {
-                parser.ws();
-                if parser.i == target.len() {
-                    return Vec::new();
-                }
-                let start = parser.i.min(cursor);
-                match command {
-                    "blur" => return blur_options(start),
-                    "priority" => return options(start, &["auto"]),
-                    _ => return Vec::new(),
-                }
-            }
-        } else {
-            // Keep trailing arguments when completing a partial window search.
-            let count = if matches!(command, "resize" | "place") {
-                2
-            } else {
-                1
-            };
-            for _ in 0..count {
-                let Some((prefix, suffix)) = target.trim_end().rsplit_once(char::is_whitespace)
-                else {
-                    break;
-                };
-                let argument = match command {
-                    "place" => suffix.parse::<i64>().is_ok(),
-                    "blur" => super::blur_mode(suffix).is_some(),
-                    "priority" => suffix == "auto" || suffix.parse::<i32>().is_ok(),
-                    _ => super::Length::parse(suffix).is_ok(),
-                };
-                if prefix.trim().is_empty() || !argument {
-                    break;
-                }
-                target = prefix.trim_end();
-            }
-        }
-    }
-    let mut candidates = if command == "priority" && target.trim_start().starts_with("viewport:") {
-        Vec::new()
+    let count = if matches!(verb, Verb::Resize | Verb::Place) {
+        2
     } else {
-        complete_ranked(target, cursor, &state.windows, recent)
+        1
     };
-    for candidate in &mut candidates {
-        candidate.range.start += offset;
-        candidate.range.end += offset;
+    for _ in 0..count {
+        let Some((prefix, suffix)) = target.trim_end().rsplit_once(char::is_whitespace) else {
+            break;
+        };
+        let argument = match verb {
+            Verb::Place => suffix.parse::<i64>().is_ok(),
+            Verb::Blur => blur_mode(suffix).is_some(),
+            Verb::Priority => suffix == "auto" || suffix.parse::<i32>().is_ok(),
+            _ => super::Length::parse(suffix).is_ok(),
+        };
+        if prefix.trim().is_empty() || !argument {
+            break;
+        }
+        target = prefix.trim_end();
     }
-    if command == "priority" && cursor <= target.len() {
-        candidates.splice(..0, viewports(0, target.len()));
-    }
-    if command == "info" && "stats".starts_with(args[..cursor].trim_start()) {
-        let word = args.trim_start();
-        let start = input.len() - word.len();
-        let len = word.find(char::is_whitespace).unwrap_or(word.len());
-        candidates.insert(
-            0,
-            Candidate {
-                range: start..start + len,
-                label: "stats".into(),
-                reference: "stats".into(),
-                id: 0,
-            },
-        );
-    }
-    if command == "blur" && target == args {
-        candidates.splice(..0, blur_options(0));
-    }
-    candidates
+    (target, None)
 }
 
 /// Complete one expression leaf. Recent IDs are ordered most-recent first.
@@ -212,17 +220,7 @@ pub fn complete_ranked(
         .into_iter()
         .filter(|f| !raw.is_empty() && f.starts_with(&prefix))
     {
-        let label = format!("{field}:");
-        candidates.push((
-            0,
-            0,
-            Candidate {
-                range: token.clone(),
-                reference: label.clone(),
-                label,
-                id: 0,
-            },
-        ));
+        candidates.push((0, 0, keyword(token.clone(), format!("{field}:"), false)));
     }
     let selected = referenced_ids(input, &range);
     let filters: Vec<_> = tokens

@@ -9,7 +9,7 @@ type Update = Rc<dyn Fn(Edit) -> Result<Preferences, String>>;
 pub(super) struct Draft {
     base: Signal<Option<Rc<Preferences>>>,
     pub palette: Memo<Option<Palette>>,
-    pub values: Signal<Option<Rc<Preferences>>>,
+    values: Signal<Option<Rc<Preferences>>>,
     pub defaults: Signal<Rc<Preferences>>,
     pub message: Signal<String>,
     pub failed: Signal<bool>,
@@ -83,6 +83,14 @@ impl Draft {
         })
     }
 
+    pub fn loaded(self) -> bool {
+        self.values.with(Option::is_some)
+    }
+
+    pub fn snapshot(self) -> Rc<Preferences> {
+        self.values.get_untracked().expect("loaded settings")
+    }
+
     pub fn get(self) -> Rc<Preferences> {
         self.values.get().expect("loaded settings")
     }
@@ -108,9 +116,25 @@ impl Draft {
     }
 
     pub fn change(self, update: impl FnOnce(&mut Preferences)) {
-        let mut next = self.values.get_untracked().expect("loaded settings");
+        let mut next = self.snapshot();
         update(Rc::make_mut(&mut next));
-        if self.values.with(|v| v.as_ref() == Some(&next)) {
+        self.publish(next);
+    }
+
+    // Edits such as renaming a shortcut can fail after removing the old key.
+    // The draft and its save timer must only see the complete, accepted edit.
+    pub fn try_change(
+        self,
+        update: impl FnOnce(&mut Preferences) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut next = self.snapshot();
+        update(Rc::make_mut(&mut next))?;
+        self.publish(next);
+        Ok(())
+    }
+
+    fn publish(self, next: Rc<Preferences>) {
+        if self.snapshot() == next {
             return;
         }
         self.message
@@ -224,4 +248,25 @@ fn watch(path: &Path, state: Draft) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     Ok(())
+}
+
+#[test]
+fn a_trial_is_isolated_from_live_saves_and_can_be_cancelled() {
+    let (_, owner) = create_root(|| {
+        let live = Draft::new(
+            Preferences::default(),
+            |change| {
+                assert!(change.is_none(), "a cancelled trial must not write to disk");
+                Ok(Preferences::default())
+            },
+            None,
+        );
+        let trial = live.stage();
+        trial.change(|p| p.client_scheduling = axial_config::ClientScheduling::Hybrid);
+        assert!(live.save());
+        trial.reset();
+        assert_eq!(trial.get(), live.get());
+        assert!(trial.save());
+    });
+    owner.dispose();
 }

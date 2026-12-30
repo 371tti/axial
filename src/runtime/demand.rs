@@ -92,7 +92,43 @@ fn shared(
 pub(super) struct Prepared {
     pub layout: Layout,
     pub layout_time: Option<Duration>,
-    pub draw: Option<(DrawList, Option<Duration>)>,
+    draw: Option<(DrawList, Option<Duration>)>,
+}
+
+impl Prepared {
+    pub fn inspect(&self, csv: &mut Trace, viewport: usize) -> Result<()> {
+        let list = self.draw.as_ref().and_then(|(_, time)| *time);
+        if self.layout_time.is_some() || list.is_some() {
+            csv.inspect(viewport, self.layout_time, list)?;
+        }
+        Ok(())
+    }
+
+    // A pointer refresh can dispatch Wayland work between demand and submission.
+    // Only reuse a clean list with the exact cursor policy of the selected copy.
+    pub fn take_list<W: WindowManager<crate::Snapshot>>(
+        &mut self,
+        rt: &Runtime<W>,
+        id: usize,
+        cursor: bool,
+        lock: Option<usize>,
+        now: Instant,
+    ) -> Result<(DrawList, Option<Duration>)> {
+        if lock.is_none()
+            && rt.desktop.dirty.is_empty()
+            && let Some(cached) = self
+                .draw
+                .take_if(|(list, _)| list.cursor_start.is_some() == cursor)
+        {
+            return Ok(cached);
+        }
+        let start = rt.renderer.timing().map(|_| Instant::now());
+        let list = match lock {
+            Some(i) => rt.draw_lock(i),
+            None => rt.draw_viewport(&self.layout, id, cursor, now)?,
+        };
+        Ok((list, start.map(|s| s.elapsed())))
+    }
 }
 
 pub(super) type Plans = HashMap<usize, Prepared>;
@@ -192,14 +228,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             if !changed && !output.is_some_and(|i| screens[i].dirty) {
                 let plan = plans.entry(id).or_insert_with(|| self.prepare(id, now));
                 if !plan.layout.next_frame {
+                    // Inspection time includes choosing cursors and comparing the scene.
                     let start = self.renderer.timing().map(|_| Instant::now());
                     let cursor = output.is_some()
                         || self.controls.pending(source)
                         || self.control.captures_cursors(source);
                     let list = self.draw_viewport(&plan.layout, id, cursor, now)?;
-                    let unchanged = !list.next_frame
-                        && !list.cursor_animation
-                        && matches(&list, self.stats_overlay);
+                    let unchanged = !list.animated() && matches(&list, self.stats_overlay);
                     plan.draw = Some((list, start.map(|s| s.elapsed())));
                     if unchanged {
                         continue;

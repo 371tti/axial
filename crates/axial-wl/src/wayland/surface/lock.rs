@@ -3,6 +3,7 @@ use super::{
     BufferUpdate, Changes, ProtocolState, SurfaceInfo, WaylandControl, WlEvent, WlSurface,
     with_states,
 };
+use crate::wayland::{CaptureSource, output::connected};
 use smithay::{
     reexports::{
         wayland_protocols::ext::session_lock::v1::server::{
@@ -72,7 +73,9 @@ impl Dispatch<Manager, ()> for ProtocolState {
             covered: HashSet::new(),
             surfaces: HashMap::new(),
         });
-        state.lock_outputs(true);
+        for i in 0..state.outputs.len() {
+            state.stop_source(CaptureSource::Physical(i));
+        }
         state.events.push_back(WlEvent::LockChanged);
     }
 }
@@ -98,7 +101,7 @@ impl Dispatch<Lock, ()> for ProtocolState {
                     return;
                 }
                 state.lock = None;
-                state.lock_outputs(false);
+                state.publish_physical_captures();
                 state.events.push_back(WlEvent::LockChanged);
             }
             lock::Request::Destroy => {
@@ -113,7 +116,9 @@ impl Dispatch<Lock, ()> for ProtocolState {
             } => {
                 let role = init.init(id, ());
                 let Some(session) = active else { return };
-                let Some(index) = state.outputs.iter().position(|o| o.owns(&output)) else {
+                let Some((index, monitor)) =
+                    connected(&state.outputs).find(|(_, o)| o.owns(&output))
+                else {
                     return;
                 };
                 if session.surfaces.contains_key(&index) {
@@ -139,7 +144,7 @@ impl Dispatch<Lock, ()> for ProtocolState {
                     );
                     return;
                 }
-                let size = super::super::layout::logical_size(&state.outputs[index]);
+                let size = super::super::layout::logical_size(monitor);
                 let size = [size.w as u32, size.h as u32];
                 let serial = SERIAL_COUNTER.next_serial().into();
                 role.configure(serial, size[0], size[1]);
@@ -248,12 +253,7 @@ impl WaylandControl {
     pub fn confirm_lock(&mut self) {
         if let Some(session) = &mut self.state.lock
             && !session.confirmed
-            && self
-                .state
-                .output_globals
-                .iter()
-                .enumerate()
-                .all(|(i, g)| g.is_none() || session.covered.contains(&i))
+            && connected(&self.state.outputs).all(|(i, _)| session.covered.contains(&i))
         {
             session.confirmed = true;
             session.owner.locked();

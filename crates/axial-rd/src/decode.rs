@@ -1,7 +1,7 @@
 use crate::{
     av1::header,
-    codec::{CAPACITY, Codec, Mode, transition},
-    gpu::Gpu,
+    codec::{CAPACITY, Codec},
+    gpu::{KEEP_OWNER, Mode},
 };
 use anyhow::{Result, ensure};
 use ash::{
@@ -11,24 +11,23 @@ use ash::{
 
 pub struct Decoder {
     api: khr::video_decode_queue::Device,
-    pub(crate) gpu: Gpu,
     pub(crate) video: Codec,
 }
 impl Decoder {
-    pub(crate) fn new(gpu: Gpu, video: Codec) -> Self {
-        let api = khr::video_decode_queue::Device::load(&gpu.instance.api, &gpu);
-        Self { api, gpu, video }
+    pub(crate) fn new(video: Codec) -> Self {
+        let gpu = &video.gpu;
+        let api = khr::video_decode_queue::Device::load(&gpu.instance.api, gpu);
+        Self { api, video }
     }
 
     pub fn check() -> Result<()> {
-        let mut g = Gpu::new(false, None, None)?;
-        Codec::new(&mut g, Mode::Decode, [640, 480])?;
+        Codec::new(Mode::Decode(None), [640, 480])?;
         Ok(())
     }
     pub(crate) fn decode(&mut self, data: &[u8]) -> Result<(vk::CommandBuffer, bool)> {
         let h = header(data)?;
-        let g = &self.gpu;
         let v = &mut self.video;
+        let g = &v.gpu;
         let range = (data.len() as u64).next_multiple_of(v.align);
         ensure!(range <= CAPACITY, "AV1 bitstream too large");
         unsafe {
@@ -41,20 +40,11 @@ impl Decoder {
             g.unmap_memory(v.memory);
         }
         let cmd = g.begin(g.codec)?;
-        let family = vk::QUEUE_FAMILY_IGNORED;
         let dst = vk::ImageLayout::VIDEO_DECODE_DPB_KHR;
         let target = usize::from(h.inter);
         ensure!(!v.first || !h.inter, "missing AV1 keyframe");
         let image = v.dpb_images[target];
-        transition(
-            g,
-            cmd,
-            image,
-            vk::ImageLayout::UNDEFINED,
-            dst,
-            family,
-            family,
-        );
+        g.transition(cmd, image, vk::ImageLayout::UNDEFINED, dst, KEEP_OWNER);
         let geometry = crate::codec::Tile::new(v.size);
         let tile = geometry.info();
         let mut quant: StdVideoAV1Quantization = unsafe { std::mem::zeroed() };
@@ -152,11 +142,10 @@ impl Decoder {
             sampled
         };
         let cmd = g.begin(g.work)?;
-        transition(g, cmd, image, dst, next, family, family);
+        g.transition(cmd, image, dst, next, KEEP_OWNER);
         if let Some(copy) = v.sample_copy {
             let target = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-            let barrier = |old, new| transition(g, cmd, copy, old, new, family, family);
-            barrier(vk::ImageLayout::UNDEFINED, target);
+            g.transition(cmd, copy, vk::ImageLayout::UNDEFINED, target, KEEP_OWNER);
             let regions = v.planes().map(|plane| {
                 vk::ImageCopy::default()
                     .src_subresource(plane.image_subresource)
@@ -164,21 +153,21 @@ impl Decoder {
                     .extent(plane.image_extent)
             });
             unsafe { g.cmd_copy_image(cmd, image, next, copy, target, &regions) };
-            barrier(target, sampled);
+            g.transition(cmd, copy, target, sampled, KEEP_OWNER);
         } else {
             g.bind_planes(&v.planes[target]);
         }
         g.convert(v.size, v.size);
         if !h.inter && g.probe_pipeline == vk::Pipeline::null() {
-            transition(g, cmd, image, next, dst, family, family);
+            g.transition(cmd, image, next, dst, KEEP_OWNER);
         }
         v.first = false;
         Ok((cmd, !h.inter))
     }
 
     pub fn probe(size: [u32; 2], data: &[u8]) -> Result<()> {
-        let mut gpu = Gpu::new(false, None, None)?;
-        let video = Codec::new(&mut gpu, Mode::Probe, size)?;
+        let mut video = Codec::new(Mode::Probe, size)?;
+        let gpu = &mut video.gpu;
         gpu.probe_pipeline =
             gpu.compute_pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/summarize.spv")))?;
         type Report = [u32; 4];
@@ -193,9 +182,9 @@ impl Decoder {
                 .usage(vk::BufferUsageFlags::TRANSFER_DST),
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
-        let mut d = Self::new(gpu, video);
+        let mut d = Self::new(video);
         let (cmd, _) = d.decode(data)?;
-        let g = &d.gpu;
+        let g = &d.video.gpu;
 
         g.work_barrier(
             vk::AccessFlags2::SHADER_WRITE,

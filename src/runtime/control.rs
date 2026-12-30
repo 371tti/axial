@@ -1,16 +1,7 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
-use crate::desktop::Damage;
-use crate::{
-    desktop::{ViewStyle, ViewportIcon},
-    draw::{Cursor, CursorMotion, DrawList},
-};
-use std::{
-    collections::HashSet,
-    os::unix::fs::MetadataExt,
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use crate::desktop::{Damage, ViewStyle, ViewportIcon};
+use std::{collections::HashSet, os::unix::fs::MetadataExt, sync::mpsc, time::Duration};
 
 use axial_management::control::{self, CameraCommand, ViewportInfo, valid_name};
 use axial_renderer::TextureRef;
@@ -25,10 +16,11 @@ use smithay::{
 use std::os::fd::OwnedFd;
 
 use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
-use crate::{Layout, Result};
+use crate::Result;
 use axial_config::PhysicalSeat;
-use axial_core::{Camera, Event, WindowId};
+use axial_core::{Event, WindowId};
 
+mod pointers;
 mod socket;
 
 enum Request {
@@ -500,8 +492,8 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         for pos in 1..self.physical_seats.len() {
             let i = self.physical_seats[pos];
             if !slots.contains(&i) {
-                self.on_physical_seat(i, |rt| {
-                    rt.release_seat(i)?;
+                self.with_seat(i, |rt| -> Result<()> {
+                    rt.release_seat()?;
                     rt.end_route(i, RouteChange::ReturnSeat);
                     Ok(())
                 })?;
@@ -517,7 +509,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             if added {
                 self.connect_input_method(*i);
-                self.on_physical_seat(*i, |rt| {
+                self.with_seat(*i, |rt| {
                     rt.refresh_focus();
                     rt.repoint(Clock::<Monotonic>::new().now().as_millis())
                 })?;
@@ -700,27 +692,24 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     pub(super) fn clear_window_focus(&mut self, id: WindowId) -> Result<()> {
-        let selected = self.control.selected_seat();
         for index in 0..self.inputs.len() {
             if self.inputs[index].window == Some(id) {
                 self.inputs[index].window = None;
-                self.control.select_seat(index);
-                self.refresh_focus();
-                self.update(Event::FocusLost)?;
+                self.with_seat(index, |rt| {
+                    rt.refresh_focus();
+                    rt.update(Event::FocusLost)
+                })?;
             }
         }
-        self.control.select_seat(selected);
         Ok(())
     }
 
     pub(super) fn refresh_all_focus(&mut self) {
         for index in 0..self.inputs.len() {
             if index == 0 || self.controls.seats[index].viewport.is_some() {
-                self.control.select_seat(index);
-                self.refresh_focus();
+                self.with_seat(index, Self::refresh_focus);
             }
         }
-        self.control.select_seat(0);
     }
 
     // Camera changes alone must not cancel composition in a focused field.
@@ -746,276 +735,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     .then(|| root.clone())
             });
         self.set_focus(target);
-    }
-
-    pub(super) fn seat_viewport(&self, index: usize) -> usize {
-        if index == 0 {
-            self.desktop.active
-        } else {
-            self.controls.seats[index]
-                .viewport
-                .expect("input requires an assigned viewport")
-        }
-    }
-
-    pub(crate) fn input_target(&self) -> (usize, [f64; 2]) {
-        self.seat_target(self.control.selected_seat())
-    }
-
-    fn seat_target(&self, index: usize) -> (usize, [f64; 2]) {
-        let pointer = if index == 0 {
-            self.desktop.pointer
-        } else {
-            self.controls.seats[index].pointer
-        };
-        (self.seat_viewport(index), pointer)
-    }
-
-    pub(super) fn draw_lock(&self, output: usize) -> DrawList {
-        let id = self.desktop.outputs[output].viewport;
-        let pointers = self.physical_seats.iter().copied().filter_map(|index| {
-            let (viewport, pointer) = self.seat_target(index);
-            (viewport == id).then_some(pointer)
-        });
-        self.desktop
-            .draw_lock(self.control.lock_surface(output), pointers)
-    }
-
-    pub(crate) fn set_pointer(&mut self, position: [f64; 2]) {
-        let index = self.control.selected_seat();
-        let pointer = if index == 0 {
-            &mut self.desktop.pointer
-        } else {
-            &mut self.controls.seats[index].pointer
-        };
-        if *pointer != position {
-            self.desktop.dirty |= Damage::CURSOR;
-        }
-        *pointer = position;
-    }
-
-    pub(crate) fn render_layout(&self, id: usize, now: Instant) -> Layout {
-        self.wm
-            .layout(&self.desktop.view_for(&self.control, id), now)
-    }
-
-    pub(super) fn sync_decorations(&mut self, now: Instant) {
-        // The selected Seat belongs to the current input dispatch. A frame
-        // can be scheduled later, after that selection has been restored.
-        let others = self
-            .controls
-            .seats
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter_map(|(index, seat)| seat.viewport.map(|v| (index, v)));
-        let focused: Vec<_> = std::iter::once((0, self.desktop.active))
-            .chain(others)
-            .filter_map(|(index, viewport)| {
-                let root = self.control.keyboard_focus_for(index)?;
-                Some((viewport, self.desktop.id(&root)?))
-            })
-            .collect();
-        self.wm.sync_decorations(&focused, now);
-    }
-
-    pub(super) fn update_cursor_motions(&mut self, now: Instant) {
-        CursorMotion::update(
-            &mut self.inputs[0].cursor_motion,
-            self.desktop.active,
-            self.desktop.pointer,
-            now,
-        );
-        for (seat, input) in self.controls.seats.iter().zip(&mut self.inputs).skip(1) {
-            if let Some(id) = seat.viewport {
-                CursorMotion::update(&mut input.cursor_motion, id, seat.pointer, now);
-            } else {
-                input.cursor_motion = None;
-            }
-        }
-    }
-
-    pub(super) fn draw_viewport(
-        &self,
-        layout: &Layout,
-        id: usize,
-        cursor: bool,
-        now: Instant,
-    ) -> Result<DrawList> {
-        let mut moving = false;
-        let camera_for = |source| {
-            self.wm.render_camera(
-                source,
-                now,
-                layout.render_camera,
-                self.desktop.views[&id].size,
-            )
-        };
-        let cursors = cursor
-            .then(|| self.cursors(id, layout.render_camera, now, camera_for, &mut moving, None));
-        let mut list = self
-            .desktop
-            .draw_viewport(layout, id, cursors, camera_for)?;
-        list.next_frame |= layout.next_frame;
-        list.cursor_animation = moving;
-        Ok(list)
-    }
-
-    fn cursors<'a>(
-        &'a self,
-        id: usize,
-        camera: Camera,
-        now: Instant,
-        camera_for: impl Fn(usize) -> (Camera, bool),
-        next_frame: &'a mut bool,
-        capture: Option<usize>,
-    ) -> impl Iterator<Item = Cursor<'a>> {
-        let desktop = &self.desktop;
-        let size = desktop.views[&id].size;
-        let locked = self.control.locked();
-        let seats = &self.controls.seats;
-        let primary = (
-            0,
-            (
-                desktop.active,
-                desktop.pointer,
-                &desktop.cursor,
-                seats.first().and_then(|s| s.tag.as_ref()),
-                self.inputs[0].cursor_motion,
-            ),
-        );
-        let others = seats
-            .iter()
-            .zip(&self.inputs)
-            .enumerate()
-            .skip(1)
-            .filter_map(|(index, (s, input))| {
-                Some((
-                    index,
-                    (
-                        s.viewport?,
-                        s.pointer,
-                        &s.cursor,
-                        s.tag.as_ref(),
-                        input.cursor_motion,
-                    ),
-                ))
-            });
-        // A shared viewport has one image. Give its first seat (seat0 first)
-        // the black pointer, independent of the most recent input event.
-        let sources = std::iter::once(primary).chain(others);
-        let mut local = sources
-            .clone()
-            .filter_map(|(i, (source, ..))| (source == id).then_some(i));
-        let own = local.next();
-        let shared = local.next().is_some();
-        sources.filter_map(move |(i, (source_id, pointer, image, tag, motion))| {
-            if capture.is_some_and(|seat| i != seat)
-                || (locked && desktop.output_for(source_id).is_some())
-                || matches!(image, CursorImageStatus::Hidden)
-            {
-                return None;
-            }
-            let position = if source_id == id {
-                // Keep each pointer fixed while its own camera is animating.
-                pointer
-            } else {
-                // Metadata is event-driven. Interpolation has no final frame to
-                // wake a cursor-only subscriber once input stops.
-                if capture.is_some() {
-                    CursorMotion::project_point(pointer, self.wm.camera(source_id), camera)
-                } else {
-                    let (source, moving) = camera_for(source_id);
-                    let motion =
-                        motion.expect("damage processing samples assigned pointers before drawing");
-                    let (projected, changing) = motion.project(now, source, camera, size);
-                    *next_frame |= moving || changing;
-                    if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
-                        return None;
-                    }
-                    projected
-                }
-            };
-            Some(Cursor {
-                position,
-                image,
-                sprites: if Some(i) == own {
-                    &desktop.local_cursors
-                } else {
-                    &desktop.views[&source_id].style.cursors
-                },
-                tag: tag.filter(|_| shared || source_id != id),
-            })
-        })
-    }
-
-    pub(super) fn capture_pointer(
-        &self,
-        source: CaptureSource,
-        seat: usize,
-        now: Instant,
-    ) -> Result<Option<(axial_wl::CursorImage, DrawList)>> {
-        let desktop = &self.desktop;
-        let sprite = |cursor, size| {
-            let image = desktop.cursor_image(cursor, size)?;
-            if let Some((image, _)) = &image {
-                self.renderer.validate_viewport(image.size)?;
-            }
-            Ok(image)
-        };
-        let id = match source {
-            CaptureSource::Physical(i) => desktop.outputs[i].viewport,
-            CaptureSource::Virtual(id) => id,
-            CaptureSource::Window(window) => {
-                if self.control.locked() {
-                    return Ok(None);
-                }
-                let (id, pointer, image) = if seat == 0 {
-                    (desktop.active, desktop.pointer, &desktop.cursor)
-                } else {
-                    let s = &self.controls.seats[seat];
-                    let Some(id) = s.viewport else {
-                        return Ok(None);
-                    };
-                    (id, s.pointer, &s.cursor)
-                };
-                let layout = self.render_layout(id, now);
-                let Some(target) = desktop.windows().get(&WindowId(window)) else {
-                    return Ok(None);
-                };
-                // Named sprites can straddle an edge. A client-provided
-                // sprite must belong to the captured window.
-                let grab =
-                    matches!(image, CursorImageStatus::Named(_)).then(|| target.wl_surface());
-                let Some(hit) = desktop.hit_on(&layout, grab, None, pointer, id, seat)? else {
-                    return Ok(None);
-                };
-                let Some((position, size)) = desktop.window_pointer(WindowId(window), &hit) else {
-                    return Ok(None);
-                };
-                return sprite(
-                    Cursor {
-                        position,
-                        image,
-                        sprites: &desktop.local_cursors,
-                        tag: None,
-                    },
-                    size,
-                );
-            }
-            CaptureSource::Cursor(_) => unreachable!("a pointer requires a window or viewport"),
-        };
-        let size = desktop.views[&id].size;
-        let camera = self.wm.camera(id);
-        let camera_for = |source| self.wm.render_camera(source, now, camera, size);
-        let mut moving = false;
-        let Some(cursor) = self
-            .cursors(id, camera, now, camera_for, &mut moving, Some(seat))
-            .next()
-        else {
-            return Ok(None);
-        };
-        sprite(cursor, size)
     }
 
     fn request(&mut self, index: usize, command: Command, answer: Answer) -> Result<()> {
@@ -1066,43 +785,43 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             return Ok(());
         }
         let old = seat.viewport;
-        self.control.select_seat(index);
-        let result = self.command(index, command);
-        let viewport = self.controls.seats[index].viewport;
-        if viewport != old {
-            self.end_route(
-                index,
-                if viewport.is_some() {
+        let result = self.with_seat(index, |rt| {
+            let result = rt.command(index, command);
+            let viewport = rt.controls.seats[index].viewport;
+            if viewport != old {
+                let change = if viewport.is_some() {
                     RouteChange::Viewport
                 } else {
                     RouteChange::Reset
-                },
-            );
-        }
-        self.control.select_seat(0);
+                };
+                rt.end_route(index, change);
+            }
+            result
+        });
         respond(answer, result)?;
         self.drain_wayland()
     }
 
     fn disconnect(&mut self, index: usize) -> Result<()> {
-        self.control.select_seat(index);
-        let result = self.release_seat(index);
-        let pooled = self.controls.pool_start.is_some_and(|start| index >= start);
-        self.end_route(
-            index,
-            if pooled {
-                RouteChange::ReturnSeat
-            } else {
-                RouteChange::Reset
-            },
-        );
-        self.control.select_seat(0);
-        result?;
+        self.with_seat(index, |rt| {
+            let result = rt.release_seat();
+            let pooled = rt.controls.pool_start.is_some_and(|start| index >= start);
+            rt.end_route(
+                index,
+                if pooled {
+                    RouteChange::ReturnSeat
+                } else {
+                    RouteChange::Reset
+                },
+            );
+            result
+        })?;
         self.controls.seats[index].connected = false;
         self.drain_wayland()
     }
 
-    fn release_seat(&mut self, index: usize) -> Result<()> {
+    fn release_seat(&mut self) -> Result<()> {
+        let index = self.control.selected_seat();
         let time = Clock::<Monotonic>::new().now().as_millis();
         if index != 0 {
             self.inputs[index].window = None;
@@ -1112,7 +831,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.set_focus(None);
             }
         }
-        self.cancel_input(index, time)?;
+        self.cancel_input(time)?;
         let seat = &mut self.controls.seats[index];
         if index != 0 && seat.owner.take().is_some() {
             self.control.pointer_motion(seat.pointer, None, time, None);
@@ -1261,8 +980,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.desktop.dirty |= Damage::WM;
                 // A shared camera moves the scene under every attached pointer.
                 if self.desktop.active == viewport {
-                    self.control.select_seat(0);
-                    self.repoint(time)?;
+                    self.with_seat(0, |rt| rt.repoint(time))?;
                 }
                 self.repoint_agents(viewport, time)?;
             }
@@ -1319,10 +1037,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             let seat = &mut self.controls.seats[index];
             if seat.viewport == Some(viewport) {
                 seat.pointer = [0, 1].map(|i| seat.pointer[i].min(f64::from(size[i]).next_down()));
-                self.control.select_seat(index);
-                let result = self.repoint(time);
-                self.control.select_seat(0);
-                result?;
+                self.with_seat(index, |rt| rt.repoint(time))?;
             }
         }
         Ok(())

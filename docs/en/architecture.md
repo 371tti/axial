@@ -6,6 +6,8 @@ Axial is a Vulkan-based Wayland compositor that places Windows in one World and 
 
 This document describes the agreed target design. See the [user guide](guide.md) for current usage, [APIs and stability](api.md) and the [Wayland API support table](wayland-api.md) for integrations, and the [task list](../../todo.md#対応順) for implementation order and unfinished work.
 
+[Core and Runtime responsibilities](design/README.md) describes request handling, frame ownership and when each target advances its damage history.
+
 ## Specifications by Area
 
 | Topic | Reference |

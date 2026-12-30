@@ -5,7 +5,7 @@ mod desktop;
 use anyhow::{Context, Result, ensure};
 use axial_rd::protocol::{self as rd, Control, Login, Open, Reply, receive, send};
 use clap::{Parser, Subcommand};
-use quinn::{Connection, Endpoint};
+use quinn::{Connection, Endpoint, SendStream};
 use serde::Deserialize;
 use std::{
     fs, io,
@@ -92,6 +92,14 @@ struct Server {
     config: Config,
 }
 
+// Give the peer a chance to receive the final error before dropping the connection.
+async fn reject(tx: &mut SendStream, message: String) -> Result<()> {
+    send(tx, &Reply::Error(message)).await?;
+    tx.finish()?;
+    let _ = timeout(Duration::from_secs(2), tx.stopped()).await;
+    Ok(())
+}
+
 impl Server {
     async fn session(&self, connection: Connection) -> Result<()> {
         let (mut tx, mut rx) = timeout(Duration::from_secs(90), connection.accept_bi()).await??;
@@ -111,10 +119,7 @@ impl Server {
         .await??;
         if !valid {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            send(&mut tx, &Reply::Error("authentication failed".into())).await?;
-            tx.finish()?;
-            let _ = timeout(Duration::from_secs(2), tx.stopped()).await;
-            return Ok(());
+            return reject(&mut tx, "authentication failed".into()).await;
         }
         drop(permit);
         let views = tokio::task::spawn_blocking(desktop::list).await??;
@@ -130,12 +135,7 @@ impl Server {
         };
         let (config, view, mut seat) = match open.await {
             Ok(session) => session,
-            Err(e) => {
-                send(&mut tx, &Reply::Error(e.to_string())).await?;
-                tx.finish()?;
-                let _ = timeout(Duration::from_secs(2), tx.stopped()).await;
-                return Ok(());
-            }
+            Err(e) => return reject(&mut tx, e.to_string()).await,
         };
         let [width, height] = view.extent;
         send(
@@ -172,17 +172,14 @@ impl Server {
                 }
             }
         };
-        tokio::select! {
-            result=controls=>result,
-            result=stream(&connection,view,config,requests)=>{
-                if let Err(error)=&result{
-                    send(&mut tx,&Reply::Error(format!("{error:#}"))).await?;
-                    tx.finish()?;
-                    let _=timeout(Duration::from_secs(2),tx.stopped()).await;
-                }
-                result
-            }
+        let result = tokio::select! {
+            result = controls => return result,
+            result = stream(&connection, view, config, requests) => result,
+        };
+        if let Err(error) = &result {
+            reject(&mut tx, format!("{error:#}")).await?;
         }
+        result
     }
 }
 

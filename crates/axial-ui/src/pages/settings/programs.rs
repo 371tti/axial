@@ -370,14 +370,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
         "Terminal",
         format_command(&p.terminal),
         &s.terminal,
-        Some(reset(
-            draft,
-            |p, d| p.terminal != d.terminal || p.shortcuts.terminal != d.shortcuts.terminal,
-            |p, d| {
-                p.terminal.clone_from(&d.terminal);
-                p.shortcuts.terminal.clone_from(&d.shortcuts.terminal);
-            },
-        )),
+        Some(reset_fields!(draft, terminal, shortcuts.terminal)),
     ));
     let overridden = s.commands.keys().any(|k| {
         matches!(
@@ -395,24 +388,12 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
             format_command(&s.screenshot_editor)
         },
         "Print Screen",
-        Some(reset(
-            draft,
-            |p, d| p.shortcuts.screenshot_editor != d.shortcuts.screenshot_editor,
-            |p, d| {
-                p.shortcuts
-                    .screenshot_editor
-                    .clone_from(&d.shortcuts.screenshot_editor)
-            },
-        )),
+        Some(reset_fields!(draft, shortcuts.screenshot_editor)),
     ));
     let launch = column(12.).child(add_header(
         "Launch and media keys",
         Item::Command(None),
-        reset(
-            draft,
-            |p, d| p.shortcuts.commands != d.shortcuts.commands,
-            |p, d| p.shortcuts.commands.clone_from(&d.shortcuts.commands),
-        ),
+        reset_fields!(draft, shortcuts.commands),
     ));
     let mut commands = rows();
     for (key, action) in &s.commands {
@@ -447,11 +428,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
     let palette_header = add_header(
         "Command palette",
         Item::Palette(None),
-        reset(
-            draft,
-            |p, d| p.shortcuts.wmc != d.shortcuts.wmc,
-            |p, d| p.shortcuts.wmc.clone_from(&d.shortcuts.wmc),
-        ),
+        reset_fields!(draft, shortcuts.wmc),
     );
     let mut palette = rows();
     for (key, initial) in &s.wmc {
@@ -493,7 +470,7 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
 
 fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
     let item = selected.get_untracked().expect("open dialog");
-    let original = draft.values.get_untracked().expect("loaded settings");
+    let original = draft.snapshot();
     let s = &original.shortcuts;
     let mut initial = Action::Launch;
     let mut media = Media::VolumeUp;
@@ -613,54 +590,26 @@ fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
         }
     }));
     let can_remove = item.key().is_some() || matches!(item, Item::App(_, Some(_)));
-    let finish = Rc::new(move |remove: bool| {
-        if draft.get() != original {
-            error.set("Settings changed. Cancel and reopen this entry.".into());
-            return;
-        }
-        let mut next = (*original).clone();
-        if remove {
-            item.remove(&mut next);
-        } else if let Err(e) = item.apply(
-            &mut next,
-            &key.get(),
-            &command.get(),
-            action.get(),
-            media.get(),
-        ) {
-            error.set(e);
-            return;
-        }
-        draft.change(|p| *p = next);
-        selected.set(None);
-    });
-    let mut actions = row().gap(8_f32);
-    if can_remove {
-        let finish = finish.clone();
-        actions = actions.child(
-            text_button("Remove")
-                .dyn_style(|s| s.text_color(color_scheme().error))
-                .on_click(move |_| finish(true)),
-        );
-    }
-    body.child(
-        div()
-            .text_size(13_f32)
-            .dyn_style(|s| s.text_color(color_scheme().error))
-            .child(text(move || error.get())),
-    )
-    .child(
-        actions
-            .child(div().flex_1())
-            .child(text_button("Cancel").on_click(move |_| selected.set(None)))
-            .child(
-                styled_button(
-                    "Apply",
-                    ButtonStyle::filled().disabled_when(move || recording.get()),
-                )
-                .on_click(move |_| finish(false)),
-            ),
-    )
+    body.children(editor_actions(
+        draft,
+        error,
+        styled_button(
+            "Apply",
+            ButtonStyle::filled().disabled_when(move || recording.get()),
+        ),
+        can_remove,
+        move || selected.set(None),
+        move |p, remove| {
+            if p != original.as_ref() {
+                return Err("Settings changed. Cancel and reopen this entry.".into());
+            }
+            if remove {
+                item.remove(p);
+                return Ok(());
+            }
+            item.apply(p, &key.get(), &command.get(), action.get(), media.get())
+        },
+    ))
 }
 
 fn presets(item: &Item) -> Vec<(&'static str, &'static str)> {
@@ -759,6 +708,36 @@ fn suggestions(command: Signal<String>, absolute: bool) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_rename_keeps_the_previous_shortcut() {
+        let (_, owner) = create_root(|| {
+            let draft = Draft::new(
+                Preferences::default(),
+                |change| {
+                    assert!(change.is_none(), "rejected edits must not be saved");
+                    Ok(Preferences::default())
+                },
+                None,
+            );
+            let before = draft.snapshot();
+            let old = before.shortcuts.commands.keys().next().expect("launcher");
+            let item = Item::Command(Some(old.clone()));
+            let result = draft.try_change(|p| {
+                item.apply(
+                    p,
+                    "Mod+E",
+                    "editor 'unfinished",
+                    Action::Launch,
+                    Media::Play,
+                )
+            });
+            assert!(result.is_err());
+            assert_eq!(draft.get(), before);
+            assert!(draft.save());
+        });
+        owner.dispose();
+    }
 
     #[test]
     fn editing_a_command_preserves_literal_arguments() {

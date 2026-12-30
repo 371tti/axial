@@ -238,7 +238,7 @@ Use observe({"source":"shared"}) to see the host-selected display. Shared IDs ar
         let result = tokio::select! {
             result = call => result.unwrap_or_else(|| {
                 let reason = "viewport unavailable; restart axial-mcp";
-                if act { desktop::action_error(0, 0, reason) } else { desktop::error(reason) }
+                if act { actions::error(0, 0, reason) } else { desktop::error(reason) }
             }),
             _ = context.ct.cancelled() => desktop::error("cancelled"),
         };

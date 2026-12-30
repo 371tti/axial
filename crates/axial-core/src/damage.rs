@@ -53,10 +53,11 @@ pub struct Composition {
 pub struct Changes<'a> {
     item_count: usize,
     scene: &'a Composition,
+    // A cursor-free capture borrows the same history but omits its cursor layer.
+    include_cursors: bool,
     extent: [u32; 2],
     unbounded: Option<Unbounded>,
     damage_rects: usize,
-    revision: Revision,
 }
 
 impl Composition {
@@ -106,17 +107,13 @@ impl Composition {
                 .cursors
                 .update(tail, extent, shader, &Geometry::default(), reset);
         }
-        let revision = Revision {
-            content: self.content.history.revision,
-            cursor: cursors.map(|_| self.cursors.history.revision),
-        };
         Changes {
             item_count: items.len(),
             scene: self,
+            include_cursors: cursors.is_some(),
             extent,
             unbounded,
             damage_rects,
-            revision,
         }
     }
 }
@@ -135,7 +132,12 @@ pub fn blur_input([x, y, w, h]: [f32; 4], radius: u16) -> [f32; 4] {
 
 impl Changes<'_> {
     pub fn revision(&self) -> Revision {
-        self.revision
+        Revision {
+            content: self.scene.content.history.revision,
+            cursor: self
+                .include_cursors
+                .then_some(self.scene.cursors.history.revision),
+        }
     }
 
     pub fn unbounded(&self) -> Option<Unbounded> {
@@ -161,7 +163,7 @@ impl Changes<'_> {
             areas.include(area);
         }
         // Switching cursor mode paints or erases its current footprint.
-        if from.cursor.is_some() != self.revision.cursor.is_some() {
+        if from.cursor.is_some() != self.include_cursors {
             for item in &self.scene.cursors.snapshot {
                 if let Some(area) = bounds(self.extent, item.bounds()) {
                     areas.include(area);

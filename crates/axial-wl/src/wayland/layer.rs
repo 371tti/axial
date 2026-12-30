@@ -62,19 +62,12 @@ impl WlrLayerShellHandler for ProtocolState {
                 .as_ref()
                 .is_none_or(|o| target.owns(o))
                 .then_some(target)
+        } else if let Some(resource) = output.as_ref() {
+            self.desktop_outputs().find(|o| o.owns(resource))
         } else {
             self.outputs
                 .iter()
-                .zip(&self.output_globals)
-                .find(|(o, global)| global.is_some() && output.as_ref().is_none_or(|r| o.owns(r)))
-                .map(|(o, _)| o)
-                .or_else(|| {
-                    output.as_ref().and_then(|resource| {
-                        self.viewport_outputs
-                            .values()
-                            .find_map(|(o, _)| o.owns(resource).then_some(o))
-                    })
-                })
+                .find_map(super::PhysicalOutput::connected)
         }
         .cloned() else {
             surface.send_close();
@@ -181,7 +174,7 @@ impl super::WaylandControl {
         physical: Option<usize>,
     ) -> &smithay::output::Output {
         match physical {
-            Some(id) => &self.state.outputs[id],
+            Some(id) => &self.state.outputs[id].monitor,
             None => &self.state.viewport_outputs[&viewport].0,
         }
     }
