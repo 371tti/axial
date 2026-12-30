@@ -1,45 +1,59 @@
-# 既定キー
+# 既定のショートカットとマウス操作
 
-[English](../../en/reference/keys.md) · [目次](../index.md)
+[目次](../index.md)
 
-`Mod` は左右の Super。変更は [Settings → Shortcuts](../configuration/input.md)、定義は [config.yaml](../../../config.yaml) の `shortcuts` です。
+**Mod** は左右どちらかの Super です。[キーの変更](../configuration/input.md) · [`shortcuts` の設定](config.md#shortcuts) · [既定の YAML](../../../config.yaml)
 
-| 押し続けるキー | 矢印 | マウス移動 |
+## カメラとウィンドウ
+
+[操作するウィンドウ](../controls/windows.md)を左クリックします。指定の修飾キーだけを押し、マウスのボタンは押しません。
+
+| 押し続けるキー | ← ↑ ↓ → | マウス移動 |
 |---|---|---|
-| Mod | 1マス移動 | カメラを動かす |
-| Mod + Shift | 次の境界まで移動 | — |
-| Mod + Ctrl | 窓と一緒に移動 | 窓と一緒に移動 |
-| Mod + Ctrl + Shift | [Swap](../controls/swap.md) | — |
-| Mod + Alt | 1マス伸縮 | マス単位で伸縮 |
-| Mod + Alt + Shift | 次の境界まで伸縮 | — |
-| Mod + Ctrl + Alt | 方向で選択 | 移動と伸縮 |
-| Mod + Ctrl + Alt + Shift | 完全に隠れた窓を飛ばして選択 | — |
+| Mod | カメラを 1 マス移動します。 | カメラを移動します。 |
+| Mod + Shift | 次の境界までカメラを移動します。 | — |
+| Mod + Ctrl | 窓とカメラを 1 マス移動します。 | 窓とカメラを移動します。 |
+| Mod + Ctrl + Shift | 隣まで移動、[Swap](../controls/swap.md)、角合わせのいずれかを行います。 | — |
+| Mod + Alt | 次の格子線まで伸縮します。 | マス単位で伸縮します。 |
+| Mod + Alt + Shift | 次の境界まで伸縮します。 | — |
+| Mod + Ctrl + Alt | 方向を指定してフォーカスを移します。 | カメラと一緒に窓を運びながら伸縮します。 |
+| Mod + Ctrl + Alt + Shift | 完全に隠れた窓を飛ばして選びます。 | — |
+
+- **Mod** を押すと既定では 90% に縮小します。Shift を含まない 4 通りの操作では縦ホイールでもズームできます。**Mod + PageUp / Mod + PageDown** で画面中央を基準に拡大・縮小します。**Mod + 0** は位置だけを原点に戻します。同じ Viewport で最後の Seat が Mod を離すと等倍に戻ります。
+- 対応アプリでは、Mod を押さずにタイトルバーを**ドラッグ**して移動し、辺や角をドラッグしてリサイズできます。この間はズームできません。辺の伸縮と Swap は通常表示の窓が対象です。
+- **長押し** で表の矢印操作、ズームキー、音量の増減を繰り返します。縦と横は独立し、同じ軸では後から押した方向が優先されます。[`keyboard.repeat_rate`](config.md#keyboard) が 0 なら繰り返しません。
+
+## 起動・表示・終了
 
 | キー | 動作 |
 |---|---|
-| Mod + ホイール、Mod + PageUp / Mod + PageDown | 中央を拡大 / 縮小。Mod を離すと等倍 |
-| Mod + 0 | 原点、等倍 |
-| Mod + Enter / Home + Enter | Alacritty / `terminal`（Konsole） |
-| Mod + F | グリッドいっぱいにリサイズ |
-| Mod + H / Mod + Tab | 最小化 / 復元 |
-| Mod + Q | 終了要求。[長押しで強制終了](../controls/windows.md) |
-| Mod + /、Mod + M、Mod + C | [WMC](../controls/wmc.md) を空欄、`move `、`call ` で開く |
-| Mod + F6 | 共有キーボードを次の Seat へ |
-| PrintScreen | [PNG 保存](../integrations/sharing.md)（grim） |
-| Ctrl + Alt + F1〜F12 | 物理キーボードから VT 切り替え |
-| Ctrl + Alt + Esc | 手元ではログアウト。RD クライアントでは接続を保って手元に戻る |
+| Mod + Enter / Home + Enter | Alacritty / `terminal`（既定は Konsole）を起動します。 |
+| Mod + /、Mod + M、Mod + C | [WMC](../controls/wmc.md) をそれぞれ空欄、`move `、`call ` で開きます。 |
+| Mod + F | 最大化・全画面を解除し、通常の窓として画面のグリッドいっぱいに広げます。 |
+| Mod + H / Mod + Tab | H で最小化し、Tab で全 Seat を通じて最後に隠した窓を今の画面に戻します。 |
+| Mod + Q | 終了を要求します。警告後も 5 秒間押し続けると[強制終了](../controls/windows.md)を試みます。通知失敗時や、キーを離したりフォーカスが外れたりした場合は中止します。 |
+| Mod + F6 | [共有キーボード](../configuration/input.md)で押して離し、割り当て順に次の Seat へ切り替えます。 |
+| PrintScreen | 操作中の Viewport を grim で[PNG 保存](../integrations/sharing.md)します。 |
+| 音量上下 / ミュート / マイクミュート | 音量を 5% ずつ変更するか、出力やマイクの消音を切り替えます。 |
+| 再生・一時停止・停止・前曲・次曲 | [メディアキー](../configuration/programs.md)で MPRIS プレーヤーを操作します。 |
+| Ctrl + Alt + F1〜F12 | 物理キーボードから VT を切り替えます。 |
+| Ctrl + Alt + Esc | 手元ではログアウトします。[RD クライアント](../integrations/rd.md)では接続を保って手元に戻ります。 |
+
+アプリがショートカットを抑止している間も、物理キーボードから VT を切り替えられます。この間にログアウトするには、作業を保存し、物理キーボードで **Ctrl + Alt + Shift + Esc** を押します。
+
+[`shortcuts.commands`](../configuration/programs.md) と `shortcuts.wmc` はそれぞれ指定した一覧で既定の割り当てを置き換えます。[DMS の設定例](../../../examples/dms.yaml)では **Mod + Space** でランチャー、**Mod + V** でクリップボード履歴を開けます。
 
 ## パレット内
 
 | キー | 動作 |
 |---|---|
-| Tab / Shift + Tab | 次 / 前を補完 |
-| ↓ / ↑ | 候補を選択。空欄の ↑ は履歴へ |
-| Enter | 選択中なら補完、通常は確定、詳細表示なら更新 |
-| Esc | 選択解除、詳細から戻る、未確定のまま閉じる |
-| Ctrl + P / Ctrl + N | 古い / 新しい履歴。最新の次は下書き |
+| Tab / Shift + Tab | 次 / 前の候補を補完します。Tab は選択中の候補を優先します。 |
+| ↓ / ↑ | 候補を選びます。空欄で ↑ を押すと履歴に移ります。履歴の閲覧中や候補がないときは履歴をたどります。 |
+| Enter | 候補の選択中は補完し、詳細表示中は情報を更新します。それ以外は入力を確定します。 |
+| Esc | 候補の選択を解除するか、詳細から入力欄に戻ります。それ以外は確定せずに閉じます。 |
+| Ctrl + P / Ctrl + N | この Seat の古い履歴 / 新しい履歴に移ります。最新の次は下書きに戻ります。 |
+| ← / →、Ctrl + ← / →、Home / End | 1 文字ずつ、1 単語ずつ、または行頭・行末へ移動します。Shift を加えると範囲を選択できます。 |
+| Backspace / Delete | 選択範囲を削除します。未選択なら直前 / 直後の文字を、Ctrl を加えると単語を削除します。 |
 | Ctrl + A、C、X、V、Z、Y | 全選択、コピー、切り取り、貼り付け、元に戻す、やり直す |
-| Ctrl + ← → / Shift + ← → | 単語移動 / 範囲選択 |
-| Home / End | 行頭 / 行末 |
 
 パレット内の割り当ては [wmc.yaml](../../../wmc.yaml) で変更します。

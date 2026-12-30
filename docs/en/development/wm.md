@@ -1,10 +1,10 @@
 # Placement, hit testing and animation
 
-[日本語](../../jp/development/wm.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 At the [WM boundary](../../../crates/axial-wm/src/api.rs), `update` commits the operation. Its `WmResponse` specifies input disposition, redraw demand and ordered actions. Several placement changes can share one redraw while focus and configure actions retain their order. The WM borrows `DesktopView` for the call only.
 
-## Three rectangles for one window
+## Target rectangle, animated frame and window geometry
 
 | Rectangle | Changes on | Used for |
 |---|---|---|
@@ -45,7 +45,7 @@ The [boundary search](../../../crates/axial-wm/src/navigation.rs) determines whi
 
 For example, on a 10 px grid, a 60 px wide A touches two stacked 40 px wide windows. If this column alone completes the perimeter, A moves 40 px right and both neighbors move 60 px left. The next column stays put. Dimensions, relative positions within the group, stacking and focus stay intact.
 
-## When focus moves the camera
+## Camera movement on focus changes
 
 [Directional navigation](../../../crates/axial-wm/src/navigation.rs) considers normal windows centered ahead, including offscreen ones. Prefer positive perpendicular overlap, then compare forward edge distance, perpendicular center distance, stacking order and ID. The variant excluding fully hidden windows tests the union of foreground rectangles without sampling alpha.
 

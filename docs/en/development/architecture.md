@@ -1,43 +1,79 @@
-# State ownership and execution order
+# Compositor architecture
 
-[日本語](../../jp/development/architecture.md) · [Contents](../index.md)
+[Contents](../index.md)
 
-The [runtime](../../../src/runtime.rs) event loop serializes changes to the [world](../concepts/world.md). Input, GPU completion and display flips can progress independently. When adding an operation, identify which state changes and when that change can become final.
+All seats in one Axial session share a [world](../concepts/world.md). The [runtime](../../../src/runtime.rs) event loop applies operations in sequence and schedules rendering per output. A placement change, an application’s image update and presentation on a physical display take effect at different times.
 
 ## Code boundaries
 
-| Component | State and decisions |
+The arrows show direct internal dependencies of the [compositor](../../../Cargo.toml) in a normal build. Names of libraries omit the `axial-` prefix.
+
+```text
+axial    -> wl, wm, renderer, config, core, management
+wl       -> core, management
+wm       -> core, management, config
+renderer -> core
+config   -> management
+```
+
+`core` defines geometry, input and drawing values and computes visibility. `management` defines management commands and layout plans. WL, WM and the renderer have no dependencies on one another. For example, the WM returns a window ID for a focus change. The runtime resolves the current surface, keeping Wayland object lifetimes out of the WM.
+
+| Owner | Authoritative state |
 |---|---|
-| [axial-core](../../../crates/axial-core/src/lib.rs) | Value types for geometry, input and drawing. Computes visibility and damage without Wayland objects or GPU handles. |
-| [axial-wl](wayland.md) | Smithay surface trees, roles, seats, focus, grabs, serials, output publication and DRM/KMS use. |
-| [axial-wm](wm.md) | Window bounds and order, viewport cameras, interactions and animation. Chooses focus targets. WL handles delivery. |
-| [Desktop](../../../src/desktop.rs), Runtime | Map window IDs to surfaces and surfaces to current textures. Track demand and match submissions to presentations. |
-| [axial-renderer](rendering.md) | Textures, pipelines, targets and resources in use by the GPU. No direct calls to WL. |
+| [WL](wayland.md) | Applied surface tree state, focus, grabs and serials per seat, lock owner |
+| [WM](wm.md) | Target bounds and stacking order, camera per viewport, interaction and animation state |
+| [Desktop](../../../src/desktop.rs) | Associations between window IDs and toplevels, surfaces and current textures, outputs and viewports |
+| Runtime | Input routes, render demand per output, pending presentations and captures associated with each submission |
+| [Renderer](rendering.md) | Vulkan targets, pipelines and resources referenced by submitted work |
 
-Consider a [Control](../api/control.md) request while a viewport is being replaced under the same name.
+## Events and queues
 
-1. The [socket](../../../src/runtime/control/socket.rs) checks line length and syntax. The event loop receives a typed request and a reply destination. Disconnect is a separate event.
-2. At [execution](../../../src/runtime/control.rs), check seat assignment, lock state, target ID and publication generation. Reject a stale generation even when the new target has the same name.
-3. The WM borrows the desktop for the call and updates placement. The runtime executes the resulting actions in order and coalesces redraw reasons by output.
-4. Select one [runnable job](frames.md) and build its draw list from current placement and applied surfaces. Retain [resources](buffers.md) until GPU completion and [scanout images](outputs.md) until KMS releases them.
+The [event loop](../../../src/runtime.rs) uses `calloop` to wait for input, connections, completion signals or the next deadline. On wake it applies session and lock changes before processing earlier display and GPU completions. It then updates outputs and settings, selects one runnable [render job](frames.md) and flushes client messages.
 
-[WMC](../reference/wmc.md) shares command definitions across parsing, completion and placement in `axial-management`. Separate [RD](../api/rd.md) and [MCP](../api/mcp.md) processes share capture and input through `axial-desktop`. The RD wire format and video processing live in `axial-rd`.
+| Path | Ordering constraint |
+|---|---|
+| [Wayland and Xwayland](../../../src/runtime/wayland.rs) | The runtime drains `WlEvent` into the desktop, including destruction events generated during the drain, before notifying the WM. Layout sees the whole synchronized tree and excludes windows lost to an import failure. |
+| [Control](../../../src/runtime/control/socket.rs) | Each connection checks syntax, queues a typed request with a reply channel and waits. At [execution](../../../src/runtime/control.rs), targeted input must match the seat assignment, viewport ID and publication generation. A locked session rejects input. Stale input cannot reach a replacement viewport with the same name. |
+| [GPU completion](../../../crates/axial-renderer/src/completion.rs) | A worker waits on the fence, queues the result and then wakes the loop. Checking the queue at the deadline also catches a completion whose wake signal is still pending. |
+
+### Window resize
+
+1. The WM borrows [`DesktopView`](../../../crates/axial-wm/src/api.rs) for one call, reads size limits and updates the target bounds. `WmResponse` carries the input disposition, ordered actions and a redraw flag.
+2. The runtime executes actions such as `Configure` in order. Consecutive changes can share a redraw. An application’s `ack_configure` carries no new pixels, so the updated frame still uses the previous image.
+3. When a commit with a new buffer takes effect, the desktop replaces the image. The next render combines the current frame geometry with that image. A submitted job retains the [previous image](buffers.md) until GPU completion.
+
+## Physical presentation and capture
+
+The [presentation path](../../../src/runtime/presentation.rs) below shows a physical output with a capture attached. One GPU submission can be in flight globally and one page flip per output. Output B can start rendering while A awaits its flip.
+
+```text
+GPU submission        fence          KMS commit          PageFlip
+    |------------------>|--------------->|------------------>|
+    |   GPU in flight   |                |  flip pending     |
+    |                                    |                   +-> presented + capture
+    +-> revoked -> discard at fence       +-> revoked -> retire flip only
+```
+
+If the session locks after the KMS commit but before the page flip, the runtime cancels presentation feedback and capture for that frame. It removes `Presentation` from `Flip` and keeps `Flip` pending. Unlocking immediately cannot restore the old result. Dropping the flip as well could allow a write to an image [KMS](outputs.md) is still scanning out.
 
 ## Previewing and applying settings
 
-[Reload](../../../src/runtime/live.rs) coalesces writes, replacements and SIGHUP, then waits for keys and buttons to be released on every seat. Validation includes startup overrides. Preparation failure preserves running values. Only applied fields advance the comparison baseline. Saving `theme` and `grid` together and saving again leaves `grid` pending restart. See [application timing by field](../reference/config.md).
+[Reload](../../../src/runtime/live.rs) waits for all seats to release keys and buttons, input routes to become idle and GPU work to finish. This keeps a press and its release under the same bindings and avoids replacing live shaders. Only [applied fields](../reference/config.md) advance the baseline for the next reload.
 
-The [settings connection](../../../crates/axial-wl/src/wayland/preview.rs) requires a session configuration file and the `axial-ui` executable identified at startup.
+The [settings interface](../../../crates/axial-wl/src/wayland/preview.rs) allows one preview per session. Only the initiating connection can confirm it before expiry. WL retains the previous output layout and the runtime retains the previous render schedule for cancellation, timeout or disconnect. WL restores the layout if saving fails. A confirmed schedule stays provisional while the editor replaces the file and the compositor reloads it.
 
-- v1 allows one preview per session. WL keeps the previous output layout and the runtime keeps the previous schedule. Only the initiating connection can confirm within 15 seconds. Timeout, cancellation, disconnect, lock or output changes restore the previous state. Pending values stay out of autosave. Confirmation triggers validation, replacement and reload.
-- v2 adds virtual seat notifications and shortcut recording. Recent input and focus must both identify the settings UI on that seat. In v3, `started` announces a ten-second limit and `recording_key` updates the preview. Only `recorded` supplies the final value.
-
-[GlobalShortcuts](../../../src/runtime/portal.rs) registrations come from the portal’s current owner on the private bus. Reply after consent and application. Press fixes the recipient. When multiple seats hold the same action, only the final release ends it.
+[Shortcut recording](../api/protocols.md#axial-settings-v1) selects the seat that most recently interacted with the editor and still has keyboard focus on the same surface. The editor displays `recording_key` events and saves the result from `recorded`.
 
 ## Scope
 
-One rendering GPU and one graphics queue composite all displays and cursors. Direct scanout, hardware overlays and cursors, HDR, ICC color management and automatic recovery after device loss are out of scope. RD runs separately with its own video device and queues. See [Wayland support](../api/wayland.md) and [X11 constraints](xwayland.md).
+One GPU and graphics queue composite all outputs and cursors. Direct scanout, hardware overlays and cursors, HDR, ICC color management and automatic recovery after device loss are outside this design.
 
 ## Session boundaries
 
-The [greeter runtime](../../../src/runtime/greeter.rs) owns the UI and RD child processes. It stops streaming before delivering the first physical key or button and invalidates queued input on VT suspension. Even after UI failure, it waits for submitted work and releases RD and KMS. The user session that greetd starts in another process inherits no world, seats, connections or settings.
+The runtime assigns [client roles](../../../src/runtime/clients.rs) when a Wayland connection opens. It identifies the settings editor by matching the executable’s device number and inode against `axial-ui` at startup. A shell can launch ordinary applications, so only the shell PID and its direct children running registered helpers receive shell privileges.
+
+[GlobalShortcuts](../../../src/runtime/portal.rs) registrations must come from the portal’s current owner on the private bus. A press fixes the recipient. If several seats hold the same action, only the final release ends it.
+
+[RD](../api/rd.md) and [MCP](../api/mcp.md) run in separate processes and request capture and input through `axial-desktop`. The [greeter runtime](../../../src/runtime/greeter.rs) starts its own UI and RD processes and stops streaming before delivering the first physical key or button press. The user session launched by greetd starts with a new world and seats, independent of the greeter’s connections and settings.
+
+[Design principles](principles.md) · [Code map](map.md)

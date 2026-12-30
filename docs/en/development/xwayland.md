@@ -1,10 +1,10 @@
 # Xwayland and the built-in XWM
 
-[日本語](../../jp/development/xwayland.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 With `xwayland: true`, Axial starts one system Xwayland server per session. Direct integration through the [built-in XWM](../../../crates/axial-wl/src/wayland/xwm.rs) is experimental. **X11 sees one display and accepts input from one seat at a time across the entire server.** Apps sharing that server are not isolated.
 
-## Why the X11 display stays fixed
+## Fixed X11 display and coordinate mapping
 
 A private `wl_output` gives Xwayland the primary display’s initial upright size and refresh, with origin (0, 0), scale 1 and normal transform. It requires no extra render target or KMS output. Observing a 4K display from a 1280×720 MCP viewport leaves RandR topology, resolution and focus unchanged. The shell still receives actual window visibility by output.
 

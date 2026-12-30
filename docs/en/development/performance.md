@@ -1,6 +1,6 @@
-# Read frame statistics and compare builds
+# Frame statistics and benchmarks
 
-[日本語](../../jp/development/performance.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Open `info stats` in [WMC](../controls/wmc.md) for lifetime totals followed by roughly one-second intervals. To measure an idle view, open the panel elsewhere and press Tab after `info stats viewport:`.
 
@@ -25,4 +25,4 @@ PageFlip confirms physical presentation. The remote device’s display time is u
 
 Match GPU, driver, quality, Hz and instrumentation. Freeze the build throughout each run. Alternate order and keep missing or failed trials visible. Match the `test` interval after `warmup` to `interval.json` and `trace.csv`. `cpu_ns` covers all Axial threads. Compare CPU time per update as well when counts differ.
 
-Measure energy separately with `--energy nvidia:0`. Meters may overlap, so avoid summing them. [Test API](testing.md) · [Submission and presentation](frames.md) · [Experiments](experiments.md)
+Measure energy separately with `--energy nvidia:0`. Meters may overlap, so avoid summing them. [Test API](testing.md) · [Submission and presentation](frames.md)

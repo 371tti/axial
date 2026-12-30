@@ -1,6 +1,6 @@
 # 配色、動き、ウィンドウの配置
 
-[English](../../en/configuration/appearance.md) · [目次](../index.md)
+[目次](../index.md)
 
 ## 配色と枠
 

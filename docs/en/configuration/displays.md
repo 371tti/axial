@@ -1,13 +1,11 @@
 # Display layout, GPU and scheduling
 
-[日本語](../../jp/configuration/displays.md) · [Contents](../index.md)
+[Contents](../index.md)
 
-In [Settings](settings.md) open **Graphics**. You can choose which display the pointer crosses to independently of the part of the [World](../concepts/world.md) each display shows.
-
-| Goal | Page | Coordinates | Takes effect |
+| Goal | [Settings](settings.md) → Graphics | Coordinates | Takes effect |
 |---|---|---|---|
-| Match the physical layout | Arrange displays | Top left, right and down positive | Save after preview |
-| Set the initial view | GPU and startup → World origin | Bottom left, right and up positive | Next session |
+| Set the physical layout for pointer crossings | Arrange displays | Top left, right and down positive | Save after preview |
+| Set the initial [World](../concepts/world.md) position | GPU and startup → World origin | Bottom left, right and up positive | Next session |
 
 ## Layout and rotation
 
@@ -17,7 +15,7 @@ In [Settings](settings.md) open **Graphics**. You can choose which display the p
 
 Axial stores each output’s layout by name in `$XDG_STATE_HOME/axial/outputs.json` (normally `~/.local/state/axial/outputs.json`). To reset it, move the file aside after quitting Axial. Reconnecting restores saved positions. Select the [shared display](../integrations/sharing.md) again after rotation or reconnection.
 
-External tools can also adjust positions and rotation. This example places a portrait 4K display to the left. Substitute the name from the first command. Keep all screens enabled at scale 1 with current resolutions and rates. An unsupported change rejects the entire layout.
+Use `wlr-randr` to place a portrait 4K display to the left. Substitute the name from the first command. Keep all screens enabled at scale 1 with current resolutions and rates. An unsupported change rejects the entire layout.
 
 ```sh
 wlr-randr

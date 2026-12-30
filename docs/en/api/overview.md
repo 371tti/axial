@@ -1,6 +1,6 @@
-# Choosing an API and checking compatibility
+# API overview and compatibility
 
-[日本語](../../jp/api/overview.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 | Goal | Interface | Access and compatibility |
 |---|---|---|

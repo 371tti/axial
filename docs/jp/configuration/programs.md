@@ -1,10 +1,10 @@
 # アプリ、シェル、リモートアクセス
 
-[English](../../en/configuration/programs.md) · [目次](../index.md)
+[目次](../index.md)
 
 ## アプリと起動キー
 
-[設定画面](settings.md)の **Applications** で行を開きます。**Apply** で確定、**Cancel** または **Esc** で中止、**Remove** で登録を削除します。
+[設定画面](settings.md)の **Applications** で行を開きます。**Apply** で確定し、**Esc** で取り消します。
 
 - **Terminal** で端末と起動キーをまとめて変更できます。既定の **Home + Enter** がこの端末を開きます。**Mod + Enter** は別のコマンドなので **Launch and media keys** で変更します。
 - **Launch and media keys → Add** でキーを記録し、**Launch** で実行ファイルを選びます。`foot --title "My terminal"` のように、空白を含む引数や `#` で始まる引数を引用符で囲みます。シェル展開はありません。**Media** は組み込み操作、**Unbind** は標準動作の解除です。
@@ -24,7 +24,7 @@ shortcuts:
     MicMute: null
 ```
 
-音量は `wpctl` で 5% ずつ変更し、上限は 100% です。再生操作は同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中、次に一時停止中を優先します。[キーと操作名](../reference/config.md#shortcuts)
+音量は `wpctl` で 5% ずつ変更し、上限は 100% です。再生操作は同じ D-Bus セッションの MPRIS プレーヤーに届きます。再生中のプレーヤーを優先し、なければ一時停止中のプレーヤーを選びます。[キーと操作名](../reference/config.md#shortcuts)
 
 ## Seat が一つしか扱えないアプリ
 

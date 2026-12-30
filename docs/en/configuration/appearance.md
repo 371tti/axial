@@ -1,6 +1,6 @@
 # Colors, motion and window placement
 
-[日本語](../../jp/configuration/appearance.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 ## Colors and borders
 

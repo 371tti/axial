@@ -1,10 +1,10 @@
 # Partial composition and damage history
 
-[日本語](../../jp/development/rendering.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 A [draw list](../../../src/draw.rs) evaluates WM placement and applied surface trees at one time. The renderer consumes a target, ordered items and time without interpreting windows or focus. A list prepared while checking demand is reusable only during the same event dispatch, while input state and cursor inclusion remain unchanged.
 
-## Choosing the baseline
+## Baseline revisions for damage tracking
 
 [`Composition::update`](../../../crates/axial-core/src/damage.rs) evaluates a source. Each consumer passes its own revision to `changes.damage(previous)`. Checking demand and scheduling notifications leave history untouched.
 
@@ -18,7 +18,7 @@ A [draw list](../../../src/draw.rs) evaluates WM placement and applied surface t
 
 While B displays revision 6, render revision 7 into A, which still holds 5. A needs changes 6 and 7. A capture session last served at 4 needs 5 through 7. If only capture fails, A stays at 7 and capture stays at 4. A changed source, expired history or failed transfer requires a full refresh for the affected consumer.
 
-## When damage can shrink
+## Damage region reduction
 
 1. Map `damage` and `damage_buffer` to image coordinates with the committed transform. For stationary standard quads with unchanged UVs, project changes including bilinear neighbors when shrinking. Sample nearest at native size and above. Movement damages both old and new footprints.
 2. [Visibility](../../../crates/axial-core/src/damage/visibility.rs) rounds damage outward and opaque cover inward. At full opacity with the default shader, XRGB covers its bounds while ARGB covers only declared opaque regions. Preserve corners and filtering edges. Track hidden image revisions to reveal current pixels when the cover moves.

@@ -1,12 +1,12 @@
 # 設定画面と YAML
 
-[English](../../en/configuration/settings.md) · [目次](../index.md)
+[目次](../index.md)
 
 **Super + /** で [WMC](../controls/wmc.md) を開き、`settings` と入力して **Enter** を押します。端末では `axial settings` を実行します。すでに設定画面が開いていれば、同じ Wayland セッションの編集中のページに戻ります。
 
 ![設定画面で枠と角をプレビュー](../../assets/screenshots/settings.png)
 
-**Search settings** に `Hybrid` と入力して **Enter** を押すと、同期方式を選ぶページに移動します。数値欄は **Enter** かフォーカス移動で確定、**Esc** で入力を取り消します。項目の横の戻る矢印で既定値に戻せます。
+**Search settings** に `Hybrid` と入力して **Enter** を押すと、同期方式を選ぶページに移動します。数値欄の入力は **Enter** かフォーカス移動で確定します。**Esc** で取り消せます。項目の横の戻る矢印で既定値に戻せます。
 
 | ページ | 手順 |
 |---|---|
@@ -18,7 +18,7 @@
 ## 保存と試用
 
 - 通常の変更は操作が止まると自動保存されます。**Applies when Axial restarts** の項目は次回起動まで現在の値を使います。
-- **Arrange displays** と **Scheduling** は **Apply** で試用します。表示と操作を確認して 15 秒以内に **Keep changes** を押します。**Revert**、**Esc**、ウィンドウを閉じる、時間切れのいずれでも元に戻ります。試用前の編集は **Reset** またはページ移動で破棄できます。
+- **Arrange displays** と **Scheduling** は **Apply** で試用します。表示と操作を確認して 15 秒以内に **Keep changes** を押します。**Revert** または **Esc** で元に戻せます。ウィンドウを閉じた場合や時間切れでも元に戻ります。試用前の編集は **Reset** またはページ移動で破棄できます。
 - **Edit config.yaml** で同じファイルを外部エディターで開けます。外部の更新は自動で読み直します。競合時の **Discard edits** は画面の未保存の変更を捨て、ファイルの内容を採用します。YAML を直接保存すると試用はありません。
 
 ![試用中の確認画面](../../assets/screenshots/confirm-settings.png)
@@ -33,7 +33,7 @@
 | [wmc.yaml](../../../wmc.yaml) | [パネル](../controls/wmc.md)と名前表示 | `axial wmc --check-config` |
 | [rd.yaml](../../../rd.yaml) | [RD サーバー](../integrations/rd.md)のポートと映像 | `axial-rd-server --check-config` |
 
-`--print-config` に替えると既定の YAML を表示します。`--config FILE` はそのコマンドが読むファイルだけを指定し、検証時にそのファイルがなければエラーになります。次は作業用コピーを確認する例です。画面やポートを開かないため、接続機器やポートの空きは別途確認します。
+`--print-config` に替えると既定の YAML を表示します。`--config FILE` はそのコマンドが読むファイルだけを指定し、検証時にそのファイルがなければエラーになります。画面やポートを開かないため、接続機器やポートの空きは別途確認します。
 
 ```sh
 axial --check-config --config ./config.yaml

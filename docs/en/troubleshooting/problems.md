@@ -1,6 +1,6 @@
-# Diagnose by symptom
+# Troubleshooting by symptom
 
-[日本語](../../jp/troubleshooting/problems.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Locate the last successful step. For startup, check configuration, GPU, then physical output. For input, check the seat, app and IME. For RD, check authentication, video and input in order.
 

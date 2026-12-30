@@ -1,10 +1,10 @@
-# AI に画面を見せる・操作を任せる
+# MCP の設定と操作権限
 
-[English](../../en/integrations/mcp.md) · [目次](../index.md)
+[目次](../index.md)
 
 **`--input` を許可すると既存の Window も操作できます。** 作業画面は同じ [World](../concepts/world.md) に別のカメラを追加します。閲覧だけなら `--share-current` で始めてください。
 
-[2 接続のデモ（12 秒）](../../assets/axial-mcp.mp4)では、Iris と Atlas が別々の Seat で設定画面と端末を使います。
+[2 接続のデモ（12 秒）](../../assets/axial-mcp.mp4)では、Iris が Vim で `window_corner_radius` を 10 から 24 に変更し、Atlas が別の Seat の端末で保存結果を確認します。
 
 ## ホストに登録する
 
@@ -27,10 +27,10 @@
 
 | `args` に指定する引数 | 最初の操作 |
 |---|---|
-| `--share-current` | `observe({})` で主 Seat が見ている画面に固定。別のモニターには追従しない |
-| `--viewport DP-5-Viewport` | `observe({})` で指定画面だけを閲覧 |
-| `--create 1280x720` | `start({"viewport":"work"})` で閲覧用の一時画面を作成 |
-| `--create 1280x720 --input` | `start({"viewport":"work","seat":"Writer"})` で作成し、予備 Seat を一つ借用 |
+| `--share-current` | `observe({})` で主 Seat が見ている画面に固定します。別のモニターには追従しません。 |
+| `--viewport DP-5-Viewport` | `observe({})` で指定画面だけを閲覧します。 |
+| `--create 1280x720` | `start({"viewport":"work"})` で閲覧用の一時画面を作成します。 |
+| `--create 1280x720 --input` | `start({"viewport":"work","seat":"Writer"})` で画面を作成し、予備 Seat を一つ借ります。 |
 
 少なくとも一つの画面を指定します。作業画面に共有方法を一つ追加できます。併用時は `observe({"source":"shared"})` で手元を見せ、`observe({})` で作業画面に戻ります。両画面を入れ替えて操作することはできません。
 

@@ -1,6 +1,6 @@
 # 自動テストと実機確認
 
-[English](../../en/development/testing.md) · [目次](../index.md)
+[目次](../index.md)
 
 [ビルド環境](contributing.md)に rustfmt と Clippy を用意し、リポジトリのルートで実行します。GPU テストとケースには Vulkan 対応 GPU、ケースには PyYAML（Arch の `python-yaml`）も必要です。
 
@@ -50,7 +50,7 @@ def test(axial):
 
 [テスト API](../../../tools/headless.py) は一時 HOME と専用 Wayland ソケットを使い、実行ユーザーの権限で動きます。信頼できるケースだけを実行します。`test(axial)` はアサーションで判定し、戻り値は `None` です。
 
-- 同じ場所の `config.yaml` を `axial.config` にコピーします。省略時は `ime: inherit`。`axial.launch(...)` でアプリを起動し、`axial.wait_until(lambda: ...)` で条件成立を待ちます。
+- 同じ場所の `config.yaml` を `axial.config` にコピーします。省略時は `ime: inherit` です。`axial.launch(...)` でアプリを起動し、`axial.wait_until(lambda: ...)` で条件成立を待ちます。
 - `axial.seat(name)` は [Control](../api/control.md) に接続します。主画面に入力する場合は `seats` に `seat0` を追加します。追加 Seat の `windows()`、`viewports()`、`wmc(command)` は JSON をデコードして返します。`capture()` は `width`、`height`、`frame_id`、BGRA8 の `pixels` を返します。
 
 手動で同じ操作を試すには GTK 4.8 以降と PyGObject を用意し、Axial 内で `python3 tools/viewport.py --claim alice` を実行します。**Create** で画面を作り、**Select** で確認し、**Attach** で操作します。別の端末から `--claim bob` で同じ画面に接続できます。両方を **Detach** してから **Destroy** で削除します。
@@ -64,7 +64,7 @@ target/debug/axial --list-gpus
 target/debug/axial --probe /dev/dri/card2 --output DP-5 --hz 60
 ```
 
-Atomic Commit、PageFlip と実表示は別 TTY へ一般ユーザーでログインして確認します。次は 120 秒で終了します。途中終了は **Ctrl + Alt + Esc**。ログを取る短い試験には `./test.sh display DP-5 60 30` も使えます。
+Atomic Commit、PageFlip と実表示は別 TTY へ一般ユーザーでログインして確認します。次は 120 秒で終了します。途中で終了するには **Ctrl + Alt + Esc** を押します。ログを取る短い試験には `./test.sh display DP-5 60 30` も使えます。
 
 ```sh
 target/debug/axial --config ./config.yaml --output DP-5 --hz 60 --duration 120

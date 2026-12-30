@@ -1,15 +1,13 @@
-# Using Axial
+# Axial documentation
 
-[日本語](../jp/index.md)
+[Install](getting-started/install.md) → [Window controls](controls/windows.md) → [Settings](configuration/settings.md)
 
-[Install](getting-started/install.md) → [Move windows](controls/windows.md) → [Open Settings](configuration/settings.md)
+Mod defaults to Super. Press [Mod + M](controls/wmc.md) to find a window. For a blank screen, see [troubleshooting](troubleshooting/problems.md).
 
-**Lost a window?** Press [Mod + M](controls/wmc.md). If the screen is blank, [diagnose by symptom](troubleshooting/problems.md). Mod defaults to Super.
+## Concepts and controls
 
-## First steps
-
-- [One World, several cameras and seats](concepts/world.md)
-- [Pan, zoom and resize](controls/windows.md) · [Swap neighbors](controls/swap.md) · [Find and arrange by name](controls/wmc.md)
+- [World, viewports and seats](concepts/world.md)
+- [Camera and window controls](controls/windows.md) · [Window swapping](controls/swap.md) · [Window search and layout with WMC](controls/wmc.md)
 
 ## Configuration
 
@@ -17,7 +15,7 @@
 
 ## Integrations
 
-[DMS, IME and X11](integrations/desktop.md) · [Sharing and locking](integrations/sharing.md) · [Remote desktop](integrations/rd.md) · [Login screen](integrations/greeter.md) · [AI control](integrations/mcp.md)
+[DMS, IME and X11](integrations/desktop.md) · [Sharing and locking](integrations/sharing.md) · [Remote desktop](integrations/rd.md) · [Login screen](integrations/greeter.md) · [MCP setup and permissions](integrations/mcp.md)
 
 ## Reference
 
@@ -25,10 +23,12 @@
 
 ## External APIs
 
-[Choose an interface](api/overview.md) · [Control](api/control.md) · [MCP](api/mcp.md) · [Shader](api/shader.md) · [Wayland support](api/wayland.md) and [messages](api/protocols.md) · [RD](api/rd.md)
+[Choose an interface](api/overview.md) · [Control](api/control.md) · [MCP](api/mcp.md) · [Shader](api/shader.md) · [Wayland versions and access](api/wayland.md) · [Support matrix](api/protocols.md) · [RD](api/rd.md)
 
 ## Development
 
-- [Build and release](development/contributing.md) · [Tests](development/testing.md) · [Measurement](development/performance.md) · [Results](development/experiments.md)
-- [Architecture](development/architecture.md) · [Window placement](development/wm.md) · [Wayland](development/wayland.md) · [Xwayland](development/xwayland.md)
-- [Buffers](development/buffers.md) → [Scheduling](development/frames.md) → [Damage and composition](development/rendering.md) → [Outputs and capture](development/outputs.md)
+[Code map](development/map.md) → [Design principles](development/principles.md) → [Architecture](development/architecture.md)
+
+- **Input and window management** · [WM and coordinates](development/wm.md) · [Wayland](development/wayland.md) · [Xwayland](development/xwayland.md)
+- **Rendering** · [Buffers](development/buffers.md) → [Scheduling](development/frames.md) → [Damage and composition](development/rendering.md) → [Outputs and capture](development/outputs.md)
+- **Workflow** · [Build and release](development/contributing.md) · [Tests](development/testing.md) · [Statistics and benchmarks](development/performance.md)

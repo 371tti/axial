@@ -1,10 +1,10 @@
 # Frame scheduling and client notifications
 
-[日本語](../../jp/development/frames.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 One commit has three distinct milestones. The client may prepare another frame, reuse the backing memory or learn that the frame was presented. For example, SHM memory can be released once copied. If another update replaces it before submission, the presentation result is `discarded`.
 
-## Choosing a job and start time
+## Rendering priorities and start times
 
 [Demand](../../../src/runtime/demand.rs) belongs to an output. The compositor allows one outstanding GPU submission globally and one pending flip per output. B can render while A awaits a flip. Bounded event dispatch leaves room to render under continuous input. The loop sleeps when no work is due or outstanding.
 

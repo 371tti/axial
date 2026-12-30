@@ -17,7 +17,7 @@
 | 画面取得 | #150 Flameshot の全画面と範囲選択をログインセッションで確認 |
 | RD | #155 greetd の認証・切り替え・再接続を実機確認。#153 Android 端末で接続と操作を確認。#146 AV1 の再試行を実際の配信で比較。#91 の画面取得と合わせる |
 | 採否を決める実験 | #132 背景 Blur の描画負荷 → #118 遮蔽時の負荷と再露出の比較 → #119 Direct Scanout → #120 カーソル・Overlay。#90・#95 の寿命確認と #91 の画面取得を共通の判断材料にする |
-| ドキュメント | #133 文書 CI と master 同期を確認 → GitHub Pages 公開 → 設定アプリ・実機確認 |
+| ドキュメント | #133 設定アプリ・スマホ・キーボードで公開ページを確認 |
 
 ## 調査と修正
 
@@ -48,12 +48,12 @@
 - [ ] **#133 P2 [GitHub Pages のドキュメント](plans/documentation.md)**
   - [x] 9 セクションの役割と Reference・API の境界を決定。日英の Markdown を原稿とする。
   - [x] 日英の原稿を移行。VitePress で動画、設定アプリのリンク先、検索と言語切り替えを確認。
-  - [ ] [文書 CI](.github/workflows/docs.yml) の生成・リンク検査と master 同期を確認し、GitHub Pages に公開する。
+  - [x] [文書 CI](.github/workflows/docs.yml) の生成・リンク検査と master 同期を確認し、GitHub Pages に公開する。
   - [ ] 公開後、設定アプリ・スマホ・キーボードから目的の節にたどり着けるか確認する。
 
 ## 最適化
 
-[設計と採否の基準](docs/jp/development/performance.md) · [比較手順](docs/jp/development/performance.md#変更前後を比べる) · [差分更新の測定記録](docs/jp/development/experiments.md) · [CPU・GPU の比較記録](https://github.com/371tti/axial/blob/opt/cpu-energy/docs/jp/damage-benchmarks.md#branch-energy)
+[設計思想](docs/jp/development/principles.md) · [比較手順](docs/jp/development/performance.md#変更前後を比べる) · [差分更新の測定記録](https://github.com/371tti/axial/blob/40b7a2a291d9340a47f39269f2909df5198bca2e/docs/jp/development/experiments.md) · [CPU・GPU の比較記録](https://github.com/371tti/axial/blob/opt/cpu-energy/docs/jp/damage-benchmarks.md#branch-energy)
 
 - 項目ごとに `dev` から `opt/*` を切って分岐点と比較し、採用分だけを個別に `dev` へマージする。CPU パッケージの計測は `opt/cpu-energy` を使う。
 - 電力量・レイテンシ・処理量を分けて判断する。差がばらつきに収まる案は見送り、未計測は保留する。採否が決まったら実験用の切替・旧経路を除き、仕様変更は日英に反映する。
@@ -67,7 +67,7 @@
   - [ ] **実機**　Edge を Axial Settings で覆い、Presentation Feedback の有無、GPU 提出と PageFlip、再露出、複数画面、Explicit Sync を確認する。提出数の計測中は `debug damage` をオフにする。
   - [ ] 実機で #84・#94 と同じ条件で静止時の平均 W と操作再開時の初回表示遅延を比較する。入力・取得・アニメーションの再開を落とさない。
 
-- [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](src/runtime.rs)・[同期条件](docs/jp/development/buffers.md)・[3 方式の提出と待機の比較](docs/jp/development/experiments.md#4k-合成のどこで待つか)
+- [ ] **#85 P1 GPU 同期と CPU の待機**　[イベントループ](src/runtime.rs)・[同期条件](docs/jp/development/buffers.md)・[3 方式の提出と待機の比較](https://github.com/371tti/axial/blob/40b7a2a291d9340a47f39269f2909df5198bca2e/docs/jp/development/experiments.md#4k-合成のどこで待つか)
   - [x] 提出後だけ専用スレッドで Fence を待ち、完了時にイベントループを起こす。出力別の Flip 待ちと分離済み。
   - [ ] 提出 → GPU 完了通知 → KMS 提出 → PageFlip のどこで待つかを切り分け、重複した待機や起床があれば除く。タイムアウトだけでバッファを解放しない。
   - [ ] 実機で軽負荷・低クロック・異なる Hz の同時出力の起床数と提出から表示までの p95 を比較。VT 切替・終了・完了遅延で通知欠落や早期解放がないことを確認する。

@@ -1,6 +1,6 @@
 # Settings and YAML
 
-[日本語](../../jp/configuration/settings.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Press **Super + /** to open [WMC](../controls/wmc.md), type `settings` and press **Enter**. From a terminal, run `axial settings`. If Settings is already open in this Wayland session, either method returns to the page you were editing.
 
@@ -33,7 +33,7 @@ Files live in `$XDG_CONFIG_HOME/axial/`, or `~/.config/axial/` if the variable i
 | [wmc.yaml](../../../wmc.yaml) | [Panel](../controls/wmc.md) and name labels | `axial wmc --check-config` |
 | [rd.yaml](../../../rd.yaml) | [RD server](../integrations/rd.md) port and video | `axial-rd-server --check-config` |
 
-Replace `--check-config` with `--print-config` to print the defaults. `--config FILE` selects a file for that command alone. Checks fail if an explicit file is missing. To check a working copy, use the following command. It opens no display or port, so check hardware availability and port use separately.
+Replace `--check-config` with `--print-config` to print the defaults. `--config FILE` selects a file for that command alone. Checks fail if an explicit file is missing. Validation opens no display or port, so check hardware availability and port use separately.
 
 ```sh
 axial --check-config --config ./config.yaml

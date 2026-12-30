@@ -1,6 +1,6 @@
 # Screen sharing, screenshots and locking
 
-[日本語](../../jp/integrations/sharing.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 ## Share in Discord
 

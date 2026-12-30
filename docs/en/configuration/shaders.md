@@ -1,14 +1,14 @@
 # Border and grid shaders
 
-[日本語](../../jp/configuration/shaders.md) · [Contents](../index.md)
+[Contents](../index.md)
 
-Start with the window border. Make `slangc` available to Axial and choose a trusted Slang file. The Arch package installs examples in `/usr/share/doc/axial/examples/shaders/`.
+Make `slangc` available to Axial and choose a trusted Slang file. The Arch package installs examples in `/usr/share/doc/axial/examples/shaders/`.
 
 1. In [Settings](settings.md), enter the path to [duotone.slang](../../../examples/shaders/duotone.slang) under **Graphics → Shaders → Window border** and press **Enter**.
 2. Focus another window. A thick blue-to-violet border should remain on the focused window.
 3. Clear the path and press **Enter** to return to **Built-in**.
 
-## Combining all three effects
+## Window, viewport and grid shaders
 
 Create `shaders/` beside `config.yaml` and put the selected files there. This example combines a [single focus sweep](../../../examples/shaders/sweep.slang), [Viewport corner marks](../../../examples/shaders/viewport.slang) and a [dotted grid](../../../examples/shaders/grid.slang). Hold Mod to zoom out and inspect the guides.
 

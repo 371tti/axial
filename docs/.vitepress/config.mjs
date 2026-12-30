@@ -36,8 +36,24 @@ function route(file) {
   return file.endsWith('/index.md') ? file : file.replace(/\.md$/, '/index.md')
 }
 
+// Keep column labels beside values when wide tables stack on narrow screens.
+function tableLabels(md) {
+  md.core.ruler.after('inline', 'axial-tables', ({ tokens }) => {
+    let labels, column
+    for (const [i, token] of tokens.entries()) {
+      if (token.type === 'table_open') labels = []
+      if (token.type === 'th_open') labels.push(tokens[i + 1].content)
+      // Preserve interactive headers as visible links.
+      if (token.type === 'thead_close' && labels.some(label => label.includes(']('))) labels = []
+      if (token.type === 'tr_open') column = 0
+      if (token.type === 'td_open' && labels.length > 2) token.attrSet('data-label', labels[column++])
+    }
+  })
+}
+
 // Resolve each source link before VitePress adds the extra directory for its clean URL.
 function links(md) {
+  tableLabels(md)
   md.core.ruler.after('inline', 'axial-paths', ({ tokens, env }) => {
     const file = env.relativePath || path.relative(process.cwd(), env.path)
     const from = file.replace(/^(\w+\/[^/]+\/[^/]+)\/index\.md$/, '$1.md')

@@ -1,6 +1,6 @@
 # ソースビルドと開発フロー
 
-[English](../../en/development/contributing.md) · [目次](../index.md)
+[目次](../index.md)
 
 開発の起点、push 先、プルリクエストの宛先は `dev` です。作業ブランチも `dev` から分けます。パッケージとしてインストールする場合は[導入手順](../getting-started/install.md)を参照してください。
 

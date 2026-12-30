@@ -16,13 +16,13 @@
 
 ## 更新手順
 
-1. [日本語](jp/index.md)を書き、同じ変更で [英語](en/index.md)の同じパスを更新します。各ページ冒頭から対訳へリンクします。
+1. [日本語](jp/index.md)を書き、同じ変更で [英語](en/index.md)の同じパスを更新します。言語の切り替えには VitePress のメニューを使います。
 2. 手順、値の定義、API 契約、設計判断を別々のページに置き、重複する説明は該当箇所へのリンクにします。Markdown は GitHub でそのまま読める形に保ち、設定例のコメントは英語で書きます。
 3. [設定アプリ](../crates/axial-ui/src/pages.rs)が開く `guide/settings.md` の見出し ID は両言語で維持します。節を移したら元の見出しから移動先へリンクします。
 4. [ビルドと検査](../plans/documentation.md)でリンク、画像、両言語の検索と切り替えを確認します。
 
 ## Updating the docs
 
-Write Japanese first and update the corresponding English page in the same change. Link translations at the top. Keep each procedure, value, API contract and design decision in one place. Use GitHub Markdown and English comments in configuration examples. Keep existing `guide/settings.md` anchors for the settings app and link moved sections to their new location. [Build and verify](../plans/documentation.md) before publishing.
+Write Japanese first and update the corresponding English page in the same change. Use the VitePress menu to switch languages. Keep each procedure, value, API contract and design decision in one place. Use GitHub Markdown and English comments in configuration examples. Keep existing `guide/settings.md` anchors for the settings app and link moved sections to their new location. [Build and verify](../plans/documentation.md) before publishing.
 
 [旧版 / Previous edition · 2adacf8](https://github.com/371tti/axial/tree/2adacf8cf14c78ef2dd526835073623b599e1083/docs)

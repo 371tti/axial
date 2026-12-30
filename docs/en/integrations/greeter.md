@@ -1,6 +1,6 @@
 # Login screen and pre-login RD
 
-[日本語](../../jp/integrations/greeter.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 **Experimental**. greetd starts `axial greeter` under its own user and `axial-session` separately after login. Pre-login RD controls only the authentication screen. Signing into the OS ends the connection. Reconnect through the [user's RD server](rd.md) for the desktop.
 

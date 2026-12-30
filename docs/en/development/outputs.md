@@ -1,6 +1,6 @@
 # Output lifetime and capture
 
-[日本語](../../jp/development/outputs.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Keep **physical arrangement, world cameras and publication lifetime** separate. Moving a display to the left preserves its position in the world. A viewport can survive unplugging under the same name while lock requests and capture access to the old `wl_output` expire.
 
@@ -18,7 +18,7 @@ The compositor uses one Vulkan 1.3 device and graphics queue. Select a path per 
 
 Keep cross-card restrictions local to that display. Use driver-reported format and modifier pairs. Check [client image import](buffers.md) and capture writes separately for each intended use.
 
-## What a page flip releases
+## Page flips and scanout buffer reuse
 
 1. Render into an image free of both [KMS](../../../crates/axial-wl/src/kms.rs) and GPU use. Submit an atomic commit after GPU completion and external ownership release.
 2. On acceptance, retain both the queued new image and the current front. The first modeset has no old front.

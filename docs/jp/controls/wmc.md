@@ -1,24 +1,31 @@
-# 名前で探す、呼ぶ、並べる
+# WMC によるウィンドウの検索と配置
 
-[English](../../en/controls/wmc.md) · [目次](../index.md)
+[目次](../index.md) · [コマンド一覧](../reference/wmc.md) · [編集キー](../reference/keys.md#パレット内)
 
-**Mod + M** で窓の場所へ移動。**Mod + C** で窓を今の画面へ呼びます。どちらも名前の一部を入力 → **Tab** で候補を補完 → **Enter** で確定します。**Esc** で取り消せます。
+| キー（Mod は既定で Super） | 初期入力 | 操作 |
+|---|---|---|
+| Mod + M | `move` | 目的の窓までカメラを移動 |
+| Mod + C | `call` | 今の画面に窓を呼び出して配置 |
+| Mod + / | 空欄 | コマンドの選択 |
 
-[![move と call で動くもの、左右・上下の分割](../../assets/window-wmc.svg)](../../assets/call.mp4)
+## 検索と確定
 
-## 設定と端末を左右に並べる
+**Mod + M** → `ala` → **Tab** → **Enter** で Alacritty に移動します。同名の窓は [`title:` や `pid:`](../reference/wmc.md#検索と指定) で絞り込めます。
 
-両方の窓を開き、**Mod + C** → `axial` → **Tab** → `|` → `ala` → **Tab**。左が設定、右が端末になったら **Enter**。プレビューの数字は列数と行数です。`|` を `/` に替えると先に選んだ窓が下です。
+- **Tab / Shift + Tab** で候補を順送り・逆送りできます。**↑ ↓** で選んだ場合は **Enter** で補完、もう一度押すと実行します。クリックでも補完できます。
+- **Esc** は選択中なら選択を解除し、未選択なら実行せずに閉じます。IME 変換中の **Enter** は文字の確定だけに使います。
 
-![確定前の左右分割](../../assets/screenshots/layout-preview.png)
+[![move と call、左右・上下の分割](../../assets/window-wmc.svg)](../../assets/call.mp4)
 
-## 配置を変えずに調べる
+## 左右・上下の分割
 
-**Mod + /** からコマンドを入力します。
+Chromium と Alacritty を開き、**Mod + C** → `chr` → **Tab** → `|` → `ala` → **Tab** と入力します。左が Chromium、右が Alacritty なら **Enter** で確定します。配置が変わった場合はプレビューを再確認します。
 
-- `info` の後に窓を選ぶと、プロセス、フォーカス中の Seat、入力の所有者が分かります。
-- `info stats` は約1秒ごとに描画を集計します。静止時の負荷は別の画面から `info stats viewport:` → **Tab** で測ります。パネル自体の描画も数えるためです。
+![確定前の左右分割。数字は列数と行数](../../assets/screenshots/layout-preview.png)
 
-**Enter** で再集計、**Esc** で購読を止めて入力欄に戻ります。
+`|` を `/` に替えると下が Chromium、上が Alacritty です。[配置式](../reference/wmc.md#配置式)で空きや重なりも指定できます。
 
-[検索と配置式](../reference/wmc.md) · [キー早見表](../reference/keys.md) · [統計の読み方](../development/performance.md)
+## 履歴と情報表示
+
+- **Mod + /** → **↑** で直前のコマンドを編集できます。履歴は Seat ごとに残り、閉じた窓を含む項目は消えます。`(` と `"` は対で入り、選択中の文字を囲めます。
+- **Mod + /** から `info chr` → **Tab** → **Enter** で Chromium の情報を、`info stats` → **Enter** で[描画統計](../development/performance.md)を表示します。**Enter** で更新し、**Esc** で入力欄に戻ります。

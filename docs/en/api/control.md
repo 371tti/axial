@@ -1,6 +1,6 @@
 # Control API v1
 
-[日本語](../../jp/api/control.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Run this example inside Axial with `capture: true` to inspect the active local display. Public sockets are unavailable on the [login screen](../integrations/greeter.md).
 

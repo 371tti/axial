@@ -1,6 +1,6 @@
 # Automated tests and hardware checks
 
-[日本語](../../jp/development/testing.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Add rustfmt and Clippy to your [build environment](contributing.md). Run commands from the repository root. GPU checks and cases need a Vulkan GPU. Cases also require PyYAML (`python-yaml` on Arch).
 

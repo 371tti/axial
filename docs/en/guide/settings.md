@@ -1,6 +1,6 @@
 # Settings and Desktop Environment
 
-[日本語](../../jp/guide/settings.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 [Settings and YAML](../configuration/settings.md) · [Configuration keys](../reference/config.md)
 

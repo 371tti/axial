@@ -1,6 +1,6 @@
 # DMS・日本語入力・Xwayland
 
-[English](../../en/integrations/desktop.md) · [目次](../index.md)
+[目次](../index.md)
 
 ## Dux Modular Shell
 

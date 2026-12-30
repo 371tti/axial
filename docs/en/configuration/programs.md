@@ -1,10 +1,10 @@
 # Applications, shell and remote access
 
-[日本語](../../jp/configuration/programs.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 ## Applications and launch keys
 
-Open a row under **Applications** in [Settings](settings.md). Use **Apply** to confirm, **Cancel** or **Esc** to abandon an edit, and **Remove** to delete a binding.
+Open a row under **Applications** in [Settings](settings.md). Press **Apply** to confirm or **Esc** to cancel.
 
 - **Terminal** sets the command and key together. **Home + Enter** opens this terminal by default. Change the separate **Mod + Enter** command under **Launch and media keys**.
 - Under **Launch and media keys → Add**, record the key and select an executable under **Launch**. Quote arguments containing spaces or starting with `#`, as in `foot --title "My terminal"`. There is no shell expansion. Choose **Media** for built-in actions or **Unbind** to disable the default action.

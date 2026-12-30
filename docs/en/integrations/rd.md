@@ -1,6 +1,6 @@
-# Use remote desktop
+# Remote desktop setup and connections
 
-[日本語](../../jp/integrations/rd.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Control the same [World](../concepts/world.md) from another device. A new display has a separate camera and input. On a shared display, others see camera changes too. Independent displays stay connected during a [physical screen lock](sharing.md).
 

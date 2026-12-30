@@ -1,6 +1,6 @@
 # Shader API
 
-[日本語](../../jp/api/shader.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Define `float4 decorate(Decoration d)` in each Slang file [assigned to a border or grid](../configuration/shaders.md). Axial supplies `Decoration` and the fragment entry point. This example keeps the outer pixel and strengthens the inner pixel on focus.
 

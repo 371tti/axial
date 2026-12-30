@@ -27,14 +27,80 @@
   background: #15181d;
 }
 
-.vp-doc :is(th, td) {
-  min-width: 7rem;
+.vp-doc table {
+  display: table;
+  width: 100%;
 }
 
-.vp-doc th {
+.vp-doc :is(th, td) {
+  padding: 8px 12px;
   text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .vp-doc :is(th, td) code {
   white-space: normal;
+}
+
+.vp-doc table:has(details) :is(th, td):last-child {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc table:has(details) td:last-child strong {
+  color: var(--vp-c-green-1);
+}
+
+.vp-doc td summary {
+  cursor: pointer;
+  margin: 0;
+}
+
+.vp-doc td summary::marker {
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc td details[open] summary {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 600px) {
+  .vp-doc :is(th, td) {
+    padding: 7px 6px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .vp-doc table:has(td[data-label]) :is(tbody, tr, td),
+  .vp-doc table:has(td[data-label]) {
+    display: block;
+  }
+
+  .vp-doc table:has(td[data-label]) thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .vp-doc table:has(td[data-label]) tr {
+    padding: 8px;
+  }
+
+  .vp-doc table:has(td[data-label]) td {
+    padding: 2px 0;
+    border: 0;
+    text-align: start !important;
+  }
+
+  .vp-doc table:has(td[data-label]) td::before {
+    content: attr(data-label);
+    color: var(--vp-c-text-2);
+    font-size: 0.92em;
+    font-weight: 600;
+    margin-right: 0.7em;
+  }
 }

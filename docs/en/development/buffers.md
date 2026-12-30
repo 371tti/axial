@@ -1,6 +1,6 @@
 # Image import and reuse
 
-[日本語](../../jp/development/buffers.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Destroying a `wl_buffer` can leave submitted work reading its pixels. Before reusing memory, identify **every remaining reader of that allocation**.
 

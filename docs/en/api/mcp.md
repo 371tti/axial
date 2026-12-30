@@ -1,6 +1,6 @@
 # MCP tool reference
 
-[日本語](../../jp/api/mcp.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 The [registered host](../integrations/mcp.md) talks to `axial-mcp` over stdio. The tools are [Experimental](overview.md). Initialization and `tools/list` reserve no seats or displays. Call the tools exposed by startup arguments in sequence with `tools/call`. Example `params` follow.
 
@@ -26,7 +26,7 @@ Arguments are JSON objects. Use `{}` for no arguments. A trailing `?` in the tab
 
 With `--create`, call `start` first. Choose a new `viewport` name and a `seat` cursor label using 1–32 ASCII letters, digits, `-` or `_`. Retry conflicts with a different name. `size` is a positive integer `[width,height]` pair up to 3840 on the long side and 2160 on the short side. Odd sizes work. Omit it for the launch size. Insufficient GPU capacity or seats prevents creation.
 
-## From observation to action
+## Screen capture and input coordinates
 
 `observe` accepts `source` values `work` or `shared` (the host-selected read-only display). Work takes precedence by default. When only sharing, begin with `observe({})`. Optional `region` is an in-bounds integer `[left,top,width,height]` with positive dimensions and defaults to the full image. Read-only observations have `seat: null` and omit `camera`. With no focus, `focused_window` is `null`.
 

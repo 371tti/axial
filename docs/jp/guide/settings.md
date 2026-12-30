@@ -1,6 +1,6 @@
 # 設定とデスクトップ環境
 
-[English](../../en/guide/settings.md) · [目次](../index.md)
+[目次](../index.md)
 
 [設定画面と YAML](../configuration/settings.md) · [設定キー一覧](../reference/config.md)
 

@@ -28,7 +28,6 @@ for (const file of pages) {
   const ids = new Set()
   anchors.set(file, ids)
   const tokens = md.parse(read(file), { path: file, relativePath: file })
-  const top = new Set()
   for (const [i, block] of tokens.entries()) {
     if (block.type === 'heading_open') {
       const text = tokens[i + 1].children.map(t => t.content).join('')
@@ -43,12 +42,11 @@ for (const file of pages) {
       const [dest, hash] = href.split('#').map(decodeURIComponent)
       const target = dest ? path.join(path.dirname(file), dest) : file
       links.push([file, target, hash])
-      if (block.map?.[0] < 5 && token.type === 'link_open') top.add(target)
     }
   }
   if (file !== 'README.md') {
     const other = (file.startsWith('jp/') ? 'en' : 'jp') + file.slice(2)
-    if (!pages.includes(other) || !top.has(other)) errors.add(`${file}: missing translation link to ${other}`)
+    if (!pages.includes(other)) errors.add(`${file}: missing translation ${other}`)
   }
 }
 for (const link of links) check(...link)
@@ -74,6 +72,12 @@ for (const page of pages) check(page, dist + config.rewrites(page).replace(/\.md
 const site = new URL('https://371tti.github.io' + base)
 for (const [file, text] of html) {
   const current = new URL(file.slice(dist.length).replace(/index\.html$/, ''), site)
+  const route = current.pathname.slice(base.length)
+  if (route.startsWith('jp/') || route.startsWith('en/')) {
+    const other = base + (route.startsWith('jp/') ? 'en' : 'jp') + route.slice(2)
+    if (!text.split('<main', 1)[0].includes(`href="${other}"`))
+      errors.add(`${file}: missing language menu link to ${other}`)
+  }
   for (const [, href] of text.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
     const url = new URL(href, current)
     const hash = decodeURIComponent(url.hash.slice(1))

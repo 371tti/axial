@@ -1,43 +1,79 @@
-# 状態の所有者と実行順序
+# コンポジタのアーキテクチャ
 
-[English](../../en/development/architecture.md) · [目次](../index.md)
+[目次](../index.md)
 
-[Runtime](../../../src/runtime.rs) のイベントループが [World](../concepts/world.md) の論理状態を直列に更新する。入力待ち、GPU 完了待ち、物理出力の表示待ちは別々に進む。操作を追加するときは、まずどの状態を変更するか、その変更をいつ確定できるかを決める。
+Axial では、一つのセッションで全 Seat が同じ [World](../concepts/world.md) を操作します。[Runtime](../../../src/runtime.rs) のイベントループが操作を順に適用し、出力ごとに必要な描画を予約します。配置の変更、アプリによる画像の更新、物理画面での表示はそれぞれ別の時点で確定します。
 
 ## コードの境界
 
-| 担当 | 所有する状態と判断 |
+[本体の依存関係](../../../Cargo.toml)のうち、矢印は通常ビルドで直接利用する内部クレートを指します。`axial-` は本体以外の名前から省略しています。
+
+```text
+axial    -> wl, wm, renderer, config, core, management
+wl       -> core, management
+wm       -> core, management, config
+renderer -> core
+config   -> management
+```
+
+`core` には座標・入力・描画要素の値型と可視領域の計算を、`management` には管理コマンドと配置計画を置きます。WL・WM・Renderer は互いに依存しません。例えば WM はフォーカス先を Window ID で返します。Runtime がその ID を現在の Surface に対応付けるため、WM に Wayland オブジェクトの寿命を追跡する処理は要りません。
+
+| 状態の所有者 | 確定する状態 |
 |---|---|
-| [axial-core](../../../crates/axial-core/src/lib.rs) | 座標、入力、描画要素の値型と可視領域・差分の計算。Wayland オブジェクトや GPU ハンドルを持ち込まない。 |
-| [axial-wl](wayland.md) | Smithay の Surface ツリー、ロール、Seat、フォーカス、Grab、シリアル、出力の公開と DRM/KMS の利用状態。 |
-| [axial-wm](wm.md) | Window の矩形・順序、Viewport のカメラ、操作とアニメーション。フォーカス先を提案し、実際の配送は WL に委ねる。 |
-| [Desktop](../../../src/desktop.rs), Runtime | Window ID と Surface、Surface と現在の Texture の対応。描画需要と提出・表示の対応。 |
-| [axial-renderer](rendering.md) | Texture、パイプライン、描画先、GPU に提出済みの資源。WL と直接やり取りしない。 |
+| [WL](wayland.md) | Surface ツリーに適用済みの内容、Seat ごとのフォーカス・Grab・シリアル、ロックの所有者 |
+| [WM](wm.md) | Window の目標矩形と重なり順、Viewport ごとのカメラ、操作とアニメーションの進行状況 |
+| [Desktop](../../../src/desktop.rs) | Window ID と Toplevel、Surface と現在の Texture、出力と Viewport の対応 |
+| Runtime | 入力の配送経路、出力ごとの描画需要、提出したフレームと表示・取得要求の対応 |
+| [Renderer](rendering.md) | Vulkan の描画先・パイプライン・提出済みの処理が参照する資源 |
 
-[Control](../api/control.md) の操作を例に、同じ名前の Viewport が作り直される場合を考える。
+## イベントとキュー
 
-1. [ソケット](../../../src/runtime/control/socket.rs)で行長と構文を検査する。イベントループが受け取るのは型付きの要求と応答先。切断は独立したイベントにする。
-2. [実行時](../../../src/runtime/control.rs)に Seat の割り当て、ロック、対象 ID と公開世代を照合する。受信後に世代が変わっていたら、同名でも新しい対象への操作を拒否する。
-3. WM が呼び出し中だけ Desktop を参照し、状態を更新する。Runtime は返された操作を順に実行し、再描画理由を出力別にまとめる。
-4. [描画可能な仕事](frames.md)を一つ選び、最新の配置と確定済み Surface から描画リストを作る。[提出した資源](buffers.md)は GPU 完了まで、[表示用画像](outputs.md)は KMS の利用終了まで保持する。
+[イベントループ](../../../src/runtime.rs)は `calloop` で入力・接続・完了通知と次の期限を待ちます。起床後はセッションやロックの変化を反映してから、前回までの表示と GPU 処理の完了を扱います。次に出力と設定を更新し、実行できる[描画](frames.md)を一つ選んでクライアントへの送信を進めます。
 
-[WMC](../reference/wmc.md) は `axial-management` のコマンド定義を解析・補完・配置計算で共有する。別プロセスの [RD](../api/rd.md) と [MCP](../api/mcp.md) は `axial-desktop` を通して同じ取得・入力経路を使う。通信形式と映像処理は `axial-rd` に閉じる。
+| 経路 | 順序を守る理由 |
+|---|---|
+| [Wayland と Xwayland](../../../src/runtime/wayland.rs) | `WlEvent` を取り出して Desktop に反映し、その間に追加された破棄も処理してから WM に通知します。同期した親子の片方だけが更新された状態や、画像の取り込み失敗で消えた窓を配置に使わずに済みます。 |
+| [Control](../../../src/runtime/control/socket.rs) | 接続ごとに構文を検査し、型付きの要求と応答先をキューに入れ、応答を待ちます。[実行時](../../../src/runtime/control.rs)に対象指定付きの入力要求を Seat の割り当て・Viewport ID・公開世代と照合し、ロック中は拒否します。待つ間に同名の Viewport が作り直されても、古い入力は届きません。 |
+| [GPU 完了](../../../crates/axial-renderer/src/completion.rs) | 専用スレッドがフェンスを待ち、結果をキューに入れてからループを起こします。期限に達した場合も結果を確認するため、起床通知の処理が遅れても完了を見落としません。 |
+
+### ウィンドウのリサイズ
+
+1. WM は [`DesktopView`](../../../crates/axial-wm/src/api.rs) を呼び出し中だけ借り、サイズ制約を参照して目標矩形を更新します。`WmResponse` で入力の扱い、順序付きの操作、再描画の要否を返します。
+2. Runtime は `Configure` などの操作を順に実行します。連続した操作の再描画はまとめられます。アプリが `ack_configure` を返しても、まだ新しい画像は届いていないため、更新した枠には前の画像を使います。
+3. 新しいバッファを含む commit が適用されると Desktop が画像を差し替えます。次の描画ではその時点の枠と画像を組み合わせます。提出済みの描画が参照する[古い画像](buffers.md)は GPU 完了まで残ります。
+
+## 物理出力と画面取得の確定
+
+[物理出力と画面取得](../../../src/runtime/presentation.rs)を同時に処理する場合も、GPU への提出は全体で同時に 1 件、PageFlip 待ちは出力ごとに 1 件です。A の表示を待つ間に B の描画を始められます。
+
+```text
+GPU submission        fence          KMS commit          PageFlip
+    |------------------>|--------------->|------------------>|
+    |   GPU in flight   |                |  flip pending     |
+    |                                    |                   +-> presented + capture
+    +-> revoked -> discard at fence       +-> revoked -> retire flip only
+```
+
+例えば KMS への提出後、PageFlip の前にロックがかかると、Runtime はそのフレームの表示通知と取得結果を取り消します。`Flip` から `Presentation` を外し、`Flip` 自体は残します。すぐにロックを解除しても古い結果は復活しません。ここで `Flip` まで消すと、[KMS](outputs.md) がまだ読み出している画像を上書きしかねません。
 
 ## 設定の試用と反映
 
-[再読み込み](../../../src/runtime/live.rs)は保存・置換・SIGHUP をまとめ、全 Seat のキーとボタンが離れてから反映する。起動時の上書きを含め全体を検証し、準備が失敗したら従来値を保つ。比較の基準を進めるのは適用した項目だけ。例えば `theme` と `grid` を同時に保存しても、再保存で `grid` の再起動待ちは消えない。[項目別の反映時期](../reference/config.md)を参照。
+[再読み込み](../../../src/runtime/live.rs)は全 Seat のキーとボタンが離れ、入力の配送が終わり、GPU 提出が完了するまで待ちます。押下と解放を異なる設定で処理したり、使用中のシェーダーを差し替えたりするのを防ぎます。次回の比較基準を更新するのは[反映した項目](../reference/config.md)だけです。
 
-[設定用接続](../../../crates/axial-wl/src/wayland/preview.rs)は設定ファイルを指定したセッションで起動時に確認した `axial-ui` に限定する。
+[設定の試用](../../../crates/axial-wl/src/wayland/preview.rs)はセッションごとに 1 件に限り、開始した接続だけが期限内に確定できます。取消・期限切れ・切断時に戻せるよう、WL が元の出力配置を、Runtime が元の描画スケジュールを保持します。出力配置の保存に失敗すれば WL が復元し、スケジュールは設定画面がファイルを置換し本体が読み直すまで試用状態を保ちます。
 
-- v1 の試用はセッションに 1 件。元の出力配置は WL、同期設定は Runtime が保持する。開始した接続だけが 15 秒以内に確定できる。期限切れ・取消・切断・ロック・出力構成変更で復元する。確認待ちの値は自動保存から外し、確認後に検証・置換して読み直す。
-- v2 は仮想 Seat の通知とキー記録を追加。直前の操作とフォーカスが設定画面に一致した Seat だけが対象。v3 の `started` は 10 秒の期限、`recording_key` は途中表示、`recorded` だけが確定値。
-
-[GlobalShortcuts](../../../src/runtime/portal.rs) の登録は専用バスの Portal の現在の所有者から受け、許可と設定反映を待って返す。配信先は押下時に固定し、複数 Seat が同じ操作を押していれば最後の解放で終了を知らせる。
+[キー記録](../api/protocols.md#axial-settings-v1)では、直前に設定画面を操作し、同じ Surface にキーボードフォーカスが残っている Seat を選びます。`recording_key` は表示用で、保存には `recorded` で確定した値を使います。
 
 ## 動作範囲
 
-本体は描画 GPU と Graphics Queue を一つずつ使い、すべての画面とカーソルを合成する。Direct Scanout、ハードウェア Overlay・Cursor、HDR・ICC 色管理、デバイス喪失後の自動復旧は対象外。別プロセスの RD は独自の映像用デバイスと Queue を使う。[Wayland の対応範囲](../api/wayland.md)と [X11 の制約](xwayland.md)も参照。
+本体は単一の GPU とグラフィックスキューで全出力とカーソルを合成します。Direct Scanout、ハードウェア Overlay・Cursor、HDR・ICC 色管理、デバイス喪失後の自動復旧は対象外です。
 
 ## セッションの境界
 
-[ログイン用 Runtime](../../../src/runtime/greeter.rs) は UI と RD の子プロセスを所有する。最初の物理キーやボタンを渡す前に配信を止め、VT 休止で待機中の入力権限も失効させる。UI 異常終了時も提出済みの処理を待ち、RD と KMS を解放する。greetd が別プロセスで開始する利用者セッションへ World・Seat・接続・設定を引き継がない。
+[クライアントの役割](../../../src/runtime/clients.rs)は Wayland 接続時に決まります。設定画面は起動時に確認した `axial-ui` と実行ファイルのデバイス番号・inode が一致する場合に識別します。シェルからは一般のアプリも起動できるため、シェルの権限を与えるのはシェル自身と、登録済みの実行ファイルに一致する直属の子だけです。
+
+[GlobalShortcuts](../../../src/runtime/portal.rs) の登録は専用バスの Portal の現在の所有者から受け付けます。押下時に配信先を決め、複数 Seat が同じ操作を押している間は、最後の解放まで終了を通知しません。
+
+[RD](../api/rd.md) と [MCP](../api/mcp.md) は別プロセスで動き、`axial-desktop` を介して取得と入力を要求します。[ログイン画面](../../../src/runtime/greeter.rs)では専用の Runtime が UI と RD を起動し、最初の物理キーやボタンを届ける前に配信を止めます。greetd が開始する利用者セッションは新しい World と Seat を持ち、ログイン画面の接続や設定を引き継ぎません。
+
+[設計思想](principles.md) · [コードマップ](map.md)

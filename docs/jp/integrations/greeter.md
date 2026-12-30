@@ -1,6 +1,6 @@
 # ログイン画面とログイン前の RD
 
-[English](../../en/integrations/greeter.md) · [目次](../index.md)
+[目次](../index.md)
 
 **Experimental**。greetd は専用ユーザーの `axial greeter` とログイン後の `axial-session` を別々に起動します。ログイン用 RD で操作できるのは認証画面までです。OS にログインすると接続が切れ、デスクトップには[利用者の RD](rd.md)で接続し直します。
 

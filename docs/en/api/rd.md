@@ -1,6 +1,6 @@
 # RD connections and wire format
 
-[日本語](../../jp/api/rd.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 **Internal**. Match the dedicated client and server revisions. This page describes ALPN `axial-rd/7`. Compatibility with third-party clients and fallback to older versions are not guaranteed. See [connection and quality settings](../integrations/rd.md) for usage.
 

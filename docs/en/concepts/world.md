@@ -1,6 +1,6 @@
-# One world, several views
+# World, viewports and seats
 
-[日本語](../../jp/concepts/world.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 The **World** is a single plane containing every window. A second monitor or a remote connection can show the same window.
 

@@ -1,6 +1,6 @@
 # Configuration keys
 
-[日本語](../../jp/reference/config.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 [Saving and checking settings](../configuration/settings.md) · [config.yaml](../../../config.yaml) · [wmc.yaml](#wmcyaml) · [rd.yaml](#rdyaml)
 
@@ -10,7 +10,7 @@ Dots denote nesting in `config.yaml`. `[]` denotes each list element. Omitted fi
 
 - **Save** means after saving the active file and finishing input on all seats. **Start** means the next Axial session.
 - Ranges are inclusive. `u32` is an integer from 0 to 4,294,967,295. `i32` and `i64` are signed 32- and 64-bit integers. `usize` is an unsigned pointer-sized integer. RGB is three sRGB numbers, each from 0 to 1.
-- A command is an array of strings starting with a nonblank executable name. NUL is forbidden throughout. Fields accepting `[]` specify its meaning.
+- A command is an array of strings starting with a nonblank executable name. NUL is forbidden throughout.
 
 ## Session and applications
 

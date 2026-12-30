@@ -1,8 +1,8 @@
 # Wayland state application and input routing
 
-[日本語](../../jp/development/wayland.md) · [Contents](../index.md)
+[Contents](../index.md)
 
-Each connection sees its own [Wayland globals](../api/wayland.md). Event handling must also resolve **the acting seat, the client-visible device and the authorized target**. While physical displays are locked, the IME should still return unhandled keys to a seat on an independent viewport. Hardware verification is pending under [#45](../../../todo.md).
+Each connection sees its own [Wayland globals](../api/wayland.md). Event handling must also resolve **the acting seat, the client-visible device and the authorized target**. While physical displays are locked, the IME should still return unhandled keys to a seat on an independent viewport.
 
 ## From commit to drawing
 
@@ -10,7 +10,7 @@ Each connection sees its own [Wayland globals](../api/wayland.md). Event handlin
 
 Pixel-only updates need no new hit test when placement and pointer remain still. Input region changes matter even without new pixels. Callback-only commits still require role validation.
 
-## Resolving the source seat
+## Source seat selection
 
 1. For a [shared device](../../../src/input/devices.rs), choose the candidate with the latest physical key or button press. Use the first candidate without history and the primary seat without candidates. Motion, scrolling, repeats, RD and MCP do not change the choice.
 2. Pin the route for a chord, drag or gesture. Forward the first press and final release per seat and code. On unplug, remove only that device’s contribution. Nested [`with_seat`](../../../src/input.rs) calls restore the caller’s seat even on error.

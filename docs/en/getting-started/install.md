@@ -1,10 +1,10 @@
-# Install and sign in
+# Installation and first login
 
-[日本語](../../jp/getting-started/install.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Use Arch Linux or CachyOS on x86_64 with a Vulkan 1.3 GPU and driver, and a login manager that offers Wayland sessions. Release binaries require x86-64-v3. Simultaneous output across GPUs still needs hardware testing.
 
-## Choose a build
+## Installation methods
 
 For any installation method, run `sudo pacman -S --needed alacritty` to install the terminal used by the default **Super + Enter** shortcut.
 
@@ -27,7 +27,7 @@ Run the script as a regular user. The release installer looks for the matching p
 - If prompted to use the DMS preset, press **Enter** to keep your settings and configure DMS manually, or `y` to back up and replace your settings. New configurations enable Xwayland unless you pass `--no-xwayland`.
 - [MCP](../integrations/mcp.md) registration is optional. Allowing input also grants control over existing windows. Press **Enter** to skip.
 
-## Your first minute
+## First login and basic controls
 
 1. Choose **Axial** at login. Press **Super + Enter** to open a terminal. Super usually carries a Windows logo.
 2. Hold **Super** and move the mouse without pressing a button. The pale frame marks the next view. Release to return to 1:1 there.

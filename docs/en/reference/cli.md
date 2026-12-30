@@ -1,6 +1,6 @@
 # CLI, environment and files
 
-[日本語](../../jp/reference/cli.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 `axial [OPTIONS] [-- COMMAND ARGS…]` ends the session when the optional client exits. These commands leave the physical display alone.
 

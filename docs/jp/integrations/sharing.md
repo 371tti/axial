@@ -1,6 +1,6 @@
 # 画面共有・スクリーンショット・ロック
 
-[English](../../en/integrations/sharing.md) · [目次](../index.md)
+[目次](../index.md)
 
 ## Discord で共有する
 

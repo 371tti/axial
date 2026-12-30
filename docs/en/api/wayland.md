@@ -1,10 +1,10 @@
 # Wayland API and access rules
 
-[日本語](../../jp/api/wayland.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Read `wl_registry.global` on the connection you intend to use and bind a version both sides support. Running `wayland-info` in a terminal shows that process’s globals. It cannot show what a privileged portal sees on another connection.
 
-[All interfaces, requests, events and unsupported protocols](protocols.md) · [Routing and authorization](../development/wayland.md) · [Registration code](../../../crates/axial-wl/src/wayland.rs)
+[Interface support matrix](protocols.md) · [Routing and authorization](../development/wayland.md) · [Registration code](../../../crates/axial-wl/src/wayland.rs)
 
 Tables give maximum advertised versions in the [packaged build](../../../packaging/cargo.py). Suffixes like `_v1` are part of the name. A plain, unpatched `cargo build` exposes `wl_compositor` v6 and `wl_fixes` v1.
 
@@ -67,7 +67,7 @@ Shell `activate` requires an assigned, unlocked seat without a grab or an exclus
 | `zwp_pointer_constraints_v1` | 1 | Rectangles only, with pointer focus on the surface and keyboard focus on its root. No complex regions or unlock position hints. |
 | `zwp_relative_pointer_manager_v1` | 1 | Active during pointer lock. Mouse reports raw and accelerated deltas, remote input uses position differences for both. Excludes WM-consumed motion. |
 | `zwp_pointer_gestures_v1` | 3 | One physical touchpad gesture per pointer. Focus change or removal cancels it. |
-| `zwp_keyboard_shortcuts_inhibit_manager_v1` | 1 | Effective while focused on the seat, including app shortcuts. Physical VT switching and primary-seat `Ctrl+Alt+Shift+Esc` stay local. |
+| `zwp_keyboard_shortcuts_inhibit_manager_v1` | 1 | Effective while focused on the seat, including app shortcuts. Physical VT switching and `Ctrl+Alt+Shift+Esc` on physical seats stay local. |
 | `zwp_text_input_manager_v3` | 1 | Available without an IME. Enable the field on the acting seat before committing text. |
 | `zwp_input_method_manager_v2`, `zwp_virtual_keyboard_manager_v1` | 1 | Dedicated IME connection with just its owning seat. |
 | `org_kde_kwin_keystate` | 4 | Reports primary-seat Caps, Num and Scroll Lock to the authorized shell. |

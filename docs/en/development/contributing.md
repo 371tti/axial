@@ -1,6 +1,6 @@
 # Build from source and contribute
 
-[日本語](../../jp/development/contributing.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 Base working branches on `dev`. Target `dev` for pushes and pull requests. For a package installation see [getting started](../getting-started/install.md).
 

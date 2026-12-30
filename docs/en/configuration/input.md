@@ -1,6 +1,6 @@
 # Keyboard, shortcuts and seats
 
-[日本語](../../jp/configuration/input.md) · [Contents](../index.md)
+[Contents](../index.md)
 
 ## Keyboard
 
