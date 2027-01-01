@@ -58,3 +58,15 @@
 +                    }
                  }
              }
+--- a/src/rs/server_impl/client.rs
++++ b/src/rs/server_impl/client.rs
+@@ -325,4 +325,9 @@
+     pub(crate) fn kill(&mut self, reason: DisconnectReason) {
++        // Posting a protocol error can itself fail to send. ClientData owns
++        // one disconnect notification (and Xwayland has just one child).
++        if self.killed {
++            return;
++        }
+         self.killed = true;
+         self.data.disconnected(ClientId { id: self.id.clone() }, reason);
+     }

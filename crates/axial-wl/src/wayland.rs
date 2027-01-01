@@ -256,7 +256,7 @@ impl ClientState {
         } else {
             &client
                 .get_data::<Self>()
-                .expect("registered client")
+                .expect("non-Xwayland client lacks Wayland compositor state")
                 .compositor
         }
     }
@@ -583,7 +583,11 @@ impl WaylandControl {
         let data_device = DataDeviceState::new::<ProtocolState>(&handle);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(&handle, primary_name);
-        routing::register_single_seat(&handle, seat.global().expect("published seat"));
+        routing::register_single_seat(
+            &handle,
+            seat.global()
+                .expect("single-seat binding requires the primary wl_seat global"),
+        );
         ime::register(&handle);
         let keyboard =
             seat.add_keyboard(xkb(config)?, config.repeat_delay_ms, config.repeat_rate)?;
@@ -694,9 +698,10 @@ impl WaylandControl {
         next: &KeyboardConfig,
     ) -> Result<(), Box<dyn Error>> {
         let keyboards = || {
-            self.inputs
-                .iter()
-                .map(|seat| seat.get_keyboard().expect("seat provides a keyboard"))
+            self.inputs.iter().map(|seat| {
+                seat.get_keyboard()
+                    .expect("keyboard reload found a registered seat without a keyboard")
+            })
         };
         let mut map = old.clone();
         map.repeat_rate = next.repeat_rate;
@@ -728,8 +733,12 @@ impl WaylandControl {
     pub fn select_seat(&mut self, index: usize) {
         let seat = &self.inputs[index];
         self.selected = index;
-        self.pointer = seat.get_pointer().expect("seat provides a pointer");
-        self.keyboard = seat.get_keyboard().expect("seat provides a keyboard");
+        self.pointer = seat
+            .get_pointer()
+            .expect("selected input seat has no pointer");
+        self.keyboard = seat
+            .get_keyboard()
+            .expect("selected input seat has no keyboard");
     }
 
     fn record_press(&mut self, serial: Serial, focus: Option<WlSurface>) {
@@ -792,10 +801,10 @@ impl WaylandControl {
                     if let Some(role) = role(pid) {
                         client
                             .get_data::<ClientState>()
-                            .expect("client has initialized protocol state")
+                            .expect("accepted Wayland connection lacks client state for role assignment")
                             .role
                             .set(role)
-                            .expect("assign client role once");
+                            .expect("Wayland client role was already assigned at accept");
                     }
                     if self.state.copies.portal {
                         screencopy::identify(&client, pid);
@@ -815,7 +824,7 @@ impl WaylandControl {
             let client = self
                 .clients
                 .pop_front()
-                .expect("dispatch queue contains the selected client");
+                .expect("Wayland dispatch queue emptied before its scheduled turn");
             self.state.surface_requests = 0;
             match self
                 .display
@@ -895,7 +904,7 @@ impl WaylandControl {
                     display = Some(object);
                 }
             })
-            .expect("live client after checking its object count");
+            .expect("Wayland client disappeared while listing excess protocol objects");
         let mut counts: Vec<_> = counts.into_iter().collect();
         counts.sort_unstable_by_key(|&(name, count)| (std::cmp::Reverse(count), name));
         // Xwayland inherits a socketpair created by Axial, so peer credentials
@@ -907,7 +916,7 @@ impl WaylandControl {
             .is_some_and(|x| x.client.id() == client);
         let pid = handle
             .get_client_credentials(client.clone())
-            .expect("live client")
+            .expect("cannot identify Wayland client exceeding resource limits")
             .pid;
         let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
             .unwrap_or_else(|error| format!("<{error}>").into());
@@ -920,7 +929,7 @@ impl WaylandControl {
             format!("objects {objects} > {MAX_PROTOCOL_OBJECTS_PER_CLIENT}")
         };
         handle.post_error(
-            display.expect("every connection has wl_display@1"),
+            display.expect("resource limit error requires the client's wl_display@1"),
             WL_DISPLAY_NO_MEMORY,
             std::ffi::CString::new(format!("Wayland resource limit exceeded: {reason}"))
                 .expect("resource counts contain no NUL"),
@@ -1030,7 +1039,7 @@ impl WaylandControl {
     pub fn keyboard_focus_for(&self, index: usize) -> Option<WlSurface> {
         self.inputs[index]
             .get_keyboard()
-            .expect("seat provides a keyboard")
+            .expect("cannot query keyboard focus on a seat without a keyboard")
             .current_focus()
             .map(|t| t.0)
     }

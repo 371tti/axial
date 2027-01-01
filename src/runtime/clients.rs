@@ -335,8 +335,14 @@ impl Clients {
         }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = self.spawn_child(cmd)?;
-        let input = child.stdin.take().expect("piped panel stdin");
-        let output = child.stdout.take().expect("piped panel stdout");
+        let input = child
+            .stdin
+            .take()
+            .expect("WMC launch must pipe stdin for compositor replies");
+        let output = child
+            .stdout
+            .take()
+            .expect("WMC launch must pipe stdout for panel requests");
         Ok((self.track(child), input, output))
     }
 

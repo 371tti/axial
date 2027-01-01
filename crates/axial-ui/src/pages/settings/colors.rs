@@ -44,7 +44,7 @@ fn parse_hex(text: &str) -> Result<[f64; 3], String> {
     if !matches!(s.len(), 3 | 6) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Use #RGB or #RRGGBB.".into());
     }
-    let n = u32::from_str_radix(s, 16).expect("validated hex color");
+    let n = u32::from_str_radix(s, 16).expect("three or six ASCII hex digits always fit in a u32");
     let bits = if s.len() == 3 { 4 } else { 8 };
     let mask = (1 << bits) - 1;
     Ok([2, 1, 0].map(|i| f64::from((n >> (bits * i)) & mask) / f64::from(mask)))

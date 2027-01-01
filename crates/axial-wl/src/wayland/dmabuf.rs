@@ -77,7 +77,7 @@ impl AsFd for DmabufContent {
         self.dmabuf
             .handles()
             .next()
-            .expect("dmabuf has a file descriptor")
+            .expect("imported DMA-BUF has no first plane descriptor")
     }
 }
 

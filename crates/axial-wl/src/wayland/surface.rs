@@ -68,7 +68,7 @@ const MAX_REGION_RECTS: usize = 65536;
 fn pending_slot(surface: &WlSurface) -> Option<Arc<()>> {
     let client = surface.client()?;
     let slots = &ClientState::get(&client)
-        .expect("client has initialized protocol state")
+        .expect("pending surface update belongs to a client without change accounting")
         .pending_changes;
     if Arc::strong_count(slots) > MAX_PENDING_CHANGES_PER_CLIENT {
         reject(surface, "too many unapplied surface updates");
@@ -455,9 +455,11 @@ impl CompositorHandler for ProtocolState {
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
-        let client = surface.client().expect("new surface has a client");
+        let client = surface
+            .client()
+            .expect("new wl_surface has no owning client");
         let count = &ClientState::get(&client)
-            .expect("client has initialized protocol state")
+            .expect("new wl_surface belongs to a client without surface accounting")
             .surfaces;
         if self.surface_count >= MAX_SURFACES
             || count.load(Ordering::Relaxed) >= MAX_SURFACES_PER_CLIENT
@@ -502,7 +504,9 @@ impl CompositorHandler for ProtocolState {
             if let Some(offset) = changes.delta
                 && let Some(cursor) = states.data_map.get::<CursorImageSurfaceData>()
             {
-                let mut cursor = cursor.lock().expect("shared state mutex is not poisoned");
+                let mut cursor = cursor
+                    .lock()
+                    .expect("cursor hotspot lock poisoned while applying wl_surface offset");
                 let (Some(x), Some(y)) = (
                     cursor.hotspot.x.checked_sub(offset.x),
                     cursor.hotspot.y.checked_sub(offset.y),
@@ -897,7 +901,7 @@ impl WaylandControl {
         let output = source.output();
         assert!(
             self.state.outputs[output].frames.submitted.is_empty(),
-            "only one submission is supported"
+            "output {output} still has outstanding feedback from the previous submission"
         );
         // A copy can confirm the image but cannot claim a monitor's feedback.
         if matches!(source, CaptureSource::Window(_) | CaptureSource::Cursor(_)) {
@@ -1005,7 +1009,10 @@ impl WaylandControl {
 
     pub fn queue_flip(&mut self, output: usize) {
         let frames = &mut self.state.outputs[output].frames;
-        debug_assert!(frames.flipping.is_empty());
+        debug_assert!(
+            frames.flipping.is_empty(),
+            "output {output} queued another flip before retiring the previous one"
+        );
         mem::swap(&mut frames.flipping, &mut frames.submitted);
     }
 
@@ -1037,7 +1044,7 @@ impl WaylandControl {
     fn mode_period(monitor: &Output) -> Duration {
         let rate = monitor
             .current_mode()
-            .expect("output has a current mode")
+            .expect("presentation timing requires a current output mode")
             .refresh;
         Duration::from_nanos(1_000_000_000_000 / rate as u64)
     }

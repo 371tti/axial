@@ -344,7 +344,11 @@ impl CopyFrame {
         let nsec = now.subsec_nanos();
         match self {
             Self::Ext(frame, progress) => {
-                *progress.previous.lock().expect("capture history") = update.next;
+                *progress
+                    .previous
+                    .lock()
+                    .expect("capture history lock poisoned while publishing a completed frame") =
+                    update.next;
                 frame.transform(wl_output::Transform::Normal);
                 for [x, y, r, b] in update.source {
                     frame.damage(x as i32, y as i32, (r - x) as i32, (b - y) as i32);
@@ -441,7 +445,7 @@ pub(super) fn identify(client: &Client, pid: u32) {
     };
     client
         .get_data::<ClientState>()
-        .expect("client has initialized protocol state")
+        .expect("capture access requires an accepted Wayland client")
         .capture
         .set(access)
         .expect("client capture access is assigned once");
@@ -551,7 +555,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
 fn binding(source: &Source) -> SourceBinding {
     source
         .data::<SourceBinding>()
-        .expect("capture source has a binding")
+        .expect("image capture source has no binding metadata")
         .clone()
 }
 
@@ -612,7 +616,7 @@ impl Dispatch<Session, Capture> for ProtocolState {
             let mut current = data
                 .current
                 .lock()
-                .expect("shared state mutex is not poisoned");
+                .expect("capture session lock poisoned while reserving a frame");
             if current.as_ref().is_some_and(Resource::is_alive) {
                 session.post_error(session::Error::DuplicateFrame, "previous frame still alive");
                 return;
@@ -658,7 +662,7 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
     ) {
         let mut data = attachment
             .lock()
-            .expect("shared state mutex is not poisoned");
+            .expect("capture frame attachment lock poisoned during a frame request");
         if matches!(req, frame::Request::Destroy) {
             return;
         }
@@ -856,7 +860,7 @@ impl WaylandControl {
             .map(|session| {
                 session
                     .data::<Capture>()
-                    .expect("capture session has capture state")
+                    .expect("registered image-copy session lacks capture metadata")
             })
     }
 
@@ -920,7 +924,7 @@ impl WaylandControl {
             let target = copies
                 .targets
                 .get_mut(&source)
-                .expect("published capture source");
+                .expect("queued copy lost its capture target before submission");
             let dma = first.destination.is_some();
             let cursor = first.cursor;
             requests.push(first);
@@ -984,7 +988,11 @@ impl CopyBatch {
             };
             // Only ready() installs the replacement. An interrupted copy
             // leaves no usable baseline for the next destination.
-            let previous = progress.previous.lock().expect("capture history").take();
+            let previous = progress
+                .previous
+                .lock()
+                .expect("capture history lock poisoned while computing copy damage")
+                .take();
             job.update.next = Some(changes.revision());
             job.update.source = changes.damage(previous).into_rects();
             if job.update.source.is_empty() && job.update.buffer.is_empty() {
@@ -1132,7 +1140,7 @@ impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
         let mode = view
             .output
             .current_mode()
-            .expect("output has a current mode");
+            .expect("capture output binding requires a current display mode");
         let size = super::layout::logical_size(&view.output);
         let (x, y) = capture_position(client, &view.output);
         output.geometry(
@@ -1209,7 +1217,7 @@ impl Dispatch<XdgOutputs, smithay::wayland::GlobalData> for ProtocolState {
             xdg::Request::GetXdgOutput { id, output } if output.data::<Viewport>().is_some() => {
                 let view = &output
                     .data::<Viewport>()
-                    .expect("output has viewport metadata")
+                    .expect("XDG output request lost the verified capture viewport")
                     .output;
                 let xdg = init.init(id, ());
                 let size = super::layout::logical_size(view);

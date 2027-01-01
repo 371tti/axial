@@ -122,11 +122,14 @@ fn deliver(bus: &mut Option<Connection>, message: Message) -> dbus::Result<()> {
     if bus.is_none() {
         *bus = Some(Connection::new_session()?);
     }
-    let proxy = bus.as_ref().expect("session bus connected").with_proxy(
-        SERVICE,
-        "/org/freedesktop/Notifications",
-        Duration::from_secs(2),
-    );
+    let proxy = bus
+        .as_ref()
+        .expect("Sending a desktop notification requires the session bus just opened")
+        .with_proxy(
+            SERVICE,
+            "/org/freedesktop/Notifications",
+            Duration::from_secs(2),
+        );
     let (title, body, warning) = match message {
         Message::Dismiss(id) => return proxy.method_call(SERVICE, "CloseNotification", (id,)),
         Message::Show(title, body, Some(weak)) => {

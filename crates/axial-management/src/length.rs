@@ -48,7 +48,9 @@ impl Length {
         }
         // Keep viewport fractions exact until the single rounding to cells.
         let (pixels, divisor) = match self {
-            Self::Full => unreachable!("handled by fills"),
+            Self::Full => {
+                unreachable!("a full length always fills the axis before rounding to cells")
+            }
             Self::Cells(n) => return n.into(),
             Self::Pixels(n) => (u128::from(n), 1),
             Self::Vw(n) => (u128::from(view[0]) * u128::from(n), 100),

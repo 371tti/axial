@@ -85,12 +85,12 @@ serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 smithay.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 axial-config = { workspace = true, features = ["edit"] }
 nix = { workspace = true, features = ["poll"] }
 serde-saphyr.workspace = true
-tempfile.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging", "unstable"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }

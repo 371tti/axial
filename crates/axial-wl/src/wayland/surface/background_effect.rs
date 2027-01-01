@@ -171,7 +171,7 @@ impl Dispatch<Blur, KdeBlur> for ProtocolState {
                 *data
                     .region
                     .lock()
-                    .expect("shared state mutex is not poisoned") =
+                    .expect("KDE blur region lock poisoned while setting the pending region") =
                     region.as_ref().map(|r| get_region_attributes(r).into());
             }
             blur::Request::Commit => {
@@ -179,7 +179,7 @@ impl Dispatch<Blur, KdeBlur> for ProtocolState {
                 let region = data
                     .region
                     .lock()
-                    .expect("shared state mutex is not poisoned")
+                    .expect("KDE blur region lock poisoned while committing the effect")
                     .clone()
                     .unwrap_or_else(|| {
                         Arc::new(RegionAttributes {

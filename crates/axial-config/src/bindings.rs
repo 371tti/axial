@@ -518,7 +518,7 @@ fn parse_chord(value: &str, main: ModKey) -> Result<Chord, String> {
     let key = trigger(
         parts
             .next_back()
-            .expect("split always yields at least one field"),
+            .expect("splitting a shortcut on '+' always yields a trigger field"),
         main,
     )?;
     let mut modifiers = 0;

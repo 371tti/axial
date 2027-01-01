@@ -288,7 +288,10 @@ impl ProtocolState {
         let Some(seat) = self.selection_owner().cloned() else {
             return;
         };
-        let server = self.x11.as_mut().expect("active X11 Seat");
+        let server = self
+            .x11
+            .as_mut()
+            .expect("X11 selection owner outlived its Xwayland server");
         #[cfg(axial_smithay)]
         let allowed = std::mem::take(&mut server.selections.incoming[target as usize].pending);
         #[cfg(not(axial_smithay))]

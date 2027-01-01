@@ -148,6 +148,6 @@ pub(super) fn section(draft: Draft, page: Page, height: Signal<f32>) -> Div {
                 key!(carry_resize, "Carry and resize", "Move and resize a window together"),
                 key!(zoom, "Wheel zoom", "Hold while scrolling to zoom"),
             ]))),
-        _ => unreachable!("text settings page"),
+        _ => unreachable!("only shortcut and shader settings use the text field editor"),
     }
 }

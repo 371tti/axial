@@ -47,7 +47,9 @@ impl Removals {
             if listener.waiting.len() >= MAX_PROTOCOL_OBJECTS_PER_CLIENT {
                 let display = handle
                     .object_for_protocol_id(client.clone(), &WL_DISPLAY_INTERFACE, 1)
-                    .expect("every connection has wl_display@1");
+                    .expect(
+                        "global removal limit error requires the registry owner's wl_display@1",
+                    );
                 handle.post_error(
                     display,
                     WL_DISPLAY_NO_MEMORY,
@@ -59,7 +61,10 @@ impl Removals {
             if listener.bindings == 0 {
                 self.next.get_or_insert(grace);
             }
-            assert!(listener.waiting.insert((name, registry)));
+            assert!(
+                listener.waiting.insert((name, registry)),
+                "registry already awaits removal of global {name}"
+            );
             remaining += 1;
         }
         if remaining == 0 {
@@ -89,10 +94,16 @@ impl Removals {
     }
 
     fn complete(&mut self, display: &DisplayHandle, name: u32) {
-        let entry = self.globals.get_mut(&name).expect("pending global");
+        let entry = self
+            .globals
+            .get_mut(&name)
+            .expect("completed registry notification has no pending global removal");
         entry.remaining -= 1;
         if entry.remaining == 0 {
-            let entry = self.globals.remove(&name).expect("last recipient");
+            let entry = self
+                .globals
+                .remove(&name)
+                .expect("last registry acknowledgement lost its pending global removal");
             display.remove_global::<ProtocolState>(entry.global);
             if self.globals.is_empty() {
                 self.next = None;
@@ -121,7 +132,10 @@ impl Removals {
                     return true;
                 }
                 listener.waiting.retain(|(name, _)| {
-                    let entry = self.globals.get_mut(name).expect("pending global");
+                    let entry = self
+                        .globals
+                        .get_mut(name)
+                        .expect("legacy registry timer refers to a missing global removal");
                     if entry.grace <= now {
                         entry.remaining -= 1;
                         false
@@ -191,7 +205,7 @@ impl Dispatch<WlFixes, ()> for ProtocolState {
                 display
                     .backend_handle()
                     .destroy_object::<Self>(&id)
-                    .expect("live registry");
+                    .expect("wl_fixes.destroy_registry could not destroy the supplied registry");
                 if let Some(listener) = listener {
                     let removed: Vec<_> = listener.waiting.extract_if(|(_, r)| *r == id).collect();
                     if listener.bindings == 0 && !removed.is_empty() {

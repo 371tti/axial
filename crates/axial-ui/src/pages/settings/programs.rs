@@ -66,7 +66,7 @@ fn format_command(args: &[String]) -> String {
     shlex::Quoter::new()
         .allow_nul(true)
         .join(args.iter().map(String::as_str))
-        .expect("all strings allowed for display")
+        .expect("display quoting allows NUL even in rejected commands")
 }
 
 fn parse_command(line: &str) -> Result<Vec<String>, String> {
@@ -201,7 +201,7 @@ fn media_label(value: Media) -> &'static str {
     MEDIA
         .into_iter()
         .find(|(action, _)| *action == value)
-        .expect("known media action")
+        .expect("the media menu must label every configured action")
         .1
 }
 
@@ -469,7 +469,9 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
 }
 
 fn editor(body: Div, draft: Draft, selected: Selection) -> Div {
-    let item = selected.get_untracked().expect("open dialog");
+    let item = selected
+        .get_untracked()
+        .expect("the program editor opens only when an item is selected");
     let original = draft.snapshot();
     let s = &original.shortcuts;
     let mut initial = Action::Launch;
@@ -696,7 +698,9 @@ fn suggestions(command: Signal<String>, absolute: bool) -> Div {
             let cmd = if absolute {
                 file.display().to_string()
             } else {
-                shlex::try_quote(name).expect("file name").into_owned()
+                shlex::try_quote(name)
+                    .expect("executable names from directory entries cannot contain NUL")
+                    .into_owned()
             };
             buttons = buttons
                 .child(text_button(name.clone()).on_click(move |_| command.set(cmd.clone())));

@@ -67,7 +67,7 @@ pub struct Wait {
     timeout_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Source {
     Work,
@@ -260,7 +260,7 @@ impl Desktop {
                 let work = &self
                     .work
                     .as_ref()
-                    .expect("input requires a work viewport")
+                    .expect("listing viewports for an input seat requires its work viewport")
                     .name;
                 return Ok(json!({"work":work, "viewports":seat.viewports().await?}));
             }
@@ -492,9 +492,14 @@ impl Desktop {
             Source::Work => (&mut self.work, self.seat.as_mut()),
             Source::Shared => (&mut self.shared, None),
         };
-        let screen = screen.as_mut().expect("validated capture source");
+        let screen = screen
+            .as_mut()
+            .unwrap_or_else(|| panic!("validated {source:?} viewport disappeared before capture"));
         let wait = if let Some(end) = deadline {
-            let last = self.last.as_ref().expect("validated observation");
+            let last = self
+                .last
+                .as_ref()
+                .expect("wait lost the reference pixels for the validated observation_id");
             Some((end, last.pixels.as_slice()))
         } else {
             // Finish replacing any outstanding frame even if the caller cancels.
@@ -524,7 +529,10 @@ impl Desktop {
             metadata["changed"] = image.is_some().into();
         }
         let (pixels, png) = image.unwrap_or_else(|| {
-            let last = self.last.take().expect("wait requires an observation");
+            let last = self
+                .last
+                .take()
+                .expect("wait timed out without the previous pixels and PNG to return");
             (last.pixels, last.png)
         });
         screen.unread = false;

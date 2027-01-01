@@ -85,7 +85,10 @@ pub fn run(initial: String, output: String) -> Result<(), Error> {
                 panel.error.set(Some(reason))
             }
             Some(Reply::Applied) | None => quit(),
-            Some(Reply::Context { .. }) => unreachable!("only one context per panel"),
+            Some(Reply::Context { .. }) => {
+                eprintln!("axial-ui: received a second command panel context after startup");
+                quit()
+            }
         });
         thread::spawn(move || {
             for reply in replies {

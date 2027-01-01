@@ -270,7 +270,9 @@ impl Controls {
                 .map(|(slot, seat)| {
                     (
                         slot.unwrap_or_else(|| {
-                            free.next().expect("checked physical seat capacity")
+                            free.next().expect(
+                                "Physical seat assignment exhausted slots after the capacity check",
+                            )
                         }),
                         seat,
                     )
@@ -341,7 +343,9 @@ impl Controls {
         let Some(job) = self.take_submitted(source) else {
             return result.map(|_| ());
         };
-        let size = job.submitted.expect("submitted capture");
+        let size = job
+            .submitted
+            .expect("A completed Control capture requires the dimensions recorded at submission");
         respond(
             job.answer,
             result.map(|(frame_id, pixels)| Reply::Frame {
@@ -758,7 +762,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let generation = self
             .control
             .capture_generation(source)
-            .expect("open capture target");
+            .ok_or("Control viewport socket opened without a published capture generation")?;
         let view = &self.desktop.views[&id];
         Ok(Reply::View {
             fd,

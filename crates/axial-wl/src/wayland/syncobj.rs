@@ -202,7 +202,9 @@ impl Sync {
             fd.as_raw_fd() as u64,
             Wait {
                 surface: surface.clone(),
-                client: surface.client().expect("commit has a client"),
+                client: surface
+                    .client()
+                    .expect("explicit sync acquire must retain the committing surface's client"),
                 barrier: barrier.clone(),
                 fd,
                 _acquire: acquire,
@@ -236,7 +238,7 @@ impl WaylandControl {
             .state
             .sync
             .as_mut()
-            .expect("registered syncobj event source");
+            .expect("syncobj event dispatch requires an initialized acquire poller");
         let mut events = Vec::with_capacity(64);
         epoll::wait(
             &sync.poll,
@@ -250,10 +252,10 @@ impl WaylandControl {
                 .state
                 .sync
                 .as_mut()
-                .expect("registered syncobj event source")
+                .expect("syncobj poller disappeared while processing acquire events")
                 .waits
                 .remove(&data.u64())
-                .expect("live acquire notification");
+                .expect("syncobj readiness event has no pending acquire wait");
             wait.barrier.signal();
             ClientState::compositor(&wait.client).blocker_cleared(&mut self.state, &display);
         }
@@ -276,7 +278,10 @@ impl Dispatch<Manager, ()> for ProtocolState {
         _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        let sync = state.sync.as_mut().expect("syncobj global enabled");
+        let sync = state
+            .sync
+            .as_mut()
+            .expect("syncobj manager request arrived without a DRM sync device");
         match request {
             manager::Request::GetSurface { id, surface } => {
                 if sync.pending.contains_key(&surface) {
@@ -319,7 +324,10 @@ impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        let sync = state.sync.as_mut().expect("syncobj global enabled");
+        let sync = state
+            .sync
+            .as_mut()
+            .expect("syncobj surface request lost the DRM sync device");
         if matches!(request, sync::Request::Destroy) {
             sync.pending.remove(surface);
             return;
@@ -341,7 +349,9 @@ impl Dispatch<SyncSurface, WlSurface> for ProtocolState {
             } => (&mut pending.release, timeline, point_hi, point_lo),
             _ => return,
         };
-        let timeline = timeline.data::<Arc<Timeline>>().expect("imported timeline");
+        let timeline = timeline
+            .data::<Arc<Timeline>>()
+            .expect("explicit sync point refers to a timeline without an imported DRM handle");
         *slot = Some(Point(timeline.clone(), u64::from(hi) << 32 | u64::from(lo)));
     }
 }

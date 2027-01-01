@@ -71,7 +71,7 @@ impl Icons {
             users
                 .iter()
                 .position(|i| i == icon)
-                .expect("icon is registered among its users"),
+                .expect("detached icon is missing from its buffer's user list"),
         );
         if users.is_empty() {
             self.users.remove(&buffer.id());
@@ -124,7 +124,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                             .icons
                             .live
                             .get_mut(&icon.id())
-                            .expect("icon is in the live icon map");
+                            .expect("set_icon refers to an unregistered toplevel icon");
                         live.assigned = true;
                         live.image.clone()
                     })
@@ -132,13 +132,13 @@ impl Dispatch<Manager, ()> for ProtocolState {
                 let top = state
                     .shell
                     .get_toplevel(&toplevel)
-                    .expect("shell contains the requested toplevel");
+                    .expect("set_icon refers to a toplevel unknown to the XDG shell");
                 with_states(top.wl_surface(), |states| {
                     *states.cached_state.get::<ToplevelIcon>().pending() = image;
                 });
             }
             manager::Request::Destroy => (),
-            _ => unreachable!(),
+            _ => unreachable!("unhandled xdg_toplevel_icon_manager_v1 request"),
         }
     }
 }
@@ -160,7 +160,7 @@ impl Dispatch<Icon, ()> for ProtocolState {
             .icons
             .live
             .get_mut(&icon.id())
-            .expect("icon is in the live icon map");
+            .expect("icon update targets an unregistered toplevel icon");
         if live.assigned {
             icon.post_error(
                 icon::Error::Immutable,
@@ -169,7 +169,7 @@ impl Dispatch<Icon, ()> for ProtocolState {
             return;
         }
         let image = Arc::get_mut(&mut live.image.0)
-            .expect("icon image has no outstanding shared references");
+            .expect("unassigned toplevel icon image is already shared");
         match req {
             icon::Request::SetName { icon_name } => image.name = Some(icon_name),
             icon::Request::AddBuffer { buffer, scale } => {
@@ -192,7 +192,7 @@ impl Dispatch<Icon, ()> for ProtocolState {
                     .or_default()
                     .push(icon.clone());
             }
-            _ => unreachable!(),
+            _ => unreachable!("unhandled xdg_toplevel_icon_v1 request"),
         }
     }
 
@@ -201,7 +201,7 @@ impl Dispatch<Icon, ()> for ProtocolState {
             .icons
             .live
             .remove(&icon.id())
-            .expect("destroyed icon is in the live icon map");
+            .expect("destroyed toplevel icon was absent from the live icon map");
         for buffer in live.image.buffers().values() {
             state.icons.unlink(icon, buffer);
         }

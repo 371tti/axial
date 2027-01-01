@@ -20,7 +20,7 @@ impl ForeignToplevelListHandler for ProtocolState {
 }
 
 impl ProtocolState {
-    pub(super) fn map_toplevel(&mut self, surface: &Toplevel) {
+    pub(super) fn map_toplevel(&mut self, surface: &Toplevel, flags: [bool; 3]) {
         let key = surface.wl_surface().id();
         if self.foreign_toplevel_handles.contains_key(&key) {
             return;
@@ -32,7 +32,7 @@ impl ProtocolState {
         let mut mapped = Mapped {
             surface: surface.wl_surface().clone(),
             list: handle,
-            flags: surface.flags(),
+            flags,
             handles: Vec::new(),
             outputs: Vec::new(),
         };

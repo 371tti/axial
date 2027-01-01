@@ -98,7 +98,10 @@ fn edited_yaml(source: &str, current: &Config, next: &Config) -> Result<String, 
         doc.try_set_path(key, item.get("value").ok_or("Invalid YAML value")?)?;
         Ok(())
     };
-    for (key, value) in new.as_object().expect("named preferences") {
+    for (key, value) in new
+        .as_object()
+        .expect("Config must serialize as an object for field-by-field YAML edits")
+    {
         if old[key] == *value {
             continue;
         }

@@ -115,7 +115,7 @@ impl DesktopView<'_> {
                 .data_map
                 .get::<XdgToplevelSurfaceData>()?
                 .lock()
-                .expect("Wayland surface state lock is not poisoned");
+                .expect("XDG toplevel lock poisoned while resolving the transient parent");
             Some((
                 self.desktop.id(role.parent.as_ref()?)?,
                 role.dialog_hint == smithay::wayland::shell::xdg::dialog::ToplevelDialogHint::Modal,
@@ -315,9 +315,9 @@ impl axial_wm::DesktopView for DesktopView<'_> {
             let xdg = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .expect("Wayland surface has its XDG toplevel state")
+                .expect("XDG pending size lookup requires toplevel role data")
                 .lock()
-                .expect("Wayland surface state lock is not poisoned");
+                .expect("XDG toplevel lock poisoned while reading the pending configure size");
             let size = xdg.current_server_state().size?;
             (Some(size) != committed).then_some([size.w as u32, size.h as u32])
         })
@@ -509,7 +509,9 @@ impl Desktop {
     }
 
     pub fn viewport_mut(&mut self, id: usize) -> &mut Viewport {
-        self.views.get_mut(&id).expect("registered viewport")
+        self.views
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Desktop update references unregistered viewport {id}"))
     }
 
     pub fn view<'a>(&'a self, control: &'a WaylandControl) -> DesktopView<'a> {
@@ -594,7 +596,11 @@ impl Desktop {
 
     pub fn remove_window(&mut self, root: &WlSurface) -> Option<WindowId> {
         let id = self.roots.remove(root)?;
-        if let Toplevel::X11(_, x) = self.windows.remove(&id).expect("registered window root") {
+        if let Toplevel::X11(_, x) = self
+            .windows
+            .remove(&id)
+            .unwrap_or_else(|| panic!("Window root outlived its desktop entry for {id:?}"))
+        {
             self.x11_ids.remove(&x.window_id());
         }
         self.x11_popups.retain(|(parent, _, _)| parent != root);
@@ -665,16 +671,16 @@ impl Desktop {
             fd: buffer
                 .handles()
                 .next()
-                .expect("dmabuf import provides its first plane handle")
+                .ok_or("DMA-BUF import requires a file descriptor for plane 0")?
                 .try_clone_to_owned()?,
             offset: buffer
                 .offsets()
                 .next()
-                .expect("dmabuf import provides its first plane offset"),
+                .ok_or("DMA-BUF import requires an offset for plane 0")?,
             pitch: buffer
                 .strides()
                 .next()
-                .expect("dmabuf import provides its first plane stride"),
+                .ok_or("DMA-BUF import requires a stride for plane 0")?,
         })?;
         self.imports.insert(buffer.weak(), image);
         Ok(())
@@ -778,7 +784,9 @@ impl Desktop {
                     .attach(attachment.into_lease(), explicit, previous)
             }
             BufferUpdate::Unchanged => current.ok_or("missing surface texture")?.texture.clone(),
-            BufferUpdate::Detached => unreachable!("detached buffers have no size"),
+            BufferUpdate::Detached => {
+                unreachable!("Surface texture upload cannot have a size after buffer detachment")
+            }
         };
         let opaque = (!commit.opaque.is_empty()).then(|| commit.opaque.into());
         self.surfaces.insert(

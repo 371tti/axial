@@ -15,7 +15,14 @@ pub(super) struct Waiter {
 impl Renderer {
     /// Install once before submitting. The notification carries no resources.
     pub fn notify_completion(&mut self, wake: impl Fn() + Send + 'static) -> Result<()> {
-        assert!(self.waiter.is_none() && self.in_flight.is_none());
+        assert!(
+            self.waiter.is_none(),
+            "GPU completion notifications already have a fence waiter"
+        );
+        assert!(
+            self.in_flight.is_none(),
+            "GPU completion notifications must be installed before submitting a frame"
+        );
         let (request, work) = mpsc::channel();
         let (done, result) = mpsc::channel();
         let device = self.vulkan.device.clone();

@@ -124,7 +124,7 @@ impl<T: Image> DrawItem<T> {
     /// `end` without sampling outside a transformed wp_viewport source.
     pub fn crop(&mut self, first: [f64; 2], last: [f64; 2], end: [f64; 2]) {
         let Content::Texture(texture, _) = &self.content else {
-            unreachable!("only textures have a source rectangle");
+            unreachable!("cannot crop a non-texture draw item to a surface viewport");
         };
         let [tl, tr, _, bl] = self.uv;
         let uv = |x: f64, y: f64| {

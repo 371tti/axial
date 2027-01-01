@@ -296,11 +296,17 @@ impl Capture {
             frame.capture();
             self.state.frame = Some(frame);
         }
-        while self.state.result.is_none() {
+        let result = loop {
+            if let Some(result) = self.state.result.take() {
+                break result;
+            }
             self.dispatch().await?;
-        }
-        self.state.frame.take().expect("capture pending").destroy();
-        let result = self.state.result.take().expect("capture finished");
+        };
+        self.state
+            .frame
+            .take()
+            .expect("capture completion must refer to a pending Wayland frame")
+            .destroy();
         self.state.valid = result.is_ok();
         result
     }

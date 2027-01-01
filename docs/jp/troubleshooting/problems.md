@@ -11,6 +11,14 @@ axial --list-gpus
 journalctl --user -b -g 'axial|Xwayland|portal'
 ```
 
+## 突然終了した
+
+ログイン画面に戻ったら、発生時刻と `${XDG_STATE_HOME:-$HOME/.local/state}/axial/` の記録を照合します。デスクトップの起動処理に入ってからのエラーは `last-session-error.log`、Rust の panic は `last-panic.log` に理由とバックトレースを残します。各ファイルは最新の 1 件です。正常終了後にも前の記録が残ります。
+
+強制終了や GPU の停止では記録が残らない場合があります。`coredumpctl list` と `journalctl -k -b -g 'Xid|GPU|oom-kill'` を確認します。再起動を挟んだ場合は `-b -1` で前回の起動を調べます。
+
+ゲームだけが閉じた場合は、ゲーム側のログを確認します。Minecraft Java Edition では、プレイしたプロファイルの `logs/latest.log` と `crash-reports/` を次の起動前に確認してください。
+
 ## ログイン・表示
 
 | 症状 | 確認と対処 |
@@ -27,6 +35,15 @@ journalctl --user -b -g 'axial|Xwayland|portal'
 - **Electron が別の Seat に反応しない**　全キーとボタンを離し、操作したい Seat でクリックします。同じ接続の窓も一緒に切り替わります。[入力の所有者](../controls/wmc.md)を確認します。
 - **VS Code や Edge が別のデスクトップに開く**　既存プロセスとの合流を疑います。Axial 内の端末から別プロファイルで起動して比較します。
 - **OBS が起動しない**　`eglCreateWindowSurface failed` とメモリ上限の同時発生を確認します。起動できても共有候補が空なら [Portal と取得権限](../integrations/sharing.md)を確認します。
+
+### Minecraft Java Edition で日本語が入力できない
+
+端末で [Fcitx5 と Mozc](../integrations/desktop.md) の変換を確認します。次に **Mod + /** → `info Minecraft` → **Tab** → **Enter** でゲームの窓を選び、**Protocol** を確認します。
+
+- **Xwayland**　変換の **Enter** でチャットが送信される場合は、Mozc で `nihon` → **Space** → **Ctrl + M** を試します。入力欄に「日本」が入ってから **Enter** で送信します。
+- **Wayland**　ローマ字のままなら、`xwayland: true` を確認し、ランチャーを完全に終了してから X11 で起動し直します。Modrinth の例は `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 XMODIFIERS=@im=fcitx modrinth-app` です。ゲームの **Protocol** が変わったか確認してください。
+
+LWJGL 3.3.3 付属の GLFW 3.4.0 を使った入力試験では、Xwayland で確定文字が Enter より後に届き、Wayland では変換されませんでした。ゲームの版や Mod によって入力経路は変わります。
 
 <a id="gtk-clipboard"></a>
 ### Seat を替えても前の画像が貼られる

@@ -1022,9 +1022,11 @@ impl Desktop {
                     states
                         .data_map
                         .get::<CursorImageSurfaceData>()
-                        .expect("cursor surface has cursor image state")
+                        .expect(
+                            "Surface cursor drawing requires hotspot data from the pointer role",
+                        )
                         .lock()
-                        .expect("Wayland surface state lock is not poisoned")
+                        .expect("Cursor role lock poisoned while reading the pointer hotspot")
                         .hotspot
                 });
                 let mut result = Ok(());

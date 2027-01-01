@@ -479,7 +479,9 @@ impl KmsOutput {
     }
 
     pub fn discard_last(&mut self) {
-        self.outputs.pop().expect("unpublished output");
+        self.outputs
+            .pop()
+            .expect("KMS rollback found no newly bound output to discard");
     }
 
     pub fn is_active(&self) -> bool {
@@ -629,7 +631,7 @@ impl KmsOutput {
                 .devices
                 .iter()
                 .position(|d| d.id == id)
-                .expect("output card");
+                .expect("active scanout lost its DRM device before disable");
             self.disable(device, Some(index))?;
         }
         Ok(())
@@ -1030,7 +1032,9 @@ impl Config {
                 return Err(e);
             }
         };
-        let framebuffers = registered.try_into().expect("two registered buffers");
+        let framebuffers = registered
+            .try_into()
+            .expect("both scanout targets must have registered DRM framebuffers");
         Ok(Requests {
             buffers,
             enable,

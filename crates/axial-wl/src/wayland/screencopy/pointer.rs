@@ -25,7 +25,10 @@ impl Stream {
     // while an older sprite is being read back.
     pub(super) fn begin_copy(&self) {
         if let Ok(cursor) = self.cursor.upgrade() {
-            let [x, y] = self.image.expect("visible pointer").hotspot;
+            let [x, y] = self
+                .image
+                .expect("cursor copy started without a visible sprite")
+                .hotspot;
             cursor.hotspot(x, y);
         }
     }
@@ -160,7 +163,7 @@ impl WaylandControl {
                     .inputs
                     .iter()
                     .position(|s| s.get_pointer().as_ref() == Some(&stream.pointer))
-                    .expect("registered seat pointer");
+                    .expect("cursor capture refers to an unregistered seat pointer");
                 streams.push((id, stream.source, seat));
             }
             true
@@ -175,10 +178,16 @@ impl WaylandControl {
         changed: bool,
     ) {
         let copies = &mut self.state.copies;
-        let stream = copies.cursors.get_mut(&id).expect("subscribed pointer");
+        let stream = copies
+            .cursors
+            .get_mut(&id)
+            .expect("cursor update has no subscribed capture stream");
         let old = std::mem::replace(&mut stream.image, image);
         let cursor = stream.cursor.upgrade().ok();
-        let progress = stream.progress.upgrade().expect("live cursor or copy");
+        let progress = stream
+            .progress
+            .upgrade()
+            .expect("cursor stream lost both the cursor and the copy session during update");
         let Some(image) = image else {
             if old.is_some()
                 && let Some(cursor) = cursor

@@ -90,7 +90,7 @@ impl Config {
         let palette = if let Some(name) = &user.palette_file {
             let palette = path
                 .parent()
-                .expect("the configuration file path must have a parent directory")
+                .expect("a readable WMC file has a directory for resolving palette paths")
                 .join(name);
             let text =
                 fs::read_to_string(&palette).map_err(|e| format!("{}: {e}", palette.display()))?;
@@ -102,7 +102,8 @@ impl Config {
     }
 
     pub fn defaults() -> Self {
-        Self::build(Settings::default(), Palette::default()).expect("bundled wmc.yaml")
+        Self::build(Settings::default(), Palette::default())
+            .expect("bundled wmc.yaml must pass WMC configuration validation")
     }
 
     fn build(user: Settings, palette: Palette) -> Result<Self, Error> {
@@ -113,7 +114,7 @@ impl Config {
             let mut parts = chord.split('+').map(str::trim);
             let key = parts
                 .next_back()
-                .expect("split always yields at least one field")
+                .expect("splitting a WMC binding on '+' always yields a key field")
                 .to_ascii_lowercase();
             let (mut ctrl, mut shift) = (false, false);
             for part in parts {

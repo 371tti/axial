@@ -76,4 +76,16 @@ GPU submission        fence          KMS commit          PageFlip
 
 [RD](../api/rd.md) と [MCP](../api/mcp.md) は別プロセスで動き、`axial-desktop` を介して取得と入力を要求します。[ログイン画面](../../../src/runtime/greeter.rs)では専用の Runtime が UI と RD を起動し、最初の物理キーやボタンを届ける前に配信を止めます。greetd が開始する利用者セッションは新しい World と Seat を持ち、ログイン画面の接続や設定を引き継ぎません。
 
+### 障害の影響範囲
+
+| 発生箇所 | 終了条件と処理 |
+|---|---|
+| [Wayland 要求](../../../crates/axial-wl/src/wayland/) | プロトコル違反は要求元に通知してその接続を切ります。`new_id` を受け取って接続を継続する場合は、利用不可の IME 宛ての要求でも子を初期化します。 |
+| [Xwayland](../../../crates/axial-wl/src/wayland/xwm.rs) | X11 停止時は破棄処理が参照する管理情報を接続の切断まで保持します。Wayland アプリは動作を続けます。 |
+| [子プロセス](../../../src/runtime/clients.rs) | `axial -- COMMAND` の起動コマンドが終了するとセッションも終了します。後から起動したアプリの異常終了はそのプロセスに限られます。 |
+| [イベントループ](../../../src/runtime.rs) | ハンドラーの最初のエラーを保持して処理を打ち切ります。イベント配送、Wayland 要求の適用、出力更新、合成、送信のどこで失敗したかを記録します。 |
+| [GPU 提出](../../../src/runtime/submit.rs)・[完了と表示](../../../src/runtime/presentation.rs) | 再試行対象は 3 回目の失敗で終了します。デバイス喪失、提出後の完了監視失敗、GPU 完了や KMS ページフリップのタイムアウトでは、使用中のバッファを再利用せずに終了します。 |
+
+[診断処理](../../../src/diagnostics.rs)はデスクトップのエラーと panic を別々に保存します。[ログの照合手順](../troubleshooting/problems.md#突然終了した)
+
 [設計思想](principles.md) · [コードマップ](map.md)

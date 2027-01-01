@@ -39,7 +39,7 @@ impl ProtocolState {
         // and pass the last advertised seat to activate (which has no serial).
         let has_pointer = |s: &Seat<Self>| {
             s.get_pointer()
-                .expect("seat provides a pointer")
+                .expect("shell activation cannot inspect pointer bindings without a pointer")
                 .client_pointers(client)
                 .next()
                 .is_some()
@@ -47,7 +47,7 @@ impl ProtocolState {
         if has_pointer(&seat)
             || seat
                 .get_keyboard()
-                .expect("seat provides a keyboard")
+                .expect("shell activation cannot inspect keyboard bindings without a keyboard")
                 .client_keyboards(client)
                 .next()
                 .is_some()
@@ -121,7 +121,7 @@ impl XdgActivationHandler for ProtocolState {
             // navigation (taskbar or WMC) should reveal a focused window.
             if seat
                 .get_keyboard()
-                .expect("seat provides a keyboard")
+                .expect("activation token refers to a seat without a keyboard")
                 .current_focus()
                 .is_some_and(|focus| focus.0 == surface)
             {

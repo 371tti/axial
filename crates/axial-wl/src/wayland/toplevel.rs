@@ -47,22 +47,6 @@ impl Toplevel {
         }
     }
 
-    pub(super) fn flags(&self) -> [bool; 3] {
-        match self {
-            Self::Wayland(top) => top.with_committed_state(|state| {
-                let flags = &state
-                    .expect("mapped toplevel acknowledged configure")
-                    .states;
-                [
-                    flags.contains(State::Maximized),
-                    false,
-                    flags.contains(State::Activated),
-                ]
-            }),
-            Self::X11(_, x) => [x.is_maximized(), x.is_hidden(), x.is_activated()],
-        }
-    }
-
     pub fn metadata(&self) -> (String, String) {
         if let Toplevel::X11(_, x) = self {
             let class = x.class();
@@ -100,9 +84,9 @@ impl Toplevel {
             let attributes = states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .expect("toplevel has compositor state")
+                .expect("XDG metadata lookup requires toplevel role data")
                 .lock()
-                .expect("XDG toplevel state lock is not poisoned");
+                .expect("XDG toplevel lock poisoned while reading window metadata");
             read(&attributes)
         })
     }

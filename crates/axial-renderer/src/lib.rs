@@ -225,7 +225,9 @@ impl Rotation {
                     Self::Clockwise => x * height + (height - 1 - y),
                     Self::Half => pixels.len() / 4 - 1 - (y * width + x),
                     Self::Counterclockwise => (width - 1 - x) * height + y,
-                    Self::Normal => unreachable!(),
+                    Self::Normal => unreachable!(
+                        "unrotated readback returns the original pixels before the rotation loop"
+                    ),
                 };
                 dst.copy_from_slice(&pixels[i * 4..][..4]);
             }
@@ -582,7 +584,10 @@ impl Renderer {
     }
 
     pub fn display_gpu(&self) -> &Gpu {
-        self.vulkan.display.as_ref().expect("physical renderer")
+        self.vulkan
+            .display
+            .as_ref()
+            .expect("KMS scanout requires a renderer initialized with a display GPU")
     }
 
     pub fn supports_backdrop(&self) -> bool {
@@ -634,7 +639,9 @@ impl Renderer {
         let format = match buffer.format {
             DRM_FORMAT_ARGB8888 => TextureFormat::Argb8888Premultiplied,
             DRM_FORMAT_XRGB8888 => TextureFormat::Xrgb8888,
-            _ => unreachable!("only ARGB8888 and XRGB8888 are advertised"),
+            format => unreachable!(
+                "advertised DMA-BUF format {format:#010x} has no texture format mapping"
+            ),
         };
         Ok(ImportedTexture {
             image: Rc::new(Image::import_texture(&self.vulkan, buffer)?),
@@ -644,28 +651,41 @@ impl Renderer {
 
     pub fn discard_new_scanout(&mut self, ids: [RenderTargetId; 2]) {
         for id in ids {
-            assert_ne!(self.in_flight(), Some(id));
+            assert_ne!(
+                self.in_flight(),
+                Some(id),
+                "cannot discard a new scanout buffer while the GPU is writing to it"
+            );
             self.targets.remove(&id);
         }
     }
 
     /// Replace an idle scanout pair while retaining its scheduler IDs and orientation.
     pub fn replace_scanout(&mut self, ids: [RenderTargetId; 2], pair: ScanoutPair) -> [u32; 2] {
-        assert!(self.in_flight.is_none());
-        let rotation = self.targets[&ids[0]].rotation;
+        assert!(
+            self.in_flight.is_none(),
+            "cannot replace scanout pair {ids:?} while GPU work is pending"
+        );
+        let rotation = self.rotation(ids[0]);
         self.targets.extend(ids.into_iter().zip(pair.0));
         self.orient_scanout(ids, rotation)
     }
 
     pub fn rotation(&self, id: RenderTargetId) -> Rotation {
-        self.targets[&id].rotation
+        self.targets
+            .get(&id)
+            .unwrap_or_else(|| panic!("cannot read rotation of unregistered target {id:?}"))
+            .rotation
     }
 
     /// Set the transform for future submissions. In-flight readbacks retain their rotation.
     pub fn orient_scanout(&mut self, ids: [RenderTargetId; 2], rotation: Rotation) -> [u32; 2] {
         for id in ids {
             self.invalidate(id);
-            self.targets.get_mut(&id).expect("scanout target").rotation = rotation;
+            self.targets
+                .get_mut(&id)
+                .expect("each scanout buffer remains registered after its history is invalidated")
+                .rotation = rotation;
         }
         self.targets[&ids[0]].logical_extent()
     }
@@ -695,17 +715,31 @@ impl Renderer {
     /// A standalone sprite keeps alpha through compositing and SHM readback.
     pub fn create_transparent_offscreen(&mut self, size: [u32; 2]) -> Result<RenderTargetId> {
         let id = self.create_offscreen(size)?;
-        self.targets.get_mut(&id).expect("new target").transparent = true;
+        self.targets
+            .get_mut(&id)
+            .expect("new offscreen target must still be registered when enabling alpha readback")
+            .transparent = true;
         Ok(id)
     }
 
     pub fn remove_offscreen(&mut self, id: RenderTargetId) {
-        assert!(id.is_offscreen() && self.in_flight() != Some(id));
+        assert!(
+            id.is_offscreen(),
+            "cannot remove scanout target {id:?} as an offscreen image"
+        );
+        assert_ne!(
+            self.in_flight(),
+            Some(id),
+            "cannot remove an offscreen image while the GPU is writing to it"
+        );
         self.targets.remove(&id);
     }
 
     pub fn prepare_shaders(&mut self, shaders: &[ShaderSource]) -> Result<PendingShaders<'_>> {
-        assert!(self.in_flight.is_none());
+        assert!(
+            self.in_flight.is_none(),
+            "cannot replace shader pipelines while a submitted frame can still use them"
+        );
         if shaders.len() > MAX_CUSTOM_SHADERS {
             return Err("renderer custom shader limit exceeded".into());
         }
@@ -825,12 +859,18 @@ impl Renderer {
         }
         self.targets
             .get_mut(&id)
-            .expect("registered target")
+            .unwrap_or_else(|| {
+                panic!("cannot invalidate composition history for unregistered target {id:?}")
+            })
             .content = None;
     }
 
     pub fn displays(&self, target: RenderTargetId, revision: Revision) -> bool {
-        self.targets[&target]
+        self.targets
+            .get(&target)
+            .unwrap_or_else(|| {
+                panic!("cannot check the displayed revision of unregistered target {target:?}")
+            })
             .content
             .as_ref()
             .is_some_and(|c| c.revision == revision && c.marks.is_empty())
@@ -849,8 +889,15 @@ impl Renderer {
         rects: &[[u32; 4]],
     ) -> Result<()> {
         let id = frame.id;
-        assert!(id.is_offscreen());
-        let regions = Region::checked(rects, self.targets[&id].logical_extent())?;
+        assert!(
+            id.is_offscreen(),
+            "DMA-BUF capture requires an offscreen source, got {id:?}"
+        );
+        let target = self
+            .targets
+            .get(&id)
+            .ok_or_else(|| format!("DMA-BUF capture source {id:?} is no longer registered"))?;
+        let regions = Region::checked(rects, target.logical_extent())?;
         self.submit(frame, time, Some(CopyTo::Dmabuf(destination, regions)))
     }
 
@@ -865,7 +912,7 @@ impl Renderer {
         let target = self
             .targets
             .get(&id)
-            .ok_or("render target is not enabled")?;
+            .ok_or_else(|| format!("readback source {id:?} is no longer registered"))?;
         let extent = target.logical_extent();
         let regions = match rects {
             Some(rects) => Region::checked(rects, extent)?,
@@ -907,7 +954,7 @@ impl Renderer {
         let readback = self
             .complete()
             .readback
-            .expect("offscreen submission requested readback");
+            .expect("offscreen host copy completed without a readback buffer");
         self.with_readback(readback, |_, parts| parts[0].1.to_vec())
     }
 
@@ -925,7 +972,7 @@ impl Renderer {
     pub fn submitted_at(&self) -> std::time::Instant {
         self.in_flight
             .as_ref()
-            .expect("pending submission")
+            .expect("frame scheduling requested a timestamp with no GPU submission pending")
             .submitted_at
     }
 
@@ -934,7 +981,10 @@ impl Renderer {
     }
 
     pub fn enable_timing(&mut self) -> Result<()> {
-        assert!(self.in_flight.is_none());
+        assert!(
+            self.in_flight.is_none(),
+            "cannot enable timing while a submitted frame is pending"
+        );
         if self.vulkan.timestamp_bits > 0 && self.timestamps.is_none() {
             let info = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::TIMESTAMP)
@@ -946,7 +996,10 @@ impl Renderer {
     }
 
     pub fn disable_timing(&mut self) {
-        assert!(self.in_flight.is_none());
+        assert!(
+            self.in_flight.is_none(),
+            "cannot disable timing while the pending frame may still use timestamp queries"
+        );
         // Cached command buffers can still reference the pool.
         self.timing = None;
     }
@@ -1000,11 +1053,13 @@ impl Renderer {
         let submission = self
             .in_flight
             .take()
-            .expect("completion requires a pending submission");
-        let target = self
-            .targets
-            .get_mut(&submission.target)
-            .expect("pending target");
+            .expect("GPU completion must consume a pending frame exactly once");
+        let target = self.targets.get_mut(&submission.target).unwrap_or_else(|| {
+            panic!(
+                "render target {:?} was removed before GPU completion",
+                submission.target
+            )
+        });
         target.content = submission.content;
         for texture in &submission.samples.textures {
             if let TextureSource::Shm(staging) = &texture.source {
@@ -1095,6 +1150,8 @@ impl Drop for Renderer {
             if error != vk::Result::ERROR_DEVICE_LOST {
                 eprintln!("GPU shutdown failed ({error:?}), retaining pending resources");
                 std::mem::forget(self.in_flight.take());
+                // Blur scratch images are owned by the renderer, outside Submission.
+                std::mem::forget(std::mem::take(&mut self.backdrop));
                 return;
             }
         }

@@ -141,7 +141,7 @@ impl ProtocolState {
                 map.arrange();
             } else {
                 map.map_layer(layer)
-                    .expect("layer belongs to its requested output");
+                    .expect("committed layer is already mapped on a different output");
             }
         } else {
             // Let Smithay supply the initial dimensions after anchors and margins are committed.
@@ -149,14 +149,14 @@ impl ProtocolState {
                 states
                     .data_map
                     .get::<LayerSurfaceData>()
-                    .expect("layer surface has compositor state")
+                    .expect("initial layer configure requires layer-shell role data")
                     .lock()
-                    .expect("layer surface has compositor state")
+                    .expect("layer-shell lock poisoned while checking initial configure")
                     .initial_configure_sent
             });
             if !sent {
                 map.map_layer(layer)
-                    .expect("layer belongs to its requested output");
+                    .expect("layer awaiting its first configure is mapped on a different output");
                 protocol.send_configure();
                 map.unmap_layer(layer);
             }
@@ -191,7 +191,7 @@ impl super::WaylandControl {
             for layer in map.layers_on(kind) {
                 let origin = map
                     .layer_geometry(layer)
-                    .expect("layer geometry is available")
+                    .expect("mapped layer has no geometry on its assigned output")
                     .loc
                     - layer.bbox().loc;
                 result.push((layer.clone(), [origin.x, origin.y]));

@@ -188,10 +188,11 @@ impl<S: Clone> AxialWm<S> {
     ) -> &mut Viewport {
         out.redraw = true;
         let now = Instant::now();
+        let id = desktop.viewport();
         let view = self
             .views
-            .get_mut(&desktop.viewport())
-            .expect("active viewport is registered");
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("cannot start camera motion on unregistered viewport {id}"));
         let (from, grid_from, _) = view.at(self.animation, now);
         view.motion = Some(ViewMotion {
             start: now,

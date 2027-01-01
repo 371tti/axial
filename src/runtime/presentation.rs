@@ -27,7 +27,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let mut pending = Some(copy);
         let result = self.renderer.with_readback(frame, |id, parts| {
             self.control.finish_copy(
-                pending.take().expect("one readback"),
+                pending
+                    .take()
+                    .expect("GPU readback can complete its Wayland copy batch only once"),
                 Some(timestamp),
                 Some(parts),
             );
@@ -72,7 +74,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     .into());
                 }
             }
-            return screen.retry.failed(error.into());
+            return screen
+                .retry
+                .failed("KMS present", CaptureSource::Physical(index), error);
         }
         self.control.queue_flip(index);
         screen.flip = Some(Flip {
@@ -168,12 +172,24 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         // The result is enqueued before the ping. On timeout, check it even
         // when dispatch has not seen the ping yet.
         if (notified || expired)
-            && let Some(done) = self.renderer.poll_completion()?
+            && let Some(done) = self
+                .renderer
+                .poll_completion()
+                .map_err(|e| format!("GPU completion for {:?}: {e}", job.copy.source()))?
         {
-            return Ok(Some((gpu.take().expect("pending submission"), done)));
+            return Ok(Some((
+                gpu.take().expect(
+                    "GPU completion requires the outstanding submission checked before polling",
+                ),
+                done,
+            )));
         }
         if expired {
-            return Err("GPU completion timed out, refusing to reuse the target".into());
+            return Err(format!(
+                "GPU completion timed out after {FRAME_TIMEOUT:?} for {:?}, refusing to reuse the target",
+                job.copy.source()
+            )
+            .into());
         }
         Ok(None)
     }
@@ -220,10 +236,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         while let Some(card) = self.drm_ready.pop() {
             for (index, timestamp, sequence) in kms.receive_page_flips(card, poll_all)? {
-                let flip = screens[index]
-                    .flip
-                    .take()
-                    .expect("KMS retired a queued flip");
+                let flip = screens[index].flip.take().ok_or_else(|| {
+                    format!(
+                        "KMS output {index} delivered PageFlip {sequence} without a queued frame"
+                    )
+                })?;
                 let Some(flip) = flip.presentation else {
                     // KMS released the old front. This flip predates the current output.
                     screens[index].dirty = true;
@@ -273,7 +290,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             view.stats.completed += 1;
             view.stats.discarded += u64::from(job.revoked);
             if let Some(time) = timing {
-                let (layout, list) = frame.cpu.expect("timed viewport");
+                let (layout, list) = frame.cpu.expect(
+                    "timed viewport submission is missing its layout and draw-list measurements",
+                );
                 let metrics = crate::stats::Frame {
                     submission: time,
                     gpu: completed.gpu_time,

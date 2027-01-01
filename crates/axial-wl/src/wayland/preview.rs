@@ -332,9 +332,9 @@ impl Dispatch<Editor, ()> for ProtocolState {
             Request::PreviewLayout { configuration } => {
                 let mut p = configuration
                     .data::<Mutex<Proposal>>()
-                    .expect("output proposal")
+                    .expect("layout preview references a configuration without a proposal")
                     .lock()
-                    .expect("shared state mutex is not poisoned");
+                    .expect("output proposal lock poisoned while assigning the preview owner");
                 p.preview = Some(owner.clone());
             }
             Request::PreviewSchedule { settings } => {

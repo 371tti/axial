@@ -76,4 +76,16 @@ The runtime assigns [client roles](../../../src/runtime/clients.rs) when a Wayla
 
 [RD](../api/rd.md) and [MCP](../api/mcp.md) run in separate processes and request capture and input through `axial-desktop`. The [greeter runtime](../../../src/runtime/greeter.rs) starts its own UI and RD processes and stops streaming before delivering the first physical key or button press. The user session launched by greetd starts with a new world and seats, independent of the greeter’s connections and settings.
 
+### Failure boundaries
+
+| Source | Scope and exit conditions |
+|---|---|
+| [Wayland requests](../../../crates/axial-wl/src/wayland/) | A protocol violation disconnects the offending client. If the connection stays open, every `new_id` requires an initialized child, even on a request to an unavailable input method. |
+| [Xwayland](../../../crates/axial-wl/src/wayland/xwm.rs) | When X11 stops, shell state remains available for destruction callbacks until disconnection. Wayland apps keep running. |
+| [Child processes](../../../src/runtime/clients.rs) | Exiting the startup command in `axial -- COMMAND` ends the session. Apps launched later can exit independently. |
+| [Event loop](../../../src/runtime.rs) | The first handler error stops processing. Reports identify the failing stage, including dispatch, Wayland state application, output updates, composition and flushing. |
+| [GPU submission](../../../src/runtime/submit.rs) and [presentation](../../../src/runtime/presentation.rs) | Retriable operations stop on the third failure. Device loss, a failure to arm completion after submission, or a GPU completion or KMS page flip timeout ends the session to prevent reuse of a busy buffer. |
+
+[Diagnostics](../../../src/diagnostics.rs) keep separate reports for desktop runtime errors and panics. [Match a report to an exit](../troubleshooting/problems.md#unexpected-exit).
+
 [Design principles](principles.md) · [Code map](map.md)

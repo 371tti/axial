@@ -11,6 +11,14 @@ axial --list-gpus
 journalctl --user -b -g 'axial|Xwayland|portal'
 ```
 
+## Unexpected exit
+
+If the login screen reappears, compare the time of the exit with the reports in `${XDG_STATE_HOME:-$HOME/.local/state}/axial/`. Once the desktop runtime starts, `last-session-error.log` records returned errors. `last-panic.log` records the Rust panic message and backtrace. Each file retains the most recent report, even after a successful session.
+
+A forced exit or GPU hang may leave no report. Check `coredumpctl list` and `journalctl -k -b -g 'Xid|GPU|oom-kill'`. Use `-b -1` for the previous boot if you restarted the machine.
+
+If only the game closed, check its logs. For Minecraft Java Edition, inspect `logs/latest.log` and `crash-reports/` in the affected profile before launching it again.
+
 ## Login and display
 
 | Symptom | Check |
@@ -27,6 +35,15 @@ journalctl --user -b -g 'axial|Xwayland|portal'
 - **Electron ignores another seat.** Release all keys and buttons, then click from the desired seat. Other windows on that connection switch too. Check the [input owner](../controls/wmc.md).
 - **VS Code or Edge opens elsewhere.** A running instance may have accepted the request. Try a separate profile from a terminal inside Axial.
 - **OBS exits on launch.** Check whether `eglCreateWindowSurface failed` coincides with a memory limit. For an empty source picker, check the [portal and capture grants](../integrations/sharing.md).
+
+### Japanese input in Minecraft Java Edition
+
+Check [Fcitx5 and Mozc](../integrations/desktop.md) in a terminal. Press **Mod + /**, type `info Minecraft` and use **Tab** and **Enter** to inspect the game window’s **Protocol**.
+
+- **Xwayland**　If **Enter** sends chat before committing text, try typing `nihon` in Mozc, then press **Space** and **Ctrl + M**. Press **Enter** to send once you see 日本 in the input field.
+- **Wayland**　If text stays in Latin characters, check `xwayland: true`, close the launcher completely and restart it under X11. For Modrinth, run `env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 XMODIFIERS=@im=fcitx modrinth-app`. Check the game window’s **Protocol** again.
+
+In a test with GLFW 3.4.0 from LWJGL 3.3.3, Xwayland delivered the committed characters after Enter. Native Wayland delivered Latin characters. The game version and mods can change how the game handles input.
 
 <a id="gtk-clipboard"></a>
 ### Pasting the previous image after a seat change

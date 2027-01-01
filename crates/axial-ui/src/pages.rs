@@ -58,7 +58,7 @@ fn guide(section: Page) -> String {
             ("複数の物理出力", "multiple-physical-outputs")
         }
         Page::Shaders => ("枠とグリッドのシェーダー", "border-and-grid-shaders"),
-        Page::Info => unreachable!("Info links to the project"),
+        Page::Info => unreachable!("the Info page links to the project and has no settings guide"),
     };
     let japanese = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()

@@ -55,7 +55,7 @@ fn shared(
         .iter()
         .map(|(_, c)| c.priority)
         .max()
-        .expect("synchronized output");
+        .expect("Shared frame callback selection requires at least one synchronized output");
     clocks.retain(|(_, c)| c.priority == priority);
     for (id, c) in &mut clocks {
         let last = previous.iter().find(|(i, _)| i == id).map(|&(_, t)| t);
@@ -64,7 +64,7 @@ fn shared(
     let &(owner, fast) = clocks
         .iter()
         .min_by_key(|(id, c)| (c.period, c.nominal, *id))
-        .expect("highest priority");
+        .expect("Priority filtering must retain at least one frame callback owner");
     let mut target = Selection {
         at: fast.at,
         output: owner,
@@ -493,7 +493,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let last = self
             .notified
             .get_mut(&delivery.surface)
-            .expect("pending callback");
+            .expect("Callback delivery requires the notification state created during scheduling");
         if at > now {
             last.timer = timer;
             *wake = Some(wake.map_or(at, |prev| prev.min(at)));
@@ -633,7 +633,9 @@ impl Schedule {
         }
         let i = slot.index;
         let target = kms.map_or(0, |kms| {
-            kms.available_target(i).expect("selected a free target")
+            kms.available_target(i).unwrap_or_else(|| {
+                panic!("Scheduled KMS output {i} no longer has a free scanout target")
+            })
         });
         self.next_screen = (i + 1) % screens.len();
         self.last_offscreen = false;

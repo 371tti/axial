@@ -138,7 +138,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             Generic::new(fd, Interest::READ, Mode::Level),
             |_, _, rt| {
                 rt.wake |= Wake::CONTROL;
-                let portal = rt.portal.as_mut().expect("registered portal");
+                let portal = rt
+                    .portal
+                    .as_mut()
+                    .expect("Global shortcut dispatch requires the registered portal connection");
                 if let Err(error) = portal.dispatch(&mut rt.clients, rt.control.locked()) {
                     eprintln!("axial: global shortcuts disabled: {error}");
                     portal.cancel_dialogs(&mut rt.clients);
@@ -185,7 +188,8 @@ impl Portal {
     }
 
     fn signal(&self, name: &str) -> Message {
-        let mut signal = Message::new_signal(ROOT, BACKEND, name).expect("static portal signal");
+        let mut signal = Message::new_signal(ROOT, BACKEND, name)
+            .expect("Global shortcut signal requires a valid D-Bus path, interface and member");
         signal.set_destination(Some(self.owner.as_str().into()));
         signal
     }
@@ -252,12 +256,15 @@ impl Portal {
     }
 
     fn finish(&mut self, index: usize, code: u32) {
-        let dialog = self.dialogs.remove(index).expect("outstanding dialog");
+        let dialog = self
+            .dialogs
+            .remove(index)
+            .expect("Shortcut dialog completion must remove an outstanding request");
         if let Some((_, reply)) = dialog.request {
             let session = self
                 .sessions
                 .get_mut(&dialog.session)
-                .expect("live dialog session");
+                .expect("Shortcut dialog reply must still belong to a live portal session");
             session.bound = code == 0;
             self.respond(reply, code, &self.sessions[&dialog.session]);
         }
@@ -364,7 +371,9 @@ impl Portal {
             let prompt = ShortcutPrompt {
                 app: session.app.clone(),
                 seats: self.seats.iter().map(|(_, name)| name.clone()).collect(),
-                actions: session.actions.clone().expect("requested actions"),
+                actions: session.actions.clone().expect(
+                    "Showing a queued shortcut dialog requires a previous BindShortcuts request",
+                ),
             };
             match clients.shortcut_dialog(&self.path, &prompt) {
                 Ok(pid) => dialog.phase = Phase::Showing(pid),

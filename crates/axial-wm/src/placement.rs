@@ -146,12 +146,14 @@ impl<S: Clone> AxialWm<S> {
         self.closing.retain(|c| c.window.id != id);
         let size = desktop
             .window_geometry(id)
-            .expect("mapped window has committed geometry")
+            .unwrap_or_else(|| {
+                panic!("cannot place {id:?} on map without committed surface geometry")
+            })
             .size();
         let grid = self.grid;
         let limits = desktop
             .size_limits(id)
-            .expect("mapped window has size limits");
+            .unwrap_or_else(|| panic!("initial placement needs desktop size limits for {id:?}"));
         let requested = geometry::initial_size(view, size, limits, grid, self.initial_size);
         let normal = self.initial_rect(id, desktop, requested);
         let window = self.window(id);
@@ -207,7 +209,7 @@ impl<S: Clone> AxialWm<S> {
         self.windows
             .iter()
             .position(|w| w.id == id)
-            .expect("live WM window")
+            .unwrap_or_else(|| panic!("{id:?} is missing from the WM stacking order"))
     }
 
     pub(super) fn window(&mut self, id: WindowId) -> &mut Window {
@@ -376,9 +378,9 @@ impl<S: Clone> AxialWm<S> {
                 let grid = self.grid;
                 let animation = self.animation;
                 let window = self.window(id);
-                let limits = desktop
-                    .size_limits(id)
-                    .expect("mapped window has size limits");
+                let limits = desktop.size_limits(id).unwrap_or_else(|| {
+                    panic!("client resize request for {id:?} requires desktop size limits")
+                });
                 let lengths = size.map(|v| Some(axial_management::Length::Pixels(v)));
                 if window.normal()
                     && let Ok(rect) = limits.resize(window.rect, view, grid, lengths)
@@ -462,7 +464,11 @@ impl<S: Clone> AxialWm<S> {
         let Some((target, fill)) = change.target(window.fill, window.rect, || {
             desktop
                 .size_limits(id)
-                .expect("configured window belongs to the desktop")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "maximizing or entering fullscreen requires desktop size limits for {id:?}"
+                    )
+                })
                 .full(view, grid)
         }) else {
             return out
@@ -524,7 +530,9 @@ impl<S: Clone> AxialWm<S> {
                 self.apply_layout(plan.kind, tiles, out);
                 true
             }
-            PlanKind::Session(_) => unreachable!("session command with placement"),
+            PlanKind::Session(command) => unreachable!(
+                "session command {command:?} unexpectedly includes a placement for {id:?}"
+            ),
         };
         applied
             .then_some(())
@@ -541,7 +549,9 @@ impl<S: Clone> AxialWm<S> {
         // The validated tiles are unique. Raising them first puts their windows
         // in tile order at the front, so placement needs no per-tile search.
         let group: Vec<_> = tiles.clone().map(|(id, _)| id).collect();
-        let focus = *group.last().expect("validated layout includes a window");
+        let focus = *group
+            .last()
+            .expect("layout focus requires at least one resolved window tile");
         let first = self.windows.len() - group.len();
         self.raise_group(group);
         let now = Instant::now();
@@ -550,7 +560,8 @@ impl<S: Clone> AxialWm<S> {
             let resize = w.rect.size() != rect.size();
             assert!(
                 w.reposition(rect, self.animation, now, out),
-                "validated restore rectangle"
+                "validated layout moved the restore rectangle of {:?} outside World bounds",
+                w.id
             );
             if restore || resize {
                 out.actions.push(w.configure(normal_state()));

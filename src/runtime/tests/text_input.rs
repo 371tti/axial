@@ -7,7 +7,9 @@ use wayland_protocols_misc::zwp_input_method_v2::client::{
     zwp_input_method_keyboard_grab_v2::{self as grab, ZwpInputMethodKeyboardGrabV2 as Grab},
     zwp_input_method_manager_v2::ZwpInputMethodManagerV2 as MethodManager,
     zwp_input_method_v2::{self as method, ZwpInputMethodV2 as Method},
+    zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2 as Popup,
 };
+delegate_noop!(Client: ignore Popup);
 client_event!(Grab, |s, _, event| {
     if let grab::Event::Key { key, state, .. } = event {
         s.keys
@@ -43,6 +45,39 @@ fn input_method(server: &mut WaylandControl, index: usize) -> Result<(Peer, Meth
     peer.conn.flush()?;
     server.dispatch()?;
     Ok((peer, method))
+}
+
+#[test]
+fn unavailable_method_cannot_grab_or_displace_its_replacement() -> Result<()> {
+    let mut server = test_server("test")?;
+    let (mut peer, active) = input_method(&mut server, 0)?;
+    let qh = peer.queue.handle();
+    let manager: MethodManager = peer.bind(1);
+    let seat: wl_seat::WlSeat = peer.bind(5);
+    let comp: wl_compositor::WlCompositor = peer.bind(5);
+    let surface = comp.create_surface(&qh, ());
+
+    // Both requests are already queued when the second method gets unavailable.
+    let extra = manager.get_input_method(&seat, &qh, ());
+    let grab = extra.grab_keyboard(&qh, ());
+    let popup = extra.get_input_popup_surface(&surface, &qh, ());
+    peer.sync(&mut server)?;
+    assert!(!server.any_keyboard_grab());
+    grab.release();
+    popup.destroy();
+    active.destroy();
+    peer.sync(&mut server)?;
+
+    // The active ID can be reused while the higher, inert ID is still alive.
+    let replacement = manager.get_input_method(&seat, &qh, ());
+    peer.sync(&mut server)?;
+    replacement.destroy();
+    peer.sync(&mut server)?;
+    let next = manager.get_input_method(&seat, &qh, ());
+    let _grab = next.grab_keyboard(&qh, ());
+    peer.sync(&mut server)?;
+    assert!(server.any_keyboard_grab());
+    Ok(())
 }
 
 #[test]

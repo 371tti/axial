@@ -31,7 +31,10 @@ impl Renderer {
     ) -> Frame<'a> {
         let started = self.timing.map(|_| Instant::now());
         let changes = source.update(
-            self.targets[&id].logical_extent(),
+            self.targets
+                .get(&id)
+                .unwrap_or_else(|| panic!("cannot prepare a frame for unregistered target {id:?}"))
+                .logical_extent(),
             items,
             cursors,
             self.shader_epoch,

@@ -77,7 +77,7 @@ impl ChildUpdate {
                 if let Ok(sub) = role.upgrade() {
                     position(
                         sub.data::<SubsurfaceUserData>()
-                            .expect("subsurface has compositor state")
+                            .expect("queued position refers to a wl_subsurface without role data")
                             .surface(),
                         Some(at),
                     );
@@ -94,11 +94,11 @@ impl ChildUpdate {
                 };
                 let data = sub
                     .data::<SubsurfaceUserData>()
-                    .expect("subsurface has compositor state");
+                    .expect("queued restack refers to a wl_subsurface without role data");
                 // A valid sibling may have lost its role since the request.
                 if get_parent(data.surface()).is_some_and(|p| in_stack(&p, &sibling)) {
                     data.place_relative(&sibling, above)
-                        .expect("validated subsurface stack");
+                        .expect("validated subsurface and sibling no longer share a stack");
                 }
             }
         }

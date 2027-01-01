@@ -18,7 +18,7 @@ pub(super) fn section(draft: Draft) -> Div {
                         let name = (1..)
                             .map(|n| format!("seat{n}"))
                             .find(|name| !p.physical_seats.iter().any(|s| &s.name == name))
-                            .expect("finite seat list");
+                            .expect("a finite physical seat list must leave a numbered seat name unused");
                         p.physical_seats.push(PhysicalSeat {
                             name,
                             devices: vec![],

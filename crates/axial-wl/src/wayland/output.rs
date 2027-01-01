@@ -191,7 +191,10 @@ impl WaylandControl {
             previous.current_location().into(),
             previous.current_transform(),
         )?;
-        assert!(connector.global.is_none(), "connector already published");
+        assert!(
+            connector.global.is_none(),
+            "cannot reconnect published output {index}"
+        );
         connector.global = Some(monitor.create_global::<ProtocolState>(&state.display));
         connector.monitor = monitor;
         state.publish_capture(CaptureSource::Physical(index));
@@ -212,7 +215,7 @@ impl WaylandControl {
         let state = &mut self.state;
         assert!(
             !state.viewport_outputs.contains_key(&index),
-            "viewport already published"
+            "virtual output for viewport {index} was already published"
         );
         let global = output.create_global::<ProtocolState>(&state.display);
         state.viewport_outputs.insert(index, (output, global));

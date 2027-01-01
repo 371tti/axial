@@ -1,5 +1,6 @@
 mod config;
 mod desktop;
+mod diagnostics;
 mod draw;
 mod greeter;
 mod input;
@@ -268,6 +269,7 @@ fn start() -> Result<()> {
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
     options.shaders = shaders;
+    diagnostics::install_panic_hook();
     runtime::run(
         wm,
         options,
@@ -303,6 +305,7 @@ fn start() -> Result<()> {
             },
         },
     )
+    .inspect_err(|error| diagnostics::record("session-error", error))
 }
 
 fn environment(name: &str) -> Result<Option<String>, String> {

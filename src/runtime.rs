@@ -663,9 +663,19 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(())
     }
 
+    #[track_caller]
     fn process(&mut self, action: impl FnOnce(&mut Self) -> Result<()>) {
-        if !self.stop && self.error.is_none() {
-            self.error = action(self).err();
+        if self.stop || self.error.is_some() {
+            return;
+        }
+        if let Err(error) = action(self) {
+            self.error = Some(
+                format!(
+                    "event handler at {}: {error}",
+                    std::panic::Location::caller()
+                )
+                .into(),
+            );
         }
     }
 
@@ -701,10 +711,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 appearance::subscribe(event_loop, x11)?;
                 watching_appearance = true;
             }
-            event_loop.dispatch(
+            let dispatch = event_loop.dispatch(
                 wake_at.map(|at| at.saturating_duration_since(Instant::now())),
                 self,
-            )?;
+            );
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+            dispatch.map_err(|e| format!("dispatching session events: {e}"))?;
             let mut sources = std::mem::take(&mut self.wake);
             if let Some(csv) = &mut self.stats_csv {
                 if wake_at.is_some_and(|at| Instant::now() >= at) {
@@ -712,23 +726,26 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
                 csv.event("wake", sources)?;
             }
-            if let Some(error) = self.error.take() {
-                return Err(error);
-            }
             self.repeat_key(Instant::now())?;
             self.poll_close_holds(Instant::now());
 
-            let session = self.update_session(&mut frames)?;
+            let session = self
+                .update_session(&mut frames)
+                .map_err(|e| format!("updating the display session: {e}"))?;
             self.control.expire_preview(Instant::now());
-            self.drain_wayland()?;
+            self.drain_wayland()
+                .map_err(|e| format!("applying Wayland events: {e}"))?;
             self.publish_management();
             let now = Instant::now();
             self.stop |= end.is_some_and(|until| now >= until);
 
             // The order is significant. A lock, VT change or disconnect can
             // revoke publication, but cannot release an owned buffer.
-            self.retire_frames(&mut frames, now, session, sources)?;
-            let active = self.update_outputs(&mut frames, now, session)?;
+            self.retire_frames(&mut frames, now, session, sources)
+                .map_err(|e| format!("retiring frames: {e}"))?;
+            let active = self
+                .update_outputs(&mut frames, now, session)
+                .map_err(|e| format!("updating outputs: {e}"))?;
             if let Some(reload) = reload.as_deref_mut() {
                 self.apply_settings(&mut frames, reload)?;
             }
@@ -739,9 +756,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 self.sync_timing(stats_deadline.is_some())?;
             }
             let animation_deadline = self.wm.expire_animations(now);
-            let render_wake = self.compose(&mut frames, active, now)?;
+            let render_wake = self
+                .compose(&mut frames, active, now)
+                .map_err(|e| format!("composing frame: {e}"))?;
             let ime_deadline = self.control.flush_ime_keys(Instant::now());
-            self.control.flush()?;
+            self.control
+                .flush()
+                .map_err(|e| format!("flushing Wayland clients: {e}"))?;
             if self.stop && !frames.busy() {
                 return Ok(());
             }
@@ -773,12 +794,21 @@ struct Retry {
 }
 
 impl Retry {
-    fn failed(&mut self, error: Box<dyn std::error::Error>) -> Result<()> {
+    fn failed(
+        &mut self,
+        operation: &str,
+        source: CaptureSource,
+        error: impl std::fmt::Display,
+    ) -> Result<()> {
         self.attempts += 1;
+        let failure = format!(
+            "{operation} for {source:?} failed on attempt {}/{MAX_ATTEMPTS}: {error}",
+            self.attempts
+        );
         if self.attempts >= MAX_ATTEMPTS {
-            return Err(error);
+            return Err(failure.into());
         }
-        eprintln!("Frame attempt {} failed: {error}, retrying", self.attempts);
+        eprintln!("axial: {failure}, retrying");
         self.after = Some(Instant::now() + RETRY_DELAY);
         Ok(())
     }

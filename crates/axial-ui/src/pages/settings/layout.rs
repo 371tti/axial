@@ -38,7 +38,7 @@ fn snap(displays: &[Display], index: usize, desired: [i64; 2], margin: i64) -> [
             let align = [start, end, (start + end) / 2]
                 .into_iter()
                 .min_by_key(|n| n.abs_diff(desired[cross]))
-                .expect("three alignments");
+                .expect("display snapping always considers both edges and the center");
             let offset = if (align - desired[cross]).abs() <= margin {
                 align
             } else {
@@ -290,14 +290,14 @@ fn fit(screens: &[Display], width: f32) -> Fit {
             .iter()
             .map(|d| d.position[a])
             .min()
-            .expect("nonempty layout")
+            .expect("the validated display list has a minimum origin")
     });
     let span = [0, 1].map(|a| {
         (screens
             .iter()
             .map(|d| d.end(a))
             .max()
-            .expect("nonempty layout")
+            .expect("the validated display list has a maximum extent")
             - lo[a]) as f32
     });
     let scale = ((width - 72.).max(1.) / span[0]).min(210. / span[1]);

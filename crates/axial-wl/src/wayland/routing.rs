@@ -91,11 +91,15 @@ impl GlobalHandler<ProtocolState> for SingleSeat {
             .filter(|r| r.role().is_some())
             .map_or_else(
                 || self.0.clone(),
-                |r| r.source.global().expect("owner is a Wayland seat"),
+                |r| {
+                    r.source
+                        .global()
+                        .expect("private input route has no wl_seat global")
+                },
             );
         handle
             .get_global_handler::<ProtocolState>(owner.clone())
-            .expect("live owner")
+            .expect("single-seat binding lost the owner's wl_seat global handler")
             .bind(handle, state, client, owner, object)
     }
 }
@@ -337,7 +341,7 @@ impl WaylandControl {
         };
         let has_keyboard = |seat: &Input, client: &Client| {
             seat.get_keyboard()
-                .expect("seat provides a keyboard")
+                .expect("shared input detection found a seat without a keyboard")
                 .client_keyboards(client)
                 .next()
                 .is_some()
@@ -345,7 +349,7 @@ impl WaylandControl {
         let keyboard = devices(has_keyboard);
         let pointer = devices(|seat, client| {
             seat.get_pointer()
-                .expect("seat provides a pointer")
+                .expect("shared input detection found a seat without a pointer")
                 .client_pointers(client)
                 .next()
                 .is_some()
@@ -372,7 +376,7 @@ impl WaylandControl {
             self.inputs
                 .iter()
                 .position(|s| *s == route.source)
-                .expect("route source is registered")
+                .expect("client input owner is absent from the registered seats")
         })
     }
 
@@ -418,8 +422,12 @@ impl WaylandControl {
         let same = |focus: &Target| focus.0.id().same_client_as(&surface.id());
         for i in [old, next] {
             let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
-            let pointer = seat.get_pointer().expect("seat provides a pointer");
+            let keyboard = seat
+                .get_keyboard()
+                .expect("input handoff cannot check pressed keys without a seat keyboard");
+            let pointer = seat
+                .get_pointer()
+                .expect("input handoff cannot check grabs without a seat pointer");
             // The incoming Seat may be holding the focus shortcut itself.
             let focused = keyboard.current_focus().as_ref().is_some_and(same);
             if (i == old
@@ -476,7 +484,9 @@ impl WaylandControl {
         let focus = self.keyboard.current_focus().filter(same);
         for i in [old, next] {
             let seat = &self.inputs[i];
-            let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
+            let keyboard = seat
+                .get_keyboard()
+                .expect("keyboard disappeared between input handoff validation and focus transfer");
             if keyboard.current_focus().as_ref().is_some_and(same) {
                 keyboard.set_focus(&mut self.state, None, SERIAL_COUNTER.next_serial());
             }
@@ -553,7 +563,9 @@ impl WaylandControl {
 
 impl ProtocolState {
     fn clear_pointer(&mut self, seat: &Input, client: &Client, time: u32) {
-        let pointer = seat.get_pointer().expect("seat provides a pointer");
+        let pointer = seat
+            .get_pointer()
+            .expect("clearing client pointer focus requires a seat pointer");
         if pointer.current_focus().and_then(|t| t.0.client()).as_ref() == Some(client) {
             let event = MotionEvent {
                 location: pointer.current_location(),
@@ -572,7 +584,7 @@ impl ProtocolState {
             && let Some(target) = route
                 .source
                 .get_keyboard()
-                .expect("seat provides a keyboard")
+                .expect("input route ended without its source keyboard")
                 .current_focus()
                 .filter(belongs)
         {
@@ -588,7 +600,10 @@ impl ProtocolState {
         self.clear_pointer(&route.source, &route.client, time);
         // A muted focus never received enter. Discard it before allowing
         // native keys, so the next focus change starts a fresh stream.
-        let keyboard = route.wire.get_keyboard().expect("seat provides a keyboard");
+        let keyboard = route
+            .wire
+            .get_keyboard()
+            .expect("input route ended without its wire keyboard");
         if keyboard.current_focus().as_ref().is_some_and(belongs) {
             keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
         }
@@ -606,7 +621,7 @@ impl Route {
 
     fn role(&self) -> Option<&SeatRole> {
         ClientState::get(&self.client)
-            .expect("registered client")
+            .expect("input route refers to a client without protocol state")
             .binding
             .as_ref()
             .map(|owner| &owner.role)
@@ -616,7 +631,7 @@ impl Route {
         let keyboard = self
             .source
             .get_keyboard()
-            .expect("seat provides a keyboard");
+            .expect("late keyboard binding has no source keyboard to read focus from");
         let Some(target) = keyboard
             .current_focus()
             .filter(|t| t.0.client().as_ref() == Some(&self.client))
@@ -630,7 +645,10 @@ impl Route {
             .flat_map(|k| (k.raw() - 8).to_ne_bytes())
             .collect::<Vec<_>>();
         let mods = keyboard.modifier_state().serialized;
-        let wire = self.wire.get_keyboard().expect("seat provides a keyboard");
+        let wire = self
+            .wire
+            .get_keyboard()
+            .expect("late keyboard binding has no wire keyboard to receive focus");
         if let Some(kbd) = wire.client_keyboards(&self.client).last() {
             kbd.enter(serial.into(), &target.0, keys.clone());
             kbd.modifiers(
@@ -690,7 +708,7 @@ impl Target {
     fn keyboard_leave(&self, wire: &Input, client: &Client, serial: Serial) {
         for kbd in wire
             .get_keyboard()
-            .expect("seat provides a keyboard")
+            .expect("projected keyboard leave has no destination keyboard")
             .client_keyboards(client)
         {
             kbd.leave(serial.into(), &self.0);
@@ -700,7 +718,7 @@ impl Target {
     fn pointer_leave(&self, wire: &Input, client: &Client, serial: Serial) {
         for ptr in wire
             .get_pointer()
-            .expect("seat provides a pointer")
+            .expect("projected pointer leave has no destination pointer")
             .client_pointers(client)
         {
             ptr.leave(serial.into(), &self.0);
@@ -725,7 +743,7 @@ impl KeyboardTarget<ProtocolState> for Target {
         state.text.keyboard_change(seat);
         let text = state
             .text_destination(&self.0, seat)
-            .expect("keyboard owner");
+            .expect("keyboard focus and text input disagree on the owning seat");
         state.text.enter(seat, &text, &self.0);
         // Keep text-input focus on the source. Entering the wire Seat's
         // keyboard here would deactivate an unrelated IME (possibly the lock screen).
@@ -734,7 +752,7 @@ impl KeyboardTarget<ProtocolState> for Target {
         {
             for kbd in wire
                 .get_keyboard()
-                .expect("seat provides a keyboard")
+                .expect("projected keyboard enter has no destination keyboard")
                 .client_keyboards(&client)
             {
                 let pressed = keys
@@ -831,7 +849,9 @@ impl PointerTarget<ProtocolState> for Target {
         state.pointer_enters.insert(
             seat.clone(),
             super::warp::Enter {
-                wire: wire.get_pointer().expect("seat provides a pointer"),
+                wire: wire
+                    .get_pointer()
+                    .expect("pointer enter resolved to a wire seat without a pointer"),
                 serial: event.serial,
                 local: event.location,
                 surface: self.0.clone(),

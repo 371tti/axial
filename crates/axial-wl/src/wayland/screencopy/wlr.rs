@@ -102,7 +102,7 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
         };
         let Some(offer) = offer
             .lock()
-            .expect("shared state mutex is not poisoned")
+            .expect("wlr screencopy offer lock poisoned while consuming a frame")
             .take()
         else {
             frame.post_error(frame::Error::AlreadyUsed, "frame already used");

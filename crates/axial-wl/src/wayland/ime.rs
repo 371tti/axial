@@ -50,7 +50,11 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
         init: &mut DataInit<'_, Self>,
     ) {
         if !matches!(req, vk::Request::Keymap { .. } | vk::Request::Destroy) {
-            let source = &state.routes[&client.id()].source;
+            let source = &state
+                .routes
+                .get(&client.id())
+                .expect("virtual keyboard client lost its private input route")
+                .source;
             if state.lock.is_some() && !state.independent_seats.contains(source) {
                 return;
             }
@@ -82,7 +86,7 @@ impl Dispatch<VirtualKeyboard, VirtualKeyboardUserData<Self>> for ProtocolState 
                         };
                         for kbd in wire
                             .get_keyboard()
-                            .expect("seat provides a keyboard")
+                            .expect("virtual key destination lacks a wire keyboard")
                             .client_keyboards(&client)
                         {
                             kbd.key(serial.into(), time, key, key_state);

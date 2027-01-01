@@ -360,7 +360,10 @@ pub(super) fn place<T>(
             })
         }) {
             for c in group {
-                c.at = c.timer.expect("same plan").at;
+                c.at = c
+                    .timer
+                    .expect("Reusing a callback plan requires each participant to retain its timer")
+                    .at;
             }
             continue;
         }
@@ -369,7 +372,7 @@ pub(super) fn place<T>(
                 .iter()
                 .map(|c| q - c.lead)
                 .min()
-                .expect("nonempty group");
+                .expect("Batch placement requires a callback in the current target group");
             if at >= free && group.iter().all(|c| at >= c.at) {
                 for c in group {
                     c.at = at;

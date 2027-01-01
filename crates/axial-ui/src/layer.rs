@@ -124,7 +124,10 @@ impl WaylandHandler for Panel {
         scene.clear = anti_webui::prelude::Color::TRANSPARENT;
         let surface = SurfaceId::Window;
         if self.renderer.is_none() {
-            let (display, window) = ctx.raw_handles(surface).expect("configured layer");
+            let Some((display, window)) = ctx.raw_handles(surface) else {
+                self.error = Some("command panel closed before GPU initialization".into());
+                return ctx.exit();
+            };
             let Some(feedback) = ctx.dmabuf_feedback() else {
                 self.error = Some("missing compositor DMA-BUF feedback".into());
                 return ctx.exit();
@@ -145,7 +148,10 @@ impl WaylandHandler for Panel {
                 }
             }
         }
-        let (renderer, gpu) = self.renderer.as_mut().expect("initialized GPU");
+        let (renderer, gpu) = self
+            .renderer
+            .as_mut()
+            .expect("successful panel initialization stores both the renderer and GPU");
         ctx.prepare_commit(surface);
         match renderer.present(gpu, &scene) {
             FrameResult::Presented => ctx.committed(surface),

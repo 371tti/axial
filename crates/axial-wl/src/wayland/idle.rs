@@ -225,7 +225,8 @@ impl Idle {
         let timeout = Duration::from_millis(timeout.into());
         self.watches.push(Watch {
             resource,
-            seat: Seat::from_resource(seat).expect("request seat is live"),
+            seat: Seat::from_resource(seat)
+                .expect("idle notification refers to a wl_seat without seat data"),
             input_only,
             timeout,
             deadline: Some(Instant::now() + timeout),

@@ -122,7 +122,7 @@ impl Default for Scheduling {
         Self {
             mode: ClientScheduling::default(),
             clients: Default::default(),
-            margin_us: NonZeroU32::new(100).expect("positive frame margin"),
+            margin_us: NonZeroU32::new(100).expect("the default frame margin must be nonzero"),
             outputs: Vec::new(),
         }
     }

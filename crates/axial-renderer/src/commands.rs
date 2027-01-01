@@ -171,13 +171,20 @@ impl Renderer {
         if self.in_flight.is_some() {
             return Err("renderer has an unfinished submission".into());
         }
-        if items.len() > MAX_DRAW_ITEMS || !time.is_finite() {
-            return Err("invalid draw count or rendering time".into());
+        if items.len() > MAX_DRAW_ITEMS {
+            return Err(format!(
+                "frame for {id:?} has {} draw items, limit is {MAX_DRAW_ITEMS}",
+                items.len()
+            )
+            .into());
+        }
+        if !time.is_finite() {
+            return Err(format!("frame for {id:?} has non-finite render time {time}").into());
         }
         let target = self
             .targets
             .get(&id)
-            .ok_or("render target is not enabled")?;
+            .ok_or_else(|| format!("cannot submit a frame to unregistered target {id:?}"))?;
         let foreign =
             self.vulkan.display.is_some() && !id.is_offscreen() && target.scanout_copy.is_none();
         let target_image = Rc::clone(&target.image);
@@ -415,7 +422,12 @@ impl Renderer {
         }
         // Device loss on submit must be treated as pending for resource lifetime.
         if matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
-            self.targets.get_mut(&id).expect("submitted target").layout = if foreign {
+            let target = self.targets.get_mut(&id).unwrap_or_else(|| {
+                panic!(
+                    "submitted target {id:?} disappeared before recording its final image layout"
+                )
+            });
+            target.layout = if foreign {
                 vk::ImageLayout::GENERAL
             } else {
                 last_use
@@ -445,22 +457,33 @@ impl Renderer {
 
     fn validate_item(&self, item: &DrawItem) -> Result<()> {
         let valid_rect = |r: [f32; 4]| r[2] > 0. && r[3] > 0. && r.into_iter().all(f32::is_finite);
-        if item.shader.index() >= self.pipelines.len()
-            || !valid_rect(item.rect)
-            || item
-                .clip
-                .is_some_and(|c| !valid_rect(c.frame) || matches!(item.content, Content::Solid(_)))
-            || item
-                .transition
-                .is_some_and(|t| !valid_rect(t.from) || !t.easing.is_valid())
-            || !item
-                .uv
-                .iter()
-                .flatten()
-                .chain(&item.parameters)
-                .all(|v| v.is_finite())
+        if item.shader.index() >= self.pipelines.len() {
+            return Err(format!("no pipeline registered for {:?}", item.shader).into());
+        }
+        if !valid_rect(item.rect) {
+            return Err(format!("invalid draw rectangle {:?}", item.rect).into());
+        }
+        if let Some(clip) = item.clip {
+            if !valid_rect(clip.frame) {
+                return Err(format!("invalid clip rectangle {:?}", clip.frame).into());
+            }
+            if matches!(item.content, Content::Solid(_)) {
+                return Err("solid draw items cannot use a rounded clip".into());
+            }
+        }
+        if let Some(t) = item.transition
+            && (!valid_rect(t.from) || !t.easing.is_valid())
         {
-            return Err("invalid draw item geometry, shader or parameters".into());
+            return Err(format!("invalid draw transition {t:?}").into());
+        }
+        if !item
+            .uv
+            .iter()
+            .flatten()
+            .chain(&item.parameters)
+            .all(|v| v.is_finite())
+        {
+            return Err("draw UV coordinates and shader parameters must be finite".into());
         }
         let valid_color = |[r, g, b, a]: [f32; 4]| {
             (0.0..=1.0).contains(&a) && [r, g, b].into_iter().all(|c| (0.0..=a).contains(&c))
@@ -531,7 +554,9 @@ impl Renderer {
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL => barrier
                 .src_stage_mask(vk::PipelineStageFlags2::COPY)
                 .src_access_mask(vk::AccessFlags2::TRANSFER_READ),
-            _ => unreachable!("renderer tracks every target layout"),
+            _ => unreachable!(
+                "no render target acquisition barrier for previous layout {previous:?}"
+            ),
         }
     }
 
@@ -964,11 +989,9 @@ impl SubmissionSync {
                 continue;
             }
             let sync_fd = access_fence(fd.as_fd().as_raw_fd(), flags)?;
-            let api = self
-                .gpu
-                .semaphore_fd
-                .as_ref()
-                .expect("DMA-BUF import enabled");
+            let api = self.gpu.semaphore_fd.as_ref().expect(
+                "waiting on an implicit DMA-BUF fence requires Vulkan semaphore FD import support",
+            );
             let semaphore = unsafe {
                 self.gpu
                     .device

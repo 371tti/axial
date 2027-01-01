@@ -406,7 +406,9 @@ pub(super) fn section(draft: Draft, height: Signal<f32>) -> Div {
         move || selected.get().is_some(),
         move || selected.set(None),
         move || {
-            let grant = selected.get_untracked().expect("selected shortcut");
+            let grant = selected
+                .get_untracked()
+                .expect("the global shortcut dialog opens only for a selected grant");
             let session = preview::inspect(draft);
             div().child(dyn_view(move || {
                 let Some(result) = session.get() else {

@@ -147,8 +147,9 @@ impl WaylandControl {
     }
 
     pub fn map_x11(&mut self, top: &Toplevel) {
-        if let Toplevel::X11(root, _) = top {
-            self.state.map_toplevel(top);
+        if let Toplevel::X11(root, x) = top {
+            self.state
+                .map_toplevel(top, [x.is_maximized(), x.is_hidden(), x.is_activated()]);
             // Xwayland can wait for its first callback before submitting the
             // configured size. Placement may move it offscreen before scanout.
             if self.grant_unshown(root) {
@@ -186,7 +187,10 @@ impl WaylandControl {
         )?;
         let name = format!(":{}", server.display_number());
         events.handle().insert_source(server, |event, _, state| {
-            let server = state.x11.as_mut().expect("Xwayland event source is active");
+            let server = state
+                .x11
+                .as_mut()
+                .expect("Xwayland startup event arrived without server state");
             let result = match event {
                 XWaylandEvent::Ready { x11_socket, .. } => X11Wm::start_wm(
                     server.handle.clone(),
@@ -241,6 +245,11 @@ impl WaylandControl {
     }
 
     fn stop_x11(&mut self) {
+        // X11 can close before the Wayland socket. Smithay's surface
+        // destruction hooks still need the shell's serial map.
+        if let Some(x) = &self.state.x11 {
+            self.disconnect(x.client.id(), super::DisconnectReason::ConnectionClosed);
+        }
         if let Some(mut x) = self.state.x11.take() {
             x.withdraw(&self.state.display);
             self.x11_loop = None;
@@ -358,7 +367,10 @@ impl ProtocolState {
     }
 
     fn x11_input(&self) -> smithay::input::Seat<Self> {
-        let server = self.x11.as_ref().expect("XWM running");
+        let server = self
+            .x11
+            .as_ref()
+            .expect("cannot resolve the X11 input seat without Xwayland");
         self.input_seat(self.primary_seat.clone(), &server.client.id())
     }
 
@@ -391,14 +403,21 @@ impl ProtocolState {
 
 impl XWaylandShellHandler for ProtocolState {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
-        &mut self.x11.as_mut().expect("Xwayland shell registered").shell
+        &mut self
+            .x11
+            .as_mut()
+            .expect("Xwayland shell callback arrived after server teardown")
+            .shell
     }
 
     fn surface_associated(&mut self, _: XwmId, root: WlSurface, x: X11Surface) {
         if !root.is_alive() {
             return;
         }
-        let server = self.x11.as_mut().expect("XWM running");
+        let server = self
+            .x11
+            .as_mut()
+            .expect("cannot associate an X11 surface without Xwayland server state");
         let std::collections::hash_map::Entry::Vacant(slot) = server.windows.entry(root.clone())
         else {
             return;
@@ -427,7 +446,7 @@ impl XwmHandler for ProtocolState {
         self.x11
             .as_mut()
             .and_then(|s| s.wm.as_mut())
-            .expect("XWM event source registered")
+            .expect("X11 event dispatch requires an initialized window manager")
     }
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
     fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}

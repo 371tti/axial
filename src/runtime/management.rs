@@ -471,7 +471,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 session.watch = Some(watch);
             }
             PlanKind::Session(SessionCommand::Info(id)) => {
-                let window = state.window(id).expect("resolved window");
+                let window = state.window(id).unwrap_or_else(|| {
+                    panic!("WMC info target {id} missing from its resolved snapshot")
+                });
                 reply = Outgoing::Message(Reply::Info(Box::new(self.window_info(window)?)));
                 ids.push(id);
             }

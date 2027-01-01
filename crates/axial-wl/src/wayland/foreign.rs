@@ -29,9 +29,9 @@ fn set_parent(child: &WlSurface, parent: Option<WlSurface>) {
     with_states(child, |s| {
         s.data_map
             .get::<XdgToplevelSurfaceData>()
-            .expect("toplevel has compositor state")
+            .expect("foreign parent assignment requires an XDG toplevel child")
             .lock()
-            .expect("XDG toplevel state lock is not poisoned")
+            .expect("XDG child lock poisoned while assigning a foreign parent")
             .parent = parent;
     });
 }
@@ -93,7 +93,7 @@ impl Dispatch<Exporter, ()> for ProtocolState {
     fn request(
         state: &mut Self,
         _: &Client,
-        _: &Exporter,
+        exporter: &Exporter,
         request: exporter::Request,
         _: &(),
         _: &DisplayHandle,
@@ -101,12 +101,12 @@ impl Dispatch<Exporter, ()> for ProtocolState {
     ) {
         if let exporter::Request::ExportToplevel { id, surface } = request {
             if !state.has_toplevel(&surface) {
-                init.post_error(id, exporter::Error::InvalidSurface, "expected xdg_toplevel");
+                exporter.post_error(exporter::Error::InvalidSurface, "expected xdg_toplevel");
                 return;
             }
             let mut bytes = [0; 16];
             if let Err(err) = getrandom::fill(&mut bytes) {
-                init.post_error(id, 0u32, format!("cannot allocate foreign handle: {err}"));
+                super::reject(exporter, &format!("cannot allocate foreign handle: {err}"));
                 return;
             }
             let key = format!("{:032x}", u128::from_ne_bytes(bytes));

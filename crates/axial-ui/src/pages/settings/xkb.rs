@@ -275,7 +275,7 @@ fn options(draft: Draft, field: Field, open: Signal<bool>, index: usize) -> Div 
         .layout
         .split(',')
         .nth(index)
-        .expect("selected layout");
+        .expect("the XKB picker builds its slots from the current layout list");
     let selected = move |k: &KeyboardConfig, code: &str| {
         let mut values = field.value(k).split(',');
         if field == Field::Options {

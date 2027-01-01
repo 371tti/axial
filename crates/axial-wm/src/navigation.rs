@@ -370,9 +370,9 @@ impl<S: Clone> AxialWm<S> {
                 } else {
                     unit
                 };
-                let limits = desktop
-                    .size_limits(id)
-                    .expect("resize target belongs to the desktop");
+                let limits = desktop.size_limits(id).unwrap_or_else(|| {
+                    panic!("keyboard resize requires desktop size limits for {id:?}")
+                });
                 let next = geometry::resized(rect, axis, edge, delta, grid, limits.axis(axis));
                 if next != rect {
                     self.windows[i].place(next, self.animation, resizing(false), out);

@@ -36,9 +36,9 @@ impl XdgDecorationHandler for ProtocolState {
             states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .expect("toplevel has compositor state")
+                .expect("new decoration has no XDG toplevel role data")
                 .lock()
-                .expect("XDG toplevel state lock is not poisoned")
+                .expect("XDG toplevel lock poisoned while resetting decoration configure")
                 .initial_decoration_configure_sent = false;
         });
         let mode = match self.decorations {

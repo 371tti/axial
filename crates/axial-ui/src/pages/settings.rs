@@ -55,7 +55,9 @@ pub(super) fn editor(
         Page::Startup => graphics::startup(prefs),
         Page::Scheduling => return scheduling::section(prefs, dialog_height),
         Page::Shortcuts | Page::Shaders => fields::section(prefs, section, dialog_height),
-        Page::Info => unreachable!("Info has no editor"),
+        Page::Info => {
+            unreachable!("the Info page is rendered before constructing the settings editor")
+        }
     };
     scroll(controls)
 }
@@ -890,10 +892,12 @@ fn scene_view(
     let nx = (300. / dx) as i32;
     let ny = (104. / dy) as i32;
     for i in -nx..=nx {
-        write!(grid, "M{} 0v208", 300. + f64::from(i) * dx).expect("grid path");
+        write!(grid, "M{} 0v208", 300. + f64::from(i) * dx)
+            .expect("writing a vertical grid line to an SVG path string cannot fail");
     }
     for i in -ny..=ny {
-        write!(grid, "M0 {}h600", 104. + f64::from(i) * dy).expect("grid path");
+        write!(grid, "M0 {}h600", 104. + f64::from(i) * dy)
+            .expect("writing a horizontal grid line to an SVG path string cannot fail");
     }
     let frame = svg::rect(
         300. * (1. - zoom),

@@ -209,7 +209,9 @@ impl ProtocolState {
     pub(super) fn cleanup_popups(&mut self) {
         self.popups.cleanup();
         for (seat, grab) in std::mem::take(&mut self.popup_grabs) {
-            let pointer = seat.get_pointer().expect("seat provides a pointer");
+            let pointer = seat
+                .get_pointer()
+                .expect("popup grab cleanup requires its seat pointer");
             if !pointer.has_grab(grab.serial()) {
                 continue;
             }
@@ -220,7 +222,9 @@ impl ProtocolState {
                     Clock::<Monotonic>::new().now().as_millis(),
                 );
             } else {
-                let keyboard = seat.get_keyboard().expect("seat provides a keyboard");
+                let keyboard = seat
+                    .get_keyboard()
+                    .expect("active popup grab requires a keyboard to restore focus");
                 if keyboard.current_focus() != grab.current_grab() {
                     keyboard.set_focus(self, grab.current_grab(), SERIAL_COUNTER.next_serial());
                 }
@@ -262,7 +266,21 @@ impl ProtocolState {
                     return false;
                 }
                 match (was_mapped, mapped) {
-                    (false, true) => self.map_toplevel(&toplevel.into()),
+                    (false, true) => {
+                        // Smithay posts unconfigured_buffer in its pre-commit hook,
+                        // but still calls commit before disconnecting the client.
+                        let Some(flags) = toplevel.with_committed_state(|state| {
+                            let flags = &state?.states;
+                            Some([
+                                flags.contains(xdg_toplevel::State::Maximized),
+                                false,
+                                flags.contains(xdg_toplevel::State::Activated),
+                            ])
+                        }) else {
+                            return false;
+                        };
+                        self.map_toplevel(&toplevel.into(), flags);
+                    }
                     (true, false) => self.unmap_toplevel(surface),
                     (false, false) if !toplevel.is_initial_configure_sent() => {
                         self.events.push_back(WlEvent::InitialConfigure(toplevel));

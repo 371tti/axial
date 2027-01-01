@@ -315,7 +315,8 @@ impl Dispatch<Manager, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let manager::Request::GetTextInput { id, seat } = req {
-            let wire = Input::from_resource(&seat).expect("live seat");
+            let wire = Input::from_resource(&seat)
+                .expect("get_text_input refers to a wl_seat without seat data");
             let source = state.input_seat(wire.clone(), &client.id());
             let mut field = Field {
                 wire,
@@ -351,7 +352,7 @@ impl Dispatch<Text, ()> for ProtocolState {
             .fields
             .iter_mut()
             .find(|f| &f.resource == resource)
-            .expect("live text input");
+            .expect("text-input-v3 request has no registered field");
         if matches!(req, text::Request::Commit) {
             field.serial = field.serial.wrapping_add(1);
         }
@@ -421,7 +422,7 @@ impl Dispatch<Text, ()> for ProtocolState {
         let index = fields
             .iter()
             .position(|f| &f.resource == resource)
-            .expect("registered field");
+            .expect("destroyed text-input-v3 field was not registered");
         let field = fields.swap_remove(index);
         if field.enabled
             && let Some((seat, surface)) = field.focus
@@ -523,7 +524,12 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
         let methods::Request::GetInputMethod { .. } = req else {
             return;
         };
-        let source = state.routes[&client.id()].source.clone();
+        let source = state
+            .routes
+            .get(&client.id())
+            .expect("input method registration requires a private seat route")
+            .source
+            .clone();
         if state.text.methods.contains_key(&source) {
             if let methods::Request::GetInputMethod { input_method, .. } = req {
                 init.init(input_method, ()).unavailable();
@@ -531,17 +537,25 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
             return;
         }
         data.request(state, client, manager, req, display, init);
-        let mut object = None;
+        // IDs are reused. An unavailable method can outlive a lower-numbered
+        // replacement. Resolve resources only after the backend releases its lock.
+        let mut methods = Vec::new();
         display
             .backend_handle()
             .with_all_objects_for(client.id(), |id| {
                 if id.interface().name == Method::interface().name {
-                    object = Some(id);
+                    methods.push(id);
                 }
             })
-            .expect("live input method");
-        let object =
-            Method::from_id(display, object.expect("registered method")).expect("live method");
+            .expect("input method client disappeared while enumerating its protocol objects");
+        let object = methods
+            .into_iter()
+            .map(|id| {
+                Method::from_id(display, id)
+                    .expect("enumerated IME object ID became invalid during registration")
+            })
+            .find(|method| method.data::<()>().is_none())
+            .expect("Smithay did not register the requested input-method-v2 object");
         state.text.methods.insert(
             source.clone(),
             Ime {
@@ -565,14 +579,43 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
             .iter_mut()
             .filter(|f| f.enabled && f.focused(&source))
         {
-            let surface = field.focus.as_ref().expect("active field").1.clone();
+            let surface = field
+                .focus
+                .as_ref()
+                .expect("focused text field lost its surface before IME reconnection")
+                .1
+                .clone();
             field.leave();
             field.enter(&source, &surface, state.text.methods.get_mut(&source));
         }
     }
 }
 
-smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Method: ()] => super::Ignore);
+// The peer can queue child requests before it receives unavailable. Their
+// new IDs still need inert objects, without assigning a role or taking a grab.
+impl Dispatch<Method, ()> for ProtocolState {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &Method,
+        req: method::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match req {
+            method::Request::GrabKeyboard { keyboard } => {
+                init.init(keyboard, ());
+            }
+            method::Request::GetInputPopupSurface { id, .. } => {
+                init.init(id, ());
+            }
+            _ => {}
+        }
+    }
+}
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Grab: ()] => super::Ignore);
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Popup: ()] => super::Ignore);
 
 impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
     fn request(
@@ -584,10 +627,17 @@ impl Dispatch<Method, InputMethodUserData<Self>> for ProtocolState {
         display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        let seat = state.routes[&client.id()].source.clone();
-        let Some(ime) = state.text.methods.get_mut(&seat) else {
-            return;
-        };
+        let seat = state
+            .routes
+            .get(&client.id())
+            .expect("active input method lost its private seat route")
+            .source
+            .clone();
+        let ime = state
+            .text
+            .methods
+            .get_mut(&seat)
+            .expect("registered IME received a request after losing its seat state");
         match req {
             method::Request::SetPreeditString {
                 text,

@@ -337,9 +337,9 @@ impl<S: Clone> AxialWm<S> {
             window.rect,
             delta,
             self.grid,
-            desktop
-                .size_limits(id)
-                .expect("resize target belongs to the desktop"),
+            desktop.size_limits(id).unwrap_or_else(|| {
+                panic!("pointer resize requires desktop size limits for {id:?}")
+            }),
             choose_edges,
         );
         if next != window.rect {
@@ -489,7 +489,10 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
     }
 
     fn zoom_viewport(&mut self, id: usize, scale: f64) {
-        let view = self.views.get_mut(&id).expect("live viewport");
+        let view = self
+            .views
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("cannot set zoom for unregistered viewport {id}"));
         view.motion = None;
         view.scale = scale;
     }
@@ -670,8 +673,9 @@ impl<S: Clone> WindowManager<S> for AxialWm<S> {
                     Some(Command::ResetView) => {
                         self.finish(desktop, out);
                         let reset = Viewport::new(
-                            Rect::new([0; 2], desktop.output_size())
-                                .expect("active output has nonzero dimensions"),
+                            Rect::new([0; 2], desktop.output_size()).expect(
+                                "resetting the viewport requires a nonzero active output size",
+                            ),
                             self.grid,
                         );
                         self.start_view(desktop, out).rect = reset.rect;

@@ -168,7 +168,7 @@ impl Dispatch<Drag, WlDataSource> for ProtocolState {
                     pending_placement: true,
                 });
             }
-            _ => unreachable!(),
+            _ => unreachable!("unhandled xdg_toplevel_drag_v1 request"),
         }
     }
 }
@@ -245,7 +245,9 @@ impl Dispatch<WlDataSource, DataSourceUserData> for ProtocolState {
     ) {
         if let Some(Usage::Toplevel(_, Phase::Active(seat))) = state.drags.sources.remove(source) {
             // A disconnected source must not keep the pointer grabbed until release.
-            let pointer = seat.get_pointer().expect("pointer drag");
+            let pointer = seat
+                .get_pointer()
+                .expect("destroyed drag source has no seat pointer to ungrab");
             pointer.unset_grab(
                 state,
                 SERIAL_COUNTER.next_serial(),
@@ -268,8 +270,12 @@ impl WaylandDndGrabHandler for ProtocolState {
     ) {
         match kind {
             GrabType::Pointer => {
-                let pointer = seat.get_pointer().expect("validated pointer grab");
-                let start = pointer.grab_start_data().expect("validated pointer press");
+                let pointer = seat
+                    .get_pointer()
+                    .expect("Smithay requested a pointer drag on a seat without a pointer");
+                let start = pointer
+                    .grab_start_data()
+                    .expect("pointer drag serial has no matching grab start");
                 if let Some((_, origin)) = &self.drags.starting
                     && (start.focus.as_ref().map(|(target, _)| &target.0) != Some(origin)
                         || pointer.with_grab(|_, g| g.is::<ClickGrab<Self>>()) != Some(true))
@@ -295,8 +301,12 @@ impl WaylandDndGrabHandler for ProtocolState {
                 if self.drags.starting.is_some() {
                     return;
                 }
-                let touch = seat.get_touch().expect("validated touch grab");
-                let start = touch.grab_start_data().expect("validated touch press");
+                let touch = seat
+                    .get_touch()
+                    .expect("Smithay requested a touch drag on a seat without touch input");
+                let start = touch
+                    .grab_start_data()
+                    .expect("touch drag serial has no matching grab start");
                 touch.set_grab(
                     self,
                     DnDGrab::new_touch(&self.display, start, source, seat),

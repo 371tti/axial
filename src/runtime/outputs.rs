@@ -51,7 +51,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 .iter()
                 .map(|o| self.wm.viewport(o.viewport).end()[0])
                 .max()
-                .expect("primary viewport already exists");
+                .expect("Automatic connector placement requires an existing output to align with");
             [x, self.wm.viewport(0).origin()[1]]
         });
         let size = self.renderer.orient_scanout(targets, rotation);
@@ -214,7 +214,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         );
                     }
                     Ok(None) => (),
-                    Err(e) if is_device_lost(e.as_ref()) => return Err(e),
+                    Err(e) if is_device_lost(e.as_ref()) => {
+                        return Err(format!("GPU lost while reconfiguring output {i}: {e}").into());
+                    }
                     Err(e) => eprintln!("axial: output {i} mode change failed: {e}"),
                 }
             }
@@ -255,10 +257,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             for slot in 0..self.physical_seats.len() {
                 let index = self.physical_seats[slot];
                 let viewport = self.seat_viewport(index);
-                let output = self
-                    .desktop
-                    .output_for(viewport)
-                    .expect("physical viewport");
+                let output = self.desktop.output_for(viewport).ok_or_else(|| {
+                    format!(
+                        "hotplug found no output for physical seat {index} on viewport {viewport}"
+                    )
+                })?;
                 if !self.desktop.outputs[output].connected && self.wm.can_switch_viewport(index) {
                     self.with_seat(index, |rt| -> Result<()> {
                         if !rt.control.pointer_is_grabbed() {

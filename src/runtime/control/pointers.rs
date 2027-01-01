@@ -44,7 +44,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     fn assigned_pointer(&self, index: usize) -> Pointer<'_> {
         self.controls
             .pointer(&self.desktop, index)
-            .expect("input requires an assigned viewport")
+            .unwrap_or_else(|| {
+                panic!("Pointer input for seat {index} requires an assigned viewport")
+            })
     }
 
     pub(in crate::runtime) fn seat_viewport(&self, index: usize) -> usize {

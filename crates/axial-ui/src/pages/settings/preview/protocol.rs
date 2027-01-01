@@ -131,7 +131,9 @@ pub(in super::super) fn record(progress: impl Fn(Instant, Vec<u32>)) -> Result<V
             progress(until, state.recorded.clone());
         }
     }
-    state.outcome.expect("recording finished")?;
+    state
+        .outcome
+        .expect("shortcut recording dispatch stops only after receiving a result")?;
     Ok(state.recorded)
 }
 
@@ -190,7 +192,10 @@ pub(super) fn apply(
                 let props = config.enable_head(head, &q, ());
                 let [x, y] = screen.position;
                 props.set_position(x.try_into()?, y.try_into()?);
-                props.set_transform(Transform::try_from(screen.rotation).expect("quarter turns"));
+                props.set_transform(
+                    Transform::try_from(screen.rotation)
+                        .expect("layout rotations 0 through 3 are valid Wayland transforms"),
+                );
             }
             editor.preview_layout(&config);
             config.apply();
@@ -226,7 +231,9 @@ pub(super) fn apply(
     while state.outcome.is_none() {
         queue.blocking_dispatch(&mut state)?;
     }
-    Ok(state.outcome.expect("preview finished")?)
+    Ok(state
+        .outcome
+        .expect("preview dispatch stops only after receiving a decision")?)
 }
 
 impl Dispatch<Editor, ()> for State {

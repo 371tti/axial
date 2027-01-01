@@ -88,11 +88,15 @@ impl Draft {
     }
 
     pub fn snapshot(self) -> Rc<Preferences> {
-        self.values.get_untracked().expect("loaded settings")
+        self.values
+            .get_untracked()
+            .expect("settings must load before taking a draft snapshot")
     }
 
     pub fn get(self) -> Rc<Preferences> {
-        self.values.get().expect("loaded settings")
+        self.values
+            .get()
+            .expect("settings must load before editor controls read the draft")
     }
 
     // Only the main draft has a save timer and a close handler. A preview

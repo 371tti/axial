@@ -227,7 +227,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let output = self
             .desktop
             .output_for(viewport)
-            .expect("lock is bound to an output");
+            .expect("Session lock focus requires a physical output for the active viewport");
         let target = self
             .control
             .lock_surface(output)
@@ -614,10 +614,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             && delta.is_some()
             && !self.management.active(index)
         {
-            let output = self
-                .desktop
-                .output_for(viewport)
-                .expect("physical viewport");
+            let output = self.desktop.output_for(viewport).unwrap_or_else(|| {
+                panic!(
+                    "Pointer crossing from seat {index} requires an output for viewport {viewport}"
+                )
+            });
             let (id, local) = self.control.pointer_output(output, previous, position);
             let id = self.desktop.outputs[id].viewport;
             if id != viewport && self.wm.can_switch_viewport(index) {

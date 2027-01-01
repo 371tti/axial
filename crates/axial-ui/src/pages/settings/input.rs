@@ -225,13 +225,15 @@ pub(super) fn field_editor(field: View) -> NodeId {
     with_doc(|doc| {
         let mut nodes = vec![field.0];
         while let Some(id) = nodes.pop() {
-            let node = doc.get(id).expect("mounted field");
+            let node = doc
+                .get(id)
+                .expect("mounted text field descendants must exist in the UI document");
             if node.is_edit() {
                 return id;
             }
             nodes.extend_from_slice(&node.children);
         }
-        unreachable!("a text field contains an editor");
+        unreachable!("an MD3E text field must contain a focusable editor node");
     })
 }
 

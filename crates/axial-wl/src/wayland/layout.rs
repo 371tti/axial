@@ -81,7 +81,9 @@ mod rotation {
 }
 
 pub(super) fn logical_size(output: &Output) -> smithay::utils::Size<i32, smithay::utils::Physical> {
-    let mode = output.current_mode().expect("output has a current mode");
+    let mode = output
+        .current_mode()
+        .expect("logical output size requires an active display mode");
     output.current_transform().transform_size(mode.size)
 }
 
@@ -146,7 +148,9 @@ impl Binding {
         else {
             return;
         };
-        let current = output.current_mode().expect("output has a current mode");
+        let current = output
+            .current_mode()
+            .expect("cannot advertise an output head without a current mode");
         self.manager.head(&head);
         head.name(output.name());
         head.description(output.description());
@@ -234,7 +238,7 @@ impl WaylandControl {
         self.state.outputs[i]
             .monitor
             .current_mode()
-            .expect("configured output")
+            .expect("output refresh query requires a configured mode")
             .refresh as u32
     }
 
@@ -372,7 +376,7 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     }),
                 );
             }
-            _ => unreachable!(),
+            _ => unreachable!("unhandled zwlr_output_manager_v1 request"),
         }
     }
     fn destroyed(state: &mut Self, _: ClientId, manager: &Manager, _: &()) {
@@ -412,7 +416,9 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         use config::Request::*;
-        let mut p = data.lock().expect("shared state mutex is not poisoned");
+        let mut p = data
+            .lock()
+            .expect("output proposal lock poisoned while handling a configuration request");
         if matches!(request, Destroy) {
             for id in p.heads.values().filter_map(|h| h.id.as_ref()) {
                 let _ = dh.backend_handle().destroy_object::<Self>(id);
@@ -433,7 +439,7 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
             EnableHead { ref head, .. } | DisableHead { ref head } => {
                 let (i, output) = head
                     .data::<OutputKey>()
-                    .expect("head carries its output key")
+                    .expect("output configuration references a head without an output key")
                     .clone();
                 let id = if let EnableHead { id, .. } = request {
                     Some(init.init(id, (config.clone(), i)).id())
@@ -513,7 +519,7 @@ impl Dispatch<Config, Mutex<Proposal>> for ProtocolState {
                     config.succeeded();
                 }
             }
-            _ => unreachable!(),
+            _ => unreachable!("unhandled zwlr_output_configuration_v1 request"),
         }
     }
 }
@@ -531,9 +537,9 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
         use prop::Request::*;
         let mut p = config
             .data::<Mutex<Proposal>>()
-            .expect("shared state mutex is not poisoned")
+            .expect("output head settings have no parent configuration data")
             .lock()
-            .expect("shared state mutex is not poisoned");
+            .expect("output proposal lock poisoned while setting head properties");
         if p.used {
             config.post_error(
                 config::Error::AlreadyUsed,
@@ -544,7 +550,7 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
         let h = p
             .heads
             .get_mut(i)
-            .expect("proposal contains the requested head");
+            .expect("enabled head is missing from its output proposal");
         let duplicate = match request {
             SetPosition { x, y } => h.position.replace((x, y)).is_some(),
             SetMode { mode } => {
@@ -564,7 +570,10 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
                         "invalid dimensions or refresh",
                     );
                 }
-                let m = h.output.current_mode().expect("output has a current mode");
+                let m = h
+                    .output
+                    .current_mode()
+                    .expect("custom mode validation requires the head's current mode");
                 // Clients may round the displayed rate to hundredths of a Hz.
                 if (width, height) != (m.size.w, m.size.h) {
                     h.unsupported = Some("changing resolution");
@@ -592,7 +601,7 @@ impl Dispatch<Settings, (Config, usize)> for ProtocolState {
                 }
                 std::mem::replace(&mut h.scale, true)
             }
-            _ => unreachable!(),
+            _ => unreachable!("unhandled zwlr_output_configuration_head_v1 request"),
         };
         if duplicate {
             head.post_error(prop::Error::AlreadySet, "duplicate property");

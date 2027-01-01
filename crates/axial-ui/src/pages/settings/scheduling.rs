@@ -398,7 +398,7 @@ fn app_editor(body: Div, draft: Draft, selected: Signal<AppDialog>) -> Div {
     let (previous, rule) = match selected.get_untracked() {
         AppDialog::New => (None, ClientSync::default()),
         AppDialog::Edit(name) => (Some(name.clone()), original.client_sync[&name]),
-        AppDialog::Closed => unreachable!("open app dialog"),
+        AppDialog::Closed => unreachable!("the app sync editor requires a new or selected rule"),
     };
     let id = signal(previous.clone().unwrap_or_default());
     let sync = signal(rule.sync);

@@ -20,9 +20,11 @@ impl InitialPosition {
         windows: impl Iterator<Item = Rect>,
     ) -> Rect {
         let area = view.grid_area(grid, [0; 2]).unwrap_or(view);
-        let shape = Rect::new([0; 2], size).expect("positive window size");
+        let shape = Rect::new([0; 2], size)
+            .expect("initial placement requires nonzero window width and height");
         let origin = shape.centered_origin(area, grid, [0; 2]);
-        let center = Rect::new(origin, size).expect("center clamped to World");
+        let center = Rect::new(origin, size)
+            .expect("centered_origin keeps the initial window within World bounds");
         if transient || self == Self::Center {
             return center;
         }

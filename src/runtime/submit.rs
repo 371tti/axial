@@ -61,9 +61,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         front: Option<Front>,
     ) -> Result<bool> {
         let source = copy.source();
-        let destination = copy
-            .gpu_destination()
-            .map(|dst| self.desktop.imports[&dst.dmabuf.weak()].attach(dst.clone(), false, None));
+        let destination = if let Some(dst) = copy.gpu_destination() {
+            let image = self
+                .desktop
+                .imports
+                .get(&dst.dmabuf.weak())
+                .ok_or_else(|| format!("Missing imported DMA-BUF for capture of {source:?}"))?;
+            Some(image.attach(dst.clone(), false, None))
+        } else {
+            None
+        };
         let viewport = match source {
             CaptureSource::Virtual(id) => Some(id),
             CaptureSource::Physical(i) => Some(self.desktop.outputs[i].viewport),
@@ -72,7 +79,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let composition = if let Some(id) = viewport {
             &mut self.desktop.viewport_mut(id).scene.composition
         } else {
-            let capture = self.offscreens.get_mut(&source).expect("capture target");
+            let capture = self.offscreens.get_mut(&source).unwrap_or_else(|| {
+                panic!("Offscreen composition requested before allocating target {source:?}")
+            });
             capture.composition.get_or_insert_default().as_mut()
         };
         let mut frame = self
@@ -141,7 +150,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .begin_copy(source, CapturePass::Offscreen { can_read });
         let submit: Result<()> = (|| {
             let (list, size) = match source {
-                CaptureSource::Cursor(_) => pointers.remove(&source).expect("visible cursor"),
+                CaptureSource::Cursor(_) => pointers.remove(&source).ok_or_else(|| {
+                    format!("Cursor capture {source:?} lost its prepared image before submission")
+                })?,
                 CaptureSource::Window(id) => {
                     let hit = if copy.cursor() == Some(true) && !self.control.locked() {
                         let layout = self.wm.layout(&self.desktop.view(&self.control), now);
@@ -151,7 +162,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     };
                     self.desktop.draw_window(WindowId(id), hit)?
                 }
-                _ => unreachable!("viewports use the display path"),
+                _ => unreachable!(
+                    "Window and cursor capture queue received viewport source {source:?}"
+                ),
             };
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
@@ -163,10 +176,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         match submit {
             Ok(()) => Ok(Some(copy)),
             // A failure arming completion after submit still leaves the GPU writing.
-            Err(e) if self.renderer.in_flight().is_some() || is_device_lost(e.as_ref()) => Err(e),
+            Err(e) if self.renderer.in_flight().is_some() || is_device_lost(e.as_ref()) => {
+                Err(format!(
+                    "offscreen capture for {source:?} failed (pending GPU target {:?}): {e}",
+                    self.renderer.in_flight()
+                )
+                .into())
+            }
             Err(e) => {
                 self.control.finish_copy(copy, None, None);
-                eprintln!("axial: offscreen capture failed: {e}");
+                eprintln!("axial: offscreen capture for {source:?} failed: {e}");
                 Ok(None)
             }
         }
@@ -238,7 +257,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     if let Some(csv) = &mut self.stats_csv {
                         csv.submit(
                             format_args!("{source:?}"),
-                            self.renderer.timing().expect("CSV enables timing"),
+                            self.renderer
+                                .timing()
+                                .expect("offscreen CSV capture requires GPU timing"),
                             None,
                             Damage::CAPTURE,
                         )?;
@@ -440,7 +461,11 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 )));
             }
             Err(e) if self.renderer.in_flight().is_some() || is_device_lost(e.as_ref()) => {
-                return Err(e);
+                return Err(format!(
+                    "viewport submission for {source:?} failed (pending GPU target {:?}): {e}",
+                    self.renderer.in_flight()
+                )
+                .into());
             }
             Err(e) if capture => {
                 self.control.finish_copy(copy, None, None);
@@ -449,12 +474,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 } else if local {
                     self.controls.complete(source, Err(e))?;
                 } else {
-                    screen.retry.failed(e)?;
+                    screen.retry.failed("screen capture", source, e)?;
                 }
             }
             Err(e) => {
                 screen.dirty = true;
-                screen.retry.failed(e)?;
+                screen.retry.failed("render", source, e)?;
             }
         }
 
